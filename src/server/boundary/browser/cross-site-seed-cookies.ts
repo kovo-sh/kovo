@@ -3,10 +3,12 @@
  * `cross-site-browser-session.ts` starts with, and under which attributes.
  */
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { schemefulSite } from '../../public-suffix.ts'
-import { custodyCookieOfRecord } from '../custody/session-snapshot-codec.ts'
-import type { ResolvedPersona } from '../custody/vault-types.ts'
-import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
+import { assertNever } from '../../run-status.ts'
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
+import { attachedSameSite } from '../custody/session-snapshot-codec.ts'
+import type { Grant, RequestBroker } from '../transport/broker.ts'
 import { filterCookiesForOrigin, pageCookieOf } from './browser-session-hydration.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
 
@@ -37,7 +39,7 @@ export interface CrossSiteCookieSeed {
  * reported keyed to another site, or one without `Secure` (Chromium refuses it), is dropped.
  */
 export function crossSiteSeedCookies(
-  cookies: readonly BrowserSeedCookie[],
+  cookies: readonly CustodyCookie[],
   target: URL,
 ): CrossSiteCookieSeed {
   const seeds: CrossSiteSeed[] = []
@@ -45,17 +47,17 @@ export function crossSiteSeedCookies(
   const targetOrigin = requireCanonicalOrigin(target.origin)
   const dropped: { name: string; reason: CrossSiteCookieDropReason }[] = []
   for (const cookie of filterCookiesForOrigin(cookies, `https://${target.host}`)) {
-    const { partition } = custodyCookieOfRecord(cookie)
+    const { partition } = cookie
     const foreign = partition.kind === 'keyed' && partition.topLevelSite !== site
-    if (foreign || (partition.kind !== 'none' && cookie.secure !== true)) {
+    if (foreign || (partition.kind !== 'none' && !cookie.secure)) {
       dropped.push({ name: cookie.name, reason: 'partitioned' })
       continue
     }
-    if (cookie.sameSite === 'None' && cookie.secure !== true) {
+    if (attachedSameSite(cookie) === 'None' && !cookie.secure) {
       dropped.push({ name: cookie.name, reason: 'samesite_none_without_secure' })
       continue
     }
-    const seed = pageCookieOf(custodyCookieOfRecord(cookie), targetOrigin)
+    const seed = pageCookieOf(cookie, targetOrigin)
     if (seed === null) dropped.push({ name: cookie.name, reason: 'expired' })
     else if (partition.kind === 'none') seeds.push(seed)
     else seeds.push({ ...seed, partitionKey: site, _crHasCrossSiteAncestor: false })
@@ -63,30 +65,41 @@ export function crossSiteSeedCookies(
   return { seeds, dropped }
 }
 
-type PersonaCredential = Pick<
-  ResolvedPersona,
-  'session' | 'authKind' | 'secret' | 'originAllowlist'
->
-
 /**
- * The browser cookies `persona` holds for `target`: its issued session-bundle cookies (recorded attributes kept), else,
- * for a static cookie-file persona whose `originAllowlist` admits the target origin (the broker's own gate), its
- * operator `Cookie` pairs as host-only cookies on the target host (no attribute is invented).
+ * The session jar whose rotations and clears a cross-site page's cookies carry: the round's own (keyed under the broker
+ * assignment its hops ride), or, for a round with no broker custody, the persona's run-scoped baseline jar.
  */
+export type CrossSiteCookieSource =
+  | { readonly kind: 'round_jar'; readonly session: string; readonly assignmentId: string }
+  | { readonly kind: 'persona_baseline' }
+
+/** The broker custody every cross-site page reads its cookies from. */
+export type CrossSiteCookieBroker = Pick<RequestBroker, 'effectiveCrossSiteCookies'>
+
+/** The cookies `persona` holds for `target` right now, on the copy of the target its page reaches. */
 export function personaCrossSiteCookies(
-  persona: PersonaCredential | undefined,
+  broker: CrossSiteCookieBroker,
+  page: {
+    readonly persona: string
+    readonly source: CrossSiteCookieSource
+    readonly universe: LoginUniverse
+  },
   target: URL,
-): readonly BrowserSeedCookie[] {
-  if (!persona) return []
-  const issued = persona.session?.bundle?.cookies ?? []
-  if (issued.length > 0 || persona.authKind !== 'cookie') return issued
-  if (!persona.originAllowlist.includes(target.origin)) return []
-  return [...parseCookieHeaderPairs(persona.secret)].map(([name, value]) => ({
-    name,
-    value,
-    domain: target.hostname,
-    path: '/',
-  }))
+  grant: Grant,
+): readonly CustodyCookie[] {
+  const { persona, source, universe } = page
+  const dial = universe.kind === 'fork' ? { forkDial: universe.dial } : {}
+  switch (source.kind) {
+    case 'round_jar': {
+      const { session, assignmentId } = source
+      const scope = { persona, session, assignmentId, ...dial }
+      return broker.effectiveCrossSiteCookies(scope, target, grant)
+    }
+    case 'persona_baseline':
+      return broker.effectiveCrossSiteCookies({ persona, ...dial }, target, grant)
+    default:
+      return assertNever(source, 'CrossSiteCookieSource')
+  }
 }
 
 /** `unavailable` reason when strict seeding left nothing (cookie names are not secret; values never leave). */

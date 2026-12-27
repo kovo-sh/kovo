@@ -9,7 +9,8 @@
  *   `cross_site_page_route_forbidden`), so no fulfilled response and no auto-answered preflight can forge a read;
  * - egress: an exact-origin loopback proxy admitting ONLY the target origin plus the virtual upstream;
  * - TLS: contexts keep `ignoreHTTPSErrors: false`; only the session CA's key is trusted, and only for the virtual host;
- * - cookies: only the persona's OWN issued cookies for the target are seeded, attributes as recorded (`HttpOnly` kept;
+ * - cookies: only the persona's OWN issued cookies for the target are seeded, as its session jar rotated or cleared them
+ *   (`RequestBroker.effectiveCrossSiteCookies`), attributes as recorded (`HttpOnly` kept;
  *   an omitted `SameSite` is seeded as explicit `Lax`; a `Partitioned` cookie stays in the target's own top-level
  *   partition; an invalid `SameSite=None` without `Secure` and a cookie keyed to another site are dropped, never
  *   repaired); credential values never leave the Mode 2 modules;
@@ -21,9 +22,8 @@
  */
 import { randomBytes } from 'node:crypto'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
-import type { NamedSecret } from '../../redact.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
-import type { Grant } from '../transport/broker.ts'
+import type { Grant, RequestBroker } from '../transport/broker.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 import { crossSiteCookieHmac } from './browser-witness-wire-ledger.ts'
 import {
@@ -47,17 +47,17 @@ import {
   crossSiteSeedCookies,
   nothingSeedable,
   personaCrossSiteCookies,
+  type CrossSiteCookieSource,
 } from './cross-site-seed-cookies.ts'
 import type { PlaywrightBrowser } from './launch.ts'
-import type { BrowserSeedCookie } from './scoped-browser.ts'
 import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
 export {
   crossSiteSeedCookies,
-  personaCrossSiteCookies,
   type CrossSiteCookieDropReason,
   type CrossSiteCookieSeed,
+  type CrossSiteCookieSource,
 } from './cross-site-seed-cookies.ts'
 export {
   openCrossSiteBrowserSession,
@@ -86,6 +86,8 @@ export interface CrossSiteLiveOriginRequest {
   readonly targetOrigin: string
   /** Which copy of the target every page of the origin reaches: the live one, or ONE lab fork. */
   readonly universe: LoginUniverse
+  /** The session jar every persona page's cookies are read through, when the page opens. */
+  readonly cookieSource: CrossSiteCookieSource
   /** Extra loopback virtual upstreams the run's browser reaches (lab aliases); empty when none. */
   readonly upstreams: VirtualUpstreamMap
   /** Judges every hop a page of this origin sends to the target, before it leaves the proxy. */
@@ -122,7 +124,7 @@ export type CrossSiteLiveOriginOutcome =
 export async function openCrossSiteLiveOrigin(
   req: CrossSiteLiveOriginRequest,
   grant: Grant,
-  registeredSecrets: () => readonly NamedSecret[],
+  broker: Pick<RequestBroker, 'effectiveCrossSiteCookies' | 'getRegisteredSecrets'>,
   launcher?: CrossSiteLauncher,
 ): Promise<CrossSiteLiveOriginOutcome> {
   assertBrowserTierEnabled(grant)
@@ -201,25 +203,22 @@ export async function openCrossSiteLiveOrigin(
     nonceArming: CrossSiteNonceArming,
   ): Promise<CrossSiteOriginPageSession> => {
     if (closed) throw new Error('cross_site_origin_closed')
-    const resolved = persona === null ? undefined : grant.personas?.get(persona)
     // A persona page is labelled authenticated downstream: a persona the grant does not custody, or one whose cookies
     // strict seeding dropped entirely, is a known custody gap that fails closed here (never a cookie-less "persona").
-    if (persona !== null && resolved === undefined)
+    if (persona !== null && !grant.personas?.has(persona))
       throw new Error(`cross_site_persona_not_in_grant: "${persona}"`)
-    const { seeds, dropped } =
-      persona === null
-        ? { seeds: [] as readonly BrowserSeedCookie[], dropped: [] }
-        : crossSiteSeedCookies(personaCrossSiteCookies(resolved, target), target)
+    const page = { source: req.cookieSource, universe: req.universe }
+    const cookies =
+      persona === null ? [] : personaCrossSiteCookies(broker, { persona, ...page }, target, grant)
+    const { seeds, dropped } = crossSiteSeedCookies(cookies, target)
     if (persona !== null && seeds.length === 0)
       throw new Error(nothingSeedable('cross_site_no_seedable_cookies', dropped))
-    const sessionCookies =
-      persona === null
-        ? []
-        : attestedCrossSiteCookies(resolved?.session?.bundle?.cookies ?? [], sessionKey)
+    const sessionCookies = attestedCrossSiteCookies(cookies, sessionKey)
     const channel = persona === null ? null : openCrossSiteChannel(grant, persona)
     const session = await openCrossSiteOriginPage({
       ...{ browser, server, grant, persona, seeds, sessionCookies, sessionKey },
-      ...{ originSignal: req.signal, pageSignal, forbidRouting, registeredSecrets },
+      ...{ originSignal: req.signal, pageSignal, forbidRouting },
+      registeredSecrets: () => broker.getRegisteredSecrets(),
       arming:
         nonceArming.kind === 'armed'
           ? { kind: 'armed', nonce: nonceArming.nonce, expectedOrigin: target.origin }

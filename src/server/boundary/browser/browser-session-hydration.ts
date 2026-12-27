@@ -27,6 +27,7 @@ import { canonicalOrigin, type CustodyCookie } from '../custody/persona-session-
 import {
   custodyCookieOfRecord,
   playwrightCookieOf,
+  recordedDomainOf,
   sessionStorageInitScript,
 } from '../custody/session-snapshot-codec.ts'
 import {
@@ -388,9 +389,9 @@ export class PopupDocumentPool {
  * - `Secure` cookies are never hydrated onto untrustworthy origins (plain `http:` off loopback).
  */
 export function filterCookiesForOrigin(
-  cookies: readonly BrowserSeedCookie[],
+  cookies: readonly CustodyCookie[],
   targetOrigin: string,
-): BrowserSeedCookie[] {
+): CustodyCookie[] {
   let parsed: URL
   try {
     parsed = new URL(targetOrigin)
@@ -402,7 +403,7 @@ export function filterCookiesForOrigin(
     cookie =>
       cookie.name !== '' &&
       !(cookie.secure && !trustworthy) &&
-      recordedCookieAdmitsHost(cookie.domain.trim(), parsed.hostname),
+      recordedCookieAdmitsHost(recordedDomainOf(cookie), parsed.hostname),
   )
 }
 

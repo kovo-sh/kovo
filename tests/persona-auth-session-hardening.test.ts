@@ -14,7 +14,10 @@
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
-import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
+import {
+  custodyCookieOfRecord,
+  recordedDomainOf,
+} from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -590,14 +593,16 @@ test('pageCookieOf spells ms expiry and repairs SameSite=None so Chromium accept
 
 test('a recorded Domain cookie seeds subdomains; a host-only cookie never leaks to one', () => {
   const parent = { name: 'sid', value: 'v', domain: '.northstar.example', path: '/' }
-  assert.equal(filterCookiesForOrigin([parent], APP)[0]?.domain, '.northstar.example')
+  const riding = (cookie: typeof parent, origin: string) =>
+    filterCookiesForOrigin([custodyCookieOfRecord(cookie)], origin).map(recordedDomainOf)
+  assert.equal(riding(parent, APP)[0], '.northstar.example')
 
   const apexHostOnly = { ...parent, domain: 'northstar.example' }
-  assert.equal(filterCookiesForOrigin([apexHostOnly], APP).length, 0)
-  assert.equal(filterCookiesForOrigin([apexHostOnly], 'https://northstar.example').length, 1)
+  assert.equal(riding(apexHostOnly, APP).length, 0)
+  assert.equal(riding(apexHostOnly, 'https://northstar.example').length, 1)
 
   const hostOnly = { ...parent, domain: 'app.northstar.example' }
-  assert.equal(filterCookiesForOrigin([hostOnly], APP)[0]?.domain, 'app.northstar.example')
-  assert.equal(filterCookiesForOrigin([hostOnly], 'https://admin.northstar.example').length, 0)
+  assert.equal(riding(hostOnly, APP)[0], 'app.northstar.example')
+  assert.equal(riding(hostOnly, 'https://admin.northstar.example').length, 0)
 })
 

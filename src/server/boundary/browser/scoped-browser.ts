@@ -331,7 +331,7 @@ export class ScopedBrowser {
     signal: AbortSignal,
   ): Promise<CorsCrossOriginReadOutcome> {
     return this.track(signal, owned =>
-      runCrossSiteRead({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant),
+      runCrossSiteRead({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant, this.broker),
     )
   }
 
@@ -362,9 +362,7 @@ export class ScopedBrowser {
     try {
       const opening = AbortSignal.any([req.signal, owner.signal])
       releaseSlot = await this.acquireContextSlot(opening)
-      outcome = await openCrossSiteLiveOrigin({ ...req, signal: opening }, grant, () =>
-        this.broker.getRegisteredSecrets(),
-      )
+      outcome = await openCrossSiteLiveOrigin({ ...req, signal: opening }, grant, this.broker)
     } catch (err) {
       untrack()
       throw err

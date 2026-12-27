@@ -4,6 +4,7 @@
  * rejection, ambient-auth and browser-witnessed CORS reads).
  */
 import assert from 'node:assert/strict'
+import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -287,8 +288,9 @@ test('CORS settlement hands the KIS tap the browser-witnessed input its verdict 
       crossSite: { kind: 'unavailable' as const, reason: 'test_no_cross_site' },
     },
     onCounter: (name: string) => void counters.push(name),
+    originQuiesce: { kind: 'unavailable' as const, reason: 'test_no_round_custody' },
   })
-  const round = { signal: AbortSignal.timeout(4_000) }
+  const round = { signal: AbortSignal.timeout(4_000), session: 'r1:1', caller: RUN_SESSION_CALLER }
   const leaked: ProveCorsReadPort = {
     kind: 'bound',
     read: async () => ({

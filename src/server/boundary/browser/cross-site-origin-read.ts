@@ -22,6 +22,8 @@ import {
   crossSiteSeedCookies,
   nothingSeedable,
   personaCrossSiteCookies,
+  type CrossSiteCookieBroker,
+  type CrossSiteCookieSource,
 } from './cross-site-seed-cookies.ts'
 import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 
@@ -37,6 +39,8 @@ export interface CrossOriginReadRequest {
   readonly method: 'GET' | 'HEAD'
   /** Which copy of the target answers: the live one, or the ONE lab fork the round proves on. */
   readonly universe: LoginUniverse
+  /** The session jar the persona's cookies are read through. */
+  readonly cookieSource: CrossSiteCookieSource
   readonly signal: AbortSignal
 }
 
@@ -246,12 +250,13 @@ function readOrigins(req: CrossOriginReadRequest): { target: URL; canary: URL } 
 
 /**
  * One real Chromium credentialed cross-origin read of `targetUrl` from the cross-site page, seeded with ONLY `persona`'s
- * own cookies. `unavailable` = no browser runtime, an invalid / out-of-grant request, or nothing seedable; `blocked` =
+ * own cookies, as its session jar left them. `unavailable` = no browser runtime, an invalid / out-of-grant request, or nothing seedable; `blocked` =
  * Chromium refused the read; `read` = the cross-site page script read the body. Tier 0 throws (scoped-browser parity).
  */
 export async function runCrossSiteRead(
   req: CrossOriginReadRequest,
   grant: Grant,
+  broker: CrossSiteCookieBroker,
   launcher?: CrossSiteLauncher,
 ): Promise<CorsCrossOriginReadOutcome> {
   assertBrowserTierEnabled(grant)
@@ -262,7 +267,12 @@ export async function runCrossSiteRead(
     grant.audit('denied', target.origin)
     return { kind: 'unavailable', reason: 'cors_probe_target_out_of_grant' }
   }
-  const cookies = personaCrossSiteCookies(grant.personas?.get(req.persona), target)
+  const cookies = personaCrossSiteCookies(
+    broker,
+    { persona: req.persona, source: req.cookieSource, universe: req.universe },
+    target,
+    grant,
+  )
   if (cookies.length === 0)
     return { kind: 'unavailable', reason: 'cors_probe_persona_no_browser_cookies' }
   const { seeds, dropped } = crossSiteSeedCookies(cookies, target)

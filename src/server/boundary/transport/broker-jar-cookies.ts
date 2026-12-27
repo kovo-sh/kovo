@@ -5,24 +5,29 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
+import { custodyCookieOfRecord, recordedDomainOf } from '../custody/session-snapshot-codec.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import { epochMs } from '../custody/persona-session-snapshot.ts'
-import type { JarCookieEntry } from './broker-jar-types.ts'
+import type { JarCookieEntry, SessionJar } from './broker-jar-types.ts'
 import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
+import { cookiePathMatches, cookieSlotDomain } from '../../core/http/cookie-scope.ts'
 import {
   cookieExpired,
   cookieHeaderPairs,
   jarCookieRidesToOrigin,
   jarredCookieAdmits,
+  moreSpecificCookiePath,
 } from './broker-hop-cookies.ts'
 
 /** A cookie's stored path: an absolute `Path` verbatim (`/app/` never reaches `/app`), else the default path. */
 export function normalizeCookiePath(rawPath: string | undefined, requestPathname: string): string {
   return cookieCodec.defaultPath(rawPath, requestPathname)
 }
+
+const PARTITIONED_KEY_SUFFIX = '\0partitioned'
 
 export function parseSetCookieHeaderEntries(
   headers: IncomingHttpHeaders,
@@ -40,7 +45,7 @@ export function parseSetCookieHeaderEntries(
     // shared across in-scope subdomains (`app.` <-> `api.`) inside the same session jar.
     const scopeKey = `${hostOnly ? 'host' : 'domain'}:${domain}`
     // A CHIPS cookie and an unpartitioned one of the same name are two cookies (a clear of one keeps the other).
-    const partition = parsed.partitioned ? '\0partitioned' : ''
+    const partition = parsed.partitioned ? PARTITIONED_KEY_SUFFIX : ''
     out.push({
       action: parsed.expired ? 'delete' : 'set',
       entry: {
@@ -143,3 +148,74 @@ export function pageReadableCookiesOf(
 /** A lab origin's `Secure` cookie rides plain HTTP: the page only observes it without the attribute. */
 const asPageCookie = (cookie: CustodyCookie, origin: URL): CustodyCookie =>
   cookie.secure && !isTrustworthyCookieOrigin(origin) ? { ...cookie, secure: false } : cookie
+
+/**
+ * The cookies `persona`'s own credential holds: its issued session-bundle cookies (recorded attributes kept), else, for
+ * a static cookie-file persona whose `originAllowlist` admits the target origin (the broker's own gate), its operator
+ * `Cookie` pairs as host-only cookies on the target host (no attribute is invented).
+ */
+function vaultCookiesFor(persona: ResolvedPersona, target: URL): readonly CustodyCookie[] {
+  const issued = persona.session?.bundle?.cookies ?? []
+  if (issued.length > 0 || persona.authKind !== 'cookie') return issued.map(custodyCookieOfRecord)
+  if (!persona.originAllowlist.includes(target.origin)) return []
+  return [...parseCookieHeaderPairs(persona.secret)].map(([name, value]) =>
+    custodyCookieOfRecord({ name, value, domain: target.hostname, path: '/' }),
+  )
+}
+
+/** Whether the server cleared `cookie`'s own slot in `jar` (name, scope, path and CHIPS partition) and set none since. */
+function jarCleared(jar: Pick<SessionJar, 'cookies' | 'cleared'>, cookie: CustodyCookie): boolean {
+  const partition = cookie.partition.kind === 'none' ? '' : PARTITIONED_KEY_SUFFIX
+  const domain = cookieSlotDomain(recordedDomainOf(cookie))
+  return [...jar.cleared].some(
+    ([key, slot]) =>
+      !jar.cookies.has(key) &&
+      slot.name === cookie.name &&
+      slot.path === cookie.path &&
+      cookieSlotDomain(slot.domain) === domain &&
+      key.endsWith(`\0${slot.path}\0${slot.name}${partition}`),
+  )
+}
+
+/**
+ * The cookies a browser holds for `persona`'s session at `target`, `HttpOnly` ones included: the vault's, overlaid with
+ * `jar` under the hop merge's rule (`mergeHopCookies`). A server rotation (`jarCookieSupersedesVault`) replaces the vault
+ * cookie at its own path, a jar cookie the vault outranks where it rides is left out, and a slot the server cleared is
+ * dropped. Every path is kept, and `Secure` / `SameSite` are left to the browser's own send-time decision.
+ */
+export function overlaidPersonaCookies(
+  persona: ResolvedPersona,
+  jar: Pick<SessionJar, 'cookies' | 'cleared' | 'vaultRefreshedAt'> | undefined,
+  target: URL,
+): readonly CustodyCookie[] {
+  const issued = vaultCookiesFor(persona, target)
+  if (jar === undefined) return issued
+  const vault = issued.filter(cookie => !jarCleared(jar, cookie))
+  const now = Date.now()
+  const updatedAt = personaVaultUpdatedAtMs(persona)
+  const rotated = new Set<CustodyCookie>()
+  const live: CustodyCookie[] = []
+  for (const entry of jar.cookies.values()) {
+    const { cookie } = entry
+    if (!jarredCookieAdmits(entry, target) || cookieExpired(cookie, now)) continue
+    const riding = vault.filter(
+      v =>
+        v.name === cookie.name &&
+        jarredCookieAdmits({ cookie: v }, target) &&
+        cookiePathMatches(cookie.path, v.path),
+    )
+    // The one value a hop to the jar cookie's path takes from the vault: the longest path, first on a tie.
+    const presented = riding.reduce<CustodyCookie | undefined>(
+      (best, v) => (best && !moreSpecificCookiePath(v.path, best.path) ? best : v),
+      undefined,
+    )
+    if (
+      presented !== undefined &&
+      !jarCookieSupersedesVault(entry, presented.value, updatedAt, jar.vaultRefreshedAt ?? 0)
+    )
+      continue
+    live.push(cookie)
+    for (const v of riding) if (v.path === cookie.path) rotated.add(v)
+  }
+  return [...vault.filter(cookie => !rotated.has(cookie)), ...live]
+}
