@@ -27,6 +27,7 @@ import type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapt
 import type { CausalProofResult } from './causal/evaluator.ts'
 import { assessMissingAuthenticationDifferential as rawAssessMissingAuthenticationDifferential } from './causal/anon-create-entitlement.ts'
 import { settleQueryDifferentialRound as rawSettleQueryDifferentialRound } from './causal/adapters/observational-quotient-adapter.ts'
+import { settleAuthBypassLedger as rawSettleAuthBypassLedger } from './causal/adapters/auth-bypass-causal-adapter.ts'
 import { settleAlgebraicEvalRound as rawSettleAlgebraicEvalRound } from './causal/adapters/algebraic-eval-adapter.ts'
 import { evaluateAntiAbuseParity as rawEvaluateAntiAbuseParity } from './oracles/anti-abuse-parity.ts'
 import { evaluateAppStatedLimits as rawEvaluateAppStatedLimits } from './oracles/app-stated-limits.ts'
@@ -274,6 +275,8 @@ export const assessMissingAuthenticationDifferential = (
     rawAssessMissingAuthenticationDifferential(input),
     'kernel.assessMissingAuthenticationDifferential',
   )
+export const settleAuthBypassLedger = (round: Parameters<typeof rawSettleAuthBypassLedger>[0]) =>
+  witnessKernelVerdict(rawSettleAuthBypassLedger(round), 'kernel.settleAuthBypassLedger')
 export const evaluateFlowCanary = (input: Parameters<typeof rawEvaluateFlowCanary>[0]) =>
   witnessKernelVerdict(rawEvaluateFlowCanary(input), 'kernel.evaluateFlowCanary')
 export const evaluateXffRateLimitBypass = (

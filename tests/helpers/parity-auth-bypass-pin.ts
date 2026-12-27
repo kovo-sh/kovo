@@ -46,6 +46,8 @@ export function judgeRecordedAuthBypass(
   const byHandle = new Map(c.personas.map(p => [p.handle, p]))
   const idsOf = (arm: string) => c.exchanges.filter(e => e.arm === arm).map(e => e.id)
   return settleAuthBypassLedger({
+    targetOrigin: origin,
+    priorRun: [],
     controls: idsOf('control'),
     probes: idsOf('probe'),
     ledger: c.exchanges.map((e, i) => {
