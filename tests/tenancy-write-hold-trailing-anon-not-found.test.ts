@@ -76,5 +76,3 @@ describe('tenancy_canary write: a trailing read of the written object', () => {
     assert.equal(v.confirmed, false)
   })
 })
-
-const [] = ['old', 'new-value']
