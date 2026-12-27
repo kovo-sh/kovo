@@ -66,6 +66,21 @@ function parentLandingRange(
 }
 
 /**
+ * The main tip before the tip `head`: its first parent when stamped (how the train lands a merge), else the stamped
+ * ancestor that contains every other one. A stamp alone is no proof: a tip whose push was refused keeps its own, and
+ * beside the real tip neither contains the other (null).
+ */
+function previousMainTip(git: Git, head: string, isTip: (sha: string) => boolean): string | null {
+  const first = git(['rev-parse', '--verify', '--quiet', `${head}^1`])
+  if (first.ok && isTip(first.out)) return first.out
+  const listed = git(['rev-list', '--topo-order', head])
+  const newest = listed.out.split('\n').slice(1).find(isTip)
+  if (!listed.ok || newest === undefined) return null
+  const beside = git(['rev-list', head, `^${newest}`])
+  return beside.ok && !beside.out.split('\n').some(c => c !== head && isTip(c)) ? newest : null
+}
+
+/**
  * The review range of the landing that brought `pending` onto main: `<the main tip before it>..<the first main tip that
  * contains it>`, as seen from the main tip `landing`. Every main tip carries the `refs/notes/merge-gate` PASS stamp
  * (.githooks/reference-transaction) and contains the one before it, whatever its parents look like: a branch that had
@@ -89,11 +104,8 @@ export function landingRange(
   const isTip = (sha: string) => stamped.has(sha)
   const head = [...after.out.split('\n').filter(Boolean), own.out].findLast(isTip)
   if (head === undefined) return parentLandingRange(git, own.out, landing, after.out)
-  const before = git(['rev-list', '--topo-order', head])
-  if (!before.ok) return `git rev-list ${head.slice(0, 12)} failed`
-  const base = before.out.split('\n').slice(1).find(isTip)
-  if (base === undefined) return `no earlier stamped main tip bounds the landing of ${at}`
-  return { base, head }
+  const base = previousMainTip(git, head, isTip)
+  return base === null ? `no earlier stamped main tip bounds the landing of ${at}` : { base, head }
 }
 
 /** How one post-review obligation relates to a `Supersedes-post-review:` claim on it. */
