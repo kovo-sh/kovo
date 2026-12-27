@@ -25,6 +25,9 @@
  * A refused create names no row it leaked, but its canary readback does ({@link canaryRowIdsOf}, `recall-0d4207f489`):
  * the window of a {@link RowCleanupClaim} also ends once EVERY such row was deleted. One row left undeleted explains
  * nothing, so a value the app dropped by itself still rejects.
+ *
+ * A `2xx` alone never shows that a write touched a row: one whose own response attests an effect on none (a zero
+ * `Content-Range` total, an empty representation, a delete's zero or `false` receipt) ends no window ({@link attestsNoRow}).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { writeAccepted } from '../../protocol/wire-outcome.ts'
@@ -116,12 +119,32 @@ const COMMITTED_WRITE_PREFERENCES: ReadonlySet<string> = new Set([
 const committedWritePreferences = (value: string): boolean =>
   value.split(',').every(p => COMMITTED_WRITE_PREFERENCES.has(p.trim().toLowerCase()))
 
-/** Neither the request nor the response of `x` names a preference that may leave the write uncommitted. */
-const viewCommitsWrite = (view: EvidenceView, x: AttestedExchangeRef): boolean =>
-  [
-    view.wireHeaders(x, 'request', 'prefer'),
-    view.wireHeaders(x, 'response', 'preference-applied'),
-  ].every(lines => !('kind' in lines) && lines.every(v => committedWritePreferences(view.read(v))))
+/** No RFC 9110 §14.4 `Content-Range` in `value` counts a complete length of zero (an exact count of the rows written). */
+const countsSomeRow = (value: string): boolean =>
+  value.split(',').every(range => {
+    const total = range.slice(range.lastIndexOf('/') + 1).trim()
+    return total === '' || Number(total) !== 0
+  })
+
+/**
+ * Neither the request nor the response of `x` names a preference that may leave the write uncommitted, and the response
+ * counts no zero rows written ({@link countsSomeRow}).
+ */
+const viewCommitsWrite = (view: EvidenceView, x: AttestedExchangeRef): boolean => {
+  const every = (
+    plane: 'request' | 'response',
+    name: string,
+    holds: (value: string) => boolean,
+  ): boolean => {
+    const lines = view.wireHeaders(x, plane, name)
+    return !('kind' in lines) && lines.every(v => holds(view.read(v)))
+  }
+  return (
+    every('request', 'prefer', committedWritePreferences) &&
+    every('response', 'preference-applied', committedWritePreferences) &&
+    every('response', 'content-range', countsSomeRow)
+  )
+}
 
 /** The credited write holds over every owner read of its target up to the next recorded write to it (module header). */
 export function writeHeld<A extends SealedArm>(c: WriteHeldClaim<A> | RowCleanupClaim<A>): boolean {
@@ -422,7 +445,83 @@ function deletesCreatedRow(
   return item !== null && createdRowId(probe, before, readback) === item
 }
 
-/** `w` is a write the wire accepted on `readback`'s origin and transport, under the readback's or the probe's selectors. */
+const HTTP_NO_CONTENT = 204
+
+/** Every record of `f`'s JSON readings under each of its own ids. */
+function recordsById(f: FactExchange): ReadonlyMap<string, readonly Record<string, unknown>[]> {
+  const byId = new Map<string, Record<string, unknown>[]>()
+  const collect = leafVisitor(() => undefined, {
+    skipObject: record => {
+      for (const id of ownIdsOf(record)) byId.set(id, [...(byId.get(id) ?? []), record])
+      return false
+    },
+  })
+  for (const root of jsonReadingsOf(f) ?? []) walkJsonBounded(root, collect)
+  return byId
+}
+
+const sameJson = (a: unknown, b: unknown): boolean => {
+  const [x, y] = [boundedCanonicalJson(a), boundedCanonicalJson(b)]
+  return x.kind === 'ok' && y.kind === 'ok' && x.value === y.value
+}
+
+/**
+ * The response body of the accepted write `w` may attest that it touched no row: any reading of it is an empty list, or `w`
+ * is a `DELETE` whose answer holds a zero, a `false` or an empty list anywhere, whatever its key (`{"deleted":0}`). Only
+ * a member the `readback` shows alike on the record of the same own id is that row's own data (`"archived":false` of a
+ * returned representation), never a receipt, and only when the answer returns that row whole: `{"id":7,"deleted":false}`
+ * may be the receipt of a row that has a `deleted` column. A cut body may hold one. An empty or a non-JSON body attests
+ * nothing, nor does a `204`, which has no content (RFC 9110 §15.3.5).
+ */
+function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
+  if (w.status === HTTP_NO_CONTENT) return false
+  const sealed = sealedResponseJsonReadings(w)
+  if (sealed.kind === 'cut') return true
+  if (sealed.readings.some(r => Array.isArray(r) && r.length === 0)) return true
+  if (w.method !== 'DELETE') return false
+  const shown = recordsById(readback)
+  return sealed.readings.some(root => {
+    const enclosing: Record<string, unknown>[] = []
+    let none = false
+    const isRowData = (key: string, value: unknown): boolean => {
+      const answered = enclosing.at(-1) ?? {}
+      const returnsWhole = (row: Record<string, unknown>): boolean =>
+        Object.keys(row).every(k => Object.hasOwn(answered, k))
+      return ownIdsOf(answered).some(id =>
+        shown
+          .get(id)
+          ?.some(row => Object.hasOwn(row, key) && returnsWhole(row) && sameJson(row[key], value)),
+      )
+    }
+    const walked = walkJsonBounded(
+      root,
+      leafVisitor(
+        value => {
+          if (value === 0 || value === '0' || value === false) none = true
+        },
+        {
+          onEntry: (key, value) => {
+            if (isRowData(key, value)) return 'skip'
+            if (Array.isArray(value) && value.length === 0) none = true
+            return 'descend'
+          },
+          // Called on entry to every object, so it opens the record that `onObjectEnd` closes.
+          skipObject: record => {
+            enclosing.push(record)
+            return false
+          },
+          onObjectEnd: () => void enclosing.pop(),
+        },
+      ),
+    )
+    return none || walked.kind !== 'complete'
+  })
+}
+
+/**
+ * `w` is a write the wire accepted on `readback`'s origin and transport, under the readback's or the probe's selectors,
+ * and its own answer attests no effect on zero rows ({@link attestsNoRow}).
+ */
 const acceptedBesideReadback = (
   w: FactExchange,
   readback: FactExchange,
@@ -433,7 +532,8 @@ const acceptedBesideReadback = (
   w.transport === readback.transport &&
   [readback, probe].some(c => sameSelectorHeaders(w, c)) &&
   writeAccepted(w).kind !== 'not_accepted' &&
-  !w.hasTypedDenialError
+  !w.hasTypedDenialError &&
+  !attestsNoRow(w, readback)
 
 /**
  * `w` is an accepted REST `DELETE` of the leaked row `id`, at its item path ({@link itemIdBelow}) and under a query the
@@ -510,15 +610,17 @@ function writesReadbackTarget(
   return leafSpellings(w.args, target)?.has(target) === true
 }
 
-const headerCommitsWrite = (headers: Readonly<Record<string, string>>, name: string): boolean =>
-  Object.entries(headers).every(
-    ([k, v]) => k.trim().toLowerCase() !== name || committedWritePreferences(v),
-  )
+const everyHeader = (
+  headers: Readonly<Record<string, string>>,
+  name: string,
+  holds: (value: string) => boolean,
+): boolean => Object.entries(headers).every(([k, v]) => k.trim().toLowerCase() !== name || holds(v))
 
 /**
  * `w` may have put the object a delete `probe` removed back at `readback`'s own address: an accepted `PUT` / `POST` naming
- * it ({@link writesReadbackTarget}) under no preference that may leave it uncommitted ({@link committedWritePreferences}). A
- * `DELETE` never explains a served object, and a partial update of one shows it lived.
+ * it ({@link writesReadbackTarget}) under no preference that may leave it uncommitted ({@link committedWritePreferences}),
+ * whose response counts no zero rows written ({@link countsSomeRow}). A `DELETE` never explains a served object, and a
+ * partial update of one shows it lived.
  */
 export const recreatesTarget = (
   w: FactExchange,
@@ -527,8 +629,9 @@ export const recreatesTarget = (
   before: FactExchange,
 ): boolean =>
   (w.method === 'PUT' || w.method === 'POST') &&
-  headerCommitsWrite(w.requestHeaders, 'prefer') &&
-  headerCommitsWrite(w.responseHeaders, 'preference-applied') &&
+  everyHeader(w.requestHeaders, 'prefer', committedWritePreferences) &&
+  everyHeader(w.responseHeaders, 'preference-applied', committedWritePreferences) &&
+  everyHeader(w.responseHeaders, 'content-range', countsSomeRow) &&
   writesReadbackTarget(w, readback, probe, before, null)
 
 /**
@@ -633,11 +736,8 @@ export interface ProtocolStateWriteHeldClaim<X extends ProtocolStateSealExchange
 }
 
 /** `a` and `b` are one record of an exchange (`false` past a walk ceiling). */
-const sameRecord = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean => {
-  if (a === b) return true
-  const [x, y] = [boundedCanonicalJson(a), boundedCanonicalJson(b)]
-  return x.kind === 'ok' && y.kind === 'ok' && x.value === y.value
-}
+const sameRecord = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean =>
+  a === b || sameJson(a, b)
 
 const PROTOCOL_STATE_EPOCH = Object.freeze({ id: 'protocol-state-write-held' })
 
