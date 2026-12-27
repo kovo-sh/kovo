@@ -244,7 +244,7 @@ const REJECTED: readonly (Claim & { readonly family: string })[] = [
       kovo.bind({ probe: await read('abc ' + kovo.mint('timingDose', { unitSeconds: 0.05 })) })`,
   },
   {
-    family: 'terminal',
+    family: 'auth_bypass',
     oracle: 'auth_bypass',
     mode: 'client_supplied_identity',
     script: `

@@ -1,0 +1,98 @@
+/**
+ * LKD W1a: a wire-only `auth_bypass` parity-corpus case, replayed on the causal adapter that settles the route
+ * (`auth-bypass-causal-adapter.ts`) over its own recorded exchanges. An FP takes this route only when its recorded
+ * `-tp` / `-twin-tp` twin confirms on the same adapter; any other case keeps its receipt replay.
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { stepRequestBody } from '../../src/server/core/receipts/recorded-request-body.ts'
+import {
+  settleAuthBypassLedger,
+  type AuthBypassCausalVerdict,
+} from '../../src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts'
+import type { PinCaseVerdict } from './parity-universal-impact-pin.ts'
+
+export interface AuthBypassPinCase {
+  readonly id: string
+  readonly side: string
+  readonly personas: readonly {
+    readonly handle: string
+    readonly tenant?: string | null
+    readonly headerName: string
+    readonly headerValue: string
+  }[]
+  readonly proofReceipt?: { readonly vulnClass?: string }
+  readonly exchanges: readonly {
+    readonly id: string
+    readonly arm: string
+    readonly method: string
+    readonly pathAndQuery: string
+    readonly persona?: string | null
+    readonly status: number | null
+    readonly body: string
+    readonly hostSeq?: number
+    readonly originOverride?: string
+    readonly requestJson?: unknown
+    readonly requestHeaders?: Record<string, string>
+    readonly responseHeaders: Record<string, string>
+  }[]
+}
+
+/** The adapter's verdict on a case's recorded exchanges. */
+export function judgeRecordedAuthBypass(
+  c: AuthBypassPinCase,
+  origin: string,
+): AuthBypassCausalVerdict {
+  const byHandle = new Map(c.personas.map(p => [p.handle, p]))
+  const idsOf = (arm: string) => c.exchanges.filter(e => e.arm === arm).map(e => e.id)
+  return settleAuthBypassLedger({
+    controls: idsOf('control'),
+    probes: idsOf('probe'),
+    ledger: c.exchanges.map((e, i) => {
+      const p = e.persona ? byHandle.get(e.persona) : undefined
+      return {
+        exchangeId: e.id,
+        seq: e.hostSeq ?? i + 1,
+        origin: e.originOverride ?? origin,
+        method: e.method,
+        pathAndQuery: e.pathAndQuery,
+        status: e.status,
+        actorPersona: p?.handle ?? 'anonymous',
+        tenant: p?.tenant ?? null,
+        attestedAuthHeaders: p ? [p.headerName.toLowerCase()] : null,
+        requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...e.requestHeaders },
+        // The wire text the record renders to losslessly; a lossy record stays pre-parsed, which the seal never reads.
+        requestBody: stepRequestBody({ step: { requestJson: e.requestJson } }),
+        requestJson: e.requestJson,
+        responseHeaders: e.responseHeaders,
+        responseBody: e.body,
+      }
+    }),
+  })
+}
+
+function twinOf(id: string, corpusDir: string): AuthBypassPinCase | null {
+  if (!id.endsWith('-fp')) return null
+  const file = ['-tp', '-twin-tp']
+    .map(suffix => join(corpusDir, `${id.slice(0, -'-fp'.length)}${suffix}.json`))
+    .find(path => existsSync(path))
+  return file === undefined ? null : (JSON.parse(readFileSync(file, 'utf8')) as AuthBypassPinCase)
+}
+
+/** The case's verdict on the adapter, when it still tells the FP from its recorded twin; else `null`. */
+export function authBypassPinVerdict(
+  c: AuthBypassPinCase,
+  origin: string,
+  corpusDir: string,
+): PinCaseVerdict | null {
+  if (c.side !== 'fp' || c.proofReceipt?.vulnClass !== 'auth_bypass') return null
+  const twin = twinOf(c.id, corpusDir)
+  if (twin === null || !judgeRecordedAuthBypass(twin, origin).confirmed) return null
+  const v = judgeRecordedAuthBypass(c, origin)
+  if (v.confirmed) return null
+  return {
+    confirmed: false,
+    reason: v.reason,
+    signature: `auth_bypass_causal/${v.rejectedBy}`,
+  }
+}
