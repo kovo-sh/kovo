@@ -499,8 +499,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (ext.kind === 'failed') return failed('start', 'kovo', [], ext.reason)
   const routes = [...(await fakeVendorRoutes(repoDir, vendors.vendors, emulate.probes)), ...idpRoutes]
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
-  const mount = supabase.kind === 'on' && supabase.folder.kind === 'folder' ? engineJoin(input.labRoot, supabase.folder.dir.split('/')) : ''
-  const own = { origin: targets[0].origin, mount }
+  const own = { origin: targets[0].origin, inRepo: path => engineJoin(input.labRoot, path.split('/')) }
   const full = withLabSupabase(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, supabase, own)
   const aliases = withLabExt(full.aliases, full.model, ext.place, idp)
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)

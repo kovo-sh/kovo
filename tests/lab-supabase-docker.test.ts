@@ -83,8 +83,9 @@ const MIGRATIONS = {
   '002_index.sql': 'create index concurrently notes_owner on public.notes (owner);',
 }
 const SEED = `
-  insert into public.notes (owner, body) values ('${ADA.id}', 'ada costs $5'), ('${BOB.id}', 'bob');
-  insert into public.open_notes (owner, body) values ('${BOB.id}', 'bob, open');`
+  insert into public.notes (owner, body) values ('${ADA.id}', 'ada costs $5'), ('${BOB.id}', 'bob');`
+/** A lab-only seed, in the repo's `.kovo` folder. */
+const LAB_SEED = `insert into public.open_notes (owner, body) values ('${BOB.id}', 'bob, open');`
 
 type LabFiles = { manifest: object; files: Record<string, string>; services: object }
 
@@ -155,7 +156,7 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     const normalized = await lab(['config', '--format', 'json'])
     assert.equal(normalized.code, 0, normalized.stderr)
     const model = JSON.parse(normalized.stdout)
-    const own = { origin: 'http://web:3000', mount: join(repo, 'supabase') }
+    const own = { origin: 'http://web:3000', inRepo: (path: string) => join(repo, path) }
     const full = stack.withLabSupabase('{"services":{}}', model, supabase, own)
     const sidecars = settled.vendors.map((v: any) => ({
       service: v.vendor,
@@ -225,12 +226,17 @@ for (const postgres of [17, 15])
         buckets: { private: { fileSizeLimit: '1KiB' }, open: { allowedMimeTypes: ['text/plain'] } },
       }
       const auth = { redirectPaths: ['/auth/callback'], hooks }
-      const block = { postgres, auth, storage, accounts }
+      const seed = ['seed.sql', '../.kovo/seed.sql']
+      const block = { postgres, auth, storage, accounts, seed }
       const migrations = Object.entries(MIGRATIONS).map(([name, sql]) => [
         `supabase/migrations/${name}`,
         sql,
       ])
-      const files = { ...Object.fromEntries(migrations), 'supabase/seed.sql': SEED }
+      const files = {
+        ...Object.fromEntries(migrations),
+        'supabase/seed.sql': SEED,
+        '.kovo/seed.sql': LAB_SEED,
+      }
       const manifest = { supabase: block }
       const { write, boot, keys, publicHeaders, prove, ask } = await supabaseLab(t, () => ({
         manifest,

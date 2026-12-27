@@ -84,7 +84,8 @@ Write the whole lab setup into `<repo>/.kovo/`, so the user or a teammate can bo
 clone:
 
 - `lab.compose.yml`: the lab file (committed).
-- Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed).
+- Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed). With Kovo's Supabase, list a
+  lab-only `.kovo/seed.sql` in `supabase.seed` of `lab.json` as `../.kovo/seed.sql`, its path from the `supabase` folder.
 - `emulate.config.json`: the Emulate seed, if the app uses Emulate (committed). Kovo writes `emulate/` next to it.
 - `lab.json`: vendor choices, the `supabase` block and the real external services the app still needs (committed).
 - `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
