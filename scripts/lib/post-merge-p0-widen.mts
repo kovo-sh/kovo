@@ -534,7 +534,9 @@ export async function superviseP0Attempts(
     attemptFault(stream, 'decide-fault', why)
     return second.code
   }
-  if (committed(progress) && !isUntouchedStart(progress, decision.start)) {
+  // The first attempt's commits, unchanged: progress once their gate passes, else the worker's own request decides below.
+  const inheritedOnly = isUntouchedStart(progress, decision.start)
+  if (committed(progress) && !(inheritedOnly && second.code !== 0)) {
     // A landed fix is terminal progress whatever the exit; only an unlanded commit's non-zero exit spends an attempt.
     if (progress.kind === 'unlanded' && second.code !== 0)
       attemptFailed(stream, second.code, secondAt)
@@ -551,8 +553,14 @@ export async function superviseP0Attempts(
     attemptFault(stream, 'no-result', `lease-widened retry (exit ${second.code}): ${result.reason}`)
     return second.code
   }
+  const requested = requestedPaths(result.text)
+  if (inheritedOnly && requested.length === 0) {
+    // Nothing more was needed, only the gate failed: an attempt like any other (a lane infra fault stays uncharged).
+    attemptFailed(stream, second.code, secondAt)
+    return second.code
+  }
   const why = `lease-widened retry ${stream} ended without commits (exit ${second.code}); single retry spent`
-  needsOwner(stream, why, requestedPaths(result.text))
+  needsOwner(stream, why, requested)
   return second.code
 }
 

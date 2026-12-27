@@ -26,6 +26,7 @@ import {
   p0RetryBudgets,
   p0RetrySchedule,
   p0RetryStreaks,
+  KERNEL_LANE_INFRA_FAULT_TOKEN,
 } from '../scripts/lib/post-merge-p0-retry-schedule.mts'
 import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 
@@ -55,6 +56,7 @@ const FAKE = [
   "writeFileSync(jobLog, process.env.RESULT_MARKER + Buffer.from(text).toString('base64') + '\\n')",
   "process.stdout.write('[kovo-dispatch] start\\n')",
   'process.stdout.write(`${stream} | implement | opus | local | ${code} | done | ${jobLog}\\n`)',
+  'if (widened) process.stdout.write(process.env.FAKE_LANE_W)',
   'process.stdout.write(`[kovo-dispatch] DAG_DONE exit=${code}\\n`)',
   'process.exitCode = code',
 ].join('\n')
@@ -72,6 +74,8 @@ function run(opts: {
   firstCommitted?: boolean
   /** Does the widened retry commit on its branch? */
   widenedCommits?: boolean
+  /** Does the widened retry end on the kernel lane's infra fault? */
+  laneFaultW?: boolean
   result: string
   exit: number
   resultW: string
@@ -168,6 +172,9 @@ function run(opts: {
         FAKE_RESULT_W: opts.resultW,
         FAKE_EXIT_W: String(opts.exitW),
         FAKE_COMMIT_W: opts.widenedCommits ? '1' : '0',
+        FAKE_LANE_W: opts.laneFaultW
+          ? `[kovo-dispatch] ${KERNEL_LANE_INFRA_FAULT_TOKEN} step=range-gate\n`
+          : '',
       },
     },
   )
@@ -230,7 +237,7 @@ test('a first attempt that committed but failed its gate hands its commits to th
   assert.ok(!r.records.some(x => x.kind === 'p0_needs_owner' || x.kind === 'p0_attempt_failed'))
 })
 
-test('a widened retry that adds nothing to the inherited commits still ends as needs-owner', () => {
+test('a widened retry that adds nothing and asks for more files ends as needs-owner', () => {
   const r = run({
     ...WIDEN,
     firstCommitted: true,
@@ -249,4 +256,27 @@ test('a first attempt with no commits starts the widened retry from main', () =>
   const r = run({ ...WIDEN, exitW: 1 })
   assert.match(r.brief(), /stopped without commits because the fix needed/)
   assert.equal(r.records.filter(x => x.kind === 'p0_needs_owner').length, 1)
+})
+
+test('a widened retry that adds nothing to a complete inherited fix is a failed attempt, never needs-owner', () => {
+  const r = run({ ...WIDEN, firstCommitted: true, exitW: 1 })
+  assert.deepEqual(
+    r.records
+      .filter(x => x.kind === 'p0_attempt_failed' || x.kind === 'p0_needs_owner')
+      .map(x => [x.kind, 'stream' in x ? x.stream : null]),
+    [['p0_attempt_failed', `${r.stream}-w`]],
+  )
+  assert.ok(['due', 'backoff'].includes(r.schedule.kind), JSON.stringify(r.schedule))
+})
+
+test('a kernel lane infra fault on inherited commits spends no attempt', () => {
+  const r = run({ ...WIDEN, firstCommitted: true, exitW: 1, laneFaultW: true })
+  const spent = r.records.map(x => x.kind).filter(k => /failed|needs_owner|fault/.test(k))
+  assert.deepEqual(spent, [])
+})
+
+test('inherited commits whose gate passes on the widened retry are progress', () => {
+  const r = run({ ...WIDEN, firstCommitted: true, exitW: 0 })
+  assert.equal(r.status, 0)
+  assert.ok(!r.records.some(x => x.kind === 'p0_needs_owner' || x.kind === 'p0_attempt_failed'))
 })
