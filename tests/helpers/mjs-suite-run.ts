@@ -1,0 +1,45 @@
+/**
+ * Runs the `.test.mjs` files in the merge gate. The gate's own runner, test selection and failure parsing know `.test.ts`
+ * only, and a rename needs types these files never had. So each `tests/mjs-suites-shard-<k>.test.ts` runs its share
+ * (scripts/lib/mjs-suite-shards.mts), one Node process per file, reported as a case named after the file.
+ */
+import assert from 'node:assert/strict'
+import { dirname, relative, resolve } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { mjsSuitesOfShard } from '../../scripts/lib/mjs-suite-shards.mts'
+import { spawnAsync, type SpawnAsyncResult } from './spawn-async.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+/** Files of one shard that run at once: they mostly wait on their own children. */
+const CONCURRENCY = 3
+
+/**
+ * `node <file>` from `root`. Not `node --test`, which counts a file without cases as one passing test. Without the parent's
+ * test context, which would change what the file reports.
+ */
+export function runMjsSuite(
+  t: Pick<TestContext, 'after' | 'signal'>,
+  file: string,
+  root: string = ROOT,
+): Promise<SpawnAsyncResult> {
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+  const args = ['--test-reporter=tap', file]
+  return spawnAsync(t, process.execPath, args, { cwd: root, env, signal: t.signal })
+}
+
+/** The file passed and really ran cases: an empty or skipped file is a failure, never a pass. */
+export function assertMjsSuitePassed(file: string, r: SpawnAsyncResult): void {
+  const output = `${r.stdout}\n${r.stderr}`
+  assert.equal(r.status, 0, `${file} failed (status ${r.status}, signal ${r.signal}):\n${output}`)
+  const passed = Number(/^# pass (\d+)$/m.exec(r.stdout)?.[1] ?? 0)
+  assert.ok(passed > 0, `${file} ran no case:\n${output}`)
+}
+
+export function defineMjsSuiteShard(shardFileUrl: string): void {
+  const shard = relative(ROOT, fileURLToPath(shardFileUrl))
+  describe(`${shard}: its .test.mjs files`, { concurrency: CONCURRENCY }, () => {
+    for (const file of mjsSuitesOfShard(ROOT, shard))
+      test(file, async t => assertMjsSuitePassed(file, await runMjsSuite(t, file)))
+  })
+}
