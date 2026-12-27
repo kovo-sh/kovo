@@ -1,7 +1,7 @@
 /**
  * R3-05 head binding (kovo-dispatch-kernel-review.mjs): a review PASS, its reviewer-session record and its memo cover
- * exactly the head the reviewer audited. A kernel commit landing on the branch during the post-review gates or the
- * train-parity check fails the chain closed, records nothing for the new head, and the retry reviews that commit.
+ * exactly the head the reviewer audited. A kernel commit landing on the branch during the post-review fast guard, the
+ * post-review gates or the train-parity check fails the chain closed, records nothing for the new head, and the retry reviews that commit.
  * Hermetic: temp git repo and state dirs; reviewer sessions are a spawn shim, every gate and the train-parity child
  * run the REAL check-kernel-review.ts.
  */
@@ -50,6 +50,8 @@ function cleanEnv(state: string): NodeJS.ProcessEnv {
     GIT_COMMITTER_EMAIL: 'binding@test.local',
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
+    KOVO_POOL_OFF: '1', // the post-review guard runs on this host, whatever its compute-pool registry says
+    KOVO_ALLOW_LOCAL_HEAVY: '1',
   }
 }
 
@@ -96,9 +98,13 @@ function setup(t: TestContext) {
 }
 type Repo = ReturnType<typeof setup>
 
-type Step = 'gate' | 'train-parity'
+type Step = 'session' | 'gate' | 'train-parity'
 /** The real chain; reviewer sessions are shimmed, `on(step)` runs just before each real checker child. */
-function runChain(s: Repo, on: (step: Step) => void = () => {}) {
+function runChain(
+  s: Repo,
+  on: (step: Step) => void = () => {},
+  lane: { job?: object; sessionStdout?: string } = {},
+) {
   const say: string[] = []
   const node = (args: string[], cwd: string) =>
     spawnSync(process.execPath, args, { cwd, encoding: 'utf8', env: s.env, timeout: 60_000 })
@@ -114,9 +120,19 @@ function runChain(s: Repo, on: (step: Step) => void = () => {}) {
       on('gate')
       return node([CHECKER, '--root', String(opts.cwd), ...args.slice(1)], REPO_ROOT)
     }
+    if (args.some(a => a.endsWith('dispatch-worker.mjs'))) {
+      on('session')
+      return { status: 0, stdout: lane.sessionStdout ?? '', stderr: '' }
+    }
     return { status: 0, stdout: '', stderr: '' }
   }
-  const job = { stream: 'feat', branch: BRANCH, localWorktree: s.repo, baseSha: s.main }
+  const job = {
+    stream: 'feat',
+    branch: BRANCH,
+    localWorktree: s.repo,
+    baseSha: s.main,
+    ...lane.job,
+  }
   const r = krv.runKernelReviewChain(job, {
     repoRoot: s.repo,
     env: s.env,
@@ -141,6 +157,41 @@ function lateCommit(s: Repo, at: Step) {
     late.sha = s.commit('feat: late kernel edit')
   }
   return { late, on }
+}
+/**
+ * Plant (on main, so it is no branch change) a gate registry with no static check and one guard suite, green or
+ * red on its first run only; with `lands` that first run lands ONE non-reviewer commit on K2. Returns its marker file.
+ */
+function plantGuardSuite(
+  s: Repo,
+  { lands, guard }: { lands: boolean; guard: 'green' | 'red-once' },
+): string {
+  const marker = join(dirname(s.repo), 'guard-suite-ran')
+  const land = [
+    `writeFileSync(${JSON.stringify(K2)}, 'export const k2 = 1\\n')`,
+    `execFileSync('git', ['commit', '-qam', 'feat: late kernel edit'])`,
+  ]
+  s.git('checkout', '-q', 'main')
+  s.write('scripts/worker-gate.sh', 'exit 0\n')
+  s.write(
+    'tests/kernel-parity-pin.test.ts',
+    [
+      `import { execFileSync } from 'node:child_process'`,
+      `import { existsSync, writeFileSync } from 'node:fs'`,
+      `import { test } from 'node:test'`,
+      `test('guard', () => {`,
+      `  if (existsSync(${JSON.stringify(marker)})) return`,
+      `  writeFileSync(${JSON.stringify(marker)}, '')`,
+      ...(lands ? land : []),
+      ...(guard === 'red-once' ? [`throw new Error('red guard')`] : []),
+      `})`,
+      '',
+    ].join('\n'),
+  )
+  s.commit('chore: guard suite')
+  s.git('checkout', '-q', BRANCH)
+  s.git('rebase', '-q', 'main')
+  return marker
 }
 
 describe('a kernel review pass is bound to the reviewed head', () => {
@@ -187,4 +238,53 @@ describe('a kernel review pass is bound to the reviewed head', () => {
     assert.equal(hit.r.ok, false, hit.log)
     assert.match(String(hit.r.reason), /branch moved before train parity completed/)
   })
+
+  const PASS_LINE = `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: 'pass', bypassCaseId: CASE_ID, summary: 'ok' })}`
+  const guardCases = [
+    { lane: 'unbound chain, no verdict line', job: {}, sessionStdout: '', guard: 'green' },
+    {
+      lane: 'sync overlap chain, pass verdict',
+      job: { autoMerge: true, kernelLane: true },
+      sessionStdout: PASS_LINE,
+      guard: 'green',
+    },
+    { lane: 'unbound chain, fix-up pass', job: {}, sessionStdout: PASS_LINE, guard: 'red-once' },
+  ] as const
+  for (const { lane, job, sessionStdout, guard } of guardCases) {
+    /** Every reviewer session (review, fix-up) lands its own attested commit, so the host runs the post-review guard. */
+    const run = (s: Repo, lands: boolean) => {
+      const marker = plantGuardSuite(s, { lands, guard })
+      const own: string[] = []
+      const review = (step: Step) => {
+        if (step === 'session') own.push(s.commit('review: note\n\nAuthor-model: claude-opus-5-6'))
+      }
+      const chain = runChain(s, review, { job, sessionStdout })
+      assert.ok(existsSync(marker), 'the guard suite ran')
+      assert.equal(own.length, guard === 'green' ? 1 : 2, chain.log)
+      if (sessionStdout && !lands) assert.match(chain.log, /KERNEL_REVIEW_HOST_COMMIT_SKIPPED/)
+      return { ...chain, own }
+    }
+
+    test(`a kernel commit landing during the post-review guard fails closed (${lane})`, t => {
+      const s = setup(t)
+      const { r, log } = run(s, true)
+      assert.match(s.git('log', '--format=%s', `main..${BRANCH}`), /feat: late kernel edit/)
+      assert.equal(r.ok, false, log)
+      const reason =
+        guard === 'green'
+          ? /branch moved after the reviewer attestation/
+          : /commit\(s\) without the reviewer's Author-model trailer/
+      assert.match(String(r.reason), reason)
+      assert.doesNotMatch(log, /KERNEL_REVIEW_MEMO_RECORDED|KERNEL_REVIEW_PASS/)
+      assert.deepEqual(ledger(s), [])
+    })
+
+    test(`clean twin: the reviewer's own commits pass the post-review guard (${lane})`, t => {
+      const s = setup(t)
+      const { r, log, own } = run(s, false)
+      assert.equal(r.ok, true, log)
+      assert.equal(ledger(s).at(-1)?.to, own.at(-1))
+      assert.match(log, /KERNEL_REVIEW_MEMO_RECORDED/)
+    })
+  }
 })
