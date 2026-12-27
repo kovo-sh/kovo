@@ -44,6 +44,8 @@ function judge(hops: readonly Hop[], scope: Partial<AuthBypassRound> = {}): stri
     targetOrigin: ORIGIN,
     priorRun: [],
     keptAnswers: new Map(),
+    keptRequests: new Map(),
+    universes: new Map(),
     canaries: [],
     controls: ['ctl'],
     probes: ['prb'],

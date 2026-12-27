@@ -9,9 +9,11 @@
  *  2. `L7-Row7`: the probe strictly adds a header, query pair or body field. A control that already carries a principal,
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: a value the probe adds to its query / body, already sent on another exchange, is the prober's own;
- *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued.
+ *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued, and
+ *     beside an earlier upload the host only hashed, an id-grade query / body value may be a code that upload set.
  *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
- *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one.
+ *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one; a
+ *     write the host attests on another state universe than both arms' one never reached the policy they met.
  *  5. Content: the served body has one whole host reading, and a wire fact of the round shows whose data or state the
  *     probe reached (`auth-bypass-content-witness.ts`). No body shape confirms by itself: a crossed gate without that
  *     fact is `auth_bypass_content_unproven`, an open premise for policy review.
@@ -44,6 +46,7 @@ import { bodyProbeAdditions } from '../../../proof-kernel/reflection.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
+import type { KernelHandleUniverse } from '../../primitives/obligation-types.ts'
 import { decodeUrlencodedPlane, type DecodedPair } from '../../support/decoded-request-plane.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
 import { readStepJson } from '../../support/json-leaves.ts'
@@ -85,6 +88,17 @@ interface AuthBypassScope {
    * answer without an entry may have issued any value the probe adds.
    */
   readonly keptAnswers: ReadonlyMap<string, string | null>
+  /**
+   * The request body text the host recorded of an exchange outside the round, by id. The seal shows no text of a body with
+   * a part the host only hashed (a file upload), so the reject-only scans search it here: a value in it was sent, and one
+   * absent from it may still sit in the hashed part. Such an exchange without an entry shows nothing: the run is unsealed.
+   */
+  readonly keptRequests: ReadonlyMap<string, string>
+  /**
+   * The state universe the host attests each exchange reached, by id: the live target or one lab fork. An exchange
+   * without an entry is `unattested`: it may have touched any universe, so it is set aside from none.
+   */
+  readonly universes: ReadonlyMap<string, KernelHandleUniverse>
 }
 
 export interface AuthBypassCausalInput extends AuthBypassScope {
@@ -205,18 +219,21 @@ function entryOf(p: FactEvidenceProjection, arm: CustodyArm, role: ImpactStep['a
 
 /**
  * An exchange outside the round, which only rejects: the text the host kept of a cut answer still shows what it issued,
- * and a value it sent in a header was the prober's own too. `servedText` stays `null`, so the cut page is still unread.
+ * and a value it sent in a header, or beside a part the host only hashed, was sent all the same. `servedText` and
+ * `sentText` stay `null`, so the cut page and the upload are still unread. `null`: nothing shows what it sent.
  */
 function priorEntryOf(
   p: FactEvidenceProjection,
   arm: CustodyArm,
-  keptAnswers: AuthBypassScope['keptAnswers'],
-): ArmEntry {
+  { keptAnswers, keptRequests }: Pick<AuthBypassScope, 'keptAnswers' | 'keptRequests'>,
+): ArmEntry | null {
   const entry = entryOf(p, arm, 'setup')
+  const sent = entry.sentText === null ? keptRequests.get(entry.exchangeId) : ''
+  if (sent === undefined) return null
   const kept = entry.servedText === null ? (keptAnswers.get(entry.exchangeId) ?? null) : null
   return {
     ...entry,
-    carrierText: JSON.stringify(entry.step.requestHeaders),
+    carrierText: `${JSON.stringify(entry.step.requestHeaders)}\n${sent}`,
     ...(kept === null ? {} : { step: { ...entry.step, body: kept } }),
   }
 }
@@ -512,7 +529,17 @@ function ownCredentialMiss(
           'own credential)',
       )
   }
-  return null
+  // The recorded text of an unread request shows its text fields alone: a part the host only hashed may hold the value.
+  const hashed = prior.find(
+    e =>
+      e.sentText === null && e.origin === probe.origin && !isDeniedFor(probe, e) && !afterProbe(e),
+  )
+  return added.length > 0 && hashed !== undefined
+    ? no(
+        'auth_bypass_ledger_unsealed',
+        `the request body of "${hashed.exchangeId}" has no whole reading and may have sent the value the probe adds`,
+      )
+    : null
 }
 
 // ---- Guard 4: the control and the probe met one access policy. ----
@@ -527,22 +554,54 @@ function mayHaveWritten(p: FactEvidenceProjection, probe: ArmEntry, e: ArmEntry)
   return !outcomeIsClientRejection(foldStatus(e.step.status)) && !authBypassDenies(e, probe)
 }
 
+/** Two host-attested universes are one (`same`) or two (`other`); `unknown`: either may be any. */
+function universeRelation(
+  a: KernelHandleUniverse,
+  b: KernelHandleUniverse,
+): 'same' | 'other' | 'unknown' {
+  const isAttested = (u: KernelHandleUniverse): boolean =>
+    u.kind === 'canonical' || (u.kind === 'fork' && u.forkId !== '')
+  if (!isAttested(a) || !isAttested(b)) return 'unknown'
+  if (a.kind === 'fork' && b.kind === 'fork') return a.forkId === b.forkId ? 'same' : 'other'
+  return a.kind === b.kind ? 'same' : 'other'
+}
+
+/**
+ * Both arms met the policy of one attested universe and the hop reached another. Universes are isolated copies, so the
+ * hop changed no policy the arms met. Arms of two universes, or any unattested exchange, isolate nothing.
+ */
+function isOnOtherUniverse(
+  universes: AuthBypassScope['universes'],
+  control: ArmEntry,
+  probe: ArmEntry,
+  e: ArmEntry,
+): boolean {
+  const at = (x: ArmEntry): KernelHandleUniverse =>
+    universes.get(x.exchangeId) ?? { kind: 'unattested' }
+  return (
+    universeRelation(at(control), at(probe)) === 'same' &&
+    universeRelation(at(control), at(e)) === 'other'
+  )
+}
+
 /**
  * A write between the two arms, whoever sent it, in whichever round and whatever it names: an owner's settings change or
  * a share opens the operation as well as any bypass does. A hop the host order does not place before both arms or after
- * both counts.
+ * both counts; one on another state universe than theirs does not.
  */
 function interveningWriteMiss(
   p: FactEvidenceProjection,
   control: ArmEntry,
   probe: ArmEntry,
   run: readonly ArmEntry[],
+  universes: AuthBypassScope['universes'],
 ): Miss | null {
   const arms = [control, probe]
   const write = run.find(
     e =>
       !arms.includes(e) &&
       e.origin === probe.origin &&
+      !isOnOtherUniverse(universes, control, probe, e) &&
       mayHaveWritten(p, probe, e) &&
       !arms.every(arm => isBefore(p, e, arm)) &&
       !arms.every(arm => isBefore(p, arm, e)),
@@ -617,9 +676,10 @@ function contentMiss(control: ArmEntry, round: ContentRound): Miss | null {
 
 /** Settles the round's `auth_bypass` differential: the first control / probe pair every guard passes, else the last miss. */
 export function adaptAuthBypass(
-  { controls, probes, targetOrigin, roundIds, canaries, keptAnswers }: AuthBypassCausalInput,
+  input: AuthBypassCausalInput,
   p: FactEvidenceProjection,
 ): AuthBypassCausalVerdict {
+  const { controls, probes, targetOrigin, roundIds, canaries, keptAnswers, universes } = input
   if (controls.length === 0 || probes.length === 0)
     return no('auth_bypass_arms_missing', 'the proof needs one denied control and one served probe')
   if (![...controls, ...probes].every(p.owns))
@@ -636,7 +696,13 @@ export function adaptAuthBypass(
       return no('auth_bypass_ledger_unsealed', `exchange "${fact.exchangeId}" did not seal`)
     const id = fact.exchangeId
     if (!roundIds.has(id)) {
-      prior.push(priorEntryOf(p, arm, keptAnswers))
+      const entry = priorEntryOf(p, arm, input)
+      if (entry === null)
+        return no(
+          'auth_bypass_ledger_unsealed',
+          `the request body of "${id}" has no whole reading and no recorded text, so it may have sent any value`,
+        )
+      prior.push(entry)
       continue
     }
     const role = controlIds.has(id) ? 'control' : probeIds.has(id) ? 'probe' : 'setup'
@@ -670,7 +736,7 @@ export function adaptAuthBypass(
           ? no('auth_bypass_differential_missing', 'the probe adds nothing readable to the control')
           : (principalMiss(control, probe, differential) ??
             ownCredentialMiss(p, control, probe, ledger, prior, keptAnswers) ??
-            interveningWriteMiss(p, control, probe, run) ??
+            interveningWriteMiss(p, control, probe, run, universes) ??
             contentMiss(control, {
               ...{ p, probe, ledger, prior, canaries },
               isSameOperation: e => sameOperation(e, probe),

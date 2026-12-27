@@ -10,6 +10,7 @@ import {
   settleAuthBypassLedger,
   type AuthBypassCausalVerdict,
 } from '../../src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts'
+import type { KernelHandleUniverse } from '../../src/server/kernel/primitives/obligation-types.ts'
 import type { PinCaseVerdict } from './parity-universal-impact-pin.ts'
 
 export interface AuthBypassPinCase {
@@ -32,6 +33,10 @@ export interface AuthBypassPinCase {
     readonly body: string
     readonly hostSeq?: number
     readonly originOverride?: string
+    /** The universe the host attests the exchange reached (absent: `unattested`). */
+    readonly stateUniverse?: KernelHandleUniverse
+    /** The exchange is the rest of the run, uncited by the round. */
+    readonly outsideRound?: true
     readonly requestJson?: unknown
     readonly requestHeaders?: Record<string, string>
     readonly responseHeaders: Record<string, string>
@@ -45,33 +50,40 @@ export function judgeRecordedAuthBypass(
 ): AuthBypassCausalVerdict {
   const byHandle = new Map(c.personas.map(p => [p.handle, p]))
   const idsOf = (arm: string) => c.exchanges.filter(e => e.arm === arm).map(e => e.id)
+  const isPrior = new Set(c.exchanges.filter(e => e.outsideRound).map(e => e.id))
+  const facts = c.exchanges.map((e, i) => {
+    const p = e.persona ? byHandle.get(e.persona) : undefined
+    return {
+      exchangeId: e.id,
+      seq: e.hostSeq ?? i + 1,
+      origin: e.originOverride ?? origin,
+      method: e.method,
+      pathAndQuery: e.pathAndQuery,
+      status: e.status,
+      actorPersona: p?.handle ?? 'anonymous',
+      tenant: p?.tenant ?? null,
+      attestedAuthHeaders: p ? [p.headerName.toLowerCase()] : null,
+      requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...e.requestHeaders },
+      // The wire text the record renders to losslessly; a lossy record stays pre-parsed, which the seal never reads.
+      requestBody: stepRequestBody({ step: { requestJson: e.requestJson } }),
+      requestJson: e.requestJson,
+      responseHeaders: e.responseHeaders,
+      responseBody: e.body,
+    }
+  })
+  const priorRun = facts.filter(f => isPrior.has(f.exchangeId))
   return settleAuthBypassLedger({
     targetOrigin: origin,
-    priorRun: [],
-    keptAnswers: new Map(),
+    priorRun,
+    keptAnswers: new Map(priorRun.map(f => [f.exchangeId, f.responseBody])),
+    keptRequests: new Map(
+      priorRun.flatMap(f => (f.requestBody === null ? [] : [[f.exchangeId, f.requestBody]])),
+    ),
+    universes: new Map(c.exchanges.map(e => [e.id, e.stateUniverse ?? { kind: 'unattested' }])),
     canaries: [],
     controls: idsOf('control'),
     probes: idsOf('probe'),
-    ledger: c.exchanges.map((e, i) => {
-      const p = e.persona ? byHandle.get(e.persona) : undefined
-      return {
-        exchangeId: e.id,
-        seq: e.hostSeq ?? i + 1,
-        origin: e.originOverride ?? origin,
-        method: e.method,
-        pathAndQuery: e.pathAndQuery,
-        status: e.status,
-        actorPersona: p?.handle ?? 'anonymous',
-        tenant: p?.tenant ?? null,
-        attestedAuthHeaders: p ? [p.headerName.toLowerCase()] : null,
-        requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...e.requestHeaders },
-        // The wire text the record renders to losslessly; a lossy record stays pre-parsed, which the seal never reads.
-        requestBody: stepRequestBody({ step: { requestJson: e.requestJson } }),
-        requestJson: e.requestJson,
-        responseHeaders: e.responseHeaders,
-        responseBody: e.body,
-      }
-    }),
+    ledger: facts.filter(f => !isPrior.has(f.exchangeId)),
   })
 }
 
