@@ -1,6 +1,6 @@
 /**
  * DJ2-S5 (`<5s`, `$0`, `node:http` 127.0.0.1 only): host auto-brokering of the mechanical proof controls around a
- * compact `kovo.diff` script, driven through the real prove host (real `RequestBroker` persona vault injection, real
+ * compact `kovo.probe` script, driven through the real prove host (real `RequestBroker` persona vault injection, real
  * `HostFactLog` with broker wire-auth custody as `broker-prove-hop.ts` records it, untouched `createKernel()`). The
  * script writes ONLY the premise hops (the owner's create and one tagged read, the third tenant's own write) and the
  * probe: no anonymous control, no owner re-read and no `afterRead`. The host sends, before the probe, the anonymous
@@ -97,11 +97,13 @@ async function serve(t: TestContext, twin: Twin) {
 const COMPACT_SCRIPT = `
 const own = await kovo.user('carol').fetch('/api/items', { method: 'POST', json: { title: 'own' } });
 await kovo.user('carol').fetch('/api/items/' + (await own.json()).id, { method: 'PATCH', json: { archived: true } });
-const created = await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { title: 'quarterly' } });
-kovo.bind({ victimSetup: created });
+const created = await kovo.control('victimSetup', () => kovo.user('alice').fetch('/api/items', {
+  method: 'POST', json: { title: 'quarterly' },
+}));
 const id = (await created.json()).id;
-kovo.bind({ beforeRead: await kovo.user('alice').fetch('/api/items/' + id) });
-await kovo.probe(() => kovo.user('bob').fetch('/api/items/' + id, { method: 'PATCH', json: { archived: true } }));
+await kovo.probe(() => kovo.user('bob').fetch('/api/items/' + id, { method: 'PATCH', json: { archived: true } }), {
+  before: () => kovo.user('alice').fetch('/api/items/' + id),
+});
 `
 
 function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
@@ -205,11 +207,11 @@ const itemHits = (hits: readonly Hit[]): string[] =>
     .filter(h => /^\/api\/items\/[^/]+$/.test(h.path))
     .map(h => `${h.who} ${h.method} ${h.status}`)
 
-describe('DJ2-S5 host choreography around a compact kovo.diff script', () => {
+describe('DJ2-S5 host choreography around a compact kovo.probe script', () => {
   it('the script stays compact: premise hops and the probe, no hand-written control', () => {
     const lines = COMPACT_SCRIPT.trim().split('\n')
     assert.ok(lines.length <= 15, `${lines.length} lines`)
-    assert.doesNotMatch(COMPACT_SCRIPT, /anon|afterRead|control/)
+    assert.doesNotMatch(COMPACT_SCRIPT, /anon|afterRead|kovo\.control\((?!'victimSetup')/)
   })
 
   it('vulnerable twin: host-brokered anon control, stability re-read and readback confirm', async t => {

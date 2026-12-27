@@ -97,7 +97,7 @@ const PROOF = `
     method: 'POST', json: { name: canary },
   }))
   const url = '/items/' + (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.user('owner').fetch(url) });
+  await kovo.control('beforeRead', () => kovo.user('owner').fetch(url));
   await kovo.users.anon.fetch('/items', { method: 'POST', json: { name: 'draft' } });
   await kovo.user('other').fetch(url);
   await kovo.probe(() => kovo.users.anon.fetch(url));

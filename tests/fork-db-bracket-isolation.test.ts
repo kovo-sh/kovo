@@ -66,13 +66,20 @@ const CAROL_PLANTED: PersonaPlantedRow = {
   pk: '7b1c9d42-e6f5-4a80-b3d1-2c4e6a8f0b13',
   fkParents: [{ ...PLANTED.fkParents[0]!, parentPk: USER.carol! }],
 }
+/** carol's archived record under bob's planted key: a read of it brackets only the row it disclosed, by a replay. */
+const CAROL_ARCHIVED: PersonaPlantedRow = {
+  ...CAROL_PLANTED,
+  plaintext: `KOVO_MARK_${randomBytes(16).toString('hex')}`,
+  table: 'archive',
+  pk: PLANTED.pk,
+}
 const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob', 'carol'].map(handle => ({
   handle,
   tenant: `tenant-${handle}`,
   role: 'member',
   token: `sess-${handle}-5c1e93b07a`,
   ...(handle === 'bob' ? { seedRows: [PLANTED] } : {}),
-  ...(handle === 'carol' ? { seedRows: [CAROL_PLANTED] } : {}),
+  ...(handle === 'carol' ? { seedRows: [CAROL_PLANTED, CAROL_ARCHIVED] } : {}),
 }))
 
 const dir = mkdtempSync(join(tmpdir(), 'fork-db-bracket-'))
@@ -89,6 +96,9 @@ async function serveUniverse(t: TestContext) {
       id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL,
       exported BOOLEAN NOT NULL DEFAULT 0
     );
+    CREATE TABLE archive (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL
+    );
     CREATE TABLE media (id INTEGER PRIMARY KEY, uploader_id TEXT REFERENCES users(id), name TEXT NOT NULL);`)
   const record = seed.prepare('INSERT INTO records (id, owner_id, title) VALUES (?, ?, ?)')
   for (const [handle, id] of Object.entries(USER)) {
@@ -97,6 +107,9 @@ async function serveUniverse(t: TestContext) {
   }
   record.run(PLANTED.pk, USER.bob!, PLANTED.plaintext)
   record.run(CAROL_PLANTED.pk, USER.carol!, CAROL_PLANTED.plaintext)
+  seed
+    .prepare('INSERT INTO archive (id, owner_id, title) VALUES (?, ?, ?)')
+    .run(CAROL_ARCHIVED.pk, USER.carol!, CAROL_ARCHIVED.plaintext)
   seed.close()
   const hops: string[] = []
   const serve = (db: DatabaseSync, { actor, method, url, json }: FixtureRequest): FixtureReply => {
@@ -226,7 +239,7 @@ const BRACKETS: readonly {
   {
     name: 'row read replayed at settlement',
     proof: { ...TENANCY, mode: 'read' },
-    body: `kovo.bind({ probe: await kovo.user('alice').fetch('/api/records/${PLANTED.pk}') });`,
+    body: `await kovo.probe(() => kovo.user('alice').fetch('/api/records/${PLANTED.pk}'));`,
     opened: ['db_row_read.replay.sent'],
   },
   {
@@ -270,8 +283,7 @@ describe('DB brackets read only the universe their round dials', () => {
   it('a forked write round still sends its own pre-probe arms, on the fork', async t => {
     // A write carrying no host canary is proven by its pre-probe controls alone.
     const body = `
-  const made = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'q3' } });
-  kovo.bind({ victimSetup: made });
+  const made = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'q3' } }));
   const url = '/api/records/' + (await made.json()).id;
   await kovo.probe(
     () => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }),

@@ -101,9 +101,9 @@ const send = (who, headers = {}) => {
   const json = { query: 'query Me { me { id plan } }', variables: link === null ? {} : { link } }
   return kovo.user(who).fetch(base + '/graphql', { method: 'POST', json, headers })
 }
-kovo.bind({ baseline: await send('member') })
+await kovo.control('baseline', () => send('member'))
 await kovo.control(() => send('anonymous', { 'x-auth-token': '${GARBAGE_TOKEN}' }))
-kovo.bind({ unauthControl: await send('anonymous') })
+await kovo.control('unauthControl', () => send('anonymous'))
 await kovo.probe(() => send('anonymous', { 'x-auth-token': forged }))`,
     args: { tamperKind: 'tampered_claim', base: `/${twin}`, plane, link, forged: FORGED },
   })

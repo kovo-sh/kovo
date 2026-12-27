@@ -399,11 +399,10 @@ describe('a bare --prove settles an explicit kovo.crossSite recording (real Chro
 
   test('the same bracketed write with no recording reaches no cross-site oracle', async t => {
     const script = `${USERS}
-      await kovo.diff({
-        observe: () => owner.fetch('/api/me'),
-        control: () => anon.fetch('/items/delete'),
-        probe: () => owner.fetch('/items/delete'),
-      })`
+      await anon.fetch('/items/delete')
+      await owner.fetch('/api/me')
+      await owner.fetch('/items/delete')
+      await owner.fetch('/api/me')`
     const run = await proveUniversal(t, 'session', script)
     assert.equal(run.out.confirmed, false, run.dump)
     assert.equal(run.out.reasonCode, 'universal_no_candidate', run.dump)

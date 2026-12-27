@@ -161,7 +161,6 @@ function attestedCustody(origin: string): PersonaAuthCustody {
 const disposableSubject = 'const S = kovo.users.disposableUser'
 const disable = (who: Who) =>
   `await kovo.user('owner').fetch('/api/admin/users/${ID[who]}/disable', { method: 'POST', json: {} })`
-const BIND = "kovo.bind({ params: { revocationKind: 'account_disable' } })"
 
 /**
  * One tag-free round: the subject reads `/api/me` (baseline) and `/api/settings` (effectBefore), the owner disables it,
@@ -169,7 +168,6 @@ const BIND = "kovo.bind({ params: { revocationKind: 'account_disable' } })"
  * `disposable`: the subject is the round's vault pool user; `alice`: a shared run persona.
  */
 const roundScript = (subject: 'disposable' | 'alice', prelude = '') => `
-${BIND}
 ${subject === 'disposable' ? disposableSubject : "const S = { fetch: p => kovo.user('alice').fetch(p) }"}
 ${prelude}
 await S.fetch('/api/me')
@@ -183,6 +181,7 @@ async function proveRound(
   t: TestContext,
   twin: 'vulnerable' | 'clean' | 'revoke_refused',
   script: string,
+  args: Readonly<Record<string, string>> = { revocationKind: 'account_disable' },
 ) {
   const app = await serveApp(t, twin)
   const counters: string[] = []
@@ -283,6 +282,7 @@ async function proveRound(
   const out = await host.runProofScript({
     oracle: 'temporal_revocation',
     mode: 'same_surface_reuse',
+    args,
     script,
   })
   const shieldOpenAfter = custody.leases.sessionEndingShared(RUN).size > 0
@@ -361,8 +361,7 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
     const r = await proveRound(
       t,
       'vulnerable',
-      `${BIND}
-${disposableSubject}
+      `${disposableSubject}
 await S.fetch('/api/me')
 await kovo.user('alice').fetch('/api/settings')
 ${disable('alice')}`,
@@ -377,8 +376,8 @@ ${disable('alice')}`,
       t,
       'vulnerable',
       `try { ${disable('alice')} } catch (e) { console.log(String(e).slice(0, 40)) }
-${BIND}
-await kovo.user('alice').fetch('/api/me')`,
+await kovo.probe(() => kovo.user('alice').fetch('/api/me'), { params: { revocationKind: 'account_disable' } })`,
+      {},
     )
     assert.equal(r.out.confirmed, false, r.brief)
     assert.deepEqual(r.refused, [`POST /api/admin/users/${ID.alice}/disable`])

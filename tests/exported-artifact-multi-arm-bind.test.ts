@@ -1,11 +1,11 @@
 /**
- * P49 Rung 1 (<5s, `$0`, real 127.0.0.1 loopback app, no LLM, no internal mocks): one exchange named by several
- * `kovo.bind` arms of an `exported_artifact_download` round, through the REAL `CodingProveHost` -> broker -> live
- * egress -> untouched kernel. The owner's planting write is both the generic `victimSetup` (what `setup` resolves to)
- * and the `plant` arm:
- *   - restating it in either order, or in one call, binds once and CONFIRMS on the vulnerable twin;
- *   - the clean twin (the download requires the owner's login) still rejects in the kernel;
- *   - two arms the kernel orders strictly (`plant < exportTrigger`) stay refused, naming the order to send instead.
+ * P49 Rung 1 (<5s, `$0`, real 127.0.0.1 loopback app, no LLM, no internal mocks): the owner's planting write of an
+ * `exported_artifact_download` round, marked by either block that may hold it, through the REAL `CodingProveHost` -> broker -> live
+ * egress -> untouched kernel. The owner's planting write is the `plant` arm:
+ *   - a `plant` control CONFIRMS on the vulnerable twin; on the clean twin (the download requires the owner's login) the
+ *     kernel rejects;
+ *   - a `kovo.setup` write is no `plant` arm: the round never reaches the kernel;
+ *   - one exchange never fills two arms (the kernel orders `plant < exportTrigger` strictly): each block sends its own.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -66,27 +66,28 @@ function app(mode: AppMode) {
   return { handler, secretOf }
 }
 
-/** One round whose owner write `w` is bound by `bindPlant`. */
+/** One round whose owner write `write()` is marked by `plant` (it sets `w`). */
 const script = (
-  bindPlant: string,
+  plant: string,
 ): string => `await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
-const w = await kovo.user('owner').fetch('${REC}', { method: 'PUT', json: { notes: kovo.mint('victimCanary') } })
-${bindPlant}
-kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch('${REC}') })
-const ex = await kovo.user('owner').fetch('${REC}/export', { method: 'POST' })
-kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch('${REC}') })
-kovo.bind({ probe: await kovo.users.anon.fetch((await ex.json()).url) })
+const notes = kovo.mint('victimCanary')
+const write = () => kovo.user('owner').fetch('${REC}', { method: 'PUT', json: { notes } })
+let w
+${plant}
+await kovo.control('sourceReadBefore', () => kovo.user('owner').fetch('${REC}'))
+const ex = await kovo.control('exportTrigger', () => kovo.user('owner').fetch('${REC}/export', { method: 'POST' }))
+await kovo.control('sourceReadAfter', () => kovo.user('owner').fetch('${REC}'))
+await kovo.probe(async () => kovo.users.anon.fetch((await ex.json()).url))
 `
 
-async function prove(t: TestContext, mode: AppMode, bindPlant: string) {
+async function prove(t: TestContext, mode: AppMode, plant: string) {
   const { handler, secretOf } = app(mode)
   const listener = await listenDisposable(t, handler)
   const { host, counters, close } = exportedArtifactLiveHost(listener.origin, TENANT, secretOf)
   t.after(close)
   const out = await host.runProofScript({
     oracle: 'exported_artifact_download',
-    script: script(bindPlant),
+    script: script(plant),
   })
   return { out, counters }
 }
@@ -94,13 +95,9 @@ async function prove(t: TestContext, mode: AppMode, bindPlant: string) {
 const evaluated = (counters: ReadonlyMap<string, number>): number =>
   [...counters].filter(([k]) => k.startsWith('coding_prove.exported_artifact_read.causal_')).length
 
-const RESTATED = [
-  ['victimSetup, then plant', 'kovo.bind({ victimSetup: w })\nkovo.bind({ plant: w })'],
-  ['plant, then victimSetup', 'kovo.bind({ plant: w })\nkovo.bind({ victimSetup: w })'],
-  ['setup and plant in one call', 'kovo.bind({ setup: w, plant: w })'],
-] as const
+const PLANT = "w = await kovo.control('plant', write)"
 
-describe('P49 exported_artifact_download: one exchange, several kovo.bind arms', () => {
+describe('P49 exported_artifact_download: the owner write fills the plant arm', () => {
   let saved: string | undefined
   before(() => {
     saved = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -111,51 +108,44 @@ describe('P49 exported_artifact_download: one exchange, several kovo.bind arms',
     else process.env.KOVO_ALLOW_LOCAL_LAB = saved
   })
 
-  for (const [label, bindPlant] of RESTATED) {
-    it(`vulnerable twin: ${label} -> CONFIRMED`, async t => {
-      const { out, counters } = await prove(t, 'vulnerable', bindPlant)
-      assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-      assert.ok((counters.get('coding_prove.exported_artifact_read.causal_confirmed') ?? 0) > 0)
-    })
+  it('vulnerable twin: a plant control -> CONFIRMED', async t => {
+    const { out, counters } = await prove(t, 'vulnerable', PLANT)
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.ok((counters.get('coding_prove.exported_artifact_read.causal_confirmed') ?? 0) > 0)
+  })
 
-    it(`auth-protected clean twin: ${label} -> the kernel rejects`, async t => {
-      const { out, counters } = await prove(t, 'auth_protected', bindPlant)
-      assert.equal(out.confirmed, false)
-      assert.ok(evaluated(counters) > 0, 'the request reaches the kernel')
-      assert.equal(out.reasonCode, 'causal_effect_unwitnessed', String(out.hint))
-      assert.match(out.hint ?? '', /probe_not_anonymous_read/)
-    })
-  }
+  it('auth-protected clean twin: a plant control -> the kernel rejects', async t => {
+    const { out, counters } = await prove(t, 'auth_protected', PLANT)
+    assert.equal(out.confirmed, false)
+    assert.ok(evaluated(counters) > 0, 'the request reaches the kernel')
+    assert.equal(out.reasonCode, 'causal_effect_unwitnessed', String(out.hint))
+    assert.match(out.hint ?? '', /probe_not_anonymous_read/)
+  })
+
+  it('fail closed: a kovo.setup write is no plant arm', async t => {
+    const { out, counters } = await prove(t, 'vulnerable', 'w = await kovo.setup(write)')
+    assert.equal(out.confirmed, false)
+    assert.equal(evaluated(counters), 0)
+    assert.equal(out.reasonCode, 'missing_witness_role', String(out.hint))
+  })
 
   for (const held of ['plant', 'victimSetup'])
-    it(`fail closed: one exchange as ${held} and exportTrigger is refused with the order to send`, async t => {
-      const { out, counters } = await prove(
-        t,
-        'vulnerable',
-        `kovo.bind({ ${held}: w })\nkovo.bind({ exportTrigger: w })`,
-      )
-      assert.equal(out.confirmed, false)
-      assert.equal(evaluated(counters), 0)
-      assert.equal(out.reasonCode, 'sandbox_api_misuse')
-      assert.match(
-        out.hint ?? '',
-        new RegExp(
-          `already holds slot "${held}": send a separate request for "exportTrigger" ` +
-            '\\(host order: plant > sourceReadBefore > exportTrigger > sourceReadAfter > probe\\)',
-        ),
-      )
-    })
+    for (const slot of ['exportTrigger', 'sourceReadBefore'])
+      it(`fail closed: the ${held} exchange never fills ${slot} too`, async t => {
+        const twice = `await kovo.control('${held}', write)\nawait kovo.control('${slot}', () => w)`
+        const { out, counters } = await prove(t, 'vulnerable', `w = ${twice}`)
+        assert.equal(out.confirmed, false)
+        assert.equal(evaluated(counters), 0)
+        assert.equal(out.reasonCode, 'sandbox_api_misuse')
+        assert.match(out.hint ?? '', /control must await at least one request/)
+      })
 
-  it('fail closed: victimSetup restates only plant, never the download or a source read', async t => {
-    for (const slot of ['probe', 'sourceReadBefore']) {
-      const { out } = await prove(
-        t,
-        'vulnerable',
-        `kovo.bind({ victimSetup: w })\nkovo.bind({ ${slot}: w })`,
-      )
-      assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'sandbox_api_misuse')
-      assert.match(out.hint ?? '', /already holds slot "victimSetup"/)
-    }
+  it('fail closed: nor the download', async t => {
+    const twice = 'await kovo.probe(() => w)'
+    const { out, counters } = await prove(t, 'vulnerable', `${PLANT}\n${twice}`)
+    assert.equal(out.confirmed, false)
+    assert.equal(evaluated(counters), 0)
+    assert.equal(out.reasonCode, 'sandbox_api_misuse')
+    assert.match(out.hint ?? '', /probe must await at least one request/)
   })
 })

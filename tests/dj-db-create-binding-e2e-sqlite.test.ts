@@ -80,7 +80,7 @@ const PEER_SAVE_WRITE = `
   await kovo.user('principal_a').fetch('/notes', { method: 'POST', form: { title: c } });
   await kovo.user('principal_a').fetch('/notes');
   await kovo.user('principal_a').fetch('/notes');
-  kovo.bind({ attackerBaseline: await kovo.user('principal_d').fetch('/api/notes') });
+  await kovo.control('attackerBaseline', () => kovo.user('principal_d').fetch('/api/notes'));
   await kovo.probe(() => kovo.user('principal_d').fetch('/api/notes/save', {
     method: 'POST', form: { id: String(id), title: kovo.mint('mutationCanary') },
   }));

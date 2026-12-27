@@ -97,19 +97,19 @@ const script = (midWindow: string): string => `
   await kovo.control(() => kovo.user('victim').fetch(url, {
     method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' },
   }))
-  kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
-  kovo.bind({ beforeRead: await kovo.user('victim').fetch(url) })
+  await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }))
+  await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))
   // csrf:'omit': the broker binds no jar token, so the probe carries only what the script wrote (a CORS simple form POST).
   const headers = { origin: 'https://fixture-d.invalid' }
   await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }))
   ${midWindow}
-  kovo.bind({ afterRead: await kovo.user('victim').fetch(url) })`
+  await kovo.control('afterRead', () => kovo.user('victim').fetch(url))`
 
 /** Same-origin valid-token write of the probe's canary. */
 const TOKEN_WRITE =
   "await kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: c } })"
 const UNTAGGED_TOKEN_WRITE = TOKEN_WRITE
-const SECOND_CONTROL_WRITE = `kovo.bind({ control: ${TOKEN_WRITE} })`
+const SECOND_CONTROL_WRITE = `await kovo.control(() => ${TOKEN_WRITE.replace('await ', '')})`
 
 describe('csrf_bypass vetoes an uncited mutation inside the readback window', () => {
   it('clean-twin positive: the probe-only round confirms on the vulnerable twin, not on the clean twin', async t => {
@@ -127,13 +127,13 @@ describe('csrf_bypass vetoes an uncited mutation inside the readback window', ()
     assert.match(String(out.reasonCode), /intervening_mutation/, brief(out))
   })
 
-  it('a second role:control valid-token write of the canary inside the window never confirms (0 FP)', async t => {
+  it('a second control valid-token write of the canary inside the window never confirms (0 FP)', async t => {
     const prove = await runtimeFor(t)
     const out = await prove(script(SECOND_CONTROL_WRITE), 'clean')
     assert.equal(out.confirmed, false, `clean twin + second control in window: ${brief(out)}`)
-    // ASJ-C3: two same-operation role:'control' writes have no one causal receipt, so the host refuses before the
-    // kernel (the untagged twin above keeps pinning the kernel's own `intervening_mutation` veto).
-    assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
-    assert.match(String(out.hint), /control slot sent 2 requests \(2 state-changing\)/, brief(out))
+    // The control slot holds one request sent before the probe: the block is refused before its write leaves (the
+    // untagged twin above keeps pinning the kernel's own `intervening_mutation` veto).
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', brief(out))
+    assert.match(String(out.hint), /kovo\.control: ran after kovo\.probe/, brief(out))
   })
 })

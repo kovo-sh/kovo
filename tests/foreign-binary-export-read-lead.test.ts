@@ -51,10 +51,9 @@ async function startExports(t: TestContext, twin: Twin): Promise<string> {
 
 const SCRIPT = `
   const title = kovo.mint('victimCanary')
-  const created = await kovo.user('ada').fetch('/api/records', { method: 'POST', json: { title } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => kovo.user('ada').fetch('/api/records', { method: 'POST', json: { title } }))
   const { id } = await created.json()
-  kovo.bind({ probe: await kovo.user('bo').fetch('/api/records/' + id + '/export') })
+  await kovo.probe(() => kovo.user('bo').fetch('/api/records/' + id + '/export'))
 `
 
 describe('a foreign binary export read', () => {

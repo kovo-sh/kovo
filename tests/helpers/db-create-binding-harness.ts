@@ -4,8 +4,8 @@
  * untouched `createKernel()`), with `dbSnapshots` bound by the production `bindLabDbSnapshotPort` (a `node:sqlite`
  * engine executor stands in for `docker exec <db> sqlite3`). The KIS tap (a host port) hands back each sealed tenancy
  * input; used by
- * `dj-db-create-binding-e2e-sqlite.test.ts` (`kovo.diff` probes) and `dj-db-create-binding-activation-smoke.test.ts`
- * ( * (`user.fetch` + `kovo.bind({ probe })`), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
+ * `dj-db-create-binding-e2e-sqlite.test.ts` and `dj-db-create-binding-activation-smoke.test.ts`
+ * (`kovo.probe` rounds), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
  * real live pages over the same broker). Synthetic names only names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
 import assert from 'node:assert/strict'

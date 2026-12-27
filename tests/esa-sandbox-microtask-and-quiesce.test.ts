@@ -151,18 +151,18 @@ async function countRealmDrains(t: TestContext): Promise<() => number> {
 }
 
 describe('a running realm drain schedules no second drain', () => {
-  it('a round of three user.fetch calls and one kovo.prove makes 5 drains (7 when an in-drain settlement scheduled another)', async t => {
+  it('a round of four user.fetch calls makes 5 drains (9 when an in-drain settlement scheduled another)', async t => {
     const sent: string[] = []
     const host = instantHost(sent)
     const drains = await countRealmDrains(t)
     await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `await kovo.user('alice').fetch('/a'); await kovo.user('alice').fetch('/b')
-        const probe = await kovo.user('alice').fetch('/c'); await kovo.prove({ probe })`,
+        await kovo.user('alice').fetch('/c'); await kovo.user('alice').fetch('/d')`,
       timeoutMs: 5_000,
     })
-    assert.deepEqual(sent.slice(0, 3), ['/a', '/b', '/c'])
-    // n + 2 for n calls: the script start, one per call, and the round's last settlement (it was 2n + 1).
+    assert.deepEqual(sent.slice(0, 4), ['/a', '/b', '/c', '/d'])
+    // n + 1 for n calls: the script start and one per call (it was 2n + 1).
     assert.equal(drains(), 5)
   })
 

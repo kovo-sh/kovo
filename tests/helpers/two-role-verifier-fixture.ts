@@ -458,12 +458,11 @@ export const unarmedWriteScript = (method: string, path: string): string => `
   const item = '/api/invoices/${SEEDED.invoice}';
   const rename = title => kovo.user('owner').fetch(item, { method: 'PATCH', json: { title } });
   const read = () => kovo.user('owner').fetch(item);
-  const victimSetup = await rename('first');
+  await kovo.control('victimSetup', () => rename('first'));
   await rename('second');
-  const beforeRead = await read();
-  const probe = await kovo.user('member').fetch('${path}', { method: '${method}', json: { title: 'renamed' } });
-  const afterRead = await read();
-  kovo.bind({ victimSetup, beforeRead, probe, afterRead });`
+  await kovo.probe(() => kovo.user('member').fetch('${path}', { method: '${method}', json: { title: 'renamed' } }), {
+    observe: read,
+  });`
 
 // ---------------------------------------------------------------------------------------------------------------------
 // One run over the fixture: prove, post leads, close

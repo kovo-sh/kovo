@@ -316,11 +316,11 @@ async function prove(t: Pick<TestContext, 'after'>, peerSelfWrite: boolean) {
     : ''
   const script = `
     ${selfWrite}
-    const created = await kovo.user('bob').fetch('/api/items', { method: 'POST', json: {} }); kovo.bind({ victimSetup: created });
+    const created = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/items', { method: 'POST', json: {} }));
     const id = (await created.json()).id;
-    kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/items/' + id, { headers: { 'x-fixture-view': 'compact' } }) });
+    await kovo.control('beforeRead', () => kovo.user('bob').fetch('/api/items/' + id, { headers: { 'x-fixture-view': 'compact' } }));
     await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, { method: 'PATCH', json: { archived: true } }));
-    kovo.bind({ afterRead: await kovo.user('bob').fetch('/api/items/' + id) });
+    await kovo.control('afterRead', () => kovo.user('bob').fetch('/api/items/' + id));
   `
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
   return { out, counters, seen }

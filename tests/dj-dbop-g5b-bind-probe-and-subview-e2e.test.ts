@@ -1,7 +1,8 @@
 /**
- * DJ-DB-OWNERSHIP-PLANE G5b end-to-end (<5s, `$0`, Rung 1): a `kovo.bind({ probe: await user.fetch(...) })` read (no
- * `kovo.diff`) settles on the host's DB read bracket. The script's probe is sent before any bracket can open, so at
- * settlement (`choreography/families/tenancy.choreography.ts` -> `settleBracketedDbRowRead` -> `replayBracketedDbRowRead`) the host replays
+ * DJ-DB-OWNERSHIP-PLANE G5b end-to-end (<5s, `$0`, Rung 1): a `kovo.probe` read whose key two planted
+ * rows answer settles on the host's DB read bracket. The probe's own pre-window cannot name the one row, so it opens no
+ * bracket; at settlement (`choreography/families/tenancy.choreography.ts` -> `settleBracketedDbRowRead` ->
+ * `replayBracketedDbRowRead`) the host replays
  * it once, byte-exact as its own actor, as the round's `probe` hop: `sPre`, anon + third-tenant replays, the replay,
  * `sPost`, the peer's slot-scoped own-row run, judged by the untouched `evaluateDbRowReadStage`.
  * A real SQLite lab DB behind a real 127.0.0.1 app, the real `RequestBroker`, `HostFactLog`, `createKernel()`, and the
@@ -67,6 +68,11 @@ const IDS = Object.keys(PERSONAS) as PersonaId[]
 /** A production host DB-plant marker (a 16-byte draw as 32 hex: the kernel's canary entropy bar). */
 const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
 const M = { bob: marker(), carol: marker(), alice: marker() }
+/**
+ * carol's planted drafts, keyed like each note a script reads (bob's planted 1, a fresh note's 10 / 11): two located rows
+ * answer the key, so no bracket opens around the script's own probe and only the row it disclosed is replayed.
+ */
+const DRAFTS: ReadonlyMap<string, string> = new Map(['1', '10', '11'].map(pk => [pk, marker()]))
 
 const dir = mkdtempSync(join(tmpdir(), 'dj-dbop-g5b-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -78,9 +84,11 @@ function seedDb(): string {
   db.exec(`
     CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, email TEXT NOT NULL);
     CREATE TABLE notes (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL);
+    CREATE TABLE drafts (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL);
     INSERT INTO users (id, username, email) VALUES
       (101, 'alice', 'alice@tenant-a.test'), (102, 'bob', 'bob@tenant-b.test'), (103, 'carol', 'carol@tenant-c.test');
     INSERT INTO notes (id, owner_id, title) VALUES (1, 102, '${M.bob}'), (3, 103, '${M.carol}'), (9, 101, '${M.alice}');
+    INSERT INTO drafts (id, owner_id, title) VALUES ${[...DRAFTS].map(([pk, title]) => `(${pk}, 103, '${title}')`).join(', ')};
   `)
   db.close()
   return file
@@ -209,12 +217,17 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
   } as ResolvedPersona
 }
 
-/** A sealed lab `DbPlant` custody row of `owner`'s note (bundle-time `owned` walk under its user row). */
-function plantedNote(owner: PersonaId, pk: string, plaintext: string): PersonaPlantedRow {
+/** A sealed lab `DbPlant` custody row of `owner`'s note or draft (bundle-time `owned` walk under its user row). */
+function planted(
+  owner: PersonaId,
+  pk: string,
+  plaintext: string,
+  table: 'notes' | 'drafts' = 'notes',
+): PersonaPlantedRow {
   const parentPk = String(PERSONAS[owner].user)
   return {
     plaintext,
-    table: 'notes',
+    table,
     pkCol: 'id',
     markerCol: 'title',
     pk,
@@ -260,9 +273,12 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string) 
     },
   }
   const seedRows: Record<PersonaId, readonly PersonaPlantedRow[]> = {
-    principal_a: [plantedNote('principal_a', '9', M.alice)],
-    principal_b: [plantedNote('principal_b', '1', M.bob)],
-    principal_c: [plantedNote('principal_c', '3', M.carol)],
+    principal_a: [planted('principal_a', '9', M.alice)],
+    principal_b: [planted('principal_b', '1', M.bob)],
+    principal_c: [
+      planted('principal_c', '3', M.carol),
+      ...[...DRAFTS].map(([pk, title]) => planted('principal_c', pk, title, 'drafts')),
+    ],
   }
   let seq = 0
   const host = createCodingProveHost({
@@ -325,14 +341,15 @@ const dump = (r: Proved): string =>
 const count = (r: Proved, name: string): number =>
   r.counters.get(`coding_prove.db_row_read.${name}`) ?? 0
 
-/** Both rounds replayed the bound probe inside the host's DB read bracket and confirmed on the kernel's read stage. */
+/** Both rounds replayed the probe inside the host's DB read bracket and confirmed on the kernel's read stage. */
 function assertConfirmedTwice(r: Proved): void {
   assert.equal(r.out.confirmed, true, dump(r))
   for (const c of ['replay.sent', 'opened', 'sPre.complete', 'sPost.complete', 'peer_own_sent'])
     assert.equal(count(r, c), 2, `${c}: ${dump(r)}`)
   assert.equal(count(r, 'confirmed'), 2, dump(r))
-  // G7: one canary locate per replayed round (never a second one in the replay's own pre-window).
-  assert.equal(r.locates(), 2, dump(r))
+  // G7: two canary locates per round, the probe's pre-window's and the replay's (never one more in the replay's own).
+  assert.equal(count(r, 'unaddressed'), 2, dump(r))
+  assert.equal(r.locates(), 4, dump(r))
 }
 
 /** Not confirmed, the DB read plane never confirmed, and it named exactly `counter`. */
@@ -342,9 +359,9 @@ function assertRefused(r: Proved, counter: string): void {
   assert.ok(count(r, counter) >= 1, `${counter} missing: ${dump(r)}`)
 }
 
-/** `principal_a`'s `kovo.bind` read probe (no `kovo.diff`): the host replays it at settlement. */
+/** `principal_a`'s read probe: the host replays it at settlement. */
 const bindRead = (target: string, opts = ''): string =>
-  `kovo.bind({ probe: await kovo.user('principal_a').fetch(${target}${opts === '' ? '' : `, ${opts}`}) });`
+  `await kovo.probe(() => kovo.user('principal_a').fetch(${target}${opts === '' ? '' : `, ${opts}`}));`
 /** bob's PRG form create carrying his default-format victim canary (303, no readback), then alice's bound sub-view read. */
 const FRESH_SUBVIEW = `
   const c = kovo.mint('victimCanary');
@@ -352,7 +369,7 @@ const FRESH_SUBVIEW = `
   const id = created.headers['location'].split('/').pop();
   ${bindRead("'/groups/6/notes/' + id + '/edit'")}`
 
-describe('DJ-DB-OWNERSHIP-PLANE G5b: a kovo.bind read probe is replayed inside the DB read bracket', () => {
+describe('DJ-DB-OWNERSHIP-PLANE G5b: a read probe no bracket opened around is replayed inside the DB read bracket', () => {
   it('TP-bind-1: a terminal small-int read of bob’s planted note confirms (2/2 rounds)', async t => {
     assertConfirmedTwice(await prove(t, 'vulnerable', bindRead("'/api/notes/1'")))
   })

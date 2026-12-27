@@ -241,14 +241,13 @@ await kovo.prove({ setup: created, probe: () => kovo.user('bob').fetch('/api/v2/
 const NOISY_INVOICE = `function memoOf(body) { return body.memo }
 const res = await kovo.user('alice').fetch('/billing/invoices/512')
 console.log(memoOf(await res.json()), res.headers.get('etag').length)
-await kovo.prove({
-  observe: () => kovo.user('alice').fetch('/billing/invoices/512'),
-  probe: () => kovo.user('bob').fetch('/billing/invoices/512', { method: 'PATCH', json: { memo: String(kovo.mint('mutationCanary')) } }),
-})`
+await kovo.probe(
+  () => kovo.user('bob').fetch('/billing/invoices/512', { method: 'PATCH', json: { memo: String(kovo.mint('mutationCanary')) } }),
+  { observe: () => kovo.user('alice').fetch('/billing/invoices/512') },
+)`
 /** An axios idiom on the kovo global: SDK misuse the host refuses (pre-kernel attrition). */
-const MISUSE_RBAC = `await kovo.prove({
+const MISUSE_RBAC = `await kovo.probe(() => kovo.patch('alice', '/api/projects/7', { title: 'renamed' }), {
   before: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
-  probe: () => kovo.patch('alice', '/api/projects/7', { title: 'renamed' }),
   after: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
 })`
 /** A sentence only one prover decision's story holds -> the reply it gets; every other prompt gets `HOLDS`. */

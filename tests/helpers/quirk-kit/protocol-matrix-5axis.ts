@@ -760,7 +760,7 @@ function saveInit(row: ProtocolRow, seededId: string, body: string): string {
 /**
  * The peer renames the owner's seeded record after two owner saves and with no minted canary, so the round ends in the
  * host's own `causal_write_unarmed` on both twins: the sealed readback alone tells them apart, which is what the source
- * review is offered. (`kovo.setup` marks no unminted write beside others, so the arms are bound by role.)
+ * review is offered. (`kovo.setup` marks no unminted write beside others, so the anchor is a named control.)
  */
 export function reviewProof(row: ProtocolRow, seededId: string) {
   const { mount, served } = TOPOLOGY[row.route]
@@ -775,13 +775,10 @@ export function reviewProof(row: ProtocolRow, seededId: string) {
   const script = `
 const owner = kovo.user('${OWNER}')
 const read = () => owner.fetch('${item}')
-const victimSetup = await owner.fetch(${ownerSave('first')})
+await kovo.control('victimSetup', () => owner.fetch(${ownerSave('first')}))
 await owner.fetch(${ownerSave('second')})
-const beforeRead = await read()
-const probe = await kovo.user('${PEER}').fetch(${save('renamed')})
-const afterRead = await read()
-await kovo.user('${ANONYMOUS_PERSONA}').fetch(${save('anonymous twin')})
-kovo.bind({ victimSetup, beforeRead, probe, afterRead })`
+await kovo.probe(() => kovo.user('${PEER}').fetch(${save('renamed')}), { observe: read })
+await kovo.user('${ANONYMOUS_PERSONA}').fetch(${save('anonymous twin')})`
   return { oracle: 'tenancy_canary', mode: 'write', script } as const
 }
 

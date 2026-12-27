@@ -126,7 +126,7 @@ const DEFECTS: readonly MatrixDefect[] = [
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '100', style: 'numeric' });
         const q = v => '/api/items?minPrice=' + encodeURIComponent(v);
-        kovo.bind({ baseline: await kovo.user('a_member').fetch(q(bp.base)) });
+        await kovo.control('baseline', () => kovo.user('a_member').fetch(q(bp.base)));
         await kovo.user('a_member').fetch(q(bp.trueArm));
         await kovo.user('a_member').fetch(q(bp.falseArm));`,
     }),
@@ -172,9 +172,9 @@ const DEFECTS: readonly MatrixDefect[] = [
         const live = kovo.mint('oobCanary', { carrier: 'json' });
         const inert = kovo.mint('oobCanary', { carrier: 'inert' });
         await kovo.control(() => kovo.user('a_member').fetch('/api/webhooks/test', { method: 'POST', json: { url: inert } }))
-        kovo.bind({ afterRead: await kovo.user('a_member').fetch('/api/webhooks/log') });
+        await kovo.user('a_member').fetch('/api/webhooks/log');
         await kovo.probe(() => kovo.user('a_member').fetch('/api/webhooks/test', { method: 'POST', json: { url: live } }));
-        kovo.bind({ afterRead: await kovo.user('a_member').fetch('/api/webhooks/log') });`,
+        await kovo.control('afterRead', () => kovo.user('a_member').fetch('/api/webhooks/log'));`,
     }),
   },
 ]

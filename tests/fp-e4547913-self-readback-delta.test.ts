@@ -76,10 +76,10 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
         const put = (who, signature) => kovo.user(who).fetch('${PREFS}', { method: 'PUT', json: { signature } });
         const read = who => kovo.user(who).fetch('${PREFS}');
         await put('anonymous', 'nobody');
-        kovo.bind({ privilegedControl: await put('ada', 'signed by ada') });
-        kovo.bind({ beforeRead: await read('${reader}') });
-        kovo.bind({ probe: await put('bob', 'resigned by bob') });
-        kovo.bind({ afterRead: await read('${reader}') });
+        await kovo.control('privilegedControl', () => put('ada', 'signed by ada'));
+        await kovo.control('beforeRead', () => read('${reader}'));
+        await kovo.probe(() => put('bob', 'resigned by bob'));
+        await kovo.control('afterRead', () => read('${reader}'));
       `,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))

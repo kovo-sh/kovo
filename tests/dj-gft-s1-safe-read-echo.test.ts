@@ -437,7 +437,7 @@ async function liveRound(
   return { confirmed: out.confirmed, reasonCode: out.confirmed ? null : out.reasonCode }
 }
 const OWNER_READ = `const v = kovo.mint('victimCanary')
-kovo.bind({ victimSetup: await kovo.user('principal_b').fetch('/api/loans', { method: 'POST', json: { title: v } }) })`
+await kovo.setup(() => kovo.user('principal_b').fetch('/api/loans', { method: 'POST', json: { title: v } }))`
 const ANON = `await kovo.users.anon.fetch('${LOAN}')`
 const bGet = (u: string, method = 'GET') =>
   `await kovo.user('principal_b').fetch('${u}', { method: '${method}' })`

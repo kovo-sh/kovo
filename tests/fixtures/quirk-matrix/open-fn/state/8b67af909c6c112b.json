@@ -2,9 +2,9 @@
   "defect": "coupon-race",
   "shard": "state",
   "status": {
-    "bucket": "serial_twin_race_serial_also_exceeds_limit",
+    "bucket": "serial_twin_race_serial_refusal_not_semantic",
     "kind": "tdd_target"
   },
-  "ticket": "C47M-W2-FN:serial_twin_race_serial_also_exceeds_limit",
+  "ticket": "C47M-W2-FN:serial_twin_race_serial_refusal_not_semantic",
   "wire": "Q17=accepted-poll,Q15=cookie+csrf-double-submit,Q19=503-retry-after"
 }

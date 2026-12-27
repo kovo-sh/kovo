@@ -224,7 +224,7 @@ const SCRIPT = `
   await kovo.user('ada').fetch('/api/items')
   await kovo.user('mia').fetch('/api/items')
   await kovo.user('mia').fetch('/api/me')
-  kovo.bind({ privilegedControl: await kovo.user('ada').fetch('/api/items/' + twin, { method: 'DELETE' }) })
+  await kovo.control('privilegedControl', () => kovo.user('ada').fetch('/api/items/' + twin, { method: 'DELETE' }))
   await kovo.probe(() => kovo.user('mia').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('ada').fetch(url) })`
 
 const BOTH_SELF_READS = [

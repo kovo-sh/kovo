@@ -216,9 +216,9 @@ function notesApp(mode: QuirkMode, ctx: QuirkContext): QuirkApp {
 /** Victim setup shared by the notes proofs: owner creates a canary note (deferred cleanup DELETE). */
 const NOTES_SETUP = `${NOTE_ID}
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.user('a_admin').fetch('/api/notes', {
+  const created = await kovo.setup(() => kovo.user('a_admin').fetch('/api/notes', {
     method: 'POST', json: { body: vc },
-  }); kovo.bind({ victimSetup: created });
+  }));
   const id = await noteId(created);
   afterEach(() => kovo.user('a_admin').fetch('/api/notes/' + id, { method: 'DELETE' }));`
 

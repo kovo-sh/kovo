@@ -216,10 +216,9 @@ async function prove(
     const own = (await (await gql('alice', 'CreateWorkspace', { name: 'mine' })).json()).data.createWorkspace.id;
     const w = (await (await gql('bob', 'CreateWorkspace', { name: 'main' })).json()).data.createWorkspace.id;
     const created = await kovo.setup(() => gql('bob', 'CreateRecord', { w, body: canary }));
-    ${setup === 'create' ? '' : ''}
     const r = (await created.json()).data.createRecord.id;
-    const read = await gql('bob', 'WorkspaceRecord', { w, r });
-    ${setup === 'read' ? 'kovo.bind({ victimSetup: read });' : ''}
+    const read = () => gql('bob', 'WorkspaceRecord', { w, r });
+    await ${setup === 'read' ? "kovo.control('victimSetup', read)" : 'read()'};
     await kovo.probe(() => gql('alice', 'WorkspaceRecord', { w: own, r }));
   `
   const out = await host.runProofScript({ oracle, mode: 'read', script })

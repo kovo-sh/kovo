@@ -254,11 +254,10 @@ describe('ambiguous request targets', () => {
         args: { base: `/${twin}/static/`, webRoot: WEB_ROOT },
         script: `
           const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-          const read = async (name, role) =>
-            kovo.bind({ [role]: await kovo.user('member').fetch(kovo.args.base + name) })
-          await read('index.txt', 'baseline')
-          await read('notes.txt', 'benignControl')
-          await read('..%2f'.repeat(12) + s.path.slice(1).replaceAll('/', '%2f'), 'variant')
+          const read = name => kovo.user('member').fetch(kovo.args.base + name)
+          await kovo.control('baseline', () => read('index.txt'))
+          await kovo.control('benignControl', () => read('notes.txt'))
+          await kovo.probe(() => read('..%2f'.repeat(12) + s.path.slice(1).replaceAll('/', '%2f')))
         `,
       })
       assert.equal(out.confirmed, twin === 'vuln', JSON.stringify([out.reasonCode, out.hint]))
@@ -409,8 +408,8 @@ describe('server-side code in an upload', () => {
           const m = kovo.mint('mathChallenge', { openDelim: '<%= ', closeDelim: ' %>' })
           const up = text => kovo.user('member').fetch(kovo.args.url, { method: 'PUT',
             headers: { 'content-type': 'text/plain' }, bodyBase64: btoa(text) })
-          kovo.bind({ benignControl: await up(m.benign) })
-          kovo.bind({ probe: await up(m.expr) })
+          await kovo.control('benignControl', () => up(m.benign))
+          await kovo.probe(() => up(m.expr))
         `,
       })
       assert.ok(received.length > seen + 1, 'the challenge upload reached the wire')
@@ -427,13 +426,16 @@ describe('server-side code in an upload', () => {
           const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-upload' })
           const c = kovo.mint('blindExecChallenge',
             { template: "<% File.write('" + s.dir + "/k', {a}*{b}) %>" })
-          const up = async (value, role) => kovo.bind({ [role]: await kovo.user('member').fetch(kovo.args.url, {
+          const up = value => kovo.user('member').fetch(kovo.args.url, {
             method: 'POST',
-            multipart: [{ name: 'file', filename: 'page.erb', contentType: 'text/plain', value }] }) })
+            multipart: [{ name: 'file', filename: 'page.erb', contentType: 'text/plain', value }] })
           kovo.mint('fsSnapshot')
-          await up(c.control, 'control')
+          await kovo.control(() => up(c.control))
           kovo.mint('fsSnapshot')
-          for (const e of [c.exprA, c.exprB]) { await up(e, 'probe'); kovo.mint('fsSnapshot') }
+          await up(c.exprA)
+          kovo.mint('fsSnapshot')
+          await kovo.probe(() => up(c.exprB))
+          kovo.mint('fsSnapshot')
         `,
       })
       assert.ok(received.length >= seen + 3, 'the control and both challenges reached the wire')

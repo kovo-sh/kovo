@@ -506,10 +506,10 @@ describe('host settlement of templated and staged writes (real mount, unmocked k
     const post = (path, json) => kovo.users.anon.fetch(path, { method: 'POST', json })
     kovo.mint('fsSnapshot')
     const a = await post('/upload', { data: 'benign' })
-    kovo.bind({ benignControl: await post('/process', { draft: (await a.json()).draft, dest: 'a.txt' }) })
+    await kovo.control('benignControl', async () => post('/process', { draft: (await a.json()).draft, dest: 'a.txt' }))
     kovo.mint('fsSnapshot')
     const b = await post('/upload', { data: s.nonce })
-    kovo.bind({ variant: await post('/process', { draft: (await b.json()).draft, dest: s.dir + '/k.txt' }) })
+    await kovo.probe(async () => post('/process', { draft: (await b.json()).draft, dest: s.dir + '/k.txt' }))
     kovo.mint('fsSnapshot')
   `
   test('TP twin: a two-stage templated write out of root settles as confirmed', async () => {

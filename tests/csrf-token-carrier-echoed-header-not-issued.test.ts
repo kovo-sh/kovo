@@ -134,9 +134,9 @@ const script = (token: string, probeFields: string): string => `
   await kovo.control(() => kovo.user('victim').fetch(url, {
     method: 'POST', json: { name: 'ctl-name-1', locale: boot.locale, _csrf: token }, csrf: 'omit',
   }))
-  kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, {
+  await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, {
     method: 'POST', json: { name: 'anon-name-1', locale: 'locale-fr-52', ...(${probeFields}) }, csrf: 'omit',
-  }) })
+  }))
   const headers = { origin: 'https://fixture-e.invalid', 'content-type': 'text/plain' }
   await kovo.probe(
     () => kovo.user('victim').fetch(url, {

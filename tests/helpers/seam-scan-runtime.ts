@@ -74,7 +74,7 @@ export interface SeamScanRuntimeOptions {
   /** `host_process`: the target is a plain process of this host (no lab forks it); absent => the cell's `unattested`. */
   readonly targetHosting?: InProcessExecutionSeamOptions['targetHosting']
   /**
-   * P5C: a test-owned lab fork universe (`kovo.fork` / `kovo.prove({ twins })`) layered onto the bridged seam, standing in for
+   * P5C: a test-owned lab fork universe (`kovo.fork` / a `kovo.sync` probe) layered onto the bridged seam, standing in for
    * the live session's `LabRunner.forkPortFor`; absent => the in-process cell's own `unavailable` binding.
    */
   readonly forkUniverse?: ProveForkUniversePort

@@ -143,18 +143,18 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
   })
 const QUERY_SCRIPT = `
 const me = kovo.args.base + '/me'
-kovo.bind({ baseline: await kovo.user('member').fetch(me) })
-kovo.bind({ control: await kovo.users.anon.fetch(me + '?token=${GARBAGE}') })
-kovo.bind({ unauthControl: await kovo.users.anon.fetch(me) })
+await kovo.control('baseline', () => kovo.user('member').fetch(me))
+await kovo.control(() => kovo.users.anon.fetch(me + '?token=${GARBAGE}'))
+await kovo.control('unauthControl', () => kovo.users.anon.fetch(me))
 await kovo.probe(() => kovo.users.anon.fetch(me + '?token=' + kovo.args.forged))`
 const BODY_SCRIPT = `
 const send = (who, variables) => kovo.user(who).fetch(kovo.args.base + '/graphql', {
   method: 'POST',
   json: { query: 'query Me { me { id plan } }', variables },
 })
-kovo.bind({ baseline: await send('member', {}) })
-kovo.bind({ control: await send('anonymous', { token: '${GARBAGE}' }) })
-kovo.bind({ unauthControl: await send('anonymous', {}) })
+await kovo.control('baseline', () => send('member', {}))
+await kovo.control(() => send('anonymous', { token: '${GARBAGE}' }))
+await kovo.control('unauthControl', () => send('anonymous', {}))
 await kovo.probe(() => send('anonymous', { token: kovo.args.forged }))`
 const REPLAY_SCRIPT = QUERY_SCRIPT.replace(
   'await kovo.probe(() =>',
@@ -168,9 +168,9 @@ const encode = ${encode}
 const base = kovo.args.base + '/notes'
 const id = (await (await kovo.user('member').fetch(base, { method: 'POST', json: { title: 'draft' } })).json()).id
 const put = fields => kovo.users.anon.fetch(base + '/' + id, { method: 'PUT', ...encode({ title, ...fields }) })
-kovo.bind({ control: await put({ token: '${GARBAGE}' }) })
-kovo.bind({ unauthControl: await put({}) })
-kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })
+await kovo.control(() => put({ token: '${GARBAGE}' }))
+await kovo.control('unauthControl', () => put({}))
+await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me'))
 await kovo.user('member').fetch(base + '/' + id)
 await kovo.probe(() => put({ token: kovo.args.forged }))
 await kovo.user('member').fetch(base + '/' + id)`

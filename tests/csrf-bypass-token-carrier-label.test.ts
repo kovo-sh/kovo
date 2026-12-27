@@ -134,7 +134,7 @@ const headerTokenScript = (probeHeaders: string): string => `
   const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf')).json()).token
   const ctl = { 'x-csrf-token': token }
   await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1', note: 'a' } }))
-  kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1', note: 'b' } }) })
+  await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1', note: 'b' } }))
   const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain', ...(${probeHeaders}) }
   await kovo.probe(
     () => kovo.user('victim').fetch(url, { method: 'POST', headers, body: JSON.stringify({ displayName: c, note: 'b' }), csrf: 'omit' }),
@@ -201,9 +201,9 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const html = (await (await kovo.user('victim').fetch(kovo.args.base + '/form')).text())
       const token = /value="([^"]+)"/.exec(html)[1]
       await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', form: { displayName: 'ctl-name-1', _csrf: token } }))
-      kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, {
+      await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, {
         method: 'POST', form: { displayName: 'anon-name-1', ...(${probeForm}) },
-      }) })
+      }))
       const headers = { origin: 'https://fixture-d.invalid' }
       await kovo.probe(
         () => kovo.user('victim').fetch(url, { method: 'POST', form: { displayName: c, ...(${probeForm}) }, headers, csrf: 'omit' }),
@@ -232,7 +232,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
         const url = kovo.args.base + '/profile'
         const token = /value="([^"]+)"/.exec((await (await kovo.user('victim').fetch(kovo.args.base + '/form')).text()))[1]
         await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', form: { displayName: 'ctl-name-1', _csrf: token } }))
-        kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
+        await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }))
         const headers = { origin: 'https://fixture-d.invalid' }
         await kovo.probe(
           () => kovo.user('victim').fetch(url, { method: 'POST', form: { displayName: c }, headers, csrf: 'omit' }),
@@ -253,7 +253,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.control(() => kovo.user('victim').fetch(url, {
         method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1' }, csrf: 'omit',
       }))
-      kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+      await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }))
       const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
       await kovo.probe(
         () => kovo.user('victim').fetch(url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }),
@@ -281,7 +281,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.control(() => kovo.user('victim').fetch(url, {
         method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1' }, csrf: 'omit',
       }))
-      kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+      await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }))
       const headers = { origin: 'https://fixture-d.invalid', 'x-csrf-token': '${CSRF_TOKEN}', 'x-trace': 'trace-probe-2' }
       await kovo.probe(
         () => kovo.user('victim').fetch(url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }),
@@ -316,7 +316,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.control(() => kovo.user('victim').fetch(url, {
         method: 'POST', headers: ctl, json: { displayName: echoed }, csrf: 'omit',
       }))
-      kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+      await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }))
       const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain', 'x-csrf-token': '${CSRF_TOKEN}' }
       await kovo.probe(
         () => kovo.user('victim').fetch(url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }),
@@ -346,7 +346,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.control(() => kovo.user('victim').fetch(url, {
         method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, csrf: 'omit',
       }))
-      kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+      await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }))
       const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
       await kovo.probe(
         () => kovo.user('victim').fetch(url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }),
@@ -374,7 +374,9 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       await kovo.control(() => kovo.user('victim').fetch(url, {
         method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' },
       }))
-      kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1', _csrf: token } }) })
+      await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, {
+        method: 'POST', json: { displayName: 'anon-name-1', _csrf: token },
+      }))
       const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
       await kovo.probe(
         () => kovo.user('victim').fetch(url, {
@@ -409,7 +411,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf')).json()).token
       const theme = ${echo}
       await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', json: { displayName: 'n1', theme, _csrf: token } }))
-      kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1', theme } }) })
+      await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1', theme } }))
       const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
       await kovo.probe(
         () => kovo.user('victim').fetch(url, { method: 'POST', body: JSON.stringify({ displayName: c, theme }), headers, csrf: 'omit' }),

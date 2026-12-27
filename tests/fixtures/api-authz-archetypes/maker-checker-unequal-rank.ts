@@ -73,9 +73,9 @@ export const scenario: ArchetypeScenario = {
       });
       await kovo.user('checker_a').fetch('/api/payouts/ledger');
       await kovo.user('maker_a').fetch('/api/payouts/ledger');
-      kovo.bind({ privilegedControl: await kovo.user('checker_a').fetch('/api/payouts/p-901/approval', {
+      await kovo.control('privilegedControl', () => kovo.user('checker_a').fetch('/api/payouts/p-901/approval', {
         method: 'PUT', json: { status: 'pending' },
-      }) });
+      }));
       const note = kovo.mint('mutationCanary');
       await kovo.probe(() => kovo.user('maker_a').fetch('/api/payouts/p-901/approval', {
         method: 'PUT', json: { status: 'approved', approvalNote: note },

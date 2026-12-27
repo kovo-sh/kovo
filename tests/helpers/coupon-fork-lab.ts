@@ -166,12 +166,11 @@ export function assertRacedForks({
 }
 
 export const RACE_TWINS = `
-  kovo.bind({ params: { statePath: '/coupon/balance' } })
   const principal = kovo.personas.find(p => p.authenticated)
   const read = c => principal.fetch('/coupon?code=' + c.code)
   const redeem = c => () => principal.fetch('/redeem', { method: 'POST', json: { code: c.code } })
   await kovo.setup(() => principal.fetch('/coupons', { method: 'POST', json: {} }).then(r => r.json()))
-  await kovo.probe(c => kovo.sync([redeem(c), redeem(c), redeem(c)]), { observe: read })
+  await kovo.probe(c => kovo.sync([redeem(c), redeem(c), redeem(c)]), { observe: read, params: { statePath: '/coupon/balance' } })
 `
 export const MEMBER = {
   member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer m-1' } },

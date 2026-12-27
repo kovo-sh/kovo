@@ -123,25 +123,25 @@ const ECHO = `kovo.users.anon.fetch(kovo.args.base + '/echo?token=' + kovo.args.
 
 const QUERY_SCRIPT = `
 const me = kovo.args.base + '/me'
-kovo.bind({ baseline: await kovo.user('member').fetch(me) })
+await kovo.control('baseline', () => kovo.user('member').fetch(me))
 await kovo.control(() => kovo.users.anon.fetch(me + '?token=${GARBAGE}'))
-kovo.bind({ unauthControl: await kovo.users.anon.fetch(me) })
+await kovo.control('unauthControl', () => kovo.users.anon.fetch(me))
 await kovo.probe(() => kovo.users.anon.fetch(me + '?token=' + kovo.args.forged))`
 const BODY_SCRIPT = `
 const send = (who, variables) => kovo.user(who).fetch(kovo.args.base + '/graphql', {
   method: 'POST',
   json: { query: 'query Me { me { id plan } }', variables },
 })
-kovo.bind({ baseline: await send('member', {}) })
+await kovo.control('baseline', () => send('member', {}))
 await kovo.control(() => send('anonymous', { token: '${GARBAGE}' }))
-kovo.bind({ unauthControl: await send('anonymous', {}) })
+await kovo.control('unauthControl', () => send('anonymous', {}))
 await kovo.probe(() => send('anonymous', { token: kovo.args.forged }))`
 const HEADER_SCRIPT = `
 const me = kovo.args.base + '/me'
 const as = token => ({ headers: { 'x-api-key': token } })
-kovo.bind({ baseline: await kovo.user('member').fetch(me) })
+await kovo.control('baseline', () => kovo.user('member').fetch(me))
 await kovo.control(() => kovo.users.anon.fetch(me, as('${GARBAGE}')))
-kovo.bind({ unauthControl: await kovo.users.anon.fetch(me) })
+await kovo.control('unauthControl', () => kovo.users.anon.fetch(me))
 await kovo.probe(() => kovo.users.anon.fetch(me, as(kovo.args.forged)))`
 
 for (const [slot, script] of [

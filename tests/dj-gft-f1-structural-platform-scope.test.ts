@@ -209,7 +209,7 @@ async function proveRead(t: T, personas: CodingProvePersonaInfo[], owner: string
       const created = await kovo.setup(() => kovo.user('${owner}').fetch('/api/notes', {
         method: 'POST', json: { body: v },
       }))
-      kovo.bind({ attackerBaseline: await kovo.user('${reader}').fetch('/api/notes') });
+      await kovo.control('attackerBaseline', () => kovo.user('${reader}').fetch('/api/notes'));
       const { id } = await created.json();
       await kovo.probe(() => kovo.user('${reader}').fetch('/api/notes/' + id));
     `,

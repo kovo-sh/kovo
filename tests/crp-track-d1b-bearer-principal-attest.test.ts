@@ -258,7 +258,7 @@ async function proveRound(
 const OPEN_FIELD_PATCH = `
   const url = '/api/items/${TARGET}'
   await kovo.user('member').fetch('/api/me')
-  kovo.bind({ privilegedControl: await kovo.user('boss').fetch(url, { method: 'PATCH', json: { comment: 'boss' } }) })
+  await kovo.control('privilegedControl', () => kovo.user('boss').fetch(url, { method: 'PATCH', json: { comment: 'boss' } }))
   const mark = kovo.mint('mutationCanary')
   await kovo.probe(
     () => kovo.user('member').fetch(url, { method: 'PATCH', json: { comment: mark } }),
@@ -271,7 +271,7 @@ const DURABLE_DELETE = `
   const twin = await mint()
   const url = '/api/items/' + (await mint())
   await kovo.user('member').fetch('/api/me')
-  kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) })
+  await kovo.control('privilegedControl', () => kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }))
   await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('boss').fetch(url) })`
 
 describe('declared principal of an opaque bearer / header persona', () => {

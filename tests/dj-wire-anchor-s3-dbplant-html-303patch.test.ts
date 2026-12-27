@@ -391,7 +391,7 @@ async function liveRound(t: Pick<TestContext, 'after'>, page: 'record' | 'bleed'
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
   return { confirmed: out.confirmed, reasonCode: out.confirmed ? null : out.reasonCode }
 }
-const OWNER_READ = `kovo.bind({ victimSetup: await kovo.user('owner_a').fetch('${ROW}') })`
+const OWNER_READ = `await kovo.control('victimSetup', () => kovo.user('owner_a').fetch('${ROW}'))`
 const THIRD_DENIED = `await kovo.user('third_c').fetch('${ROW}')`
 const ANON = `await kovo.users.anon.fetch('${ROW}')`
 const OWNER_WRITE = `await kovo.user('owner_a').fetch('/groups/tenant-a/settings', { method: 'POST', form: { audience: 'opaque-77' } })`

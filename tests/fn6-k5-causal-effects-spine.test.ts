@@ -648,14 +648,13 @@ describe('FN6-K5 live producers', () => {
   const exportScript = `const own = await kovo.user('viewer').fetch('/api/records/77/export', { method: 'POST' })
 await kovo.user('viewer').fetch((await own.json()).url)
 const rec = '/api/records/42'
-kovo.bind({ plant: await kovo.user('owner').fetch(rec, {
+await kovo.control('plant', () => kovo.user('owner').fetch(rec, {
   method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) },
-}) })
-kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch(rec) })
-const ex = await kovo.user('owner').fetch(rec + '/export', { method: 'POST' })
-kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch(rec) })
-kovo.bind({ probe: await kovo.users.anon.fetch((await ex.json()).url) })
+}))
+await kovo.control('sourceReadBefore', () => kovo.user('owner').fetch(rec))
+const ex = await kovo.control('exportTrigger', () => kovo.user('owner').fetch(rec + '/export', { method: 'POST' }))
+await kovo.control('sourceReadAfter', () => kovo.user('owner').fetch(rec))
+await kovo.probe(async () => kovo.users.anon.fetch((await ex.json()).url))
 `
   const proveExport = async (t: TestContext, named: (n: number) => string) => {
     const { host } = await liveHost(t, reports(named))
@@ -688,7 +687,7 @@ kovo.bind({ probe: await kovo.users.anon.fetch((await ex.json()).url) })
   const readScript = `const made = await kovo.user('owner').fetch('/api/notes', {
     method: 'POST', json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) },
   })
-kovo.bind({ probe: await kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id) })
+await kovo.probe(async () => kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id))
 `
   const proveRead = async (t: TestContext, readable: (who: string) => boolean) => {
     const { host, counters } = await liveHost(t, notesApp(readable))

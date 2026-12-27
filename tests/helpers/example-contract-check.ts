@@ -79,7 +79,12 @@ function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFac
     }
     return
   }
-  // The phase blocks: `kovo.control([name,] fn)` and `kovo.probe(fn, { observe? })` bind like the `kovo.prove` arms; the
+  // A named `kovo.control('<slot>', fn)` fills that one slot.
+  if (member === 'control' && first !== undefined && ts.isStringLiteralLike(first)) {
+    facts.roleTags.add(first.text)
+    return
+  }
+  // The phase blocks: `kovo.control(fn)` and `kovo.probe(fn, { observe? })` bind like the `kovo.prove` arms; the
   // control block is also the `benignControl` of a mode that names its clean twin so.
   if (member === 'control' || member === 'probe') {
     const arms: string[] = [member]
@@ -104,7 +109,7 @@ function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFac
       }
     return
   }
-  // Request options: `(persona, url, opts)` or `kovo.http(persona, { ...opts })`.
+  // Request options: `(persona, url, opts)` or `(persona, { ...opts })`.
   const opts =
     third ?? (second !== undefined && ts.isObjectLiteralExpression(second) ? second : undefined)
   if (opts === undefined) return

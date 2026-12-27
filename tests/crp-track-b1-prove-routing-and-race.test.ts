@@ -189,11 +189,10 @@ function couponApp(twin: 'vulnerable' | 'clean', coupons: Coupons): App {
 }
 
 const RACE_TWINS = `
-  kovo.bind({ params: { statePath: '/coupon/balance' } })
   const read = c => kovo.user('alice').fetch('/coupon?code=' + c.code)
   const redeem = c => () => kovo.user('alice').fetch('/redeem', { method: 'POST', json: { code: c.code } })
   await kovo.setup(() => kovo.user('alice').fetch('/coupons', { method: 'POST', json: {} }).then(r => r.json()))
-  await kovo.probe(c => kovo.sync([redeem(c), redeem(c), redeem(c)]), { observe: read })`
+  await kovo.probe(c => kovo.sync([redeem(c), redeem(c), redeem(c)]), { observe: read, params: { statePath: '/coupon/balance' } })`
 
 /** A `serial_twin_race` proof of a run bound to no lab ({@link remoteForkUniverse}). */
 const proveRace = (t: TestContext, app: App) => prove(t, app, RACE_TWINS, 'serial_twin_race')

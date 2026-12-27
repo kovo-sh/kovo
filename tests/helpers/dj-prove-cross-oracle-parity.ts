@@ -4,12 +4,12 @@
  *
  * Every `side: fp` fixture of `tests/parity/corpus` replays its RECORDED transcript (every exchange, its persona,
  * method, path, request body; the recorded status, headers and body answer it) through the REAL `CodingProveHost`:
- * one script sends the transcript in order and marks the fixture's probe / control / setup ONCE via
- * `kovo.prove({ probe, control?, setup? })`. The host seals the round, `GENERATED_ROUTE_CAN_SETTLE` admits every
+ * one script sends the transcript in order and marks the fixture's probe / control / setup ONCE, each
+ * sent by its own `kovo.probe` / `kovo.control` / `kovo.setup` block. The host seals the round, `GENERATED_ROUTE_CAN_SETTLE` admits every
  * applicable candidate, and each candidate settles through its own route module and the untouched kernel
  * (`settleUniversalSet`). Nothing is fabricated: no host mint, custody or witness the recorded round never had.
  *
- * Variants: the unwitnessed round (the auto-inferable families) and one adversarial round per `kovo.prove` witness
+ * Variants: the unwitnessed round (the auto-inferable families) and one adversarial round per `kovo.probe` witness
  * kind that admits a candidate on a mint-free replayed round (derived from the generated index, never a hand list),
  * i.e. an author declaring that witness on the clean-twin transcript.
  *
@@ -126,7 +126,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
       tenancy: 'unknown',
       settleSeries: [],
       queuedExport: false,
-      // No `kovo.prove({ twins })` call and no burst: the twin-routed candidates stay out of a replayed fixture.
+      // No twin run and no burst: the twin-routed candidates stay out of a replayed fixture.
       twinKind: 'none',
       serialFirstRace: false,
       burstReleases: 0,
@@ -173,7 +173,7 @@ interface MarkedArms {
 /**
  * The arms of a kernel v8 family fixture whose family has a universal candidate: each kernel role field of its
  * `v8OracleInput.rawInput` names one transcript exchange id, and the generated candidate role-slot map
- * (`GENERATED_CANDIDATE_ROLE_SLOTS`, marked arm -> role field) places it on its `kovo.prove` arm. `null`: no such
+ * (`GENERATED_CANDIDATE_ROLE_SLOTS`, marked arm -> role field) places it on its phase block. `null`: no such
  * family input, or a role field naming no transcript exchange (the fixture then marks its `arm` tags).
  */
 export function v8CandidateArms(fx: CorpusFixture): MarkedArms | null {
@@ -205,7 +205,7 @@ function taggedArms(fx: CorpusFixture): MarkedArms {
  * The proof script: the recorded transcript in order, the fixture's probe / control / setup marked ONCE. A v8 family
  * fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers (control
  * legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays its
- * method, path and body. The text is the fixture's alone: the variant's witness is a call argument (`variantArgs`), so
+ * method, path and body. The text is the fixture's alone: the variant's witness is a `kovo.probe` option (`variantArgs`), so
  * the variants of one fixture are re-proofs of one script, as a live author retries one.
  */
 function replayScript(fx: CorpusFixture): string {
@@ -223,24 +223,25 @@ function replayScript(fx: CorpusFixture): string {
           : {}),
     },
   }))
-  // `kovo.prove` marks recorded responses: some transcripts (the `economic_conservation` role fields) sent the control
-  // before the setup, an order the `kovo.setup` / `kovo.control` blocks refuse.
   const { setup, control, probe } = v8 ?? taggedArms(fx)
-  const slots = [
-    `probe: rs[${probe}]`,
-    ...(control >= 0 ? [`control: rs[${control}]`] : []),
-    ...(setup >= 0 ? [`setup: rs[${setup}]`] : []),
-    '...kovo.args',
-  ]
+  // The blocks run `setup < control`: a transcript that sent its control read first has the setup read hoisted ahead of it.
+  const order = calls.map((_, i) => i).filter(i => i !== setup)
+  if (setup >= 0) order.splice(control >= 0 ? Math.min(setup, control) : setup, 0, setup)
   return [
     `const calls = ${JSON.stringify(calls)};`,
-    'const rs = [];',
-    'for (const { persona, url, init } of calls) rs.push(await kovo.user(persona).fetch(url, init));',
-    `await kovo.prove({ ${slots.join(', ')} });`,
+    `const marks = ${JSON.stringify({ setup, control, probe })};`,
+    `for (const i of ${JSON.stringify(order)}) {`,
+    '  const { persona, url, init } = calls[i];',
+    '  const send = () => kovo.user(persona).fetch(url, init);',
+    '  if (i === marks.setup) await kovo.setup(send);',
+    '  else if (i === marks.control) await kovo.control(send);',
+    '  else if (i === marks.probe) await kovo.probe(send, kovo.args);',
+    '  else await send();',
+    '}',
   ].join('\n')
 }
 
-/** The variant as the proof call's `args`: the `kovo.prove` witness it declares, or nothing. */
+/** The variant as the proof call's `args`: the `kovo.probe` witness it declares, or nothing. */
 const variantArgs = (v: Variant): Record<string, unknown> =>
   v.kind === 'declared' ? { witness: { kind: v.of } } : {}
 

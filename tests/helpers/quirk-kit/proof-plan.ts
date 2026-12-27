@@ -483,9 +483,8 @@ export function compileProofScript(
       }
       const name = marked.bind ?? `_${arm}`
       const sent = fetchCall(marked.request, resolved, { bindings })
-      if (arm === 'before')
-        lines.push(`const ${name} = await ${sent};`, `kovo.bind({ beforeRead: ${name} });`)
-      else lines.push(`const ${name} = await kovo.${arm}(() => ${sent});`)
+      const block = arm === 'before' ? "control('beforeRead', " : `${arm}(`
+      lines.push(`const ${name} = await kovo.${block}() => ${sent});`)
       if (marked.bind !== null) declare(bindings, marked.bind, { kind: 'response' })
       continue
     }

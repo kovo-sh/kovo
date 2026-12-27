@@ -91,8 +91,9 @@ describe('blind_exec_sentinel: the host watch waits for a queued worker', () => 
         const post = (expr) => kovo.user('member').fetch(kovo.args.url, {
           method: 'POST', json: { expr, out: s.dir + '/out' },
         })
-        kovo.bind({ control: await post(c.control) })
-        for (const e of [c.exprA, c.exprB]) kovo.bind({ probe: await post(e) })
+        await kovo.control(() => post(c.control))
+        await post(c.exprA)
+        await kovo.probe(() => post(c.exprB))
       `,
     })
 
@@ -181,10 +182,10 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
         const probe = () => upload(s.dir + '/out.txt', s.nonce)
         const list = () => kovo.mint('fsSnapshot')
         list()
-        kovo.bind({ benignControl: await upload('a.txt', 'benign-a') })
+        await kovo.control('benignControl', () => upload('a.txt', 'benign-a'))
         list()
         ${replaysInControlWindow ? 'await probe()\n        list()' : ''}
-        kovo.bind({ variant: await probe() })
+        await kovo.probe(() => probe())
         list()
         await probe()
         list()

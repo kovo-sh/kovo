@@ -137,10 +137,10 @@ async function startNotesApp(t: T, twin: 'vulnerable' | 'clean') {
 const peerWriteScript = (writer: string) => `
   const v = kovo.mint('victimCanary');
   const m = kovo.mint('mutationCanary');
-  const created = (await (await kovo.user('user_b').fetch('/api/notes', {
+  const created = (await (await kovo.setup(() => kovo.user('user_b').fetch('/api/notes', {
     method: 'POST', json: { body: v },
-  }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  kovo.bind({ attackerBaseline: await kovo.user('${writer}').fetch('/api/notes') });
+  }))).json());
+  await kovo.control('attackerBaseline', () => kovo.user('${writer}').fetch('/api/notes'));
   await kovo.probe(() => kovo.user('${writer}').fetch('/api/notes/' + created.id, {
     method: 'PATCH', json: { body: m },
   }), { observe: () => kovo.user('user_b').fetch('/api/notes/' + created.id) });
@@ -194,9 +194,10 @@ describe('timing_dose worked example carries its zero-dose baseline', () => {
     assert.ok(examples.length >= 5, `found ${examples.length} timing_dose examples`)
     for (const ex of examples) {
       const lines = ex.split('\n')
-      const baseline = lines.find(l => l.includes('kovo.bind({ baseline: '))
+      const baseline = lines.find(l => /\bkovo\.\w+\(\W*baseline\b/.test(l))
       const probe =
-        lines.find(l => l.includes('kovo.diff({ probe: ')) ?? assert.fail('no probe step')
+        lines.find(l => /\bkovo\.(?:probe\(|\w+\(\W*probe\b)/.test(l)) ??
+        assert.fail('no probe step')
       assert.ok(
         baseline && !/\bd\b/.test(baseline.replace(/'[^']*'/g, '')),
         'baseline carries no handle',

@@ -100,7 +100,7 @@ describe('C-43 stored created-object trigger through the real prove host (loopba
       return kovo.users.anon.fetch(url);
     };
     await store(bp.base);
-    kovo.bind({ baseline: await store(bp.base) });
+    await kovo.control('baseline', () => store(bp.base));
     await run(await store(bp.trueArm));
     await run(await store(bp.falseArm));
   `

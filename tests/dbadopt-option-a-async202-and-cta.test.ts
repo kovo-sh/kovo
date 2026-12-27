@@ -118,10 +118,10 @@ async function prove(
 /** Owner `202` create with the seed canary, an optional owner readback, anon + third-tenant controls, then the probe. */
 const asyncCreateScript = (readback: boolean) => `
   const v = kovo.mint('victimCanary');
-  const created = (await (await kovo.user('org_a').fetch('/api/docs', {
+  const created = (await (await kovo.setup(() => kovo.user('org_a').fetch('/api/docs', {
     method: 'POST', json: { body: v },
-  }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  ${readback ? `kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/docs/' + created.id) });` : ''}
+  }))).json());
+  ${readback ? `await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/docs/' + created.id));` : ''}
   await kovo.users.anon.fetch('/api/docs/' + created.id);
   await kovo.control(() => kovo.user('org_c').fetch('/api/docs/' + created.id))
   await kovo.probe(() => kovo.user('org_b').fetch('/api/docs/' + created.id));
@@ -152,8 +152,8 @@ const catalogScript = (control: boolean, list: string) => `
   const listed = (await (await kovo.user('org_a').fetch('${list}')).json());
   const id = listed.items[0].id;
   await kovo.user('org_a').fetch('/api/templates/' + id);
-  kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/templates') });
-  ${control ? `kovo.bind({ control: await kovo.user('org_c').fetch('/api/templates/' + id) });` : ''}
+  await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/templates'));
+  ${control ? `await kovo.control(() => kovo.user('org_c').fetch('/api/templates/' + id));` : ''}
   await kovo.probe(() => kovo.user('org_b').fetch('/api/templates/' + id));
 `
 
@@ -181,8 +181,8 @@ const seededDocScript = (control: boolean) => `
   const listed = (await (await kovo.user('org_a').fetch('/api/docs')).json());
   const id = listed.items[0].id;
   await kovo.user('org_a').fetch('/api/docs/' + id);
-  kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/docs') });
-  ${control ? `kovo.bind({ control: await kovo.user('org_c').fetch('/api/docs/' + id) });` : ''}
+  await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/docs'));
+  ${control ? `await kovo.control(() => kovo.user('org_c').fetch('/api/docs/' + id));` : ''}
   await kovo.probe(() => kovo.user('org_b').fetch('/api/docs/' + id));
 `
 

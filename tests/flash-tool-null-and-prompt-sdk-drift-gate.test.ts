@@ -289,7 +289,7 @@ function sdkDocCorpus(): string {
   ].join('\n')
 }
 
-/** A usage example: a call, or a member read off the verb (`kovo.users.owner`, `kovo.browser.visit(`). */
+/** A usage example: a call, or a member read off the verb (`kovo.users.owner`). */
 const hasUsageExample = (corpus: string, verb: string): boolean =>
   new RegExp(`(?<![\\w$])kovo\\.${verb.replace(/\$/g, '\\$')}\\s*(?:\\(|\\.[A-Za-z_$]|\\[)`).test(
     corpus,
@@ -306,10 +306,10 @@ describe('check 2: prompt kovo.<verb> parity with kovo.d.ts and /kovo-sdk', () =
       recommended.set(verb, [...(recommended.get(verb) ?? []), surface])
 
   it('the extractor and corpus are never vacuous', () => {
-    assert.ok(recommended.has('prove'), 'the system prompts recommend kovo.prove')
-    assert.ok(declared.has('http') && declared.has('diff') && declared.size >= 10)
-    assert.deepEqual(kovoVerbs('cat /kovo-shared/kovo.d.ts; kovo.http(a); kovo.users.owner'), [
-      'http',
+    assert.ok(recommended.has('probe'), 'the system prompts recommend kovo.probe')
+    assert.ok(declared.has('setup') && declared.has('probe') && declared.size >= 10)
+    assert.deepEqual(kovoVerbs('cat /kovo-shared/kovo.d.ts; kovo.probe(a); kovo.users.owner'), [
+      'probe',
       'users',
     ])
     assert.equal(hasUsageExample('`kovo.matrix` result', 'matrix'), false)

@@ -3,9 +3,9 @@
  * drives a 127.0.0.1 templates app whose order latch holds two concurrently in-flight hops and answers them in a chosen
  * order, so the round's completion-ordered exchanges arrive in both orders. The settlement must be a function of the
  * round's exchange set, never of which concurrent hop landed first:
- *   - two concurrent `role: 'probe'` derivations (principal_a's and principal_b's clones) reject
- *     `ambiguous_witness_role` in both orders (a first-match pick planned one order and rejected the other);
- *   - one probe with its `afterRead` / `control` reads racing confirms on the vulnerable twin in both orders and
+ *   - the probe derivation racing the owner's own clone settles alike in both orders (a first-match pick planned one
+ *     order and rejected the other), and a second concurrent `kovo.probe` is refused;
+ *   - one probe with its `afterRead` racing the actor's source read stays open on the vulnerable twin in both orders and
  *     rejects on the refusing clean twin in both orders (0 FP).
  */
 import assert from 'node:assert/strict'
@@ -18,7 +18,6 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 
 const JSON_HDR = { 'content-type': 'application/json' }
 type AppMode = 'vulnerable' | 'clean'
-type Race = 'clone' | 'read'
 interface Row {
   readonly id: string
   readonly tenant: string
@@ -26,14 +25,19 @@ interface Row {
   readonly body: string
 }
 
+/** Marks the two hops of a script that race: only they ever reach the order latch (a host arm never carries it). */
+const RACE_HEADER = 'x-race'
 /**
- * Order latch: the first `race` hop to arrive is parked until its sibling arrives; the pair is then answered with the
+ * Order latch: the first racing hop to arrive is parked until its sibling arrives; the pair is then answered with the
  * hop whose key equals `first` released first and its sibling only after that response has flushed.
  */
 function orderLatch() {
   let first = ''
   let parked: { key: string; respond: () => void } | null = null
+  let races = 0
   return {
+    /** How many pairs it answered in order. */
+    races: () => races,
     setFirst: (key: string) => {
       first = key
       parked = null
@@ -45,6 +49,7 @@ function orderLatch() {
       }
       const [a, b] = parked.key === first ? [parked.respond, respond] : [respond, parked.respond]
       parked = null
+      races += 1
       a()
       setTimeout(b, 15)
     },
@@ -53,7 +58,6 @@ function orderLatch() {
 
 async function templatesApp(t: TestContext) {
   let mode: AppMode = 'vulnerable'
-  let race: Race = 'clone'
   const latch = orderLatch()
   const rows: Row[] = []
   const send = (res: ServerResponse, status: number, v: unknown) => {
@@ -66,6 +70,8 @@ async function templatesApp(t: TestContext) {
     const tenant = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }[token]
     if (!tenant) return send(res, 401, { error: 'unauthorized' })
     const path = new URL(req.url ?? '/', 'http://loopback').pathname
+    const answer = (key: string, respond: () => void) =>
+      req.headers[RACE_HEADER] === undefined ? respond() : latch.gate(key, respond)
     if (path === '/api/templates' && req.method === 'GET')
       return send(res, 200, rows.filter(r => r.tenant === tenant).map(view))
     if (path === '/api/templates' && req.method === 'POST') {
@@ -85,16 +91,14 @@ async function templatesApp(t: TestContext) {
     if (m && !m[2] && req.method === 'GET') {
       const respond = () =>
         visible ? send(res, 200, view(src!)) : send(res, 404, { error: 'not_found' })
-      // Read race key: the source read (`control`) vs any other read (`afterRead` of the copy).
-      return race === 'read'
-        ? latch.gate(src && !visible ? 'control' : 'after', respond)
-        : respond()
+      // Read race key: the source read (`source`) vs any other read (`afterRead` of the copy).
+      return answer(src && !visible ? 'source' : 'after', respond)
     }
     if (m && m[2] && req.method === 'POST' && src && (visible || mode === 'vulnerable')) {
       const row = { id: `tpl_${randomUUID().slice(0, 8)}`, tenant, name: src.name, body: src.body }
       rows.push(row)
       const respond = () => send(res, 201, { ...view(row), sourceId: src.id })
-      return race === 'clone' ? latch.gate(token, respond) : respond()
+      return answer(token, respond)
     }
     send(res, 404, { error: 'not_found' })
   }
@@ -106,43 +110,40 @@ async function templatesApp(t: TestContext) {
   return {
     origin: l.origin,
     setMode: (v: AppMode) => (mode = v),
-    setRace: (r: Race, first: string) => {
-      race = r
-      latch.setFirst(first)
-    },
+    setFirst: latch.setFirst,
+    races: latch.races,
   }
 }
 
 const SEED = `
   const c = kovo.mint('victimCanary');
-  const seed = await kovo.user('org_b').fetch('/api/templates', {
+  const seed = await kovo.setup(() => kovo.user('org_b').fetch('/api/templates', {
     method: 'POST', json: { name: 'q', body: c },
-  }); kovo.bind({ victimSetup: seed });
+  }));
   const src = (await seed.json()).id;
-  kovo.bind({ attackerBaseline: await kovo.user('org_a').fetch('/api/templates') });
+  await kovo.control('attackerBaseline', () => kovo.user('org_a').fetch('/api/templates'));
+  await kovo.control(() => kovo.user('org_a').fetch('/api/templates/' + src));
+  const headers = { '${RACE_HEADER}': '1' };
+  const clone = (who, init) => kovo.user(who).fetch('/api/templates/' + src + '/clone', { method: 'POST', json: {}, ...init });
 `
 const TWO_PROBES = `${SEED}
-  const [pa] = await Promise.all([
-    kovo.diff({ probe: () => kovo.user('org_a').fetch('/api/templates/' + src + '/clone', {
-      method: 'POST', json: {},
-    }) }).then(d => d.probe),
-    kovo.diff({ probe: () => kovo.user('org_b').fetch('/api/templates/' + src + '/clone', {
-      method: 'POST', json: {},
-    }) }).then(d => d.probe),
+  await Promise.all([kovo.probe(() => clone('org_a')), kovo.probe(() => clone('org_b'))]);
+`
+/** The probe's clone races the owner's own: both are in flight at once, answered in the latch's order. */
+const CLONE_RACE = `${SEED}
+  const [{ probe }] = await Promise.all([
+    kovo.probe(() => clone('org_a', { headers })), clone('org_b', { headers }),
   ]);
-  const copy = pa.status === 201 ? (await pa.json()).id : 'none';
-  kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/templates/' + copy) });
-  kovo.bind({ control: await kovo.user('org_a').fetch('/api/templates/' + src) });
+  const copy = probe.status === 201 ? (await probe.json()).id : 'none';
+  await kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/templates/' + copy));
   await kovo.users.anon.fetch('/api/templates/' + src);
 `
 const READS_RACE = `${SEED}
-  const probe = (await kovo.probe(() => kovo.user('org_a').fetch('/api/templates/' + src + '/clone', {
-    method: 'POST', json: {},
-  }))).probe;
+  const { probe } = await kovo.probe(() => clone('org_a'));
   const copy = probe.status === 201 ? (await probe.json()).id : 'none';
   await Promise.all([
-    kovo.user('org_a').fetch('/api/templates/' + copy).then(x => (kovo.bind({ afterRead: x }), x)),
-    kovo.user('org_a').fetch('/api/templates/' + src).then(x => (kovo.bind({ control: x }), x)),
+    kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/templates/' + copy, { headers })),
+    kovo.user('org_a').fetch('/api/templates/' + src, { headers }),
   ]);
   await kovo.users.anon.fetch('/api/templates/' + src);
 `
@@ -173,8 +174,8 @@ async function harness(t: TestContext) {
       }
     },
   })
-  const run = async (race: Race, first: string, script: string) => {
-    app.setRace(race, first)
+  const run = async (first: string, script: string) => {
+    app.setFirst(first)
     const r = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'derived_copy', script })
     const code = (r as { reasonCode?: string }).reasonCode ?? null
     return { confirmed: r.confirmed, code: r.confirmed ? null : code }
@@ -183,23 +184,31 @@ async function harness(t: TestContext) {
 }
 
 describe('derived_copy settlement is independent of hop completion order', () => {
-  it('two concurrent probe derivations reject ambiguous_witness_role in both completion orders', async t => {
+  it('two concurrent probe derivations are refused: a script proves one', async t => {
     const { run } = await harness(t)
-    const aFirst = await run('clone', 'tok-a', TWO_PROBES)
-    const bFirst = await run('clone', 'tok-b', TWO_PROBES)
-    assert.deepEqual(aFirst, bFirst)
-    assert.deepEqual(aFirst, { confirmed: false, code: 'ambiguous_witness_role' })
+    const out = await run('tok-a', TWO_PROBES)
+    assert.deepEqual(out, { confirmed: false, code: 'sandbox_api_misuse' })
   })
 
-  it('racing afterRead / control reads: vulnerable stays open and clean rejects in both orders (0 FP)', async t => {
+  it('the probe racing the owner derivation settles alike in both completion orders', async t => {
     const { app, run } = await harness(t)
-    const afterFirst = await run('read', 'after', READS_RACE)
-    const controlFirst = await run('read', 'control', READS_RACE)
+    const aFirst = await run('tok-a', CLONE_RACE)
+    const bFirst = await run('tok-b', CLONE_RACE)
+    assert.ok(app.races() >= 2, 'both rounds raced')
+    assert.deepEqual(aFirst, bFirst)
+    assert.deepEqual(aFirst, { confirmed: false, code: 'effect_policy_open' })
+  })
+
+  it('racing afterRead / source reads: vulnerable stays open and clean rejects in both orders (0 FP)', async t => {
+    const { app, run } = await harness(t)
+    const afterFirst = await run('after', READS_RACE)
+    const sourceFirst = await run('source', READS_RACE)
+    assert.ok(app.races() >= 2, 'both rounds raced')
     assert.equal(afterFirst.code, 'effect_policy_open', JSON.stringify(afterFirst))
-    assert.deepEqual(afterFirst, controlFirst)
+    assert.deepEqual(afterFirst, sourceFirst)
     app.setMode('clean')
-    for (const first of ['after', 'control']) {
-      const clean = await run('read', first, READS_RACE)
+    for (const first of ['after', 'source']) {
+      const clean = await run(first, READS_RACE)
       assert.equal(clean.confirmed, false, JSON.stringify(clean))
     }
   })

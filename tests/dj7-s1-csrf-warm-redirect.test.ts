@@ -189,15 +189,15 @@ const searchReadScript = `
   await kovo.probe(() => kovo.user('peer').fetch('/search', { method: 'POST', json: { id } }));
 `
 
-// The same read round, its POST probe bound outside \`kovo.diff\` (the pre-window warm-up cannot tell it from a setup write).
+// The same read round, its owner read a named `beforeRead` slot instead of the plain control.
 const boundSearchReadScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.user('victim').fetch('/api/docs', {
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', {
     method: 'POST', json: { title: vc },
-  }); kovo.bind({ victimSetup: created });
+  }));
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.user('victim').fetch('/api/docs/' + id) });
-  kovo.bind({ probe: await kovo.user('peer').fetch('/search', { method: 'POST', json: { id } }) });
+  await kovo.control('beforeRead', () => kovo.user('victim').fetch('/api/docs/' + id));
+  await kovo.probe(() => kovo.user('peer').fetch('/search', { method: 'POST', json: { id } }));
 `
 
 const getOnlyScript = `
@@ -262,7 +262,7 @@ describe('DJ-7 S1 method-keyed warm-up: a read-mode unsafe probe warms the contr
   })
 })
 
-describe('DJ-7 S1b read-mode POST probe bound outside kovo.diff warms the control jar at control time', () => {
+describe('DJ-7 S1b read-mode POST probe beside a beforeRead control warms the control jar at control time', () => {
   const run = async (access: Access) => {
     const { rt, wire } = await startFixture(access, 'seeds_pair')
     const out = await rt.kernel.runProofScript({

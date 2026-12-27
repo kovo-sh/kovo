@@ -398,7 +398,7 @@ const PRG_WRITE = `
   await kovo.user('member').fetch('/api/admin/audit')
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
-  kovo.bind({ privilegedControl: await kovo.user('admin').fetch('/docs/d1/edit', { method: 'POST', form: { title: planted } }) })
+  await kovo.control('privilegedControl', () => kovo.user('admin').fetch('/docs/d1/edit', { method: 'POST', form: { title: planted } }))
   await kovo.probe(
     () => kovo.user('member').fetch('/docs/d1/edit', { method: 'POST', form: { title: marker } }),
     { observe: () => kovo.user('admin').fetch('/api/docs/d1') },

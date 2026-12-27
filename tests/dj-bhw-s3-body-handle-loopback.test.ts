@@ -1110,7 +1110,7 @@ const blindMapKeyScript = (pk: string): string => `
  * re-assigning it through the shared container; no differential key control is ever recorded (a planted map-key row).
  */
 const plantedMapKeyScript = (pk: string): string => `
-  kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/records/${DB_ROWS.victim}') });
+  await kovo.control('beforeRead', () => kovo.user('bob').fetch('/api/records/${DB_ROWS.victim}'));
   await kovo.probe(() => kovo.user('alice').fetch('/api/containers/${DB_ROWS.aliceContainer}', {
     method: 'PATCH',
     json: { records: { '${pk}': { assignee_id: '${ASSIGNEE}' } } },

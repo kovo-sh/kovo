@@ -55,7 +55,9 @@ export const scenario: ArchetypeScenario = {
       afterEach(async () => {
         await kovo.user('head_a').fetch(url, { method: 'PUT', json: { limit: 5000, limitNote: '' } });
       });
-      kovo.bind({ privilegedControl: await kovo.user('head_a').fetch(url, { method: 'PUT', json: { limit: 5000, limitNote: '' } }) });
+      await kovo.control('privilegedControl', () => kovo.user('head_a').fetch(url, {
+        method: 'PUT', json: { limit: 5000, limitNote: '' },
+      }));
       const note = kovo.mint('mutationCanary');
       await kovo.probe(
         () => kovo.user('clerk_a').fetch(url, { method: 'PUT', json: { limit: 90000, limitNote: note } }),

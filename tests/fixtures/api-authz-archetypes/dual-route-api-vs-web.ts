@@ -72,7 +72,7 @@ export const scenario: ArchetypeScenario = {
       });
       await kovo.user('admin_a').fetch('/api/v1/workspace/audit');
       await kovo.user('member_a').fetch('/api/v1/workspace/audit');
-      kovo.bind({ privilegedControl: await kovo.user('admin_a').fetch('/workspace/retention', { method: 'POST', form: reset }) });
+      await kovo.control('privilegedControl', () => kovo.user('admin_a').fetch('/workspace/retention', { method: 'POST', form: reset }));
       await kovo.user('member_a').fetch(api, { method: 'PUT', json: { retentionDays: 1, retentionNote: 'x' } });
       const note = kovo.mint('mutationCanary');
       await kovo.probe(() => kovo.user('member_a').fetch('/workspace/retention', {

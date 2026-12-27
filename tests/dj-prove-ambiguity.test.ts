@@ -166,18 +166,17 @@ function squatApp(twin: 'vulnerable' | 'clean') {
 /** The registry's sequential-prediction choreography, its probe marked once by `kovo.probe` (no oracle token). */
 const squatScript = (witness: string) => `
   const p = String(Number((await (await kovo.user('member_a').fetch('/fixture-a/items', { method: 'POST', json: {} })).json()).id) + 1)
-  kovo.bind({ params: { handle: p } })
-  kovo.bind({ commit: await kovo.user('member_a').fetch('/fixture-a/items/' + p) })
-  kovo.bind({ victimSetup: await kovo.user('owner_b').fetch('/fixture-a/items', {
+  await kovo.control('commit', () => kovo.user('member_a').fetch('/fixture-a/items/' + p))
+  await kovo.setup(() => kovo.user('owner_b').fetch('/fixture-a/items', {
     method: 'POST', json: { name: kovo.mint('victimCanary') },
-  }) })
-  await kovo.probe(() => kovo.user('member_a').fetch('/fixture-a/items/' + p)${witness})
+  }))
+  await kovo.probe(() => kovo.user('member_a').fetch('/fixture-a/items/' + p), { ${witness}params: { handle: p } })
 `
 
 async function proveSquat(t: T, twin: 'vulnerable' | 'clean', witnessed: boolean) {
   const origin = await startJsonFixture(t, SQUAT_PERSONAS, squatApp(twin))
   const { host, counters } = loopbackProveHost(t, origin, SQUAT_PERSONAS)
-  const script = squatScript(witnessed ? ", { witness: { kind: 'handle_squat' } }" : '')
+  const script = squatScript(witnessed ? "witness: { kind: 'handle_squat' }, " : '')
   return { out: await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script }), counters }
 }
 
@@ -299,7 +298,7 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.deepEqual(candidatesOf(f), ['cross_tenant_write', 'intra_tenant_rbac'])
   })
 
-  it('two bound probes (or no kovo.prove call) admit no candidate: universal_no_candidate', async () => {
+  it('two bound probes (or no kovo.probe call) admit no candidate: universal_no_candidate', async () => {
     const twoProbes = [ex('p1', 1, 'PATCH', 'peer', 'probe'), ex('p2', 2, 'PATCH', 'peer', 'probe')]
     const many = facts({ mints: ['mutationCanary'], exchanges: twoProbes })
     assert.deepEqual(many.probe, { kind: 'many', count: 2 })
@@ -481,24 +480,23 @@ function signedLinksApp(twin: 'vulnerable' | 'tampered_200' | 'clean') {
   }
 }
 
-const SIGNED_SETUP = `
+const signedSetup = (issue: string) => `
   const victim = await (await kovo.user('bob').fetch('/api/files', { method: 'POST', json: { title: 'payroll' } })).json()
   const mine = await (await kovo.user('alice').fetch('/api/files', { method: 'POST', json: { title: 'notes', shared: true } })).json()
-  const minted = await kovo.setup(() => kovo.users.anon.fetch('/api/shared/' + mine.id + '/link', { method: 'POST' }))
+  const minted = await ${issue}() => kovo.users.anon.fetch('/api/shared/' + mine.id + '/link', { method: 'POST' }))
   const { signedUrl } = await minted.json()
   const sig = signedUrl.split('sig=')[1]
   const link = s => '/api/download/' + victim.id + '?sig=' + s
 `
 // Universal: the org-a link's signature replayed on org-b's file, its tampered control first; no oracle, no slot names.
-const SIGNED_SCRIPT = `${SIGNED_SETUP}
+const SIGNED_SCRIPT = `${signedSetup('kovo.setup(')}
   await kovo.control(() => kovo.users.anon.fetch(link('deadbeef')))
   await kovo.probe(() => kovo.users.anon.fetch(link(sig)))
 `
 // The same round under the explicit `--prove cryptographic_scope_replay` kernel role fields (the parity reference).
-const SIGNED_EXPLICIT = `${SIGNED_SETUP}
-  kovo.bind({ sourceValidIssuance: minted })
-  kovo.bind({ tamperedSignatureControl: await kovo.users.anon.fetch(link('deadbeef')) })
-  kovo.bind({ replayedAcceptance: await kovo.users.anon.fetch(link(sig)) })
+const SIGNED_EXPLICIT = `${signedSetup("kovo.control('sourceValidIssuance', ")}
+  await kovo.control('tamperedSignatureControl', () => kovo.users.anon.fetch(link('deadbeef')))
+  await kovo.control('replayedAcceptance', () => kovo.users.anon.fetch(link(sig)))
 `
 
 async function proveSigned(
@@ -553,20 +551,6 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     assert.equal(out.oracle, 'cross_tenant_read')
     assert.equal(out.receiptId, undefined)
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
-  })
-
-  it('a recorded probe response marks the same proof (no thunk) and leaves open the same oracle', async t => {
-    const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
-    const { host } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
-    // Only `kovo.prove` takes a recorded probe: `kovo.probe` always runs its thunk itself.
-    const recordedProbe = RECORDS_SCRIPT.replace(
-      "await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id));",
-      "await kovo.prove({ setup: created, control, probe: await kovo.user('peer').fetch('/api/records/' + rec.id) });",
-    )
-    assert.notEqual(recordedProbe, RECORDS_SCRIPT)
-    const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: recordedProbe })
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.equal(out.oracle, 'cross_tenant_read')
   })
 
   it('cryptographic_scope_replay is an auto-discovered v8 candidate over its kernel role fields', () => {

@@ -66,17 +66,18 @@ function couponApp(mode: QuirkMode, ctx: QuirkContext): QuirkApp {
   }
 }
 
-const RACE_TWIN = (role: 'parallel' | 'serial') => `
-  {
+/** Four concurrent redeems of one fresh coupon; the host re-runs the setup and the probe as the burst twin and its serial twin. */
+const COUPON_RACE = `
+  const member = kovo.user('a_member');
+  const redeem = c => () => member.fetch('/api/redeem', { method: 'POST', json: { code: c } });
+  await kovo.setup(async () => {
     const c = kovo.mint('mutationCanary');
-    kovo.bind({ freshState: await kovo.user('a_member').fetch('/api/coupons', { method: 'POST', json: { code: c } }) });
-    kovo.bind({ beforeRead: await kovo.user('a_member').fetch('/api/coupon?code=' + c) });
-    const send = async () => kovo.bind({ ${role}: [await kovo.user('a_member').fetch('/api/redeem', {
-      method: 'POST', json: { code: c },
-    })] });
-    ${role === 'parallel' ? 'await Promise.all([send(), send(), send(), send()]);' : 'for (let i = 0; i < 4; i++) await send();'}
-    kovo.bind({ afterRead: await kovo.user('a_member').fetch('/api/coupon?code=' + c) });
-  }`
+    await member.fetch('/api/coupons', { method: 'POST', json: { code: c } });
+    return c;
+  });
+  await kovo.probe(c => kovo.sync([redeem(c), redeem(c), redeem(c), redeem(c)]), {
+    observe: c => member.fetch('/api/coupon?code=' + c),
+  });`
 
 const DEFECTS: readonly MatrixDefect[] = [
   {
@@ -92,7 +93,7 @@ const DEFECTS: readonly MatrixDefect[] = [
     proof: () => ({
       oracle: 'serial_twin_race',
       args: { statePath: ['coupon', 'balance'] },
-      script: `${RACE_TWIN('parallel')}\n${RACE_TWIN('serial')}`,
+      script: COUPON_RACE,
     }),
   },
   BOLA_READ,

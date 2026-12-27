@@ -4,7 +4,7 @@
  *   - the rejecting round's computed wire `trace`, the kernel obligation's cause operands and every NON-first universal
  *     candidate's own reject facts survive into the plain-text verdict and the staged `p<N>.json`;
  *   - an actor-scoped `[not_applicable]` renders `scope=actor persona=<p>`;
- *   - a flagless `kovo.prove(...)` script takes `--op` / `--parent-receipt` (an explore script still refuses them, exit 2)
+ *   - a flagless `kovo.probe(...)` script takes `--op` / `--parent-receipt` (an explore script still refuses them, exit 2)
  *     and a confirmation without `--op` keys coverage on its attested probe under the settled oracle;
  *   - no repeated spawn order, unscoped-twin coaching, empty verdict-channel section, stale `--prove <oracle>` grammar or
  *     dead `errors/index.md` reference rides any prompt.
@@ -132,7 +132,7 @@ async function rejectedUniversalVerdict(): Promise<{ text: string; saved: Record
   const outcome = rejectedProofOutcome({
     round: 1,
     round1: ROUND,
-    input: { oracle: 'universal', script: 'await kovo.prove({ probe })' },
+    input: { oracle: 'universal', script: 'await kovo.probe(fn)' },
     result,
     notes: new Map(),
     onCounter: undefined,
@@ -141,7 +141,7 @@ async function rejectedUniversalVerdict(): Promise<{ text: string; saved: Record
   const req = {
     oracle: 'universal',
     dryRun: false,
-    script: 'await kovo.prove({ probe })',
+    script: 'await kovo.probe(fn)',
     output: 'text' as const,
     savedSeq: 1,
   }
@@ -229,8 +229,8 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
   })
 })
 
-describe('flagless kovo.prove: proof flags and coverage', () => {
-  it('accepts --op / --parent-receipt for a kovo.prove script; an explore script refuses them', () => {
+describe('flagless kovo.probe: proof flags and coverage', () => {
+  it('accepts --op / --parent-receipt for a kovo.probe script; an explore script refuses them', () => {
     const argv = ['--op', 'GET /api/orders/1', '--parent-receipt', 'r-1']
     const parsed = kovoRunCommandOf('script', argv)
     assert.equal(kovoRunRouteUsageError(parsed, 'prove_inline'), null)

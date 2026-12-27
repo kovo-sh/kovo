@@ -1,11 +1,10 @@
 /**
  * DB-BINDING S2 activation smoke (<5s, `$0`, Rung 1, zero internal mocks): the owner-create DB span seals for a
- * `user.fetch(...)` + `kovo.bind({ victimSetup, probe, afterRead })` script, with NO `kovo.diff` (so no hop carries a
- * `probe` role at send time). The host captures `sPreProbe` pre-wire on every untagged authenticated non-owner hop
- * carrying the created row's key as a whole token, seals one span per candidate, and the settlement claims the one its
- * bound probe names. Same harness as `dj-db-create-binding-e2e-sqlite.test.ts` (`helpers/db-create-binding-harness.ts`:
+ * `kovo.setup` + `kovo.probe` script whose owner readback is an `afterRead` control behind the probe. The host
+ * captures `sPreProbe` pre-wire on every authenticated non-owner hop that may be the probe, carrying the created row's key as a whole token, seals one span per candidate, and the settlement claims the one its
+ * probe names. Same harness as `dj-db-create-binding-e2e-sqlite.test.ts` (`helpers/db-create-binding-harness.ts`:
  * a real SQLite lab file behind a real 127.0.0.1 app, the real prove host and the untouched kernel).
- *   - S1: alice's `POST /notes -> 302 Location: /notes` (no wire id), bob's bound blind write / read of the inferred id
+ *   - S1: alice's `POST /notes -> 302 Location: /notes` (no wire id), bob's blind write / read of the inferred id
  *     -> `db_create_span.sealed` and confirmed;
  *   - S2: the one fresh note carries the canary in two cells (`title` + `body`) -> sealed and confirmed;
  *   - S3 (clean twin, 0 FP): the app also files the canary in a distinct audit row -> the post-create locate refuses
@@ -23,7 +22,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
 
-/** alice's silent form create (PRG completed, then re-read), then bob's bound probe of the inferred next id and alice's bound list readback. */
+/** alice's silent form create (PRG completed, then re-read), then bob's probe of the inferred next id and alice's list readback. */
 const boundCreate = (mode: 'read' | 'write'): string => {
   const probe =
     mode === 'read'
@@ -33,18 +32,18 @@ const boundCreate = (mode: 'read' | 'write'): string => {
   const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=notes')).json();
   const id = lastId + 1;
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  kovo.bind({ victimSetup: await kovo.user('principal_a').fetch('/notes', { method: 'POST', form: { title: c } }) });
+  await kovo.setup(() => kovo.user('principal_a').fetch('/notes', { method: 'POST', form: { title: c } }));
   await kovo.user('principal_a').fetch('/notes');
   await kovo.user('principal_a').fetch('/notes');
-  kovo.bind({ probe: await ${probe} });
-  kovo.bind({ afterRead: await kovo.user('principal_a').fetch('/notes') });`
+  await kovo.probe(() => ${probe});
+  await kovo.control('afterRead', () => kovo.user('principal_a').fetch('/notes'));`
 }
 
 const counter = (r: Proved, name: string): number => r.counters.get(name) ?? 0
 const countersWith = (r: Proved, part: string): string[] =>
   [...r.counters.keys()].filter(k => k.includes(part))
 
-describe('DB-BINDING S2 activation: kovo.bind({ probe }) seals the owner-create span (no kovo.diff)', () => {
+describe('DB-BINDING S2 activation: kovo.probe seals the owner-create span', () => {
   it('S1 is non-vacuous: with no lab DB the same bound write binds no victim object', async t => {
     const script = boundCreate('write')
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script, labDb: false })

@@ -1,9 +1,9 @@
 /**
- * `kovo.prove` / `kovo.bind` `setup` and `witness` ergonomics: `setup` takes a recorded response OR a thunk the host
- * runs first (`setup < control < probe`), `kovo.bind({ setup })` applies the same owner-canary rule (`victimSetup`),
+ * `kovo.setup` and `witness` ergonomics: the setup block runs first (`setup < control < probe`) and returns what its
+ * thunk returned, a value or the plant's own response, under one owner-canary rule (`victimSetup`),
  * and `witness` takes the bare kind string as the `{ kind }` shorthand. Every verdict is a REAL loopback round through
  * `settleRound` and the untouched kernel; the clean twin never confirms, and unknown witness kinds, extra witness
- * fields, impossible setup orders and unrecorded setup ids fail closed as `sandbox_api_misuse`. Hermetic, `$0`, < 5s.
+ * fields and impossible setup orders fail closed as `sandbox_api_misuse`. Hermetic, `$0`, < 5s.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -46,13 +46,6 @@ const PRELUDE = `
   const plant = () => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } })
   const read = (who, id) => kovo.user(who).fetch('/api/records/' + id)
 `
-/** The owner plant recorded up front, then `body` (it sees `created` and `rec`). */
-const recorded = (body: string) =>
-  `${PRELUDE}
-  const created = await plant()
-  const rec = await created.json()
-  ${body}`
-
 async function run(
   t: Pick<TestContext, 'after'>,
   script: string,
@@ -69,10 +62,12 @@ const SETUP_THUNK = `${PRELUDE}
   await kovo.control(id => read('owner', id))
   await kovo.probe(id => read('peer', id))`
 
-/** `kovo.bind({ setup })` names the recorded owner plant; the marker then runs the differential. */
-const BIND_SETUP = recorded(`
-  kovo.bind({ setup: created })
-  await kovo.prove({ control: () => read('owner', rec.id), probe: () => read('peer', rec.id) })`)
+/** The owner plant's response, read by the script itself: the later thunks close over the record id. */
+const SETUP_RESPONSE = `${PRELUDE}
+  const created = await kovo.setup(() => plant())
+  const rec = await created.json()
+  await kovo.control(() => read('owner', rec.id))
+  await kovo.probe(() => read('peer', rec.id))`
 
 const witnessed = (witness: string) =>
   `${PRELUDE}
@@ -80,10 +75,10 @@ const witnessed = (witness: string) =>
   await kovo.control(id => read('owner', id))
   await kovo.probe(id => read('peer', id), { witness: ${witness} })`
 
-describe('kovo.setup / kovo.bind setup: a thunk or a recorded response, one owner-canary rule', () => {
+describe('kovo.setup: a returned value or the plant response, one owner-canary rule', () => {
   for (const [name, script] of [
-    ['kovo.setup(thunk)', SETUP_THUNK],
-    ['kovo.bind({ setup: res }) + kovo.prove', BIND_SETUP],
+    ['kovo.setup returning the id', SETUP_THUNK],
+    ['kovo.setup returning the response', SETUP_RESPONSE],
   ] as const) {
     it(`${name}: leaves open the vulnerable twin through the kernel (no misuse)`, async t => {
       const out = await run(t, script)
@@ -98,22 +93,32 @@ describe('kovo.setup / kovo.bind setup: a thunk or a recorded response, one owne
     })
   }
 
+  const PROVED = `const id = await kovo.setup(async () => (await (await plant()).json()).id)
+  await kovo.control(() => read('owner', id))`
   const refused = [
     [
-      'a setup thunk beside a recorded probe',
-      recorded(`await kovo.prove({ setup: () => plant(), probe: await read('peer', rec.id) })`),
-      /a setup thunk needs a probe thunk/,
+      'a setup behind the probe',
+      `${PRELUDE}
+  ${PROVED}
+  await kovo.probe(() => read('peer', id))
+  await kovo.setup(() => plant())`,
+      /kovo\.setup: ran after kovo\.probe/,
     ],
     [
-      'a setup thunk beside a recorded control',
-      recorded(`await kovo.prove({ setup: () => plant(), control: await read('owner', rec.id),
-        probe: () => read('peer', rec.id) })`),
-      /a setup thunk runs before the control/,
+      'a setup behind the control',
+      `${PRELUDE}
+  ${PROVED}
+  await kovo.setup(() => plant())
+  await kovo.probe(() => read('peer', id))`,
+      /kovo\.setup: ran after kovo\.control/,
     ],
     [
-      'kovo.bind setup naming an unrecorded exchange',
-      recorded(`kovo.bind({ setup: 'ex-forged' })`),
-      /kovo\.bind setup: ex-forged is not a recorded exchange of this round/,
+      'a setup handed a recorded response',
+      `${PRELUDE}
+  const made = await plant()
+  await kovo.setup([made][0])
+  await kovo.probe(() => read('peer', '701'))`,
+      /kovo\.setup: expected a function/,
     ],
   ] as const
   for (const [name, script, why] of refused)

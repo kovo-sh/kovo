@@ -189,9 +189,9 @@ const PERSONAS: readonly LoopbackPersona[] = [
 const FILE_SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
   const rel = kovo.args.relPrefix + s.path
-  kovo.bind({ baseline: await kovo.user('alice').fetch('/files?name=report.txt') })
-  kovo.bind({ benignControl: await kovo.user('alice').fetch('/files?name=notes.txt') })
-  kovo.bind({ variant: await kovo.user('alice').fetch('/files?name=' + encodeURIComponent(rel)) })
+  await kovo.control('baseline', () => kovo.user('alice').fetch('/files?name=report.txt'))
+  await kovo.control('benignControl', () => kovo.user('alice').fetch('/files?name=notes.txt'))
+  await kovo.probe(() => kovo.user('alice').fetch('/files?name=' + encodeURIComponent(rel)))
 `
 
 /**

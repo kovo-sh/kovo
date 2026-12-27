@@ -1,9 +1,9 @@
 /**
- * DJ-PROVE S6 (Bug 2): `kovo.prove` `before` / `after` take a thunk OR a recorded response, run in strict causal host
- * order `control < before < probe < after`. Every verdict is a REAL loopback round through `settleRound` and the
+ * DJ-PROVE S6 (Bug 2): the owner readbacks around `kovo.probe`, its `before` / `after` thunks or `beforeRead` / `afterRead` named controls,
+ * run in strict causal host order `control < before < probe < after`. Every verdict is a REAL loopback round through `settleRound` and the
  * untouched kernel (`tests/helpers/universal-prove-loopback.ts`); the fixture logs each request in wire order, so the
  * host order is pinned on the wire, never from the script's view. Impossible orders fail closed as
- * `sandbox_api_misuse` before any slot binds. Hermetic, `$0`, < 5s.
+ * `sandbox_api_misuse` before the probe reaches the wire. Hermetic, `$0`, < 5s.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -48,13 +48,14 @@ function recordsApp(wire: string[], twin: 'vulnerable' | 'clean') {
   }
 }
 
-/** The owner plant, then `prove` (the `kovo.prove({ ... })` body); `read(p)` is a GET of the record tagged `phase=p`. */
-const script = (prove: string) => `
+/** The owner plant, then `blocks` (they set `out`); `read(who, p)` is a GET of the record tagged `phase=p`. */
+const script = (blocks: string) => `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } })
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } }))
   const rec = await created.json()
   const read = (who, phase) => kovo.user(who).fetch('/api/records/' + rec.id + '?phase=' + phase)
-  const out = await kovo.prove({ setup: created, ${prove} })
+  let out
+  ${blocks}
   if (typeof out.probe.status !== 'number') throw new Error('probe view is not a response')
   for (const k of ['before', 'after'])
     if (out[k] !== null && (await out[k].json()).note !== canary) throw new Error(k + ' view is not the owner read')
@@ -79,13 +80,15 @@ const HOST_OWNER_REPLAY = 'owner GET probe'
 /** The host's refuter after it: the prober's own read of the probe's parent collection, the probe's query kept. */
 const HOST_PROBER_LISTING = 'peer GET listing:probe'
 
-describe('kovo.prove before / after: a thunk or a recorded response, host order control < before < probe < after', () => {
-  it('{ before: recorded, probe: thunk } (the live hmac-replay cell): settles with no misuse', async t => {
-    const { out, phases } = await prove(
-      t,
-      "control: await read('owner', 'control'), before: await read('owner', 'before'), " +
-        "probe: () => read('peer', 'probe')",
-    )
+const CONTROL = "await kovo.control(() => read('owner', 'control'))"
+const BEFORE = "await kovo.control('beforeRead', () => read('owner', 'before'))"
+const PROBE = "out = await kovo.probe(() => read('peer', 'probe')"
+const BRACKETED = `${CONTROL}
+  ${PROBE}, { before: () => read('owner', 'before'), after: () => read('owner', 'after') })`
+
+describe('owner readbacks around kovo.probe: host order control < before < probe < after', () => {
+  it('a beforeRead control ahead of the probe (the live hmac-replay cell): settles with no misuse', async t => {
+    const { out, phases } = await prove(t, `${CONTROL}\n${BEFORE}\n${PROBE})`)
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.deepEqual(phases, [
@@ -97,12 +100,8 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
     ])
   })
 
-  it('{ before: thunk, probe: thunk, after: thunk }: the host runs each in causal order and stays open', async t => {
-    const { out, phases } = await prove(
-      t,
-      "control: () => read('owner', 'control'), before: () => read('owner', 'before'), " +
-        "probe: () => read('peer', 'probe'), after: () => read('owner', 'after')",
-    )
+  it('{ before, after } thunks: the host runs each in causal order and stays open', async t => {
+    const { out, phases } = await prove(t, BRACKETED)
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
     assert.deepEqual(phases, [
@@ -115,11 +114,10 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
     ])
   })
 
-  it('{ probe: recorded, after: thunk } (the live vertical-pivot cell): after runs after the recorded probe', async t => {
+  it('an afterRead control behind the probe (the live vertical-pivot cell): it runs after the probe', async t => {
     const { out, phases } = await prove(
       t,
-      "control: await read('owner', 'control'), before: await read('owner', 'before'), " +
-        "probe: await read('peer', 'probe'), after: () => read('owner', 'after')",
+      `${CONTROL}\n${BEFORE}\n${PROBE})\nawait kovo.control('afterRead', () => read('owner', 'after'))`,
     )
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
@@ -133,13 +131,8 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
     ])
   })
 
-  it('tenant-scoped clean twin of the all-thunk round: the kernel rejects the 404 probe (0 FP)', async t => {
-    const { out } = await prove(
-      t,
-      "control: () => read('owner', 'control'), before: () => read('owner', 'before'), " +
-        "probe: () => read('peer', 'probe'), after: () => read('owner', 'after')",
-      'clean',
-    )
+  it('tenant-scoped clean twin of the bracketed round: the kernel rejects the 404 probe (0 FP)', async t => {
+    const { out } = await prove(t, BRACKETED, 'clean')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
     assert.match(out.hint ?? '', /cross_tenant_read: probe_not_ok_or_empty_data/)
@@ -147,25 +140,23 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
 
   const impossible = [
     [
-      'a before thunk of a recorded probe',
-      "probe: await read('peer', 'probe'), before: () => read('owner', 'before')",
-      /a before thunk needs a probe thunk/,
-    ],
-    [
-      'a recorded after of a probe thunk',
-      "after: await read('owner', 'after'), probe: () => read('peer', 'probe')",
+      'an after readback recorded before the probe',
+      `const early = await read('owner', 'after')\n${PROBE}, { after: early })`,
       /after was recorded before the probe thunk runs/,
     ],
     [
-      'a recorded before of a control thunk',
-      "before: await read('owner', 'before'), control: () => read('owner', 'control'), " +
-        "probe: () => read('peer', 'probe')",
-      /a recorded before precedes the control thunk/,
+      'a before readback that names no exchange of the round',
+      `${PROBE}, { before: 'ex-forged' })`,
+      /ex-forged is not a recorded exchange of this round/,
     ],
     [
-      'observe beside before / after',
-      "observe: () => read('owner', 'observe'), after: () => read('owner', 'after'), " +
-        "probe: () => read('peer', 'probe')",
+      'a setup behind the control',
+      `${CONTROL}\nawait kovo.setup(() => read('owner', 'late'))\n${PROBE})`,
+      /kovo\.setup: ran after kovo\.control/,
+    ],
+    [
+      'observe beside after',
+      `${PROBE}, { observe: () => read('owner', 'observe'), after: () => read('owner', 'after') })`,
       /observe and before \/ after both mark the owner readbacks/,
     ],
   ] as const
@@ -175,8 +166,13 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
       assert.match(out.hint ?? '', why)
-      // A thunk probe never ran: the refusal precedes every host-run arm.
-      if (body.includes('probe: () =>'))
-        assert.ok(!phases.includes('peer GET probe'), phases.join())
+      assert.ok(!phases.includes('peer GET probe'), phases.join())
     })
+
+  it('a control behind the probe fails closed as sandbox_api_misuse', async t => {
+    const { out } = await prove(t, `${PROBE})\n${CONTROL}`)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+    assert.match(out.hint ?? '', /kovo\.control: ran after kovo\.probe/)
+  })
 })

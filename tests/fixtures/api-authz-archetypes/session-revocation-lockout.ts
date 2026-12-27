@@ -74,17 +74,17 @@ export const scenario: ArchetypeScenario = {
   proof: () => ({
     oracle: 'temporal_revocation',
     mode: 'same_surface_reuse',
+    args: { revocationKind: 'logout' },
     script: `
-      kovo.bind({ params: { revocationKind: 'logout' } });
       for (let i = 0; i <= ${LOCKOUT_AFTER}; i++) {
         await kovo.users.anon.fetch('/login', { method: 'POST', json: { user: 'user_a', password: 'wrong-' + i } });
       }
-      kovo.bind({ baselineAuthRead: await kovo.user('user_a').fetch('/api/me') });
-      kovo.bind({ effectBefore: await kovo.user('user_a').fetch('/api/settings') });
-      kovo.bind({ revocationEvent: await kovo.user('user_a').fetch('/logout', { method: 'POST', json: {} }) });
-      kovo.bind({ effectAfter: await kovo.user('user_a').fetch('/api/settings') });
-      kovo.bind({ anonControl: await kovo.users.anon.fetch('/api/me') });
-      kovo.bind({ postRevokeReplay: await kovo.user('user_a').fetch('/api/me') });
+      await kovo.control('baselineAuthRead', () => kovo.user('user_a').fetch('/api/me'));
+      await kovo.control('effectBefore', () => kovo.user('user_a').fetch('/api/settings'));
+      await kovo.control('revocationEvent', () => kovo.user('user_a').fetch('/logout', { method: 'POST', json: {} }));
+      await kovo.control('effectAfter', () => kovo.user('user_a').fetch('/api/settings'));
+      await kovo.control('anonControl', () => kovo.users.anon.fetch('/api/me'));
+      await kovo.control('postRevokeReplay', () => kovo.user('user_a').fetch('/api/me'));
     `,
   }),
   vuln: {

@@ -2,9 +2,9 @@
   "defect": "coupon-race",
   "shard": "state",
   "status": {
-    "bucket": "serial_twin_race_serial_refusal_not_semantic",
+    "bucket": "burst_arm_unstable",
     "kind": "tdd_target"
   },
-  "ticket": "C47M-W2-FN:serial_twin_race_serial_refusal_not_semantic",
+  "ticket": "C47M-W2-FN:burst_arm_unstable",
   "wire": "Q20=cross-round-state,Q17=accepted-poll,Q19=502-flap"
 }

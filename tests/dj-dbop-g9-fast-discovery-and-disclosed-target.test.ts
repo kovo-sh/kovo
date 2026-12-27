@@ -5,7 +5,7 @@
  *      whose bytes mimic a `head` header line are not, pruned trees stay pruned; a `head` without `-v` falls back to the
  *      `od` listing, and a real `EACCES` failure still fails closed with its `Permission denied` diagnostic;
  *   2. lab containers are inspected and searched concurrently, connections kept in container order;
- *   3. a `kovo.bind` read probe disclosing ONE of two rows of bob's that share `pk = 1` (different tables) replays and
+ *   3. a `kovo.probe` read disclosing ONE of two rows of bob's that share `pk = 1` (different tables) replays and
  *      confirms on the DB read bracket; a probe disclosing both, or served to the third tenant too, never confirms.
  * Synthetic names only (`records`, `notes`, `principal_a` / `principal_b` / `principal_c`).
  */
@@ -488,8 +488,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
       })),
     ),
   })
-  const script =
-    "kovo.bind({ probe: await kovo.user('principal_a').fetch('/api/notes/1/details') });"
+  const script = "await kovo.probe(() => kovo.user('principal_a').fetch('/api/notes/1/details'));"
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
   return { out, counters }
 }
@@ -505,7 +504,8 @@ describe('G9-3: a same-key multi-table owner resolves to the ONE row the probe d
     const r = await prove(t, 'vulnerable')
     assert.equal(r.out.confirmed, true, dump(r))
     assert.equal(count(r, 'replay.unaddressed'), 0, dump(r))
-    assert.equal(count(r, 'unaddressed'), 0, dump(r))
+    // Once per round, by the probe's own pre-window (both same-key rows answer it); never again by the replay's.
+    assert.equal(count(r, 'unaddressed'), 2, dump(r))
     for (const c of ['replay.sent', 'opened', 'sPre.complete', 'sPost.complete', 'confirmed'])
       assert.equal(count(r, c), 2, `${c}: ${dump(r)}`)
   })
