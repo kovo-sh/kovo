@@ -349,10 +349,17 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   }
 
   it('an OOB round with no bound fact log fails closed as fact_log_unbound, even on a vulnerable target', async () => {
-    const { outcome, factLog } = await proveOob('oob-unbound-log', 'vulnerable', 150, OOB_SCRIPT, 0, {
-      oracle: 'oob_custody',
-      factLog: 'unbound',
-    })
+    const { outcome, factLog } = await proveOob(
+      'oob-unbound-log',
+      'vulnerable',
+      150,
+      OOB_SCRIPT,
+      0,
+      {
+        oracle: 'oob_custody',
+        factLog: 'unbound',
+      },
+    )
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'fact_log_unbound')
     assert.equal(factLog.listOobEvents().length, 0)
