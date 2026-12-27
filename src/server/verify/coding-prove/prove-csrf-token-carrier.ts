@@ -336,7 +336,7 @@ function scriptIssued(tokens: readonly HtmlToken[], out: Issued): void {
 /**
  * Values the target issued to `persona` in a response recorded BEFORE `at`, with their issuance slots: JSON string
  * leaves, `Set-Cookie` cookie values, quoted markup tag attributes, inline script literals, and response header values
- * (`r:<name>`, a token only when presented under the same request header name: {@link headerSlotOnlyMismatch}).
+ * (`r:<name>`, a token only when presented under the same request header name: {@link issuanceAttests}).
  * Strictly persona-scoped: another persona's (or the anonymous jar's) responses never attest.
  */
 function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string): Issued {
@@ -606,7 +606,7 @@ export function csrfTokenStateOf(input: {
       !literal.has(k) &&
       !credential.has(k) &&
       issued.has(id) &&
-      !headerSlotOnlyMismatch(issued.get(id)!, k) &&
+      issuanceAttests(state, control, issued.get(id)!, k, id) &&
       once(id, presented)
     )
   }
@@ -658,18 +658,34 @@ export function csrfTokenStateOf(input: {
 }
 
 /**
- * A value the target issued ONLY in response headers attests a token solely when the control echoes it under the same
- * request header name (`r:x` -> `h:x`): an echoed request id, date or validator in another carrier is never a token.
+ * Whether a value's issuance lets the control's `carrierKey` attest it. A value issued ONLY in response headers attests
+ * solely when the control echoes it under the same request header name (`r:x` -> `h:x`) and the target issued it there
+ * to this persona: an earlier hop received it without sending it itself (a reflected correlation id is the client's
+ * own value), and no other persona ever received it (`Cache-Control: no-cache` is a constant, not a token).
  */
-function headerSlotOnlyMismatch(slots: ReadonlySet<string>, carrierKey: string): boolean {
-  const all = [...slots]
-  if (!all.every(slot => slot.startsWith('r:'))) return false
-  return !all.some(slot => `h:${slot.slice(2)}` === carrierKey)
+function issuanceAttests(
+  state: RoundState,
+  control: RecordedRoundExchange,
+  slots: ReadonlySet<string>,
+  carrierKey: string,
+  id: string,
+): boolean {
+  if (![...slots].every(slot => slot.startsWith('r:'))) return true
+  const name = carrierKey.slice(2)
+  if (!carrierKey.startsWith('h:') || !slots.has(`r:${name}`)) return false
+  const holds = (headers: Readonly<Record<string, string>>): boolean =>
+    Object.entries(headers).some(([k, v]) => k.toLowerCase() === name && tokenIdOf(v.trim()) === id)
+  const received = state.exchanges.filter(ex => holds(ex.responseHeaders))
+  const persona = canonicalPersonaId(control.actorPersona)
+  return (
+    received.every(ex => canonicalPersonaId(ex.actorPersona) === persona) &&
+    received.some(ex => ex.seq < control.seq && !holds(ex.requestHeaders))
+  )
 }
 
 /**
  * The probe's state against ONE attested control carrier `key` presenting `token` (the single-carrier label). A
- * dropped carrier is `missing` only when the probe keeps no other value the control presented
+ * dropped (`missing`) or changed (`mismatched`) carrier counts only when the probe keeps no other control value
  * (`keepsControlValue`, canary-bearing and written-resource values aside; an undecoded probe body never gets here):
  * a kept unattested value (an inline-script token beside an attested form nonce) may be the token the target checks.
  * A carrier pinned only behaviorally (`issuedAttested` false) is never `mismatched`: its omission was what the target
@@ -697,7 +713,8 @@ function candidateProbeState(input: {
     !(canary.length > 0 && v.includes(canary))
   if (probeLeaves.some(rotated)) return 'valid'
   const sent = input.got.get(input.key)
-  if (sent === undefined) return input.keepsControlValue ? 'valid' : 'missing'
+  if (input.keepsControlValue) return 'valid'
+  if (sent === undefined) return 'missing'
   if (!input.issuedAttested) return 'valid'
   return sent.some(c => c.scalar && reissued.has(tokenIdOf(c.value))) ? 'valid' : 'mismatched'
 }
