@@ -121,6 +121,7 @@ test('a 10 KB bearer sent over loopback is captured whole and leaves no raw byte
     storageTokens: [],
     storageByOrigin: new Map(),
     interceptedBearers,
+    exchanges: [],
     allowlist: [origin],
     fallbackOrigin: origin,
     custodyManifest: {
