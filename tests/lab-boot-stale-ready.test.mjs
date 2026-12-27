@@ -80,7 +80,7 @@ for (const [what, where] of [
         assert.equal(out.envelope.status, 'ok', out.stdout)
         assert.equal(out.data.origin, FRESH)
         assert.equal(w.job(), null)
-          })
+      })
     }
   }
 
