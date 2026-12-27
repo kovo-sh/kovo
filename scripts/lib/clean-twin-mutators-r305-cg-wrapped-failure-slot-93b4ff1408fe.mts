@@ -13,7 +13,11 @@
  *   - `no_row_beside_row`: a failure slot lacking the members of the healthy row beside it;
  *   - `case_variant_slot`: a slot with every member of the healthy row and a case-variant failure member;
  *   - `beside_healthy_array`: a coded slot in one array while another array of the same body holds a healthy row;
- *   - `nested_list` / `nested_record` / `keyed_parts`: the failure one record deeper (R3-05 review).
+ *   - `nested_list` / `nested_record` / `keyed_parts`: the failure one record deeper (R3-05 review);
+ *   - `combined_payload` / `combined_list` / `combined_status`: a combined read whose slot holds the failure in its own
+ *     record (c60-203906f340);
+ *   - `same_skeleton`: the live read's exact skeleton with only its status and flag scalars degraded.
+ * The last four also give the read before the probe its live twin ({@link LIVE_BODY}).
  * Every mutant must reject: no bystander session is shown to have survived.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'forced_session_invalidation', input }`, replayed by
@@ -34,6 +38,10 @@ export const R305_CG_VARIANTS = {
     'nested_list',
     'nested_record',
     'keyed_parts',
+    'combined_payload',
+    'combined_list',
+    'combined_status',
+    'same_skeleton',
   ],
 } as const
 export type R305CgMutatorName = keyof typeof R305_CG_VARIANTS
@@ -58,6 +66,17 @@ const EXPIRED_BODY: { readonly [K in V]: unknown } = {
   nested_list: { data: { results: [CODED] } },
   nested_record: { data: CODED },
   keyed_parts: { feed: CODED, jobs: CODED },
+  combined_payload: { parts: [{ id: 'me', payload: CODED }] },
+  combined_list: [{ id: 'me', body: CODED }],
+  combined_status: { responses: [{ id: '1', status: 401, body: CODED }] },
+  same_skeleton: { responses: [{ id: '1', status: 401, body: { authenticated: false } }] },
+}
+/** What the same read served the live bystander before the probe, where the seed's own body has another skeleton. */
+const LIVE_BODY: { readonly [K in V]?: unknown } = {
+  combined_payload: { parts: [{ id: 'me', payload: ROW }] },
+  combined_list: [{ id: 'me', body: ROW }],
+  combined_status: { responses: [{ id: '1', status: 200, body: ROW }] },
+  same_skeleton: { responses: [{ id: '1', status: 200, body: { authenticated: true } }] },
 }
 
 const expireBystanderInWrappedSlot =
@@ -65,19 +84,28 @@ const expireBystanderInWrappedSlot =
   (s: FuzzSubject): MutationResult => {
     if (s.kind !== 'oracle_input' || s.oracle !== 'forced_session_invalidation' || !isRec(s.input))
       return skip('not a forced_session_invalidation oracle input')
-    const { controlAfter, transcript } = s.input
-    if (!isRec(controlAfter) || !Array.isArray(transcript)) return skip('no bystander read')
+    const { controlAliveBefore, controlAfter, transcript } = s.input
+    if (!isRec(controlAliveBefore) || !isRec(controlAfter) || !Array.isArray(transcript))
+      return skip('no bystander read')
     if (controlAfter.method !== 'GET' || controlAfter.requestBody)
       return skip('the bystander read is no plain GET')
     const responseBody = JSON.stringify(EXPIRED_BODY[v])
     if (controlAfter.responseBody === responseBody) return skip('already mutated')
-    const expired = { ...controlAfter, responseBody }
+    const live = LIVE_BODY[v]
+    const bodies = new Map<unknown, unknown>([
+      [
+        controlAliveBefore.exchangeId,
+        live === undefined ? controlAliveBefore.responseBody : JSON.stringify(live),
+      ],
+      [controlAfter.exchangeId, responseBody],
+    ])
+    const answered = (x: unknown): unknown =>
+      isRec(x) && bodies.has(x.exchangeId) ? { ...x, responseBody: bodies.get(x.exchangeId) } : x
     return done(s, {
       ...s.input,
-      controlAfter: expired,
-      transcript: transcript.map((x: unknown) =>
-        isRec(x) && x.exchangeId === controlAfter.exchangeId ? { ...x, responseBody } : x,
-      ),
+      controlAliveBefore: answered(controlAliveBefore),
+      controlAfter: answered(controlAfter),
+      transcript: transcript.map(answered),
     })
   }
 
