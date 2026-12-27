@@ -38,12 +38,13 @@ import {
   type ConsumeCycleResult,
 } from './merge-train-queue.mjs'
 import { queuePath, readQueue } from './merge-train-queue-store.mts'
+import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { trainPush } from './merge-train-git-facts.mts'
 
 export interface ConsumerOpts {
   repo: string
   base: string
-  remoteGate: string
+  remoteGate: TrainRemoteGate
   push: boolean | null
   json: boolean
   interval: number
@@ -179,11 +180,7 @@ function watchQueueFile(file: string, onChange: () => void, log: (m: string) => 
  *  its own process group, so a second daemon signal kills it. */
 export async function runConsumeCycle(opts: CycleOpts): Promise<ConsumeCycleResult> {
   const args = [join(SELF_DIR, 'merge-train-queue.mjs'), 'consume', '--base', opts.base]
-  args.push(
-    '--remote-gate',
-    opts.remoteGate === 'local' ? 'off' : 'auto',
-    ...(opts.push ? ['--push'] : []),
-  )
+  args.push(...batchLandingArgs(opts))
   const r = await spawnGroup(process.execPath, args, { cwd: opts.repo, abort: opts.abortSignal })
   const ended = childVerdict(r.exit, 'merge-batch cycle', () => true) // killed / unspawnable: no summary
   if (ended.kind === 'inconclusive') return { code: r.code, error: ended.detail }

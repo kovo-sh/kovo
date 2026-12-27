@@ -151,7 +151,7 @@ export function launchDocsLane(
     id: input.branch,
     unscopedTag: 'DOCS_LANE_UNSCOPED',
   }
-  const r = spawnScopedChild(name, input.push ? [...args, '--push'] : args, {
+  const r = spawnScopedChild(name, [...args, input.push ? '--push' : '--no-push'], {
     cwd: input.repo,
     env: input.env,
     output: { kind: 'append', logPath: log },

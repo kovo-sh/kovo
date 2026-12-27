@@ -106,7 +106,7 @@ import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { gateRunMs, planRegate } from './lib/merge-batch-regate.mts'
 import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
-import { createCycleLanding, MERGE_HOOK_ENV_KEYS, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
+import { createCycleLanding, MERGE_HOOK_ENV_KEYS, resolveBatchPush, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
 import { batchConflictMessage, composeConflictMessage } from './lib/merge-conflict-message.mts'
@@ -176,9 +176,9 @@ export function isWaivedRedLock(lockFile, waived) {
 }
 
 export { MERGE_HOOK_ENV_KEYS } // one list: lib/merge-batch-ticket-landing.mts
-/** Read the post-landing opt-ins once, then delete them so no gate / child test / temp-repo run inherits them. */
-export function consumeMergeHookEnv(env = process.env) {
-  const out = { push: env.KOVO_MERGE_AUTO_PUSH === '1', syncWarmFarm: env.KOVO_MERGE_AUTO_SYNC_FARM === '1' }
+/** Resolve the push (`push`: the run's own flag) and the farm-sync opt-in once, then delete them so no gate / child test inherits them. */
+export function consumeMergeHookEnv(push, env = process.env) {
+  const out = { push: resolveBatchPush(push, env), syncWarmFarm: env.KOVO_MERGE_AUTO_SYNC_FARM === '1' }
   for (const k of MERGE_HOOK_ENV_KEYS) delete env[k]
   return out
 }
@@ -225,12 +225,12 @@ export async function runMergeBatch(rawOpts, deps = {}) {
 }
 
 async function runBatch(rawOpts, deps, buildCache, startedAt) {
-  const envHooks = consumeMergeHookEnv()
+  const envHooks = consumeMergeHookEnv(rawOpts.push)
   const repo = rawOpts.repo
   const opts = {
     repo, base: rawOpts.base || 'main', remoteGate: rawOpts.remoteGate || 'auto', clearRedLock: !!rawOpts.clearRedLock,
     clearRedLockIf: rawOpts.clearRedLockIf || null,
-    push: (!!rawOpts.push || envHooks.push) && process.env.KOVO_MERGE_NO_PUSH !== '1',
+    push: envHooks.push,
     syncWarmFarm: !!rawOpts.syncWarmFarm || envHooks.syncWarmFarm,
     dryRun: !!rawOpts.dryRun, pins: rawOpts.pins || {}, // branch -> claimed SHA (queue claim / CLI --pin)
     stateDir: rawOpts.stateDir || resolveKovoStatePath('gate'), // --state-dir, else the ONE merge-train state resolver
@@ -791,8 +791,8 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const stateDir = o.stateDir || resolveKovoStatePath('gate')
   const pollMs = speculatePollMsFromEnv(process.env) // malformed KOVO_SPECULATE_POLL_MS fails before any claim
   // Consumer-wide opt-ins fold into the tickets' 'default' landing once; each claimed ticket's `landing` decides the rest.
-  const envHooks = consumeMergeHookEnv()
-  const landing = createCycleLanding({ push: (!!o.push || envHooks.push) && process.env.KOVO_MERGE_NO_PUSH !== '1',
+  const envHooks = consumeMergeHookEnv(o.push)
+  const landing = createCycleLanding({ push: envHooks.push,
     remoteGate: o.remoteGate || 'auto', syncWarmFarm: envHooks.syncWarmFarm }, (l) => process.stderr.write(`merge-batch: ${l}\n`),
   { localCeiling: adaptiveCeiling(null).ceiling }) // the solo ceiling a local (`off`) cycle's fan-out actually has
   let specGate = null // speculative gates run only after the head claim fixed the cycle landing

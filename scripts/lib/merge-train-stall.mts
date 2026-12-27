@@ -31,6 +31,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { markLanded } from './merge-train-settlement.mts'
 import { queuePath, readQueue } from './merge-train-queue-store.mts'
@@ -501,7 +502,7 @@ export async function runFastLane(
 export interface FastLaneCliOpts {
   readonly repo: string
   readonly base: string
-  readonly remoteGate: string
+  readonly remoteGate: TrainRemoteGate
   readonly push: boolean | null
 }
 
@@ -570,7 +571,6 @@ export function defaultFastLaneDeps(
     },
     admission: branch => branchAdmission(readQueue(queuePath(process.env)), branch),
     runMergeBatch: (branch, pin) => {
-      const gate = opts.remoteGate === 'local' ? 'off' : 'auto'
       const args = [
         MERGE_BATCH_SCRIPT,
         branch,
@@ -578,14 +578,12 @@ export function defaultFastLaneDeps(
         `${branch}=${pin}`,
         '--base',
         opts.base,
-        '--remote-gate',
-        gate,
+        ...batchLandingArgs(opts),
         // Holds / drops issued while this gate runs are re-checked before the publish (not only in fastLaneSkip).
         '--admission-queue',
         queuePath(process.env),
         '--json',
       ]
-      if (opts.push === true) args.push('--push')
       const r = spawnSync(process.execPath, args, {
         cwd: opts.repo,
         encoding: 'utf8',

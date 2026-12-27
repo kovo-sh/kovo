@@ -32,7 +32,39 @@ export const MERGE_HOOK_ENV_KEYS: readonly string[] = Object.freeze([
   'KOVO_MERGE_AUTO_SYNC_FARM',
 ])
 /** Every consumer-wide landing switch (merge-batch reads KOVO_MERGE_NO_PUSH as the cycle kill switch). */
-const CONSUMER_LANDING_ENV_KEYS: readonly string[] = ['KOVO_MERGE_NO_PUSH', ...MERGE_HOOK_ENV_KEYS]
+const CONSUMER_LANDING_ENV_KEYS: readonly string[] = [
+  'KOVO_MERGE_NO_PUSH',
+  'KOVO_MERGE_REMOTE_GATE', // merge-stream.sh also takes a host here; the train places its own gates
+  ...MERGE_HOOK_ENV_KEYS,
+]
+
+/**
+ * Whether one merge-batch run pushes: KOVO_MERGE_NO_PUSH=1 never does, an explicit `--push` / `--no-push` decides
+ * next, and only a run told neither takes the KOVO_MERGE_AUTO_PUSH=1 opt-in.
+ */
+export function resolveBatchPush(
+  flag: boolean | null | undefined,
+  env: Record<string, string | undefined>,
+): boolean {
+  if (env.KOVO_MERGE_NO_PUSH === '1') return false
+  return flag ?? env.KOVO_MERGE_AUTO_PUSH === '1'
+}
+
+/** Where the train gates: a pool node of the scheduler's choice, or this host. */
+export type TrainRemoteGate = 'auto' | 'local'
+
+/**
+ * The placement and push flags of every merge-batch child the train spawns. A decided push is always spelled out: the
+ * child inherits the environment, so an omitted `--push` would leave the decision to KOVO_MERGE_AUTO_PUSH there.
+ */
+export const batchLandingArgs = (o: {
+  readonly remoteGate: TrainRemoteGate
+  readonly push: boolean | null
+}): readonly string[] => [
+  '--remote-gate',
+  o.remoteGate === 'local' ? 'off' : 'auto',
+  ...(o.push === null ? [] : [o.push ? '--push' : '--no-push']),
+]
 
 /**
  * A waiter's env with every consumer-wide landing switch removed: the waiter's own landing rides its ticket, so the
