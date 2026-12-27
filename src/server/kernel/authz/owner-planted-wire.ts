@@ -160,7 +160,7 @@ export function answersAsObjectId(
   return whole && readings.length > 0 && readings.every(Boolean)
 }
 /** The path segments of a URL or an absolute path (`null`: any other text). */
-const linkSegments = (text: string): readonly string[] | null => {
+export const linkSegments = (text: string): readonly string[] | null => {
   if (!text.startsWith('/') && !URL.canParse(text)) return null
   const base = 'https://link.invalid'
   return URL.canParse(text, base) ? new URL(text, base).pathname.split('/').slice(1) : null
@@ -258,6 +258,8 @@ interface AskedOperation {
    */
   readonly address: readonly string[]
   readonly args: readonly string[]
+  /** `args` with the own-id echoes kept: every value the body or the call sent, for a reader that must not miss one. */
+  readonly sent: readonly string[]
   /** Every member name of the request document at any depth, lower-case; an array position is none (`null`: unread). */
   readonly memberNames: readonly string[] | null
   /** The digest that alone names the stored document a call runs ({@link operationDigestOf}). */
@@ -320,7 +322,7 @@ export function askedVerbatim(e: Entry): AskedOperation | null {
   const args = documentLeaves(e)
   const { transport } = decodeEntryRequest(e)
   const unread = { memberNames: null, operationDigest: null, isVerbatim: true }
-  return args === null ? null : { transport, surface, address: [], args, ...unread }
+  return args === null ? null : { transport, surface, address: [], args, sent: args, ...unread }
 }
 
 /** `e`'s one reading (`null`: a batch, a repeated key, or a plane that does not decode whole). */
@@ -337,14 +339,15 @@ export function askedBy(e: Entry): AskedOperation | null {
   const operationDigest = operationDigestOf(e, operation)
   const read = { transport, surface, address, memberNames, operationDigest, isVerbatim: false }
   if (transport === 'rest') {
-    const sent = surface.slots.filter(s => bodyMemberOf(s) !== null && !isOwnIdEcho(surface, s))
-    return { ...read, args: sent.map(s => s.exact) }
+    const sent = surface.slots.filter(s => bodyMemberOf(s) !== null)
+    const args = sent.filter(s => !isOwnIdEcho(surface, s))
+    return { ...read, args: args.map(s => s.exact), sent: sent.map(s => s.exact) }
   }
   const call = decodeEntryCallArgs(e, operation)
   const args: string[] = []
   const walk = walkJson(call.args, v => void args.push(String(v)))
   const whole = call.decodeSucceeded && walk === 'complete'
-  return whole ? { ...read, args } : null
+  return whole ? { ...read, args, sent: args } : null
 }
 /** The member a body slot sits under, lower-case (`null`: a path, query or header slot). */
 const bodyMemberOf = ({ carrier: c }: AddressSlot): string | null =>
