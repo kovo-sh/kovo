@@ -128,7 +128,8 @@ export function isRejectReasonCode(v: string): v is RejectReasonCode {
  *   - `anchor_candidate_rejected`  a white-box guard-anchor candidate was offered and rejected (`guard_anchor_*`)
  *   - `slot_unbound`               a premise-bearing slot the round does not carry (re-tag / re-supply it): retryable
  *   - `citation_unresolved`        the cited premise failed host resolution (re-cite it, re-mint the twin): retryable
- *   - `writer_elevated`            the host-attested writer already holds an elevated role: nothing to grant (settled)
+ *   - `writer_elevated`            the host-attested writer already holds an elevated role, so it has nothing to grant itself:
+ *                                  the obligation stays open for a lower-privileged writer, the route is never retired
  */
 export type HostRolePremiseGapKind = 'slot_unbound' | 'citation_unresolved' | 'writer_elevated'
 
