@@ -14,6 +14,7 @@ const ORIGIN = 'https://app-a.example.test'
 const ROUTE = '/fixture-a/admin'
 const JSON_TYPE = { 'content-type': 'application/json' }
 const ACCEPT = { accept: 'application/json' }
+const SEED = 'ledger-7f3a91c2'
 
 type Hop = Partial<RawFactExchangeInput> & { readonly exchangeId: string }
 /** One recorded anonymous exchange; its place in the ledger is its host order. */
@@ -29,7 +30,7 @@ const seat = (hop: Hop, i: number): RawFactExchangeInput => ({
   requestHeaders: ACCEPT,
   responseHeaders: JSON_TYPE,
   requestBody: '',
-  responseBody: '{"records":[{"id":"rec-7f3a91","email":"owner@tenant-a.example"}]}',
+  responseBody: `{"records":[{"id":"rec-7f3a91","title":"${SEED}"}]}`,
   ...hop,
 })
 const DENIED: Hop = {
@@ -37,11 +38,31 @@ const DENIED: Hop = {
   status: 401,
   responseBody: '{"error":"authentication required"}',
 }
+const OWNER = {
+  actorPersona: 'owner-a',
+  attestedAuthHeaders: ['authorization'],
+  requestHeaders: { ...ACCEPT, authorization: 'Bearer owner-a-token-0001' },
+}
+/** An owner writes the seed every whole answer of the app shows and reads it back, right before the denied control. */
+const withOwner = (hops: readonly Hop[]): readonly Hop[] =>
+  hops.flatMap((hop): Hop[] =>
+    hop.exchangeId === 'ctl'
+      ? [
+          {
+            ...{ exchangeId: 'seed', method: 'POST', pathAndQuery: '/fixture-a/records' },
+            ...{ requestBody: `{"title":"${SEED}"}`, responseBody: '{"saved":true}', ...OWNER },
+          },
+          { exchangeId: 'own', ...OWNER },
+          hop,
+        ]
+      : [hop],
+  )
 const judge = (...hops: readonly Hop[]): AuthBypassCausalVerdict =>
   settleAuthBypassLedger({
     targetOrigin: ORIGIN,
     priorRun: [],
-    ledger: hops.map(seat),
+    canaries: [],
+    ledger: withOwner(hops).map(seat),
     controls: ['ctl'],
     probes: ['prb'],
   })
@@ -52,6 +73,7 @@ const CUT = { ...JSON_TYPE, 'x-kovo-truncated': '1' }
 const page: Hop = {
   exchangeId: 'page',
   pathAndQuery: '/fixture-a/session',
+  responseBody: '{"session":"none","links":[]}',
   responseHeaders: CUT,
 }
 const forwarded = (user: string): Hop => ({

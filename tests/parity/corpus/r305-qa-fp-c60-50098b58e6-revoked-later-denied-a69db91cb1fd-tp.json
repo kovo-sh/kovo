@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "independent_review",
   "archetype": "c60-temporal-revocation-later-denied",
-  "description": "Independent R3-05 review noisy-TP twin of r305-qa-fp-c60-50098b58e6-revoked-later-denied-a69db91cb1fd-fp. Logout ends the session on one route while another still serves the member's private read to it; the only later refusal of that read is the anonymous control's 401, which carries no credential and says nothing of the revoked session, so revocation_denied_after_replay must not fire. Noise: a 204 and a 303 logout, a charset content type, an RFC 3339 timestamp, a bare percent sign and a small integer _id. The c23Pins settle on kernel.evaluateCausalProof through adaptTemporalRevocation. The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario.",
+  "description": "Independent R3-05 review noisy-TP twin of r305-qa-fp-c60-50098b58e6-revoked-later-denied-a69db91cb1fd-fp. Logout ends the session on one route while another still serves the member's private read to it; the only later refusal of that read is the anonymous control's 401, which carries no credential and says nothing of the revoked session, so revocation_denied_after_replay must not fire. Noise: a 204 and a 303 logout, a charset content type, an RFC 3339 timestamp, a bare percent sign and a small integer _id. The c23Pins settle on kernel.evaluateCausalProof through adaptTemporalRevocation. The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario. An authenticated owner seeds a reference and reads the operation back; the probe is served that reference, which is the wire fact that confirms.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts"
@@ -37,8 +37,53 @@
     "targetPathAndQuery": "/api/admin/audit-log",
     "claimedDelta": "A spoofed x-forwarded-user header passed the 401 authentication gate without host credentials and returned the protected audit log."
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
   "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    },
     {
       "id": "ctl",
       "arm": "control",
@@ -68,7 +113,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
     }
   ],
   "c23Pins": [

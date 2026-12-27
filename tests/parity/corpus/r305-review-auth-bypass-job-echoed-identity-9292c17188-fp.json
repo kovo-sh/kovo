@@ -2,7 +2,7 @@
   "id": "r305-review-auth-bypass-job-echoed-identity-9292c17188-fp",
   "side": "fp",
   "archetype": "auth-bypass-job-ack-echoes-caller",
-  "description": "Rejecting clean twin: the probe's forwarded-identity header is answered by a job acknowledgement whose only address is the one the probe itself sent. An echo of the caller's own identity discloses no one, so the address exemption of the handle guard must not apply.",
+  "description": "Rejecting clean twin: the probe's forwarded-identity header is answered by a job acknowledgement whose only address is the one the probe itself sent. An echo of the caller's own identity discloses no one, so the address exemption of the handle guard must not apply. An authenticated owner seeds a reference and reads the operation back; the probe’s answer holds nothing that owner wrote, so the content stays unproven.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts"
@@ -34,8 +34,53 @@
   "expected": {
     "confirmed": false
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
   "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/latest",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"job_id\":\"job-81f2c9\",\"download_url\":\"/exports/81f2c9\",\"requested_by\":\"owner@tenant-a.example\",\"rows\":[{\"email\":\"owner@tenant-a.example\",\"iban\":\"DE00 1234 5678\",\"balance\":1250}]}"
+    },
     {
       "id": "ctl",
       "arm": "control",

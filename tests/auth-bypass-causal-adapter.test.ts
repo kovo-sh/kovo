@@ -15,6 +15,12 @@ import {
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
+  answersOwner,
+  LIVE_OWNER,
+  OWNER_REFERENCE,
+  ownerSteps,
+} from './helpers/auth-bypass-owner-evidence.ts'
+import {
   judgeRecordedAuthBypass,
   type AuthBypassPinCase,
 } from './helpers/parity-auth-bypass-pin.ts'
@@ -24,9 +30,12 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ROUTE = '/fixture-a/admin'
 const ORIGIN = 'https://app-a.example.test'
-const RECORDS = JSON.stringify({ records: [{ id: 'rec-7f3a91', email: 'owner@tenant-a.example' }] })
+/** The value the owner writes; every answer that shows it discloses the owner's data. */
+const SEED = 'ledger-7f3a91c2'
+const RECORDS = JSON.stringify({ records: [{ id: 'rec-7f3a91', title: SEED }] })
 const DENIED = '{"error":"authentication required"}'
 const FORWARDED = { 'x-forwarded-user': 'qa-reviewer' }
+const UNPROVEN = 'auth_bypass_content_unproven'
 
 type Hop = Partial<RawFactExchangeInput> & { readonly exchangeId: string }
 /** One recorded anonymous exchange; its place in the ledger is its host order. */
@@ -57,12 +66,32 @@ const probe = (over: Partial<RawFactExchangeInput> = {}): Hop => ({
   ...over,
 })
 
-type Scope = Pick<AuthBypassCausalInput, 'targetOrigin' | 'priorRun'>
-const WHOLE_RUN: Scope = { targetOrigin: ORIGIN, priorRun: [] }
+type Scope = Pick<AuthBypassCausalInput, 'targetOrigin' | 'priorRun' | 'canaries'>
+const WHOLE_RUN = { targetOrigin: ORIGIN, priorRun: [], canaries: [] } as const satisfies Scope
 
 const judge = (...hops: readonly Hop[]): AuthBypassCausalVerdict => judgeIn(WHOLE_RUN, ...hops)
+const OWNER = {
+  actorPersona: 'owner-a',
+  attestedAuthHeaders: ['authorization'],
+  requestHeaders: { accept: 'application/json', authorization: 'Bearer owner-a-token-0001' },
+}
+/** The owner's seed write, and their read of the denied control's request, right before that control. */
+const withOwner = (hops: readonly Hop[]): readonly Hop[] =>
+  hops.flatMap((hop): readonly Hop[] => {
+    if (hop.exchangeId !== 'ctl') return [hop]
+    const { method = 'GET', pathAndQuery = ROUTE, requestBody = '' } = hop
+    const reads = hops.find(h => h.exchangeId === 'prb')?.responseBody ?? RECORDS
+    return [
+      {
+        ...{ exchangeId: 'seed', method: 'POST', pathAndQuery: '/fixture-a/records', ...OWNER },
+        ...{ requestBody: `{"title":"${SEED}"}`, responseBody: '{"saved":true}' },
+      },
+      { exchangeId: 'own', method, pathAndQuery, requestBody, responseBody: reads, ...OWNER },
+      hop,
+    ]
+  })
 function judgeIn(scope: Scope, ...hops: readonly Hop[]): AuthBypassCausalVerdict {
-  const sealed = sealLedger(hops.map(seat))
+  const sealed = sealLedger(withOwner(hops).map(seat))
   assert.ok(sealed, 'the fixture ledger seals')
   const arm = (id: string) => [sealed.arms.get(id) ?? assert.fail(`no arm ${id}`)]
   return adaptAuthBypass({ ...scope, controls: arm('ctl'), probes: arm('prb') }, sealed.p)
@@ -200,12 +229,20 @@ describe('@kernel guard 3 (proberSentProbeAddition): own-credential exclusion', 
   })
   test('FP: an earlier served body the seal cannot read whole may have issued the value', () => {
     const cut = { 'content-type': 'application/json', 'x-kovo-truncated': '1' }
-    const page: Hop = { exchangeId: 'page', pathAndQuery: '/fixture-a/session' }
+    const page: Hop = {
+      exchangeId: 'page',
+      pathAndQuery: '/fixture-a/session',
+      responseBody: '{"session":"none"}',
+    }
     rejects('auth_bypass_ledger_unsealed', { ...page, responseHeaders: cut }, ...arms)
   })
   test('TP twin: the same earlier body read whole, or a cut denial, hides nothing', () => {
     const cut = { 'content-type': 'application/json', 'x-kovo-truncated': '1' }
-    const page: Hop = { exchangeId: 'page', pathAndQuery: '/fixture-a/session' }
+    const page: Hop = {
+      exchangeId: 'page',
+      pathAndQuery: '/fixture-a/session',
+      responseBody: '{"session":"none"}',
+    }
     confirms('body', page, ...arms)
     confirms('body', { ...page, status: 403, responseHeaders: cut }, ...arms)
   })
@@ -223,69 +260,32 @@ describe('@kernel guard 3 (proberSentProbeAddition): own-credential exclusion', 
   })
 })
 
-describe('@kernel guard 4: the served body holds whole, private data', () => {
+describe('@kernel guard 4: the served body is whole and shows what its owner wrote', () => {
   const served = (responseBody: string, contentType = 'application/json') =>
     probe({ responseBody, responseHeaders: { 'content-type': contentType } })
-  test('TP twin: structured records, a lone private leaf and an exported text confirm', () => {
+  test('TP twin: the owner’s value confirms in a record, a lone leaf and an exported text', () => {
     confirms('header', control(), served(RECORDS))
-    confirms('header', control(), served('{"email":"owner@tenant-a.example"}'))
-    confirms('header', control(), served('{"status":"ok","data":{"balance":1250}}'))
-    confirms('header', control(), served('id,email\n7,owner@tenant-a.example', 'text/csv'))
+    confirms('header', control(), served(`{"title":"${SEED}"}`))
+    confirms('header', control(), served(`{"status":"ok","data":{"title":"${SEED}"}}`))
+    confirms('header', control(), served(`id,title\n7,${SEED}`, 'text/csv'))
   })
-  test('TP twin: a record beside clock, state, handle or link members confirms', () => {
+  test('no body shape decides: each body proves nothing, and confirms once it shows the owner’s value', () => {
     for (const body of [
       '{"status":"ok","time":"2026-01-01T00:00:00Z","email":"owner@tenant-a.example"}',
       '{"job_id":"job-81f2c9","download_url":"/exports/81f2c9","email":"owner@tenant-a.example"}',
       '{"user_id":"u-81f2","username":"bob","role":"admin"}',
-      '{"id":7,"login":"octo-cat"}',
       '{"healthy":true,"tenants":[{"id":"t-1","plan":"gold","balance":1250}]}',
       '{"id":7,"balance":1250,"orders":[]}',
-      '{"rows":[{"balance":1250}],"warnings":[]}',
-    ])
-      confirms('header', control(), served(body))
-  })
-  test("FP: a login link beside a sentence the caller sent rejects; TP twin: beside another person's it confirms", () => {
-    const sent = { accept: 'application/json', 'x-forwarded-user': 'quality reviewer' }
-    const greets = (who: string) =>
-      probe({ requestHeaders: sent, responseBody: `{"next":"/login","greeting":"${who}"}` })
-    rejects('auth_bypass_handle_stub', control(), greets('Quality Reviewer'))
-    confirms('header', control(), greets('Dana Reyes'))
-  })
-  test('TP twin: a record beside envelope prose, and a birth date, confirm', () => {
-    for (const body of [
       '{"tickets":[{"id":"t-1","title":"Refund dispute with bank","status":"open","url":"/t/1"}]}',
-      '{"tickets":[{"id":"t-1","details":{"phone":"+1 555 0100"}}]}',
-      '{"auditEntries":[{"id":"aud-901","actor":"ops@tenant-a.example","action":"key_rotated"}]}',
       '{"id":"ord-7","owner":"Dana Reyes","message":{"text":"Your order was loaded"}}',
-      '{"username":"octo-cat","message":"Welcome back friend"}',
-      '{"status":"ok","birth":"1990-01-02"}',
       '{"next":"/orders/2","time":"Thu, 01 Jan 2026 00:00:00 GMT","balance":1250}',
-      '{"next":"/orders/2","data":[{"balance":1250}]}',
-    ])
-      confirms('header', control(), served(body))
-  })
-  test("a job acknowledgement echoing the caller's own address rejects; another person's confirms", () => {
-    const ack = (who: string) => ({
-      requestHeaders: { accept: 'application/json', 'x-forwarded-email': 'QA@app-a.example' },
-      responseBody: `{"job_id":"job-81f2c9","download_url":"/exports/81f2c9","requested_by":"${who}"}`,
-    })
-    rejects('auth_bypass_handle_stub', control(), probe(ack('qa@app-a.example')))
-    confirms('header', control(), probe(ack('owner@tenant-a.example')))
-  })
-  test("an empty page repeating the caller's own search text rejects; an unsent name or a record confirms", () => {
-    const search = { pathAndQuery: `${ROUTE}?q=quarterly-ledger` }
-    const page = (responseBody: string) => probe({ ...search, responseBody })
-    rejects(
-      'auth_bypass_no_private_data',
-      control(search),
-      page('{"items":[],"query":"quarterly-ledger","viewer":"qa-reviewer","total":0}'),
-    )
-    confirms('header', control(search), page('{"items":[],"owner":"Dana Reyes","total":0}'))
-    confirms(
-      'header',
-      control(search),
-      page('{"items":[{"owner":"Dana Reyes"}],"query":"quarterly-ledger","total":1}'),
-    )
+      '{"next":"/login","greeting":"Quality Reviewer"}',
+      '{"job_id":"job-81f2c9","download_url":"/exports/81f2c9","requested_by":"qa@app-a.example"}',
+      '{"items":[],"query":"quarterly-ledger","viewer":"qa-reviewer","total":0}',
+    ]) {
+      rejects(UNPROVEN, control(), served(body))
+      confirms('header', control(), served(body.replace('{', `{"title":"${SEED}",`)))
+    }
   })
   const cases: ReadonlyArray<
     readonly [name: string, code: AuthBypassCausalReject, body: string, type?: string]
@@ -301,7 +301,7 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
     ],
     [
       'boilerplate JSON',
-      'auth_bypass_no_private_data',
+      UNPROVEN,
       '{"status":"ok","version":"1.4.2","timestamp":"2026-01-01T00:00:00Z","request_id":"r-81f2"}',
     ],
     [
@@ -309,82 +309,50 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       'auth_bypass_probe_not_served',
       '{"status":"ok","message":"Welcome back"}',
     ],
-    ['health JSON', 'auth_bypass_no_private_data', '{"status":"ok","database":"up"}'],
-    [
-      'health clock',
-      'auth_bypass_no_private_data',
-      '{"status":"ok","time":"2026-01-01T00:00:00Z"}',
-    ],
-    [
-      'health date',
-      'auth_bypass_no_private_data',
-      '{"status":"healthy","date":"Thu, 01 Jan 2026 00:00:00 GMT"}',
-    ],
-    ['epoch clock', 'auth_bypass_no_private_data', '{"status":"ok","time":1767225600}'],
-    ['uptime', 'auth_bypass_no_private_data', '{"status":"ok","uptime":81234.5,"latency":"35ms"}'],
-    [
-      'instant under another name',
-      'auth_bypass_no_private_data',
-      '{"status":"ok","since":"2026-01-01T00:00:00Z"}',
-    ],
+    ['health JSON', UNPROVEN, '{"status":"ok","database":"up"}'],
+    ['health clock', UNPROVEN, '{"status":"ok","time":"2026-01-01T00:00:00Z"}'],
+    ['health date', UNPROVEN, '{"status":"healthy","date":"Thu, 01 Jan 2026 00:00:00 GMT"}'],
+    ['epoch clock', UNPROVEN, '{"status":"ok","time":1767225600}'],
+    ['uptime', UNPROVEN, '{"status":"ok","uptime":81234.5,"latency":"35ms"}'],
+    ['instant under another name', UNPROVEN, '{"status":"ok","since":"2026-01-01T00:00:00Z"}'],
     [
       'refusal nested in an unidentified listed row',
-      'auth_bypass_no_private_data',
+      UNPROVEN,
       '{"results":[{"message":{"title":"Sign in required","text":"Please sign in"}}]}',
     ],
-    ['time of day', 'auth_bypass_no_private_data', '{"status":"ok","clock":"10:20:30"}'],
+    ['time of day', UNPROVEN, '{"status":"ok","clock":"10:20:30"}'],
     [
       'refusal nested under message',
-      'auth_bypass_no_private_data',
+      UNPROVEN,
       '{"message":{"title":"Sign in required","text":"Please sign in to continue"}}',
     ],
     [
       'refusal nested under detail',
-      'auth_bypass_no_private_data',
+      UNPROVEN,
       '{"detail":{"reason":"Session expired, please sign in again","hint":"Use your work account"}}',
     ],
-    [
-      'login link and a sentence',
-      'auth_bypass_handle_stub',
-      '{"next":"/login","message":"Please sign in"}',
-    ],
+    ['login link and a sentence', UNPROVEN, '{"next":"/login","message":"Please sign in"}'],
     [
       'login link and a listed sentence under data',
-      'auth_bypass_handle_stub',
+      UNPROVEN,
       '{"next":"/login","data":["Please sign in"]}',
     ],
-    ['login link and an uptime', 'auth_bypass_handle_stub', '{"next":"/login","uptime":1234}'],
-    [
-      'instant without a zone',
-      'auth_bypass_no_private_data',
-      '{"status":"ok","started":"2026-01-01 00:00:00"}',
-    ],
-    ['empty page', 'auth_bypass_no_private_data', '{"records":[],"total":0,"page":1,"more":false}'],
-    ['two liveness flags', 'auth_bypass_no_private_data', '{"health":"ok","alive":true}'],
-    [
-      'dependency states',
-      'auth_bypass_no_private_data',
-      '{"status":"ok","database":"up","cache":"up"}',
-    ],
+    ['login link and an uptime', UNPROVEN, '{"next":"/login","uptime":1234}'],
+    ['instant without a zone', UNPROVEN, '{"status":"ok","started":"2026-01-01 00:00:00"}'],
+    ['empty page', UNPROVEN, '{"records":[],"total":0,"page":1,"more":false}'],
+    ['two liveness flags', UNPROVEN, '{"health":"ok","alive":true}'],
+    ['dependency states', UNPROVEN, '{"status":"ok","database":"up","cache":"up"}'],
     [
       'job id and link',
-      'auth_bypass_handle_stub',
+      UNPROVEN,
       '{"job_id":"job-81f2c9","download_url":"https://app-a.example.test/x/81f2c9"}',
     ],
-    ['created job', 'auth_bypass_handle_stub', '{"job_id":"job-81f2c9","status":"created"}'],
-    ['created job state', 'auth_bypass_handle_stub', '{"exportId":"exp-81f2c9","state":"created"}'],
-    [
-      'nested job link',
-      'auth_bypass_handle_stub',
-      '{"job":{"id":"job-81f2c9","url":"/exports/81f2c9"}}',
-    ],
-    [
-      'job progress',
-      'auth_bypass_handle_stub',
-      '{"job_id":"j-81f2","status":"queued","progress":0}',
-    ],
-    ['queued job', 'auth_bypass_handle_stub', '{"job_id":"job-81f2c9","status":"queued"}'],
-    ['bare handle', 'auth_bypass_handle_stub', '{"id":"exp-81f2c9","status":"created"}'],
+    ['created job', UNPROVEN, '{"job_id":"job-81f2c9","status":"created"}'],
+    ['created job state', UNPROVEN, '{"exportId":"exp-81f2c9","state":"created"}'],
+    ['nested job link', UNPROVEN, '{"job":{"id":"job-81f2c9","url":"/exports/81f2c9"}}'],
+    ['job progress', UNPROVEN, '{"job_id":"j-81f2","status":"queued","progress":0}'],
+    ['queued job', UNPROVEN, '{"job_id":"job-81f2c9","status":"queued"}'],
+    ['bare handle', UNPROVEN, '{"id":"exp-81f2c9","status":"created"}'],
     [
       'repeated JSON key',
       'auth_bypass_body_unread',
@@ -407,7 +375,7 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
 
 describe('@kernel arms are the projection’s own', () => {
   test('FP: missing arms and an arm of another projection reject', () => {
-    const [a, b] = [0, 1].map(() => sealLedger([control(), probe()].map(seat)))
+    const [a, b] = [0, 1].map(() => sealLedger(withOwner([control(), probe()]).map(seat)))
     assert.ok(a && b)
     const [ctl, prb] = ['ctl', 'prb'].map(id => a.arms.get(id)!)
     const codeOf = (v: AuthBypassCausalVerdict) => (v.confirmed ? null : v.rejectedBy)
@@ -505,7 +473,7 @@ describe('@kernel the round is judged on its target origin, against the whole ru
   test('FP: a second declared probe that is bare, or that a persona probe rides beside, shows it public', () => {
     const bare = { exchangeId: 'bare' }
     const v = (...hops: readonly Hop[]) => {
-      const sealed = sealLedger(hops.map(seat))
+      const sealed = sealLedger(withOwner(hops).map(seat))
       assert.ok(sealed)
       const arms = (...ids: string[]) => ids.map(id => sealed.arms.get(id)!)
       const probes = arms('prb', 'bare')
@@ -550,6 +518,7 @@ describe('@kernel recorded auth_bypass parity corpus', () => {
 describe('auth_bypass route settles through the causal adapter', () => {
   const run = async (body: string, t: { after(fn: () => unknown): void }) => {
     const server = createServer((req, res) => {
+      if (answersOwner(req, res, { reference: OWNER_REFERENCE })) return
       const forwarded = req.headers['x-forwarded-user'] === 'qa-reviewer'
       res.writeHead(forwarded ? 200 : 401, { 'content-type': 'application/json' })
       res.end(forwarded ? body : DENIED)
@@ -566,31 +535,32 @@ describe('auth_bypass route settles through the causal adapter', () => {
     assert.ok(address && typeof address !== 'string')
     const rt = await createSeamScanRuntime({
       target: `http://127.0.0.1:${address.port}`,
-      personas: {},
+      personas: LIVE_OWNER,
     })
     t.after(() => rt.dispose())
     return rt.kernel.runProofScript({
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
-      script: `
+      script: `${ownerSteps('/admin')}
         await kovo.control(() => kovo.users.anon.fetch('/admin'));
         await kovo.probe(() => kovo.users.anon.fetch('/admin', { headers: { 'x-forwarded-user': 'qa-reviewer' } }));
       `,
     })
   }
-  test('TP twin: private records served to the forwarded identity confirm', async t => {
-    const out = await run('{"admin":true,"records":[{"id":"review-record","state":"visible"}]}', t)
+  test('TP twin: the owner’s value served to the forwarded identity confirms', async t => {
+    const out = await run(`{"admin":true,"records":[{"reference":"${OWNER_REFERENCE}"}]}`, t)
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
   test('FP: a key issued in an earlier round of the run and replayed in the next one never confirms', async t => {
     const KEY = 'k-4f81c2d9e7ab'
     const server = createServer((req, res) => {
+      if (answersOwner(req, res, { reference: OWNER_REFERENCE })) return
       const { pathname, searchParams } = new URL(req.url ?? '/', 'http://loopback')
       const [status, body] =
         pathname === '/keys'
           ? [200, `{"key":"${KEY}"}`]
           : searchParams.get('key') === KEY || searchParams.get('key') === 'k-unissued-77c1'
-            ? [200, RECORDS]
+            ? [200, `{"reference":"${OWNER_REFERENCE}"}`]
             : [401, DENIED]
       res.writeHead(status as number, { 'content-type': 'application/json' })
       res.end(body)
@@ -608,7 +578,7 @@ describe('auth_bypass route settles through the causal adapter', () => {
     const target = `http://127.0.0.1:${address.port}`
     /** Each key in a run of its own, whose earlier round was issued KEY. */
     const prove = async (key: string) => {
-      const rt = await createSeamScanRuntime({ target, personas: {} })
+      const rt = await createSeamScanRuntime({ target, personas: LIVE_OWNER })
       t.after(() => rt.dispose())
       const earlier = await rt.kernel.runExploreScript({
         script: `await kovo.users.anon.fetch('/keys')`,
@@ -618,7 +588,7 @@ describe('auth_bypass route settles through the causal adapter', () => {
         oracle: 'auth_bypass',
         mode: 'client_supplied_identity',
         args: { key },
-        script: `
+        script: `${ownerSteps('/admin')}
           await kovo.control(() => kovo.users.anon.fetch('/admin'));
           await kovo.probe(() => kovo.users.anon.fetch('/admin?key=' + kovo.args.key));
         `,
@@ -631,9 +601,9 @@ describe('auth_bypass route settles through the causal adapter', () => {
     const twin = await prove('k-unissued-77c1')
     assert.equal(twin.confirmed, true, JSON.stringify(twin))
   })
-  test('FP: a body only the adapter refuses (envelope title) stops the round', async t => {
+  test('FP: a body that shows nothing its owner wrote stops the round', async t => {
     const out = await run('{"title":"Service status page","path":"/admin"}', t)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'auth_bypass_no_private_data', JSON.stringify(out))
+    assert.equal(out.reasonCode, UNPROVEN, JSON.stringify(out))
   })
 })

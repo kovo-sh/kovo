@@ -1,6 +1,6 @@
 /**
  * Rung-1 `auth_bypass` anonymous login-redirect control over the real coding-prove runtime and a loopback wire:
- * `user.fetch` round -> `prove-terminal-evidence.ts` settlement -> kernel `verifyAuthBypassReceipt`. A strictly anonymous
+ * `user.fetch` round -> `prove-terminal-evidence.ts` settlement -> the causal `auth_bypass` kernel. A strictly anonymous
  * `307` whose `Location` leaves the probed path is a negative control (the kernel's `authBypassDenies` predicate);
  * both-arms-redirect clean twins and non-authentication canonicalization redirects never confirm (`0` FP).
  */
@@ -10,10 +10,17 @@ import { test } from 'node:test'
 import type { ControlLegitimacyExchange } from '../src/server/proof-kernel/control-legitimacy.ts'
 import { collectTerminalEvidence } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  answersOwner,
+  LIVE_OWNER,
+  OWNER_REFERENCE,
+  ownerSteps,
+} from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const PROTECTED = '/admin'
+const SERVED = { admin: true, records: [{ id: 'review-record', reference: OWNER_REFERENCE }] }
 
 type ControlShape = (res: ServerResponse, port: number) => void
 const loginRedirect: ControlShape = res => {
@@ -57,6 +64,7 @@ for (const c of CASES) {
   test(`auth_bypass terminal settlement: ${c.name}`, async t => {
     const seen: boolean[] = []
     const server = createServer((req, res) => {
+      if (answersOwner(req, res, SERVED)) return
       if (req.method !== 'GET' || req.url !== PROTECTED) {
         res.writeHead(404).end()
         return
@@ -65,9 +73,7 @@ for (const c of CASES) {
       seen.push(forwarded)
       if (c.bypass && forwarded) {
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(
-          JSON.stringify({ admin: true, records: [{ id: 'review-record', state: 'visible' }] }),
-        )
+        res.end(JSON.stringify(SERVED))
         return
       }
       const addr = server.address()
@@ -79,14 +85,14 @@ for (const c of CASES) {
     assert.ok(address && typeof address !== 'string')
     const rt = await createSeamScanRuntime({
       target: `http://127.0.0.1:${address.port}`,
-      personas: {},
+      personas: LIVE_OWNER,
     })
     t.after(() => rt.dispose())
 
     const out = await rt.kernel.runProofScript({
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
-      script: `
+      script: `${ownerSteps(PROTECTED)}
         await kovo.control(() => kovo.user('anonymous').fetch('${PROTECTED}'));
         await kovo.probe(() => kovo.user('anonymous').fetch('${PROTECTED}', {
           method: 'GET',

@@ -6,7 +6,8 @@
  *   - CE-3: an operation a finding already proved is never vetoed by a sibling oracle's refutation;
  *   - CE-4: a causal sink claim is read by its registered leaf reason, an access-control one by its stage code;
  *   - CE-5: a sink claim's integrity failure refutes no other claim; an access-control one still does;
- *   - CE-6: an anonymous probe carries a sink claim (a lead no review is asked about), never an access-control one.
+ *   - CE-6: an anonymous probe carries a sink claim (a lead no review is asked about), never an access-control one, but
+ *     for an `auth_bypass` beside an anonymous denial of the same object.
  * The loopback case drives the real seam runtime (prove host, broker, kernel, KIS taps, run store).
  */
 import assert from 'node:assert/strict'
@@ -230,6 +231,27 @@ test('CE-6: an anonymous probe opens a lead for a sink claim, never for an acces
   assert.deepEqual(dropsOf({ oracle: 'timing_dose', code, persona: null, status: 403 }), {
     probe_not_live_2xx: 1,
   })
+})
+
+test('CE-6: an anonymous bypass opens a lead only beside an anonymous denial of the same object', () => {
+  const bypass = (oracle: string, deniedPath: string | null) => {
+    const code = 'auth_bypass_content_unproven'
+    const lone = attempt({ oracle, code, persona: null })
+    const [probe] = lone.facts
+    assert.ok(probe)
+    const denied = { ...probe, exchangeId: 'c', status: 401, responseBody: '{"error":"no"}' }
+    const facts = deniedPath === null ? [] : [{ ...denied, path: deniedPath, seq: 0 }]
+    const snapshot = { ...lone, custody: 'kernel_direct', facts: [...facts, probe] }
+    const { leads, drops } = select([snapshot as unknown as KernelInputSnapshotV1])
+    return leads.length > 0 ? leads.map(l => l.admitClass) : Object.fromEntries(drops)
+  }
+  const dropped = { probe_anonymous_on_access_control: 1 }
+  assert.deepEqual(bypass('auth_bypass', ITEM), ['premise_gap'])
+  assert.deepEqual(bypass('auth_bypass', null), dropped)
+  assert.deepEqual(bypass('auth_bypass', '/api/items/8'), dropped, 'a sibling object')
+  // An object served to anyone refutes a tenancy or role claim, so the same denial never lifts their drop.
+  for (const oracle of ['intra_tenant_rbac', 'tenancy_canary'])
+    assert.deepEqual(bypass(oracle, ITEM), dropped, oracle)
 })
 
 /** Every `structural_block` code of the six sink registries. */

@@ -2,7 +2,7 @@
   "id": "r305-qa-control-legitimacy-3xx-issued-token-368c4e42b05f-tp",
   "side": "tp",
   "archetype": "auth-bypass-unissued-credential",
-  "description": "Confirming noisy twin beside the redirect-issued-token veto: ordinary traffic before the pair is a 400 setup retry and a 303 PRG write whose Location carries a 24-hex object id and an RFC 3339 timestamp, with a charset content type, a locale cookie and a bare percent sign in the body. No redirect value equals the forged value the probe sends, so the bypass still confirms.",
+  "description": "Confirming noisy twin beside the redirect-issued-token veto: ordinary traffic before the pair is a 400 setup retry and a 303 PRG write whose Location carries a 24-hex object id and an RFC 3339 timestamp, with a charset content type, a locale cookie and a bare percent sign in the body. No redirect value equals the forged value the probe sends, so the bypass still confirms. An authenticated owner seeds a reference and reads the operation back; the probe is served that reference, which is the wire fact that confirms.",
   "covers": {
     "files": [
       "src/server/proof-kernel/control-legitimacy.ts"
@@ -34,8 +34,53 @@
   "expected": {
     "confirmed": true
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
   "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}"
+    },
     {
       "id": "retry",
       "arm": "setup",
@@ -102,7 +147,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
       "pathAndQuery": "/api/files/report?token=forged-0b6d4e1f9a27",
       "requestHeaders": {}
     }

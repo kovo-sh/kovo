@@ -2,7 +2,7 @@
   "id": "r305-review-auth-bypass-listed-snake-state-156b9ae53d-fp",
   "side": "fp",
   "archetype": "auth-bypass-listed-job-joined-state",
-  "description": "Rejecting clean twin: a gate denies the bare caller, and a forwarded-identity header is answered by a list whose one entry holds a job id, a state spelled as joined words and a progress sentence. The state makes the sentence an acknowledgement, so the substance guard must refuse; the recorded twin confirms beside the same boundary.",
+  "description": "Rejecting clean twin: a gate denies the bare caller, and a forwarded-identity header is answered by a list whose one entry holds a job id, a state spelled as joined words and a progress sentence. The state makes the sentence an acknowledgement, so the substance guard must refuse; the recorded twin confirms beside the same boundary. An authenticated owner seeds a reference and reads the operation back; the probe’s answer holds nothing that owner wrote, so the content stays unproven.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts"
@@ -34,8 +34,53 @@
   "expected": {
     "confirmed": false
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
   "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/latest",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"jobs\":[{\"id\":\"job-81f2c9\",\"state\":\"in_progress\",\"detail\":\"Waiting for a free worker\",\"email\":\"owner@tenant-a.example\",\"balance\":1250}]}"
+    },
     {
       "id": "ctl",
       "arm": "control",

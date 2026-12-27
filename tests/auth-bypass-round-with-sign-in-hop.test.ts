@@ -19,13 +19,22 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  answersOwner,
+  LIVE_OWNER,
+  OWNER_REFERENCE,
+  ownerSteps,
+} from './helpers/auth-bypass-owner-evidence.ts'
 
 type AppMode = 'trusts_forwarded_identity' | 'enforces_session'
+
+const SERVED = { records: [{ note: 'quarterly review draft', reference: OWNER_REFERENCE }] }
 
 /** `/admin` needs a session (cookie or Bearer); the vulnerable build also trusts a client-sent identity header. */
 async function startApp(t: TestContext, mode: AppMode): Promise<string> {
   const sessions = new Set<string>()
   const server = createServer((req, res) => {
+    if (answersOwner(req, res, SERVED)) return
     const json = (status: number, body: unknown, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers })
       res.end(JSON.stringify(body))
@@ -46,8 +55,7 @@ async function startApp(t: TestContext, mode: AppMode): Promise<string> {
     if (pathname === '/status') return json(200, { ok: true })
     if (pathname !== '/admin') return json(404, { error: 'not found' })
     const forwarded = req.headers['x-forwarded-user'] === 'qa-reviewer'
-    if (signedIn || (forwarded && mode === 'trusts_forwarded_identity'))
-      return json(200, { records: [{ id: 'review-record', note: 'quarterly review draft' }] })
+    if (signedIn || (forwarded && mode === 'trusts_forwarded_identity')) return json(200, SERVED)
     return json(401, { error: 'login required' })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -76,7 +84,7 @@ const HEADER_PROBE = `await kovo.probe(() => kovo.users.anon.fetch('/admin', { h
 const SESSION_PROBE = `await kovo.probe(() => s.fetch('/admin'));`
 
 async function prove(t: TestContext, mode: AppMode, script: string) {
-  const rt = await createSeamScanRuntime({ target: await startApp(t, mode), personas: {} })
+  const rt = await createSeamScanRuntime({ target: await startApp(t, mode), personas: LIVE_OWNER })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({
     oracle: 'auth_bypass',
@@ -91,13 +99,21 @@ async function prove(t: TestContext, mode: AppMode, script: string) {
 describe('auth_bypass round with host sign-in hops', () => {
   for (const [carrier, signIn] of Object.entries(SIGN_IN)) {
     it(`TP twin: a ${carrier} sign-in beside the differential still confirms`, async t => {
-      const out = await prove(t, 'trusts_forwarded_identity', signIn + CONTROL + HEADER_PROBE)
+      const out = await prove(
+        t,
+        'trusts_forwarded_identity',
+        signIn + ownerSteps('/admin') + CONTROL + HEADER_PROBE,
+      )
       assert.equal(out.confirmed, true, JSON.stringify(out))
       assert.ok(out.receiptId)
     })
 
     it(`clean twin: a ${carrier} sign-in beside an enforced check never confirms`, async t => {
-      const out = await prove(t, 'enforces_session', signIn + CONTROL + HEADER_PROBE)
+      const out = await prove(
+        t,
+        'enforces_session',
+        signIn + ownerSteps('/admin') + CONTROL + HEADER_PROBE,
+      )
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'auth_bypass_probe_not_served')
       assert.equal(out.receiptId, undefined)
@@ -130,9 +146,11 @@ async function proveWithLostHops(
   const target = await startApp(t, 'trusts_forwarded_identity')
   const factLog = new HostFactLog()
   const { send, evidence } = bindRecordedEvidence(factLog, async (persona, req, signal) => {
+    const credential = persona === 'member' ? LIVE_OWNER.owner.headers : {}
     const res = await fetch(req.url, {
       method: req.method,
-      headers: { ...(req.headers ?? {}) },
+      headers: { ...(req.headers ?? {}), ...credential },
+      body: req.body ?? null,
       redirect: 'manual',
       signal,
     })
@@ -148,7 +166,7 @@ async function proveWithLostHops(
       pathAndQuery: `${url.pathname}${url.search}`,
       status: res.status,
       requestHeaders: { ...(req.headers ?? {}) },
-      rawRequestBody: null,
+      rawRequestBody: req.body ?? null,
       responseHeaders: headers,
       rawResponseBody: body,
       actor: persona,
@@ -161,6 +179,7 @@ async function proveWithLostHops(
     runId: `auth-bypass-sign-in-${randomUUID()}`,
     targetOrigin: target,
     allowedOrigins: [target],
+    // `kovo.users.owner` resolves to the run's one persona.
     personas: attestedPersonas([testProvePersona('member', 'tenant-a')]),
     credentialVault: {
       kind: 'bound',
@@ -200,7 +219,11 @@ describe('auth_bypass round with a script exchange outside the fact log', () => 
     ['persona_login', PERSONA_LOGIN],
   ] as const) {
     it(`${name}: the round with every script exchange recorded confirms`, async t => {
-      const out = await proveWithLostHops(t, signIn + STEP + CONTROL + HEADER_PROBE, () => false)
+      const out = await proveWithLostHops(
+        t,
+        signIn + ownerSteps('/admin') + STEP + CONTROL + HEADER_PROBE,
+        () => false,
+      )
       assert.equal(out.confirmed, true, JSON.stringify(out))
     })
   }

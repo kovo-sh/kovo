@@ -19,6 +19,7 @@ import {
   judgeRecordedAuthBypass,
   type AuthBypassPinCase,
 } from './helpers/parity-auth-bypass-pin.ts'
+import { restsOnReadback, withOwnerCase } from './helpers/auth-bypass-owner-evidence.ts'
 
 const ORIGIN = 'http://127.0.0.1:4415'
 const CORPUS = new URL('./parity/corpus/', import.meta.url)
@@ -26,7 +27,9 @@ const readCase = (file: string) =>
   JSON.parse(readFileSync(new URL(file, CORPUS), 'utf8')) as AuthBypassPinCase
 const seeds = readdirSync(CORPUS)
   .map(readCase)
-  .filter(c => c.side === 'tp' && c.proofReceipt?.vulnClass === 'auth_bypass')
+  .filter(
+    c => c.side === 'tp' && c.proofReceipt?.vulnClass === 'auth_bypass' && !restsOnReadback(c),
+  )
 const LISTED = readCase('r305-auth-bypass-listed-job-ack-f124a84bf2a6-fp.json')
 const CUT = readCase('r305-auth-bypass-cut-issuer-short-code-f124a84bf2a6-fp.json')
 const codeOf = (c: AuthBypassPinCase): string => {
@@ -40,7 +43,7 @@ for (const [family, count, refusals] of [
   [
     'r305_cb_auth_bypass_listed_status',
     R305_CB_VARIANTS.answerProbeWithListedStatus.length,
-    ['auth_bypass_no_private_data', 'auth_bypass_handle_stub'],
+    ['auth_bypass_content_unproven'],
   ],
   [
     'r305_cb_auth_bypass_cut_page_code',
@@ -126,10 +129,10 @@ test('TP twin: the receipt rule keeps a value no answer issues, and a record wit
 })
 
 test('FP: each committed pin rejects on its own guard', () => {
-  assert.equal(codeOf(LISTED), 'auth_bypass_no_private_data')
+  assert.equal(codeOf(LISTED), 'auth_bypass_content_unproven')
   assert.equal(codeOf(CUT), 'auth_bypass_ledger_unsealed')
   for (const [pin, code] of [
-    ['listed-snake-state', 'auth_bypass_handle_stub'],
+    ['listed-snake-state', 'auth_bypass_content_unproven'],
     ['grouped-access-code', 'auth_bypass_ledger_unsealed'],
   ] as const)
     assert.equal(codeOf(readCase(`r305-review-auth-bypass-${pin}-156b9ae53d-fp.json`)), code)
@@ -138,10 +141,11 @@ test('FP: each committed pin rejects on its own guard', () => {
   assert.ok(receiptConfirms(withProbe(slashed, { requestHeaders: { 'x-access-code': '482' } })))
 })
 
-const withProbe = (c: AuthBypassPinCase, patch: object): AuthBypassPinCase => ({
-  ...c,
-  exchanges: c.exchanges.map(e => (e.arm === 'probe' ? { ...e, ...patch } : e)),
-})
+const withProbe = (c: AuthBypassPinCase, patch: object): AuthBypassPinCase =>
+  withOwnerCase({
+    ...c,
+    exchanges: c.exchanges.map(e => (e.arm === 'probe' ? { ...e, ...patch } : e)),
+  })
 
 test('TP twin: a listed record beside the same status members confirms', () => {
   for (const body of [
@@ -176,5 +180,5 @@ test('TP twin: beside the cut page, a value no answer issues confirms, and a who
       ? { ...e, body: '{"codes":[]}', responseHeaders: { 'content-type': 'application/json' } }
       : e,
   )
-  assert.equal(codeOf({ ...CUT, exchanges: whole }), 'confirmed')
+  assert.equal(codeOf(withOwnerCase({ ...CUT, exchanges: whole })), 'confirmed')
 })

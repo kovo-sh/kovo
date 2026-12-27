@@ -469,6 +469,8 @@ export type RxArm = RxReq & {
   status: number
   body: string
   rs: Hdrs
+  /** The request body text (absent: none was sent). */
+  sent?: string
   wire?: Entry['wireCredentialProvenance']
 }
 const ANON: Who = { handle: null, role: null, auth: 'unknown' }
@@ -479,24 +481,33 @@ const rxEntry = (exchangeId: string, arm: Entry['step']['arm'], seq: number, a: 
   const actor = { ...a.who, tenant: null, sameSite: null }
   const req = { id: exchangeId, arm, method: a.method, route: a.path.split('?')[0]!, actor }
   const res = { status: a.status, body: a.body, requestHeaders: a.rq, responseHeaders: a.rs }
-  const step = { ...req, pathAndQuery: a.path, ...res, ...json(a.body) } as Entry['step']
+  const sent = a.sent === undefined ? {} : { requestBody: a.sent }
+  const step = { ...req, pathAndQuery: a.path, ...sent, ...res, ...json(a.body) } as Entry['step']
   const wire = a.wire ? { wireCredentialProvenance: a.wire } : {}
   return { exchangeId, seq, origin: RX_ORIGIN, step, ...wire }
 }
 const rxArm = (path: string, status: number, body: string, o: Partial<RxArm> = {}): RxArm => {
   return { status, path, body, rs: {}, method: 'GET', who: ANON, ...o, rq: { ...o.rq } }
 }
-type RxP = { ctrl: RxArm; probe: RxArm; extra: RxArm[]; probeFirst: boolean; vulnClass: string }
+/** `owned`: the owner's seed write and read-back, recorded and cited before both arms (`[]`: none). */
+type RxP = { owned: RxArm[]; ctrl: RxArm; probe: RxArm; extra: RxArm[] } & {
+  probeFirst: boolean
+  vulnClass: string
+}
 const CLAIMS: Record<string, string> = {
   auth_bypass: 'Forged proxy identity header bypassed the login gate and returned settings.',
   missing_authentication: 'Anonymous caller created a document.',
 }
 const rxRun = (p: RxP) => {
-  const c = rxEntry('rx-ctl', 'control', p.probeFirst ? 2 : 1, p.ctrl)
-  const pr = rxEntry('rx-prb', 'probe', p.probeFirst ? 1 : 2, p.probe)
-  const entries = [c, pr, ...p.extra.map((a, i) => rxEntry(`rx-x${i}`, 'probe', 3 + i, a))]
+  const n = p.owned.length
+  const owned = p.owned.map((a, i) => rxEntry(`rx-o${i}`, 'setup', 1 + i, a))
+  const c = rxEntry('rx-ctl', 'control', n + (p.probeFirst ? 2 : 1), p.ctrl)
+  const pr = rxEntry('rx-prb', 'probe', n + (p.probeFirst ? 1 : 2), p.probe)
+  const extra = p.extra.map((a, i) => rxEntry(`rx-x${i}`, 'probe', n + 3 + i, a))
+  const entries = [...owned, c, pr, ...extra]
   const target = { origin: RX_ORIGIN, method: p.probe.method, pathAndQuery: p.probe.path }
-  const ids = { exchangeIds: [c.exchangeId, pr.exchangeId], browserTraceIds: [], oobEventIds: [] }
+  const exchangeIds = [...owned, c, pr].map(e => e.exchangeId)
+  const ids = { exchangeIds, browserTraceIds: [], oobEventIds: [] }
   const receipt = { vulnClass: p.vulnClass, target, ...ids, claimedDelta: CLAIMS[p.vulnClass]! }
   const v = PR.verifyReceipt(receipt, { entries })
   return { ...v, rejectedBy: (v.evidence as { rejectedBy?: unknown } | undefined)?.rejectedBy }
@@ -510,10 +521,15 @@ export const authBypass = spec<RxP>('auth_bypass', {
   gen: r => {
     const route = r.pick(['/api/admin/settings', '/api/admin/audit-config', '/internal/ops/config'])
     const owner = `${alpha(r, 6)}@tenant-a.example`
-    const body = JSON.stringify({ settings: { days: r.int(7, 365), owner, sso: r.bool() } })
+    const label = `set-7${hex(r, 10)}`
+    const body = JSON.stringify({ settings: { days: r.int(7, 365), owner, sso: r.bool(), label } })
     const ctrl = rxArm(route, 401, '{"error":"auth"}')
     const probe = rxArm(route, 200, body, { rq: { 'x-forwarded-user': 'qa' } })
-    return { ctrl, probe, extra: [], probeFirst: false, vulnClass: 'auth_bypass' }
+    const who = { handle: `owner-${alpha(r, 4)}`, role: 'owner', auth: 'bearer' }
+    const as = { who, rq: { ...JH, authorization: `Bearer own-${hex(r, 24)}` } }
+    const seed = { ...rxArm('/api/labels', 201, '{"saved":true}', as), method: 'POST' }
+    const owned = [{ ...seed, sent: JSON.stringify({ label }) }, rxArm(route, 200, body, as)]
+    return { owned, ctrl, probe, extra: [], probeFirst: false, vulnClass: 'auth_bypass' }
   },
   run: rxRun,
   solo: ['tp_anon_307_login_control'],
@@ -573,7 +589,10 @@ export const missingAuthentication = spec<RxP>('missing_authentication', {
       wire: vaultWire(alice.handle),
     })
     const extra = [guard, witness]
-    return { ctrl, probe, extra, probeFirst: false, vulnClass: 'missing_authentication' }
+    return {
+      ...{ owned: [], ctrl, probe, extra },
+      ...{ probeFirst: false, vulnClass: 'missing_authentication' },
+    }
   },
   run: rxRun,
   fp_no_guarded_sibling: set(() => ({ extra: [] })),

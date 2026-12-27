@@ -52,6 +52,7 @@ const USERS = Object.keys(TOKENS) as User[]
 /** Every twin's own state (a twin never sees the other's writes). */
 const fresh = () => ({
   docs: [] as { id: string; owner: User; notes: string }[],
+  entries: [] as string[],
 })
 const states = { vuln: fresh(), clean: fresh() }
 
@@ -74,14 +75,18 @@ function answer(
     if (vuln) doseOffsetMs += seconds * 1000
     return [200, { rows: [{ id: 1 }] }]
   }
-  if (path === '/gateway')
-    return vuln && req.headers['x-original-url'] === '/healthz'
-      ? [200, { report: 'internal-ledger', rows: [1, 2, 3] }]
-      : [401, { error: 'unauthorized' }]
   const user = USERS.find(u => req.headers.authorization === `Bearer ${TOKENS[u]}`)
+  // The report lists what a signed-in user filed (`POST /entries`), so a bypass is proven by that user's own value.
+  if (path === '/gateway')
+    return user !== undefined || (vuln && req.headers['x-original-url'] === '/healthz')
+      ? [200, { report: 'internal-ledger', entries: state.entries }]
+      : [401, { error: 'unauthorized' }]
   if (user === undefined) return [401, { error: 'unauthorized' }]
   const route = `${req.method} ${path}`
   switch (route) {
+    case 'POST /entries':
+      state.entries.push(String(body['reference']))
+      return [201, { saved: true }]
     // field_scope_rls: `?notes=` filters every document (vuln) or only the caller's own (clean).
     case 'POST /docs': {
       const doc = { id: `d${state.docs.length + 1}`, owner: user, notes: String(body['notes']) }
@@ -156,6 +161,9 @@ const CASES: readonly Case[] = [
     oracle: 'auth_state_machine',
     cleanReasons: ['oracle_disagreement'],
     script: `
+      const entry = { method: 'POST', json: { reference: 'ent-7f3a91c2d4' } }
+      await kovo.control('victimSetup', () => kovo.user('alice').fetch(at('/entries'), entry))
+      await kovo.control('beforeRead', () => kovo.user('alice').fetch(at('/gateway')))
       await kovo.control(() => kovo.users.anon.fetch(at('/gateway')))
       await kovo.probe(() => kovo.users.anon.fetch(at('/gateway'), { headers: { 'x-original-url': '/healthz' } }))
     `,

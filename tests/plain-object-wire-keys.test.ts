@@ -22,7 +22,6 @@ import { bindRootDocumentPage } from '../src/server/boundary/browser/browser-ses
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types.ts'
-import { authBypassRequestDifferential } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { canonicalJson } from '../src/server/kernel/support/json-leaves.ts'
 import { mergeEditedLoginConfig } from '../src/server/boundary/custody/vault-login-config-merge.ts'
 import { loginRequestHeaders } from '../src/server/boundary/custody/vault-login-headers.ts'
@@ -35,6 +34,7 @@ import {
   type RbacPremiseQueryDeps,
 } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { parsePathAndQuery } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
+import { kernelDifferential } from './helpers/auth-bypass-owner-evidence.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'check-plain-object-wire-keys.mts')
@@ -231,7 +231,7 @@ describe('kernel key folds keep own Object.prototype-named keys', () => {
     assert.deepEqual(twice.integrity.repeatedHeaderExchangeIds, ['x'])
   })
 
-  test('canonicalRequestHeaderMap (auth_bypass differential): a probe-added own header counts', () => {
+  test('auth_bypass differential: a probe-added own header counts', () => {
     const step = (
       arm: 'control' | 'probe',
       requestHeaders: Record<string, string>,
@@ -247,20 +247,17 @@ describe('kernel key folds keep own Object.prototype-named keys', () => {
     for (const k of PROTO_NAMES) {
       const added = withOwn(k, '1', { accept: 'a' })
       assert.equal(
-        authBypassRequestDifferential(step('control', { accept: 'a' }), step('probe', added)),
+        kernelDifferential(step('control', { accept: 'a' }), step('probe', added)),
         'header',
         k,
       )
       assert.equal(
-        authBypassRequestDifferential(
-          step('control', added),
-          step('probe', withOwn(k, '1', { accept: 'a' })),
-        ),
+        kernelDifferential(step('control', added), step('probe', withOwn(k, '1', { accept: 'a' }))),
         null,
         k,
       )
       assert.equal(
-        authBypassRequestDifferential(step('control', added), step('probe', { accept: 'a' })),
+        kernelDifferential(step('control', added), step('probe', { accept: 'a' })),
         null,
         k,
       )

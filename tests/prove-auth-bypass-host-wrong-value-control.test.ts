@@ -7,14 +7,26 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  answersOwner,
+  LIVE_OWNER,
+  OWNER_REFERENCE,
+  ownerSteps,
+} from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 type Gate = (req: IncomingMessage, url: URL) => boolean
 
+const SERVED = {
+  admin: true,
+  records: [{ id: 'integration-record', reference: OWNER_REFERENCE }],
+}
+
 async function loopbackAuthBypass(t: TestContext, gate: Gate, probe: string, mode?: string) {
   const seen: { header: Record<string, string | string[] | undefined>; query: string }[] = []
   const server = createServer((req, res) => {
+    if (answersOwner(req, res, SERVED)) return
     const url = new URL(req.url ?? '/', 'http://loopback')
     if (req.method !== 'GET' || url.pathname !== '/api/v1/integrations') {
       res.writeHead(404).end()
@@ -23,9 +35,7 @@ async function loopbackAuthBypass(t: TestContext, gate: Gate, probe: string, mod
     seen.push({ header: { ...req.headers }, query: url.search })
     if (gate(req, url)) {
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({ admin: true, records: [{ id: 'integration-record', state: 'visible' }] }),
-      )
+      res.end(JSON.stringify(SERVED))
     } else {
       res.writeHead(401, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ error: 'unauthorized' }))
@@ -43,13 +53,13 @@ async function loopbackAuthBypass(t: TestContext, gate: Gate, probe: string, mod
   assert.ok(address && typeof address !== 'string')
   const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${address.port}`,
-    personas: {},
+    personas: LIVE_OWNER,
   })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({
     oracle: 'auth_bypass',
     ...(mode === undefined ? {} : { mode }),
-    script: `
+    script: `${ownerSteps('/api/v1/integrations')}
       await kovo.control(() => kovo.users.anon.fetch('/api/v1/integrations'));
       await kovo.probe(() => kovo.users.anon.fetch('/api/v1/integrations${probe}));
     `,

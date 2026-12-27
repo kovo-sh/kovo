@@ -10,25 +10,21 @@
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: a value the probe adds to its query / body, already sent on another exchange, is the prober's own;
  *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued.
- *  4. Substance: the served body has one whole host reading and holds data beyond the REST envelope grammar.
+ *  4. Content: the served body has one whole host reading, and a wire fact of the round shows whose data or state the
+ *     probe reached (`auth-bypass-content-witness.ts`). No body shape confirms by itself: a crossed gate without that
+ *     fact is `auth_bypass_content_unproven`, an open premise for policy review.
  *
  * The adapter alone decides the class, so it also owns the round's scope: every exchange sits on the target origin, no
  * bare anonymous caller reaches the operation, and the probe rides no derived `cap:` credential.
  *
  * Every arm, and the round ledger the guards scan, is the projection's: a fact the seal refused, or a body it cannot
  * read whole, rejects the proof, so missing evidence never reads as absence. The rest of the run (`priorRun`) only ever
- * rejects: a key issued or sent, or an open read served, before this round. The substance guard reads the registered
- * envelope and volatile-metadata grammars and leaf shapes; this module adds no key vocabulary of its own.
+ * rejects: a key issued or sent, or an open read served, before this round.
  */
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import { htmlTokens } from '../../../core/http/html-wire-codec.ts'
 import { isNonTransportRequestHeader } from '../../../core/http/rfc-transport-headers.ts'
-import {
-  creditReading,
-  parseWireJsonText,
-  readSpelledLeaf,
-  spelledJsonReading,
-} from '../../../core/json/wire-json.ts'
+import { creditReading, parseWireJsonText } from '../../../core/json/wire-json.ts'
 import type { WireCredentialProvenance } from '../../../core/ports/kernel-host-ports.ts'
 import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../../oracle-spec.ts'
@@ -43,25 +39,14 @@ import {
 import { normalizeRoutePath } from '../../../proof-kernel/control-route-template.ts'
 import { evaluateMustBeNonPublicStage } from '../../../proof-kernel/publicness.ts'
 import { bodyProbeAdditions } from '../../../proof-kernel/reflection.ts'
-import { classifyErrorEnvelope, ENVELOPE_SLOT_FOLD } from '../../../protocol/operation-ir.ts'
-import type { RawFactExchangeInput } from '../../fact-graph/types.ts'
+import type { MintedCanaryInput, RawFactExchangeInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
-import {
-  collectJsonLeavesBounded,
-  isEmptyPage,
-  isIdentifierKey,
-  leafVisitor,
-  walkJsonBounded,
-  type BoundedJsonResult,
-} from '../../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane, type DecodedPair } from '../../support/decoded-request-plane.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
-import { isEntryStub } from '../../support/hydrate-1.ts'
 import { readStepJson } from '../../support/json-leaves.ts'
 import { normalizeExchangeOrigin } from '../../support/origin-and-body-primitives.ts'
 import { citedOriginGap } from '../../support/proof-receipt-origin-binding.ts'
-import { rfc3339Parts } from '../../support/rfc3339-token.ts'
 import {
   foldStatus,
   foldTranscriptEntryOutcome,
@@ -72,8 +57,16 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
-import { isVolatileMetadataLeaf, isVolatileStateKey } from '../../support/volatile-state-keys.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
+import {
+  isReplay,
+  requestValues,
+  servedContentWitness,
+  stateDeltaWitness,
+  type ArmEntry,
+  type ContentRound,
+  type RunEntry,
+} from './auth-bypass-content-witness.ts'
 import { sealLedger } from './authz-causal-bridge.ts'
 
 /** What the round is judged against, beside its own sealed ledger. */
@@ -82,6 +75,8 @@ interface AuthBypassScope {
   readonly targetOrigin: string
   /** Every other exchange of the run, as its fact log signed it (`[]`: the round is the whole run). Reject-only. */
   readonly priorRun: readonly PriorRunExchange[]
+  /** The host's canary mints of the round, each bound to the exchange that first carried it (`[]`: none attested). */
+  readonly canaries: readonly MintedCanaryInput[]
 }
 
 export interface AuthBypassCausalInput extends AuthBypassScope {
@@ -104,10 +99,9 @@ export type AuthBypassCausalReject =
   | 'auth_bypass_request_unread'
   | 'auth_bypass_body_trivial'
   | 'auth_bypass_body_matches_denial'
-  | 'auth_bypass_handle_stub'
   | 'auth_bypass_body_unread'
   | 'auth_bypass_html_document'
-  | 'auth_bypass_no_private_data'
+  | 'auth_bypass_content_unproven'
 
 export type AuthBypassDifferential = 'header' | 'query' | 'body'
 
@@ -135,28 +129,8 @@ const no = (
 
 // ---- One sealed arm in the entry shape the shared control-legitimacy and evidence-binding readers take. ----
 
-/** One exchange of the run as the reject-only scans read it: a sealed round arm, or a prior-run transcript entry. */
-interface RunEntry {
-  readonly exchangeId: string
-  readonly origin?: string
-  readonly step: ImpactStep
-  /** The request body text (`''`: none; `null`: cut, or kept only as a pre-parsed record). */
-  readonly sentText: string | null
-  /** The recorded request envelope of a prior-run entry, for a body kept nowhere else. */
-  readonly carrierText?: string
-  readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
-}
-
 /** A run exchange as the fact log's signed transcript records it (its body text is read here, never handed in). */
 type PriorRunExchange = Omit<RunEntry, 'sentText'>
-
-interface ArmEntry extends RunEntry {
-  readonly arm: CustodyArm
-  readonly origin: string
-  /** The sealed response body text, as `sentText`. */
-  readonly servedText: string | null
-  readonly wireCredentialProvenance: WireCredentialProvenance | null
-}
 
 /** Names of the credentials the broker put on a persona hop (`null`: an anonymous hop attests none). */
 function personaProvenance({ fact }: CustodyArm): WireCredentialProvenance | null {
@@ -239,6 +213,9 @@ const ablationJudged = (control: ArmEntry, probe: ArmEntry, e: RunEntry): boolea
   !Object.keys(probe.step.requestHeaders ?? {}).some(k => k.trim().toLowerCase() === 'cookie') &&
   sameOperation(control, e)
 
+const isDeniedFor = (probe: ArmEntry, e: RunEntry): boolean =>
+  outcomeIsAuthDenial(foldTranscriptEntryOutcome(e)) || authBypassDenies(e, probe)
+
 function controlMiss(control: ArmEntry, probe: ArmEntry, run: readonly RunEntry[]): Miss | null {
   if (!sameOperation(control, probe))
     return no(
@@ -255,8 +232,12 @@ function controlMiss(control: ArmEntry, probe: ArmEntry, run: readonly RunEntry[
     requireAnonymousAblation: true,
   })
   if (!legit.ok) return no('auth_bypass_control_illegitimate', legit.reason, legit.rejectedBy)
-  // A surface any bare anonymous caller of the run already reached is public: its denied control gates nothing.
-  const steps = run.filter(e => !ablationJudged(control, probe, e)).map(e => e.step)
+  // A surface any bare anonymous caller of the run already reached is public: its denied control gates nothing. A replay
+  // of a request the query or body of which carries the bypass is the probe again, never a bare caller.
+  const isBypassReplay = (e: RunEntry): boolean => isReplay(probe, e) && !isReplay(control, probe)
+  const steps = run
+    .filter(e => !ablationJudged(control, probe, e) && !isBypassReplay(e))
+    .map(e => e.step)
   const open = evaluateMustBeNonPublicStage({ spec, steps, probe: probe.step })
   return open.passed ? null : no('auth_bypass_control_illegitimate', open.reason, 'publicness')
 }
@@ -364,8 +345,8 @@ function principalMiss(
   return ordinary
     ? no(
         'auth_bypass_principal_unchanged',
-        `an authenticated or forbidden control and a ${differential} change under the same principal is an ` +
-          'authorization or ordinary request difference',
+        `an authenticated or forbidden control and a changed ${differential} field, or a non-credential header under ` +
+          'the unchanged principal, is an authorization or ordinary request difference',
       )
     : null
 }
@@ -398,45 +379,10 @@ function leafReadings(spelled: string): readonly string[] {
   return [spelled, plain.replace(LEADING_ZEROS, '$1')]
 }
 
-interface RequestValues {
-  readonly values: ReadonlySet<string>
-  /** `false`: a plane has no whole, lossless reading, so `values` may miss one. */
-  readonly whole: boolean
-}
-
-/** Every query and body value of a request as spelled, each urlencoded plane under both `+` readings. */
-function requestValues(e: RunEntry): RequestValues {
-  const values = new Set<string>()
-  let whole = true
-  const readPlane = (text: string): void => {
-    for (const plus of ['form', 'literal'] as const) {
-      const plane = decodeUrlencodedPlane(text, plus)
-      if (plane.kind === 'unreadable') whole = false
-      const pairs = plane.kind === 'pairs' ? plane.pairs : plane.segmentPairs
-      for (const [, v] of pairs) values.add(v)
-    }
-  }
-  const pathAndQuery = e.step.pathAndQuery ?? ''
-  const at = pathAndQuery.indexOf('?')
-  if (at >= 0) readPlane(pathAndQuery.slice(at + 1))
-  if (e.sentText === null) return { values, whole: false }
-  const text = e.sentText.trim()
-  if (text === '') return { values, whole }
-  const wire = parseWireJsonText(text)
-  if (wire.kind === 'unique') {
-    const leaves = collectJsonLeavesBounded(spelledJsonReading(wire))
-    if (leaves.kind === 'exhausted') return { values, whole: false }
-    for (const { value } of leaves.value) {
-      const spelled = typeof value === 'string' ? readSpelledLeaf(value)?.spelling : String(value)
-      if (spelled === undefined) whole = false
-      else values.add(spelled)
-    }
-    return { values, whole }
-  }
-  values.add(text)
-  if (wire.kind !== 'invalid_or_truncated' || wire.reason !== 'malformed') whole = false
-  else if (text.includes('=')) readPlane(text)
-  return { values, whole }
+/** Every query and body value the probe sends and the control does not. */
+function addedValues(control: ArmEntry, probe: ArmEntry): readonly string[] {
+  const base = requestValues(control).values
+  return [...requestValues(probe).values].filter(v => !base.has(v))
 }
 
 const PROBE_FIRST = need({ kind: 'before', a: 'probe', b: 'other' }, 'other_not_after_probe')
@@ -495,9 +441,9 @@ function ownCredentialMiss(
   const [sent, base] = [requestValues(probe), requestValues(control)]
   if (!sent.whole || !base.whole)
     return no('auth_bypass_request_unread', "an arm's request body has no whole reading")
-  const addedValues = [...sent.values].filter(v => !base.values.has(v)).flatMap(leafReadings)
-  const issuable = [...addedValues, ...addedHeaderValues(control, probe)].some(mayBeIssued)
-  const added = addedValues.filter(carriesIdGradeRun)
+  const spelled = addedValues(control, probe).flatMap(leafReadings)
+  const issuable = [...spelled, ...addedHeaderValues(control, probe)].some(mayBeIssued)
+  const added = spelled.filter(carriesIdGradeRun)
   if (added.length === 0 && !issuable) return null
   const own = probe.exchangeId
   const afterProbe = (e: ArmEntry): boolean => {
@@ -518,13 +464,8 @@ function ownCredentialMiss(
   )
   for (const e of [...prior, ...inRound]) {
     if (e.origin !== undefined && e.origin !== probe.origin) continue
-    if (outcomeIsAuthDenial(foldTranscriptEntryOutcome(e)) || authBypassDenies(e, probe)) continue
-    const replay =
-      e.step.method.toUpperCase() === probe.step.method.toUpperCase() &&
-      e.step.pathAndQuery === probe.step.pathAndQuery &&
-      e.sentText === probe.sentText &&
-      bindEvidence([entryOperationRequirement(probe, e)]).bound
-    if (replay) continue
+    if (isDeniedFor(probe, e)) continue
+    if (isReplay(probe, e)) continue
     // The raw text too: a repeated-key or lossy body has no leaves, and an embedded document is one opaque leaf.
     const raw = `${e.step.pathAndQuery ?? ''}\n${e.sentText ?? ''}\n${e.carrierText ?? ''}`
     const seen = new Set(
@@ -533,282 +474,25 @@ function ownCredentialMiss(
     if (added.some(v => seen.has(v) || raw.includes(v)))
       return no(
         'auth_bypass_own_credential',
-        `the probe re-sends a value exchange "${e.exchangeId}" already sent (the prober's own credential)`,
+        `the probe re-sends a value exchange "${e.exchangeId}" already sent on another operation (the prober's ` +
+          'own credential)',
       )
   }
   return null
 }
 
-// ---- Guard 4: the served body is whole, and holds data beyond its envelope. ----
+// ---- Guard 4: the served body is whole, and a wire fact shows whose data it holds. ----
 
 /** An HTML document (a doctype or a root element), never a fragment of served data. */
 const isHtmlDocument = (text: string): boolean =>
   text.toLowerCase().startsWith('<!doctype html') || htmlTokens(text).some(t => t.name === 'html')
 
-/** One bare word of letters: a state such as a health probe answers, never a value. */
-const isBareWord = (v: DataLeaf['value']): boolean =>
-  typeof v === 'boolean' ||
-  (typeof v === 'string' && [...v].every(ch => ch.toLowerCase() !== ch.toUpperCase()))
-
-/** One unbroken word, such as an id, a reference or a flag. */
-const isToken = (v: DataLeaf['value']): boolean =>
-  typeof v === 'boolean' || (typeof v === 'string' && !v.trim().includes(' '))
-
-/**
- * What an envelope slot other than `data` says about the answer: its text, and every member nested under it (a refusal
- * re-rendered as `{ message: { title, text } }`). The nested members' own names never make that text data.
- */
-function isEnvelopeProse(key: string, value: unknown): boolean {
-  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
-  if (slot === undefined || slot === 'data') return false
-  return typeof value === 'string' ? !isToken(value) : typeof value === 'object' && value !== null
-}
-
-interface DataLeaf {
-  readonly key: string
-  readonly value: string | number | boolean
-}
-
-/**
- * A whole RFC 3339 instant (`T` or a space between date and time) or time of day (`10:20:30`), each with or without an
- * offset, or a whole RFC 9110 HTTP date.
- */
-const isClockText = (text: string): boolean =>
-  [text.replace(' ', 'T'), `1970-01-01T${text}`]
-    .flatMap(t => [t, `${t}Z`])
-    .some(t => rfc3339Parts(t).every(part => part.kind === 'rfc3339')) ||
-  new Date(Date.parse(text)).toUTCString() === text
-
-/**
- * The server's own clock: a whole clock text under any name, or a reading (a number, a digit-led, spaced or
- * colon-spelled text) under a volatile name (`time`, `date`, `uptime`). A word there (`login: "octo-cat"`) is data, and
- * so is a lone calendar date under any other name (a birth date).
- */
-function isClockReading({ key, value }: DataLeaf): boolean {
-  if (typeof value === 'boolean') return false
-  if (typeof value === 'string') {
-    const text = value.trim()
-    if (isClockText(text)) return true
-    const digitLed = text.charAt(0) >= '0' && text.charAt(0) <= '9'
-    if (isToken(text) && !digitLed && !text.includes(':')) return false
-  }
-  return isVolatileStateKey(key)
-}
-
-/** An address names a person (the caller's own is no data leaf: {@link isCallerEcho}). */
-const isAddress = ({ value }: DataLeaf): boolean =>
-  typeof value === 'string' && value.includes('@') && !value.includes('/')
-
-const foldEcho = (v: DataLeaf['value']): string =>
-  String(v).trim().toLowerCase().replaceAll('%40', '@')
-
-/** Every header, cookie, query and body value the probe sent, in the {@link foldEcho} spelling. */
-function sentByProbe(probe: ArmEntry): readonly string[] {
-  const headers = Object.entries(probe.arm.fact.requestHeaders)
-  const cookies = headers
-    .filter(([k]) => k.trim().toLowerCase() === 'cookie')
-    .flatMap(([, v]) => differentialCookiePairs(undefined, v).map(([, pair]) => pair))
-  return [...headers.map(([, v]) => v), ...cookies, ...requestValues(probe).values].map(foldEcho)
-}
-
-/** The served value repeats one the caller sent, or an address inside one: it discloses nothing. */
-function isCallerEcho(value: DataLeaf['value'], sentValues: readonly string[]): boolean {
-  const text = foldEcho(value)
-  return sentValues.some(s => s === text || (text.includes('@') && s.includes(text)))
-}
-
-/** The leaf names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
-const isIdentifier = ({ key }: DataLeaf): boolean => isIdentifierKey(key)
-
-/** An identified record of a served collection; `stated` once it, or a listed object around it, carries a state. */
-type RecordKind = 'plain' | 'stated'
-
-/** The envelope slots that may describe a record; every other one (`status`, `code`, `message`, ...) states how it does. */
-// @syntactic-regex: wire-grammar RFC 9457 §3.1 — the descriptive members of the registered envelope grammar
-const DESCRIBING_SLOTS: ReadonlySet<string> = new Set([
-  'title',
-  'detail',
-  'details',
-  'reason',
-  'path',
-])
-
-/** The slot is a field of the record its object is (`undefined`: none). Beside a state, only the title still names it. */
-function isRecordField(record: RecordKind | undefined, key: string): boolean {
-  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
-  if (record === undefined || slot === undefined || !DESCRIBING_SLOTS.has(slot)) return false
-  return record === 'plain' || slot === 'title'
-}
-
-/** A flag, or words of letters however they are joined (`queued`, `in_progress`, `in-progress`). */
-const isStateWord = (v: DataLeaf['value']): boolean =>
-  isBareWord(typeof v === 'string' ? v.replaceAll('_', '').replaceAll('-', '') : v)
-
-/** The member states how its object is doing: a filled scalar in a slot that describes nothing, or one state word. */
-function isStateScalar([key, value]: readonly [string, unknown]): boolean {
-  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
-    return false
-  if (String(value).trim() === '' || isIdentifierKey(key)) return false
-  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
-  return (slot !== undefined && !DESCRIBING_SLOTS.has(slot)) || isStateWord(value)
-}
-
-/** A filled object or list in a slot that describes nothing states it at any depth (`status: { phase: { name } }`). */
-function isStateObject([key, value]: readonly [string, unknown]): boolean {
-  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
-  if (slot === undefined || slot === 'data' || DESCRIBING_SLOTS.has(slot)) return false
-  return typeof value === 'object' && value !== null && Object.keys(value).length > 0
-}
-
-/** {@link isStateScalar}, on the object itself or one object down (`run: { state: "queued" }`), or a state object. */
-const isStateMember = (entry: readonly [string, unknown]): boolean =>
-  isStateScalar(entry) ||
-  isStateObject(entry) ||
-  (typeof entry[1] === 'object' &&
-    entry[1] !== null &&
-    !Array.isArray(entry[1]) &&
-    Object.entries(entry[1]).some(isStateScalar))
-
-/** The object names itself by an identifier more specific than one bare word (`id: "postgres"` names a dependency). */
-const identifiesItself = (o: object): boolean =>
-  Object.entries(o).some(
-    ([key, value]) =>
-      isIdentifierKey(key) &&
-      (typeof value === 'number' ||
-        (typeof value === 'string' && value.trim() !== '' && !isBareWord(value))),
-  )
-
-interface DataReading {
-  readonly leaves: readonly DataLeaf[]
-  /** Every record met: an envelope slot name may be a field there ({@link isRecordField}). */
-  readonly records: ReadonlyMap<unknown, RecordKind>
-}
-
-/**
- * Every filled leaf that is data the caller did not send. An envelope slot name is a field only where
- * {@link isRecordField} says so, and there only when it holds text of more than one word (a word or a link describes no
- * one) or nested members. Any other slot text acknowledges a job or notes a check, in a list as on the root or one
- * wrapped object (`{ data: { id, message } }`), so nothing nested under it is walked. Volatile metadata, clocks and
- * nested error envelopes (never walked) are no data at any depth.
- */
-function dataLeaves(json: unknown, sentValues: readonly string[]): BoundedJsonResult<DataReading> {
-  const out: DataLeaf[] = []
-  const records = new Map<unknown, RecordKind>()
-  // The objects around the current leaf, and the members that hold one object directly rather than through a list.
-  const open: {
-    readonly listed: boolean
-    readonly stated: boolean
-    readonly record: RecordKind | undefined
-  }[] = []
-  const wrapped = new Set<unknown>([json])
-  const isField = (key: string): boolean => isRecordField(open.at(-1)?.record, key)
-  const isEnvelopeSlot = ({ key, value }: DataLeaf): boolean =>
-    ENVELOPE_SLOT_FOLD.has(key.toLowerCase()) &&
-    !(isField(key) && typeof value === 'string' && !isToken(value))
-  const walk = walkJsonBounded(
-    json,
-    leafVisitor(
-      (value, key) => {
-        const leaf = { key, value }
-        if (key === '' || String(value).trim() === '' || isVolatileMetadataLeaf(key)) return
-        if (isEnvelopeSlot(leaf) || isClockReading(leaf) || isCallerEcho(value, sentValues)) return
-        out.push(leaf)
-      },
-      {
-        skipObject: o => {
-          if (o !== json && classifyErrorEnvelope(o) !== null) return true
-          const listed = open.at(-1)?.listed === true || !wrapped.has(o)
-          const stated =
-            listed && (open.at(-1)?.stated === true || Object.entries(o).some(isStateMember))
-          const kind = stated ? 'stated' : 'plain'
-          const record = listed && identifiesItself(o) ? kind : undefined
-          if (record !== undefined) records.set(o, record)
-          open.push({ listed, stated, record })
-          return false
-        },
-        onObjectEnd: () => void open.pop(),
-        onEntry: (key, v) => {
-          if (v === null || typeof v !== 'object') return 'descend'
-          if (!Array.isArray(v)) wrapped.add(v)
-          const prose = isEnvelopeProse(key, v) && !isField(key)
-          return prose || classifyErrorEnvelope({ [key]: v }) !== null ? 'skip' : 'descend'
-        },
-      },
-    ),
-  )
-  if (walk.kind === 'complete') return { kind: 'ok', value: { leaves: out, records } }
-  // The unread rest may be the job or handle an id list belongs to, so only a leaf that names nothing is conclusive.
-  const conclusive = out.filter(l => !isIdentifier(l) && !isToken(l.value))
-  return conclusive.length > 0
-    ? { kind: 'ok', value: { leaves: conclusive, records } }
-    : { kind: 'exhausted', reason: walk.ceiling }
-}
-
-/**
- * The shared job / handle scan reads the body as an acknowledgement, a link or a token, as served or without what
- * {@link dataLeaves} sets aside: envelope prose, a sentence under `data` (alone or listed), a clock reading and a sentence
- * the caller sent. Any of them is substance to the scan, so `{ next: "/login", message: "Please sign in" }` hid its stub.
- * A field of a served record is data in both readings.
- */
-function acknowledgesOnly(
-  probe: ArmEntry,
-  json: unknown,
-  records: DataReading['records'],
-  sentValues: readonly string[],
-): boolean {
-  if (isEntryStub(probe)) return true
-  const isSetAside = (key: string, value: unknown, isField: boolean): boolean => {
-    if (typeof value === 'number') return isClockReading({ key, value })
-    if (typeof value !== 'string' || isToken(value)) return !isField && isEnvelopeProse(key, value)
-    const isSlot = !isField && ENVELOPE_SLOT_FOLD.has(key.toLowerCase())
-    if (isSlot || isVolatileMetadataLeaf(key)) return true
-    return isClockReading({ key, value }) || isCallerEcho(value, sentValues)
-  }
-  const { json: _served, ...step } = probe.step
-  const body = JSON.stringify(json, function (this: unknown, key: string, v: unknown) {
-    const isField = isRecordField(records.get(this), key)
-    if (isSetAside(key, v, isField)) return undefined
-    return Array.isArray(v)
-      ? v.filter(x => typeof x === 'object' || !isSetAside(key, x, isField))
-      : v
-  })
-  return isEntryStub({ ...probe, step: { ...step, body } })
-}
-
-function documentMiss(probe: ArmEntry, json: unknown): Miss | null {
-  const sentValues = sentByProbe(probe)
-  const reading = dataLeaves(json, sentValues)
-  if (reading.kind === 'exhausted')
-    return no(
-      'auth_bypass_body_unread',
-      `the served JSON passed the walk ceiling (${reading.reason})`,
-    )
-  const { leaves: unsent, records } = reading.value
-  if (unsent.every(l => isBareWord(l.value)))
-    return no(
-      'auth_bypass_no_private_data',
-      'the served JSON holds only envelope, clock and status members, or values the probe sent',
-    )
-  if (isEmptyPage(json, unsent))
-    return no('auth_bypass_no_private_data', 'the served JSON is an empty page and its counters')
-  // Beside a handle, one bare word is the state of the object it names (`{ job_id, state: "created" }`).
-  const described = unsent.filter(l => !isIdentifier(l))
-  const [only] = described
-  const stateOnly = only !== undefined && described.length === 1 && isBareWord(only.value)
-  return only === undefined ||
-    stateOnly ||
-    (!described.some(isAddress) && acknowledgesOnly(probe, json, records, sentValues))
-    ? no(
-        'auth_bypass_handle_stub',
-        'the served JSON only acknowledges a job or hands out a handle, never the object it names',
-      )
-    : null
-}
-
-function substanceMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
+/** The served body is no evidence at all: unread, trivial, the denial's own, or an HTML document. */
+function bodyMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
   const unread = no(
     'auth_bypass_body_unread',
-    'the served body has no single whole reading (cut, repeated key, malformed or guarded JSON)',
+    'the served body has no single host reading (cut envelope or a JSON text the host left unread: a repeated key, ' +
+      'malformed or guarded JSON)',
   )
   if (probe.servedText === null) return unread
   const text = probe.servedText.trim()
@@ -816,14 +500,12 @@ function substanceMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
     return no('auth_bypass_body_trivial', 'the served body is empty or trivially short')
   if (text === (control.servedText ?? '').trim())
     return no('auth_bypass_body_matches_denial', "the served body is the denied control's own body")
-  if (probe.arm.fact.isJobStub)
-    return no('auth_bypass_handle_stub', 'the served body only acknowledges a queued job')
   const reading = readStepJson(probe.step)
   switch (reading.kind) {
     case 'unread':
       return unread
     case 'parsed':
-      return documentMiss(probe, reading.value)
+      return null
     case 'absent': {
       const wire = parseWireJsonText(text)
       if (carriesBrokerCutMark(probe.step.responseHeaders)) return unread
@@ -839,9 +521,25 @@ function substanceMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
   }
 }
 
+/**
+ * The pair crossed the gate; only a wire fact shows that it reached protected data or state. A write is judged on its
+ * readback before its own answer, which may say no more than `{"ok":true}`.
+ */
+function contentMiss(control: ArmEntry, round: ContentRound): Miss | null {
+  if (stateDeltaWitness(round) !== 'none') return null
+  const miss = bodyMiss(control, round.probe)
+  if (miss !== null) return miss
+  return servedContentWitness(round) !== 'none'
+    ? null
+    : no(
+        'auth_bypass_content_unproven',
+        'no host canary, owner-seeded value of an authenticated read, or readback change shows what the probe reached',
+      )
+}
+
 /** Settles the round's `auth_bypass` differential: the first control / probe pair every guard passes, else the last miss. */
 export function adaptAuthBypass(
-  { controls, probes, targetOrigin, priorRun }: AuthBypassCausalInput,
+  { controls, probes, targetOrigin, priorRun, canaries }: AuthBypassCausalInput,
   p: FactEvidenceProjection,
 ): AuthBypassCausalVerdict {
   if (controls.length === 0 || probes.length === 0)
@@ -869,10 +567,14 @@ export function adaptAuthBypass(
   const served = ledger.filter(
     e => probeIds.has(e.exchangeId) && outcomeIsOk(foldTranscriptEntryOutcome(e)),
   )
-  if (served.length === 0) return no('auth_bypass_probe_not_served', 'no probe was served a 2xx')
+  if (served.length === 0)
+    return no(
+      'auth_bypass_probe_not_served',
+      'no probe exchange succeeded (2xx, no error or denial envelope)',
+    )
   let miss = no(
     'auth_bypass_control_not_denied',
-    'no control was denied (401, 403 or an anonymous login redirect) for a served probe',
+    'no 401 or 403 or anon path-leaving 3xx control on the target route for a served probe',
   )
   for (const probe of served) {
     for (const control of ledger) {
@@ -884,7 +586,12 @@ export function adaptAuthBypass(
           ? no('auth_bypass_differential_missing', 'the probe adds nothing readable to the control')
           : (principalMiss(control, probe, differential) ??
             ownCredentialMiss(p, control, probe, ledger, prior) ??
-            substanceMiss(control, probe)))
+            contentMiss(control, {
+              ...{ p, probe, ledger, prior, canaries },
+              isSameOperation: e => sameOperation(e, probe),
+              isDenied: e => isDeniedFor(probe, e),
+              added: [...addedHeaderValues(control, probe), ...addedValues(control, probe)],
+            })))
       if (pairMiss === null && differential !== null)
         return Object.freeze({
           confirmed: true,
@@ -907,20 +614,19 @@ export interface AuthBypassRound extends AuthBypassScope {
 
 /** Seals the round's whole ledger into one projection, resolves its arms there and settles them. */
 export function settleAuthBypassLedger(round: AuthBypassRound): AuthBypassCausalVerdict {
-  const sealed = sealLedger(round.ledger)
+  // The seal trims a request target, so two targets that differ in an outer space alone would read as one request.
+  const isTrimmed = round.ledger.every(e => e.pathAndQuery === e.pathAndQuery?.trim())
+  const sealed = isTrimmed ? sealLedger(round.ledger) : null
   if (sealed === null)
     return no(
       'auth_bypass_ledger_unsealed',
-      'a round exchange repeats a header name or has no order',
+      'a round exchange repeats a header name, has no order or has an untrimmed request target',
     )
   const armsOf = (ids: readonly string[]): readonly CustodyArm[] =>
     ids.flatMap(id => sealed.arms.get(id) ?? [])
   const [controls, probes] = [armsOf(round.controls), armsOf(round.probes)]
   return controls.length === round.controls.length && probes.length === round.probes.length
-    ? adaptAuthBypass(
-        { controls, probes, targetOrigin: round.targetOrigin, priorRun: round.priorRun },
-        sealed.p,
-      )
+    ? adaptAuthBypass({ ...round, controls, probes }, sealed.p)
     : no('auth_bypass_arms_missing', 'a declared arm is not in the round ledger')
 }
 

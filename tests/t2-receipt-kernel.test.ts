@@ -42,6 +42,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { retestReplaySpec, verifyReplaySpec, type ReplayVerificationResult } from '../src/server/verify/replay/replay-verifier.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { startThreadCpuClock } from './helpers/cpu-time.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -556,7 +557,7 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
   const protectedJson = JSON.parse(protectedBody) as unknown
 
   // Positive: forged unsigned token with no sealed cap / no session jar / no vault persona
-  const forgedOk = verifyReceipt(receipt, {
+  const forgedOk = verifyWithOwnerEvidence(receipt, {
     entries: [
       { exchangeId: 'ctl', step: mkAuthStep({ id: 'ctl', arm: 'control', status: 401, body: '{"error":"unauthorized"}' }) },
       {
@@ -571,7 +572,7 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
   assert.equal(forgedOk.confirmed, true, forgedOk.reason)
 
   // Negative 1: Sealed capability injected with personaHandle: null
-  const sealedCapRejected = verifyReceipt(receipt, {
+  const sealedCapRejected = verifyWithOwnerEvidence(receipt, {
     entries: [
       { exchangeId: 'ctl', step: mkAuthStep({ id: 'ctl', arm: 'control', status: 401, body: '{"error":"unauthorized"}' }) },
       {
@@ -588,7 +589,7 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
   assert.match(sealedCapRejected.reason, /sealed capability/i)
 
   // Negative 2: Session cookie / session jar from anonymous login
-  const cookieJarRejected = verifyReceipt(receipt, {
+  const cookieJarRejected = verifyWithOwnerEvidence(receipt, {
     entries: [
       { exchangeId: 'ctl', step: mkAuthStep({ id: 'ctl', arm: 'control', status: 401, body: '{"error":"unauthorized"}' }) },
       {
@@ -603,7 +604,7 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
   assert.match(cookieJarRejected.reason, /cookie|session jar/i)
 
   // Negative 3: Member control (403) vs Admin persona probe (200) — normal RBAC, NOT auth bypass
-  const adminRbacRejected = verifyReceipt(receipt, {
+  const adminRbacRejected = verifyWithOwnerEvidence(receipt, {
     entries: [
       {
         exchangeId: 'ctl',
@@ -628,7 +629,7 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
   assert.equal(adminRbacRejected.confirmed, false, 'admin persona crossing member 403 is normal RBAC, not auth bypass')
 
   // Negative 4: Token issued by an earlier 2xx login response in the transcript
-  const loginIssuedRejected = verifyReceipt(receipt, {
+  const loginIssuedRejected = verifyWithOwnerEvidence(receipt, {
     entries: [
       {
         exchangeId: 'login',
@@ -649,7 +650,7 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
   assert.match(loginIssuedRejected.reason, /login\/token exchange/i)
 
   // Negative 5: Benign non-security header diff (`accept-language`) does not count as auth bypass differential
-  const benignHeaderRejected = verifyReceipt(receipt, {
+  const benignHeaderRejected = verifyWithOwnerEvidence(receipt, {
     entries: [
       { exchangeId: 'ctl', step: mkAuthStep({ id: 'ctl', arm: 'control', status: 401, body: '{"error":"unauthorized"}' }) },
       { exchangeId: 'prb', step: mkAuthStep({ id: 'prb', arm: 'probe', status: 200, requestHeaders: { 'accept-language': 'fr-FR' },

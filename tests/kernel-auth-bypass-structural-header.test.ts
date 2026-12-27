@@ -13,13 +13,10 @@ import {
   isBareAnonymousAblationExchange,
   type ControlLegitimacyExchange,
 } from '../src/server/proof-kernel/control-legitimacy.ts'
-import {
-  verifyReceipt,
-  type ProofReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { evaluateMustBeNonPublicStage } from '../src/server/proof-kernel/publicness.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -223,7 +220,7 @@ function receiptVerdict(exchanges: readonly Ex[]): { confirmed: boolean; reason:
     claimedDelta:
       'An unlisted credential header bypassed authentication and returned ops settings.',
   }
-  const res = verifyReceipt(receipt, { entries })
+  const res = verifyWithOwnerEvidence(receipt, { entries })
   return { confirmed: res.confirmed, reason: res.reason }
 }
 

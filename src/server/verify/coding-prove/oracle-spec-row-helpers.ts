@@ -96,9 +96,11 @@ export type PreProbeIntent = 'tenancy' | 'intra_tenant_rbac' | 'none'
  *   non-AuthZ route.
  */
 export type PublicServeBearing = 'refutes' | 'immaterial'
+/** A family whose kernel round has no capsule codec, so its capsule is sealed as `kernel_direct` under the route's name. */
+type DirectKernelFamily = 'auth_bypass'
 /** A route's own exceptions, by the capsule family it seals its claim under. */
 export type PublicServeDeclaration = Readonly<
-  Partial<Record<CausalProofFamily | V8OracleFamilyId, PublicServeBearing>>
+  Partial<Record<CausalProofFamily | V8OracleFamilyId | DirectKernelFamily, PublicServeBearing>>
 >
 
 /** One per-oracle route row: `route` = `[canonical, settlement, kernelVulnClass]`. */

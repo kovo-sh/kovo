@@ -58,10 +58,10 @@ const AUTH_BYPASS = {
   auth_bypass_request_unread: 'inconclusive',
   auth_bypass_body_trivial: 'inconclusive',
   auth_bypass_body_matches_denial: 'inconclusive',
-  auth_bypass_handle_stub: 'flash_suppliable',
   auth_bypass_body_unread: 'inconclusive',
   auth_bypass_html_document: 'inconclusive',
-  auth_bypass_no_private_data: 'flash_suppliable',
+  // The gate was crossed and only the wire proof of whose data it reached is missing: policy review reads the answer.
+  auth_bypass_content_unproven: 'premise_gap',
 } as const satisfies Record<AuthBypassCausalReject, NonRefutedRejectClass>
 
 export const CAUSAL_PROOF_REJECT_CODES: OracleRejectCodes = {

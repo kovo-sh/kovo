@@ -100,10 +100,19 @@ const computeFixture: Fixture = (twin, _req, url, _path, _body, res) => {
   res.end(`<p>Hello ${rendered}</p>`)
 }
 
-/** auth_state_machine: the gateway honours a rewrite header that skips the auth gate (vuln) vs ignores it (clean). */
-const gatewayFixture: Fixture = (twin, req, _url, _path, _body, res) => {
-  if (twin === 'vuln' && req.headers['x-original-url'] === '/healthz')
-    return sendJson(res, 200, { report: 'internal-ledger', rows: [1, 2, 3] })
+/**
+ * auth_state_machine: the gateway honours a rewrite header that skips the auth gate (vuln) vs ignores it (clean). On both
+ * twins the signed-in member files an entry the report then lists, so a bypass is proven by the member's own value.
+ */
+const ledgerEntries: Record<Twin, string[]> = { vuln: [], clean: [] }
+const gatewayFixture: Fixture = (twin, req, _url, _path, body, res) => {
+  const isMember = req.headers.authorization === MEMBER_AUTH
+  if (isMember && req.method === 'POST') {
+    ledgerEntries[twin].push(String(parseJson(body)['reference']))
+    return sendJson(res, 201, { saved: true })
+  }
+  if (isMember || (twin === 'vuln' && req.headers['x-original-url'] === '/healthz'))
+    return sendJson(res, 200, { report: 'internal-ledger', entries: ledgerEntries[twin] })
   return sendJson(res, 401, { error: 'unauthorized' })
 }
 
@@ -439,6 +448,10 @@ const CASES = {
     fixture: gatewayFixture,
     personas: MEMBER,
     script: `
+      const member = kovo.user('member')
+      const entry = { method: 'POST', json: { reference: 'ent-7f3a91c2d4' } }
+      await kovo.control('victimSetup', () => member.fetch(kovo.args.base + '/admin/entries', entry))
+      await kovo.control('beforeRead', () => member.fetch(kovo.args.base + '/admin/report'))
       ${anonGet(`'/admin/report'`, '', 'control')}
       ${anonGet(`'/admin/report'`, ", { headers: { 'x-original-url': '/healthz' } }", 'probe')}
     `,

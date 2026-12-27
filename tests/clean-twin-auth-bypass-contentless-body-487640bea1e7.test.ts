@@ -13,11 +13,11 @@ import {
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { AUTH_BYPASS_CAUSAL_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-bz-auth-bypass-contentless-body-487640bea1e7.mts'
-import { isEmptyPage } from '../src/server/kernel/support/bounded-json-walk.ts'
 import {
   judgeRecordedAuthBypass,
   type AuthBypassPinCase,
 } from './helpers/parity-auth-bypass-pin.ts'
+import { restsOnReadback } from './helpers/auth-bypass-owner-evidence.ts'
 
 const ORIGIN = 'http://127.0.0.1:4415'
 const CORPUS = new URL('./parity/corpus/', import.meta.url)
@@ -25,13 +25,15 @@ const readCase = (file: string) =>
   JSON.parse(readFileSync(new URL(file, CORPUS), 'utf8')) as AuthBypassPinCase
 const seeds = readdirSync(CORPUS)
   .map(readCase)
-  .filter(c => c.side === 'tp' && c.proofReceipt?.vulnClass === 'auth_bypass')
+  .filter(
+    c => c.side === 'tp' && c.proofReceipt?.vulnClass === 'auth_bypass' && !restsOnReadback(c),
+  )
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   p => mutatorCategoryOf(p.name) === 'r305_bz_auth_bypass_contentless_body',
 )
 const isOnePair = (c: AuthBypassPinCase): boolean =>
   c.exchanges.filter(x => x.arm !== 'setup').length === 2
-const REFUSALS = ['auth_bypass_no_private_data', 'auth_bypass_handle_stub']
+const REFUSALS = ['auth_bypass_content_unproven']
 
 test('TP twin: every seed confirms before its body is replaced', () => {
   assert.ok(seeds.some(c => c.id === 'auth-bypass-header-tp'))
@@ -69,17 +71,6 @@ test('FP: both committed pins reject on substance', () => {
     )
     return v.confirmed ? 'confirmed' : v.rejectedBy
   }
-  assert.equal(codeOf('health-clock'), 'auth_bypass_no_private_data')
-  assert.equal(codeOf('job-link'), 'auth_bypass_handle_stub')
-})
-
-test('the empty-page guard both judges share: counters beside nothing are no data; a record, a text or an id is', () => {
-  const total = { key: 'total', value: 0 }
-  const page = { data: { records: [], total: 0 } }
-  assert.equal(isEmptyPage(page, [total, { key: 'has_more', value: false }]), true)
-  assert.equal(isEmptyPage({ records: [{ total: 0 }], tags: [] }, [total]), false)
-  assert.equal(isEmptyPage({ total: 0 }, [total]), false, 'no collection at all')
-  assert.equal(isEmptyPage(page, [total, { key: 'owner', value: 'Dana Reyes' }]), false)
-  for (const key of ['id', 'accountId', 'account_id'])
-    assert.equal(isEmptyPage(page, [total, { key, value: 4417 }]), false, key)
+  assert.equal(codeOf('health-clock'), 'auth_bypass_content_unproven')
+  assert.equal(codeOf('job-link'), 'auth_bypass_content_unproven')
 })

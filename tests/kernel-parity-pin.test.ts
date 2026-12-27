@@ -53,6 +53,7 @@ import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecP
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
 import { isReaderGate, judgeRecordedRaceRound } from './helpers/parity-recorded-race-round.ts'
+import { withOwnerCase } from './helpers/auth-bypass-owner-evidence.ts'
 import { authBypassPinVerdict } from './helpers/parity-auth-bypass-pin.ts'
 import { survivingPinRoute } from './helpers/parity-surviving-evaluator-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
@@ -1281,7 +1282,7 @@ test('C71-W3-M4 parity pin: issued DPoP token rejects at the prior-issued-token 
     exchanges: pin.exchanges.map(ex => (ex.arm === 'probe' ? { ...ex, pathAndQuery: swap(ex.pathAndQuery) } : ex)),
     proofReceipt: { ...pin.proofReceipt!, targetPathAndQuery: swap(pin.proofReceipt!.targetPathAndQuery!) },
   }
-  const clean = proofReceiptVerdict(twin)
+  const clean = proofReceiptVerdict(withOwnerCase(twin))
   assert.equal(clean.confirmed, true, `unissued DPoP twin rejected: ${clean.reason}`)
 })
 
