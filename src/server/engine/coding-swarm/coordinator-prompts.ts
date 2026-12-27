@@ -114,7 +114,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
       'to add facts for a running worker, message_worker it.',
-    'Prove fan-out: whenever the host facts count unproved served routes and idle_worker_slots > 0, spawn parallel ' +
+    'Prove fan-out: whenever [host progress] counts unproved served routes and idle_worker_slots > 0, spawn parallel ' +
       'prove workers directly on those concrete routes in the same turn, beside the area workers still reading and ' +
       'without waiting for every directory to be explored. route-coverage.json names them: unproved_cross_persona_2xx, ' +
       'unproved_single_persona_2xx, operations answered 3xx in authEvidence with empty proofs, and the ' +
