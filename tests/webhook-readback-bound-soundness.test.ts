@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
+import { citedSteps } from './helpers/webhook-delivery-readback.ts'
 
 const ORIGIN = 'https://hooks.acme.test'
 const EVT = 'evt_7Qm2xK9p'
@@ -35,6 +36,14 @@ const probe = step({
   startedAt: 100,
   endedAt: 110,
 })
+const control = step({
+  id: 'ctl',
+  method: 'POST',
+  pathAndQuery: '/webhooks/settlement',
+  status: 401,
+  startedAt: 20,
+  endedAt: 30,
+})
 const request = { event_id: EVT, customer_id: CUSTOMER, reference: 'invoice-77-settled' }
 const baseline = (o: Partial<ImpactStep> = {}): ImpactStep =>
   step({ id: 'base', startedAt: 50, endedAt: 60, json: { data: [] }, ...o })
@@ -48,8 +57,8 @@ const readback = (o: Partial<ImpactStep> = {}): ImpactStep =>
   })
 const bound = (base: ImpactStep | null, rb: ImpactStep, req: unknown = request): boolean =>
   base === null
-    ? webhookReadbackBound([probe, rb], 0, req)
-    : webhookReadbackBound([base, probe, rb], 1, req)
+    ? webhookReadbackBound(citedSteps([control, probe, rb]), 0, 1, req)
+    : webhookReadbackBound(citedSteps([control, base, probe, rb]), 0, 2, req)
 
 describe('c60-08da60764a webhookReadbackBound requires pre-delivery absence of the bound id', () => {
   it('positive control: a fresh delivery id absent before and served as an exact id field after binds', () => {
@@ -81,6 +90,18 @@ describe('c60-08da60764a webhookReadbackBound requires pre-delivery absence of t
     assert.equal(bound(baseline({ pathAndQuery: `${LIST}?status=failed` }), readback()), false)
     assert.equal(bound(baseline({ status: 500 }), readback()), false)
     assert.equal(bound(baseline({ json: undefined, body: undefined }), readback()), false)
+  })
+
+  it('c60-d506055caf: a baseline before the control, or straddling it, never binds', () => {
+    assert.equal(bound(baseline({ startedAt: 5, endedAt: 15 }), readback()), false)
+    assert.equal(bound(baseline({ startedAt: 25, endedAt: 60 }), readback()), false)
+  })
+
+  it('an absent control, or one that is the probe, never binds', () => {
+    const steps = [control, baseline(), probe, readback()]
+    assert.equal(webhookReadbackBound(citedSteps(steps), 0, 2, request), true)
+    for (const controlIndex of [-1, 2, 9])
+      assert.equal(webhookReadbackBound(citedSteps(steps), controlIndex, 2, request), false)
   })
 
   it('a 1-char id or a substring-only hit inside an unrelated token never binds', () => {

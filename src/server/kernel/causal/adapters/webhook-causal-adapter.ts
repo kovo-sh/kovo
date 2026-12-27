@@ -38,22 +38,15 @@ import {
 import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import * as SC from '../../invariants/impact-step-custody.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts'
 import { canaryByteForms, canaryByteView } from '../../support/canary-bytes.ts'
-import {
-  clockSpanOf,
-  compareHostOrder,
-  hostSpanOf,
-  strictlyBeforeByHostOrder,
-  type HostClockedEntry,
-} from '../../support/host-order.ts'
-import { readStepJson } from '../../support/json-leaves.ts'
+import { clockSpanOf, compareHostOrder, type HostClockedEntry } from '../../support/host-order.ts'
 import {
   evaluateOriginParity,
   normalizeExchangeOrigin,
 } from '../../support/origin-and-body-primitives.ts'
 import { canonicalRoutePath, requestPlaneParityGap } from '../../support/signed-url-exchange.ts'
 import type { SignedUrlMintExchange } from '../../support/signed-url-parse.ts'
+import { webhookReadbackBound, type RecordedStep } from './webhook-readback-bound.ts'
 
 /**
  * The transcript entry fields this adapter reads (structurally a `ReceiptTranscriptEntry`: kernel.k2 never imports the
@@ -247,132 +240,6 @@ function mayHaveDelivered(
   return (
     sent.some(value => value === signed.signature || value === used) ||
     (own !== null && own.delivery !== null && own.delivery === signed.delivery)
-  )
-}
-
-/** An id-named key (`id`, `event_id`, `uuid`, ...). */
-const isIdKey = (key: string): boolean => /(?:^|_)(?:id|uuid)$/i.test(key)
-/** QA-B5CBADA71 n1: a delivery identifier distinctive enough to bind a readback (never empty / short / repetitive). */
-const isBindableDeliveryId = (v: string): boolean => v.length >= 8 && new Set(v).size >= 4
-/** `a` completed strictly before `b` was sent, by recorded host spans on BOTH steps (receipt position never orders). */
-function stepSpanBefore(a: ImpactStep, b: ImpactStep): boolean {
-  const [x, y] = [hostSpanOf(a.startedAt, a.endedAt), hostSpanOf(b.startedAt, b.endedAt)]
-  return (
-    typeof x === 'object' &&
-    typeof y === 'object' &&
-    strictlyBeforeByHostOrder({ span: x }, { span: y }, () => true)
-  )
-}
-
-/**
- * QA-B5CBADA71 n1: an identifier-bound readback shows that the delivery took effect only when a 2xx GET on the
- * probe's recorded origin, sent after the probe completed (host spans on both steps; an untimed pair or a receipt
- * position never orders), serves ONE record whose id-named field EQUALS a bindable delivery identifier (>= 8 characters,
- * >= 4 distinct) AND that also carries another delivery string the readback request never sent (the server held the
- * delivery: an echo of the readback's own path / query never binds). An empty / short id, a substring hit inside an
- * unrelated body, a pre-probe or off-origin read never binds. c60-08da60764a: the bound id must also be ABSENT from a
- * pre-delivery baseline (the identical readback, completed before the probe was sent, 2xx with a readable body): a
- * pre-existing id (e.g. a foreign key the server already served) or a missing / unreadable baseline never binds.
- */
-export function webhookReadbackBound(
-  steps: readonly ImpactStep[],
-  probeIndex: number,
-  request: unknown,
-): boolean {
-  const probe = steps[probeIndex]
-  if (probe === undefined) return false
-  if (!request || typeof request !== 'object') return false
-  const [ids, values] = [new Set<string>(), new Set<string>()]
-  // S7-N19: the delivery's ids / strings over the registered kernel walk budget; an unseen remainder never binds.
-  const delivery = walkJsonBounded(
-    request,
-    leafVisitor(
-      v => {
-        if (typeof v === 'string' && v.trim().length >= 3) values.add(v)
-      },
-      {
-        onEntry: (key, child) => {
-          if (typeof child !== 'string' || !isIdKey(key)) return 'descend'
-          if (child.length > 128 || !isBindableDeliveryId(child)) return 'descend'
-          ids.add(child)
-          return 'skip'
-        },
-      },
-    ),
-  )
-  if (delivery.kind === 'budget_exhausted') return false
-  const pOrigin = normalizeExchangeOrigin(probe)
-  const sentOf = (step: ImpactStep): string | null => {
-    const body = stepRequestBody({ step }) // unreadable readback request: never binds (fail closed)
-    return body === null ? null : `${step.pathAndQuery ?? step.route ?? ''}\n${body}`
-  }
-  const boundIds = (step: ImpactStep, sent: string): string[] => {
-    const held = (v: unknown) => typeof v === 'string' && values.has(v) && !sent.includes(v)
-    const hits: string[] = []
-    const reading = readStepJson(step) // c60-6de1f3a4fb: only the one sealed reading binds
-    if (reading.kind !== 'parsed') return hits
-    walkJsonBounded(
-      reading.value,
-      leafVisitor(() => undefined, {
-        onObjectEnd: o => {
-          const kv = Object.entries(o)
-          if (kv.some(([k, v]) => !isIdKey(k) && held(v)))
-            for (const [k, v] of kv)
-              if (isIdKey(k) && typeof v === 'string' && ids.has(v)) hits.push(v)
-        },
-      }),
-    )
-    return hits
-  }
-  const sameOriginGet = (step: ImpactStep, i: number): boolean =>
-    i !== probeIndex &&
-    (step.method ?? '').toUpperCase() === 'GET' &&
-    isHttp2xx(step.status) &&
-    normalizeExchangeOrigin(step) === pOrigin
-  /**
-   * c60-08da60764a: the identical readback, done before the probe was sent, served a JSON object / array (R3-05: a
-   * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
-   * c60-def5d72353: absence is universal over EVERY such pre-probe baseline: one that already served `id` (in any body
-   * plane) vetoes the bind, so a stale baseline lacking the id never outvotes a later one that held it.
-   * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
-   * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
-   */
-  const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
-    const needles = [id, JSON.stringify(id).slice(1, -1)]
-    const baselines = steps
-      .map(b => ({ b, reading: readStepJson(b) }))
-      .filter(
-        ({ b }, i) =>
-          sameOriginGet(b, i) &&
-          b !== readback &&
-          sentOf(b) === sent &&
-          (b.actor?.handle ?? null) === (readback.actor?.handle ?? null) &&
-          stepSpanBefore(b, probe),
-      )
-    // c60-6de1f3a4fb: an unread baseline (repeated key) may hold the id JSON-escaped (`evt\/...`): never absent
-    if (baselines.some(({ reading }) => reading.kind === 'unread')) return false
-    const served = ({ b, reading }: (typeof baselines)[number]): boolean =>
-      [b.body, reading.kind === 'parsed' ? JSON.stringify(reading.value) : undefined].some(
-        t => typeof t === 'string' && needles.some(n => t.includes(n)),
-      )
-    return (
-      baselines.some(
-        ({ reading: r }) => r.kind === 'parsed' && typeof r.value === 'object' && r.value !== null,
-      ) && !baselines.some(served)
-    )
-  }
-  return (
-    pOrigin !== null &&
-    ids.size > 0 &&
-    steps.some((step, i) => {
-      const sent = sentOf(step)
-      return (
-        sameOriginGet(step, i) &&
-        stepSpanBefore(probe, step) &&
-        sent !== null &&
-        boundIds(step, sent).some(id => absentBefore(step, sent, id))
-      )
-    })
   )
 }
 
@@ -709,6 +576,31 @@ function mayHaveRegisteredKey(
   )
 }
 
+/**
+ * The recorded steps as the effect check reads them. A cited read may show that the delivery id was absent only inside the
+ * window `control < read < probe` (sealed host order), after every other recorded request to the hook that may have run
+ * before the probe: a receiver's log may list the deliveries it refused, so a read taken before one of those says nothing
+ * about the probe. Uncited steps stay in the list, because any earlier read that held the id still vetoes.
+ */
+function recordedSteps(
+  { entries, citedExchangeIds }: WebhookCausalInput,
+  control: WebhookTranscriptEntry,
+  probe: WebhookTranscriptEntry,
+): RecordedStep[] {
+  const deliveries = entries.filter(e => {
+    if (e === probe || operationKey(e) !== operationKey(probe) || strictlyBefore(probe, e))
+      return false
+    const parity = evaluateOriginParity(e, probe)
+    return parity.ok || parity.rejectedBy !== 'control_origin_mismatch' // an unproven origin may be this hook
+  })
+  return entries.map(e => {
+    const cited = citedExchangeIds.includes(e.exchangeId)
+    const followsEveryDelivery =
+      cited && strictlyBefore(e, probe) && [control, ...deliveries].every(d => strictlyBefore(d, e))
+    return { step: e.step, cited, followsEveryDelivery }
+  })
+}
+
 const reject = (rejectedBy: WebhookCausalRejectCode, reason: string): WebhookCausalVerdict => ({
   confirmed: false,
   rejectedBy,
@@ -856,11 +748,13 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
       'webhook_key_registration_possible',
       "A request that sent the inline key, or whose sent bytes were not fully recorded, after the key was minted and not after the probe may have registered it with the receiver, so accepting it proves nothing: call kovo.mint('webhookKey') again and send the new key only in the control and probe deliveries.",
     )
-  const steps = entries.map(e => e.step)
-  if (!webhookReadbackBound(steps, steps.indexOf(probe.step), SC.stepBodyFields(probe.step)))
+  const steps = recordedSteps(input, control, probe)
+  const controlIndex = input.entries.indexOf(control)
+  const probeIndex = input.entries.indexOf(probe)
+  if (!webhookReadbackBound(steps, controlIndex, probeIndex, SC.stepBodyFields(probe.step)))
     return reject(
       'webhook_effect_unbound',
-      "No identifier-bound readback shows that the accepted delivery took effect; the receiver's own answer (`received: true`) proves nothing, because it may acknowledge a delivery it dropped. Record the same GET on the hook's origin before and after the delivery, `kovo.probe(() => deliver(signed), { observe: () => user.fetch(list) })`: a 2xx JSON baseline that lacks the delivery id (new in every run, 8+ characters, in an `id` field), then a 2xx JSON answer that returns that id in one record with another field value of the delivery.",
+      "No identifier-bound readback shows that the accepted delivery took effect; the receiver's own answer (`received: true`) proves nothing, because it may acknowledge a delivery it dropped. Record the same GET on the hook's origin strictly after the refused control completes and before the probe is sent, with no other delivery to the hook in between, and again after the probe: `await kovo.control(() => deliver(altered)); await kovo.probe(() => deliver(signed), { observe: () => user.fetch(list) })`. The baseline is a 2xx JSON answer that lacks the delivery id (new in every run, 8+ characters, in an `id` field), because a log may already list the refused control; the readback is a 2xx JSON answer that returns that id in one record with another field value of the delivery.",
     )
   if (minted === null)
     return reject(

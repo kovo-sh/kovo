@@ -264,13 +264,16 @@ describe('inline-key webhook: the accepted key must be sender-chosen', () => {
 
   test('TP: a registration refused with 400 between the mint and the probe stored nothing', () => {
     const refused = register({ signing_secret: SENDER_KEY }, 400)
-    const sent = [issued, refused, ...pair('trusts_inline_key', SENDER_KEY)]
+    const [ctl, prb] = pair('trusts_inline_key', SENDER_KEY) as [Sent, Sent]
+    const sent = [issued, ctl, refused, prb]
     assert.deepEqual(
       sent.map(s => s.status),
-      [201, 400, 401, 200],
+      [201, 401, 400, 200],
     )
     const v = verdictOf(sent)
     assert.equal(v.confirmed, true, v.reason)
+    // Before the control, the unrefused baseline read follows it and may have applied it.
+    rejects(verdictOf([issued, refused, ctl, prb]), 'webhook_key_registration_possible', 'baseline')
   })
 
   test('FP: the mint clock is read from the ledger, never from the stamped object', () => {

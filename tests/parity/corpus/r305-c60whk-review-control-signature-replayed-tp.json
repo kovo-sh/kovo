@@ -2,7 +2,7 @@
   "id": "r305-c60whk-review-control-signature-replayed-tp",
   "side": "tp",
   "archetype": "c60whk-webhook-control-binding",
-  "description": "Noisy TP beside r305-c60whk-review-control-signature-replayed-fp: another event was accepted earlier under its own signature, and another event under the control's signature was refused with 400. Neither used the control's signature up, so only the signature explains the refused control. The delivery list is read twice with one request: before the deliveries it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
+  "description": "Noisy TP beside r305-c60whk-review-control-signature-replayed-fp: another event was accepted earlier under its own signature, and another event under the control's signature was refused with 400. Neither used the control's signature up, so only the signature explains the refused control. The delivery list is read twice with one request: between the refused control and the probe it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/webhook-causal-adapter.ts"
@@ -37,28 +37,9 @@
   },
   "exchanges": [
     {
-      "id": "c60whk_base",
+      "id": "c60whk_missed",
       "startedAtOffsetMs": 0,
       "endedAtOffsetMs": 20,
-      "arm": "setup",
-      "role": "setup",
-      "method": "GET",
-      "pathAndQuery": "/hooks/deliveries",
-      "persona": null,
-      "requestHeaders": {
-        "accept": "application/json"
-      },
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"deliveries\":[]}"
-    },
-    {
-      "id": "c60whk_missed",
-      "startedAtOffsetMs": 100,
-      "endedAtOffsetMs": 120,
       "arm": "setup",
       "role": "setup",
       "method": "POST",
@@ -90,8 +71,8 @@
     },
     {
       "id": "c60whk_early",
-      "startedAtOffsetMs": 200,
-      "endedAtOffsetMs": 220,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
       "arm": "setup",
       "role": "setup",
       "method": "POST",
@@ -123,8 +104,8 @@
     },
     {
       "id": "c60whk_ctl",
-      "startedAtOffsetMs": 300,
-      "endedAtOffsetMs": 320,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -153,6 +134,25 @@
         "content-type": "application/json",
         "idempotency-key": "idem-c60whk-01"
       }
+    },
+    {
+      "id": "c60whk_base",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
     },
     {
       "id": "c60whk_prb",

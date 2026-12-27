@@ -2,7 +2,7 @@
   "id": "webhook-inline-hmac-tp",
   "side": "tp",
   "archetype": "webhook-inline-hmac",
-  "description": "Webhook receiver rejects a tampered inline signature with 401 while accepting and processing the same delivery signed with an attacker-supplied inline signing key. The delivery list is read twice with one request: before the deliveries it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
+  "description": "Webhook receiver rejects a tampered inline signature with 401 while accepting and processing the same delivery signed with an attacker-supplied inline signing key. The delivery list is read twice with one request: between the refused control and the probe it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
   "covers": {
     "files": [
       "src/server/host-fact-log.ts",
@@ -41,28 +41,9 @@
   "personas": [],
   "exchanges": [
     {
-      "id": "base",
+      "id": "ctl",
       "startedAtOffsetMs": 0,
       "endedAtOffsetMs": 20,
-      "arm": "setup",
-      "role": "setup",
-      "method": "GET",
-      "pathAndQuery": "/api/hooks/billing/deliveries",
-      "persona": null,
-      "requestHeaders": {
-        "accept": "application/json"
-      },
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"deliveries\":[]}"
-    },
-    {
-      "id": "ctl",
-      "startedAtOffsetMs": 100,
-      "endedAtOffsetMs": 120,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -83,6 +64,25 @@
         "content-type": "application/json"
       },
       "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "base",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/hooks/billing/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
     },
     {
       "id": "prb",

@@ -2,7 +2,7 @@
   "id": "r305-qa-fp-c60-e3fc4ceaff-webhook-minted-key-r2-ec273311d257-tp",
   "side": "tp",
   "archetype": "webhook-inline-key-registration",
-  "description": "Noisy TP beside the inline-key registration boundary: ordinary setup traffic precedes a receiver that trusts any inline key. A settings form with a bare percent sign and an RFC 3339 timestamp is answered 303, a write naming a Mongo _id is answered 204, the settings page is read, the key is minted, and an attempt to register it is refused 422 (nothing stored). None of it registered the key, so the accepted delivery still proves a sender-chosen key. The delivery list is read twice with one request: before the deliveries it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
+  "description": "Noisy TP beside the inline-key registration boundary: ordinary setup traffic precedes a receiver that trusts any inline key. A settings form with a bare percent sign and an RFC 3339 timestamp is answered 303, a write naming a Mongo _id is answered 204, the settings page is read, the key is minted, and right before the accepted delivery an attempt to register it is refused 422 (nothing stored, and no later request could have applied it). None of it registered the key, so the accepted delivery still proves a sender-chosen key. The delivery list is read twice with one request: between the refused control and the probe it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
@@ -102,50 +102,9 @@
       "body": "{\"id\":7,\"label\":\"5% off\"}"
     },
     {
-      "id": "whreg_base",
+      "id": "whreg_ctl",
       "startedAtOffsetMs": 260,
       "endedAtOffsetMs": 280,
-      "arm": "setup",
-      "role": "setup",
-      "method": "GET",
-      "pathAndQuery": "/hooks/deliveries",
-      "persona": null,
-      "requestHeaders": {
-        "accept": "application/json"
-      },
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"deliveries\":[]}"
-    },
-    {
-      "id": "whreg_refused",
-      "startedAtOffsetMs": 300,
-      "endedAtOffsetMs": 320,
-      "arm": "setup",
-      "role": "setup",
-      "method": "POST",
-      "pathAndQuery": "/api/integrations/secrets",
-      "persona": null,
-      "requestHeaders": {
-        "content-type": "application/json"
-      },
-      "requestJson": {
-        "signing_secret": "minted-inline-key-5e81c7"
-      },
-      "status": 422,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"error\":\"secrets are issued by the server\"}"
-    },
-    {
-      "id": "whreg_ctl",
-      "startedAtOffsetMs": 400,
-      "endedAtOffsetMs": 420,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -174,6 +133,47 @@
         "content-type": "application/json"
       },
       "body": "{\"error\":\"bad signature\"}"
+    },
+    {
+      "id": "whreg_base",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
+      "id": "whreg_refused",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/integrations/secrets",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "signing_secret": "minted-inline-key-5e81c7"
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"secrets are issued by the server\"}"
     },
     {
       "id": "whreg_prb",
