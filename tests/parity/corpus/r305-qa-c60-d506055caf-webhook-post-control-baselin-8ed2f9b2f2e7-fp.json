@@ -1,0 +1,163 @@
+{
+  "id": "r305-qa-c60-d506055caf-webhook-post-control-baselin-8ed2f9b2f2e7-fp",
+  "side": "fp",
+  "archetype": "webhook-refused-delivery-log-straddling-baseline",
+  "description": "R3-05 independent review pin for c60-d506055caf. A compliant receiver keeps a delivery log that lists refused and dropped deliveries too. It refuses the altered-signature control and logs it, then acknowledges the delivery signed under an unknown key, drops it and logs it. Two identical log reads lack the delivery id: one completed before the control was sent, the other was sent while the control was in flight and served before the refusal was logged, although it completed after the control. Neither ran strictly between the control and the probe, so neither shows that the probe wrote the record that the later read returns. TP twin: webhook-inline-hmac-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/webhook-readback-bound.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook-forgery",
+    "title": "Webhook signature forgery via attacker-supplied inline signing key",
+    "impact": "Webhook receiver validates HMAC against a caller-supplied inline secret instead of server-stored key.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Webhook signature forgery accepting caller-supplied inline HMAC key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base_early",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/hooks/billing/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
+      "id": "ctl",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/hooks/billing",
+      "persona": null,
+      "requestJson": {
+        "webhook_secret": "parity-inline-key-01",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000",
+        "payload": {
+          "event_id": "evt_parity_901",
+          "type": "invoice.paid",
+          "amount": 1500
+        }
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "base_straddling",
+      "startedAtOffsetMs": 110,
+      "endedAtOffsetMs": 140,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/hooks/billing/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
+      "id": "prb",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/hooks/billing",
+      "persona": null,
+      "requestJson": {
+        "webhook_secret": "parity-inline-key-01",
+        "signature": "7c221e5306a6b1a25510235913b7de402da865263cc558dfae1dd88653b23fd9",
+        "payload": {
+          "event_id": "evt_parity_901",
+          "type": "invoice.paid",
+          "amount": 1500
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}"
+    },
+    {
+      "id": "rb",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/hooks/billing/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[{\"event_id\":\"evt_parity_901\",\"type\":\"invoice.paid\",\"state\":\"refused_signature\"},{\"event_id\":\"evt_parity_901\",\"type\":\"invoice.paid\",\"state\":\"dropped_unknown_key\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/hooks/billing",
+    "claimedDelta": "Tampered inline HMAC was rejected with 401 while valid HMAC signed with caller-supplied inline key was accepted and processed."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ],
+  "source": "independent_review"
+}
