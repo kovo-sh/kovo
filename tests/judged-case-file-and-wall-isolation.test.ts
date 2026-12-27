@@ -179,6 +179,7 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     repo,
     leads: [lead('done'), lead('hang'), lead('fault')],
     snapshotOf: () => snapshot(),

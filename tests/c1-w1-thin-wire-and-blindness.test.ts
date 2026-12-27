@@ -601,6 +601,7 @@ function passOver(
     authority: NO_RUN_AUTHORITY,
     effects: over.effects ?? WIRE_ONLY,
     lanes: over.lanes ?? 4,
+    onProviderStrain: () => () => undefined,
     signal: over.signal ?? new AbortController().signal,
   })
   return summary.then(s => ({ summary: s, recorded }))

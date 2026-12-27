@@ -191,6 +191,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     authority: NO_RUN_AUTHORITY,
     effects: SENSOR_SAW_MUTATION,
     lanes: 1,
+    onProviderStrain: () => () => undefined,
     repo,
     leads: leads.map(l => ({ ...storedLeadOf('run', l), pathTemplate: TEMPLATE })),
     snapshotOf: () => snapshot,

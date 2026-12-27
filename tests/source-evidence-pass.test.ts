@@ -1303,6 +1303,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         random: { kind: 'seeded', seed: 1 },
         secrets: [],
         lanes: 1,
+        onProviderStrain: () => () => undefined,
         signal: new AbortController().signal,
       })
       assert.deepEqual(summary.outcomes, { 'source_abstain.no_restriction_span': mine.length })
@@ -1353,6 +1354,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       random: { kind: 'seeded', seed },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
     assert.deepEqual(summary.outcomes, { source_evidenced: 1 })
@@ -1418,6 +1420,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         random: { kind: 'seeded', seed: 1 },
         secrets: [],
         lanes: 4,
+        onProviderStrain: () => () => undefined,
         signal: new AbortController().signal,
       })
       return { argued, outcomes: summary.outcomes }

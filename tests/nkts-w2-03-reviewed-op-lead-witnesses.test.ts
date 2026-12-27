@@ -224,6 +224,7 @@ describe('LeadWitnesses', () => {
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         lanes: 1,
+        onProviderStrain: () => () => undefined,
         repo,
         leads: [
           {

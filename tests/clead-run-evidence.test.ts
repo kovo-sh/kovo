@@ -359,6 +359,7 @@ test('4. two source-only cases of one operation and question are argued once', a
       record: () => assert.fail('nothing convicts'),
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 1 }, secrets: [] },
       ...{ lanes, signal: new AbortController().signal },
+      onProviderStrain: () => () => undefined,
     })
     return [summary.argued, summary.outcomes['source_excluded.already_source_reviewed'] ?? 0]
   }

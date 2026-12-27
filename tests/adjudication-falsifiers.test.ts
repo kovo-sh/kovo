@@ -375,6 +375,7 @@ async function promotionBrief(): Promise<AttorneyBrief> {
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 1,
+    onProviderStrain: () => () => undefined,
     repo,
     leads: leads.map(l => ({ ...storedLeadOf('run', l), pathTemplate: MEMBER_ROUTE })),
     snapshotOf: () => snapshot,

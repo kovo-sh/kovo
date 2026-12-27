@@ -451,6 +451,7 @@ test('every message to a reviewer is byte-identical with recording on and off', 
       snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
       ...{ authority: NO_RUN_AUTHORITY, observedDenialsOf: () => [], record: () => undefined },
       ...{ onAbstain: () => undefined, liveness: LEXICAL_SPAN_LIVENESS, secrets: [], lanes: 1 },
+      onProviderStrain: () => () => undefined,
       attorney: {
         spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async brief => {
