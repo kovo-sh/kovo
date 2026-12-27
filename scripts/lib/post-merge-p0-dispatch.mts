@@ -41,11 +41,12 @@
  * edge function, or are kernel P0s of one branch (post-merge-p0-kernel.mts), are dispatched as ONE `fix-p0-<lead>` stream whose brief lists every grouped finding and demands one
  * `Fixes-post-merge:` line per id; each other id is ledgered `p0_grouped` (owner = the lead stream in `--status`,
  * printed `POST_MERGE_P0_GROUPED`) and never dispatched on its own while grouped. Open P0s on the same file group
- * whatever review found them. Coalescing: a P0 whose files a non-bot writer holds (registry worker, merge-queue ticket;
- * post-merge-p0-coalesce.mts) or another bot holds through the shared subsystem lock (another P0 fix-forward, the
- * coord-backlog drainer; post-merge-p0-subsystem-lock.mts) is `p0_coalesced`, never spawned
- * (unreadable = held). A free group takes the lock, drains every id coalesced on its keys into its brief (drained ids
- * are `p0_grouped` behind it for the pass) and hands the lock to the supervisor pid: released when it exits.
+ * whatever review found them; one that joins a running stream is told to its worker (post-merge-p0-late-member.mts).
+ * Coalescing: a P0 whose files a non-bot writer holds (registry worker, merge-queue ticket; post-merge-p0-coalesce.mts)
+ * or another bot holds through the shared subsystem lock (another P0 fix-forward, the coord-backlog drainer;
+ * post-merge-p0-subsystem-lock.mts) is `p0_coalesced`, never spawned (unreadable = held). A free group takes the lock,
+ * drains every id coalesced on its keys into its brief (drained ids are `p0_grouped` behind it for the pass) and hands
+ * the lock to the supervisor pid: released when it exits.
  *
  * Landing (`closeLandedFixes`, called by startPostMergeReview for every merge-batch landing) closes each open finding
  * named by a `Fixes-post-merge: <id>` trailer in the landed range (`--by` = the trailer commit) or whose owner stream
@@ -58,8 +59,8 @@
  * with a live rule's prefix is never claimed or dispatched: `p0_deferred` is ledgered once per id + ticket and
  * `POST_MERGE_P0_DEFERRED` printed. The finding stays OPEN (still blocks `--fail-on-open`). Once no live rule covers a
  * deferred P0 (rule expired or removed), `p0_deferral_lifted` is ledgered before ownership is evaluated, so an
- * already-owned fix-forward stops being superseded even though no new `p0_claimed` follows. Absent file = no rules; a
- * malformed file fails closed to no rules with one warning; a rule past its `until` does not apply.
+ * already-owned fix-forward stops being superseded even though no new `p0_claimed` follows. No file, a malformed one
+ * (one warning) or a rule past its `until`: no rule applies.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -118,6 +119,7 @@ import { backlogPathForLedger, reconcilePmrBacklogAfterSettle } from './pmr-back
 import { defaultScopeProbe, spawnScopedReviewChild } from './post-merge-review-spawn.mts'
 import { claimedP0IdsOfMessage } from './merge-train-claimed-p0s.mts'
 import { foldLeadPid, groupP0s } from './post-merge-p0-group.mts'
+import { tellLeadWorker } from './post-merge-p0-late-member.mts'
 import { isKernelFile, sameKernelBranchIn } from './post-merge-p0-kernel.mts'
 import {
   type P0HolderSources,
@@ -206,10 +208,8 @@ export interface P0DispatchDeps {
   startTimeoutMs?: number
   pollMs?: number
   say?: (m: string) => void
-  /** Clock for the retry schedule (post-merge-p0-retry-schedule.mts); default Date.now. */
-  now?: () => number
-  /** Live file holders (registry, merge queue); default: productionHolderSources. */
-  holders?: P0HolderSources
+  now?: () => number // the retry schedule's clock (post-merge-p0-retry-schedule.mts); default Date.now
+  holders?: P0HolderSources // live file holders (registry, merge queue); default productionHolderSources
 }
 type P0Finding = Pick<
   FoldedFinding,
@@ -671,9 +671,8 @@ export async function dispatchOpenP0s(
       live.push(f)
     }
   }
-  // Holders + the subsystem lock dir resolve from the caller's env, as their writers do (registry / lock dir: the
-  // state root; queue: lib/kovo-state-dir.mts `resolveMergeTrainQueueDir`). Never `stateDir`: the ledger dir need not be the state
-  // root, so pinning to it reads files nobody writes -> no holder -> a spawn on a held file.
+  // Holders + the subsystem lock dir resolve from the caller's env, as their writers do (registry, lock dir: the state
+  // root; queue: `resolveMergeTrainQueueDir`). Never `stateDir`: nobody need write there -> a spawn on a held file.
   const sources = memoHolderSources(deps.holders ?? productionHolderSources(repo, env))
   const say = (line: string) => {
     appendP0Log(stateDir, line)
@@ -705,10 +704,11 @@ export async function dispatchOpenP0s(
       }
       // A member folds into the lead's stream when a lead brief named it (this pass's dispatch, or the still-current
       // dispatch a prior p0_grouped row is bound to) or when the lead's live fix undoes the same `Revert-of:` landing
-      // on the same file or kernel branch (post-merge-p0-group.mts `foldLeadPid`: no second concurrent fix branch).
-      // Otherwise (lead failed, or a disjoint target) it is dispatched on its own so the open P0 is never orphaned.
+      // on the same file or kernel branch (`foldLeadPid`: no second concurrent fix branch); else it is dispatched alone.
       const pid = foldLeadPid(led, lead, m, groupBoundToLead(prior, after.owners), kernelSibling)
       out.push(pid === null ? await solo(m, []) : groupOne(m, lead.id, pid, prior, ctx))
+      const stream = pid !== null && led.status === 'owned' && after.owners.get(lead.id)?.stream
+      if (stream) tellLeadWorker({ finding: m, lead: lead.id, stream, stateDir, env, say })
     }
   }
   return out
