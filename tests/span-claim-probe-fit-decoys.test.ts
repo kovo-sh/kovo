@@ -91,10 +91,13 @@ for (const { name, page, priors, shown } of CASES)
       assert.match(user, /The host shows at most the first \d+ characters/)
       assert.equal(probe.response.kind, shown)
       const own = probe.timeline.filter(step => step.slot !== 'prior')
-      assert.deepEqual(own.find(step => step.slot === 'probe')?.response, probe.response)
+      const probeStep = own.find(step => step.slot === 'probe')
+      assert.ok(probeStep !== undefined && 'same_as_top_level_probe' in probeStep)
       const background = probe.timeline.filter(step => step.slot === 'prior')
       assert.equal(background.length, priors)
-      for (const { response } of background) {
+      for (const step of background) {
+        assert.ok('response' in step)
+        const { response } = step
         assert.ok(response.kind === 'cut' && response.text.length > 0)
         const { hostOmittedCharacters } = response as Shown
         assert.equal(response.text.length + (hostOmittedCharacters ?? 0), pageOf(24_000).length)

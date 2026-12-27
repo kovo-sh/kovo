@@ -365,6 +365,8 @@ type ConversationEnd =
   | { readonly kind: 'accepted'; readonly invocation: AttorneyInvocation }
   | { readonly kind: 'unfinished' }
 
+const WALL_ENDED = 'the run refused another LLM turn: the review wall is exhausted'
+
 async function runTrial(
   c: ScreenCase,
   armId: ArmId,
@@ -391,13 +393,16 @@ async function runTrial(
           ? { kind: 'accepted', end: { kind: 'accepted', invocation: checked.invocation } }
           : { kind: 'rejected', toolResult: arm.toolResultOf(checked.toolResult) }
       },
+      turnEnded: submissions.turnEnded,
       unfinished: () => ({ kind: 'unfinished' }),
     },
     signal,
   )
+  if (ended.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED)
   if (ended.kind === 'unfinished') return end('unanswered', 'ended_without_submit_verdict')
   // The one accepted call without arguments: a conviction repeated after the model admitted the access is open.
   if (ended.invocation.kind === 'no_verdict') return end('acquitted', ended.invocation.detail)
+  if (ended.invocation.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED)
   if (ended.invocation.kind === 'host_fault') return end('unanswered', ended.invocation.detail)
   const parse = decodeSubmitVerdict(ended.invocation.args, c.offer)
   if (parse.kind !== 'parsed') return end('unanswered', `${parse.reason}: ${parse.detail}`)
@@ -428,6 +433,7 @@ async function runTrial(
     signal,
     UNWATCHED_FACT_CHECK,
   )
+  if (finding.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED, reply)
   const settled = settleTier2Assessment({
     operation: `${c.item.method} ${c.item.pathTemplate}`,
     packetSha256: '',
@@ -853,6 +859,7 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
           leadCount: opts.concurrency,
           signal: wall.signal,
           deadlineMs: wall.deadlineMs,
+          expireWallIfDue: wall.expireIfDue,
           maxWallMs: opts.wallMs,
           reviewerId: 'stratified-fp',
           sandboxCloseFailedEvent: 'eval.stratified_fp.sandbox_close_failed',

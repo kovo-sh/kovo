@@ -7,6 +7,7 @@ import {
   DEFAULT_NO_TOKEN_WATCHDOG_MS,
   resolveProviderRuntimePolicy,
   resolveTurnTimeouts,
+  type ProviderCallPurpose,
 } from '../provider-runtime-policy.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 
@@ -25,7 +26,8 @@ function clampTimeoutMs(raw: number, remainingMs: number): number {
  * turn with a routable backup waits at most the policy no-token watchdog for its first event, and idles at most the
  * watchdog for reasoning tiers, else the slow-turn threshold floored at the default watchdog. Without a backup (lone
  * profile, last hop, every sibling cooling) cutting early buys nothing, so the full policy windows apply. A one-shot
- * planner uses the policy's `connection`-purpose windows. `resolveTurnTimeouts` then adds the prefill allowance for
+ * planner uses the policy's `connection`-purpose windows. A caller that declares its `purpose` (a one-shot judge that
+ * still offers its report tool) gets that purpose's own policy windows instead. `resolveTurnTimeouts` then adds the prefill allowance for
  * `uncachedPromptTokens` and applies the per-tier `hasBackup` switch windows (`PROVIDER_FAILOVER_WINDOW_BOUNDS`).
  * Explicit `overrides` always win; every window clamps to the remaining run deadline.
  */
@@ -35,22 +37,22 @@ export function resolveV9TurnTimeouts(
   overrides?: V9TurnTimeoutOverrides,
   opts?: {
     readonly isOneShotPlanner?: boolean
+    /** The caller's declared purpose; absent: `connection` for a one-shot planner, else `worker`. */
+    readonly purpose?: ProviderCallPurpose
     readonly hasBackup?: boolean
     readonly uncachedPromptTokens?: number
     readonly rollingLatencyP99Ms?: number | null
   },
 ): { firstEventTimeoutMs: number; idleTimeoutMs: number; totalTimeoutMs: number } {
   const isPlanner = opts?.isOneShotPlanner === true
-  const policy = resolveProviderRuntimePolicy(candidate, {
-    role: 'tactical',
-    purpose: isPlanner ? 'connection' : 'worker',
-  })
+  const purpose = opts?.purpose ?? (isPlanner ? 'connection' : 'worker')
+  const policy = resolveProviderRuntimePolicy(candidate, { role: 'tactical', purpose })
   const watchdog = policy.noTokenWatchdogMs
   const slowTurnIdle = Math.max(policy.slowTurnThresholdMs, DEFAULT_NO_TOKEN_WATCHDOG_MS)
   const turnIdle = policy.reasoningCapable ? watchdog : Math.min(watchdog, slowTurnIdle)
   const fastSwitch = opts?.hasBackup === true
   const turnPolicy =
-    isPlanner || !fastSwitch
+    purpose !== 'worker' || !fastSwitch
       ? policy
       : { ...policy, firstEventTimeoutMs: watchdog, idleTimeoutMs: turnIdle }
   const windows = resolveTurnTimeouts(turnPolicy, {

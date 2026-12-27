@@ -10,6 +10,13 @@ export type HostReviewFault = {
   readonly detail: string
 }
 
+/**
+ * The pass's wall ended a review step before it could answer. It is no fault of the host and no answer of the model: the
+ * case settles `unsettled.wall_exhausted`.
+ */
+export type ReviewWallEnd = { readonly kind: 'wall_exhausted' }
+export const REVIEW_WALL_END: ReviewWallEnd = Object.freeze({ kind: 'wall_exhausted' })
+
 /** The one mint of a fault: what `stage` threw. */
 export const hostReviewFaultOf = (
   stage: HostReviewFault['stage'],

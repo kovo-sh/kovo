@@ -35,7 +35,7 @@ import {
   projectDefenseCaseFile,
   type ObservedDenialFact,
 } from './case-file.ts'
-import { hostReviewFaultOf, type HostReviewFault } from './host-review-fault.ts'
+import { hostReviewFaultOf, type HostReviewFault, type ReviewWallEnd } from './host-review-fault.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { verifyCitedSpans } from './span-attestor.ts'
@@ -118,10 +118,11 @@ export interface AttorneyBrief extends VerdictOffer, WithholdsPriorJudgment {
   readonly verdictTool: SubmitVerdictToolSchema
 }
 
-/** One attorney conversation's end: the raw `submit_verdict` arguments, why the model gave none, or the host's error. */
+/** One attorney conversation's end: the raw `submit_verdict` arguments, why the model gave none, the pass wall, or the host's error. */
 export type AttorneyInvocation =
   | { readonly kind: 'submitted'; readonly args: unknown }
   | { readonly kind: 'no_verdict'; readonly detail: string }
+  | ReviewWallEnd
   | HostReviewFault
 
 /**
@@ -427,7 +428,7 @@ async function converse(
   pass: Tier2JudgedPass,
   brief: AttorneyBrief,
   packet: ReviewPacket,
-): Promise<AttorneyOutcome | HostReviewFault> {
+): Promise<AttorneyOutcome | ReviewWallEnd | HostReviewFault> {
   let invocation: AttorneyInvocation
   try {
     invocation = await pass.attorney.argue(brief, pass.signal)
@@ -435,8 +436,17 @@ async function converse(
     pass.timeline.threw(packet, err)
     return hostReviewFaultOf('attorney', err)
   }
-  if (invocation.kind === 'host_fault') return invocation
-  if (invocation.kind === 'no_verdict') return { kind: 'failed', detail: invocation.detail }
+  switch (invocation.kind) {
+    case 'host_fault':
+    case 'wall_exhausted':
+      return invocation
+    case 'no_verdict':
+      return { kind: 'failed', detail: invocation.detail }
+    case 'submitted':
+      break
+    default:
+      return assertNever(invocation, 'AttorneyInvocation')
+  }
   const parse = decodeSubmitVerdict(invocation.args, brief)
   switch (parse.kind) {
     case 'malformed':
@@ -477,7 +487,7 @@ async function adjudicate(
   pass: Tier2JudgedPass,
   { brief, review, packetSha256, leadId }: BriefedCase,
   count: CountSpanClaim,
-): Promise<AdjudicatedOutcome | HostReviewFault> {
+): Promise<AdjudicatedOutcome | ReviewWallEnd | HostReviewFault> {
   const packet = { packetSha256, leadId }
   const outcome = await converse(pass, brief, packet)
   if (outcome.kind !== 'replied') return outcome
@@ -490,9 +500,18 @@ async function adjudicate(
     return { ...outcome, spanClaim: { kind: 'unverifiable', detail: argued.reason } }
   const claim = { packet, review, scope: brief.scope, reply, verified: argued.spans }
   const spanClaim = await checkSpanClaims(pass, claim)
-  if (spanClaim.kind === 'host_fault') return spanClaim
-  count(spanClaim)
-  return { ...outcome, spanClaim }
+  switch (spanClaim.kind) {
+    case 'host_fault':
+    case 'wall_exhausted':
+      return spanClaim
+    case 'consistent':
+    case 'contradicted':
+    case 'unverifiable':
+      count(spanClaim)
+      return { ...outcome, spanClaim }
+    default:
+      return assertNever(spanClaim, 'SpanClaimOutcome')
+  }
 }
 
 /** Settle one sealed effect, through the Tier 2 mint alone. */
@@ -503,6 +522,7 @@ async function judge(
 ): Promise<LeadJudgedOutcome> {
   const { lead, question, shownDenials, shown, brief, packetSha256, effect, bearing } = sealed
   const outcome = await adjudicate(pass, sealed, count)
+  if (outcome.kind === 'wall_exhausted') return WALL_EXHAUSTED
   if (outcome.kind === 'host_fault') return faulted(pass, lead.id, outcome, count)
   const verdict = settleTier2Assessment({
     operation: operationOf(lead),

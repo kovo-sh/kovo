@@ -29,7 +29,7 @@ import {
   scripted,
   type Scan,
 } from './helpers/post-loop-close.ts'
-import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { kx, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 /** Quotes, newlines and multi-byte text: the request's escaped form is far larger than the page. */
 const ROW = '<tr class="row">\n\t<td data-id="7">Größe 🔑</td>\n</tr>\n'
@@ -92,9 +92,10 @@ test('a page too big for one request is cut and marked, and everything small sta
   assert.ok(shown.response.kind === 'cut')
   assert.ok(BIG_PAGE.startsWith(shown.response.text) && shown.response.text.length > 0)
   assert.ok(user.includes(`first ${shown.response.text.length} characters of each recorded body`))
-  // The probe is also a step of its own timeline: both show the same prefix.
+  // The probe is also a step of its own timeline, which refers to it instead of repeating the prefix.
   const isProbe = (s: SpanClaimProbe['timeline'][number]) => s.slot === 'probe'
-  assert.deepEqual(shown.timeline.find(isProbe)?.response, shown.response)
+  assert.equal(user.split(JSON.stringify(shown.response.text)).length, 2, 'the page is shown once')
+  assert.deepEqual(shown.timeline.find(isProbe), probe.timeline.find(isProbe))
   // Nothing else changed: the small bodies, the statuses, the parties and the order.
   assert.deepEqual(
     shown.timeline.filter(s => !isProbe(s)),
@@ -143,8 +144,21 @@ const leadIdOn = (s: Scan, path: string): string => {
 }
 
 test('a live close judges a lead whose whole probe is over the provider limit', async t => {
-  // The reviewer's own case file shows this page once and fits; the probe shows it twice and does not.
-  const sealed = answering(pageOf(1.6 * 1024 * 1024))
+  // The reviewer's own case file shows the probe's page and names the prior one as a file, so it fits; the probe holds both.
+  const page = pageOf(1.6 * 1024 * 1024)
+  const answered = answering(page)
+  const sealed: KernelInputSnapshotV1 = {
+    ...answered,
+    facts: [
+      ...answered.facts,
+      {
+        ...kx('owner-grant', 100, 'POST', '/settings/pages/1', 'owner_a', 200),
+        requestBody: '{"assignee":"member_a"}',
+        responseBody: page,
+      },
+    ] as KernelInputSnapshotV1['facts'],
+    claims: { ...answered.claims, priorRunGrants: ['owner-grant'] },
+  }
   const whole = JSON.stringify(probeOf(sealed), null, 2)
   assert.ok(Buffer.byteLength(JSON.stringify(whole)) > defaultMaxRequestBytes)
   const s = await closeScan(t)

@@ -416,6 +416,7 @@ test('every message to a reviewer is byte-identical with recording on and off', 
       },
       ...{ config: { kind: 'run_pool' }, repo, leadCount: 1, signal: livePhase2Signal() },
       ...{ deadlineMs: Date.now() + 600_000, maxWallMs: 600_000, reviewerId: 'tier2-attorney' },
+      expireWallIfDue: () => undefined,
       ...{ sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed', timeline },
     })
     assert.ok(reviewer.kind === 'bound')
@@ -431,6 +432,7 @@ test('every message to a reviewer is byte-identical with recording on and off', 
       brief,
       {
         submit: () => ({ kind: 'accepted', end: 'verdict' }),
+        turnEnded: () => undefined,
         unfinished: () => 'unfinished',
       },
       new AbortController().signal,

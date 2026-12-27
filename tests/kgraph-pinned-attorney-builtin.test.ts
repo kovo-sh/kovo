@@ -153,6 +153,7 @@ async function reviewCommands(t: TestContext, f: Fixture, commands: readonly str
     leadCount: 1,
     signal: brandPhase2AbortSignal(signal),
     deadlineMs: Date.now() + 600_000,
+    expireWallIfDue: () => undefined,
     maxWallMs: 600_000,
     reviewerId: 'tier2-attorney',
     sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
@@ -173,6 +174,7 @@ async function reviewCommands(t: TestContext, f: Fixture, commands: readonly str
       },
       {
         submit: () => ({ kind: 'accepted', end: 'verdict' }),
+        turnEnded: () => undefined,
         unfinished: () => 'unfinished',
       },
       signal,

@@ -121,7 +121,9 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
         '4 probe GET /api/records/5 -> 200',
       ],
     )
-    assert.deepEqual(probe.timeline[2]!.response, {
+    const listed = probe.timeline[2]!
+    assert.ok('response' in listed)
+    assert.deepEqual(listed.response, {
       kind: 'full',
       text: '{"items":[],"totalCount":0}',
     })

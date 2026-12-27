@@ -18,6 +18,7 @@
  */
 import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -300,6 +301,8 @@ type WitnessChoice =
       readonly kind: 'argued'
       readonly witness: SettledWitness
       readonly settled: LiveEffectSettlement
+      /** The probe exchange of every clean witness that settled a live effect, in witness order. */
+      readonly liveProbes: readonly string[]
       readonly observedDenials: readonly ObservedDenialFact[]
     }
   | {
@@ -358,7 +361,15 @@ function chooseWitness(input: WitnessChoiceInput, lead: StoredVerificationLead):
     case 'source_only':
       return decided(excluded(lead.id, UNWITNESSED))
     case 'live_effect':
-      return { kind: 'argued', witness, settled: thinWire, observedDenials }
+      return {
+        kind: 'argued',
+        witness,
+        settled: thinWire,
+        liveProbes: [first, ...others].flatMap(({ wire }) =>
+          wire.kind === 'live_effect' ? [wire.effect.probeExchangeId] : [],
+        ),
+        observedDenials,
+      }
     default:
       return assertNever(thinWire, 'ThinWireSettlement')
   }
@@ -408,19 +419,56 @@ function decideLead(
   }
 }
 
-/** A lead that would argue the probe exchange another lead's review already argues. */
+/** A lead whose evidence shares a probe exchange with the review that stands for it. */
 export interface DuplicateReview {
   readonly lead: StoredVerificationLead
   readonly reviewedAs: StoredVerificationLead
   readonly probeExchangeId: string
 }
 
+/** A lead the intake would argue, and what it chose for it. */
+interface ArguedChoice {
+  readonly lead: StoredVerificationLead
+  readonly choice: Extract<WitnessChoice, { readonly kind: 'argued' }>
+}
+
+/** The same lead with the probe exchanges its review could rest on (the argued one first). */
+interface ArguedLead {
+  readonly lead: StoredVerificationLead
+  readonly witness: SettledWitness
+  readonly probes: ReadonlySet<string>
+}
+
+const isReverify = ({ lead }: ArguedLead): boolean =>
+  lead.operatorDisposition === 'reverify_requested'
+
+const standsBefore = (a: ArguedLead, b: ArguedLead): boolean =>
+  isReverify(a) === isReverify(b) ? isArguedBefore(a.witness, b.witness) : isReverify(a)
+
 /**
- * One review per argued probe exchange: a proof seals the same exchange under several oracles, and two blind reviews of
- * it can only repeat or contradict each other. Only leads the intake would argue are folded, on the witness it would argue
- * (one it settles at `$0`, or an earlier close acquitted, neither folds nor replaces another), and only within one operation: a batched exchange carries
- * several. A lead the operator asked to re-verify stands for its exchange first, then the better witness
- * (`isArguedBefore`), then the earlier lead. The kept leads stay in order.
+ * The argued leads of one `(origin, operation)`, each with its admissible probes: those of its clean live witnesses, plus
+ * every recorded exchange of its argued capsule that a sibling is argued on.
+ */
+function admissibleProbesOf(origin: string, group: readonly ArguedChoice[]): readonly ArguedLead[] {
+  const arguedProbes = new Set(group.map(({ choice }) => choice.settled.effect.probeExchangeId))
+  return group.map(({ lead, choice }) => {
+    const { witness, settled, liveProbes } = choice
+    const recorded = witness.snapshot.facts.flatMap(f =>
+      arguedProbes.has(f.exchangeId) && normalizeOrigin(f.origin) === origin ? [f.exchangeId] : [],
+    )
+    const probes = new Set([settled.effect.probeExchangeId, ...liveProbes, ...recorded])
+    return { lead, witness, probes }
+  })
+}
+
+/**
+ * One review per overlapping probe evidence: a proof seals the same exchange under several oracles, and two blind reviews
+ * of it can only repeat or contradict each other. Only leads the intake would argue are folded (one it settles at `$0`, or
+ * an earlier close acquitted, neither folds nor replaces another), and only within one normalized origin and operation: a
+ * batched exchange carries several. A lead the operator asked to re-verify stands first, then the better witness
+ * (`isArguedBefore`), then the earlier lead. A lead is folded only into a review it shares a probe exchange with itself:
+ * two leads that merely both overlap a third keep their own reviews unless that third one stands for them. The kept leads
+ * stay in order.
  */
 export function oneReviewPerProbeExchange(
   input: WitnessChoiceInput & {
@@ -432,35 +480,38 @@ export function oneReviewPerProbeExchange(
   readonly leads: readonly StoredVerificationLead[]
   readonly duplicates: readonly DuplicateReview[]
 } {
-  interface Argued {
-    readonly lead: StoredVerificationLead
-    readonly witness: SettledWitness
-  }
-  const isReverify = ({ lead }: Argued): boolean =>
-    lead.operatorDisposition === 'reverify_requested'
-  const standsBefore = (a: Argued, b: Argued): boolean =>
-    isReverify(a) === isReverify(b) ? isArguedBefore(a.witness, b.witness) : isReverify(a)
-  const reviews = new Map<string, Argued>()
-  const keyOf = new Map<StoredVerificationLead, readonly [key: string, probe: string]>()
+  const groups = new Map<string, { readonly origin: string; readonly group: ArguedChoice[] }>()
   for (const lead of leads) {
     const choice = chooseWitness(input, lead)
     if (choice.kind === 'decided' || input.isAcquitted(reviewRefOf(lead, choice))) continue
-    const { probeExchangeId } = choice.settled.effect
-    const key = JSON.stringify([lead.origin, lead.operationKey, probeExchangeId])
-    keyOf.set(lead, [key, probeExchangeId])
-    const argued = { lead, witness: choice.witness }
-    const best = reviews.get(key)
-    if (best === undefined || standsBefore(argued, best)) reviews.set(key, argued)
+    const origin = normalizeOrigin(lead.origin)
+    const key = JSON.stringify([origin, lead.operationKey])
+    const { group } = groups.get(key) ?? { group: [] as ArguedChoice[] }
+    group.push({ lead, choice })
+    groups.set(key, { origin, group })
   }
-  const duplicates = leads.flatMap((lead): DuplicateReview[] => {
-    const [key, probeExchangeId] = keyOf.get(lead) ?? []
-    const review = key === undefined ? undefined : reviews.get(key)
-    return review === undefined || review.lead === lead || probeExchangeId === undefined
-      ? []
-      : [{ lead, reviewedAs: review.lead, probeExchangeId }]
-  })
-  const folded = new Set(duplicates.map(d => d.lead))
-  return { leads: leads.filter(lead => !folded.has(lead)), duplicates }
+  const foldedInto = new Map<StoredVerificationLead, DuplicateReview>()
+  for (const { origin, group } of groups.values()) {
+    const kept: ArguedLead[] = []
+    // A stable sort: a full tie keeps the earlier lead first.
+    const ranked = admissibleProbesOf(origin, group).toSorted(
+      (a, b) => Number(standsBefore(b, a)) - Number(standsBefore(a, b)),
+    )
+    for (const argued of ranked) {
+      const [duplicate] = kept.flatMap((review): DuplicateReview[] => {
+        const shared = [...argued.probes].find(id => review.probes.has(id))
+        return shared === undefined
+          ? []
+          : [{ lead: argued.lead, reviewedAs: review.lead, probeExchangeId: shared }]
+      })
+      if (duplicate === undefined) kept.push(argued)
+      else foldedInto.set(argued.lead, duplicate)
+    }
+  }
+  return {
+    leads: leads.filter(lead => !foldedInto.has(lead)),
+    duplicates: leads.flatMap(lead => foldedInto.get(lead) ?? []),
+  }
 }
 
 /** Decide every stored lead in order, then every board lead (one host draw sequence: a seeded replay is exact). */

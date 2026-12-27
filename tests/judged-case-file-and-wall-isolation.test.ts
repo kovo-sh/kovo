@@ -301,6 +301,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     leadCount: 2,
     signal: livePhase2Signal(),
     deadlineMs: Date.now() + 1_000,
+    expireWallIfDue: () => undefined,
     maxWallMs: 1_000,
   })
   assert.equal(live.kind, 'bound')

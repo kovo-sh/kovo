@@ -27,7 +27,7 @@ import {
   type CaseParty,
   type DefenseCaseDoc,
 } from './case-file.ts'
-import type { HostReviewFault } from './host-review-fault.ts'
+import type { HostReviewFault, ReviewWallEnd } from './host-review-fault.ts'
 import {
   buildReviewPrompt,
   everyReview,
@@ -53,8 +53,8 @@ export interface SpanClaimSpan {
   readonly text: string
 }
 
-/** One host-recorded step of the case file's timeline joined with its exchange row (case-file tokens). */
-export interface SpanClaimTimelineStep {
+/** What every timeline step says of its exchange (case-file tokens). */
+interface SpanClaimStepRow {
   readonly step: number
   /** The case file's own token for the exchange (`x<n>`), the name a claim cites it by. */
   readonly exchangeId: string
@@ -63,9 +63,15 @@ export interface SpanClaimTimelineStep {
   readonly path: string
   readonly status: number
   readonly party: CaseParty
-  readonly request: CaseBody
-  readonly response: CaseBody
 }
+
+/**
+ * One host-recorded step of the case file's timeline joined with its exchange row. The probe's own step names the
+ * top-level probe instead of repeating its bodies.
+ */
+export type SpanClaimTimelineStep =
+  | (SpanClaimStepRow & { readonly request: CaseBody; readonly response: CaseBody })
+  | (SpanClaimStepRow & { readonly same_as_top_level_probe: true })
 
 /**
  * The probe's recorded exchange (case-file tokens), the case's two parties as the case file named them, every
@@ -118,8 +124,11 @@ export type SpanClaimFinding =
   | { readonly kind: 'contradicted'; readonly detail: string }
   | { readonly kind: 'unverifiable'; readonly detail: string }
 
-/** How one check ended: the model's settled report, or the host error that kept it from reporting. */
-export type SpanClaimOutcome = SpanClaimFinding | HostReviewFault
+/** How one check call ended: the model's settled report, or the pass wall before it. */
+export type SpanClaimCheckEnd = SpanClaimFinding | ReviewWallEnd
+
+/** How one check ended for its review: also the host error that kept it from reporting. */
+export type SpanClaimOutcome = SpanClaimCheckEnd | HostReviewFault
 
 /** The injected check every would-be conviction passes. Each model call it makes runs through `watch`, which only observes. */
 export interface SpanClaimCheck {
@@ -127,25 +136,28 @@ export interface SpanClaimCheck {
     input: SpanClaimCheckInput,
     signal: AbortSignal,
     watch: FactCheckWatch,
-  ) => Promise<SpanClaimFinding>
+  ) => Promise<SpanClaimCheckEnd>
 }
 
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts
  * the same document handed the attorney, whole (`spanClaimUserMessageOf` cuts what no request can carry): every timeline step that has its exchange row (a step without one is never
- * invented), the observed denials and the actor identity reads.
+ * invented), the observed denials and the actor identity reads. The probe's bodies are stated once, at the top level.
  */
 export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
   const row = doc.exchanges.find(r => r.slot === 'probe')
   const probed = row === undefined ? undefined : doc.timeline.find(t => t.step === row.step)
   if (row === undefined || probed === undefined) return null
   const rowOfStep = new Map(doc.exchanges.map(r => [r.step, r]))
-  const timeline = doc.timeline.flatMap(t => {
+  const timeline = doc.timeline.flatMap((t): SpanClaimTimelineStep[] => {
     const r = rowOfStep.get(t.step)
     if (r === undefined) return []
     const { step, exchangeId, method, path, status } = t
     const { slot, party, request, response } = r
-    return [{ step, exchangeId, slot, method, path, status, party, request, response }]
+    const named = { step, exchangeId, slot, method, path, status, party }
+    return [
+      r === row ? { ...named, same_as_top_level_probe: true } : { ...named, request, response },
+    ]
   })
   return {
     operation: doc.operation,
@@ -197,7 +209,8 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
 /** The PROBE paragraph of either prompt: how the recorded exchange JSON reads. */
 const PROBE_GUIDE = `\
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
-  each step's exchangeId, slot, party, method, path, status, request and response body, the probe included), refusals
+  each step's exchangeId, slot, party, method, path, status, request and response body; the probe's own step says
+  same_as_top_level_probe, and its request and response are the PROBE's top-level ones), refusals
   (probedObjectDenials) and 404 responses (probedObjectNotFound: deleted, absent or hidden, no authorization denial) on
   other routes, and what the application answered the probe's own party on reads that name no object (actorIdentity). actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no

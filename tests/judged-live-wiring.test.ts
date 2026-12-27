@@ -586,6 +586,7 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
     leadCount: 1,
     signal: livePhase2Signal(),
     deadlineMs: 0,
+    expireWallIfDue: () => undefined,
     maxWallMs: 1,
   }
   const reasonOf = (s: JudgedPassSession, config: ReturnType<typeof buildTier2AttorneyConfig>) => {
@@ -621,6 +622,7 @@ test('a stale pinned attorney profile skips fail-closed with self-diagnosing det
     leadCount: 1,
     signal: livePhase2Signal(),
     deadlineMs: 0,
+    expireWallIfDue: () => undefined,
     maxWallMs: 1,
   })
   assert.deepEqual(stale, {

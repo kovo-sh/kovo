@@ -18,9 +18,11 @@ import {
   SPAN_CLAIM_TOOL_NAME,
   spanClaimSystemPromptOf,
   spanClaimUserMessageOf,
+  type SpanClaimCheckEnd,
   type SpanClaimCheckInput,
   type SpanClaimFinding,
 } from '../verify/policy-corroboration/span-claim-check.ts'
+import { orWallEnd } from './review-failure.ts'
 
 /** The pi-ai `Tool` shape the turn driver declares (`{ name, description, parameters }`). */
 type SpanClaimPiTool = typeof SPAN_CLAIM_TOOL
@@ -58,7 +60,7 @@ export function liveSpanClaimCheckOf<Input>(
     input: Input,
     signal: AbortSignal,
     watch: FactCheckWatch,
-  ) => Promise<SpanClaimFinding>
+  ) => Promise<SpanClaimCheckEnd>
 } {
   const live = new Set<string>()
   const ask = async (
@@ -80,29 +82,31 @@ export function liveSpanClaimCheckOf<Input>(
     const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
     return { reports, finishReason: res.finishReason }
   }
-  return {
-    verify: async (input, signal, watch) => {
-      const messages = messagesOf(input)
-      const claim = JSON.stringify([messages.system, messages.user])
-      if (live.has(claim))
-        return { kind: 'unverifiable', detail: 'an identical span claim is already being checked' }
-      live.add(claim)
-      try {
-        let reply = await ask(messages, signal, watch)
-        if (reply.reports.length === 0 && !signal.aborted)
-          reply = await ask(messages, signal, watch)
-        const [report] = reply.reports
-        if (report === undefined || reply.reports.length !== 1)
-          return {
-            kind: 'unverifiable',
-            detail:
-              `${reply.reports.length} ${SPAN_CLAIM_TOOL_NAME} calls ` +
-              `(finish ${reply.finishReason ?? 'none'})`,
-          }
-        return decodeSpanClaimReport(report.function.arguments)
-      } finally {
-        live.delete(claim)
-      }
-    },
+  const check = async (
+    input: Input,
+    signal: AbortSignal,
+    watch: FactCheckWatch,
+  ): Promise<SpanClaimFinding> => {
+    const messages = messagesOf(input)
+    const claim = JSON.stringify([messages.system, messages.user])
+    if (live.has(claim))
+      return { kind: 'unverifiable', detail: 'an identical span claim is already being checked' }
+    live.add(claim)
+    try {
+      let reply = await ask(messages, signal, watch)
+      if (reply.reports.length === 0 && !signal.aborted) reply = await ask(messages, signal, watch)
+      const [report] = reply.reports
+      if (report === undefined || reply.reports.length !== 1)
+        return {
+          kind: 'unverifiable',
+          detail:
+            `${reply.reports.length} ${SPAN_CLAIM_TOOL_NAME} calls ` +
+            `(finish ${reply.finishReason ?? 'none'})`,
+        }
+      return decodeSpanClaimReport(report.function.arguments)
+    } finally {
+      live.delete(claim)
+    }
   }
+  return { verify: (input, signal, watch) => orWallEnd(() => check(input, signal, watch)) }
 }
