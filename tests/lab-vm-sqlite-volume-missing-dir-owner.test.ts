@@ -9,6 +9,7 @@
  *
  * @landing-docker-images python:3.12-alpine node:24-bookworm-slim alpine:3.24.0
  * @landing-requires-kvm
+ * @landing-requires-podman
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
