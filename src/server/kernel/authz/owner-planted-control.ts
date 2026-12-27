@@ -9,6 +9,7 @@ import {
   isHttpAuthDenied,
   isTransportHeaderKey,
 } from '../fact-graph/predicates.ts'
+import { isDecimalIntKey } from '../support/carries-token.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import type { AddressRequest } from '../support/object-address-planes.ts'
 import {
@@ -314,10 +315,24 @@ const idTypeTag = (v: string, isObjectId: (value: string) => boolean): string | 
 /** Each segment that follows a collection (`hafen` in `/workspaces/hafen/invoices`): it names an object of that collection. */
 const memberSegments = (segments: readonly string[]): readonly string[] =>
   segments.filter((_, i) => segments[i - 1]?.toLowerCase().endsWith('s'))
+/** An API version (`v1`): with the first segment, the only shared path word that is taken for a mount. */
+const isVersionSegment = (v: string): boolean =>
+  v.toLowerCase().startsWith('v') && isDecimalIntKey(v.slice(1))
+/** The names a text without a space spells between its punctuation, lower-case (`hafen` in `~hafen`, `workspaces('hafen')`). */
+const namesSpelledIn = (text: string): readonly string[] => {
+  const chars = [...text.toLowerCase()]
+  if (chars.some(ch => ch.trim() === '')) return []
+  const isName = (ch: string): boolean =>
+    ch > '\x7f' || ch === '-' || ch === '_' || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z')
+  const spaced = chars.map(ch => (isName(ch) ? ch : ' ')).join('')
+  return spaced.split(' ').filter(Boolean)
+}
 /**
  * The words that may name a container of the object `setup` created, beside the values of its bodies: a segment of the
- * create's path before its last that the terminal's address does not share (a mount such as `/api/v1` is shared) or that
- * follows a collection, a query value of the create, and a segment that follows a collection in a link it answered.
+ * create's path before its last, a query value of the create, a segment that follows a collection in a link it answered,
+ * and a name that any of its texts spells and the terminal's address does not hold. Of the path words the terminal shares,
+ * only a mount (the first segment, a version) and the collection right before the object's id name no container: no
+ * plural tells the container of `/workspace/hafen` or `/staff/hafen` from a mount.
  */
 function containerWordsOf(
   planted: NonNullable<ReturnType<typeof askedBy>>,
@@ -327,9 +342,19 @@ function containerWordsOf(
   const slots = planted.surface.kind === 'decoded' ? planted.surface.slots : []
   const path = slots.flatMap(s => (s.carrier.plane === 'path' ? [s.exact] : [])).slice(0, -1)
   const query = slots.flatMap(s => (s.carrier.plane === 'query' ? [s.exact] : []))
-  const unshared = path.filter(v => !probed.address.includes(v))
+  const isRoute = (v: string, i: number): boolean =>
+    probed.address[i] === v &&
+    (i === 0 || isVersionSegment(v) || answered.has(probed.address[i + 1] ?? ''))
   const linked = [...answered].flatMap(v => memberSegments(linkSegments(v) ?? []))
-  return [...unshared, ...memberSegments(path), ...query, ...linked]
+  const probedNames = new Set(probed.address.flatMap(namesSpelledIn))
+  const spelled = [...answered, ...planted.sent, ...path, ...query].flatMap(namesSpelledIn)
+  return [
+    ...path.filter((v, i) => !isRoute(v, i)),
+    ...memberSegments(path),
+    ...query,
+    ...linked,
+    ...spelled.filter(v => !probedNames.has(v)),
+  ]
 }
 
 /**
@@ -338,7 +363,9 @@ function containerWordsOf(
  * Its address names no other object either: a write on this one, or on a container of it, may move it under a parent that
  * is already shared (`/folders/<this>/move`). A path word that is no id and that the create never showed is route text; a
  * word that either body repeats as its path's own id names a container, so the echoes count here (`sent`), and so does a
- * word only the create's own address or link shows ({@link containerWordsOf}), in any case, behind a verb or a handle's `@`.
+ * word only the create's own address or link shows ({@link containerWordsOf}), in any case and any punctuation. A word
+ * that stands where a route names an object is suspect though the create never showed it: its record may lie in a default
+ * container (`/workspaces/hafen/move`, `PATCH /workspaces/hafen`).
  */
 export function namesOnlySiblings(
   e: Entry,
@@ -363,12 +390,25 @@ export function namesOnlySiblings(
   const containers = new Set(words.map(v => v.toLowerCase()))
   const isRouteText = (v: string): boolean => {
     const word = v.toLowerCase()
-    const parts = [word, ...word.replaceAll('@', ':').split(':')]
-    return !isObjectId(v) && !parts.some(x => x !== '' && containers.has(x)) && !holdsShownId(v)
+    const parts = [word, ...namesSpelledIn(word)]
+    return !isObjectId(v) && !parts.some(x => containers.has(x)) && !holdsShownId(v)
+  }
+  const path = asked.address
+  const isShared = (v: string, i: number): boolean =>
+    v === probed.address[i] &&
+    v === planted.address[i] &&
+    !answered.has(probed.address[i + 1] ?? '')
+  const fork = path.findIndex((v, i) => !isShared(v, i))
+  // Past the prefix the three requests share before the record's own collection, a word after a word is an object's name,
+  // unless it ends a `POST` (`/shares/create`) or a sibling's id follows it.
+  const isObjectPosition = (v: string, i: number): boolean => {
+    const next = path[i + 1]
+    const isRouteEnd = next === undefined ? requestOf(e).method === 'POST' : isSibling(next)
+    return fork >= 0 && i > fork && !isSibling(v) && !isSibling(path[i - 1]!) && !isRouteEnd
   }
   return (
     asked.args.length > 0 &&
     asked.sent.every(isSibling) &&
-    asked.address.every(v => isSibling(v) || isRouteText(v))
+    path.every((v, i) => isSibling(v) || (isRouteText(v) && !isObjectPosition(v, i)))
   )
 }
