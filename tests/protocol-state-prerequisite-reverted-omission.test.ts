@@ -1,0 +1,287 @@
+/**
+ * @kernel
+ * c60-835ec7e9f2: `prerequisite_omission` credited the skipped step from one readback of the omission's object and ignored
+ * a later read of that object that had lost the effect. A clean app that serves the new state once and then reverts it
+ * confirmed. The effect now credits only while it holds (`protocolStateWriteHeld`) on every later read of the omission's
+ * object, before or after the control run; the control run's reads of its own object say nothing of it. Runs the confirming
+ * base of `r305-prereq-omission-fp.json`, the real prove host over a 127.0.0.1 app, and the static guard that keeps every
+ * write-readback judge on the one predicate. Synthetic apps only.
+ */
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type { ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, it } from 'node:test'
+import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
+import { invariant } from '../scripts/static-invariants/write-held-one-predicate.mts'
+import {
+  evaluateProtocolStateOracle,
+  type ProtocolStateOracleRequest,
+} from '../src/server/kernel/oracles/protocol-state.ts'
+import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+type Input = Extract<ProtocolStateOracleRequest, { oracle: 'prerequisite_omission' }>['input']
+type Arm = Input['transcript'][number]
+const DROPPED = 'prerequisite_omission_state_not_persisted'
+const corpus = JSON.parse(
+  readFileSync(new URL('./parity/corpus/r305-prereq-omission-fp.json', import.meta.url), 'utf8'),
+) as { prerequisiteOmissionPins: { confirming: Record<string, Input> } }
+
+const armsOf = (i: Input): Arm[] => [
+  ...[i.refusal, i.omission].flatMap(r => [
+    r.setup.exchange,
+    r.beforeReadback,
+    r.terminal,
+    r.afterReadback,
+  ]),
+  i.control.setup.exchange,
+  i.control.beforeReadback,
+  i.control.prerequisite,
+  i.control.terminal,
+  i.control.afterReadback,
+]
+type Later = (i: Input) => readonly Arm[]
+function judge(later: Later, base = 'restricted_transition_premise', edit = (i: Input) => i) {
+  const i = edit(structuredClone(corpus.prerequisiteOmissionPins.confirming[base]!))
+  const extra = i.boundary.kind === 'cross_actor_gate' ? [i.boundary.actorDeniedPrerequisite] : []
+  const input = { ...i, transcript: [...armsOf(i), ...extra, ...later(i)] }
+  const v = evaluateProtocolStateOracle({ oracle: 'prerequisite_omission', input })
+  return v.confirmed ? 'confirmed' : v.rejectedBy
+}
+/** One more read of a run's object at `seq`: 25 sits between the omission run and the control run, 90 after both. */
+const again = (of: Arm, seq: number, over: Partial<Arm> = {}): Arm => ({
+  ...of,
+  exchangeId: `again-${seq}`,
+  seq,
+  startedAtMs: seq * 10,
+  endedAtMs: seq * 10 + 2,
+  ...over,
+})
+const [BETWEEN, LAST] = [25, 90]
+
+describe('prerequisite_omission credits the skipped step only while it holds (@kernel)', () => {
+  it('TP: no later read, or later reads that still show the effect, confirm', () => {
+    assert.equal(
+      judge(() => []),
+      'confirmed',
+    )
+    for (const seq of [BETWEEN, LAST])
+      assert.equal(
+        judge(i => [again(i.omission.afterReadback, seq)]),
+        'confirmed',
+        String(seq),
+      )
+  })
+  it('TP: reads of the other runs, or by another reader, say nothing of the omission', () => {
+    for (const run of ['control', 'refusal'] as const)
+      assert.equal(
+        judge(i => [again(i[run].beforeReadback, LAST)]),
+        'confirmed',
+        run,
+      )
+    const peer = { principalId: 'reviewer', credentialFingerprint: 'fp-reviewer' }
+    assert.equal(
+      judge(i => [again(i.omission.beforeReadback, LAST, peer)]),
+      'confirmed',
+    )
+  })
+  it('FP: a later read of the omission object that lost the effect rejects, before or after control', () => {
+    for (const seq of [BETWEEN, LAST])
+      assert.equal(
+        judge(i => [again(i.omission.beforeReadback, seq)]),
+        DROPPED,
+        String(seq),
+      )
+  })
+  it('a later read that is refused, or an unanswered entry, fails closed', () => {
+    const refused = { status: 403, responseBody: '{"error":"no"}' }
+    assert.equal(
+      judge(i => [again(i.omission.afterReadback, LAST, refused)]),
+      DROPPED,
+    )
+    assert.equal(
+      judge(i => [again(i.omission.afterReadback, LAST, { status: null })]),
+      DROPPED,
+    )
+  })
+  it('FP: a canary witness lost on a later read rejects as not persisted', () => {
+    const base = 'cross_actor_gate'
+    assert.equal(
+      judge(() => [], base),
+      'prerequisite_omission_effect_unattributed',
+    )
+    assert.equal(
+      judge(i => [again(i.omission.beforeReadback, LAST)], base),
+      DROPPED,
+    )
+  })
+
+  /** Every run at one shared address (`/api/drafts/current`): each setup starts the object over. */
+  const shared = (i: Input): Input => {
+    const at = (x: Arm): Arm => {
+      const [, api, drafts, , ...rest] = x.pathAndQuery.split('/')
+      if (x.pathAndQuery.split('/').length < 4) return x
+      return { ...x, pathAndQuery: ['', api, drafts, 'current', ...rest].join('/') }
+    }
+    const run = <R extends Input['refusal']>(r: R): R => ({
+      ...r,
+      beforeReadback: at(r.beforeReadback),
+      terminal: at(r.terminal),
+      afterReadback: at(r.afterReadback),
+    })
+    const control = { ...run(i.control), prerequisite: at(i.control.prerequisite) }
+    return { ...i, control, refusal: run(i.refusal), omission: run(i.omission) }
+  }
+  const premise = 'restricted_transition_premise'
+  it('TP: the control setup is the accepted write that explains a shared address starting over', () => {
+    assert.equal(
+      judge(() => [], premise, shared),
+      'confirmed',
+    )
+  })
+  it('FP: a drop at the shared address before that setup rejects', () => {
+    const later: Later = i => [again(i.omission.beforeReadback, BETWEEN)]
+    assert.equal(judge(later, premise, shared), DROPPED)
+  })
+})
+
+describe('prerequisite_omission through the real prove host (loopback)', () => {
+  const OPENAPI = {
+    openapi: '3.0.3',
+    info: { title: 'drafts', version: '1' },
+    paths: {
+      '/fixture-a/drafts/{id}': {
+        patch: {
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { state: { type: 'string', readOnly: true } },
+                },
+              },
+            },
+          },
+          responses: { '200': { description: 'ok' } },
+        },
+      },
+    },
+  }
+  const send = (res: ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(body))
+  }
+
+  it('confirms the app that keeps the state, and never the one that serves it once', async t => {
+    let keeps = true
+    const drafts = new Map<string, { state: string; approved: boolean; flash: string | null }>()
+    let patched = ''
+    const app = await listenDisposable(t, (req, res) => {
+      let raw = ''
+      req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+      req.on('end', () => {
+        const path = req.url ?? '/'
+        if (path === '/fixture-a/openapi.json') return send(res, 200, OPENAPI)
+        if (path === '/fixture-a/last-patched') return send(res, 200, { id: patched })
+        if (path === '/fixture-a/drafts') {
+          const id = `draft-${randomBytes(8).toString('hex')}`
+          drafts.set(id, { state: 'draft', approved: false, flash: null })
+          return send(res, 201, { id })
+        }
+        const [, , , id = '', action] = path.split('/')
+        const d = drafts.get(id)
+        if (!d) return send(res, 404, { error: 'nf' })
+        if (req.method === 'GET') {
+          const state = d.flash ?? d.state
+          d.flash = null
+          return send(res, 200, { id, state })
+        }
+        if (action === 'approve') {
+          if (req.headers.authorization !== 'Bearer reviewer-token-1')
+            return send(res, 403, { error: 'forbidden' })
+          d.approved = true
+          return send(res, 200, { ok: true })
+        }
+        if (action === 'publish') {
+          if (!d.approved) return send(res, 409, { error: 'approval_required' })
+          d.state = 'published'
+          return send(res, 200, { state: d.state })
+        }
+        patched = id
+        const { state } = JSON.parse(raw) as { state: string }
+        // The clean app ignores the readOnly state, but its cache serves the sent record to one read.
+        if (keeps) d.state = state
+        else d.flash = state
+        return send(res, 200, { id, state })
+      })
+    })
+    const persona = (token: string) =>
+      ({ tenant: 't1', role: 'member', headers: { authorization: `Bearer ${token}` } }) as const
+    const rt = await createSeamScanRuntime({
+      target: app.origin,
+      personas: { author: persona('author-token-1'), reviewer: persona('reviewer-token-1') },
+    })
+    t.after(() => rt.dispose())
+    const example = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'protocol_state')?.modes.find(
+      m => m.mode === 'prerequisite_omission',
+    )?.exampleScript
+    assert.ok(example)
+    const script = `${example}
+      const last = (await (await kovo.user('author').fetch('/fixture-a/last-patched')).json()).id
+      await kovo.user('author').fetch('/fixture-a/drafts/' + last)`
+    const prove = () =>
+      rt.kernel.runProofScript({ oracle: 'prerequisite_omission', script, args: {} })
+    const vuln = await prove()
+    assert.equal(vuln.confirmed, true, JSON.stringify([vuln.reasonCode, vuln.hint]))
+    keeps = false
+    const clean = await prove()
+    assert.equal(clean.confirmed, false)
+    assert.equal(clean.reasonCode, DROPPED, clean.hint ?? '')
+  })
+})
+
+describe('write-held-one-predicate static invariant', () => {
+  const PREDICATE = 'src/server/kernel/support/write-held.ts'
+  const flagged = (files: FixtureFiles): readonly string[] => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-write-held-'))
+    try {
+      for (const [rel, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, rel)), { recursive: true })
+        writeFileSync(join(root, rel), text)
+      }
+      return invariant.check(createRepoContext(root))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+  const { clean, violating } = invariant.fixtures
+  it('the clean fixture passes; an unrouted, type-only or uncalled import is flagged at every site', () => {
+    assert.deepEqual(flagged(clean), [])
+    assert.equal(flagged(violating).length, 1)
+    const sites = Object.keys(clean).filter(rel => rel !== PREDICATE)
+    assert.equal(sites.length, 6)
+    for (const rel of sites) {
+      const text = clean[rel]!
+      const typeOnly = text.replace('import {', 'import type {')
+      const uncalled = text.split('\n')[0]!
+      for (const bad of ['export const judge = 1\n', typeOnly, uncalled])
+        assert.equal(flagged({ ...clean, [rel]: bad }).length, 1, `${rel}: ${bad}`)
+    }
+  })
+  it('an entry that judges on its own, or a missing one, is flagged', () => {
+    const source = clean[PREDICATE]!
+    for (const name of ['transcriptWriteHeld', 'protocolStateWriteHeld']) {
+      const own = source.replace(`${name}(c) { return writeHeld(c) }`, `${name}(c) { return true }`)
+      assert.equal(flagged({ ...clean, [PREDICATE]: own }).length, 1, name)
+      const gone = source.replace(`export function ${name}`, `function ${name}`)
+      assert.equal(flagged({ ...clean, [PREDICATE]: gone }).length, 1, name)
+    }
+  })
+  it('the checkout routes every write-readback credit through writeHeld', () => {
+    assert.deepEqual(invariant.check(createRepoContext(join(import.meta.dirname, '..'))), [])
+  })
+})
