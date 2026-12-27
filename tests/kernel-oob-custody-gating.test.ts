@@ -12,10 +12,18 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import type { OobCustodyAttestation } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { settleOobCustodyRound } from '../src/server/verify/coding-prove/projector/oob-custody-settlement.ts'
+import {
+  causalOobReason,
+  oobCausalConfirmationOf,
+} from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
+import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,
+  oobBoundaryPinCausalRequest,
   oobBoundaryPinCausalDelta,
   oobBoundaryPinCode,
   settleOobBoundaryPin,
@@ -363,5 +371,72 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
     const snap = JSON.stringify(a)
     assert.deepEqual(settleOobBoundaryPin(a), settleOobBoundaryPin(a))
     assert.equal(JSON.stringify(a), snap)
+  })
+})
+
+/** The named decoy corpora: every FP pin must stay rejected through the round settlement, not only in the kernel. */
+const DECOY_CORPORA = [
+  'admin-by-design-webhook',
+  'async-readback-window',
+  'imds-attribution',
+  'internal-shared-secret',
+  'late-readback-receipt',
+  'lookalike-readback-kind',
+  'misaligned-encoded-echo',
+] as const
+
+describe('oob_custody round settlement relays the causal verdict (@kernel)', () => {
+  const kernel = createProveHostKernel()
+  /** One pin judged by the prove host's causal kernel, then settled exactly as the terminal projector settles it. */
+  const settleRound = (input: OobCustodyInput) => {
+    const request = oobBoundaryPinCausalRequest(input)
+    const settled = {
+      kind: 'settled',
+      request,
+      result: kernel.evaluateCausalProof(request),
+    } as const
+    const confirmation = oobCausalConfirmationOf(settled)
+    const attestation: OobCustodyAttestation =
+      confirmation === null
+        ? {
+            kind: 'rejected',
+            reasonCode: causalOobReason(settled),
+            hint: 'pin',
+            witness: settled,
+          }
+        : { kind: 'attested', oobEventIds: ['oob:pin'], confirmation }
+    const counters: string[] = []
+    const out = settleOobCustodyRound(
+      { onCounter: name => counters.push(name) },
+      { exchanges: [], probeAdjudication: undefined } as never,
+      { oracle: 'oob_custody', script: '' },
+      attestation,
+    )
+    return { out, counters, code: causalOobReason(settled) }
+  }
+
+  for (const name of DECOY_CORPORA) {
+    it(`${name}: every FP pin settles rejected on the kernel's own reason`, () => {
+      const file = join(ROOT, 'tests', 'parity', 'corpus', `r3-05-oob-custody-${name}-fp.json`)
+      const { oobBoundaryPins } = JSON.parse(readFileSync(file, 'utf8')) as BoundaryCase
+      const decoys = oobBoundaryPins.filter(p => p.side === 'fp')
+      assert.ok(decoys.length > 0)
+      for (const p of decoys) {
+        const { out, counters, code } = settleRound(p.input)
+        assert.equal(out.confirmed, false, p.id)
+        assert.equal(out.reasonCode, code, p.id)
+        assert.equal(out.failedStage, 'oob_custody', p.id)
+        assert.deepEqual(counters, [], p.id)
+      }
+    })
+  }
+
+  it('both control-first tier twins settle confirmed on the kernel witness', () => {
+    for (const id of ['k4-tier-a-readback-twin', 'k4-tier-b-imds-twin']) {
+      const { out, counters, code } = settleRound(pin(id))
+      assert.equal(out.confirmed, true, `${id}: ${code}`)
+      assert.deepEqual(out.receipt?.['oobEventIds'], ['oob:pin'])
+      assert.deepEqual(counters, ['coding_prove.oob.causal_direct_settled'])
+    }
   })
 })

@@ -10,7 +10,7 @@ import {
   type ContractSlotsView,
   rejectionFactsOf,
 } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
-import { oobCustodyRejection } from '../src/server/verify/coding-prove/prove-terminal-settlement.ts'
+import { oobCustodyRejection } from '../src/server/verify/coding-prove/projector/oob-custody-settlement.ts'
 
 type Rejected = Extract<ProveOobRoundAttestation, { readonly kind: 'rejected' }>
 
