@@ -21,11 +21,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
-import {
-  canonicalLeadOperationKey,
-  concreteRequestKeyOf,
-  splitLeadOperationKey,
-} from '../../core/url/lead-operation-key.ts'
+import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
 import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
 import { mutationMayHaveCommitted } from '../../kernel/fact-graph/builder.ts'
@@ -335,7 +331,9 @@ export interface AuthorityFlip {
 
 /** The folded path segments of a recorded path (concrete ids as `:id`). */
 const foldedSegmentsOf = (path: string): string[] =>
-  splitLeadOperationKey(canonicalLeadOperationKey('GET', path)).path.split('/').filter(Boolean)
+  leadPathTemplateOf(path)
+    .split('/')
+    .filter(segment => segment !== '')
 
 /** The collection a folded path lists, or whose item it names; `''` at the origin root, which is no collection. */
 const collectionOf = (segments: readonly string[]): string =>

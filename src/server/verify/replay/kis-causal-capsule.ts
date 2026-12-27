@@ -669,7 +669,7 @@ export function causalRequestMints(c: KisCausalProofInput): readonly CausalMint[
     case 'missing_authentication':
       return c.mutation.kind === 'update' ? deltaMints(c.mutation.delta) : []
     case 'exported_artifact_read':
-      return host(c.canary.value)
+      return [{ role: 'planted_secret', value: c.canary.value, sentBy: c.plant }]
     default:
       return assertNever(c)
   }
