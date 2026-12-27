@@ -10,12 +10,7 @@ import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import type { DbSnapshotPort } from '../../runtime/lab/db-row-snapshot.ts'
-import type {
-  CleanS0Heap,
-  ForkWriteSurface,
-  PodHeapIsolation,
-  WarmPodResetPort,
-} from '../../runtime/lab/lab-fork-warm-pod.ts'
+import type { AttestedCleanS0Heap } from '../../runtime/lab/vm/vm-clone-gates.ts'
 import type { LabExtPlaneCapturePort } from '../../runtime/lab/lab-run-ext-services.ts'
 import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type {
@@ -414,11 +409,6 @@ export type ProvePlaneCapturePort =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** Whether a fork's containers run now (the lab's `ForkVitality`, structurally). */
-export type ProveForkVitality =
-  | { readonly kind: 'alive' }
-  | { readonly kind: 'dead'; readonly container: string; readonly detail: string }
-
 /**
  * One checked-out fork as the prove host sees it: the lab's `LabForkUniverse` structurally, declared here so the
  * strict-scope prove host never imports the lab runtime (`lab-fork-coordinator.ts` and its container launch graph).
@@ -437,32 +427,22 @@ export interface ProveForkUniverse {
     | { readonly kind: 'not_armed' }
     | {
         readonly kind: 'not_carried'
-        readonly why: 'pre_planted_read_only' | 'live_pair_incomplete' | 'target_occupied'
+        readonly why:
+          | 'pre_planted_read_only'
+          | 'live_pair_incomplete'
+          | 'target_occupied'
+          | 'template_clone'
       }
   /**
    * The snapshot port over THIS fork's own databases (`bindForkDbSnapshotPort`), never the live lab's: a probe-fork
    * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
    */
   readonly dbSnapshots: ProveDbSnapshotPort
-  /** Puts THIS fork's own databases back under its running app; `unbound` when nothing can (it then goes cold). */
-  readonly warmReset: WarmPodResetPort
-  /** Where THIS fork's app container can persist a write: a writable mount a reset may leave dirty ends its reuse. */
-  readonly writeSurface: ForkWriteSurface
-  /** Whether a round already dialed THIS fork: a proof round installs a {@link FreshForkUniverse} alone. */
-  readonly heap: PodHeapIsolation
-  /** Whether every container THIS fork runs on still runs; rejects when the engine gives no answer. */
-  isAlive(signal: AbortSignal): Promise<ProveForkVitality>
-  /**
-   * Offer THIS fork while it idles between two rounds: when a waiting checkout needs its memory, the lab calls `evict`
-   * and reaps the fork on `true` (its holder let go in that very call). The answered function takes the offer back.
-   */
-  markReclaimable(evict: () => boolean): () => void
+  /** Proof that no round dialed THIS fork: no fork ever serves a second one. */
+  readonly heap: AttestedCleanS0Heap
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }
-
-/** A fork no round has dialed: the only one a checkout answers with, and the only one a proof round may run on. */
-export type FreshForkUniverse = ProveForkUniverse & { readonly heap: CleanS0Heap }
 
 /**
  * Every reason a lab refuses a fork (`LabForkUnavailableReason`, structurally). A reason only explains the refusal: that
@@ -482,7 +462,7 @@ interface ProveForkPort {
     signal: AbortSignal,
     purpose: ForkCheckoutPurpose,
     need: N,
-  ): Promise<ForkCheckoutOutcome<N, FreshForkUniverse, ProveForkUnavailable>>
+  ): Promise<ForkCheckoutOutcome<N, ProveForkUniverse, ProveForkUnavailable>>
 }
 
 interface ProveForkUnavailable {

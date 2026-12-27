@@ -18,6 +18,8 @@
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import { currentContractScope } from '../../core/contracts/index.ts'
+import { entropyServes } from '../../core/ports/fork-entropy.ts'
+import type { ForkNeed, ForkServing } from '../../core/ports/fork-entropy.ts'
 import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { checkLeasesReaped } from './lab-fork-contracts.ts'
@@ -174,12 +176,17 @@ export class LabForkPool<
     }
   }
 
-  async fork(runId: string, signal: AbortSignal): Promise<PoolForkOutcome<F>> {
+  /** One fork that serves `need`: a template clone never answers a caller that needs an independent boot. */
+  async fork<N extends ForkNeed>(
+    runId: string,
+    signal: AbortSignal,
+    need: N,
+  ): Promise<PoolForkOutcome<F, N>> {
     const refusal = this.#refusal(runId)
     if (refusal !== null) return refusal
     const phase = this.#enter(runId)
     if (phase.kind === 'retiring' || phase.kind === 'disposing') return phase.refusal
-    const call = this.#forkIn(runId, phase, signal)
+    const call = this.#forkIn(runId, phase, signal, need)
     hold(phase.life.callers, call)
     return call
   }
@@ -426,7 +433,7 @@ export class LabForkPool<
     const run: ReadyRun<S, K, F> = {
       ...{ kind: 'ready', life, origin, started: universe },
       ...{ supply: new Map(), waiters: [], work: new Set(), failures: [] },
-      ...{ attesting: null, boot: { kind: 'unmeasured' }, arrivals: [], delivered: 0 },
+      ...{ attesting: null, fastestBootMs: new Map(), arrivals: [], delivered: 0 },
       ...{ arm: { kind: 'unarmed' }, gate: { kind: 'open' } },
       changed: Promise.withResolvers(),
     }
@@ -463,7 +470,7 @@ export class LabForkPool<
   ): Promise<void> {
     if (!this.#holds(runId, run.life)) return
     this.#queue.release(run)
-    if (run.waiters.length + forksIn(run, 'checking', 'active', 'idle_explore') > 0) return
+    if (run.waiters.length + forksIn(run, 'checking', 'active') > 0) return
     run.life.ended = refusal
     // The attestation that retires the run is one of its callers, so the teardown never waits for them.
     await this.#endRetired(runId, refusal, () => this.#teardown(runId, run, new Set()))
@@ -602,8 +609,6 @@ export class LabForkPool<
       ...universe,
       servedFrom,
       lifetime,
-      isAlive: lease.vitality,
-      markReclaimable: evict => this.#queue.offer(run, id, evict),
       dispose: async () =>
         throwAll(
           reapFailures(await this.#close(runId, run, lease)),
@@ -615,17 +620,20 @@ export class LabForkPool<
 
   // ---- Checkout ----
 
-  async #forkIn(
+  async #forkIn<N extends ForkNeed>(
     runId: string,
     phase: StartingRun<S, K, F> | ReadyRun<S, K, F>,
     signal: AbortSignal,
-  ): Promise<PoolForkOutcome<F>> {
+    need: N,
+  ): Promise<PoolForkOutcome<F, N>> {
     const usable = await untilAborted(this.#usable(runId, phase), signal)
     if (usable.kind === 'unavailable') return usable
     if (!this.#holds(runId, phase.life)) return phase.life.ended
     // Read after the (possibly long) universe start: a patch swap meanwhile retargets the template.
     const key = this.#engine.keyOf(runId)
-    return key === undefined ? TEMPLATE_RETARGETING : this.#queue.take(runId, usable, key, signal)
+    if (key === undefined) return TEMPLATE_RETARGETING
+    const taken = await this.#queue.take(runId, usable, key, need, signal)
+    return taken.kind === 'forked' ? { kind: 'forked', fork: servedAs(taken.fork, need) } : taken
   }
 
   #faultOutcome(runId: string, cause: BootFault): PoolPrewarmOutcome {
@@ -640,6 +648,16 @@ export class LabForkPool<
         return assertNever(cause)
     }
   }
+}
+
+/** `fork` typed as what `need` asked for; the queue already matched its grade, so anything else is a host defect. */
+function servedAs<N extends ForkNeed, F extends PooledUniverse>(
+  fork: PooledFork<F>,
+  need: N,
+): ForkServing<N, PooledFork<F>> {
+  if (!entropyServes(fork.entropy, need))
+    throw new Error(`lab fork ${fork.forkId}: a ${fork.entropy.kind} never serves ${need.kind}`)
+  return fork as ForkServing<N, PooledFork<F>>
 }
 
 /** The refusal a reading answers every fork with, or null when the target can be forked. */

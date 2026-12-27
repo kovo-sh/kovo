@@ -24,6 +24,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join, posix } from 'node:path'
+import type { EngineEndpoint, HostEngineEndpoint } from '../../core/ports/engine-endpoint.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
@@ -37,7 +38,6 @@ import {
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
-import type { ClonedServerWarmReset } from './lab-fork-warm-reset.ts'
 import { readyOrExit } from './lab-fork-ready.ts'
 import { shortId } from './lab-db-anchor.ts'
 import { engineItems, readEngineList, readEngineStrings } from './lab-engine-list.ts'
@@ -82,12 +82,31 @@ export type ForkSupervisor = Pick<
   'stateDir' | 'claimArtifact' | 'releaseArtifact' | 'ownerExtraLabels' | 'removeContainerOutcome'
 >
 
-/** The engine and run handles every step runs through. */
+/**
+ * The engines and run handles every step runs through: the live target is read on `live`, and everything a fork is made
+ * of is started, copied and removed on `pod`. A container id of one names nothing on the other unless both are the host's.
+ */
 export interface ForkIo {
+  readonly live: { readonly endpoint: HostEngineEndpoint; readonly exec: DbPlantExecutor }
+  readonly pod: { readonly endpoint: EngineEndpoint; readonly docker: DockerRunner }
+  readonly supervisor: ForkSupervisor
+}
+
+/** A fork's {@link ForkIo} beside its live target, on the host's own engine. */
+export const hostForkIo = (host: {
   readonly docker: DockerRunner
   readonly exec: DbPlantExecutor
   readonly supervisor: ForkSupervisor
-}
+}): ForkIo => ({
+  live: { endpoint: { kind: 'host' }, exec: host.exec },
+  pod: { endpoint: { kind: 'host' }, docker: host.docker },
+  supervisor: host.supervisor,
+})
+
+/** What a step that copies a volume or a file of the fork runs through: the pod's engine, and the live one it reads. */
+export const forkVolumeIo = ({ live, pod, supervisor }: ForkIo) => ({
+  ...{ docker: pod.docker, exec: live.exec, supervisor },
+})
 
 /** One live server as the container engine attests it (the adapter's engine facts join it in {@link ClonedServerSpec}). */
 export interface ClonedServerBase {
@@ -174,8 +193,6 @@ export interface ClonedServerAdapter<
   }
   /** The `docker exec` readiness probe argv of a started clone. */
   readinessProbe(container: string, spec: ClonedServerSpec<L, X>): string[]
-  /** How a running clone goes back to its post-boot state (`lab-fork-warm-reset.ts`). */
-  readonly warmReset: ClonedServerWarmReset<L, X>
 }
 
 /** A live server's frozen `S_0` data volume and the adapter that froze (and clones) it. */
@@ -395,7 +412,7 @@ async function removeContainer(io: ForkIo, runId: string, name: string): Promise
 }
 
 async function removeVolume(io: ForkIo, runId: string, name: string): Promise<void> {
-  await removeForkVolume(io.docker, { volumeName: name }, new AbortController().signal)
+  await removeForkVolume(io.pod.docker, { volumeName: name }, new AbortController().signal)
   io.supervisor.releaseArtifact(runId, { kind: 'volume', name, scope: 'fork' }, 'removed')
 }
 
@@ -437,7 +454,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     const labels = labelArgs(io, runId, names.s0Role)
     io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
     volumeNamed = true
-    await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
+    await createLabVolumeClone(io.pod.docker, { volumeName: volume, labels }, signal)
     const binds = restore.files.flatMap(({ source, target }) => [
       '--mount',
       `type=bind,source=${assertPlainPath(source, 'S_0 staged file')},target=${target},readonly`,
@@ -453,7 +470,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     assertSandboxRuleArgv(argv, 'lab')
     io.supervisor.claimArtifact(runId, { kind: 'container', name: init, scope: 'fork' })
     initNamed = true
-    await io.docker(argv, signal)
+    await io.pod.docker(argv, signal)
     io.supervisor.releaseArtifact(
       runId,
       { kind: 'container', name: init, scope: 'fork' },
@@ -513,7 +530,7 @@ async function requireReady(
   signal: AbortSignal,
 ): Promise<void> {
   const { containerName, timeoutMs } = input
-  const outcome = await readyOrExit(io.docker, {
+  const outcome = await readyOrExit(io.pod.docker, {
     containerName,
     probeArgv: async () => input.argv,
     timeoutMs,
@@ -577,7 +594,7 @@ export async function startForkIsolation(
   io.supervisor.claimArtifact(runId, { kind: 'fork_network', name: network, scope: 'fork' })
   ledger.created.push({ kind: 'network', name: network })
   const { subnet } = await createLabNetworkOnSubnetSlot({
-    docker: io.docker,
+    docker: io.pod.docker,
     runId,
     networkName: network,
     serviceCount: 1 + input.servers.length + input.peers.length,
@@ -603,7 +620,7 @@ export async function startForkIsolation(
     const labels = labelArgs(io, runId, adapter.names.cloneRole)
     io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
     ledger.created.push({ kind: 'volume', name: volume })
-    await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
+    await createLabVolumeClone(io.pod.docker, { volumeName: volume, labels }, signal)
     const into = {
       kind: 'volume',
       ...{ volumeName: volume, volumeNonce: '', baselineVolume: null },
@@ -611,13 +628,13 @@ export async function startForkIsolation(
     } as const
     const context = `lab fork ${adapter.engine} S_0 clone`
     const copy = { into, fromVolume: s0.volume, imageName: spec.image, labels, context }
-    await copyIntoLabVolumeClone(io.docker, { ...copy, content: { kind: 'whole' } }, signal)
+    await copyIntoLabVolumeClone(io.pod.docker, { ...copy, content: { kind: 'whole' } }, signal)
     const name = `${adapter.names.clone}${hex()}`
     const argv = clonedServerRunArgs(io, { runId, name, network, volume, s0 })
     assertSandboxRuleArgv(argv, 'lab')
     io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
     ledger.created.push({ kind: 'container', name })
-    await io.docker(argv, signal)
+    await io.pod.docker(argv, signal)
     const probe = adapter.readinessProbe(name, spec)
     const wait = { containerName: name, argv: probe, timeoutMs: input.readyTimeoutMs }
     await requireReady(io, wait, signal)

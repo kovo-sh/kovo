@@ -53,7 +53,6 @@ export function forkPageGuard(
 ): Extract<BrowserRequestGuard, { readonly kind: 'admitted' }> {
   const note = async (): Promise<void> => {
     await pageHopDialOf(core, state, page, page.fork.canonicalOrigin)
-    core.warmExploreForks.noteHop(page.fork.forkId)
   }
   return Object.freeze({
     kind: 'admitted' as const,

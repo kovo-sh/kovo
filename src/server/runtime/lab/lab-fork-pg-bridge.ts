@@ -57,7 +57,7 @@ export async function connectForkBridgePeers(
     const argv = ['network', 'connect', ...aliases.flatMap(a => ['--alias', a]), network, container]
     assertSandboxRuleArgv(argv, 'lab')
     ledger.created.push({ kind: 'attachment', network, container })
-    await io.docker(argv, input.signal)
+    await io.pod.docker(argv, input.signal)
   }
 }
 
@@ -74,11 +74,11 @@ export async function disconnectForkBridgePeer(
   const argv = ['network', 'disconnect', '--force', network, container]
   assertSandboxRuleArgv(argv, 'lab')
   try {
-    await io.docker(argv, signal)
+    await io.pod.docker(argv, signal)
   } catch (err) {
     const inspect = ['network', 'inspect', '--format', '{{json .Containers}}', network]
     assertSandboxRuleArgv(inspect, 'lab')
-    const listed = parseNetworkInspectContainers(await io.docker(inspect, signal))
+    const listed = parseNetworkInspectContainers(await io.pod.docker(inspect, signal))
     if (listed.kind === 'malformed')
       throw new Error(`network inspect ${network}: ${listed.detail}`, { cause: err })
     if (listed.members.some(m => m.id === container || m.name === container)) throw err
@@ -90,7 +90,7 @@ export async function disconnectForkBridgePeer(
  * `network create` never landed) is gone; any other failure rejects and keeps it claimed.
  */
 export async function removeForkBridge(io: ForkIo, runId: string, network: string): Promise<void> {
-  const outcome = await removeDockerArtifact(io.docker, ['network', 'rm', network], new Set())
+  const outcome = await removeDockerArtifact(io.pod.docker, ['network', 'rm', network], new Set())
   if (outcome === 'retained') throw new Error(`lab fork server: network ${network} was not removed`)
   releaseLabNetworkSubnet(network)
   io.supervisor.releaseArtifact(
@@ -125,7 +125,7 @@ export async function startForkSinkhole(
     const { uid, gid } = statSync(spec.sensorDir)
     chownSync(sensorDir, uid, gid)
   }
-  const sinkhole = await startLabNetSinkhole(io.docker, {
+  const sinkhole = await startLabNetSinkhole(io.pod.docker, {
     runId,
     networkName: input.network,
     subnet: input.subnet,

@@ -16,8 +16,6 @@ import type { HostOrderFields } from './prove-host-order.ts'
 export type ForkIsolationRefusal =
   /** The round's wire is not committed to one proof fork (it ran live, on twins, or its fork is spent). */
   | 'not_on_proof_fork'
-  /** The fork's app process served a round before. */
-  | 'heap_not_clean'
   /** The fork shares its userspace seeds with sibling clones, so a session minted on it may equal one of theirs. */
   | 'template_clone_entropy'
   /** The `S_0` the fork was cloned from is unattested. */
@@ -90,7 +88,6 @@ export function sealForkIsolationAttestation(round: ForkIsolationFacts): ForkIso
     return refused('not_on_proof_fork')
   const { fork, dial, installedAt } = universe
   const { forkId } = fork
-  if (fork.heap.kind !== 'clean_s0_heap') return refused('heap_not_clean')
   if (!isDecisiveEntropy(fork.entropy)) return refused('template_clone_entropy')
   if (dial.fork.s0Epoch === null) return refused('s0_epoch_unread')
   const ids = new Set(round.exchanges.map(e => e.exchangeId))

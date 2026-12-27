@@ -36,14 +36,18 @@ export interface LabForkMountArgs {
 /**
  * Where a fork's FS sentinel tree lives on the host: its private write dir, nowhere because the run arms no sentinel, or
  * nowhere although it arms one (`why`: the run's is a pre-planted read-only file, the live primary holds one bind of the
- * pair, or a live mount sits at a sentinel target).
+ * pair, a live mount sits at a sentinel target, or the fork is a VM clone, whose mounts are the guest's).
  */
 export type ForkFsSentinel =
   | { readonly kind: 'private_write_dir'; readonly hostDir: string }
   | { readonly kind: 'not_armed' }
   | {
       readonly kind: 'not_carried'
-      readonly why: 'pre_planted_read_only' | 'live_pair_incomplete' | 'target_occupied'
+      readonly why:
+        | 'pre_planted_read_only'
+        | 'live_pair_incomplete'
+        | 'target_occupied'
+        | 'template_clone'
     }
 
 /**

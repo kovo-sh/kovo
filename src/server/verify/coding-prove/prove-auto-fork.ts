@@ -47,11 +47,7 @@ import {
   type RoundForkLedger,
 } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type {
-  FreshForkUniverse,
-  ProveForkRoleWitnesses,
-  ProveForkUniverse,
-} from './prove-host-ports.ts'
+import type { ProveForkRoleWitnesses, ProveForkUniverse } from './prove-host-ports.ts'
 import { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -170,22 +166,10 @@ function refuseLiveSensor(core: Pick<ProveHostCore, 'onCounter'>, ledger: RoundF
 const unavailable = (entry: string, problem: string, usage: string) =>
   forkMisuse(entry, problem, usage, 'fork_unavailable')
 
-/** A ledger's checkout as a proof may use it: a fork whose app heap served a round before is none. */
-function cleanHeapOnly(out: ForkCheckout<ProveForkUniverse>): ForkCheckout {
-  if (out.kind !== 'forked') return out
-  const { fork, s0Epoch } = out
-  if (hasCleanHeap(fork)) return { kind: 'forked', fork, s0Epoch }
-  return { kind: 'failed', failure: { kind: 'heap_not_clean', heapEpoch: fork.heap.heapEpoch } }
-}
-
-const hasCleanHeap = (fork: ProveForkUniverse): fork is FreshForkUniverse =>
-  fork.heap.kind === 'clean_s0_heap'
-
 /** The round's one checkout, started at most once: concurrent first hops and `kovo.fork` entries share it. */
 async function roundCheckout(core: AutoForkCore, state: AutoForkRound): Promise<ForkCheckout> {
   const { explore } = state.fork
-  if (explore.kind === 'fork_on_first_hop' && explore.checkout !== null)
-    return cleanHeapOnly(await explore.checkout)
+  if (explore.kind === 'fork_on_first_hop' && explore.checkout !== null) return explore.checkout
   const checkout = checkoutFork(core, state)
   state.fork.explore = { kind: 'fork_on_first_hop', checkout }
   return checkout

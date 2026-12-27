@@ -21,11 +21,9 @@ import {
 import { redact } from '../../redact.ts'
 import { checkPeersAttested } from '../../runtime/lab/lab-fork-contracts.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
-import { forkErrorText } from './prove-explore-fork-warm.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type {
   ForkCheckoutPurpose,
-  FreshForkUniverse,
   ProveForkRefusal,
   ProveForkUniverse,
 } from './prove-host-ports.ts'
@@ -50,8 +48,6 @@ export type CheckoutFailure =
   | { readonly kind: 'aborted'; readonly detail: string }
   /** The launch threw. */
   | { readonly kind: 'launch_failed'; readonly detail: string }
-  /** The fork's app process served a round before, so no proof may run on it. */
-  | { readonly kind: 'heap_not_clean'; readonly heapEpoch: number }
 
 /** The counter-safe head of a failure: one `[a-z0-9_]` token. */
 export function checkoutFailureToken(failure: CheckoutFailure): string {
@@ -64,8 +60,6 @@ export function checkoutFailureToken(failure: CheckoutFailure): string {
       return 'aborted'
     case 'launch_failed':
       return 'checkout_failed'
-    case 'heap_not_clean':
-      return 'fork_heap_not_clean'
     default:
       return assertNever(failure, 'CheckoutFailure')
   }
@@ -84,19 +78,18 @@ export function checkoutFailureText(failure: CheckoutFailure): string {
       return `aborted: ${failure.detail}`
     case 'launch_failed':
       return `checkout failed: ${failure.detail}`
-    case 'heap_not_clean':
-      return `fork_heap_not_clean: epoch ${failure.heapEpoch}`
     default:
       return assertNever(failure, 'CheckoutFailure')
   }
 }
 
-/**
- * One checkout's outcome. The lab answers only with a fresh fork; a round's ledger may also hold an explore round's warm
- * one (`ForkCheckout<ProveForkUniverse>`).
- */
-export type ForkCheckout<F extends ProveForkUniverse = FreshForkUniverse> =
-  | { readonly kind: 'forked'; readonly fork: F; readonly s0Epoch: RuntimeForkDial['s0Epoch'] }
+/** One checkout's outcome: every served fork is fresh, explore rounds' included. */
+export type ForkCheckout =
+  | {
+      readonly kind: 'forked'
+      readonly fork: ProveForkUniverse
+      readonly s0Epoch: RuntimeForkDial['s0Epoch']
+    }
   | {
       readonly kind: 'unforkable'
       readonly witness: PermanentlyUnforkableWitness
@@ -131,7 +124,7 @@ export async function unforkableWitnessOf(
  * The attested `S_0` the run's forks are clones of; `null` when the attestation cannot be read now. A served fork proves
  * it was frozen before, so the read starts nothing.
  */
-export async function s0EpochOf(
+async function s0EpochOf(
   { forkUniverse: universe, onCounter }: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
   signal: AbortSignal,
 ): Promise<RuntimeForkDial['s0Epoch']> {
@@ -212,8 +205,7 @@ export const hasServedFork = (core: Pick<ProveHostCore, 'forkUniverse'>): boolea
   checkoutHistories.get(core.forkUniverse)?.served === true
 
 /**
- * Run `work` with the round clock paused (`holdForForkWait`): a cold freeze + container start, or the vitality read and
- * teardown of an idle fork, is host wait, not script time, so it never aborts the round as `sandbox_timeout`.
+ * Run `work` with the round clock paused (`holdForForkWait`): a cold freeze + container start is host wait, not script time, so it never aborts the round as `sandbox_timeout`.
  */
 export async function heldForForkWait<T>(
   core: Pick<ProveHostCore, 'onCounter'>,
@@ -358,7 +350,7 @@ const settledAs = (checkout: ForkCheckout): CheckoutAttempt => ({ kind: 'settled
 /** Refuse a served fork that breaks `contract`: the breach is recorded before the disposal, which may fail. */
 async function refuseServed(
   contract: typeof DIAL_ISOLATED | typeof BOOT_INDEPENDENT,
-  fork: FreshForkUniverse,
+  fork: ProveForkUniverse,
 ): Promise<never> {
   try {
     return unreachable(contract, { fork_id: maskedFact(fork.forkId) })
@@ -437,6 +429,10 @@ export async function checkoutFork(
     const { entropy } = checkout.fork
     state.fork.served.push(entropy)
     if (purpose === 'prove') countServedEntropy(core, state.round, entropy)
+    // No fork serves two rounds. On a host without VM snapshots each explore round so pays a boot: the run reports the
+    // zero, which is what accepting that cost is read from.
+    else if (entropy.kind === 'independent_boot')
+      core.onCounter?.(`${FORK_COUNTER}.explore_reused`, 0)
   }
   return checkout
 }
@@ -449,4 +445,44 @@ function countServedEntropy(
 ): void {
   if (round === 1 && kind === 'template_clone') onCounter?.(`${FORK_COUNTER}.r1_snapshot_clone`)
   if (round === 2 && kind === 'independent_boot') onCounter?.(`${FORK_COUNTER}.r2_independent_boot`)
+}
+
+/**
+ * Dispose an explore round's fork, or a proof round's probe fork at round end. A teardown failure never voids a drained round (its wire exchanges are already recorded): the
+ * lab keeps the artifact it could not remove tracked for `disposeRun` / `recoverAll()` orphan reaping, so it surfaces as
+ * the `coding_prove.fork.dispose_retained` counter plus a warning naming the fork and the teardown error.
+ */
+export async function disposeExploreFork(
+  fork: Pick<ProveForkUniverse, 'forkId' | 'dispose'>,
+  onCounter: ProveHostCore['onCounter'],
+): Promise<void> {
+  try {
+    await fork.dispose()
+  } catch (error) {
+    onCounter?.('coding_prove.fork.dispose_retained')
+    console.warn(
+      `[coding-prove] round fork ${fork.forkId}: teardown left artifacts retained for orphan reaping: ` +
+        forkErrorText(error),
+    )
+  }
+}
+
+/**
+ * A fork error's full text: every member of an `AggregateError` (each names its container / volume) and its whole
+ * `cause` chain (a drained standby's refill error wraps the engine's own error); a cyclic chain ends at its first repeat.
+ */
+function forkErrorText(error: unknown, seen: ReadonlySet<unknown> = new Set()): string {
+  if (!(error instanceof Error)) return String(error)
+  const chain = new Set([...seen, error])
+  const textOf = (inner: unknown): string => forkErrorText(inner, chain)
+  const members =
+    error instanceof AggregateError
+      ? ` [${error.errors
+          .filter(e => !chain.has(e))
+          .map(textOf)
+          .join('; ')}]`
+      : ''
+  const { cause } = error
+  const caused = cause === undefined || chain.has(cause) ? '' : ` (cause: ${textOf(cause)})`
+  return `${error.message}${members}${caused}`
 }

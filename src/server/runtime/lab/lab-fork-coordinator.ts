@@ -12,8 +12,10 @@
  *   - Launch: the fork's own `--internal` bridge with a clone of every server, its own copy of every mount, its own FS
  *     sentinel dir, then the primary's own launch under a fresh name (`lab-fork-launch-pipeline.ts`). Every engine object is claimed in the run's ledger
  *     before it is created. The host reaches the fork through the run's one proxy (`lab-fork-ingress-proxy.ts`).
- *   - Teardown: everything on the host that uses the fork (forwarder, sensor watch, `docker stats`, warm resets, the
- *     caller's DB calls) is bound to its lifetime and ends first. Then the app container goes, and only once it is gone
+ *   - Grade: where the host and the target allow it (`lab-fork-snapshot.ts`), a checkout that needs fresh state alone is
+ *     a clone of the run's one VM template; every other fork, and every fork of a run without one, boots on its own.
+ *   - Teardown: everything on the host that uses the fork (forwarder, sensor watch, `docker stats`, the caller's
+ *     DB calls) is bound to its lifetime and ends first. Then the app container goes, and only once it is gone
  *     what it depends on. A container the engine kept is `retained` with all of that intact, and the next `dispose` or
  *     `disposeRun` tries again; a failed launch is held to the same rule.
  *   - Run phases, standbys, hand-overs and leases belong to the pool (`lab-fork-pool.ts`).
@@ -21,7 +23,6 @@
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { availableParallelism } from 'node:os'
-import { assertNever } from '../../../shared/run-status.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type {
   AttachForkVolumeMount,
@@ -29,6 +30,7 @@ import type {
   ForkOwnMount,
   StagedForkMount,
 } from './lab-attach-fork-launch.ts'
+import { forkVolumeIo } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerS0,
   ForkIo,
@@ -41,6 +43,7 @@ import { reapForkBuild, runLaunchPipeline } from './lab-fork-launch-pipeline.ts'
 import type { ForkBuild, ForkDb } from './lab-fork-launch-pipeline.ts'
 import { openForkLifetime } from './lab-fork-lifetime.ts'
 import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
+import type { ForkEntropyGrade } from './lab-fork-memory.ts'
 import { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { readHostAvailMemBytes } from '../sandbox/worker-backend-docker.ts'
 import type { ForkOriginBase } from './lab-fork-origin.ts'
@@ -56,8 +59,8 @@ import type {
   ForkCheckoutRefusal,
   ForkLifetimeScope,
   ForkTemplateKey,
+  ForkUnavailable,
   PooledFork,
-  PoolForkOutcome,
   PoolLaunchOutcome,
   PoolPrewarmOutcome,
 } from './lab-fork-pool-types.ts'
@@ -65,10 +68,16 @@ import { admissionMounts } from './lab-fork-shared-mounts.ts'
 import type { ForkFsSentinel } from './lab-fork-shared-mounts.ts'
 import { mintSqliteS0, sqliteS0Pairs, SqliteS0Store } from './lab-fork-sqlite-s0.ts'
 import type { FrozenSqliteS0, SqliteS0 } from './lab-fork-sqlite-s0.ts'
-import type { SqliteForkStore } from './lab-fork-sqlite-reset.ts'
+import type { AttestedCleanS0Heap } from './vm/vm-clone-gates.ts'
 import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
-import type { IndependentBoot } from '../../core/ports/fork-entropy.ts'
-import type { CleanS0Heap, ForkWriteSurface, WarmPodResetPort } from './lab-fork-warm-pod.ts'
+import { RunForkTemplate } from './lab-fork-snapshot.ts'
+import type { ForkSnapshots } from './lab-fork-snapshot.ts'
+import type { EngineEndpoint } from '../../core/ports/engine-endpoint.ts'
+import type {
+  CheckedOutForkEntropy,
+  ForkCheckoutOutcome,
+  ForkNeed,
+} from '../../core/ports/fork-entropy.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabFsSentinelMount, LabUniverseMembers } from './lab-runner-types.ts'
 import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
@@ -94,25 +103,31 @@ export interface LaunchedForkUniverse {
   readonly connections: LabUniverseMembers
   /** Where the host plants and lists this fork's FS sentinels (its own dir, never the live services'). */
   readonly fsSentinel: ForkFsSentinel
-  /** Puts the fork's own DB back under its running app (`lab-fork-warm-reset.ts`). */
-  readonly warmReset: WarmPodResetPort
-  /** Where its app container can persist a write (`lab-fork-write-surface.ts`). */
-  readonly writeSurface: ForkWriteSurface
-  /** The boot of its app container: every fork this lab launches starts its own processes. */
-  readonly entropy: IndependentBoot
-  /** No round has dialed a launched fork yet: the pool never takes one back. */
-  readonly heap: CleanS0Heap
+  /** Runs the fork's DB commands on the engine its containers live on. */
+  readonly dbExecutor: ForkDbExecutor
+  /** Its app container's own boot, or the VM template it woke from. */
+  readonly entropy: CheckedOutForkEntropy
+  /** Proof that no round has dialed it yet: the pool never takes one back. */
+  readonly heap: AttestedCleanS0Heap
 }
+
+/** A DB executor that names the engine it reaches: a clone's containers do not exist on the host's. */
+export type ForkDbExecutor = DbPlantExecutor & { readonly endpoint: EngineEndpoint }
 
 /** One live fork universe as its caller holds it: its own primary container, DB fork and host loopback origin. */
 export type LabForkUniverse = PooledFork<LaunchedForkUniverse>
-export type LabForkOutcome = PoolForkOutcome<LaunchedForkUniverse>
+export type LabForkOutcome<N extends ForkNeed = ForkNeed> = ForkCheckoutOutcome<
+  N,
+  LabForkUniverse,
+  ForkUnavailable
+>
 
 /** A run's fork port (`LabRunner.forkPortFor`). */
 export interface LabForkPort {
   /** The target's frozen `S_0` forkability, attested once per run without starting a container. */
   forkability(signal: AbortSignal): Promise<S0Reading>
-  fork(signal: AbortSignal): Promise<LabForkOutcome>
+  /** A fork that serves `need`: only an independent boot answers one that needs it. */
+  fork<N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>>
   /** Start single-flight S_0 freeze and keep the run's fork stock while `signal` is unaborted. */
   prewarm(signal: AbortSignal): Promise<PoolPrewarmOutcome>
 }
@@ -121,8 +136,6 @@ export interface LabForkPort {
 export interface StagedForkDb {
   readonly mount: Exclude<StagedForkMount, { readonly kind: 'none' }>
   readonly connection: DbConnection
-  /** The staged file and the `S_0` file a warm reset puts it back to. */
-  readonly store: SqliteForkStore
 }
 
 type RewriteOf<K extends LabForkDbEnvLaunch['kind']> = Extract<LabForkDbEnvLaunch, { kind: K }>
@@ -223,6 +236,8 @@ export interface LabForkCoordinatorDeps extends ForkIo {
   readonly fsSentinelFor: (runId: string) => LabFsSentinelMount | undefined
   /** The runner's one frozen `S_0` per run, shared by its coordinators. */
   readonly s0: S0Ledger
+  /** Whether this host can clone a run's target from a VM snapshot, and with what. */
+  readonly snapshots: ForkSnapshots
   /** Join a fork's app container to the run's eBPF sensor watch (`lab-runner-sensors.ts`); resolves its release. */
   readonly watchForkSensors: (
     runId: string,
@@ -244,6 +259,7 @@ interface ReadyStart<Facts> {
   readonly live: LabUniverseMembers
   readonly s0: RunS0
   readonly facts: Facts
+  readonly template: RunForkTemplate
 }
 
 const NO_SERVERS: PgForkRunServers = { kind: 'none' }
@@ -268,7 +284,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   readonly #pool: LabForkPool<ReadyStart<Facts>, K, LaunchedForkUniverse>
   /** Measured fork-set memory per run: sizes the stock, and each new measure lets the queue boot again. */
   readonly #rss = new LabForkRssLedger(() => this.#pool.pump())
-  /** What `deps.exec`'s engine never changes about its containers: every admission and mount clone reads it. */
+  /** What the live target's engine never changes about its containers: every admission and mount clone reads it. */
   readonly #mountCache = new LabForkMountCache()
   /** Every run's frozen SQLite file. */
   readonly #sqlite: SqliteS0Store
@@ -276,35 +292,34 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   readonly #stranded = new Map<string, Set<ForkLifetimeScope>>()
   /** Runs whose drop has not succeeded yet, with the frozen servers still to remove: a later `disposeRun` retries. */
   readonly #undropped = new Map<string, Set<PgForkRunServers>>()
+  /** The VM template of each run that made one, until it is gone. */
+  readonly #templates = new Map<string, Set<RunForkTemplate>>()
 
   constructor(adapter: ForkTargetAdapter<Facts, K>, deps: LabForkCoordinatorDeps) {
     this.#adapter = adapter
     this.#deps = deps
-    this.#sqlite = new SqliteS0Store(deps)
+    this.#sqlite = new SqliteS0Store(forkVolumeIo(deps))
     this.#pool = new LabForkPool({
       label: adapter.label,
       now: () => performance.now(),
       s0: deps.s0,
-      exec: deps.exec,
+      exec: deps.live.exec,
       originOf: runId => adapter.originOf(runId),
       primaryIdOf: runId => adapter.primaryIdOf(runId),
       keyOf: runId => adapter.keyOf(runId),
       start: (runId, signal, meter) => this.#start(runId, signal, meter),
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
-      sizing: (runId, { s0, facts }, key, demand) =>
-        this.#rss.sizing(
-          runId,
-          'independent_boot',
-          adapter.memoryLimitOf(facts, key),
-          serversOf(s0),
-          {
-            ...demand,
-            hostAvailableBytes: readHostAvailMemBytes(),
-            hostCpus: availableParallelism(),
-            forkCpus: Number(adapter.cpuLimitOf(facts, key)),
-          },
-        ),
-      launch: (runId, started, key, signal) => this.#launch(runId, started, key, signal),
+      gradeOf: (_runId, { template }, key, need) =>
+        need.kind === 'fresh_state' ? template.freshGradeOf(key) : 'independent_boot',
+      sizing: (runId, { s0, facts }, key, grade, demand) =>
+        this.#rss.sizing(runId, grade, adapter.memoryLimitOf(facts, key), serversOf(s0), {
+          ...demand,
+          hostAvailableBytes: readHostAvailMemBytes(),
+          hostCpus: availableParallelism(),
+          forkCpus: Number(adapter.cpuLimitOf(facts, key)),
+        }),
+      launch: (runId, started, key, grade, signal) =>
+        this.#launch(runId, started, key, grade, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })
   }
@@ -312,7 +327,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   portFor(runId: string): LabForkPort {
     return {
       forkability: signal => this.#pool.forkability(runId, signal),
-      fork: signal => this.#pool.fork(runId, signal),
+      fork: (signal, need) => this.#pool.fork(runId, signal, need),
       prewarm: signal => this.#pool.prewarm(runId, signal),
     }
   }
@@ -340,7 +355,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   #leftoverRuns(): ReadonlySet<string> {
     return new Set([
       ...[...this.#stranded.keys(), ...this.#undropped.keys()],
-      ...this.#sqlite.heldRuns(),
+      ...[...this.#sqlite.heldRuns(), ...this.#templates.keys()],
     ])
   }
 
@@ -393,8 +408,15 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
         undropped.delete(pg)
       }),
     )
+    const templates = await Promise.allSettled(
+      [...(this.#templates.get(runId) ?? [])].map(async template => {
+        await template.close()
+        this.#templates.get(runId)?.delete(template)
+      }),
+    )
+    if (this.#templates.get(runId)?.size === 0) this.#templates.delete(runId)
     const failures = rejectionsOf([
-      ...servers,
+      ...[...servers, ...templates],
       ...(await Promise.allSettled([this.#sqlite.drop(runId)])),
       ...(await Promise.allSettled([this.#adapter.drop(runId)])),
     ])
@@ -411,11 +433,18 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const attested = await this.#adapter.attest(runId, signal)
     if (attested.kind !== 'attested') return attested
     const { live, networkName, fronts, primary, facts } = attested
-    const { docker, exec, supervisor } = this.#deps
-    const metered = { docker: meter.docker(docker), exec: meter.exec(exec), supervisor }
+    const { live: target, pod, supervisor } = this.#deps
+    const { exec } = target
+    const metered: ForkIo = {
+      live: { ...target, exec: meter.exec(exec) },
+      pod: { ...pod, docker: meter.docker(pod.docker) },
+      supervisor,
+    }
     const pg = await freezeClonedForkServers(metered, { runId, live, networkName, fronts, signal })
-    if (pg.kind === 'frozen')
-      return { kind: 'ready', live, s0: { kind: 'cloned_server', pg }, facts }
+    if (pg.kind === 'frozen') {
+      const template = await this.#templateOf(runId, facts, live, signal)
+      return { kind: 'ready', live, s0: { kind: 'cloned_server', pg }, facts, template }
+    }
     const standing = (reason: 'engine_unforkable' | 'db_connections_ambiguous') =>
       standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
     const [conn, ...others] = live
@@ -424,15 +453,51 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const s0 = mintSqliteS0(conn)
     const planned = await this.#planSqlite(runId, facts, s0, signal)
     if (planned.kind !== 'planned') return planned
-    const { target, staging } = planned
-    const from = { primaryId: target.primary.id, imageName: target.image }
+    const { target: primaryNow, staging } = planned
+    const from = { primaryId: primaryNow.primary.id, imageName: primaryNow.image }
     try {
-      const frozen = await this.#sqlite.freeze(metered, { runId, s0, staging, ...from, signal })
-      return { kind: 'ready', live, s0: { kind: 'sqlite', s0: frozen }, facts }
+      const frozen = await this.#sqlite.freeze(forkVolumeIo(metered), {
+        runId,
+        s0,
+        staging,
+        ...from,
+        signal,
+      })
+      const template = await this.#templateOf(runId, facts, live, signal)
+      return { kind: 'ready', live, s0: { kind: 'sqlite', s0: frozen }, facts, template }
     } catch (error) {
       if (!(error instanceof LabVolumeCloneError)) throw error
       return unsettled('fork_volume_clone_failed', error.message)
     }
+  }
+
+  /** The run's VM template, if this host can make one of the target; nothing is started before a clone is wanted. */
+  async #templateOf(
+    runId: string,
+    facts: Facts,
+    live: LabUniverseMembers,
+    signal: AbortSignal,
+  ): Promise<RunForkTemplate> {
+    const key = this.#adapter.keyOf(runId)
+    const target = this.#targetNow(runId, facts)
+    const template = new RunForkTemplate({
+      ...{ runId, engine: this.#deps.snapshots.engine, custody: this.#deps.supervisor },
+      ...{ rss: this.#rss, s0EpochOf: () => this.#s0EpochOf(runId) },
+      eligibility:
+        key === undefined || target.kind === 'unsettled'
+          ? { kind: 'cold_docker_only', detail: 'the run has no live primary to snapshot now' }
+          : await this.#deps.snapshots.eligibilityOf({ runId, key, target, live, signal }),
+    })
+    const held = this.#templates.get(runId) ?? new Set<RunForkTemplate>()
+    this.#templates.set(runId, held.add(template))
+    return template
+  }
+
+  /** The epoch of the `S_0` frozen for the run's current target. */
+  #s0EpochOf(runId: string): string | undefined {
+    const origin = this.#adapter.originOf(runId)
+    const reading = origin === undefined ? undefined : this.#deps.s0.get({ runId, origin })
+    return reading?.value.kind === 'forkable' ? reading.value.s0Epoch : undefined
   }
 
   /** How the target's forks would replace the live SQLite file now, or why none can. */
@@ -450,7 +515,12 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const plan = target.planDb(sqliteS0Pairs(s0), 's0')
     if (plan.kind === 'launch') return { kind: 'planned', target, staging: plan.staging }
     const refusal = { proof: 'primary', reason: plan.reason } as const
-    return standingOnPrimary(this.#deps.exec, { runId, primary: target.primary, refusal, signal })
+    return standingOnPrimary(this.#deps.live.exec, {
+      runId,
+      primary: target.primary,
+      refusal,
+      signal,
+    })
   }
 
   #targetNow(runId: string, facts: Facts): ForkTarget | UnsettledFinding {
@@ -472,12 +542,18 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       if (planned.kind !== 'planned') return planned
       const { target, staging } = planned
       const cloned = clonedVolumeOf(staging.rewrite)
-      return findForkIsolation({ exec }, this.#admission(runId, target, [], cloned, signal))
+      return findForkIsolation(
+        { live: { ...this.#deps.live, exec } },
+        this.#admission(runId, target, [], cloned, signal),
+      )
     }
     const target = this.#targetNow(runId, facts)
     if (target.kind === 'unsettled') return target
     const { servers } = s0.pg
-    return findForkIsolation({ exec }, this.#admission(runId, target, servers, null, signal))
+    return findForkIsolation(
+      { live: { ...this.#deps.live, exec } },
+      this.#admission(runId, target, servers, null, signal),
+    )
   }
 
   #admission(
@@ -502,10 +578,15 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     runId: string,
     started: ReadyStart<Facts>,
     key: K,
+    grade: ForkEntropyGrade,
     signal: AbortSignal,
   ): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
     const target = this.#adapter.targetOf(runId, started.facts, key)
     if (target.kind === 'unsettled') return forkRefusal(target.fault, target.detail)
+    if (grade === 'template_clone') {
+      const clone = await started.template.clone(target, signal)
+      if (clone.kind === 'launched') return clone
+    }
     const token = randomBytes(8).toString('hex')
     const forkId = `${started.s0.kind === 'sqlite' ? 'kovo-fork' : 'kovo-pgfork'}-${token}`
     const db = forkDbOf(started, target, forkId)
@@ -529,7 +610,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
         openIngress: s => this.#adapter.ingress(runId, key, s),
         sampleRss: containers =>
           this.#rss.sampleWithin(runId, 'independent_boot', lifetime, s =>
-            measureForkSetRss(this.#deps.docker, containers, s),
+            measureForkSetRss(this.#deps.pod.docker, containers, s),
           ),
       })
     } catch (error) {

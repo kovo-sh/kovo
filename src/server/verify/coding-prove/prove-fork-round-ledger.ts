@@ -86,7 +86,7 @@ export type ExploreForkState =
   | CanonicalForkPlan
   | {
       readonly kind: 'fork_on_first_hop'
-      readonly checkout: Promise<ForkCheckout<ProveForkUniverse>> | null
+      readonly checkout: Promise<ForkCheckout> | null
     }
   | { readonly kind: 'fork_released' }
 

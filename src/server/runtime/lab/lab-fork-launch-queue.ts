@@ -6,20 +6,26 @@
  *     boot for the checkouts still uncovered (oldest first), then boot stock up to each armed run's depth. A pass runs
  *     on every event that changes one of these: an arrival, a claim, a boot, a caller's abort, a reaped fork, a measured
  *     fork set.
+ *   - Grade: a checkout is served, booted for and stocked at the entropy grade its need is served at now
+ *     ({@link ForkPoolEngine.gradeOf}). Each grade has its own stock, arrivals and boot times: a VM clone never answers a
+ *     checkout that needs an independent boot, nor does a clone's speed size the stock of full boots.
  *   - Pacing: boots in flight never exceed what the host's CPUs carry, and each one is charged against its available
- *     memory (`resolveLabForkStandbyDepth`). A checkout that does not fit first reclaims one idle explore fork, then
- *     waits for the boots and teardowns in flight. With none left to wait for it boots alone: its host may stay short
- *     for as long as the forks in use live, and their holders may be the ones waiting.
+ *     memory (`resolveLabForkStandbyDepth`). A checkout that does not fit waits for the boots and teardowns in flight.
+ *     With none left to wait for it boots alone: its host may stay short for as long as the forks in use live, and their
+ *     holders may be the ones waiting.
  *   - Stock failures: a fork or boot from before a checkout asked says nothing about its own; the checkout stays queued.
  *     One launched since answers the oldest checkout waiting for it.
- *   - Caller abort: ends the wait only. Its boot, or the fork it was being handed, stays in the stock of an armed run.
+ *   - Caller abort: ends the wait only; its boot stays in the stock of an armed run. A fork it was being handed is torn
+ *     down: once a hand-over started, no other checkout gets that fork.
  */
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ForkNeed } from '../../core/ports/fork-entropy.ts'
 import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { LabForkStandbySizing } from '../../run-safety-budgets.ts'
 import { inRunContracts } from './lab-fork-contracts.ts'
 import { hold } from './lab-fork-lifetime.ts'
+import type { ForkEntropyGrade } from './lab-fork-memory.ts'
 import type {
   BootedFork,
   BootFault,
@@ -46,8 +52,6 @@ const CLONE_FAILED = { kind: 'unavailable', reason: 'fork_volume_clone_failed' }
 const stockHit = channel('lab.fork.stock_hit')
 /** One message per boot, with the boots now charged against the host's memory: `{ runId, launching }`. */
 const inflightCharged = channel('lab.fork.inflight_charged')
-/** One message per idle explore fork its caller let go of for a waiting checkout: `{ runId, forkId }`. */
-const idleReclaimed = channel('lab.fork.idle_reclaimed')
 
 /** What the queue asks of the pool that owns the runs and their leases. */
 export interface LaunchQueueOwner<
@@ -91,6 +95,44 @@ export function forksIn<K extends ForkTemplateKey, F extends PooledUniverse>(
 ): number {
   return [...run.supply.values()].filter(fork => kinds.includes(fork.kind)).length
 }
+
+/** What an armed run keeps in stock: a fork for a round that needs fresh state alone, and one for Round 2. */
+const STOCKED_NEEDS = [
+  { kind: 'fresh_state' },
+  { kind: 'independent_boot', why: 'round_two' },
+] as const satisfies readonly ForkNeed[]
+
+type GradedBoot<K extends ForkTemplateKey> = Pick<
+  Extract<SupplyFork<K, PooledUniverse>, { kind: 'launching' }>,
+  'kind' | 'key' | 'grade'
+>
+
+/** One boot by its launch number, and when it started. */
+type SettledBoot<K extends ForkTemplateKey> = Omit<GradedBoot<K>, 'kind'> & {
+  readonly id: number
+  readonly startedAt: number
+}
+
+/** The grade a booted fork has, or a boot in flight was asked for. */
+const gradeOfFork = (
+  fork: BootedFork<ForkTemplateKey, PooledUniverse> | GradedBoot<ForkTemplateKey>,
+): ForkEntropyGrade =>
+  fork.kind === 'launching' ? fork.grade : fork.lease.universe.entropy.kind
+
+/** {@link forksIn}, of one grade. */
+function gradedIn<K extends ForkTemplateKey, F extends PooledUniverse>(
+  run: { readonly supply: ReadonlyMap<number, SupplyFork<K, F>> },
+  grade: ForkEntropyGrade,
+  ...kinds: readonly SupplyFork<K, F>['kind'][]
+): number {
+  return [...run.supply.values()].filter(f => kinds.includes(f.kind) && gradeOfFork(f) === grade)
+    .length
+}
+
+const stockOf = <K extends ForkTemplateKey, F extends PooledUniverse>(
+  run: { readonly supply: ReadonlyMap<number, SupplyFork<K, F>> },
+  grade: ForkEntropyGrade,
+): number => gradedIn(run, grade, 'ready', 'launching')
 
 function disarm(run: AnyRun): void {
   if (run.arm.kind === 'armed') run.arm.disarm()
@@ -156,6 +198,7 @@ export class LabForkLaunchQueue<
     runId: string,
     run: ReadyRun<S, K, F>,
     key: K,
+    need: ForkNeed,
     signal: AbortSignal,
   ): Promise<PoolForkOutcome<F>> {
     signal.throwIfAborted()
@@ -167,7 +210,7 @@ export class LabForkLaunchQueue<
       ),
     )
     const waiter: ForkWaiter<K, F> = {
-      ...{ askedAt, bootedStock, key, signal, failed: [] },
+      ...{ askedAt, bootedStock, key, need, signal, failed: [] },
       ...{ resolve, reject },
     }
     // A checkout in its hand-over is not queued: the checks it waits for end on the same signal.
@@ -179,7 +222,8 @@ export class LabForkLaunchQueue<
       this.pump()
     }
     signal.addEventListener('abort', onAbort, { once: true })
-    run.arrivals.push(this.#engine.now())
+    const grade = this.#engine.gradeOf(runId, run.started, key, need)
+    run.arrivals.push({ at: this.#engine.now(), grade })
     run.waiters.push(waiter)
     run.gate = OPEN
     this.pump()
@@ -187,19 +231,6 @@ export class LabForkLaunchQueue<
       return await promise
     } finally {
       signal.removeEventListener('abort', onAbort)
-    }
-  }
-
-  /** {@link PooledFork.markReclaimable} of the run's fork `id`. */
-  offer(run: ReadyRun<S, K, F>, id: number, evict: () => boolean): () => void {
-    const fork = run.supply.get(id)
-    if (fork?.kind !== 'active' && fork?.kind !== 'idle_explore') return () => {} // being torn down
-    const { key, lease } = fork
-    const offered = { kind: 'idle_explore', key, lease, evict } as const
-    run.supply.set(id, offered)
-    this.pump()
-    return () => {
-      if (run.supply.get(id) === offered) run.supply.set(id, { kind: 'active', key, lease })
     }
   }
 
@@ -242,7 +273,7 @@ export class LabForkLaunchQueue<
   #serve(runId: string, run: ReadyRun<S, K, F>): void {
     for (const waiter of [...run.waiters]) {
       for (const [id, fork] of run.supply) {
-        if (fork.kind !== 'ready' || fork.key.id !== waiter.key.id) continue
+        if (fork.kind !== 'ready' || !this.#covers(runId, run, waiter, fork)) continue
         run.waiters.splice(run.waiters.indexOf(waiter), 1)
         const checking = { kind: 'checking', key: fork.key, lease: fork.lease } as const
         run.supply.set(id, checking)
@@ -255,10 +286,10 @@ export class LabForkLaunchQueue<
   /** End each unclaimed fork and boot that neither a waiting checkout nor an armed stock is owed. */
   #tidy(runId: string, run: ReadyRun<S, K, F>): void {
     const current = this.#engine.keyOf(runId)
-    const owed = run.waiters.map(waiter => waiter.key.id)
+    const owed = [...run.waiters]
     for (const [id, fork] of [...run.supply]) {
       if (fork.kind !== 'ready' && fork.kind !== 'launching') continue
-      const at = owed.indexOf(fork.key.id)
+      const at = owed.findIndex(waiter => this.#covers(runId, run, waiter, fork))
       if (at >= 0) {
         owed.splice(at, 1)
         continue
@@ -281,21 +312,19 @@ export class LabForkLaunchQueue<
     for (;;) {
       const [next] = live
         .flatMap(([runId, run]) => {
-          const waiter = uncovered(run)
+          const waiter = this.#uncovered(runId, run)
           return waiter === undefined ? [] : [{ runId, run, waiter }]
         })
         .sort((a, b) => a.waiter.askedAt - b.waiter.askedAt)
       if (next === undefined) return true
       const { runId, run, waiter } = next
-      const sizing = this.#sizing(runId, run, waiter.key)
+      const grade = this.#engine.gradeOf(runId, run.started, waiter.key, waiter.need)
+      const sizing = this.#sizing(runId, run, waiter.key, grade)
       const launching = this.#hostForks('launching')
       if (launching >= sizing.maxConcurrentBoots) return false
-      if (!sizing.bootFits) {
-        // Memory on its way back is waited for; only then is the next idle fork taken.
-        if (this.#hostForks('reaping') > 0 || this.#reclaimIdle()) return false
-        if (launching > 0) return false
-      }
-      this.#boot(runId, run, waiter.key)
+      // Memory on its way back is waited for.
+      if (!sizing.bootFits && this.#hostForks('reaping') + launching > 0) return false
+      this.#boot(runId, run, waiter.key, grade)
     }
   }
 
@@ -304,14 +333,20 @@ export class LabForkLaunchQueue<
     if (!standbyLive(run)) return
     const key = this.#engine.keyOf(runId)
     if (key === undefined) return
+    // Round 2 needs an independent boot whatever serves the other rounds, so a run with a VM template stocks both.
+    const grades = new Set(STOCKED_NEEDS.map(need => this.#engine.gradeOf(runId, run.started, key, need)))
+    for (const grade of grades) this.#bootStockOf(runId, run, key, grade)
+  }
+
+  #bootStockOf(runId: string, run: ReadyRun<S, K, F>, key: K, grade: ForkEntropyGrade): void {
     while (run.gate.kind === 'open') {
-      const sizing = this.#sizing(runId, run, key)
-      const stocked = forksIn(run, 'ready', 'launching')
+      const sizing = this.#sizing(runId, run, key, grade)
+      const stocked = stockOf(run, grade)
       const launching = this.#hostForks('launching')
       if (stocked >= sizing.depth || launching >= sizing.maxConcurrentBoots) return
       const alone = stocked + launching + this.#hostForks('reaping') === 0
       if (!sizing.bootFits && !alone) return
-      this.#boot(runId, run, key)
+      this.#boot(runId, run, key, grade)
     }
   }
 
@@ -321,50 +356,69 @@ export class LabForkLaunchQueue<
     return forks
   }
 
-  #sizing(runId: string, run: ReadyRun<S, K, F>, key: K): LabForkStandbySizing {
-    if (run.boot.kind === 'measured') {
-      const since = this.#engine.now() - run.boot.fastestMs
-      run.arrivals = run.arrivals.filter(at => at > since)
+  #sizing(
+    runId: string,
+    run: ReadyRun<S, K, F>,
+    key: K,
+    grade: ForkEntropyGrade,
+  ): LabForkStandbySizing {
+    const fastestMs = run.fastestBootMs.get(grade)
+    if (fastestMs !== undefined) {
+      const since = this.#engine.now() - fastestMs
+      run.arrivals = run.arrivals.filter(arrival => arrival.grade !== grade || arrival.at > since)
     }
-    return this.#engine.sizing(runId, run.started, key, {
+    const arrived = run.arrivals.filter(arrival => arrival.grade === grade).length
+    const waiting = run.waiters.filter(
+      waiter => this.#engine.gradeOf(runId, run.started, waiter.key, waiter.need) === grade,
+    )
+    return this.#engine.sizing(runId, run.started, key, grade, {
       armed: standbyLive(run),
-      waiting: run.waiters.length,
-      activeNonIdle: forksIn(run, 'checking', 'active'),
-      arrivalsInFastestBootWindow: run.boot.kind === 'measured' ? run.arrivals.length : 0,
-      stocked: forksIn(run, 'ready', 'launching'),
+      waiting: waiting.length,
+      activeNonIdle: gradedIn(run, grade, 'checking', 'active'),
+      arrivalsInFastestBootWindow: fastestMs === undefined ? 0 : arrived,
+      stocked: stockOf(run, grade),
       launching: this.#hostForks('launching'),
     })
   }
 
-  /** Take back the oldest idle explore fork whose caller lets go of it; its memory is back once it is reaped. */
-  #reclaimIdle(): boolean {
-    for (const [runId, run] of this.#runs) {
-      for (const [id, fork] of run.supply) {
-        if (fork.kind !== 'idle_explore') continue
-        const { key, lease } = fork
-        run.supply.set(id, { kind: 'active', key, lease }) // the offer is spent, whatever its caller answers
-        if (!fork.evict()) continue
-        idleReclaimed.publish({ runId, forkId: lease.universe.forkId })
-        void this.#owner.discard(runId, run, lease)
-        return true
-      }
-    }
-    return false
+  /** Whether `fork` serves `waiter` once it has booted, at the grade the run serves its need at now. */
+  #covers(
+    runId: string,
+    run: ReadyRun<S, K, F>,
+    waiter: ForkWaiter<K, F>,
+    fork: BootedFork<K, F> | GradedBoot<K>,
+  ): boolean {
+    if (fork.key.id !== waiter.key.id) return false
+    const wanted = this.#engine.gradeOf(runId, run.started, waiter.key, waiter.need)
+    const grade = gradeOfFork(fork)
+    if (grade === wanted) return true
+    // Clones asked for before the run lost its template still serve whoever needs fresh state alone.
+    return grade === 'template_clone' && waiter.need.kind === 'fresh_state'
+  }
+
+  /** The oldest waiting checkout that no boot in flight will serve. */
+  #uncovered(runId: string, run: ReadyRun<S, K, F>): ForkWaiter<K, F> | undefined {
+    const booting = [...run.supply.values()].filter(fork => fork.kind === 'launching')
+    return run.waiters.find(waiter => {
+      const at = booting.findIndex(fork => this.#covers(runId, run, waiter, fork))
+      if (at >= 0) booting.splice(at, 1)
+      return at < 0
+    })
   }
 
   // ---- Boots ----
 
-  #boot(runId: string, run: ReadyRun<S, K, F>, key: K): void {
+  #boot(runId: string, run: ReadyRun<S, K, F>, key: K, grade: ForkEntropyGrade): void {
     const id = ++this.#sequence
     const cancel = new AbortController()
-    run.supply.set(id, { kind: 'launching', key, cancel })
+    run.supply.set(id, { kind: 'launching', key, grade, cancel })
     inflightCharged.publish({ runId, launching: this.#hostForks('launching') })
     const signal = AbortSignal.any([run.life.lifetime.signal, cancel.signal])
     const startedAt = this.#engine.now()
     // Another run's caller may have woken this pass: the boot belongs to `run`.
     const settled = inRunContracts(run.life.contracts, () =>
-      this.#launch(runId, run, key, signal).then(outcome =>
-        this.#settle(runId, run, { id, key, startedAt }, outcome),
+      this.#launch(runId, run, key, grade, signal).then(outcome =>
+        this.#settle(runId, run, { id, key, grade, startedAt }, outcome),
       ),
     )
     hold(run.work, settled)
@@ -375,10 +429,11 @@ export class LabForkLaunchQueue<
     runId: string,
     run: ReadyRun<S, K, F>,
     key: K,
+    grade: ForkEntropyGrade,
     signal: AbortSignal,
   ): Promise<BootOutcome<F>> {
     try {
-      return await this.#engine.launch(runId, run.started, key, signal)
+      return await this.#engine.launch(runId, run.started, key, grade, signal)
     } catch (error) {
       if (!(error instanceof LabVolumeCloneError)) return { kind: 'failed', error }
       console.warn(`[lab] ${this.#engine.label} of run ${runId} refused: ${error.message}`)
@@ -389,7 +444,7 @@ export class LabForkLaunchQueue<
   #settle(
     runId: string,
     run: ReadyRun<S, K, F>,
-    boot: { readonly id: number; readonly key: K; readonly startedAt: number },
+    boot: SettledBoot<K>,
     outcome: BootOutcome<F>,
   ): void {
     const { id, key } = boot
@@ -400,23 +455,29 @@ export class LabForkLaunchQueue<
       run.supply.set(id, { kind: 'ready', key, lease })
       if (wanted) {
         const bootMs = this.#engine.now() - boot.startedAt
-        const fastestMs =
-          run.boot.kind === 'measured' ? Math.min(run.boot.fastestMs, bootMs) : bootMs
-        run.boot = { kind: 'measured', fastestMs }
+        const booted = lease.universe.entropy.kind
+        // A clone boot that fell back also paid for the failed clone: it is no measure of either grade.
+        if (booted === boot.grade)
+          run.fastestBootMs.set(
+            booted,
+            Math.min(run.fastestBootMs.get(booted) ?? Infinity, bootMs),
+          )
         run.gate = OPEN
       } else void this.#owner.discard(runId, run, lease)
-    } else if (wanted) this.#bootFailed(run, id, key, outcome)
+    } else if (wanted) this.#bootFailed(runId, run, boot, outcome)
     this.pump()
   }
 
   #bootFailed(
+    runId: string,
     run: ReadyRun<S, K, F>,
-    id: number,
-    key: K,
+    boot: SettledBoot<K>,
     fault: Exclude<BootOutcome<F>, { kind: 'launched' }>,
   ): void {
     run.gate = { kind: 'paused', cause: fault }
-    const at = run.waiters.findIndex(waiter => waiter.key.id === key.id)
+    const { id } = boot
+    const failed = { kind: 'launching', ...boot } as const
+    const at = run.waiters.findIndex(waiter => this.#covers(runId, run, waiter, failed))
     const waiter = run.waiters[at]
     if (waiter === undefined) return
     if (id < waiter.askedAt) {
@@ -453,10 +514,7 @@ export class LabForkLaunchQueue<
     try {
       handed = await this.#owner.handOver(runId, run, id, fork, servedFromOf(waiter, id), signal)
     } catch (error) {
-      if (signal.aborted && this.#owner.holds(runId, run.life)) {
-        run.supply.set(id, { kind: 'ready', key: fork.key, lease })
-        this.pump()
-      } else await this.#owner.discard(runId, run, lease)
+      await this.#owner.discard(runId, run, lease)
       return waiter.reject(error)
     }
     if (handed.kind === 'delivered') {
@@ -498,16 +556,4 @@ function servedFromOf(
 ): ForkServedFrom {
   if (bootedStock.has(id)) return 'ready_standby'
   return id < askedAt ? 'booting_standby' : 'cold_launch'
-}
-
-/** The oldest waiting checkout that no boot in flight on its template will serve. */
-function uncovered<K extends ForkTemplateKey, F extends PooledUniverse>(
-  run: Pick<ReadyRun<StartedUniverse, K, F>, 'supply' | 'waiters'>,
-): ForkWaiter<K, F> | undefined {
-  const booting = [...run.supply.values()].flatMap(f => (f.kind === 'launching' ? [f.key.id] : []))
-  return run.waiters.find(waiter => {
-    const at = booting.indexOf(waiter.key.id)
-    if (at >= 0) booting.splice(at, 1)
-    return at < 0
-  })
 }

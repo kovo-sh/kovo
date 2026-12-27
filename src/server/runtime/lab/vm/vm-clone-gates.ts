@@ -8,7 +8,6 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import type { IndependentBoot } from '../../../core/ports/fork-entropy.ts'
-import type { CleanS0Heap } from '../lab-fork-warm-pod.ts'
 import type { VmGuestClockReading } from './vm-guest-agent.ts'
 import type { TemplateIdentity } from './vm-template-store.ts'
 
@@ -120,8 +119,10 @@ export type CleanHeapOrigin =
   /** Woken from the template no round ever dialed. */
   | { readonly kind: 'snapshot_clone'; readonly gates: CloneGatesReceipt }
 
-/** A {@link CleanS0Heap} that names its evidence. Only {@link attestCleanS0Heap} mints one. */
-export interface AttestedCleanS0Heap extends CleanS0Heap {
+/** An app heap no round has dialed, with the evidence for it. Only {@link attestCleanS0Heap} mints one. */
+export interface AttestedCleanS0Heap {
+  readonly kind: 'clean_s0_heap'
+  readonly heapEpoch: 0
   readonly origin: CleanHeapOrigin
   readonly [CLEAN_HEAP]: true
 }
