@@ -269,7 +269,9 @@ function verdict(t: Twin = {}): string {
 function sealedTwin(t: Twin = {}) {
   const req = request(t)
   assert.ok(req.family === 'small_domain_transition' && 'crossTenant' in req)
-  const sealed = sealLedger(smallDomainSealedRun(req))
+  const run = smallDomainSealedRun(req)
+  assert.ok(run !== null)
+  const sealed = sealLedger(run)
   assert.ok(sealed !== null)
   const cited = req.effect.bodyKeyControl
   assert.ok(cited !== undefined)

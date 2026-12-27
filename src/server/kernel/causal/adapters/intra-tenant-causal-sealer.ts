@@ -33,7 +33,9 @@ import type { RoleWithheldEntitlement, SameRequestWithheldControl } from '../rol
 import type { VisibilityDenial } from '../visibility-denial.ts'
 import { visibilityDenialArms } from '../visibility-entitlement.ts'
 import {
+  mergeRunLedger,
   poisons,
+  roundWindowIds,
   settleCausalAuthz,
   type EntityTenantBinding,
   type IntraTenantBridgeControl,
@@ -207,7 +209,7 @@ export interface SmallDomainTransitionCausalRequest extends LedgerCited {
  * PGT5-K6: the host custody of a canary-less cross-tenant small-domain write. The third-tenant outsider and the
  * anonymous denial are the effect's own `outsiderControl` / `anonControl` (never cited twice); the owner's tenant
  * relative to the actor is host persona custody, and the run-wide grant provenance is REQUIRED (CE-03): the sealer
- * seals `[...runWide.priorRunExchanges, ...ledger]` as ONE projection.
+ * seals `mergeRunLedger(runWide.priorRunExchanges, ledger)` as ONE projection.
  */
 export interface CrossTenantSmallDomainCustody {
   readonly victimTenancy: PersonaTenancy
@@ -245,12 +247,12 @@ export type SmallDomainCausalRequest =
   | CrossTenantSmallDomainRequest
   | PlantedCrossTenantSmallDomainRequest
 
-/** The raw exchanges a small-domain request seals: a cross-tenant one seals its whole run (CE-03). */
+/** The raw exchanges a small-domain request seals: a cross-tenant one its whole run (CE-03; `null`: unmergeable). */
 export function smallDomainSealedRun(
   req: SmallDomainCausalRequest,
-): readonly RawFactExchangeInput[] {
+): readonly RawFactExchangeInput[] | null {
   return 'crossTenant' in req
-    ? [...req.crossTenant.runWide.priorRunExchanges, ...req.ledger]
+    ? mergeRunLedger(req.crossTenant.runWide.priorRunExchanges, req.ledger)
     : req.ledger
 }
 
@@ -480,7 +482,8 @@ function plantedRowNamed(row: PlantedRow): boolean {
 /**
  * R3-05: a host-planted row has no creation moment on the sealed run (its `create` is the owner's earliest served read
  * of the row), so the entity window `create..ownerBefore` misses any earlier grant. Mirroring the planted typed-state
- * delta, this vetoes any unnamed in-round poisoning exchange not surely after the anchor, and any unnamed run-wide one
+ * delta, this vetoes any unnamed in-round poisoning exchange (an interleaved sibling hop included, `roundWindowIds`)
+ * not surely after the anchor, and any unnamed run-wide one
  * (a clean client rejection aside) that may address or redirect onto the pk. The anchor's response must hold the
  * marker, and no sealed exchange outside the anchor's own principal may ever have sent it (the prober could have
  * written the value the owner reads back); an unreadable request plane fails closed.
@@ -499,6 +502,7 @@ function plantedSmallDomainMiss(
   const held = bodyText(p, anchor, 'response')
   if (held === null || !held.includes(row.plaintext)) return miss('planted_marker_unread')
   const marker = { kind: 'string', value: row.plaintext } as const
+  const inWindow = roundWindowIds(run, round)
   for (const arm of run) {
     const id = arm.fact.exchangeId
     const ctx = { arms: { x: anchor.fact.exchangeId, y: id }, groups: {} }
@@ -509,7 +513,10 @@ function plantedSmallDomainMiss(
       return miss('planted_marker_sent_by_non_owner')
     if (named.has(id) || !poisons(p, arm) || p.view.order(anchor.ref, arm.ref) === 'before')
       continue
-    if (round.has(id) || (!isCleanClientRejection(p, arm) && armMayTouchPlantedRow(p, arm, row.pk)))
+    if (
+      inWindow.has(id) ||
+      (!isCleanClientRejection(p, arm) && armMayTouchPlantedRow(p, arm, row.pk))
+    )
       return miss('planted_entity_pre_anchor_poisoned')
   }
   return null
