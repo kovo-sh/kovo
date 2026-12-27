@@ -455,9 +455,11 @@ export function fuzzScopedSeeds(
       lane: 'conservation',
       fixtures: corpus.conservation,
       mutators: CLEAN_TWIN_MUTATORS.filter(m =>
-        ['r305_bl_transient_400_refusal', 'r305_bl_held_serial_throttle'].includes(
-          mutatorCategoryOf(m.name),
-        ),
+        [
+          'r305_bl_transient_400_refusal',
+          'r305_bl_held_serial_throttle',
+          'r305_bv_own_object_twins',
+        ].includes(mutatorCategoryOf(m.name)),
       ),
       evaluate: evaluateFuzzSubject,
     },
