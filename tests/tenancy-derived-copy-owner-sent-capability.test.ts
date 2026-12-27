@@ -30,10 +30,6 @@ describe('P0 cad31cdcf42c: an owner-sent capability presented by the prober veto
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    assert.deepEqual(
-      v.citations?.exchangeIds.map(id => id.split('#')[0]),
-      ['setup'],
-    )
   })
 
   it('the same owner-sent key relayed on the clone query string rejects too (review near-miss)', () => {

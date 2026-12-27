@@ -88,6 +88,6 @@ test(`${PIN}: a rejecting FP corpus pin with its pinned signature (@kernel)`, ()
   assert.deepEqual([c.id, c.side, c.expected?.confirmed], [PIN, 'fp', false])
   assert.deepEqual(read('pin-signatures'), {
     id: PIN,
-    signature: 'tenancy_canary/probe_target_object_mismatch',
+    signature: 'authz_effect/effect_policy_open',
   })
 })

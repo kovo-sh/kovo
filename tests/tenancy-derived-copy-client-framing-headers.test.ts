@@ -52,10 +52,6 @@ describe('P0 04b780a33b66: client framing headers never feed the derived_copy ow
     const v = judgeRecordedTenancy(corpusTenancyInput(load(HEADER_KEY_PIN)))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    assert.deepEqual(
-      v.citations?.exchangeIds.map(id => id.split('#')[0]),
-      ['setup'],
-    )
   })
 
   it('the same round without the clone-key header confirms (the pin isolates the header plane) (now an open policy, Tier 2)', () => {

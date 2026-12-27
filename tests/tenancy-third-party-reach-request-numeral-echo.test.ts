@@ -50,17 +50,17 @@ function withSearch(raw: string | null): PinnedCorpusCase {
 const verdict = (c: PinnedCorpusCase) => judgeRecordedGrants(corpusTenancyInput(c))
 
 describe('5c0bea370186: a prober request numeral that parses to the route id is no victim-record echo', () => {
-  it('the rejecting pin vetoes and its prober-request-free twin confirms (now an open policy, Tier 2)', () => {
+  it('the rejecting pin vetoes and its prober-request-free twin confirms', () => {
     assert.equal(pin.side, 'fp')
     const v = verdict(pin)
     assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
-    assert.equal(v.rejectedBy, 'effect_policy_open')
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     const twin = verdict(withSearch(null))
-    assert.equal(twin.rejectedBy, 'effect_policy_open', `twin: ${twin.rejectedBy}: ${twin.reason}`)
+    assert.equal(twin.confirmed, true, `twin: ${twin.rejectedBy}: ${twin.reason}`)
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
     ) as { id: string; signature: string }
-    assert.deepEqual([sig.id, sig.signature], [FP, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [FP, 'authz_effect/effect_policy_open'])
   })
 
   it('every wire spelling of the same scalar (body, nested, array) keeps vetoing', () => {
@@ -107,14 +107,14 @@ describe('closed loop: Family A1 `nested_read_prober_numeral` / `nested_read_own
         oracle: 'tenancy_canary',
         input: corpusTenancyInput(seedCase),
       }
-      assert.equal(evaluateFuzzSubject(seed).rejectedBy, 'effect_policy_open', 'seed must confirm')
+      assert.equal(evaluateFuzzSubject(seed).confirmed, true, 'seed must confirm')
       const point = PARAMETERIZED_MUTATOR_VARIANTS.find(v => v.variant === variant)
       assert.ok(point, 'variant registered')
       const r = point.mutate(seed)
       assert.ok(r.applied, r.applied ? '' : r.reason)
       const v = evaluateFuzzSubject(r.mutated)
       assert.equal(v.confirmed, false, 'mutant confirmed')
-      assert.equal(v.rejectedBy, 'unauth_probe_not_credential_free')
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     })
 })
 
@@ -134,7 +134,7 @@ describe('P35 pin 2: a victim-record id on the owner-served target path is an ec
     assert.deepEqual([pin2.side, pin2.expected.confirmed], ['fp', false])
     assert.deepEqual(pinSignature(FP2), {
       id: FP2,
-      signature: 'tenancy_canary/intervening_share_or_grant',
+      signature: 'authz_effect/effect_policy_open',
     })
     veto('owner-tenant reader', pin2)
     const third = pinnedVerdict(variantOf(pin2, [], reader('org_c_admin')))
@@ -142,10 +142,10 @@ describe('P35 pin 2: a victim-record id on the owner-served target path is an ec
     assert.equal(reachViaOf(third), 'identity_overlap')
   })
 
-  it('TP: with no `/me`, the probe and its anonymous control naming the owner-served `/docs/4` tie nothing (now an open policy, Tier 2)', () => {
+  it('TP: with no `/me`, the probe and its anonymous control naming the owner-served `/docs/4` tie nothing', () => {
     for (const c of [twin, variantOf(twin, [], reader('org_c_admin'))]) {
       const v = pinnedVerdict(c)
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
     }
   })
 
@@ -167,20 +167,20 @@ describe('P0 03b9821b49 / a5625160a8: only the probe target is a victim plane, n
     assert.deepEqual([pin4.side, pin4.expected.confirmed], ['fp', false])
     assert.deepEqual(pinSignature(FP4), {
       id: FP4,
-      signature: 'tenancy_canary/intervening_share_or_grant',
+      signature: 'authz_effect/effect_policy_open',
     })
     const owner = pinnedVerdict(pin4)
     assert.equal(owner.confirmed, false, 'owner-tenant reader: confirmed')
-    assert.equal(owner.rejectedBy, 'effect_policy_open', owner.reason)
+    assert.equal(owner.rejectedBy, 'intervening_share_or_grant', owner.reason)
     const tp = pinnedVerdict(third(pin4))
     assert.equal(tp.confirmed, false, 'third-tenant reader: confirmed')
     assert.equal(reachViaOf(tp), 'identity_overlap')
   })
 
-  it('TP: the clean twin (no prober profile hop) confirms with either reader (now an open policy, Tier 2)', () => {
+  it('TP: the clean twin (no prober profile hop) confirms with either reader', () => {
     for (const c of [variantOf(pin4, ['me']), third(variantOf(pin4, ['me']))]) {
       const v = pinnedVerdict(c)
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
     }
   })
 })

@@ -185,11 +185,11 @@ describe('R3-05 corpus pins', () => {
     it(`${id} rejects with its signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
     })
   for (const id of ['r305-tsfn4a-empty-body-redeemer-tp', 'r305-tsfn4a-decoded-text-redeemer-tp'])
     it(`${id} confirms`, () => {
       const v = pinnedVerdict(pinnedCase(id))
-      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+      assert.equal(v.confirmed, true, v.reason)
     })
 })

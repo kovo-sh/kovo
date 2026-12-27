@@ -137,11 +137,11 @@ describe('P48 corpus pins', () => {
     it(`${id} rejects with its signed signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
     })
-  it('the readable text-only twin confirms (now an open policy, Tier 2)', () => {
+  it('the readable text-only twin confirms', () => {
     const v = pinnedVerdict(pinnedCase('r305-p48fhv-text-multipart-redeemer-tp'))
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.confirmed, true, v.reason)
   })
 })
 

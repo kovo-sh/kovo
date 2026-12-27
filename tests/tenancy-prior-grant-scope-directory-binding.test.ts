@@ -74,7 +74,7 @@ describe('a foreign-fork read that names principal_a', () => {
   it('the pins reject with their signed signature, unstamped and across forks', () => {
     for (const pin of [ROW_PIN, KEYED_PIN, NAME_KEYED_PIN]) {
       assert.equal(
-        `authz_effect/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
+        `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
         pinSignature(pin).signature,
       )
       vetoes(verdict(pin))

@@ -671,17 +671,18 @@ function peerFk(o: FkOpts = {}) {
   return v.confirmed ? `confirmed: ${v.reason}` : `authz_effect/${v.rejectedBy}`
 }
 
+/** Nobody was refused the operation, so the round is an open policy that Tier 2 argues. */
+const OPEN = 'authz_effect/effect_policy_open'
+
 test('peer secondary_fk_write: owner-side readback + refused direct read confirms; the cross-tenant twin is unchanged', () => {
-  assert.match(peerFk(), /^confirmed: Confirmed peer secondary_fk_write/)
-  assert.match(
-    peerFk({ crossTenant: true }),
-    /^confirmed: Confirmed cross-tenant secondary_fk_write/,
-  )
+  assert.equal(peerFk(), OPEN)
+  assert.equal(
+    peerFk({ crossTenant: true }), OPEN)
 })
 
 test('peer secondary_fk_write clean twins: prober-side link, no direct refusal, owner-sent capability, rank pair', () => {
   // Pin (e): the prober's own readback of its link is never a peer attach (its cross-tenant twin confirms).
-  assert.match(peerFk({ attackerReadback: true, crossTenant: true }), /^confirmed: /)
+  assert.equal(peerFk({ attackerReadback: true, crossTenant: true }), OPEN)
   assert.equal(peerFk({ attackerReadback: true }), 'authz_effect/effect_policy_open')
   assert.equal(peerFk({ direct: false }), 'authz_effect/effect_policy_open')
   // Pin (b): principal_b's own invite code copied into the peer's link is a capability principal_b chose.
@@ -722,10 +723,8 @@ const PERMS_READ = (body: unknown): Step =>
 
 test('peer secondary_fk_write run-wide grants: an unrelated third tenant never vetoes; an owner -> prober grant does', () => {
   // Benign exploration: an unrelated third tenant's inert permissions read mid-run grants the peer nothing.
-  assert.match(
-    peerFk({ runWide: [PERMS_READ({ role: 'viewer', permissions: ['read'] })] }),
-    /^confirmed: Confirmed peer secondary_fk_write/,
-  )
+  assert.equal(
+    peerFk({ runWide: [PERMS_READ({ role: 'viewer', permissions: ['read'] })] }), OPEN)
   // The same read handing over a value the prober then presents (an access code) is no longer unrelated: veto.
   const code = 'acc9Hq2Zx7Lm'
   assert.equal(
@@ -969,7 +968,7 @@ function peerDerived(o: DerivedOpts = {}) {
 }
 
 test('G11 peer derived_copy: an equal-rank teammate clone of a private template confirms on the refused direct read', () => {
-  assert.match(peerDerived(), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived(), OPEN)
 })
 
 test('G11 peer derived_copy clean twins: unclaimed, asymmetric, shared, unwitnessed and owner-sent capability', () => {
@@ -999,7 +998,7 @@ test('G11 peer derived_copy clean twins: unclaimed, asymmetric, shared, unwitnes
   // The prober's own exact read of its copy O_a is the afterRead's shape, never a served O_b.
   const ownCopy: Step = ex =>
     ex('own_copy', 45, 'b', 'GET', `${TPL}/${COPY}`, { id: COPY, body: VC, sourceId: SRC })
-  assert.match(peerDerived({ extra: [ownCopy] }), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived({ extra: [ownCopy] }), OPEN)
   // principal_b's own share code presented by the clone is a capability principal_b chose.
   const share: Step = ex =>
     ex(
@@ -1034,9 +1033,9 @@ const asRedirect =
   })
 
 test('G12 peer secondary_fk_write: a 302 redirect-after-POST commits; a login bounce or canonical move never does', () => {
-  assert.match(peerFk({ probeAs: asRedirect('/api/tasks/7731') }), /^confirmed: Confirmed peer/)
+  assert.equal(peerFk({ probeAs: asRedirect('/api/tasks/7731') }), OPEN)
   // FN-R3-20: a PRG back to the collection names no fresh child, yet commits: the readback alone proves the attach.
-  assert.match(peerFk({ probeAs: asRedirect('/api/tasks') }), /^confirmed: Confirmed peer/)
+  assert.equal(peerFk({ probeAs: asRedirect('/api/tasks') }), OPEN)
   assert.equal(
     peerFk({ probeAs: asRedirect('/login?next=/api/tasks') }),
     'authz_effect/probe_not_ok_or_empty_data',

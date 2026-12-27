@@ -60,7 +60,7 @@ describe('sibling-write slot shape keeps an own `__proto__` member of a parsed r
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
     ) as { id: string; signature: string }
-    assert.deepEqual([sig.id, sig.signature], [FP, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [FP, 'authz_effect/effect_policy_open'])
   })
 
   it('differing kind codes veto under `__proto__` (object or scalar) exactly as under an ordinary key', () => {

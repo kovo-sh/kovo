@@ -140,11 +140,11 @@ describe('P48 prior-grant scope corpus pins', () => {
     it(`${id} rejects with its signed signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
     })
-  it('the readable twin confirms (now an open policy, Tier 2)', () => {
+  it('the readable twin confirms', () => {
     const v = pinnedVerdict(pinnedCase('r305-p48pgs-comment-read-and-readable-upload-tp'))
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.confirmed, true, v.reason)
   })
 })
 

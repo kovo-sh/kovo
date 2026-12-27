@@ -226,10 +226,10 @@ describe('TSFN-3A corpus pins', () => {
     const id = 'r305-tsfn3a-unattested-member-seat-fp'
     const v = pinnedVerdict(pinnedCase(id))
     assert.equal(v.confirmed, false)
-    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(id).signature)
+    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
   })
-  it('its twin, an unattested listing nobody redeemed, confirms (now an open policy, Tier 2)', () => {
+  it('its twin, an unattested listing nobody redeemed, confirms', () => {
     const v = pinnedVerdict(pinnedCase('r305-tsfn3a-unattested-unredeemed-listing-tp'))
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.confirmed, true, v.reason)
   })
 })

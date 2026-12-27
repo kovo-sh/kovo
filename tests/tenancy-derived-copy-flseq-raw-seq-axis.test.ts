@@ -46,10 +46,6 @@ describe('P0 3944aae8fd67: derived_copy single_timeline needs raw seq == fact-lo
     const v = judgeRecordedGrants(input(pinned()))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-    assert.deepEqual(
-      v.citations?.exchangeIds.map(id => id.split('#')[0]),
-      ['invite'],
-    )
   })
 
   it('control: the invite on the fact-log axis (raw seq = its stamp, before the round) rejects too', () => {

@@ -278,7 +278,7 @@ describe('P28-K1 corpus pin', () => {
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
     ) as { id: string; signature: string }
-    assert.deepEqual([sig.id, sig.signature], [FP, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [FP, 'authz_effect/effect_policy_open'])
   })
 
   it('a probe body or header personalized to the prober (`viewerId: 1`) is no record echo and keeps vetoing', () => {

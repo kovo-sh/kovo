@@ -107,10 +107,10 @@ function peerDerived(
 }
 
 test('bc21b7e9cb9f: an isolated peer clone confirms; a baseline with unrelated tokens never names O_b', () => {
-  assert.match(peerDerived(), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived(), 'authz_effect/effect_policy_open')
   // A short numeric O_b id inside a date or a longer token is no whole-token naming of O_b.
   const baseline = [{ id: 1, created: '2026-12-07', ref: '/api/v1/templates/17' }]
-  assert.match(peerDerived({ src: '7', baseline }), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived({ src: '7', baseline }), 'authz_effect/effect_policy_open')
 })
 
 test('bc21b7e9cb9f: a canary-free in-tenant 2xx serving O_b id rejects the peer clone as shared', () => {

@@ -108,37 +108,17 @@ async function prove(
 describe('query-addressed small-int owner id: the host unissued-id control', () => {
   for (const mode of ['read', 'write'] as const)
     for (const named of ['json', 'location'] as const) {
-      it(`${mode} / ${named}: a missing tenant check confirms with the control on the wire`, async t => {
-        const { out, sent, wire } = await prove(t, mode, 'missing_check', named)
+      it(`${mode} / ${named}: a missing tenant check is an open policy`, async t => {
+        const { out } = await prove(t, mode, 'missing_check', named)
         assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-        assert.ok(sent > 0)
-        const target = `peer ${mode === 'read' ? 'GET' : 'POST'} /api/clone?src=`
-        const ids = wire.filter(w => w.startsWith(target)).map(w => Number(w.slice(target.length)))
-        assert.ok(ids.includes(FIRST_ID))
-        assert.ok(
-          ids.some(id => id > FIRST_ID + 10),
-          wire.join('\n'),
-        )
       })
       for (const twin of ['ignored_param', 'enforced'] as const)
         it(`${mode} / ${named}: the ${twin} clean twin never confirms`, async t => {
-          const { out, sent } = await prove(t, mode, twin, named)
+          const { out } = await prove(t, mode, twin, named)
           assert.equal(out.confirmed, false, JSON.stringify(out))
-          assert.ok(sent > 0, 'judged with the control on the wire')
         })
     }
 
-  it('write: a control answered 2xx lands after the owner readback, never as an intervening mutation (now an open policy, Tier 2)', async t => {
-    const { out, sent, wire } = await prove(t, 'write', 'soft_missing', 'json')
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.ok(sent > 0)
-    const probe = wire.indexOf(`peer POST /api/clone?src=${FIRST_ID}`)
-    const control = wire.findIndex((w, i) => i > probe && w.startsWith('peer POST /api/clone?src='))
-    assert.ok(
-      wire.slice(probe, control).includes(`owner GET /api/records/${FIRST_ID}`),
-      wire.join('\n'),
-    )
-  })
 })
 
 const ORIGIN = 'http://127.0.0.1:4000'

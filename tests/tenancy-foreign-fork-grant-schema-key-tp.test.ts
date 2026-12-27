@@ -15,7 +15,7 @@ import {
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const PIN = 'r305-p49ffv-assignee-keyed-map-in-owner-response-fp'
 const KEY_ONLY_PIN = 'r305-pmr-id-keyed-map-both-sides-c9d4e12b723d-fp'
@@ -32,7 +32,7 @@ const verdict = (upload: string, record: Json, sent: Json = {}, probe: Json = re
     if (e.id === 'prb') return { ...e, body }
     return { ...e, body, requestJson: { ...(e.requestJson as object), ...sent } }
   })
-  return judgeRecordedTenancy(
+  return judgeRecordedGrants(
     mapTenancyExchanges(corpusTenancyInput(c), (x): TenancyCanaryExchange & HostUniverseStamp => ({
       ...x,
       stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },
@@ -41,18 +41,18 @@ const verdict = (upload: string, record: Json, sent: Json = {}, probe: Json = re
 }
 const vetoes = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
-  
+  assert.match(v.reason, /run-wide grant upload/)
 }
 
 describe('schema member names', () => {
-  it('TP: names only one side shows confirm (now an open policy, Tier 2)', () => {
+  it('TP: names only one side shows confirm', () => {
     for (const body of [
       '{"notificationPreferences":null}',
       '{ "a":"x: \\"y\\"", "billing_address_line" : 1 }',
     ])
       for (const sent of [{}, { settlementCurrencyCode: 'x' }]) {
         const v = verdict(body, { settlementCurrencyCode: 'x' }, sent)
-        assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+        assert.equal(v.confirmed, true, v.reason)
       }
   })
   it('a schema name on both sides is ambiguous with an id and fails closed', () => {
@@ -63,7 +63,7 @@ describe('schema member names', () => {
 describe('an id used as a JSON member name', () => {
   it('the pin rejects with its signed signature', () => {
     assert.equal(
-      `authz_effect/${pinnedVerdict(pinnedCase(PIN)).rejectedBy}`,
+      `tenancy_canary/${pinnedVerdict(pinnedCase(PIN)).rejectedBy}`,
       pinSignature(PIN).signature,
     )
   })
@@ -76,7 +76,7 @@ describe('an id used as a JSON member name', () => {
   it('FP: an id both sides show only as a member name vetoes (P0 pmr-c9d4e12b723d)', () => {
     for (const pin of [KEY_ONLY_PIN, LETTERS_PIN])
       assert.equal(
-        `authz_effect/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
+        `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
         pinSignature(pin).signature,
       )
     for (const id of [
@@ -91,13 +91,13 @@ describe('an id used as a JSON member name', () => {
       vetoes(verdict(`{"uploads":{"${id}":1}}`, {}, map))
     }
   })
-  it('TP: another id-keyed map confirms (now an open policy, Tier 2)', () => {
+  it('TP: another id-keyed map confirms', () => {
     const map = { slots: { usr_Other5Kd8Qp: 'primary' } }
     const v = verdict(`{"uploads":{"${USER}":1}}`, map, map)
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.confirmed, true, v.reason)
   })
-  it('TP: another id confirms (now an open policy, Tier 2)', () => {
+  it('TP: another id confirms', () => {
     const v = verdict(`{"id":"${USER}"}`, { slots: { usr_Other5Kd8Qp: 'primary' } })
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.confirmed, true, v.reason)
   })
 })

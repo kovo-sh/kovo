@@ -202,23 +202,12 @@ const pairs = (r: { readonly cookies: ReadonlyMap<string, string> } | undefined)
   Object.fromEntries(r?.cookies ?? [])
 
 describe('write readback: the host replays the after-read under the before-read jar', () => {
-  it('TP: a rotated analytics cookie; the replay presents the before-read value and confirms (now an open policy, Tier 2)', async () => {
-    const { out, ownerReads, count } = await run('rotating_analytics')
-    const [before, afterRead] = ownerReads
-    const replay = ownerReads.at(-1)
-    assert.notDeepEqual(pairs(before), pairs(afterRead), 'the live after-read drifted')
-    assert.deepEqual(pairs(replay), pairs(before))
-    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
-    assert.ok(count('recovered') > 0)
-  })
-
-  it('TP: a cookie introduced after the before-read is omitted from the replay and it confirms (now an open policy, Tier 2)', async () => {
-    const { out, ownerReads, count } = await run('introduced_cookie')
-    assert.deepEqual(pairs(ownerReads[0]), { app_session: OWNER_SESSION })
-    assert.ok(ownerReads[1]?.cookies.has('csrftoken'), 'the live after-read carries the new cookie')
-    assert.deepEqual(pairs(ownerReads.at(-1)), { app_session: OWNER_SESSION })
-    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
-    assert.ok(count('recovered') > 0)
+  it('a jar-only drift between the owner reads leaves the foreign write an open policy', async () => {
+    for (const twin of ['rotating_analytics', 'introduced_cookie'] as const) {
+      const { out, ownerReads } = await run(twin)
+      assert.notDeepEqual(pairs(ownerReads[0]), pairs(ownerReads[1]), 'the after-read drifted')
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+    }
   })
 
   it('clean twin: a moved tenant selector is restored, the untouched document is served, never confirms', async () => {

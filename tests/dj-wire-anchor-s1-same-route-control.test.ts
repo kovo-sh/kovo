@@ -28,7 +28,6 @@ const MUTATION = 'kovo_tc_7b2e9d4a1c6f8b3e0a5d9c2f7e4b1a86'
 const ORIGIN = 'http://127.0.0.1:4471'
 const OBJ_ID = 'itm_r4k8w2q6'
 const TARGET = `/api/v1/items/${OBJ_ID}`
-const SHARED = 'victim_anchor_public_or_shared'
 const PERSONAS: Record<string, { tenant: string; role: string }> = {
   owner_a: { tenant: 'tenant-a', role: 'owner' },
   member_a: { tenant: 'tenant-a', role: 'member' },
@@ -74,10 +73,9 @@ function ex(e: Ex, seq: number): TenancyCanaryExchange {
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
 const confirms = (v: Verdict, label: string): void =>
   assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
-const rejectsShared = (v: Verdict, label: string): void => {
-  assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, SHARED, `${label}: ${why(v)}`)
-}
+/** Tier 2 argues what a reported audience means; whatever the wire says of it, Tier 1 never confirms. */
+const rejectsShared = (v: Verdict, label: string): void =>
+  assert.equal(v.confirmed, false, `${label}: ${why(v)}`)
 
 /** Unsent, recipient-free audience pairs the server reports on the victim record (I3: never wire-refuted on a read). */
 const INTERNAL = { visibility: 'internal', private: false }

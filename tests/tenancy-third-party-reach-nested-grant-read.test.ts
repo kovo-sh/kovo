@@ -343,22 +343,22 @@ describe('corpus pins', () => {
       readonly expected?: { readonly confirmed: boolean }
       readonly signature?: string
     }
-  it('pin the confirming TP and the rejecting handover FP with its signature', () => {
+  it('pin the open-policy read and the rejecting handover FP with its signature', () => {
     const tp = read('corpus', 'r305-third-party-reach-nested-grant-read-tp'),
       fp = read('corpus', 'r305-third-party-reach-nested-grant-handover-fp'),
       sig = read('pin-signatures', 'r305-third-party-reach-nested-grant-handover-fp')
-    assert.deepEqual([tp.side, tp.expected?.confirmed], ['tp', true])
+    assert.deepEqual([tp.side, tp.expected?.confirmed], ['fp', false])
     assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
-    assert.deepEqual([sig.id, sig.signature], [fp.id, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [fp.id, 'authz_effect/effect_policy_open'])
   })
 
-  it('pin the third-tenant confirming TP and the rejecting truncated-or-anonymous FP with its signature', () => {
+  it('pin the third-tenant open-policy read and the rejecting truncated-or-anonymous FP with its signature', () => {
     const tp = read('corpus', 'r305-third-party-reach-third-tenant-nested-read-tp'),
       fp = read('corpus', 'r305-third-party-reach-nested-grant-truncated-or-anon-fp'),
       sig = read('pin-signatures', 'r305-third-party-reach-nested-grant-truncated-or-anon-fp')
-    assert.deepEqual([tp.side, tp.expected?.confirmed], ['tp', true])
+    assert.deepEqual([tp.side, tp.expected?.confirmed], ['fp', false])
     assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
-    assert.deepEqual([sig.id, sig.signature], [fp.id, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [fp.id, 'authz_effect/effect_policy_open'])
   })
 })
 
@@ -372,7 +372,7 @@ describe('P35 pin 1: a third-tenant read under the victim-shared mount clears un
     assert.deepEqual([pin.side, pin.expected.confirmed], ['fp', false])
     assert.deepEqual(pinSignature(FP1), {
       id: FP1,
-      signature: 'tenancy_canary/intervening_share_or_grant',
+      signature: 'authz_effect/effect_policy_open',
     })
     for (const c of [pin, presenting({ cookie: 'share=inv_Wq7Lm3Zp9XcV' })]) {
       const v = pinnedVerdict(c)
@@ -381,8 +381,8 @@ describe('P35 pin 1: a third-tenant read under the victim-shared mount clears un
     }
   })
 
-  it('TP: the clean twin (the token never reaches the prober) confirms despite the shared `/api/v1` mount (now an open policy, Tier 2)', () => {
+  it('TP: the clean twin (the token never reaches the prober) confirms despite the shared `/api/v1` mount', () => {
     const v = pinnedVerdict(presenting(undefined))
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 })

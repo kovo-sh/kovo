@@ -145,7 +145,7 @@ test('peer FK: a direct read the owner is refused too is no isolation witness (P
 })
 
 test('peer FK: the refused direct read credits beside the owner success on the same read', () => {
-  assert.match(verdict({ ownerDirect: 200 }), /^confirmed: Confirmed peer secondary_fk_write/)
+  assert.equal(verdict({ ownerDirect: 200 }), 'authz_effect/effect_policy_open')
 })
 
 test('peer FK: a prober success on the same read contradicts its refusal', () => {

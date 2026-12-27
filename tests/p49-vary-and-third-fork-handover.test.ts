@@ -17,7 +17,6 @@ import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
 const CANARY = 'kovo_tc_5b1e8d3f7a2c9046e8b1d7f3a5c20e64'
@@ -200,18 +199,18 @@ describe('corpus pins', () => {
   it('the relayed pass rejects with its signed signature, unstamped and across three forks', () => {
     const id = 'r305-p49vary-relayed-pass-through-fork-read-fp'
     assert.equal(
-      `authz_effect/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
+      `tenancy_canary/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
       pinSignature(id).signature,
     )
     const forks: Readonly<Record<string, string>> = { catalog: 'fork-a', lookup: 'fork-c' }
-    const v = judgeRecordedTenancy(
+    const v = judgeRecordedGrants(
       mapTenancyExchanges(corpusTenancyInput(pinnedCase(id)), (x): Hop => ({
         ...x,
         stateUniverse: { kind: 'fork', forkId: forks[x.exchangeId ?? ''] ?? 'fork-b' },
       })),
     )
     assert.equal(v.confirmed, false)
-    
+    assert.match(v.reason, /run-wide grant catalog/)
   })
   it('the shared cache validator confirms', () => {
     confirms(pinnedVerdict(pinnedCase('r305-p49vary-shared-validator-role-read-tp')))

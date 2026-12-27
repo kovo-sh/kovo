@@ -336,7 +336,7 @@ describe('P38 slice 1a: the witness id is vetted under its own mint scope, then 
     const c = read('corpus') as unknown as PinnedCorpusCase
     assert.deepEqual(read('pin-signatures'), {
       id,
-      signature: 'tenancy_canary/victim_object_binding_missing',
+      signature: 'authz_effect/effect_policy_open',
     })
     assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
     const v = verdict(c)

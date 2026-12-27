@@ -395,13 +395,13 @@ describe('S1 corpus pin', () => {
       [fp.side, fp.expected?.confirmed, tp.side, tp.expected?.confirmed],
       ['fp', false, 'tp', true],
     )
-    assert.deepEqual([sig.id, sig.signature], [id, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [id, 'authz_effect/effect_policy_open'])
   })
   it('pins the rejecting non-guest redirect / GET role action FP with its signature', () => {
     const id = 'r305-dj-rg-s1-non-guest-redirect-and-get-role-action-fp'
     const fp = read('corpus', id),
       sig = read('pin-signatures', id)
     assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
-    assert.deepEqual([sig.id, sig.signature], [id, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [id, 'authz_effect/effect_policy_open'])
   })
 })

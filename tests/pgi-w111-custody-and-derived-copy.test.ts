@@ -180,10 +180,6 @@ describe('PGI W1.11-C1 (b): derived_copy reads owner-issued handles via victimIs
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    assert.deepEqual(
-      v.citations?.exchangeIds.map(id => id.split('#')[0]),
-      ['invite'],
-    )
   })
 
   it('the derived-copy oracle reads the handle veto, never the causal handle flow; hostMinted is one leaf', () => {

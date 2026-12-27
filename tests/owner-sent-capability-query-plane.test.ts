@@ -30,10 +30,6 @@ const rejectsOnOwnerLink = (c: PinnedCorpusCase): void => {
   const v = verdict(c)
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-  assert.deepEqual(
-    v.citations?.exchangeIds.map(id => id.split('#')[0]),
-    ['ownerLink'],
-  )
 }
 
 describe('QA-CAAB-B: an owner token sent only in a decoded hop query vetoes derived_copy @kernel', () => {

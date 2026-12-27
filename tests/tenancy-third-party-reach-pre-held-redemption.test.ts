@@ -111,13 +111,13 @@ describe('P0 6d7b788f41 corpus pin', () => {
     const c = pinnedCase(FP)
     for (const v of [pinnedVerdict(c), pinnedVerdict(variantOf(c, ['inbox']))]) {
       assert.equal(v.confirmed, false)
-      assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(FP).signature)
+      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(FP).signature)
     }
   })
   it('a redirecting magic link rejects with its signature and confirms without the link hop', () => {
     const v = pinnedVerdict(pinnedCase(LINK))
     assert.equal(v.confirmed, false)
-    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(LINK).signature)
+    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(LINK).signature)
     confirms('no link', pinnedVerdict(variantOf(pinnedCase(LINK), ['redeem'])))
   })
   it('confirms once the redemption is gone, as does the noisy-TP pin beside it', () => {

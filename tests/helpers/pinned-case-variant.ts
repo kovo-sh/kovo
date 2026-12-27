@@ -10,6 +10,7 @@ import {
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './recorded-tenancy-round.ts'
 
 type CorpusExchange = PinnedCorpusCase['exchanges'][number]
@@ -49,8 +50,12 @@ export function variantOf(
   }
 }
 
-/** The kernel verdict of a pinned case (the exact input `tests/kernel-parity-pin.test.ts` feeds). */
-export const pinnedVerdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
+/** What the grant and handle vetoes say of a pinned case (the exact input `tests/kernel-parity-pin.test.ts` feeds). */
+export const pinnedVerdict = (c: PinnedCorpusCase) => judgeRecordedGrants(corpusTenancyInput(c))
+
+/** The signature the live judge gives a pinned case, as `pin-signatures` records it. */
+export const pinnedLiveSignature = (c: PinnedCorpusCase): string =>
+  `authz_effect/${judgeRecordedTenancy(corpusTenancyInput(c)).rejectedBy}`
 
 /** The committed `tests/parity/pin-signatures/<id>.json` signature. */
 export function pinSignature(id: string): { readonly id: string; readonly signature: string } {

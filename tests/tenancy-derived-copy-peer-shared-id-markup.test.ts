@@ -120,9 +120,9 @@ test('bc21b7e9cb9f review: a markup-embedded or joined-list O_b id in a JSON str
 })
 
 test('bc21b7e9cb9f review: dates and longer ids still never name a short O_b id', () => {
-  assert.match(peerDerived(), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived(), 'authz_effect/effect_policy_open')
   const baseline = [
     { id: 1, created: '2026-12-07 08:17', ref: '<a href="/t/17">x</a>', tags: '17,27' },
   ]
-  assert.match(peerDerived({ src: '7', baseline }), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived({ src: '7', baseline }), 'authz_effect/effect_policy_open')
 })

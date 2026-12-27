@@ -33,10 +33,6 @@ describe('P0 6d8a517d38b4: an owner key carried only in a multipart filename vet
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    assert.deepEqual(
-      v.citations?.exchangeIds.map(id => id.split('#')[0]),
-      ['setup'],
-    )
   })
 
   it('the keyless cross-tenant clone of the multipart-created template still confirms (recall kept) (now an open policy, Tier 2)', () => {

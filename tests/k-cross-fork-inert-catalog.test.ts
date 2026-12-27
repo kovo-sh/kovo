@@ -119,11 +119,11 @@ describe('P46 corpus pins', () => {
   it('the cross-fork seeded invite rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(FP))
     assert.equal(v.confirmed, false)
-    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(FP).signature)
+    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(FP).signature)
   })
-  it('the inert catalog read of pre-held words confirms (now an open policy, Tier 2)', () => {
+  it('the inert catalog read of pre-held words confirms', () => {
     const v = pinnedVerdict(pinnedCase(TP))
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.confirmed, true, v.reason)
   })
 })
 
