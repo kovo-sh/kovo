@@ -32,6 +32,8 @@ import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-
 import { deferredResult } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
+const GREEN_MAIN = async () => ({ kind: 'green', main: 'f'.repeat(40) }) as const
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // The untyped queue module (its .d.mts declares the public surface only).
 const q = {
@@ -384,7 +386,7 @@ test('(3) an unverified ticket queued behind others re-checks before it leads, w
   assert.match(summaries()[1]!, /only=unverified unverified_rechecked=2$/)
 })
 
-test('(4) an emergency unverified ticket still claims alone at once, never parked behind a re-check', t => {
+test('(4) an emergency unverified ticket still claims alone at once, never parked behind a re-check', async t => {
   const { file } = queueOf(t, [
     { branch: 'agents/gating', preEnqueue: UNVERIFIED, state: 'in_flight', claimedBy: process.pid },
     { branch: 'agents/v1', preEnqueue: VERIFIED },
@@ -396,8 +398,9 @@ test('(4) an emergency unverified ticket still claims alone at once, never parke
     },
   ])
   const checked: string[] = []
-  recheckUnverifiedTickets({
+  await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: 'f'.repeat(40),
     say: () => {},
     check: h => {

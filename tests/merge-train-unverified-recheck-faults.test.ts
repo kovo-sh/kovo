@@ -18,6 +18,8 @@ import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { deferredResult, recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-recheck.mts'
 
+const GREEN_MAIN = async () => ({ kind: 'green', main: 'f'.repeat(40) }) as const
+
 const q = {
   ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
   ...(await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)),
@@ -62,11 +64,12 @@ function unverifiedQueue(t: TestContext, n: number) {
 const entry = (file: string, branch: string): Entry =>
   (q.readQueue(file).entries as Entry[]).find(e => e.branch === branch)!
 
-test('an unreadable verdict row after a re-check leaves the queued ticket unverified, never ejected', t => {
+test('an unreadable verdict row after a re-check leaves the queued ticket unverified, never ejected', async t => {
   const { dir, file, branches } = unverifiedQueue(t, 1)
   const lines: string[] = []
-  const tally = recheckUnverifiedTickets({
+  const tally = await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: MAIN,
     say: l => lines.push(l),
     check: () => FAIL,
@@ -88,7 +91,7 @@ test('an unreadable verdict row after a re-check leaves the queued ticket unveri
   assert.doesNotMatch(rows, /ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL/)
 })
 
-test('an emergency critical unverified ticket stays claimable by the emergency lane during the pass', t => {
+test('an emergency critical unverified ticket stays claimable by the emergency lane during the pass', async t => {
   const { file, branches } = unverifiedQueue(t, 2)
   const [emergency, other] = branches as [string, string]
   q.withQueue(file, (s: { entries: Entry[] }) => {
@@ -98,8 +101,9 @@ test('an emergency critical unverified ticket stays claimable by the emergency l
   })
   const seen: string[] = []
   let claimableDuringPass: boolean | null = null
-  recheckUnverifiedTickets({
+  await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: MAIN,
     say: () => {},
     flake: () => ({ kind: 'still-failing', files: [], detail: '' }),
@@ -115,12 +119,13 @@ test('an emergency critical unverified ticket stays claimable by the emergency l
 })
 
 for (const reason of ['host-deps', 'node-runtime'] as const)
-  test(`a ${reason} host fault leaves the queued ticket unverified, never failed for the repair sweep`, t => {
+  test(`a ${reason} host fault leaves the queued ticket unverified, never failed for the repair sweep`, async t => {
     const { dir, file, branches } = unverifiedQueue(t, 1)
     let retried = 0
     const recheck = (check: () => PreEnqueueResult) =>
       recheckUnverifiedTickets({
         file,
+        mainHealth: GREEN_MAIN,
         mainSha: MAIN,
         say: () => {},
         flake: () => {
@@ -129,7 +134,12 @@ for (const reason of ['host-deps', 'node-runtime'] as const)
         },
         check,
       })
-    const tally = recheck(() => ({ ...FAIL, reason, failedFiles: [], firstError: 'node is off' }))
+    const tally = await recheck(() => ({
+      ...FAIL,
+      reason,
+      failedFiles: [],
+      firstError: 'node is off',
+    }))
     assert.deepEqual([tally.refused, tally.stillUnverified, retried], [0, 1, 0])
     const e = entry(file, branches[0]!)
     assert.equal(e.state, 'queued')
@@ -139,6 +149,6 @@ for (const reason of ['host-deps', 'node-runtime'] as const)
     })
     assert.equal(existsSync(join(dir, 'dispatch-rejections.jsonl')), false)
     // The next pass still refuses a real FAIL of the same head: the fault hides no verdict.
-    assert.equal(recheck(() => FAIL).refused, 1)
+    assert.equal((await recheck(() => FAIL)).refused, 1)
     assert.equal(entry(file, branches[0]!).state, 'failed')
   })

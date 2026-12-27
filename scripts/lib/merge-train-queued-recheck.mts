@@ -55,6 +55,7 @@ import {
 } from './merge-infra-verdict.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { MergeInfraFault } from './merge-train-thrown-fail.mts'
+import { sharedMainHealth } from './main-health-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import {
   foldTypecheckGroup,
@@ -621,6 +622,11 @@ function recheckUnverified(o: { repo: string; file: string; env: Env }, mainSha:
     file: o.file,
     mainSha,
     say,
+    mainHealth: () =>
+      sharedMainHealth({
+        ...{ repoRoot: o.repo, env: o.env as NodeJS.ProcessEnv, warmBuildInfo: undefined, say },
+        abort: { children: new Set() },
+      }),
     check: h =>
       runPlacedPreEnqueueCheck(
         { repoRoot: o.repo, branch: h.branch, sha: h.sha, skip: false },
@@ -692,7 +698,7 @@ async function recheckQueue(o: {
     const detail = v.detail.replace(/\s*\n\s*/g, ' | ')
     process.stdout.write(`${head}${settle(t, v, mainSha, o.file)} ${detail}\n`)
   })
-  const rechecked = recheckUnverified(o, mainSha) // unverified tickets left queued re-run their check
+  const rechecked = await recheckUnverified(o, mainSha) // unverified tickets left queued re-run their check
   if (jobs.length > 0) {
     const row = groupPrecheckRow({
       at: new Date().toISOString(),
@@ -715,7 +721,7 @@ async function recheckQueue(o: {
   return counts.error ? 1 : 0
 }
 
-function main(argv: readonly string[]): Promise<number> {
+async function main(argv: readonly string[]): Promise<number> {
   const flags = new Map<string, string>()
   for (let i = 0; i < argv.length; i += 2) flags.set(argv[i]!, argv[i + 1] ?? '')
   const need = (k: string) => {
@@ -738,11 +744,11 @@ function main(argv: readonly string[]): Promise<number> {
     throw new Error(`--only: expected 'unverified', got ${JSON.stringify(only)}`)
   // The unverified re-check alone (merge-train-standing-consumer.mts `onQueue`): a new unverified head, no landing.
   const mainSha = mustGit(o.repo, ['rev-parse', '--verify', `${o.base}^{commit}`], o.env)
-  const n = recheckUnverified(o, mainSha).started
+  const n = (await recheckUnverified(o, mainSha)).started
   process.stdout.write(
     `queued-recheck: base=${mainSha.slice(0, 12)} only=unverified unverified_rechecked=${n}\n`,
   )
-  return Promise.resolve(0)
+  return 0
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
