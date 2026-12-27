@@ -32,7 +32,8 @@ import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import { pathWithoutDeclaredWords, type DeclaredRouteReader } from './declared-route-words.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
-import { decodedRequestOf, objectArgsOf, requestTextOf, responseLeavesOf } from './wire-facts.ts'
+import { responseLeavesOf } from './wire-answer.ts'
+import { decodedRequestOf, objectArgsOf, requestTextOf } from './wire-request.ts'
 
 /** Where one exchange ran: the live target, one lab fork, or nowhere the host attests. */
 export type StateUniverse = NonNullable<KisFact['stateUniverse']>

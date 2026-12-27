@@ -5,6 +5,8 @@
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { NO_DECLARED_ROUTES } from './declared-route-words.ts'
+import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
 import { decodedRequestOf } from './wire-request.ts'
 import { statusMayHaveLanded, responseLeavesOf } from './wire-answer.ts'
 
@@ -100,13 +102,16 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
 export interface PriorRunExchanges {
   /** Served state changes by a principal that touch the probed object or its actor (a possible active grant). */
   readonly touching: readonly KisFact[]
-  /** Run-wide siblings with no recorded tie to the probe. */
+  /** Run-wide siblings with no recorded tie to the probe, or whose fork the probe never saw. */
   readonly unrelated: readonly KisFact[]
 }
 
 /**
  * Surfacing (never crediting): a run-wide state change that names an id the probe names, returns one, or names the
  * probe actor is shown to the attorney, whatever the kernel's reject code (so the brief never reveals that code).
+ *
+ * Forks of one snapshot hand out the same sequential ids, so a write on a fork the probe is attested off names another
+ * object under the same id. It counts only when it may have handed a value to an exchange that is not itself foreign.
  */
 export function priorRunExchangesOf(snapshot: KernelInputSnapshotV1): PriorRunExchanges {
   const cited = claimReferencedIds(snapshot)
@@ -115,11 +120,14 @@ export function priorRunExchangesOf(snapshot: KernelInputSnapshotV1): PriorRunEx
   const siblings = snapshot.facts.filter(f => runWide.has(f.exchangeId))
   if (probe === undefined) return { touching: [], unrelated: siblings }
   const reach = probeReachOf(snapshot, probe)
+  const near = snapshot.facts.filter(f => !ranOnForeignFork(f, [probe]))
+  // No route is declared here: a path word the foreign write showed counts as handed over (the write stays shown).
+  const reachedProbe = (f: KisFact): boolean => mayHaveReached(f, near, NO_DECLARED_ROUTES)
   const touches = (f: KisFact): boolean => {
     if (!statusMayHaveLanded(f.status)) return false
     if (f.origin !== probe.origin) return false
     if (decodedRequestOf(f).isReadOperation && f.isShareOrGrantMutation !== true) return false
-    return reach.actor(f) || reach.object(f)
+    return (reach.actor(f) || reach.object(f)) && reachedProbe(f)
   }
   const touching = siblings.filter(touches)
   const shown = new Set(touching)
