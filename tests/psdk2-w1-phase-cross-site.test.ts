@@ -294,6 +294,14 @@ describe('kovo.bind slots', () => {
       aliased.some(a => a.endsWith('ExchangeId')),
       'the registry still declares them',
     )
+    // Only those fields go: every public synonym (`transition` for `probe`) still binds.
+    for (const m of modes) {
+      const synonyms = Object.values(m.roleAliases).flat()
+      for (const name of synonyms.filter(a => !a.endsWith('ExchangeId')))
+        assert.ok(modeRoles(m).includes(name), name)
+    }
+    for (const name of ['transition', 'baselineDenied', 'variedAllowed', 'recheckDenied'])
+      assert.ok(SINGLE_SLOTS.has(name), name)
     for (const role of modes.flatMap(m => [...m.requiredRoles, ...m.optionalRoles]))
       assert.ok(
         modes.some(m => modeRoles(m).includes(role)),

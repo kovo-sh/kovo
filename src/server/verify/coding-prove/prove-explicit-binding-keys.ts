@@ -2,7 +2,8 @@
  * The closed `kovo.bind` slot vocabulary (`layer: verify`, selection only) of `prove-explicit-bindings.ts`: the
  * single-exchange slots, the multi-exchange array slots and the control slot spellings. The single slots are DERIVED:
  * every role an `ORACLE_SPEC_REGISTRY` mode names (`modeRoles`: required, optional, chronology and v8 control / probe
- * roles, and an alias that is itself such a role), the `economic_conservation` readback slots (`prove-econ-slot-roles.ts`, derived from the kernel's
+ * roles, and every role synonym but a kernel request field),
+ * the `economic_conservation` readback slots (`prove-econ-slot-roles.ts`, derived from the kernel's
  * `ECON_ROLES`), and the few host-read slots no registry row names. So
  * `kovo.bind({ superiorControl })` binds exactly what `role: 'superiorControl'` tags, and the slot names, the registry
  * and the kernel role fields never drift apart. The kernel itself still judges every bound exchange (ordering, arms,
@@ -26,21 +27,18 @@ const ownRolesOf = (m: ModeSpec): string[] => [
   ...('probeRole' in m ? [m.probeRole, ...m.controlRoles] : []),
 ]
 
-/** Every role some registry mode names itself. */
-const REGISTRY_OWN_ROLES: ReadonlySet<string> = new Set(
-  ORACLE_SPEC_REGISTRY.flatMap(s => s.modes.flatMap(ownRolesOf)),
-)
+/** A kernel request's own `<role>ExchangeId` field: v8 input inference reads it, but it names no role. */
+const isKernelRequestField = (name: string): boolean => name.endsWith('ExchangeId')
 
 /**
- * The synonyms of each role a script may bind instead of it: another role's own name (`control` for `benignControl`). A
- * name that exists only as a synonym (a kernel request's `<role>ExchangeId` field, a second spelling) is no slot: the
- * role itself already is.
+ * The synonyms of each role a script may bind instead of it (`transition` for `probe`). A kernel request field is no slot:
+ * the role itself already is.
  */
 export const bindableSynonymsOf = (
   m: ModeSpec,
 ): readonly (readonly [string, readonly string[]])[] =>
   Object.entries(m.roleAliases).flatMap(([role, names]) => {
-    const bindable = names.filter(n => REGISTRY_OWN_ROLES.has(n))
+    const bindable = names.filter(n => !isKernelRequestField(n))
     return bindable.length === 0 ? [] : [[role, bindable] as const]
   })
 
