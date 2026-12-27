@@ -2,8 +2,8 @@
  * The host's one clock over the run's fork checkouts (`layer: engine`). Every checkout attempt is reported once as it
  * settles ({@link ForkCheckoutSettled}), and the latest delivered one's wait is the fork boot latency the stop gate sizes
  * its settle grace by (`runSettleGraceMs`). Waits are kept per entropy grade: a clone resumed in a fraction of a second
- * says nothing of the full boot Round 2 still has to wait for. A checkout served by a warm standby waits next to nothing, so a run whose
- * standbys keep up keeps the fixed grace.
+ * says nothing of the full boot Round 2 still has to wait for. A checkout served by a warm standby waits next to nothing,
+ * so a run whose standbys keep up keeps the fixed grace.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
@@ -78,7 +78,11 @@ export class ForkBootMeter {
       kind: 'bound',
       port: {
         forkability: signal => port.forkability(signal),
-        fork: async <N extends ForkNeed>(signal: AbortSignal, purpose: ForkCheckoutPurpose, need: N) => {
+        fork: async <N extends ForkNeed>(
+          signal: AbortSignal,
+          purpose: ForkCheckoutPurpose,
+          need: N,
+        ) => {
           const startedAt = this.#runtime.monotonicNow()
           const surveys: { split: SurveySplit | null } = { split: null }
           const waited = () => ({

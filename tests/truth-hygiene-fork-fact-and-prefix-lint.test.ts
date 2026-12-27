@@ -81,7 +81,11 @@ describe('refused-write lead: honest host fork fact', () => {
     assert.deepEqual(forkFactOf(universe), { kind: 'fork_available' }) // no checkout yet
     const recorded = recordingForkUniverse(universe, () => assert.fail('no refusal'))
     assert.ok(recorded.kind === 'bound')
-    assert.equal((await recorded.port.fork(new AbortController().signal, 'explore', { kind: 'fresh_state' })).kind, 'forked')
+    assert.equal(
+      (await recorded.port.fork(new AbortController().signal, 'explore', { kind: 'fresh_state' }))
+        .kind,
+      'forked',
+    )
     assert.deepEqual(forkFactOf(universe), { kind: 'fork_available' })
     const text = leadTextFor(forkFactOf(universe))
     assert.ok(text.includes('shared_recon_destructive_refused'))
@@ -95,7 +99,9 @@ describe('refused-write lead: honest host fork fact', () => {
     const universe = boundUniverse({ kind: 'unavailable', reason: 'engine_unforkable' })
     const recorded = recordingForkUniverse(universe, reason => void persisted.push(reason))
     assert.ok(recorded.kind === 'bound')
-    const out = await recorded.port.fork(new AbortController().signal, 'explore', { kind: 'fresh_state' })
+    const out = await recorded.port.fork(new AbortController().signal, 'explore', {
+      kind: 'fresh_state',
+    })
     assert.equal(out.kind, 'unavailable')
     assert.deepEqual(forkFactOf(universe), {
       kind: 'fork_unavailable',

@@ -99,7 +99,13 @@ test('a page may fork exactly where the proxy can dial a fork of its target', ()
     ['https://app-a.test', false],
   ] as const) {
     const canonicalOrigin = `${host}:4100`
-    const dial = { forkId: 'f1', loopbackOrigin: `${host}:41001`, canonicalOrigin, s0Epoch: null, templateId: null }
+    const dial = {
+      forkId: 'f1',
+      loopbackOrigin: `${host}:41001`,
+      canonicalOrigin,
+      s0Epoch: null,
+      templateId: null,
+    }
     assert.equal(forkServableOrigin(canonicalOrigin), servable, host)
     assert.equal(createLoopbackTargetDial(dial) !== null, servable, host)
   }

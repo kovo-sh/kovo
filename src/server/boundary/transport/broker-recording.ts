@@ -4,11 +4,10 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { ForkLoginLatches } from '../auth/fork-session-contracts.ts'
+import { ForkLoginLatches, type CloneLineage } from '../auth/fork-session-contracts.ts'
 import { S0SessionVault } from '../auth/s0-session-vault.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import { personaSecrets } from '../custody/vault.ts'
@@ -38,10 +37,11 @@ import { createTransportRegistry } from './pipeline.ts'
 import type { TransportRegistry } from './spi.ts'
 import { createH1Transport } from './transports/h1.ts'
 import { createWsTransport } from './transports/ws.ts'
-import { notePersonaCookieJar, type PersonaCookieLedger } from '../identity/cookie-ablation.ts'
+import type { PersonaCookiePresentation, SessionShareReading } from '../identity/cookie-ablation.ts'
 import type { SessionJar } from './broker-jar.ts'
 import { PersonaAuthCustody, type RunPersonaCustodyBinding } from './persona-auth-custody.ts'
 import { noteSiblingCloneCollision } from './broker-fork-session.ts'
+import { PersonaSessionOwners } from './persona-session-owners.ts'
 import { brokerLoadEventFeed } from './run-keyed-feed.ts'
 import {
   type AggregateRateBucket,
@@ -113,8 +113,8 @@ export abstract class BrokerRecordingBase {
     Array<{ origin: string; expected: string; observed: string; source: string }>
   >()
   private readonly personaScopeMismatchKeysByRun = new Map<string, Set<string>>()
-  /** Per-run behavioral identity-cookie ledger (origin → persona → value digests; first presenter owns a session). */
-  protected readonly personaSessionOwnersByRun = new Map<string, PersonaCookieLedger>()
+  /** Per-run behavioral identity-cookie ledgers (value digests; the first presenter owns a session). */
+  protected readonly personaSessionOwnersByRun = new Map<string, PersonaSessionOwners>()
   /** Per-run fail-closed redaction registries (never evict live-run secrets; cleared on `disposeRun`). */
   private readonly redactedSecretsByRun = new Map<string, Map<string, NamedSecret>>()
   /** Per-run lifecycle reference counts (`jarRefs` + `pinned`) for registered redaction secrets. */
@@ -316,17 +316,18 @@ export abstract class BrokerRecordingBase {
    * a behaviorally classified identity carrier (`IdentityCarrierSet`, never cookie names) on the same
    * origin. At most one of them is served its declared scope: only a `distinct` reading may send.
    */
-  protected notePersonaSessionSharing(input: {
-    origin: CanonicalOrigin
-    persona: string
-    cookies: ReadonlyMap<string, string>
-    runId?: string | undefined
-    storage?: SecondOrderStore | undefined
-  }): ReturnType<typeof notePersonaCookieJar> {
+  protected notePersonaSessionSharing(
+    input: PersonaCookiePresentation & {
+      /** The clone the presented login was drawn on (`null`: it was drawn on none). */
+      readonly drawnOn: CloneLineage | null
+      runId?: string | undefined
+      storage?: SecondOrderStore | undefined
+    },
+  ): SessionShareReading {
     const runKey = normalizeRunKey(input.runId)
-    let ledger = this.personaSessionOwnersByRun.get(runKey)
-    if (!ledger) this.personaSessionOwnersByRun.set(runKey, (ledger = new Map()))
-    const reading = notePersonaCookieJar(ledger, input)
+    let owners = this.personaSessionOwnersByRun.get(runKey)
+    if (!owners) this.personaSessionOwnersByRun.set(runKey, (owners = new PersonaSessionOwners()))
+    const reading = owners.note(input, input.drawnOn)
     for (const share of reading.kind === 'shared' ? reading.shares : []) {
       this.notePersonaScopeMismatch({
         origin: input.origin,

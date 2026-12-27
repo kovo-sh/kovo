@@ -74,7 +74,13 @@ async function openProxy(
 }
 
 function dialOf(forkId: string, loopbackOrigin: string, canonicalOrigin: string) {
-  const fork = createLoopbackTargetDial({ forkId, loopbackOrigin, canonicalOrigin, s0Epoch: null, templateId: null })
+  const fork = createLoopbackTargetDial({
+    forkId,
+    loopbackOrigin,
+    canonicalOrigin,
+    s0Epoch: null,
+    templateId: null,
+  })
   assert.ok(fork)
   return fork
 }

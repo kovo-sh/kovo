@@ -55,7 +55,7 @@ import type {
   ForkSessionGap,
   RuntimeJarSnapshotHandle,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { forkCookieGapOf } from './broker-fork-session.ts'
+import { cloneDrawnOn, forkCookieGapOf } from './broker-fork-session.ts'
 import {
   captureJarSnapshot,
   type JarSnapshotHop,
@@ -352,6 +352,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         origin: requireCanonicalOrigin(url.origin),
         persona: personaHandle,
         cookies: s.vaultCookies,
+        drawnOn: cloneDrawnOn(req, s.effectivePersona),
         runId: this.resolveScopeRunKey(req, grant),
         ...((this.options.storage ?? grant.storage)
           ? { storage: (this.options.storage ?? grant.storage)! }

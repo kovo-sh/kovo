@@ -46,7 +46,7 @@ import {
   type ProveForkUniverse,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
@@ -347,7 +347,9 @@ describe('the epoch filter reads one universe', () => {
   const witnesses = boundRoleWitnessTestPort(() => [denial])
   const core = { roleWitnesses: witnesses, onCounter: undefined }
   const forkOf = (forkId: string): Pick<RoundForkLedger, 'universe'> => {
-    const fork = { forkId, origin: 'http://127.0.0.1:4101' } as ProveForkUniverse
+    const fork = {
+      ...{ forkId, origin: 'http://127.0.0.1:4101', entropy: OWN_BOOT },
+    } as ProveForkUniverse
     return {
       universe: {
         kind: 'fork_settling',

@@ -72,7 +72,7 @@ export class ForkLoginLatches {
 }
 
 /** The fork a login signed in to, as far as its sibling clones go. */
-type CloneLineage = Pick<RuntimeForkDial, 'forkId' | 'templateId'>
+export type CloneLineage = Pick<RuntimeForkDial, 'forkId' | 'templateId'>
 
 /**
  * Whether two logins landed on different clones of ONE VM template: both then drew their session id from the same

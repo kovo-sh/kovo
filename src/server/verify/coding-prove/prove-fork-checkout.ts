@@ -414,8 +414,9 @@ async function attemptCheckout(
  * paused while it boots ({@link heldForForkWait}); the round's own deadline bounds everything after. A fork whose dial is
  * the live target itself isolates nothing: it breaks a `soundness` contract, so the checkout throws and the round with it.
  * A transient failure is re-issued once under the same signal; the second answer stands (the recorded port persists each
- * attempt's own cause). The round itself says what fork it needs ({@link forkNeedOf}): no caller passes it, so none can
- * forget that Round 2, its retries and its replays decide on an independent boot. An unattested topology the run already read is not re-issued ({@link refusalRetries}).
+ * attempt's own cause). An unattested topology the run already read is not re-issued ({@link refusalRetries}). The round
+ * itself says what fork it needs ({@link forkNeedOf}): no caller passes it, so none can forget that Round 2, its retries
+ * and its replays decide on an independent boot.
  */
 export async function checkoutFork(
   core: ForkCheckoutCore,
@@ -447,6 +448,5 @@ function countServedEntropy(
   { kind }: CheckedOutForkEntropy,
 ): void {
   if (round === 1 && kind === 'template_clone') onCounter?.(`${FORK_COUNTER}.r1_snapshot_clone`)
-  if (round === 2 && kind === 'independent_boot')
-    onCounter?.(`${FORK_COUNTER}.r2_independent_boot`)
+  if (round === 2 && kind === 'independent_boot') onCounter?.(`${FORK_COUNTER}.r2_independent_boot`)
 }

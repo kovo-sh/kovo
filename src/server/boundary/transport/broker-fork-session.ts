@@ -9,7 +9,7 @@
  * learns it as before.
  */
 import type { SessionExpirySignal } from '../auth/session-liveness.ts'
-import { lostInClone, noteForkLogin } from '../auth/fork-session-contracts.ts'
+import { lostInClone, noteForkLogin, type CloneLineage } from '../auth/fork-session-contracts.ts'
 import type { PersonaRecoveryOutcome } from './broker-reauth-recovery.ts'
 import { personaLoginKey } from './broker-session-generations.ts'
 import type { PersonaSessionSentinel } from './persona-session-sentinel.ts'
@@ -42,6 +42,18 @@ export function noteSiblingCloneCollision(storage: BrokerOptions['storage'], run
     {},
   )
 }
+
+/**
+ * The VM clone a fork hop's credential was drawn on. `null`: the fork booted on its own, or the hop rides a credential
+ * no login of that clone drew, which its siblings' shared seed cannot explain.
+ */
+export const cloneDrawnOn = (
+  { forkDial }: Pick<BrokerHttpRequest, 'forkDial'>,
+  { credentialSource }: Pick<ExchangeHopState['effectivePersona'], 'credentialSource'>,
+): CloneLineage | null =>
+  forkDial !== undefined && forkDial.templateId !== null && credentialSource === 'fork_local_login'
+    ? forkDial
+    : null
 
 /** Recover an expired fork login (single-flighted per fork, persona and origin); `null` when no refresh applies. */
 export async function runForkSessionSentinel(

@@ -147,7 +147,9 @@ test('the engine-read write surface: a staged DB, image volumes and a covered cl
     sidecars: readonly WarmPodSidecar[] = [clonedDb()],
     effect: WarmPodRoundEffect = dirty,
   ) => {
-    const { run } = engine([['inspect --type container', JSON.stringify([true, mounts, 'c1', '2026-01-01T00:00:00Z'])]])
+    const { run } = engine([
+      ['inspect --type container', JSON.stringify([true, mounts, 'c1', '2026-01-01T00:00:00Z'])],
+    ])
     const { writeSurface } = await readLaunchedFork(run, launched, NO_SIGNAL)
     return resetOrReuseWarmPod(pod(0, { writeSurface, reset: bound(sidecars) }), effect)
   }

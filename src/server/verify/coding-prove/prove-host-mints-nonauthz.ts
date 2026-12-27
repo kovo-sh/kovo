@@ -193,6 +193,10 @@ export function plantFsSentinel(
   roots.push(root)
   const secret = sentinelHex()
   const secretName = `secret-${randomBytes(6).toString('hex')}`
+  // Registered before a fork may refuse the tree: the mint is what re-runs the round on a fork that carries one.
+  const handle = mintHandle(secret)
+  state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: secret })
+  watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: secret })
   const mountedName = site.shared ? basename(root) : null
   const snapshots: FsDropListing[] = []
   if (mountedName === null) {
@@ -206,9 +210,6 @@ export function plantFsSentinel(
     core.onCounter?.('coding_prove.fs_sentinel.mounted_lab_minted')
   }
   const targetRoot = mountedName === null ? root : posix.join(site.targetParent, mountedName)
-  const handle = mintHandle(secret)
-  state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: secret })
-  watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: secret })
   const rec: FsSentinelRecord = {
     ...{ access: 'planted', hostSecretPath: join(root, secretName), secret, webRoot },
     ...{ nonce: roundNonceHex(core, state), hostDropDir: join(root, 'drop') },
