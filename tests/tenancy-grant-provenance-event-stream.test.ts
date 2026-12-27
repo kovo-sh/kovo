@@ -185,6 +185,46 @@ describe('the response leaf plane of an event stream', () => {
       assert.equal(seated(`data: ${data}\n\n`, 'headquarters'), null, data)
   })
 
+  /** `acl::north..wing`: no part between its separators reaches the identifier floor. */
+  const JOINED = 'acl::north..wing'
+  it('FP pin: every whole leaf of event data that is no single document vetoes, whatever its shape or framing', () => {
+    for (const handle of ['teamworkspace', JOINED, 'ops..north::wing', ':acl:northwing.', 'ann(ops)@acme.io'])
+      for (const leaf of [handle, handle.replace(/[.:@]/, c => `\\u00${c.charCodeAt(0).toString(16)}`), `\\n${handle}\\t`]) {
+        const doc = `{"workspace":"${leaf}"}`
+        for (const data of [
+          `{"seen":true}\ndata: ${doc}`,
+          `${doc}\ndata: {"seen":true}`,
+          `{"seen":true}\ndata: {"workspace":"${leaf}","workspace":""}`,
+          `{\ndata:   "seen": true\ndata: }\ndata: {\ndata:   "workspace": "${leaf}"\ndata: }`,
+          `{"seen":true}${doc}`,
+          `update ${doc}`,
+          `6" ${doc}`,
+          `42${doc}`,
+          doc.slice(0, -1),
+        ])
+          assert.deepEqual(
+            seated(`data: ${data}\n\n`, handle),
+            { kind: 'prober_identity_in_window_write', exchangeId: 'seat' },
+            data,
+          )
+      }
+  })
+
+  it('FP pin: an id with adjacent separators in unquoted text vetoes, and the full stop after it is no part of it', () => {
+    for (const data of [`workspace=${JOINED}`, `Connected as ${JOINED}.`, `<b>${JOINED}</b>`, JOINED])
+      assert.deepEqual(
+        seated(`data: ${data}\n\n`, JOINED),
+        { kind: 'prober_identity_in_window_write', exchangeId: 'seat' },
+        data,
+      )
+  })
+
+  it('TP twin: the owner seating another joined id than the one a stream named raises no veto', () => {
+    for (const data of [`{"seen":true}\ndata: {"workspace":"${JOINED}"}`, `Connected as ${JOINED}.`])
+      for (const other of ['acl::south..wing', 'acl::north..wings', 'acl::northwing'])
+        assert.equal(seated(`data: ${data}\n\n`, other), null, `${data} ${other}`)
+  })
+
   it('reads the other two leaf vetoes off a stream too', () => {
     const seat = 'usr_7Hk2Pw9Zr4'
     const me = port('me', 'prober', { responseText: frame({ id: seat }) })

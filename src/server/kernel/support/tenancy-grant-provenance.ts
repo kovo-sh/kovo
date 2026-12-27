@@ -44,6 +44,7 @@
  * from its own sealed custody view.
  */
 import { boundedContains } from './bounded-contains.ts'
+import { assertNever } from '../wire-body-dispatch.ts'
 import { SseStreamParser } from '../../core/http/sse-parser.ts'
 import { orderedJsonReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
@@ -309,12 +310,23 @@ function wireLeaves(root: unknown, canaries: Set<string>): ReadonlySet<string> |
   return out
 }
 
+/** `run` without the `.` / `:` around it: the full stop of a sentence, never one inside the run. */
+function bareRun(run: string): string {
+  const isSeparator = (i: number): boolean => run[i] === '.' || run[i] === ':'
+  let from = 0
+  let to = run.length
+  while (from < to && isSeparator(from)) from += 1
+  while (to > from && isSeparator(to - 1)) to -= 1
+  return run.slice(from, to)
+}
 /** The `ID_CHAR_RE` runs, whole dotted / colon ids and mailboxes of a text that is no JSON document. */
 const idRuns = (text: string): readonly string[] => [
   // @syntactic-regex: lexer `ID_CHAR_RE` — splits on its complement
   ...text.split(/[^A-Za-z0-9_-]+/),
   // @syntactic-regex: lexer `BASELINE_ID_RE` — splits on its complement; a `.` / `:` joins an id only between two id characters
   ...text.split(/[^A-Za-z0-9_.:-]+|[.:](?![A-Za-z0-9_-])|(?<![A-Za-z0-9_-])[.:]/),
+  // @syntactic-regex: lexer `BASELINE_ID_RE` — splits on its complement; an id may hold adjacent separators (`ops::north`)
+  ...text.split(/[^A-Za-z0-9_.:-]+/).map(bareRun),
   ...extractMailboxes(text),
 ]
 /** `text` with each JSON `\uXXXX` escape decoded: a cut or framed document spells `@` or `+` that way as a whole one does. */
@@ -327,26 +339,47 @@ const unescaped = (text: string): string =>
     })
     .join('')
 /**
+ * Every JSON string of a text, whole and decoded, without knowing where a document starts. No identity value holds a `"`,
+ * so each string that is one is exactly the text between two neighboring quotes, however the documents are framed.
+ */
+const quotedLeaves = (text: string): readonly string[] =>
+  text.split('"').flatMap(span => {
+    if (!span.includes('\\')) return [span]
+    const read = parseWireJsonText(`"${span}"`)
+    return read.kind === 'unique' && typeof read.value === 'string' ? [read.value] : []
+  })
+/**
+ * The leaves of one event's data. A JSON document is its own reading (every copy of a repeated key). Any other text (several
+ * documents, a framed or cut one, prose) reads as a superset of the leaves of every document it may hold: each JSON string
+ * whole, and the id runs and mailboxes as written and with JSON escapes decoded. No leaf is ever dropped for its shape or
+ * its framing (P0s pmr-8a74d66a94b7, pmr-8fc70de19adc): {@link isWireIdentityValue} alone decides what names an identity.
+ */
+function eventDataLeaves(data: string): unknown {
+  const doc = parseWireJsonText(data)
+  switch (doc.kind) {
+    case 'unique':
+      return doc.value
+    case 'duplicate_key':
+      return orderedJsonReading(doc)
+    case 'invalid_or_truncated': {
+      const decoded = data.includes('\\u') ? idRuns(unescaped(data)) : []
+      return [...new Set([...quotedLeaves(data), ...idRuns(data), ...decoded])]
+    }
+    default:
+      return assertNever(doc)
+  }
+}
+/**
  * P0 c0dd4fba83 (WCC-03): the leaf plane of one response, as {@link wireLeaves} walks it. A decoded body is its own plane.
  * An event stream has no decoded body, so every event is read, a push beside the reply included, and so is an event the
- * bytes end inside: an unread event would hide a minted value (fail closed). Event data is its JSON document (every copy of
- * a repeated key), else its bare id runs and mailboxes, as written and with JSON escapes decoded. The closing empty `data`
- * event reads the id of a last event that carried no data. Any other text holds no event and adds no leaf.
+ * bytes end inside: an unread event would hide a minted value (fail closed). The closing empty `data` event reads the id of
+ * a last event that carried no data. Any other text holds no event and adds no leaf.
  */
 function leafPlane(x: ProvenanceExchange): unknown {
   if (x.responseJson !== undefined || x.responseText === null) return x.responseJson
   return new SseStreamParser()
     .push(`${x.responseText}\n\ndata\n\n`)
-    .map(({ data, lastEventId }) => {
-      const doc = parseWireJsonText(data)
-      const read =
-        doc.kind === 'unique'
-          ? doc.value
-          : doc.kind === 'duplicate_key'
-            ? orderedJsonReading(doc)
-            : [idRuns(data), data.includes('\\u') ? idRuns(unescaped(data)) : []]
-      return [lastEventId, read]
-    })
+    .map(({ data, lastEventId }) => [lastEventId, eventDataLeaves(data)])
 }
 
 /** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
