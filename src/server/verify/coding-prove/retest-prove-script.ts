@@ -305,10 +305,16 @@ function missingLabPlanes(
   ]
 }
 
-const LAB_PLANE_UNAVAILABLE = {
-  statement_journal: 'statement_journal_unavailable',
-  db_snapshots: 'db_evidence_unavailable',
-} as const satisfies Record<ProveArtifactLabPlane, string>
+function unavailableCodeOf(plane: ProveArtifactLabPlane) {
+  switch (plane) {
+    case 'statement_journal':
+      return 'statement_journal_unavailable'
+    case 'db_snapshots':
+      return 'db_evidence_unavailable'
+    default:
+      return assertNever(plane, 'ProveArtifactLabPlane')
+  }
+}
 
 /**
  * A refutation made without a lab DB plane the finding rests on is `fixed` only when the unpatched baseline reproduced
@@ -325,9 +331,11 @@ function admitRequiredLabPlanes(
   switch (control.kind) {
     case 'unpatched_reproduced':
       return refuted
-    case 'none':
-      onCounter?.(`retest.prove_script.${LAB_PLANE_UNAVAILABLE[plane]}`)
-      return { verdict: 'inconclusive', reasonCode: `retest_${LAB_PLANE_UNAVAILABLE[plane]}` }
+    case 'none': {
+      const code = unavailableCodeOf(plane)
+      onCounter?.(`retest.prove_script.${code}`)
+      return { verdict: 'inconclusive', reasonCode: `retest_${code}` }
+    }
     default:
       return assertNever(control, 'RetestPositiveControl')
   }

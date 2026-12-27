@@ -114,17 +114,14 @@ function proveArtifactMintSpecs(oracle: string, mode: string | null): ProveArtif
     .map(d => ({ dialectId: d.id, mintKinds: [...d.mintKinds] }))
 }
 
-/** The receipt `plane` of every settlement on the lab DB's signed row snapshots (a row diff, a row read, a row insert). */
-const DB_SNAPSHOT_RECEIPT_PLANES: ReadonlySet<unknown> = new Set([
-  'db_row_diff',
-  'db_row_read',
-  'db_row_insert',
-])
+/** Whether a receipt's `plane` names a settlement on the lab DB's signed row snapshots. */
+const isSnapshotPlane = (plane: unknown): boolean =>
+  plane === 'db_row_diff' || plane === 'db_row_read' || plane === 'db_row_insert'
 
 /** The lab planes the confirming rounds' receipts name: one round on a plane makes the proof depend on it. */
 function confirmingLabPlanesOf(receipt: ProofScriptOutcome['receipt']): ProveArtifactLabPlane[] {
   const onSnapshots = [receipt?.['round1'], receipt?.['round2']].some(
-    r => isPlainObject(r) && DB_SNAPSHOT_RECEIPT_PLANES.has(r['plane']),
+    r => isPlainObject(r) && isSnapshotPlane(r['plane']),
   )
   return [
     ...(queryEvidenceOf(receipt) === 'statement_journal' ? (['statement_journal'] as const) : []),
