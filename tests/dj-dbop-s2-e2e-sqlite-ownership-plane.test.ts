@@ -465,8 +465,7 @@ function assertRefused(r: Proved, counter: string): void {
   assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
 }
 
-const get = (who: PersonaId, path: string) =>
-  `kovo.user('${who}').fetch('${path}')`
+const get = (who: PersonaId, path: string) => `kovo.user('${who}').fetch('${path}')`
 /**
  * DBOP M2: a bare `kovo.diff` (no warmup hop): the bracket's own seq cursor, opened on the round's lease right before
  * `sPre`, anchors the broker's quiesce window. The marker only names where a scenario splices its pre-probe hops.

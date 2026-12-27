@@ -615,8 +615,7 @@ async function proveAccountRead(
       })),
     ),
   })
-  const get = (who: PersonaId, path: string) =>
-    `kovo.user('${who}').fetch('${path}')`
+  const get = (who: PersonaId, path: string) => `kovo.user('${who}').fetch('${path}')`
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'read',

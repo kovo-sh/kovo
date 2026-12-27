@@ -448,8 +448,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     ),
   })
   const undo = s.undo === undefined ? '' : `afterEach(async () => { await ${s.undo} });`
-  const anchor =
-    s.anchor === false ? '' : `await kovo.user('alice').fetch('${OWN}');`
+  const anchor = s.anchor === false ? '' : `await kovo.user('alice').fetch('${OWN}');`
   const script = `${undo}
     ${anchor}
     await kovo.probe(() => ${s.probe});`

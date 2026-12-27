@@ -157,8 +157,8 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
       assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
       if (twin === 'clean')
         assert.match(out.reasonCode ?? '', /serial_twin_race_parallel_within_limit/)
-      // One fork per twin and one that met the race per settled round, distinct and all disposed; each served the SAME S_0 code, yet the twins settle
-      // as distinct fresh states (fork:<forkId>): a served-value identity alone would read as one shared state.
+      // One fork per twin and one that met the race per settled round, distinct and all disposed; each served the SAME
+      // S_0 code, yet the twins settle as distinct fresh states (fork:<forkId>): a served-value identity alone would read as one shared state.
       const { checkouts } = forks.ledger
       assertRacedForks(forks.ledger)
       assert.equal(new Set(checkouts).size, checkouts.length)

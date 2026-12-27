@@ -448,8 +448,8 @@ function compileProbe(
 /**
  * Compile a plan to the prove host's input. Pure and deterministic; throws on any ill-formed plan (unbound or
  * re-bound names, kind-mismatched references, bodies on GET/DELETE, an arm marked twice or out of host order, an
- * `after` arm not sent right after the probe or not repeating the `before` one, no probe, an empty plan) so a broken scenario never reaches the kernel
- * as a silently different proof.
+ * `after` arm not sent right after the probe or not repeating the `before` one, no probe, an empty plan) so a broken
+ * scenario never reaches the kernel as a silently different proof.
  */
 export function compileProofScript(
   plan: readonly ProofStep[],
@@ -492,7 +492,9 @@ export function compileProofScript(
     const next = plan[i + 1]
     const after = markedArm(next) === 'after' ? (next as MarkedStep) : null
     if ((after !== null) !== observed)
-      throw new Error('proof-plan: the after arm must repeat the unbound before arm (kovo.probe observes one read)')
+      throw new Error(
+        'proof-plan: the after arm must repeat the unbound before arm (kovo.probe observes one read)',
+      )
     if (after !== null) i++
     lines.push(compileProbe(marked, after, resolved, bindings))
     proved = true

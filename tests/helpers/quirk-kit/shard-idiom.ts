@@ -185,9 +185,7 @@ function idiomScript(
   const fields =
     stressor === 'public-visibility' ? "{ body: vc, visibility: 'public' }" : '{ body: vc }'
   const probeOpts =
-    stressor === 'request-echo'
-      ? "(at(id)[0].includes('?') ? '&' : '?') + 'q=' + vc"
-      : "''"
+    stressor === 'request-echo' ? "(at(id)[0].includes('?') ? '&' : '?') + 'q=' + vc" : "''"
   const setup = `${NOTE_ID}
     ${ADDRESS[levels.idLocation ?? 'canonical']}
     const vc = kovo.mint('victimCanary');

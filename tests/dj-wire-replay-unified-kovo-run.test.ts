@@ -231,7 +231,10 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     }
     const calls = [
       { command: 'kovo-run', stdin: PROVE_SCRIPT },
-      { command: 'kovo-run', stdin: "// kovo.probe next\nawait kovo.user('a').fetch('/api/docs/5')" },
+      {
+        command: 'kovo-run',
+        stdin: "// kovo.probe next\nawait kovo.user('a').fetch('/api/docs/5')",
+      },
       reprove,
       reprove,
     ]
