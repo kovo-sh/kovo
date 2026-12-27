@@ -314,7 +314,7 @@ export function verifyReceipt(
     return (
       rejectOffOrigin(receipt, rule, entriesById, []) ??
       verifyMissingAuthenticationReceipt(receipt, entries) ??
-      verifyAuthBypassReceipt(receipt, entries, hostOrderRanks(entries))
+      verifyAuthBypassReceipt(receipt, entries, hostOrderRanks)
     )
   }
 

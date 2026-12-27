@@ -28,7 +28,6 @@
  */
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import { htmlTokens } from '../../../core/http/html-wire-codec.ts'
-import { isNonTransportRequestHeader } from '../../../core/http/rfc-transport-headers.ts'
 import { creditReading, parseWireJsonText } from '../../../core/json/wire-json.ts'
 import type { WireCredentialProvenance } from '../../../core/ports/kernel-host-ports.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../../oracle-spec.ts'
@@ -36,7 +35,6 @@ import {
   assertLegitimateControl,
   authBypassControlPrincipal,
   authBypassDenies,
-  differentialCookiePairs,
   isAnonymousPathLeavingRedirect,
   transcriptEntryToControlExchange,
 } from '../../../proof-kernel/control-legitimacy.ts'
@@ -65,6 +63,8 @@ import {
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import {
+  addedCarriers,
+  addedHeaderValues,
   isReplay,
   isWrite,
   requestValues,
@@ -84,8 +84,8 @@ interface AuthBypassScope {
   readonly canaries: readonly MintedCanaryInput[]
   /**
    * The answer text the host kept of an exchange outside the round, by id, whole or cut (`null`: it kept no text, as of a
-   * binary body). The seal shows no cut text, so the reject-only scans search it here: a key in it was issued. An unread
-   * answer without an entry may have issued any value the probe adds.
+   * binary body). The seal shows no cut text, so the reject-only scans search it here: a value in it was served. It never
+   * clears its answer, which may have issued any value the probe adds past the cut.
    */
   readonly keptAnswers: ReadonlyMap<string, string | null>
   /**
@@ -332,23 +332,6 @@ function queryAdditions(control: string, probe: string): boolean | null {
   return added
 }
 
-/** Each non-transport header value, or cookie pair value, the probe sends and the control does not. */
-function addedHeaderValues(control: ArmEntry, probe: ArmEntry): readonly string[] {
-  // Every copy of a name counts, though graph integrity already refused a repeated one.
-  const valuesOf = (e: ArmEntry, name: string): string =>
-    Object.entries(e.arm.fact.requestHeaders)
-      .filter(([k]) => k.trim().toLowerCase() === name)
-      .map(([, v]) => v.trim())
-      .join('\n')
-  return Object.entries(probe.arm.fact.requestHeaders).flatMap(([raw, value]) => {
-    const name = raw.trim().toLowerCase()
-    if (!isNonTransportRequestHeader(name)) return []
-    const base = valuesOf(control, name)
-    if (name === 'cookie') return differentialCookiePairs(base, value).map(([, v]) => v)
-    return value.trim() !== '' && value.trim() !== base ? [value.trim()] : []
-  })
-}
-
 function differentialOf(control: ArmEntry, probe: ArmEntry): AuthBypassDifferential | null {
   const query = queryAdditions(control.arm.fact.pathAndQuery, probe.arm.fact.pathAndQuery)
   const body = bodyProbeAdditions(control.step, probe.step)
@@ -472,7 +455,7 @@ function mayBeIssued(value: string): boolean {
 /**
  * A cut answer that may have issued a value the probe adds, or the exchange that already carried one: neither denied,
  * nor provably after the probe, nor the probe's own request again. Any doubt (unordered, or a body with no single
- * reading) keeps the exchange as a source, as does its place outside the round.
+ * reading) keeps the exchange as a source, in the round or outside it.
  */
 function ownCredentialMiss(
   p: FactEvidenceProjection,
@@ -480,7 +463,6 @@ function ownCredentialMiss(
   probe: ArmEntry,
   ledger: readonly ArmEntry[],
   prior: readonly ArmEntry[],
-  keptAnswers: AuthBypassScope['keptAnswers'],
 ): Miss | null {
   if (probe.arm.fact.actorPersona?.startsWith('cap:'))
     return no(
@@ -497,24 +479,14 @@ function ownCredentialMiss(
   if (added.length === 0 && !issuable) return null
   const own = probe.exchangeId
   const afterProbe = (e: ArmEntry): boolean => isBefore(p, probe, e)
-  // The whole round sits on the target origin (`citedOriginGap`), so every earlier answer in it is the target's.
-  const isUnsearched = (e: ArmEntry): boolean =>
-    p.view.envelope(e.arm.ref).kind !== 'absent' && !keptAnswers.has(e.exchangeId)
-  const unread = [
-    ...ledger.filter(e => e.exchangeId !== own),
-    ...prior.filter(e => e.origin === probe.origin && isUnsearched(e)),
-  ]
-  const cut = issuable ? unread.find(e => mayHideIssuedValue(e) && !afterProbe(e)) : undefined
-  if (cut !== undefined)
-    return no(
-      'auth_bypass_ledger_unsealed',
-      `the served body of "${cut.exchangeId}" has no whole reading and may have issued the value the probe adds`,
-    )
-  const inRound = ledger.filter(
-    e => e.exchangeId !== own && e.exchangeId !== control.exchangeId && !afterProbe(e),
+  const earlier = [...prior, ...ledger].filter(
+    e =>
+      e.exchangeId !== own &&
+      (e.origin === undefined || e.origin === probe.origin) &&
+      !afterProbe(e),
   )
-  for (const e of [...prior, ...inRound]) {
-    if (e.origin !== undefined && e.origin !== probe.origin) continue
+  for (const e of earlier) {
+    if (e.exchangeId === control.exchangeId) continue
     if (isDeniedFor(probe, e)) continue
     if (isReplay(probe, e)) continue
     // The raw text too: a repeated-key or lossy body has no leaves, and an embedded document is one opaque leaf.
@@ -529,6 +501,13 @@ function ownCredentialMiss(
           'own credential)',
       )
   }
+  // The kept part of a cut answer never shows that the part past the cut issued nothing.
+  const cut = issuable ? earlier.find(mayHideIssuedValue) : undefined
+  if (cut !== undefined)
+    return no(
+      'auth_bypass_ledger_unsealed',
+      `the served body of "${cut.exchangeId}" has no whole reading and may have issued the value the probe adds`,
+    )
   // The recorded text of an unread request shows its text fields alone: a part the host only hashed may hold the value.
   const hashed = prior.find(
     e =>
@@ -735,13 +714,18 @@ export function adaptAuthBypass(
         (differential === null
           ? no('auth_bypass_differential_missing', 'the probe adds nothing readable to the control')
           : (principalMiss(control, probe, differential) ??
-            ownCredentialMiss(p, control, probe, ledger, prior, keptAnswers) ??
+            ownCredentialMiss(p, control, probe, ledger, prior) ??
             interveningWriteMiss(p, control, probe, run, universes) ??
             contentMiss(control, {
               ...{ p, probe, ledger, prior, canaries },
               isSameOperation: e => sameOperation(e, probe),
               isDenied: e => isDeniedFor(probe, e),
-              added: [...addedHeaderValues(control, probe), ...addedValues(control, probe)],
+              added: addedCarriers(control, probe),
+              isOneRoute: (a, b) => a.origin === b.origin && sameOperation(a, b),
+              crossesGateOf: (denied, crossed) =>
+                !isOnOtherUniverse(universes, denied, denied, crossed) &&
+                differentialOf(denied, crossed) !== null &&
+                interveningWriteMiss(p, denied, crossed, run, universes) === null,
             })))
       if (pairMiss === null && differential !== null)
         return Object.freeze({

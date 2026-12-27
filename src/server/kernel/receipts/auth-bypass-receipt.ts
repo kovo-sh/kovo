@@ -46,26 +46,62 @@ function sentBodyOf(e: ReceiptEntry): string | null {
 const keptAnswerOf = ({ step: { body, json } }: ReceiptEntry): string | null =>
   body ?? (json === undefined ? null : JSON.stringify(json))
 
-/** An entry on the run's one host order: its own place, and the rank it may share with an entry concurrent to it. */
-interface PlacedEntry {
-  readonly e: ReceiptEntry
+/** An entry on the run's one host order: its own place, and the span it takes there. */
+interface PlacedEntry<E extends ReceiptEntry = ReceiptEntry> {
+  readonly e: E
   readonly place: number
-  readonly rank: number
+  readonly sent: number
+  readonly done: number
 }
 
 /**
- * One entry as a raw run fact; a body the record cannot show whole stays `null`, which the seal never reads. A rank is
- * one span of the host clock, so entries of one rank overlap (concurrent) and a lower rank ends before a higher begins.
+ * The host order of the run around the cited ledger (`null`: two cited entries have none). The cited entries are ranked
+ * alone, so an uncited one that overlaps two of them never joins them; each uncited entry is then placed against that
+ * chain, over every cited entry the host order does not put before or after it. Unless the host order places every cited
+ * entry, all keep their transcript places. An uncited entry it does not place overlaps the whole ledger.
+ */
+function placeRun<E extends ReceiptEntry>(
+  entries: readonly E[],
+  isCited: (e: E) => boolean,
+  ranksOf: (of: readonly E[]) => ReadonlyMap<E, number>,
+): readonly PlacedEntry<E>[] | null {
+  const cited = entries.filter(isCited)
+  const own = ranksOf(cited)
+  const isRanked = cited.every(e => own.has(e))
+  const byTranscript = new Map(entries.map((e, i) => [e, i] as const))
+  const chain = isRanked ? own : byTranscript
+  if (new Set(cited.map(e => chain.get(e))).size !== cited.length) return null
+  const ordered = [...cited].sort((a, b) => chain.get(a)! - chain.get(b)!)
+  const spanOf = (e: E): { readonly sent: number; readonly done: number } => {
+    if (isCited(e)) {
+      const at = ordered.indexOf(e) * 4
+      return { sent: at + 2, done: at + 3 }
+    }
+    const ranks = isRanked ? ranksOf([...ordered, e]) : byTranscript
+    const at = ranks.get(e)
+    if (at === undefined) return { sent: 0, done: ordered.length * 4 + 1 }
+    const before = ordered.filter(c => ranks.get(c)! < at).length
+    const after = ordered.filter(c => ranks.get(c)! > at).length
+    return { sent: before * 4, done: (ordered.length - after) * 4 + 1 }
+  }
+  return entries
+    .map(e => ({ e, ...spanOf(e) }))
+    .sort((a, b) => a.done - b.done)
+    .map((at, i) => ({ ...at, place: i + 1 }))
+}
+
+/**
+ * One entry as a raw run fact; a body the record cannot show whole stays `null`, which the seal never reads.
  */
 function factOf(
-  { e, place, rank }: PlacedEntry,
+  { e, place, sent, done }: PlacedEntry,
   targetOrigin: string,
   sentBody = sentBodyOf(e),
 ): RawFactExchangeInput {
   const { step } = e
   return {
     exchangeId: e.exchangeId,
-    ...{ seq: place, sentOrder: rank * 2, doneOrder: rank * 2 + 1 },
+    ...{ seq: place, sentOrder: sent, doneOrder: done },
     origin: e.origin ?? targetOrigin,
     method: step.method,
     pathAndQuery: step.pathAndQuery ?? step.route ?? null,
@@ -94,25 +130,20 @@ const refusal = (reason: string): string =>
   reason.startsWith('Auth bypass rejected') ? reason : `Auth bypass rejected: ${reason}.`
 
 /**
- * Judges an `auth_bypass` receipt (`CWE-287` / `CWE-347`) on the causal kernel. `ranks` is the host order of the entries;
- * unless it places every one, each keeps its transcript place. Two cited entries of one rank have no order, so the
- * ledger is refused; an uncited entry of an arm's rank is concurrent with it.
+ * Judges an `auth_bypass` receipt (`CWE-287` / `CWE-347`) on the causal kernel. `ranksOf` is the host order of a list of
+ * entries. Two cited entries of one rank have no order, so the ledger is refused; an uncited entry only stays concurrent
+ * with the cited ones it overlaps.
  */
-export function verifyAuthBypassReceipt(
+export function verifyAuthBypassReceipt<E extends ReceiptEntry>(
   receipt: CitedReceipt,
-  entries: readonly ReceiptEntry[],
-  ranks: ReadonlyMap<ReceiptEntry, number>,
+  entries: readonly E[],
+  ranksOf: (of: readonly E[]) => ReadonlyMap<E, number>,
 ): ReceiptVerification {
   const { target, vulnClass, claimedDelta: observed } = receipt
   const citedIds = new Set(receipt.exchangeIds)
-  const isRanked = entries.every(e => ranks.has(e))
-  const placed = entries
-    .map((e, i) => ({ e, rank: (isRanked ? ranks.get(e) : undefined) ?? i + 1 }))
-    .sort((a, b) => a.rank - b.rank)
-    .map((at, i): PlacedEntry => ({ ...at, place: i + 1 }))
-  const uncited = placed.filter(({ e }) => !citedIds.has(e.exchangeId))
-  const ledger = placed.filter(({ e }) => citedIds.has(e.exchangeId))
-  const isOrdered = new Set(ledger.map(({ rank }) => rank)).size === ledger.length
+  const placed = placeRun(entries, e => citedIds.has(e.exchangeId), ranksOf)
+  const uncited = (placed ?? []).filter(({ e }) => !citedIds.has(e.exchangeId))
+  const ledger = (placed ?? []).filter(({ e }) => citedIds.has(e.exchangeId))
   const cited = ledger.map(({ e }) => e)
   /** The probe sits on the receipt target: its method and route where the receipt names them, and its origin always. */
   const isTarget = ({ step, origin }: ReceiptEntry): boolean =>
@@ -123,25 +154,26 @@ export function verifyAuthBypassReceipt(
     bindEvidence([{ dimension: 'origin', claim: target.origin, citation: origin ?? target.origin }])
       .bound
   const idsOf = (of: readonly ReceiptEntry[]): readonly string[] => of.map(e => e.exchangeId)
-  const verdict = isOrdered
-    ? settleAuthBypassLedger({
-        targetOrigin: target.origin,
-        ledger: ledger.map(at => factOf(at, target.origin)),
-        controls: idsOf(cited.filter(e => e.step.arm === 'control')),
-        probes: idsOf(cited.filter(e => e.step.arm === 'probe' && isTarget(e))),
-        priorRun: uncited.map(at => uncitedFactOf(at, target.origin)),
-        keptAnswers: new Map(uncited.map(({ e }) => [e.exchangeId, keptAnswerOf(e)])),
-        keptRequests: new Map(
-          uncited.flatMap(({ e }) => {
-            const text = uncitedTextOf(e)
-            return text === null ? [] : [[e.exchangeId, text]]
-          }),
-        ),
-        // A receipt entry records no state universe, so every write of the transcript counts.
-        universes: new Map(),
-        canaries: [],
-      })
-    : UNSEALED_RUN
+  const verdict =
+    placed !== null
+      ? settleAuthBypassLedger({
+          targetOrigin: target.origin,
+          ledger: ledger.map(at => factOf(at, target.origin)),
+          controls: idsOf(cited.filter(e => e.step.arm === 'control')),
+          probes: idsOf(cited.filter(e => e.step.arm === 'probe' && isTarget(e))),
+          priorRun: uncited.map(at => uncitedFactOf(at, target.origin)),
+          keptAnswers: new Map(uncited.map(({ e }) => [e.exchangeId, keptAnswerOf(e)])),
+          keptRequests: new Map(
+            uncited.flatMap(({ e }) => {
+              const text = uncitedTextOf(e)
+              return text === null ? [] : [[e.exchangeId, text]]
+            }),
+          ),
+          // A receipt entry records no state universe, so every write of the transcript counts.
+          universes: new Map(),
+          canaries: [],
+        })
+      : UNSEALED_RUN
   const rule = 'auth_bypass'
   if (!verdict.confirmed)
     return {

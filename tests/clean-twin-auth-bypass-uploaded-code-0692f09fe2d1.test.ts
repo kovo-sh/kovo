@@ -57,7 +57,7 @@ function receipt(c: CorpusCase, patch: object = {}): string {
       },
     },
     entries,
-    new Map(entries.map((e, i) => [e, i + 1])),
+    of => new Map(of.map(e => [e, entries.indexOf(e) + 1])),
   )
   return v.confirmed ? 'confirmed' : String(v.evidence?.rejectedBy)
 }

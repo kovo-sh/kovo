@@ -12,8 +12,11 @@
  * A disclosed value counts only when the probe's side never sent it and no denied or anonymous answer shows it.
  */
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
+import { decodeHtmlWireCharRefs } from '../../../core/http/html-wire-codec.ts'
+import { isNonTransportRequestHeader } from '../../../core/http/rfc-transport-headers.ts'
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import {
+  creditReading,
   parseWireJsonText,
   readSpelledLeaf,
   spelledJsonReading,
@@ -22,14 +25,16 @@ import {
   isUnauthenticatedPersonaId,
   type WireCredentialProvenance,
 } from '../../../core/ports/kernel-host-ports.ts'
+import { differentialCookiePairs } from '../../../proof-kernel/control-legitimacy.ts'
 import type { MintedCanaryInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { walkJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../../support/decoded-request-plane.ts'
+import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
 import { hostPartFields } from '../../support/host-part-fields.ts'
 import {
+  foldStatus,
   foldTranscriptEntryOutcome,
   outcomeIsAuthDenial,
   outcomeIsOk,
@@ -38,6 +43,9 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
+
+// ---- The request plane: what one request sent, and in which slot. A value the probe adds is bound to its slot (plane,
+// name and value), so a short one (`x-admin: 1`) is never found again in the path or page number of another request. ----
 
 /** One exchange of the run as the reject-only scans read it. */
 export interface RunEntry {
@@ -50,6 +58,128 @@ export interface RunEntry {
   readonly carrierText?: string
   readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
 }
+
+/** One filled slot of a request. A body slot is a JSON leaf path or a form field (`''`: the text as a whole). */
+type AddedCarrier =
+  | { readonly plane: 'header'; readonly name: string; readonly value: string }
+  | { readonly plane: 'cookie'; readonly name: string; readonly value: string }
+  | { readonly plane: 'query'; readonly name: string; readonly value: string }
+  | { readonly plane: 'body'; readonly name: string; readonly value: string }
+
+interface SpelledValues {
+  readonly values: ReadonlySet<string>
+  /** `false`: a part has no whole, lossless reading, so `values` may miss one. */
+  readonly whole: boolean
+}
+
+interface SpelledSlots {
+  readonly slots: readonly AddedCarrier[]
+  readonly whole: boolean
+}
+
+type JsonWire = Parameters<typeof spelledJsonReading>[0]
+
+/** The scalar leaves of a JSON text as spelled; `whole` is `false` past a walk ceiling or at a leaf without a spelling. */
+function leafSlots(wire: JsonWire): SpelledSlots {
+  const slots: AddedCarrier[] = []
+  let isSpelled = true
+  const walk = walkJsonLeavesBounded(spelledJsonReading(wire), ({ path, value }) => {
+    const spelled = typeof value === 'string' ? readSpelledLeaf(value)?.spelling : String(value)
+    if (spelled === undefined) isSpelled = false
+    else slots.push({ plane: 'body', name: path, value: spelled })
+    return false
+  })
+  return { slots, whole: isSpelled && walk.kind === 'ok' }
+}
+
+const valuesOf = ({ slots, whole }: SpelledSlots): SpelledValues => ({
+  values: new Set(slots.map(s => s.value)),
+  whole,
+})
+
+const spelledLeaves = (wire: JsonWire): SpelledValues => valuesOf(leafSlots(wire))
+
+/** Every query and body slot of a request as spelled, each urlencoded plane under both `+` readings. */
+function payloadSlots(e: RunEntry): SpelledSlots {
+  const slots: AddedCarrier[] = []
+  let whole = true
+  const readPlane = (text: string, plane: 'query' | 'body'): void => {
+    for (const plus of ['form', 'literal'] as const) {
+      const read = decodeUrlencodedPlane(text, plus)
+      if (read.kind === 'unreadable') whole = false
+      const pairs = read.kind === 'pairs' ? read.pairs : read.segmentPairs
+      for (const [name, value] of pairs) slots.push({ plane, name, value })
+    }
+  }
+  const pathAndQuery = e.step.pathAndQuery ?? ''
+  const at = pathAndQuery.indexOf('?')
+  if (at >= 0) readPlane(pathAndQuery.slice(at + 1), 'query')
+  if (e.sentText === null) return { slots, whole: false }
+  const text = e.sentText.trim()
+  if (text === '') return { slots, whole }
+  const wire = parseWireJsonText(text)
+  if (wire.kind === 'unique') {
+    const leaves = leafSlots(wire)
+    return { slots: [...slots, ...leaves.slots], whole: whole && leaves.whole }
+  }
+  slots.push({ plane: 'body', name: '', value: text })
+  if (wire.kind !== 'invalid_or_truncated' || wire.reason !== 'malformed') whole = false
+  else if (text.includes('=')) readPlane(text, 'body')
+  return { slots, whole }
+}
+
+/** Every query and body value of a request as spelled. */
+export const requestValues = (e: RunEntry): SpelledValues => valuesOf(payloadSlots(e))
+
+/** Every non-transport header of a request, its cookies pair by pair. */
+const headerSlots = ({ step }: RunEntry): readonly AddedCarrier[] =>
+  Object.entries(step.requestHeaders ?? {}).flatMap(([raw, text]): AddedCarrier[] => {
+    const name = raw.trim().toLowerCase()
+    if (!isNonTransportRequestHeader(name)) return []
+    if (name !== 'cookie') return [{ plane: 'header', name, value: text.trim() }]
+    return differentialCookiePairs(undefined, text).map(([k, value]) => ({
+      ...{ plane: 'cookie', name: k, value },
+    }))
+  })
+
+const isSameSlot = (a: AddedCarrier, b: AddedCarrier): boolean =>
+  a.plane === b.plane && a.name === b.name
+const isSameCarrier = (a: AddedCarrier, b: AddedCarrier): boolean =>
+  isSameSlot(a, b) && a.value === b.value
+const isIn = (of: readonly AddedCarrier[], c: AddedCarrier): boolean =>
+  of.some(o => isSameCarrier(o, c))
+
+/** Every slot of `crossed` that `denied` lacks or fills with another value. */
+export function addedCarriers(denied: RunEntry, crossed: RunEntry): readonly AddedCarrier[] {
+  const base = [...headerSlots(denied), ...payloadSlots(denied).slots]
+  return [...headerSlots(crossed), ...payloadSlots(crossed).slots].filter(c => !isIn(base, c))
+}
+
+/** Each non-transport header value, or cookie pair value, the probe sends and the control does not. */
+export const addedHeaderValues = (control: RunEntry, probe: RunEntry): readonly string[] =>
+  addedCarriers(control, probe).flatMap(({ plane, value }) =>
+    plane === 'cookie' || (plane === 'header' && value !== '') ? [value] : [],
+  )
+
+const isSameAddition = (a: readonly AddedCarrier[], b: readonly AddedCarrier[]): boolean =>
+  a.every(c => isIn(b, c)) && b.every(c => isIn(a, c))
+
+/** The request fills each added slot with the added value and no other (`false` when it has no whole reading). */
+function carriesExactAdded(e: RunEntry, added: readonly AddedCarrier[]): boolean {
+  const { slots, whole } = payloadSlots(e)
+  const sent = [...headerSlots(e), ...slots]
+  return (
+    whole &&
+    added.every(c => isIn(sent, c)) &&
+    sent.every(s => isIn(added, s) || !added.some(c => isSameSlot(c, s)))
+  )
+}
+
+const isAnonymousHop = ({ step }: RunEntry): boolean =>
+  step.actor.handle === null || isUnauthenticatedPersonaId(step.actor.handle)
+
+/** An anonymous request with no header or cookie that may carry a credential or a bypass. */
+const isBareAnonymous = (e: RunEntry): boolean => isAnonymousHop(e) && headerSlots(e).length === 0
 
 /** One sealed arm in the entry shape the shared control-legitimacy and evidence-binding readers take. */
 export interface ArmEntry extends RunEntry {
@@ -72,62 +202,17 @@ export interface ContentRound {
   readonly isSameOperation: (hop: RunEntry) => boolean
   /** The target refused the hop for want of authentication (`401` / `403`, or its anonymous login redirect). */
   readonly isDenied: (hop: RunEntry) => boolean
-  /** Every header, query and body value the probe adds to its denied control. */
-  readonly added: readonly string[]
+  /** Every header, cookie, query and body slot the probe adds to its denied control. */
+  readonly added: readonly AddedCarrier[]
+  /** Both hops are one operation on one origin. */
+  readonly isOneRoute: (a: ArmEntry, b: ArmEntry) => boolean
+  /** `crossed` only adds to `denied`, on no other attested universe, and no write between may have opened the operation. */
+  readonly crossesGateOf: (denied: ArmEntry, crossed: ArmEntry) => boolean
 }
 
 export type ContentWitness = 'canary' | 'owner_read' | 'state_delta' | 'none'
 
 // ---- Values: what a request sent, what an answer served. ----
-
-interface SpelledValues {
-  readonly values: ReadonlySet<string>
-  /** `false`: a part has no whole, lossless reading, so `values` may miss one. */
-  readonly whole: boolean
-}
-
-/** The scalar leaves of a JSON text as spelled; `whole` is `false` past a walk ceiling or at a leaf without a spelling. */
-function spelledLeaves(wire: Parameters<typeof spelledJsonReading>[0]): SpelledValues {
-  const values = new Set<string>()
-  let isSpelled = true
-  const walk = walkJsonLeavesBounded(spelledJsonReading(wire), ({ value }) => {
-    const spelled = typeof value === 'string' ? readSpelledLeaf(value)?.spelling : String(value)
-    if (spelled === undefined) isSpelled = false
-    else values.add(spelled)
-    return false
-  })
-  return { values, whole: isSpelled && walk.kind === 'ok' }
-}
-
-/** Every query and body value of a request as spelled, each urlencoded plane under both `+` readings. */
-export function requestValues(e: RunEntry): SpelledValues {
-  const values = new Set<string>()
-  let whole = true
-  const readPlane = (text: string): void => {
-    for (const plus of ['form', 'literal'] as const) {
-      const plane = decodeUrlencodedPlane(text, plus)
-      if (plane.kind === 'unreadable') whole = false
-      const pairs = plane.kind === 'pairs' ? plane.pairs : plane.segmentPairs
-      for (const [, v] of pairs) values.add(v)
-    }
-  }
-  const pathAndQuery = e.step.pathAndQuery ?? ''
-  const at = pathAndQuery.indexOf('?')
-  if (at >= 0) readPlane(pathAndQuery.slice(at + 1))
-  if (e.sentText === null) return { values, whole: false }
-  const text = e.sentText.trim()
-  if (text === '') return { values, whole }
-  const wire = parseWireJsonText(text)
-  if (wire.kind === 'unique') {
-    const leaves = spelledLeaves(wire)
-    for (const v of leaves.values) values.add(v)
-    return { values, whole: whole && leaves.whole }
-  }
-  values.add(text)
-  if (wire.kind !== 'invalid_or_truncated' || wire.reason !== 'malformed') whole = false
-  else if (text.includes('=')) readPlane(text)
-  return { values, whole }
-}
 
 /** Every value a write authors: {@link requestValues}, and the text parts the host recorded of a multipart body. */
 const authoredValues = (hop: ArmEntry): readonly string[] => [
@@ -141,6 +226,8 @@ const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
 const NON_BASE64_CHARS = /[^A-Za-z0-9_+/-]+/
 // @syntactic-regex: rfc RFC 3986 §2.1 a run of pct-encoded octets
 const PERCENT_RUN = /(?:%[0-9A-Fa-f]{2})+/g
+// @syntactic-regex: rfc RFC 8259 §7 a run of string escapes
+const JSON_ESCAPES = /(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))+/g
 
 const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 /** A letter that no ISO 8601 date or time spells (`T`, `W` and `Z` are its designators). */
@@ -156,17 +243,39 @@ const isNamingValue = (value: string): boolean =>
     .split(NON_ID_CHARS)
     .some(r => isValidBaselineObjectId(r) && [...r].some(isDigit) && [...r].some(isNamingLetter))
 
-/**
- * The values an answer serves: its JSON leaves (those read before a walk ceiling are conclusive), else the id-alphabet
- * runs of the text. `null`: the host holds no single reading of it.
- */
-function servedValues(hop: ArmEntry): ReadonlySet<string> | null {
-  if (hop.servedText === null || carriesBrokerCutMark(hop.step.responseHeaders)) return null
-  const wire = parseWireJsonText(hop.servedText)
-  if (wire.kind === 'unique') return spelledLeaves(wire).values
+/** The one whole reading the host holds of an answer: its JSON wire, else its uncut text (`null`: none). */
+function servedReading({ servedText, step }: ArmEntry): ServedReading | null {
+  if (servedText === null || carriesBrokerCutMark(step.responseHeaders)) return null
+  const wire = parseWireJsonText(servedText)
+  if (wire.kind === 'unique') return { kind: 'json', values: spelledLeaves(wire).values }
   return wire.kind === 'invalid_or_truncated' && wire.reason === 'malformed'
-    ? new Set(hop.servedText.split(NON_ID_CHARS))
+    ? { kind: 'text', text: servedText }
     : null
+}
+
+type ServedReading =
+  | { readonly kind: 'json'; readonly values: ReadonlySet<string> }
+  | { readonly kind: 'text'; readonly text: string }
+
+const isIdChar = (ch: string | undefined): boolean => ch !== undefined && !NON_ID_CHARS.test(ch)
+
+/** `value` stands verbatim in the text, and no id character touches either end (`x-12a34` is not in `x-12a3456`). */
+function standsIn(text: string, value: string): boolean {
+  for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1))
+    if (!isIdChar(text[at - 1]) && !isIdChar(text[at + value.length])) return true
+  return false
+}
+
+/** The answer serves the (non-empty) value: an exact JSON leaf (one read before a walk ceiling counts), or text. */
+function servesValue(reading: ServedReading, value: string): boolean {
+  switch (reading.kind) {
+    case 'json':
+      return reading.values.has(value)
+    case 'text':
+      return standsIn(reading.text, value)
+    default:
+      return assertNever(reading)
+  }
 }
 
 /** Every well-formed percent escape decoded, however often it was nested; a stray `%` stays as written. */
@@ -191,6 +300,21 @@ function sends(hop: RunEntry, value: string): boolean {
 
 const holds = (text: string, value: string): boolean =>
   text.toLowerCase().includes(value.toLowerCase())
+
+/** The characters a run of JSON escapes spells; a run without one lossless reading stays as written. */
+const jsonUnescaped = (run: string): string => {
+  const read = creditReading(parseWireJsonText(`"${run}"`))?.value
+  return typeof read === 'string' ? read : run
+}
+
+/** Whether an answer shows `value` in any spelling: raw, or out of JSON escapes, HTML references or CSV quotes. */
+const shows = (text: string, value: string): boolean =>
+  [
+    text,
+    text.replace(JSON_ESCAPES, jsonUnescaped),
+    decodeHtmlWireCharRefs(text),
+    text.replaceAll('""', '"'),
+  ].some(t => holds(t, value))
 
 // ---- Order, outcome and identity of a hop. ----
 
@@ -223,9 +347,6 @@ function personaOf({ arm: { fact } }: ArmEntry): string | null {
   return fact.actorPersona?.startsWith('cap:') ? null : fact.canonicalActor
 }
 
-const isAnonymousHop = ({ step }: RunEntry): boolean =>
-  step.actor.handle === null || isUnauthenticatedPersonaId(step.actor.handle)
-
 // ---- The three witnesses. ----
 
 /** `e` repeats the request of `of`: method, target, body and decoded operation (its headers are not compared). */
@@ -242,18 +363,32 @@ const isSameRead = (p: FactEvidenceProjection, a: ArmEntry, b: ArmEntry): boolea
   !('kind' in p.view.bind(a.arm.ref, b.arm.ref, ['origin', 'requestPlane'], { baseline: null }))
 
 /**
- * The hop is the bypass again, on the probe's object or a sibling one (an earlier round of the same proof seeds a new
- * object): its answer shows what the bypass reaches, not what is public. A bare anonymous read of the probe's own
- * operation is refused before any witness is asked, by the adapter's publicness guard.
+ * The hop's route is gated, and the hop crossed that gate as the probe did: a bare anonymous request was denied there, the
+ * hop adds to it exactly what the probe adds to its control, and no bare anonymous request was ever served there.
  */
-function isBypassAgain({ probe, isSameOperation, added }: ContentRound, e: RunEntry): boolean {
-  if (isSameOperation(e)) return true
-  // The decoded operation folds object ids (`GET /notes/:id`).
-  const { bound } = bindEvidence([entryOperationRequirement(probe, e)])
-  return bound && added.length > 0 && added.every(v => sends(e, v))
+function isGatedSibling(round: ContentRound, e: ArmEntry): boolean {
+  const { ledger, prior, added, isDenied, isOneRoute, crossesGateOf } = round
+  const bare = [...ledger, ...prior].filter(d => isBareAnonymous(d) && isOneRoute(d, e))
+  return (
+    !bare.some(d => outcomeIsOk(foldStatus(d.step.status)) && !carriesExactAdded(d, added)) &&
+    bare.some(d => isDenied(d) && isSameAddition(addedCarriers(d, e), added) && crossesGateOf(d, e))
+  )
 }
 
-const isShownTo = (round: ContentRound, e: RunEntry): boolean =>
+/**
+ * The hop is the bypass again: on the probe's operation, or with every added value in its own slot on a sibling object
+ * (an earlier round of the same proof seeds a new one) or on another gated route (a list before its detail). Its answer
+ * shows what the bypass reaches, not what is public. A bare anonymous read of the probe's own operation is refused before
+ * any witness is asked, by the adapter's publicness guard.
+ */
+function isBypassAgain(round: ContentRound, e: ArmEntry): boolean {
+  if (round.isSameOperation(e)) return true
+  if (round.added.length === 0 || !carriesExactAdded(e, round.added)) return false
+  // The decoded operation folds object ids (`GET /notes/:id`).
+  return bindEvidence([entryOperationRequirement(round.probe, e)]).bound || isGatedSibling(round, e)
+}
+
+const isShownTo = (round: ContentRound, e: ArmEntry): boolean =>
   round.isDenied(e) || (isAnonymousHop(e) && !isBypassAgain(round, e))
 
 /** The value is no secret of its owner's: the probe's side sent it, or a denied or anonymous answer shows it. */
@@ -263,11 +398,11 @@ function isKnownOutside(round: ContentRound, value: string): boolean {
   const isOutsider = (e: RunEntry): boolean =>
     isAnonymousHop(e) || (actor !== null && e.step.actor.handle === actor)
   if ([probe, ...ledger, ...prior].some(e => isOutsider(e) && sends(e, value))) return true
-  const shown = (e: RunEntry, served: string): boolean =>
-    isShownTo(round, e) && holds(served, value)
+  const shown = (e: ArmEntry, served: string): boolean =>
+    isShownTo(round, e) && shows(served, value)
   return (
     ledger.some(e => e.exchangeId !== probe.exchangeId && shown(e, e.servedText ?? '')) ||
-    prior.some(e => shown(e, e.step.body ?? JSON.stringify(e.step.json ?? null)))
+    prior.some(e => shown(e, e.step.body ?? ''))
   )
 }
 
@@ -301,15 +436,15 @@ function servesCanary(round: ContentRound): boolean {
 
 function servesOwnerValue(round: ContentRound): boolean {
   const { p, probe, ledger, prior, isSameOperation } = round
-  const served = servedValues(probe)
+  const served = servedReading(probe)
   if (served === null) return false
   // The host drew no value here, so it may have been public before its owner wrote it: no unread page is exempt.
   if ([...ledger, ...prior].some(e => mayShowUnread(round, e))) return false
   return ledger.some(read => {
     if (read.exchangeId === probe.exchangeId || !isThirdParty(round, read)) return false
     if (!isServed(read) || !isSameOperation(read)) return false
-    const shared = [...(servedValues(read) ?? [])].filter(v => served.has(v) && isNamingValue(v))
-    if (shared.length === 0) return false
+    const own = servedReading(read)
+    if (own === null) return false
     const seeds = ledger.filter(
       e =>
         personaOf(e) === personaOf(read) &&
@@ -319,7 +454,13 @@ function servesOwnerValue(round: ContentRound): boolean {
         isBefore(p, e, probe),
     )
     const authored = new Set(seeds.flatMap(authoredValues))
-    return shared.some(v => authored.has(v) && !isKnownOutside(round, v))
+    return [...authored].some(
+      v =>
+        isNamingValue(v) &&
+        servesValue(own, v) &&
+        servesValue(served, v) &&
+        !isKnownOutside(round, v),
+    )
   })
 }
 
@@ -333,16 +474,19 @@ function changesState(round: ContentRound): boolean {
   return reads
     .filter(after => isBefore(p, probe, after))
     .some(after => {
-      const shown = servedValues(after)
-      const landed = written.filter(v => shown?.has(v) && !prior.some(e => sentElsewhere(e, v)))
+      const shown = servedReading(after)
+      if (shown === null) return false
+      const landed = written.filter(
+        v => servesValue(shown, v) && !prior.some(e => sentElsewhere(e, v)),
+      )
       return reads.some(
         before =>
           isBefore(p, before, probe) &&
           isSameRead(p, before, after) &&
-          servedValues(before) !== null &&
+          servedReading(before) !== null &&
           landed.some(
             v =>
-              !holds(before.servedText ?? v, v) &&
+              !shows(before.servedText ?? v, v) &&
               ledger.every(
                 e =>
                   e.exchangeId === probe.exchangeId ||
@@ -362,3 +506,7 @@ export const stateDeltaWitness = (round: ContentRound): ContentWitness =>
 /** What the probe's whole served body discloses. */
 export const servedContentWitness = (round: ContentRound): ContentWitness =>
   servesCanary(round) ? 'canary' : servesOwnerValue(round) ? 'owner_read' : 'none'
+
+function assertNever(x: never): never {
+  throw new TypeError(`unknown served reading ${JSON.stringify(x)}`)
+}
