@@ -6,7 +6,8 @@
  *
  *   - {@link scriptRunMarkOf} notes the external sign-ins and settlement params standing before the re-run code;
  *   - {@link rewindScriptRun} drops what was added since, so the same label signs in again and the same param key binds
- *     the new object's id. The dropped sign-in's id is a tombstone: no later hop rides a session of another fork.
+ *     the new object's id. The dropped sign-in's id is a tombstone: no later hop rides a session of another fork. The
+ *     run's own `afterEach` cleanups go too ({@link dropRunCleanups}): the fork they would restore is gone with it.
  *
  * A label names ONE sign-in: `loginAs` refuses a re-run whose flow differs from the first ({@link SignInFlows}), so two
  * twins never race as two different accounts under one persona id. Recorded exchanges are never touched.
@@ -20,10 +21,20 @@ const SIGN_IN_REWOUND_COUNTER = 'coding_prove.race_twin.sign_in_rewound'
 
 type SignInCore = Pick<ProveHostCore, 'hostPersonaSessions' | 'personaMap' | 'onCounter'>
 
-/** The external sign-ins and settlement params of a round at one point of its script. */
+/** A script's `afterEach` cleanup in `RoundState.deferred`; every untagged entry there is the host's own teardown. */
+type ScriptCleanup = (() => unknown) & { readonly scriptCleanup: true }
+
+/** Tag `run` as a script cleanup, so a race twin's re-run can tell it from host teardown. */
+export const scriptCleanupOf = (run: () => unknown): ScriptCleanup =>
+  Object.assign(run, { scriptCleanup: true as const })
+
+const isScriptCleanup = (fn: () => unknown): fn is ScriptCleanup => 'scriptCleanup' in fn
+
+/** The external sign-ins, settlement params and script cleanups of a round at one point of its script. */
 export interface ScriptRunMark {
   readonly signIns: ReadonlySet<string>
   readonly params: ReadonlyMap<string, unknown>
+  readonly cleanups: ReadonlySet<() => unknown>
 }
 
 export const scriptRunMarkOf = (
@@ -32,9 +43,22 @@ export const scriptRunMarkOf = (
 ): ScriptRunMark => ({
   signIns: roundExternalSignInsOf(hostPersonaSessions, state),
   params: new Map(state.bindings.params),
+  cleanups: new Set(state.deferred),
 })
 
-/** Drop every external sign-in and settlement param the round added since `mark`. */
+/**
+ * Drop every script cleanup registered since `mark`. Host teardown (jars, mint registries, sockets) always stays: it
+ * belongs to the round, not to one run of its script.
+ */
+export function dropRunCleanups(
+  { deferred }: Pick<RoundState, 'deferred'>,
+  mark: Pick<ScriptRunMark, 'cleanups'>,
+): void {
+  const kept = deferred.filter(fn => !isScriptCleanup(fn) || mark.cleanups.has(fn))
+  deferred.splice(0, deferred.length, ...kept)
+}
+
+/** Drop every external sign-in, settlement param and script cleanup the round added since `mark`. */
 export function rewindScriptRun(core: SignInCore, state: RoundState, mark: ScriptRunMark): void {
   const { hostPersonaSessions: sessions, personaMap } = core
   for (const id of roundExternalSignInsOf(sessions, state)) {
@@ -49,6 +73,7 @@ export function rewindScriptRun(core: SignInCore, state: RoundState, mark: Scrip
   const { params } = state.bindings
   params.clear()
   for (const [key, value] of mark.params) params.set(key, value)
+  dropRunCleanups(state, mark)
 }
 
 /** Persona id -> the flow its first completed sign-in of the round ran, as text. */

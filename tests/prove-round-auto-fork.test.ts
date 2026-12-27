@@ -214,7 +214,8 @@ describe('a plain proof round binds to its own fork', () => {
   it('a twins scope after a plain hop refuses instead of splitting the round', async t => {
     const r = await roundOf(t)
     await r.hop('/notes/1')
-    const twins = runTwinForks(r.core, r.state, 'usage', ['race_parallel'], async () => 0)
+    const roleAt = (i: number) => (i === 0 ? 'race_parallel' : null)
+    const twins = runTwinForks(r.core, r.state, 'usage', roleAt, async () => 0)
     await assert.rejects(twins, REFUSED)
     assert.equal(r.forks.length, 1)
   })

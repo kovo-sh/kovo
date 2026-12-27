@@ -360,7 +360,7 @@ const ARM_DEPS: KovoDiffDeps = {
 }
 
 /** Run `fn` as the production `control` / `probe` phase does, attributed to `exchange`. */
-async function inArm(
+export async function inArm(
   slot: 'control' | 'probe',
   exchange: RecordedProveExchange,
   fn: () => Promise<void>,

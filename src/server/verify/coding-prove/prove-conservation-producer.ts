@@ -7,8 +7,10 @@
  *   - `concurrentBurst`: the burst twin's `before` readback, its ONE `kovo.sync` barrier's arms (`concurrency` = the
  *     barrier width), its `after` readback and its settled tail re-read (`afterConfirm`, Trap A1: a lagging replica or
  *     an unsettled write never reads as a lost update);
- *   - `serialTwin`: the serial twin's readbacks around the same arms awaited one by one;
- *   - `binding`: each twin's own fresh object when its setup's server minted a distinct id ({@link twinBindingsOf});
+ *   - `serialTwin`: the serial twin's readbacks around the same arms awaited one by one, in the burst's own arm order
+ *     (a mutual-exclusion race also ran the reversed order: its exchanges stay in the transcript, after both windows);
+ *   - `binding`: each twin's own fresh object when its setup's server minted a distinct id ({@link twinBindingsOf}),
+ *     witnessed by the fork's rows between its checkout or setup and the twin's `before` readback;
  *   - `transcript`: every exchange of the round, sealed (Trap A2: an uncited write inside a twin window refuses);
  *   - `leafPath`: the ONE numeric body leaf the serial arms moved between the serial twin's `before` readback and its
  *     settled tail re-read, read through the kernel's own wire-leaf extraction; none or several fail closed as
@@ -80,6 +82,22 @@ type ForkLoss = { readonly kind: 'none' } | { readonly kind: 'live_twins'; reado
 
 type SettledTwin = LiveEconomicConservationInput['serialTwin']
 
+type RoundTwins = Extract<ProveCallTwins, { kind: 'twins' }>
+
+/** The burst twin and the serial twin awaiting the same arms in the same order (`null`: not the twins of one race). */
+function raceTwinPairOf({ of, runs }: RoundTwins): {
+  readonly burst: ProveTwinRun
+  readonly serial: ProveTwinRun
+} | null {
+  if (of === 'prerequisite') return null
+  const [burst, ...bursts] = runs.filter(r => r.role === 'parallel')
+  const serials = runs.filter(r => r.role === 'serial')
+  const wanted = of === 'race' ? 1 : 2
+  // The forward order always runs before the reversed one.
+  if (burst === undefined || bursts.length > 0 || serials.length !== wanted) return null
+  return { burst, serial: serials[0]! }
+}
+
 /** The round's twins as the kernel's live conservation input (see the module doc). */
 export function liveConservationInputOf(core: ProveHostCore, state: RoundState): ConservationShape {
   const twins = roundTwinsOf(state.proveCalls)
@@ -92,15 +110,14 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
     facts: { kind: 'conservation_gap', ...lacks, detail },
   })
   const noTwins = { missingSync: true, missingObserve: !bracketed(state) }
-  if (twins === null || twins.of !== 'race')
+  if (twins === null || twins.of === 'prerequisite')
     return missing(
       "economic_conservation reads ONE kovo.prove({ twins: 'race' }) call's twins",
       noTwins,
     )
-  const burst = twins.runs.find(r => r.role === 'parallel')
-  const serial = twins.runs.find(r => r.role === 'serial')
-  if (twins.runs.length !== 2 || burst === undefined || serial === undefined)
-    return missing('the round ran no burst + serial twin pair', noTwins)
+  const pair = raceTwinPairOf(twins)
+  if (pair === null) return missing('the round ran no burst + serial twin pair', noTwins)
+  const { burst, serial } = pair
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const exOf = (id: string): RecordedProveExchange => byId.get(id)!
   const seal = (id: string) => sealRoundExchange(core, state, exOf(id))
@@ -202,7 +219,7 @@ function twinBindingsOf(
  * The host-recorded reason the twins ran on the live target instead of their own forks; on a target attested as never
  * forkable no script change helps.
  */
-function forkLossOf(twins: Extract<ProveCallTwins, { kind: 'twins' }>): ForkLoss {
+function forkLossOf(twins: RoundTwins): ForkLoss {
   const live = twins.runs.flatMap(r => (r.universe.kind === 'live_fresh_state' ? [r.universe] : []))
   if (live.length === 0) return { kind: 'none' }
   const reasons = [...new Set(live.map(u => u.forkUnavailable))].join(', ')
@@ -236,9 +253,11 @@ export function settlesLiveConservation(
   input: Pick<ProofScriptInput, 'oracle'>,
   state: Pick<RoundState, 'proveCalls'>,
 ): boolean {
+  const twins = roundTwinsOf(state.proveCalls)
   return (
     resolveOracleRoute(input.oracle)?.dialects.some(d => d.mode === 'race_twins') === true &&
-    roundTwinsOf(state.proveCalls)?.of === 'race'
+    twins !== null &&
+    twins.of !== 'prerequisite'
   )
 }
 

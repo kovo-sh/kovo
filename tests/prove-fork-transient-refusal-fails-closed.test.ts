@@ -182,7 +182,7 @@ function runTwins(lab: Awaited<ReturnType<typeof labOf>>): Promise<string[]> {
     lab.core,
     lab.round(),
     'usage',
-    ['twin_sibling', 'twin_sibling'],
+    i => (['twin_sibling', 'twin_sibling'] as const)[i] ?? null,
     async (_i, universe) => {
       await fetch(`${lab.live.origin}${NOTE}`, { method: 'POST' })
       return universe.kind

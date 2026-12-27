@@ -61,6 +61,7 @@ import { proveParamsOf, proveRolesOf } from './prove-prove-roles.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 import {
   runMetRace,
+  runPassSetup,
   runTwinProve,
   twinProveOptionsOf,
   type TwinProveDeps,
@@ -362,11 +363,10 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     // The setup phase ends once its value named the params, so the control and the probe's host arms read them.
     let setupPending = setupThunk !== null
     const callScript: KovoDiffDeps['callScript'] = async (fn, args) => {
-      const value = await deps.diff.callScript(fn, args)
-      if (setupPending) {
-        setupPending = false
-        await bindParamsThunk(value)
-      }
+      if (!setupPending) return deps.diff.callScript(fn, args)
+      setupPending = false
+      const value = await runPassSetup(deps.twins, () => deps.diff.callScript(fn, args))
+      await bindParamsThunk(value)
       return value
     }
     const { phases } = deps.twins.state
@@ -388,6 +388,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
         ? here
         : {
             signIns: block.mark.signIns,
+            cleanups: block.mark.cleanups,
             params: new Map([
               ...block.mark.params,
               ...[...here.params].filter(([key]) => kept.includes(key)),

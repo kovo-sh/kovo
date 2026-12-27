@@ -13,7 +13,7 @@
  *   - `control` runs as a `kovo.diff` control phase (`runDiffPhaseAlone`): one attributed request, or page visits alone in
  *     a round holding a sink nonce. Several controls take distinct names; the unnamed (else the first) one is THE control.
  *   - `probe` is one `kovo.prove` call over the recorded setup and control. A probe that calls `kovo.sync([...])` runs as
- *     a burst twin and a serial twin (`runMetRace`), each re-running the registered setup on its own fresh state.
+ *     a burst twin and its serial twins (`runMetRace`), each on the fresh state its own run of the setup created.
  *
  * Refused as `sandbox_api_misuse`, and the refusal stands for the rest of the script even when the script caught it: a
  * block out of order or not awaited, a `browserExecNonce` sent inside `setup` / `control` (the clean twin would run the
@@ -37,6 +37,7 @@ import {
 import { scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { runPassSetup } from './prove-twin-race.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const BLOCKS_USAGE =
@@ -182,7 +183,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
           withoutSinkNonce('setup', async () => {
             const from = state.exchanges.length
             const ran = await runExchangeScope({ seriesRead: false }, () =>
-              prove.diff.callScript(fn, []),
+              runPassSetup(prove.twins, () => prove.diff.callScript(fn, [])),
             )
             p.setupValue = ran.value
             p.planted = state.exchanges

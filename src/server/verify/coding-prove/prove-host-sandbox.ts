@@ -38,6 +38,7 @@ import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { kovoFetchPageBundles } from './prove-page-bundles.ts'
 import { roundBrowserOf } from './prove-round-browser.ts'
+import { scriptCleanupOf } from './prove-race-pass-sign-ins.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import { roundBrowserApi, roundStateApi, type ExploreRoundIo } from './prove-explore.ts'
@@ -435,7 +436,7 @@ export function openRoundSandbox(
       throw new ProveSandboxApiMisuseError('afterEach requires a function', AFTER_EACH_USAGE)
     }
     // A realm entry: the callback runs only inside a watchdog-bounded drain, never on the host stack.
-    state.deferred.push(() =>
+    const run = () =>
       runAfterEachCleanup(
         () => scope.call(fn as (...a: unknown[]) => unknown, [afterEachContextOf()]),
         w => {
@@ -443,8 +444,8 @@ export function openRoundSandbox(
           const message = scrubMintedSecretsFromBody(clipped, state)
           cleanupWarnings.push({ ...w, round, message })
         },
-      ),
-    )
+      )
+    state.deferred.push(scriptCleanupOf(run))
   }
   const browser = roundBrowserOf(core, state)
   const browserCustody = roundBrowserCustody(

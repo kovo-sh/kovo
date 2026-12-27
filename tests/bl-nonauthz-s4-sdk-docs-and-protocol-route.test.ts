@@ -115,7 +115,7 @@ describe('05-sync-and-concurrency.md: zero prior requests before a twins race', 
         {} as never,
         state as never,
         'usage',
-        ['race_parallel', 'race_serial'],
+        i => (['race_parallel', 'race_serial'] as const)[i] ?? null,
         async () => {
           ran += 1
         },
