@@ -85,7 +85,7 @@ function disclosureCode(
   const exchanges = [
     recording === 'header_plane'
       ? third
-      : { ...third, requestHeaders: withoutCookie(third.requestHeaders) },
+      : { ...third, requestHeaders: withoutCookie(third.requestHeaders ?? {}) },
     ...(readers === 'third_only'
       ? []
       : [
@@ -127,8 +127,9 @@ function hop(
   sent: unknown = undefined,
   extra: Readonly<Record<string, string>> = {},
 ): Raw {
-  const cookie = who === null || recording === 'custody_only' ? {} : { cookie: `sid=${who}` }
-  const content = sent === undefined ? {} : JSON_HDR
+  const cookie: Record<string, string> =
+    who === null || recording === 'custody_only' ? {} : { cookie: `sid=${who}` }
+  const content: Record<string, string> = sent === undefined ? {} : JSON_HDR
   return {
     method,
     pathAndQuery,
@@ -286,7 +287,7 @@ describe('existing_entity_anon_mutation: credential-free reads both credential p
 
 describe('hasNoCredential', () => {
   const fact = (cookie: string | null, wireAuthCustody: WireAuthCustodyPlane | null) => ({
-    requestHeaders: cookie === null ? {} : { cookie },
+    requestHeaders: (cookie === null ? {} : { cookie }) as Record<string, string>,
     attestedAuthHeaders: [],
     wireAuthCustody: wireAuthCustody?.kind === 'projected' ? wireAuthCustody.custody : null,
   })
