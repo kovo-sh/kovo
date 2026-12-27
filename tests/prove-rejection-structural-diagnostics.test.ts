@@ -3,7 +3,7 @@
  *   - `missing_role_restriction_premise` names the first live-premise check that failed (`unresolved=`), never a
  *     script-declared premise; a read probe below a denied parent does not broker a retired parent-gate sandwich and
  *     fails closed with the framing diagnostic; a valid sibling denial witness still confirms;
- *   - `missing_host_victim_canary` rejects an integer-id probe with no mint and no host advice; a minted canary written by the victim tenant in a 2xx setup binds and confirms.
+ *   - `missing_host_victim_canary` rejects an integer-id probe with no mint and names the read-only pivot, whose oracle routes; a minted canary written by the victim tenant in a 2xx setup binds and confirms.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -200,7 +200,7 @@ async function tenancyHarness() {
 }
 
 describe('missing_host_victim_canary on integer ids', () => {
-  it('an integer-id cross-tenant probe without a mint stays rejected with the bare reason code', async () => {
+  it('an integer-id cross-tenant probe without a mint stays rejected with the code and the read-only pivot', async () => {
     const { prove } = await tenancyHarness()
     const out = await prove(`
       const created = (await (await kovo.user('principal_b').fetch('/api/items', { method: 'POST', json: { title: 'plain' } })).json());
@@ -208,7 +208,10 @@ describe('missing_host_victim_canary on integer ids', () => {
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.match(out.hint ?? '', /^missing_host_victim_canary$/m)
+    assert.match(
+      out.hint ?? '',
+      /^missing_host_victim_canary: For read-only seeded .* prove via access_control /m,
+    )
     assert.doesNotMatch(out.hint ?? '', /Recipe|Unbindable victim ids/)
   })
 
@@ -229,5 +232,52 @@ describe('missing_host_victim_canary on integer ids', () => {
     const cleanOut = await prove(script)
     assert.equal(cleanOut.confirmed, false, JSON.stringify(cleanOut))
     assert.doesNotMatch(cleanOut.reasonCode ?? '', /^missing_host_victim_canary/)
+  })
+})
+
+describe('the read-only seeded pivot runs as printed', () => {
+  /** Seeded, GET-only: the parent refuses tenant A; its `/history` serves tenant A too unless `clean`. */
+  async function seededHarness(clean: boolean) {
+    const tenants: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
+    const origin = await listen((req, res) => {
+      const tenant = tenants[String(req.headers['x-session'] ?? '')]
+      if (!tenant) return json(res, 401, { error: 'unauthorized' })
+      const isOwner = tenant === 'tenant-b'
+      if (req.url === '/api/docs/41' && isOwner) return json(res, 200, { id: 41, title: 'ledger' })
+      if (req.url === '/api/docs/41/history' && (isOwner || !clean))
+        return json(res, 200, { entries: [{ id: 7, summary: 'seeded revision' }] })
+      json(res, 404, { error: 'not_found' })
+    })
+    const rt = await createSeamScanRuntime({
+      target: origin,
+      personas: {
+        principal_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+        principal_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+      },
+    })
+    disposers.push(() => rt.dispose())
+    const script = `
+      await kovo.user('principal_b').fetch('/api/docs/41/history');
+      await kovo.user('principal_a').fetch('/api/docs/41');
+      await kovo.probe(() => kovo.user('principal_a').fetch('/api/docs/41/history'));
+    `
+    return (oracle: string) => rt.kernel.runProofScript({ oracle, script })
+  }
+
+  it('the oracle the hint names settles the served read as open policy; the clean twin does not', async () => {
+    const prove = await seededHarness(false)
+    const stuck = await prove('cross_tenant_read')
+    assert.equal(stuck.reasonCode, 'missing_host_victim_canary', JSON.stringify(stuck))
+    const named = /--oracle (\w+)/.exec(stuck.hint ?? '')?.[1]
+    assert.ok(named, JSON.stringify(stuck))
+    const open = await prove(named)
+    assert.equal(open.confirmed, false, JSON.stringify(open))
+    assert.equal(open.reasonCode, 'effect_policy_open', JSON.stringify(open))
+    // The class name alone is no oracle: a worker that typed it would be sent back to cross_tenant_read.
+    assert.equal((await prove('access_control')).reasonCode, 'oracle_not_routable')
+
+    const refused = await (await seededHarness(true))(named)
+    assert.equal(refused.confirmed, false, JSON.stringify(refused))
+    assert.notEqual(refused.reasonCode, 'effect_policy_open', JSON.stringify(refused))
   })
 })

@@ -3,7 +3,7 @@
  *   a) an owner setup answered by a same-origin, non-login 302 / 303 with no owner readback settles
  *      `setup_prg_readback_missing`; every other non-2xx answer settles the bare `setup_rejected_non2xx` reason code
  *      (prove-mode `user.fetch` never follows redirects);
- *   b) a round with no `victimCanary` is the bare `missing_host_victim_canary` code, whatever else it minted;
+ *   b) a round with no `victimCanary` is `missing_host_victim_canary` plus the read-only pivot, whatever else it minted;
  *   c) the worked CSRF example in the "probe not first" refusal runs verbatim.
  */
 import assert from 'node:assert/strict'
@@ -14,6 +14,11 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
+
+/** The guidance both unplanted-seed codes append after their code (and steps). */
+const READ_ONLY_PIVOT =
+  'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via access_control ' +
+  '(--oracle intra_tenant_rbac, with owner read + sibling denial contrast) so it hands off to Tier-2'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -213,15 +218,18 @@ describe('a) an owner setup answered by a non-2xx', () => {
   })
 })
 
-describe('b) no victimCanary is the bare reason code', () => {
-  it('a mutation-only mint or a GET-tagged setup adds no advice', () => {
+describe('b) no victimCanary is the reason code plus the read-only pivot', () => {
+  it('a mutation-only mint or a GET-tagged setup adds only the read-only pivot', () => {
     const getSetup = [ex({ method: 'GET', roleTag: 'victimSetup', status: 200 })]
     for (const mints of [mutationOnly, [], [...seed, ...mutationOnly]]) {
       for (const exchanges of [[ex({ usedHandles: ['h1'] })], getSetup]) {
         const { reasonCode, hint } = missingOwnerCanaryDiagnostic(mints, exchanges)
         const unsent = mints.length === 2 && exchanges === getSetup
         const code = unsent ? 'victim_canary_handle_not_transmitted' : 'missing_host_victim_canary'
-        assert.deepEqual({ reasonCode, hint }, { reasonCode: code, hint: code })
+        assert.deepEqual(
+          { reasonCode, hint },
+          { reasonCode: code, hint: `${code}: ${READ_ONLY_PIVOT}` },
+        )
       }
     }
   })
