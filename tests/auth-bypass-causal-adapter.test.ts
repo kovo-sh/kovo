@@ -244,8 +244,17 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
     ])
       confirms('header', control(), served(body))
   })
+  test("FP: a login link beside a sentence the caller sent rejects; TP twin: beside another person's it confirms", () => {
+    const sent = { accept: 'application/json', 'x-forwarded-user': 'quality reviewer' }
+    const greets = (who: string) =>
+      probe({ requestHeaders: sent, responseBody: `{"next":"/login","greeting":"${who}"}` })
+    rejects('auth_bypass_handle_stub', control(), greets('Quality Reviewer'))
+    confirms('header', control(), greets('Dana Reyes'))
+  })
   test('TP twin: a record beside envelope prose, and a birth date, confirm', () => {
     for (const body of [
+      '{"tickets":[{"id":"t-1","title":"Refund dispute with bank","status":"open","url":"/t/1"}]}',
+      '{"tickets":[{"id":"t-1","details":{"phone":"+1 555 0100"}}]}',
       '{"auditEntries":[{"id":"aud-901","actor":"ops@tenant-a.example","action":"key_rotated"}]}',
       '{"id":"ord-7","owner":"Dana Reyes","message":{"text":"Your order was loaded"}}',
       '{"username":"octo-cat","message":"Welcome back friend"}',
@@ -317,6 +326,11 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       'instant under another name',
       'auth_bypass_no_private_data',
       '{"status":"ok","since":"2026-01-01T00:00:00Z"}',
+    ],
+    [
+      'refusal nested in an unidentified listed row',
+      'auth_bypass_no_private_data',
+      '{"results":[{"message":{"title":"Sign in required","text":"Please sign in"}}]}',
     ],
     ['time of day', 'auth_bypass_no_private_data', '{"status":"ok","clock":"10:20:30"}'],
     [
