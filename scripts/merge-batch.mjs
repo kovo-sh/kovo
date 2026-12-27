@@ -102,7 +102,7 @@ import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPost
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { gateRunMs, planRegate } from './lib/merge-batch-regate.mts'
-import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
+import { DEFAULT_SHARD_REQUEST, FULL_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
@@ -452,7 +452,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     const gated = timing.timeAsync(rec, 'gate', () => gate({
       baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}), branches: names, onStarted,
       priorityLane: 'landing', // GATE-CPU-PRIORITY: the head / bisect / solo gate of the batch being landed
-      shardRequest: regate ? regate.request : DEFAULT_SHARD_REQUEST }))
+      // A PASS that clears the red lock must prove main green: the diff's own selection may never reach the red tests.
+      shardRequest: waiverNow() ? FULL_SHARD_REQUEST : regate ? regate.request : DEFAULT_SHARD_REQUEST }))
     // The tip's post-gate checks start once the gate child runs (off the critical path; land() awaits them) — never
     // before it, so their blocking spawns cannot delay the gate. A gate that never signals start: after it settles; a
     // reused speculative verdict brings the checks started beside ITS gate (land() re-checks base, tip and refs).
