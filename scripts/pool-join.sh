@@ -114,34 +114,8 @@ fail() {
   emit "FAILED $*"
   exit 1
 }
-# shellcheck disable=SC2016 # JavaScript source, not shell
-SNAPSHOT_HOST_JS='
-import * as fs from "node:fs/promises"
-import { homedir } from "node:os"
-import { join } from "node:path"
-import { pathToFileURL } from "node:url"
-const [mode, artifactsPath, guestImagePath] = process.argv.slice(1)
-const { checkSnapshotHost, ensureSnapshotHost } = await import(pathToFileURL(artifactsPath).href)
-const { provisionVmGuestImage, readVmGuestImage } = await import(pathToFileURL(guestImagePath).href)
-const kovoHome = join(homedir(), ".kovo")
-if (mode === "unpack") {
-  const r = await ensureSnapshotHost({ fs, fetch, log: (l) => console.error(l) }, { kovoHome, onProgress: () => {} })
-  if (r.kind === "failed") { console.log(`pool-join: FAILED step=snapshot-host reason=${r.reason}`); process.exit(1) }
-  try { await provisionVmGuestImage({ kovoHome, env: process.env, signal: new AbortController().signal }) }
-  catch (err) { console.log(`pool-join: FAILED step=guest-image reason=${err.message}`); process.exit(1) }
-}
-const r = await checkSnapshotHost({ fs }, { kovoHome })
-const image = await readVmGuestImage(kovoHome)
-const gaps = r.kind === "kvm_snapshot" ? [] : [...r.gaps]
-if (image.kind !== "provisioned") gaps.push({ reason: "guest_image_not_provisioned", detail: image.detail })
-const ready = gaps.length === 0
-console.log(`pool-join: SNAPSHOT_HOST status=${ready ? "kvm_snapshot" : `cold_docker_only reason=${gaps[0].reason}`}`)
-for (const g of gaps) console.log(`pool-join:   GAP ${g.reason} ${g.detail}`)
-if (mode === "check" && !ready) process.exitCode = 1
-'
 snapshot_host() { # $1 = unpack|check
-  exec node --input-type=module -e "$SNAPSHOT_HOST_JS" "$1" "$SCRIPT_DIR/../packages/cli/src/runtime/vm-artifacts.mjs" \
-    "$SCRIPT_DIR/../src/server/runtime/lab/vm/vm-guest-image.ts"
+  exec node "$SCRIPT_DIR/lib/snapshot-host.mts" "$1"
 }
 need_value() { [[ $# -ge 2 && -n "$2" ]] || die_usage "$1 requires a value"; }
 

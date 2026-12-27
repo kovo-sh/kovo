@@ -46,7 +46,8 @@ export async function probeCloningHost(
   const arch = vmArch(process.arch)
   if (arch === null) return cold(`cpu_unsupported: no bundle is pinned for ${process.arch}`)
   // Its boot sector and loader are BIOS code (`vm-guest-image.ts`).
-  if (arch !== 'x86_64') return cold(`cpu_unsupported: the guest image boots on x86_64, not ${arch}`)
+  if (arch !== 'x86_64')
+    return cold(`cpu_unsupported: the guest image boots on x86_64, not ${arch}`)
   const image = await readVmGuestImage(kovoHome)
   if (image.kind === 'not_provisioned') return cold(`guest_image_missing: ${image.detail}`)
   const { path, sha256, agentKey } = image
@@ -108,7 +109,9 @@ export function hostForkSnapshots(kovoHome: string): ForkSnapshots {
   return {
     engine: VM_SNAPSHOT_ENGINE,
     eligibilityOf: async candidate => {
-      probed ??= probeCloningHost(kovoHome).catch((err: unknown) => cold(`probe: ${errorText(err)}`))
+      probed ??= probeCloningHost(kovoHome).catch((err: unknown) =>
+        cold(`probe: ${errorText(err)}`),
+      )
       const host = await probed
       return host.kind === 'cold_docker_only' ? host : eligibleOn(host, candidate)
     },

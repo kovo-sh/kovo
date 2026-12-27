@@ -124,7 +124,11 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
   const primaryId = (await docker(buildLabContainerRunArgs(runArgs), signal)).trim()
   const deps = { docker, exec, supervisor, relayImage: { kind: 'lab_proxy_default' } } as const
   const ingress = new AttachRunIngress(
-    { ...deps, live: { endpoint: { kind: 'host' }, exec }, pod: { endpoint: { kind: 'host' }, docker } },
+    {
+      ...deps,
+      live: { endpoint: { kind: 'host' }, exec },
+      pod: { endpoint: { kind: 'host' }, docker },
+    },
     deps.relayImage,
     process.env,
   )
@@ -202,7 +206,11 @@ async function assertForksIsolated(
   const lab = await realDbLab(t, flavor, snapshots)
   const { open, forkSql, liveSql, digest } = lab
   const [a, b, boot] = [await open(FRESH_STATE), await open(FRESH_STATE), await open(ROUND_TWO)]
-  assert.deepEqual([a, b].map(f => f.entropy.kind), [fresh, fresh], JSON.stringify(cold))
+  assert.deepEqual(
+    [a, b].map(f => f.entropy.kind),
+    [fresh, fresh],
+    JSON.stringify(cold),
+  )
   assert.equal(boot.entropy.kind, 'independent_boot')
   if (fresh === 'template_clone') {
     assert.equal(captured.length, 1, 'one capture for the whole run')

@@ -449,7 +449,12 @@ describe('the eligibility of a run on this host', () => {
       [/^sinkhole/, { target: { ...candidate.target, resolver: { kind: 'fork_sinkhole', spec } } }],
       [
         /^origin/,
-        { target: { ...candidate.target, originBase: { scheme: 'http', host: '[::1]', bind: '::1' } } },
+        {
+          target: {
+            ...candidate.target,
+            originBase: { scheme: 'http', host: '[::1]', bind: '::1' },
+          },
+        },
       ],
       [/^bridged_peer: app-a-relay/, { admit: async () => ({ kind: 'admitted', peers: [peer] }) }],
       [

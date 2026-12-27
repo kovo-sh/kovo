@@ -112,7 +112,9 @@ async function hostPorts(scope: RunScope) {
   }
   const staged = new Set(readdirSync(VM_RAM_STAGE))
   const left = (): string[] => [
-    ...readdirSync(VM_RAM_STAGE).filter(name => name.startsWith('kovo-lab-vm-') && !staged.has(name)),
+    ...readdirSync(VM_RAM_STAGE).filter(
+      name => name.startsWith('kovo-lab-vm-') && !staged.has(name),
+    ),
     ...readdirSync(scratchBaseDir).filter(name => name.startsWith('kovo-lab-vm-')),
     ...readdirSync(socketBaseDir).filter(name => name.startsWith('kovo-lab-vm-')),
     ...readdirSync('/proc').filter(pid => {
@@ -353,7 +355,12 @@ for (const [where, dbFile] of [
       await docker([
         ...['run', '--detach', '--name', runId, ...label, '--network', net],
         ...['--label', `com.docker.compose.project=${runId}`],
-        ...['--label', 'com.docker.compose.service=web', '--label', 'com.docker.compose.oneoff=False'],
+        ...[
+          '--label',
+          'com.docker.compose.service=web',
+          '--label',
+          'com.docker.compose.oneoff=False',
+        ],
         ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
         ...['--memory', '256m', '--publish', '127.0.0.1::3000', '--env', `DB_FILE=${dbFile}`],
         ...['--volume', `${uploads}:/uploads`],
@@ -409,7 +416,11 @@ for (const [where, dbFile] of [
       assert.ok(served.length >= 3)
       await router.disposeRun(runId)
       const ours = `label=dev.kovo.run=${runId}`
-      for (const listing of [['ps', '--all'], ['volume', 'ls'], ['network', 'ls']])
+      for (const listing of [
+        ['ps', '--all'],
+        ['volume', 'ls'],
+        ['network', 'ls'],
+      ])
         assert.equal(await docker([...listing, '--quiet', '--filter', ours]), '', listing.join(' '))
       assert.equal(readLabRunRecord(stateDir, runId), null)
     },

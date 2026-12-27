@@ -250,10 +250,7 @@ export class RunForkTemplate {
     }
   }
 
-  #captured(
-    plan: SnapshotPlan,
-    target: ForkTarget,
-  ): Promise<CapturedPod | ColdDockerFallback> {
+  #captured(plan: SnapshotPlan, target: ForkTarget): Promise<CapturedPod | ColdDockerFallback> {
     if (this.#capture !== null) return this.#capture
     const capture = this.#captureOnce(plan, target)
     capture.catch(() => undefined) // each clone reads it, and `close` does

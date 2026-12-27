@@ -5,6 +5,7 @@
  *
  *   - Provisioned once per host by {@link provisionVmGuestImage} (`scripts/pool-join.sh --unpack-snapshot-host`), never
  *     by a run: a run reads it ({@link readVmGuestImage}) or forks by cold Docker.
+ *   - x86_64 only: its boot sector and loader are BIOS code.
  *   - Named by its recipe (`guest-<sha256 of every build input>`): a changed recipe is another image.
  *   - A build is not byte-reproducible, so its SHA-256 is recorded beside it, with the agent key drawn for that build.
  *     Both files are `0600`. Every capture hashes the image again (`assertGuestImageIntact`).
@@ -158,7 +159,7 @@ export type VmGuestImageReading =
   | VmGuestImage
   | { readonly kind: 'not_provisioned'; readonly detail: string }
 
-/** What a host needs to run this image: the boot partition is BIOS code, so an aarch64 host has none. */
+/** Where this recipe's image and its seal are. */
 const filesIn = (kovoHome: string) => {
   const dir = join(kovoHome, 'vm', 'images')
   const base = join(dir, `guest-${RECIPE_ID}`)
