@@ -358,10 +358,7 @@ describe('handle-collision / id-freshness veto diagnostics (P1)', () => {
     const commit = /^.*\bcommit: await .*'\/fixture-a\/items\/' \+ p\b.*$/m.exec(example)?.[0]
     assert.ok(commit !== undefined, example)
     // The victim reads the predicted id before its own create: the handle collided on principal_b's side.
-    const script = example.replace(
-      commit,
-      `${commit}\nawait b.fetch('/fixture-a/items/' + p)`,
-    )
+    const script = example.replace(commit, `${commit}\nawait b.fetch('/fixture-a/items/' + p)`)
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_handle_squat',
       mode: 'sequential_prediction',

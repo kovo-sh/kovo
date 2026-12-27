@@ -450,7 +450,8 @@ describe('authority_twin_mass_assign: schema custody spans the run, not the roun
     for (const script of explores) await run.explore(script)
     return run.prove('authority_twin_mass_assign', massAssignScript(schemaFetch), MASS_ARGS)
   }
-  const NOTE = "await kovo.user('rae').fetch('/api/files/note', { method: 'PUT', json: { text: 'x' } })"
+  const NOTE =
+    "await kovo.user('rae').fetch('/api/files/note', { method: 'PUT', json: { text: 'x' } })"
 
   test('vulnerable: a schema first read before the run wrote anything still confirms after a write', async t => {
     const out = await settle(t, RESTRICTING, [READ_SCHEMA, NOTE], READ_SCHEMA)

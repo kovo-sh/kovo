@@ -763,7 +763,10 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
 
       // Non-literal arguments: the preflight refuses literal kovo.d.ts mismatches, so these reach the round's checks.
       const misuses: Array<[string, RegExp]> = [
-        [`const n = 42; await kovo.user(n).fetch('/obj');`, /kovo\.user: unknown persona id number/],
+        [
+          `const n = 42; await kovo.user(n).fetch('/obj');`,
+          /kovo\.user: unknown persona id number/,
+        ],
         [
           `const req = { method: 'GET' }; await kovo.users.anon.fetch(req);`,
           /url must be a non-empty string/,

@@ -117,10 +117,7 @@ async function prove(t: TestContext, twin: AppTwin, oracle: string, script: stri
 }
 
 /** The owner's Post/Redirect/Get create, then the non-owner's read of its page. */
-const prgScript = (
-  setup = '',
-  probe = 'await kovo.probe(() => ada.fetch(url));',
-): string => `
+const prgScript = (setup = '', probe = 'await kovo.probe(() => ada.fetch(url));'): string => `
   const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
   ${setup}
   const entry = await kovo.setup(() => bo.fetch(${JSON.stringify(ADD)}, { method: 'POST', redirect: 'manual',

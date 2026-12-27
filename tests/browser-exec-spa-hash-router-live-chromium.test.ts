@@ -185,6 +185,10 @@ describe('browser_exec SPA hash-router xss_dom (real Chromium)', () => {
     assert.equal(result.confirmed, false, dump)
     // The kernel's causal primitive: the probe page never invoked the host C-8 binding with the armed nonce.
     assert.equal(result.reasonCode, 'binding_not_invoked', dump)
-    assert.equal(consoleNotesOf(result)['payload_elements'], '0 0', 'neither page built the payload element')
+    assert.equal(
+      consoleNotesOf(result)['payload_elements'],
+      '0 0',
+      'neither page built the payload element',
+    )
   })
 })

@@ -434,7 +434,8 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
 
   test('self_grant_tagless_restore_write: a restore write after the probe never binds a probe', async t => {
     // A "last write" resolver would bind the restore as principal_a's authority write.
-    const restore = "await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'member' } })"
+    const restore =
+      "await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'member' } })"
     const r = await proveSelfGrant(t, true, taglessScript({ afterGranted: restore }))
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
@@ -578,7 +579,8 @@ describe('ASJ-C1 kovo.diff-anchored self_role_grant on a real loopback host', ()
 
   test('self_grant_diff_second_principal_write: an extra principal write never binds a probe', async t => {
     // A "the diff's probe is principal_a's write" shortcut would ignore the second authority write it sent.
-    const restore = "await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'member' } })"
+    const restore =
+      "await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'member' } })"
     const r = await proveSelfGrant(t, true, diffScript({ afterDiff: restore }))
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)

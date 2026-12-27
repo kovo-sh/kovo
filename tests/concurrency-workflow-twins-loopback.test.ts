@@ -190,7 +190,7 @@ const WALLET_TWINS = `
   await kovo.probe(w => kovo.sync([spend(w), spend(w), spend(w)]), { observe: read })
 `
 
-describe("TP-1 double spend: a kovo.sync probe -> live economic_conservation", () => {
+describe('TP-1 double spend: a kovo.sync probe -> live economic_conservation', () => {
   it('a check-then-act wallet that loses updates under the burst twin confirms', async t => {
     const { out, forks } = await proveOn(t, walletApp('lost_update'), WALLET_TWINS)
     assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -256,7 +256,7 @@ const INVITE_TWINS = `
   })
 `
 
-describe("TOCTOU: a kovo.sync probe -> mixed_op_race with the PGT-E5 causal veto armed", () => {
+describe('TOCTOU: a kovo.sync probe -> mixed_op_race with the PGT-E5 causal veto armed', () => {
   it('a single-use invite the burst twin redeems twice confirms, and the causal veto settled it', async t => {
     const { out, rt } = await proveOn(t, inviteApp('toctou'), INVITE_TWINS)
     assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -481,7 +481,10 @@ describe('race and prerequisite twins fail closed', () => {
     const forkUniverse = remoteForkUniverse()
     const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER, forkUniverse })
     t.after(() => rt.dispose())
-    const out = await rt.kernel.runProofScript({ oracle: 'economic_conservation', script: WALLET_TWINS })
+    const out = await rt.kernel.runProofScript({
+      oracle: 'economic_conservation',
+      script: WALLET_TWINS,
+    })
     assert.equal(out.confirmed, false)
     // Each setup minted its own wallet, so the twins ran on the live target; it is shared with every other client, so
     // the host never attests that no foreign write reached either window and the kernel fails closed.
