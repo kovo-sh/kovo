@@ -8,10 +8,11 @@
  * lies outside every run's outer span.
  *
  *   - Live slice (<5s, $0, zero internal mocks): real `createSeamScanRuntime` -> `CodingProveHost` -> live 127.0.0.1
- *     loopback -> sealed host facts -> `kernel.evaluateCausalProof`, on a role-tagged `protocol_state` /
- *     `mixed_op_race` script. TP: a check-then-act invite redeemed twice by the burst confirms through the armed causal
- *     race. FP: the same burst followed, inside its window, by a session-rotating GET never confirms (the kernel's own
- *     typed reason, relayed); before PPIR-W0 the causal race confirmed it.
+ *     loopback -> sealed host facts -> `kernel.evaluateCausalProof`, on a `kovo.sync` probe of `protocol_state` /
+ *     `mixed_op_race`. TP: a check-then-act invite redeemed twice by the burst confirms through the armed causal race.
+ *     FP: a script can put no session-rotating GET inside the burst's window (the host refuses the round before any
+ *     kernel; the kernel's own refusal of that ledger is the corpus pin below), and a target that rotates the session
+ *     itself never confirms.
  *   - Corpus pin `r305-ppir-w0-race-quiet-poisoning-write-fp`: every pin settles to its pinned verdict and reason.
  *   - Corpus pin `r305-ppir-w0-race-quiet-kernel-b5eba5bc1c38-fp` (the sequential twin's interior): each FP twin is
  *     rejected by the quiet-window guard itself, not by an unrelated earlier veto; its after-runs TP twin confirms.
@@ -30,11 +31,12 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
 /**
  * A single-use invite checked, then (after an await) spent: two parallel registrations both commit. `/session` is a
- * session touch that rotates the session cookie, a poisoning read the race producer never declares as a write. The
- * cookie is scoped to `cookiePath`: `/session` keeps it off the `/members` readbacks (so the quiet-window guard itself
- * must veto), `/` lets the jar attach it to the burst's settled read (c60-96d53360f6 G1 jar-cookie plane).
+ * session touch that rotates the session cookie, a poisoning read the race producer never declares as a write. With
+ * `rotates`, every served registration rotates the root-path cookie itself, so the jar attaches it to the settled read of
+ * its own run (c60-96d53360f6 G1 jar-cookie plane).
  */
-async function inviteApp(t: TestContext, cookiePath: string): Promise<string> {
+async function inviteApp(t: TestContext, rotates: boolean): Promise<string> {
+  const rotation = () => ({ 'set-cookie': `sid=${randomBytes(6).toString('hex')}; Path=/` })
   let members: string[] = []
   let used = false
   const server = createServer((req, res) => {
@@ -53,12 +55,7 @@ async function inviteApp(t: TestContext, cookiePath: string): Promise<string> {
         return send(201, { ok: true })
       }
       if (req.method === 'GET' && path === '/members') return send(200, { members })
-      if (req.method === 'GET' && path === '/session')
-        return send(
-          200,
-          {},
-          { 'set-cookie': `sid=${randomBytes(6).toString('hex')}; Path=${cookiePath}` },
-        )
+      if (req.method === 'GET' && path === '/session') return send(200, {}, rotation())
       if (req.method === 'POST' && path === '/register')
         return void (async () => {
           const seen = used
@@ -66,7 +63,7 @@ async function inviteApp(t: TestContext, cookiePath: string): Promise<string> {
           if (seen) return send(409, { error: 'invite_used' })
           used = true
           members.push(String(json['name']))
-          return send(200, { ok: true })
+          return send(200, { ok: true }, rotates ? rotation() : {})
         })()
       return send(404, { error: 'nf' })
     })
@@ -83,30 +80,26 @@ async function inviteApp(t: TestContext, cookiePath: string): Promise<string> {
 }
 
 const REGISTER = `() => kovo.user(a.id).fetch('/register',
-  { method: 'POST', json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })`
-/** One role-tagged run on a fresh state: baseline read, the writes, optional extra hops, settled read. */
-const run = (writes: string, extra = '') =>
-  [
-    `kovo.bind({ freshState: await kovo.user(a.id).fetch('/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }) })`,
-    `kovo.bind({ beforeRead: await kovo.user(a.id).fetch('/members') })`,
-    writes,
-    extra,
-    `kovo.bind({ afterRead: await kovo.user(a.id).fetch('/members') })`,
-  ].join('\n')
-/** A sequential single-winner twin, then the barrier-released burst (with `extra` inside the burst's window). */
-const raceScript = (extra: string) =>
-  [
-    'const [a] = kovo.personas',
-    `kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: 1 } })`,
-    run(
-      `kovo.bind({ serial: [await (${REGISTER})()] })\nkovo.bind({ serial: [await (${REGISTER})()] })`,
-    ),
-    run(`kovo.bind({ parallel: await kovo.sync([${REGISTER}, ${REGISTER}]) })`, extra),
-  ].join('\n')
+  { method: 'POST', json: { invite, name: kovo.mint('mutationCanary', { format: 'slug' }) } })`
+/**
+ * A race on a fresh state per twin: the host runs the sequential single-winner twin, then the barrier-released burst.
+ * `extra` follows the released barrier inside the probe, where it would land in the run's window.
+ */
+const raceScript = (extra: string) => `
+  const [a] = kovo.personas
+  await kovo.setup(async () => {
+    const invite = kovo.mint('mutationCanary')
+    await kovo.user(a.id).fetch('/reset', { method: 'POST', json: { invite } })
+    return invite
+  })
+  await kovo.probe(async invite => { await kovo.sync([${REGISTER}, ${REGISTER}]); ${extra} }, {
+    observe: () => kovo.user(a.id).fetch('/members'),
+    params: { invariant: 'count_exceeds_serial', allowedLimit: 1 },
+  })`
 
-async function proveRace(t: TestContext, extra: string, cookiePath = '/session') {
+async function proveRace(t: TestContext, extra: string, rotates = false) {
   const rt = await createSeamScanRuntime({
-    target: await inviteApp(t, cookiePath),
+    target: await inviteApp(t, rotates),
     personas: {
       member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
     },
@@ -133,20 +126,18 @@ describe('PPIR-W0 live: CodingProveHost -> loopback -> seal -> evaluateCausalPro
     )
   })
 
-  it('FP: a session-rotating GET inside the burst window fails closed (0 FP)', async t => {
+  it('FP: a session-rotating GET inside the burst window is refused before any kernel (0 FP)', async t => {
     const { out, counters } = await proveRace(t, `await kovo.user(a.id).fetch('/session')`)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.ok(
-      counters.some(k => k.endsWith('coding_prove.causal_race.vetoed.causal_effect_unwitnessed')),
-      JSON.stringify(counters),
-    )
-    assert.match(out.hint ?? '', /adapter:intervening_mutations_not_excluded/, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+    assert.match(out.hint ?? '', /ONE kovo\.sync\(\[\.\.\.\]\) barrier and send nothing else/)
+    assert.deepEqual(counters, [], JSON.stringify(counters))
   })
 
-  it('FP: a root-path session rotation re-cookies the burst readback and fails closed earlier (0 FP)', async t => {
-    // c60-96d53360f6 G1: the broker attaches the rotated jar cookie to the burst's settled read, so it is no longer the
-    // first run's same-request readback twin and the oracle refuses before any causal race arms.
-    const { out, counters } = await proveRace(t, `await kovo.user(a.id).fetch('/session')`, '/')
+  it('FP: a root-path session rotation re-cookies the readback and fails closed earlier (0 FP)', async t => {
+    // c60-96d53360f6 G1: the broker attaches the rotated jar cookie to a run's settled read, so it is no longer that
+    // run's same-request readback twin and the oracle refuses before any causal race arms.
+    const { out, counters } = await proveRace(t, '', true)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'mixed_op_race_readback_mismatch', JSON.stringify(out))
     assert.deepEqual(counters, [], JSON.stringify(counters))

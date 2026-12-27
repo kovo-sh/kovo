@@ -249,7 +249,7 @@ async function endOf(run: Awaited<ReturnType<typeof runLoop>>) {
 const PROOF = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
   const url = '/api/filters';
-  kovo.bind({ baseline: await kovo.users.anon.fetch(url, { method: 'POST', json: { filter: bp.base } }) });`
+  await kovo.control('baseline', () => kovo.users.anon.fetch(url, { method: 'POST', json: { filter: bp.base } }));`
 const PROVE = `kovo-run --oracle query_differential --mode sqli_boolean --op 'POST /api/filters' <<'EOF'
 ${PROOF}
 EOF`

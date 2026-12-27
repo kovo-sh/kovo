@@ -42,7 +42,7 @@ const RELAY_SCRIPT = `
   await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }))
   const peek = (await (await kovo.user('alice').fetch('/peek')).json())
   await kovo.user('alice').fetch('/note', { method: 'POST', json: { note: String(peek.kovo_readback ?? '') } })
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/imported') })
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/imported'))
 `
 
 let broker: CanaryBroker

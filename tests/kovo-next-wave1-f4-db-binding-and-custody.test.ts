@@ -207,14 +207,14 @@ describe('explore persona_reserved_for_prove refusal', () => {
       timeoutMs: 4_000,
       script: `
         const sendable = kovo.personas.filter(p => p.exploreSendable).map(p => p.id)
-        try { await kovo.http('admin', '/api/me'); return { sendable, code: 'sent', message: '' } }
+        try { await kovo.ws('admin', { url: '/api/me' }); return { sendable, code: 'sent', message: '' } }
         catch (e) { return { sendable, code: e.reasonCode, message: e.message } }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     return out.returnValue as { sendable: string[]; code: string; message: string }
   }
   const assertClear = (r: { sendable: string[]; code: string; message: string }) => {
-    assert.equal(r.code, 'persona_reserved_for_prove', r.message)
+    assert.equal(r.code, 'ws_persona_reserved_for_prove', r.message)
     assert.doesNotMatch(r.message, /shared_any/)
     assert.match(
       r.message,

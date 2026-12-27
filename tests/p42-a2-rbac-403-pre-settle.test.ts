@@ -41,12 +41,11 @@ const script = (tail = '') => `
   const m = kovo.mint('mutationCanary');
   const put = (who, title) => kovo.user(who).fetch('${SETTINGS}', { method: 'PUT', json: { title } });
   const read = who => kovo.user(who).fetch('${SETTINGS}');
-  const ctl = await put('owner', 'owner-set');
-  kovo.bind({ privilegedControl: ctl });
-  kovo.bind({ beforeRead: await read('owner') });
-  kovo.bind({ probe: await put('mia', m) });
+  await kovo.control('privilegedControl', () => put('owner', 'owner-set'));
+  await kovo.control('beforeRead', () => read('owner'));
+  await kovo.probe(() => put('mia', m));
   ${tail}
-  kovo.bind({ afterRead: await read('owner') });
+  await kovo.control('afterRead', () => read('owner'));
 `
 const ALIVE = `await kovo.user('mia').fetch('/api/me');`
 const REPLAY = `await put('mia', m);`

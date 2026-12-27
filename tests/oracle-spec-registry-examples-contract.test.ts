@@ -163,22 +163,27 @@ const prove = (script: string, v: Variant) => {
   return rt.kernel.runProofScript({ oracle: 'serial_twin_race', script })
 }
 
-/** A twin block in the example's own vocabulary (persona preamble binds `a`). */
-const twin = (handle: string, role: 'parallel' | 'serial', n: number, fresh = true): string => {
-  const call = `kovo.user(a.id).fetch('/fixture-a/redeem', { method: 'POST', json: { code: ${handle} } })`
-  return [
-    fresh ? `const ${handle} = kovo.mint('mutationCanary')` : '',
-    fresh
-      ? `kovo.bind({ freshState: await kovo.user(a.id).fetch('/fixture-a/coupons', { method: 'POST', json: { code: ${handle} } }) })`
-      : '',
-    `kovo.bind({ beforeRead: await kovo.user(a.id).fetch('/fixture-a/coupons/' + ${handle}) })`,
-    role === 'parallel'
-      ? `kovo.bind({ parallel: await Promise.all(Array.from({ length: ${n} }, () => ${call})) })`
-      : `for (let i = 0; i < ${n}; i++) kovo.bind({ serial: [await ${call}] })`,
-    `kovo.bind({ afterRead: await kovo.user(a.id).fetch('/fixture-a/coupons/' + ${handle}) })`,
-  ].join('\n')
-}
-const PREAMBLE = "const [a] = kovo.personas\nkovo.bind({ params: { statePath: 'coupon.balance' } })"
+/** A coupon race proof: `setup` returns each twin's coupon code, `arms` how many redemptions one run of the probe fires. */
+const race = (setup: string, arms: string): string => `
+  const [a] = kovo.personas
+  const create = code => kovo.user(a.id).fetch('/fixture-a/coupons', { method: 'POST', json: { code } })
+  const read = code => kovo.user(a.id).fetch('/fixture-a/coupons/' + code)
+  const redeem = code => kovo.user(a.id).fetch('/fixture-a/redeem', { method: 'POST', json: { code } })
+  ${setup}
+  let runs = 0
+  await kovo.probe(code => kovo.sync(Array.from({ length: ${arms} }, () => () => redeem(code))), {
+    observe: read,
+    params: { statePath: 'coupon.balance' },
+  })`
+const FRESH_COUPON = `await kovo.setup(async () => {
+    const code = kovo.mint('mutationCanary')
+    await create(code)
+    return code
+  })`
+/** Every twin starts from the one coupon created before the setup. */
+const SHARED_COUPON = `const one = kovo.mint('mutationCanary')
+  await create(one)
+  await kovo.setup(async () => { await read(one); return one })`
 
 describe('serial_twin_race example settles through the real host + untouched kernel', () => {
   it('the verbatim registry example confirms on the racy app; its clean twin rejects (0 FP)', async () => {
@@ -191,12 +196,15 @@ describe('serial_twin_race example settles through the real host + untouched ker
   })
 
   it('one shared fresh state or an unequal burst fails closed on the racy app', async () => {
-    const shared = [PREAMBLE, twin('c1', 'parallel', 3), twin('c1', 'serial', 3, false)].join('\n')
-    const s = await prove(shared, 'vuln')
+    const vuln = await prove(race(FRESH_COUPON, '3'), 'vuln')
+    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    const s = await prove(race(SHARED_COUPON, '3'), 'vuln')
     assert.equal(s.confirmed, false, 'shared fresh state must never confirm')
-    assert.match(s.reasonCode ?? '', /serial_not_fresh_state/, s.hint ?? '')
-    const unequal = [PREAMBLE, twin('c1', 'parallel', 3), twin('c2', 'serial', 2)].join('\n')
-    const u = await prove(unequal, 'vuln')
+    // The host refuses twins of one state before the kernel's own `serial_not_fresh_state` judges them.
+    assert.equal(s.reasonCode, 'fork_unavailable', s.hint ?? '')
+    assert.match(s.hint ?? '', /share one setup state: each setup must create its own/)
+    // The probe runs once to meet the race, then once per twin: the last run (the burst) fires one arm fewer.
+    const u = await prove(race(FRESH_COUPON, 'runs++ < 2 ? 3 : 2'), 'vuln')
     assert.equal(u.confirmed, false, 'unequal burst must never confirm')
     assert.match(u.reasonCode ?? '', /twin_size_mismatch/, u.hint ?? '')
   })
@@ -294,9 +302,9 @@ describe('parser_cache_differential mode rows + forwarding', () => {
 describe('--dry-run refuses dry_run_ready without a registered mode contract (fail closed)', () => {
   it('an unregistered mode is never ready', async () => {
     const script = [
-      "kovo.bind({ cleanControl: await kovo.user('alice').fetch('/fixture-b/account.css') })",
-      "kovo.bind({ victimOrPrimeRequest: await kovo.user('bob').fetch('/fixture-b/account.css') })",
-      "kovo.bind({ attackerProbe: await kovo.user('alice').fetch('/fixture-b/account.css') })",
+      "await kovo.control('cleanControl', () => kovo.user('alice').fetch('/fixture-b/account.css'))",
+      "await kovo.control('victimOrPrimeRequest', () => kovo.user('bob').fetch('/fixture-b/account.css'))",
+      "await kovo.control('attackerProbe', () => kovo.user('alice').fetch('/fixture-b/account.css'))",
     ].join('\n')
     const unknown = await dryRunContract({ oracle: PARSER, mode: 'cache_poisoning', script })
     assert.equal(unknown.ready, false)

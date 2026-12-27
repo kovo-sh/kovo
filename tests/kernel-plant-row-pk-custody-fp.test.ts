@@ -418,7 +418,7 @@ function htmlPlantHost(origin: string, seedRows: readonly PersonaPlantedRow[]) {
 
 const htmlRead = (path: string, probePath = path) =>
   [
-    `kovo.bind({ victimSetup: await kovo.user('member_a').fetch('${path}') })`,
+    `await kovo.control('victimSetup', () => kovo.user('member_a').fetch('${path}'))`,
     `await kovo.probe(() => kovo.user('member_b').fetch('${probePath}'))`,
   ].join('\n')
 

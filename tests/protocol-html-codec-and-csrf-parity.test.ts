@@ -187,7 +187,7 @@ async function runtimeFor(t: TestContext) {
         const token = text.slice(text.indexOf(kovo.args.tokenPrefix), text.indexOf(kovo.args.tokenPrefix) + ${CSRF_TOKEN.length})
         await kovo.control(() =>
           kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, csrf: 'omit' }))
-        kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+        await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }))
         const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
         await kovo.probe(() =>
           kovo.user('victim').fetch(url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }),

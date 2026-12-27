@@ -262,7 +262,7 @@ const script = (carrier: 'form' | 'multipart'): string => `
   const own = kovo.args.own
   await post('victim', { theme: 'dark' }, own)
   await kovo.control(() => post('victim', { f_91a: kovo.args.sig, theme: 'dark' }, own))
-  kovo.bind({ unauthControl: await post('anonymous', { theme: 'dark' }, own) })
+  await kovo.control('unauthControl', () => post('anonymous', { theme: 'dark' }, own))
   await kovo.probe(() => post('victim', { theme: c }, 'https://fixture-m.invalid'), { observe: () => kovo.user('victim').fetch(url) })`
 
 const brief = (out: ProofScriptOutcome): string =>

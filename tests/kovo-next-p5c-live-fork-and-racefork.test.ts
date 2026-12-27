@@ -1,9 +1,9 @@
 /**
- * Rung-1 (<5s, $0) contract of KOVO-NEXT-P5C: live `kovo.fork()` / `kovo.prove({ twins })` over the run's lab fork universe
+ * Rung-1 (<5s, $0) contract of KOVO-NEXT-P5C: live `kovo.fork()` / `kovo.sync` race twins over the run's lab fork universe
  * (`ProveHostCore.forkUniverse`, the `LabRunner.forkPortFor` shape), untouched kernels judging every round:
  *   (1) canonical-origin fork dial on the real broker: a fork hop keeps its canonical URL, `Host` and `Origin` while
  *       its socket dials the fork's loopback forwarder (`broker-fork-dial.ts`, canonical headers);
- *   (2) `kovo.prove({ twins: 'race' })` end to end through a real in-process seam + broker: each twin on its own fresh fork of `S_0`,
+ *   (2) a `kovo.sync` `kovo.probe` race end to end through a real in-process seam + broker: each twin on its own fresh fork of `S_0`,
  *       stamped `freshStateId = fork:<forkId>`; the vulnerable check-then-act twin confirms, the clean twin never does,
  *       and the live target sees no race hop;
  *   (3) `kovo.fork` chain ablation isolation over a real prove host core + run fact log + kernel composite: the decoy
@@ -136,7 +136,7 @@ describe('P5C canonical-origin fork dial on the broker', () => {
   })
 })
 
-describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel judges)", () => {
+describe('P5C a kovo.sync probe race through a real seam + broker (kernel judges)', () => {
   for (const twin of ['vulnerable', 'clean'] as const) {
     it(`${twin} twin ${twin === 'vulnerable' ? 'confirms' : 'never confirms (0 FP)'} on two fresh forks`, async t => {
       const liveLog: string[] = []

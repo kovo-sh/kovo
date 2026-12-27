@@ -59,7 +59,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 // Script body only routes host-minted handles; the host owns every operand value.
 const PROOF_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+  await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
   await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
   await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
 `

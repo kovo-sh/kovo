@@ -180,7 +180,7 @@ async function proveStatement(
     order,
     `const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })`,
     `for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-       kovo.bind({ [role]: await kovo.user('alice').fetch('/notes', { query: { q: v } }) })`,
+       await kovo.control(role, () => kovo.user('alice').fetch('/notes', { query: { q: v } }))`,
   )
   const input = { oracle: 'query_differential', mode: 'sqli_boolean', script } as const
   return { ...lab, out: await lab.host.runProofScript(input) }

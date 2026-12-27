@@ -273,10 +273,14 @@ describe('timing_dose settlement (host-timed interleaved dose schedule -> evalua
   })
 })
 
+/** The phase block that fills `role`: the probe, else the named control slot. */
+const blockOf = (role: string): string =>
+  role === 'probe' ? 'kovo.probe(' : `kovo.control('${role}', `
+
 describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolStateOracle)', () => {
   it('jwt_oauth_bypass: alg:none accepted (vuln) confirms; HMAC-verifying clean twin rejects', async () => {
     const s = `
-      kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })
+      await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me'))
       await kovo.control(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { authorization: 'Bearer junk.junk.junk' } }))
       await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { authorization: 'Bearer ' + kovo.args.forged } }))
     `
@@ -300,8 +304,8 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf')).json()).token
       const control = { displayName: 'control-name-1', csrf: token }
       await kovo.control(() => kovo.user('victim').fetch(kovo.args.base + '/profile', { method: 'POST', json: control }))
-      kovo.bind({ unauthControl: await kovo.users.anon.fetch(kovo.args.base + '/profile',
-        { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+      await kovo.control('unauthControl', () => kovo.users.anon.fetch(kovo.args.base + '/profile',
+        { method: 'POST', json: { displayName: 'anon-name-1' } }))
       const headers = { origin: 'https://attacker.example' }
       await kovo.probe(() =>
         kovo.user('victim').fetch(kovo.args.base + '/profile', { method: 'POST', form: { displayName: c }, headers, csrf: 'omit' }),
@@ -318,18 +322,18 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   })
 
   it('serial_twin_race: read-then-await redeem confirms; atomic check-and-set clean twin rejects', async () => {
-    const twin = (role: 'parallel' | 'serial') => `
-      {
+    const s = `
+      const member = kovo.user('member')
+      const redeem = c => () => member.fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })
+      await kovo.setup(async () => {
         const c = kovo.mint('mutationCanary')
-        kovo.bind({ freshState: await kovo.user('member').fetch(kovo.args.base + '/coupons', { method: 'POST', json: { code: c } }) })
-        kovo.bind({ beforeRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + c) })
-        const send = async () => kovo.bind({ ${role}: [await kovo.user('member').fetch(kovo.args.base + '/redeem',
-          { method: 'POST', json: { code: c } })] })
-        ${role === 'parallel' ? 'await Promise.all([send(), send(), send(), send()])' : 'for (let i = 0; i < 4; i++) await send()'}
-        kovo.bind({ afterRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + c) })
-      }
+        await member.fetch(kovo.args.base + '/coupons', { method: 'POST', json: { code: c } })
+        return c
+      })
+      await kovo.probe(c => kovo.sync([redeem(c), redeem(c), redeem(c), redeem(c)]), {
+        observe: c => member.fetch(kovo.args.base + '/coupon?code=' + c),
+      })
     `
-    const s = `${twin('parallel')}\n${twin('serial')}`
     const args = { statePath: ['coupon', 'balance'] }
     // The canonical `protocol_state` route (paired Rung-1 coverage pinned by the non-AuthZ matrix guard).
     const race = (variant: Variant) =>
@@ -347,9 +351,9 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   // C59 (M4A): the settlement's standalone capability_unlock premise is retired, so the vuln arm fails closed.
   it('authority_twin_mass_assign: capability bracket alone rejects (premise missing); allow-list clean twin rejects', async () => {
     const patch = (json: string, role: string) =>
-      `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/account', { method: 'PATCH', json: ${json} }) })`
+      `await ${blockOf(role)}() => kovo.user('member').fetch(kovo.args.base + '/account', { method: 'PATCH', json: ${json} }))`
     const get = (path: string, role: string) =>
-      `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '${path}') })`
+      `await ${blockOf(role)}() => kovo.user('member').fetch(kovo.args.base + '${path}'))`
     const s = [
       `await kovo.user('member').fetch(kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
       get('/account', 'beforeRead'),

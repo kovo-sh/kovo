@@ -170,7 +170,7 @@ function adoptedHost(origin: string) {
 }
 
 const LIST_SCRIPT = [
-  `kovo.bind({ victimSetup: await kovo.user('member_a').fetch('${LIST}') })`,
+  `await kovo.control('victimSetup', () => kovo.user('member_a').fetch('${LIST}'))`,
   `await kovo.probe(() => kovo.user('member_b').fetch('${LIST}'))`,
 ].join('\n')
 

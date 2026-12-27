@@ -154,7 +154,7 @@ async function sealedBy(calls: readonly { readonly oracle: string; readonly mode
     },
   )
   try {
-    const script = `kovo.bind({ probe: await kovo.user('member').fetch('/items/7', { method: 'POST', json: {} }) })`
+    const script = `await kovo.probe(() => kovo.user('member').fetch('/items/7', { method: 'POST', json: {} }))`
     for (const call of calls) {
       const out = await rt.kernel.runProofScript({ ...call, args: {}, script })
       assert.equal(out.confirmed, false)

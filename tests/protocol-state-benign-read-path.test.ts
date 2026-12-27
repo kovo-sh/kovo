@@ -215,11 +215,11 @@ const choreography = (
   [
     `await kovo.user('member').fetch(kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
     schemaDoc ? `await kovo.user('member').fetch(kovo.args.base + '${schemaDoc}')` : '',
-    `kovo.bind({ beforeRead: await ${read} })`,
-    `kovo.bind({ benignControl: await ${write(`{ name: 'benign-name-2' }`)} })`,
-    `kovo.bind({ twinRead: await ${read} })`,
+    `await kovo.control('beforeRead', () => ${read})`,
+    `await kovo.control('benignControl', () => ${write(`{ name: 'benign-name-2' }`)})`,
+    `await kovo.control('twinRead', () => ${read})`,
     `await kovo.probe(() => ${write(`{ name: 'benign-name-2', plan: 'pro' }`)})`,
-    `kovo.bind({ afterRead: await ${read} })`,
+    `await kovo.control('afterRead', () => ${read})`,
   ].join('\n')
 
 const TRPC = choreography(

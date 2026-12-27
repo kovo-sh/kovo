@@ -89,7 +89,8 @@ const gql = (persona: string, query: string, variables: string, role?: string): 
   const http = `kovo.user('${persona}').fetch('/graphql', { method: 'POST', json: { query: '${query}', variables: ${variables} } })`
   if (role === undefined) return `(await (await ${http}).json())`
   if (role === 'probe') return `(await (await kovo.probe(() => ${http})).probe.json())`
-  return `(await (await ${http}.then(res => (kovo.bind({ ${role}: res }), res))).json())`
+  if (role === 'victimSetup') return `(await (await kovo.setup(() => ${http})).json())`
+  return `(await (await kovo.control('${role}', () => ${http})).json())`
 }
 
 const LOGIN = gql('anonymous', 'mutation Login { login(user: \\"x\\") { ok } }', '{}')

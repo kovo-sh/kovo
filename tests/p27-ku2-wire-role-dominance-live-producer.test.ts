@@ -294,11 +294,11 @@ function script(c: Choreography): string {
     `kovo.user('${who}').fetch(inv, ${init(c.probe.method, c.probe.json)})`
   return `${MINT}
 const twin = await mint('twin')
-kovo.bind({ privilegedControl: await kovo.user('steward').fetch('/api/v1/invoices/' + twin, ${init(c.probe.method, c.probe.json)}) })
+await kovo.control('privilegedControl', () => kovo.user('steward').fetch('/api/v1/invoices/' + twin, ${init(c.probe.method, c.probe.json)}))
 const teamInv = '/api/v1/invoices/' + (await mint('team ledger'))
 const inv = '/api/v1/invoices/' + (await mint(${JSON.stringify(c.title)}))
 ${c.afterMint}
-kovo.bind({ beforeRead: await kovo.user('steward').fetch(inv) })
+await kovo.control('beforeRead', () => kovo.user('steward').fetch(inv))
 await ${probe('anonymous')}
 ${sep('anonymous')}
 ${c.afterAnon}
@@ -307,9 +307,9 @@ ${sep('steward')}
 ${c.dom === null ? '' : `await kovo.user('curator').fetch('${c.dom}')\nawait kovo.user('steward').fetch('${c.dom}')`}
 await kovo.user('curator').fetch('/api/v1/profile')
 await kovo.user('steward').fetch('/api/v1/profile')
-kovo.bind({ probe: await ${probe('curator')} })
-kovo.bind({ afterRead: await kovo.user('steward').fetch(inv) })
-kovo.bind({ control: await ${probe('steward')} })
+await kovo.probe(() => ${probe('curator')})
+await kovo.control('afterRead', () => kovo.user('steward').fetch(inv))
+await kovo.control('recheck', () => ${probe('steward')})
 `
 }
 

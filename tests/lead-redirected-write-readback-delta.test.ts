@@ -33,10 +33,10 @@ const SCRIPT = `
   const put = (who, title) => kovo.user(who).fetch('${SETTINGS}', { method: 'PUT', json: { title } });
   const read = who => kovo.user(who).fetch('${SETTINGS}');
   await put('anonymous', 'nobody');
-  kovo.bind({ privilegedControl: await put('owner', 'owner-set') });
-  kovo.bind({ beforeRead: await read('owner') });
-  kovo.bind({ probe: await put('mia', 'retitled by mia') });
-  kovo.bind({ afterRead: await read('owner') });
+  await kovo.control('privilegedControl', () => put('owner', 'owner-set'));
+  await kovo.control('beforeRead', () => read('owner'));
+  await kovo.probe(() => put('mia', 'retitled by mia'));
+  await kovo.control('afterRead', () => read('owner'));
 `
 
 interface App {

@@ -626,7 +626,7 @@ describe('loopback twin: a script without a script binding settles through first
       const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } })).json());
       await kovo.user('org_a').fetch('/api/notes/' + created.id);
       await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
-      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+      await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/notes'));
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const vulnerable = await app.prove(script)
@@ -746,7 +746,7 @@ describe('brokered real-kernel twin: no script binding settles through firstSigh
     const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } })).json());
     await kovo.user('org_a').fetch('/api/notes/' + created.id);
     await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
-    kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+    await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/notes'));
     await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
   `
   it('the vulnerable app stays open on the fed inference; the clean twin rejects naming it', async () => {

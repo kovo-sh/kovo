@@ -83,11 +83,11 @@ after(async () => {
 // The tampered JWS is a quoted literal in a non-credential-named variable; both token headers are set by a bracket
 // assignment (an object-literal `'x-auth-token': ...` pair would itself be redacted into a syntax error -> inconclusive).
 const SCRIPT = [
-  `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })`,
+  `await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me'))`,
   `const controlHeaders = {};`,
   `controlHeaders['x-auth-token'] = 'junk';`,
-  `kovo.bind({ control: await kovo.users.anon.fetch(kovo.args.base + '/me', { headers: controlHeaders }) })`,
-  `kovo.bind({ unauthControl: await kovo.users.anon.fetch(kovo.args.base + '/me') })`,
+  `await kovo.control(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: controlHeaders }))`,
+  `await kovo.control('unauthControl', () => kovo.users.anon.fetch(kovo.args.base + '/me'))`,
   `const forgedJws = '${FORGED_JWS}';`,
   `const probeHeaders = {};`,
   `probeHeaders['x-auth-token'] = forgedJws;`,

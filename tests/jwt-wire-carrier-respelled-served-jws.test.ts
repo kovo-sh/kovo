@@ -158,9 +158,9 @@ test('FP real entrypoint: the issued token re-spelled is genuine authentication 
           args: { tamperKind, respelled: respell(GENUINE) },
           script: `${send}
 await kovo.user('member').fetch('/link')
-kovo.bind({ baseline: await send('member', null) })
+await kovo.control('baseline', () => send('member', null))
 await kovo.control(() => send('anonymous', 'kovo-invalid-jws-control'))
-kovo.bind({ unauthControl: await send('anonymous', null) })
+await kovo.control('unauthControl', () => send('anonymous', null))
 await kovo.probe(() => send('anonymous', kovo.args.respelled))`,
         })
         assert.equal(out.confirmed, false, JSON.stringify(out))

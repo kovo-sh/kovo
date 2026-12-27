@@ -254,9 +254,9 @@ const prove = (script: string, variant: string, tamperKind: string): Promise<Pro
     args: { tamperKind, base: `/${variant}`, forged: FORGED },
   })
 
-const BASELINE = `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })`
-const CONTROL = `kovo.bind({ control: await kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }) })`
-const UNAUTH = `kovo.bind({ unauthControl: await kovo.users.anon.fetch(kovo.args.base + '/me') })`
+const BASELINE = `await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me'))`
+const CONTROL = `await kovo.control(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }))`
+const UNAUTH = `await kovo.control('unauthControl', () => kovo.users.anon.fetch(kovo.args.base + '/me'))`
 const probeWith = (token: string) =>
   `await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': ${token} } }))`
 const FORGED_ROUND = [BASELINE, CONTROL, UNAUTH, probeWith('kovo.args.forged')].join('\n')

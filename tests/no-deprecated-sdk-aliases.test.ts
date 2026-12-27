@@ -149,7 +149,7 @@ describe('SDK v2: deleted SDK v1 aliases stay deleted', () => {
     assert.deepEqual(
       hitsOf(
         'probe',
-        "kovo.http(x); kovo.getX; 'kovo.post-land/v1'; kovo.mint.race; kovo.users.owner.secret('p'); kovo-secret-1",
+        "kovo.probe(x); kovo.getX; 'kovo.post-land/v1'; kovo.mint.race; kovo.users.owner.secret('p'); kovo-secret-1",
       ),
       [],
     )

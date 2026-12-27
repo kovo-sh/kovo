@@ -43,6 +43,8 @@ function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'fork
   /** The universe of every upstream login and of every target hop, in order. */
   const logins: string[] = []
   const hops: string[] = []
+  /** Every target hop as `METHOD /path`, in order. */
+  const sent: string[] = []
   const counters = new Map<string, number>()
   const unused = (): never => assert.fail('the vault drives only mintRoundPersonaLogin')
   const broker: V9ProveRoundBroker['broker'] = {
@@ -93,6 +95,7 @@ function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'fork
     },
     send: async (_persona: string, req: RuntimeHttpRequest) => {
       hops.push(req.forkDial === undefined ? 'live' : 'fork')
+      sent.push(`${req.method} ${new URL(req.url).pathname}`)
       return { status: 200, headers: {}, body: '{}' }
     },
     onCounter: (name, n = 1) => void counters.set(name, (counters.get(name) ?? 0) + n),
@@ -102,8 +105,8 @@ function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'fork
   const proveTwins = () =>
     host.runProofScript({ oracle: 'serial_twin_race', timeoutMs: 4_000, script: TWINS })
   const replays = () => counters.get('coding_prove.fork.prove_auto_canonical_replay') ?? 0
-  const liveTwins = () => counters.get('coding_prove.fork.twins_live_fresh_state') ?? 0
-  return { host, prove, proveTwins, logins, hops, replays, liveTwins, forks: () => forks }
+  const liveTwins = () => counters.get('coding_prove.prove.twins.race') ?? 0
+  return { host, prove, proveTwins, logins, hops, sent, replays, liveTwins, forks: () => forks }
 }
 
 const LOGIN = 'const fresh = await kovo.users.anon.loginAs(kovo.users.owner)'
@@ -111,14 +114,15 @@ const LOGIN_FIRST = `${LOGIN}; await fresh.fetch('/notes/1')`
 const HOP_FIRST = `await kovo.users.owner.fetch('/notes/1'); ${LOGIN}`
 /** Every twin's setup signs in its own session, then creates its fresh state with it. */
 const TWINS = `
-  kovo.bind({ params: { statePath: '/balance' } })
-  const read = ({ fresh }) => fresh.fetch('/balance')
-  await kovo.prove({
-    twins: 'race',
-    setup: async () => { ${LOGIN}; await fresh.fetch('/coupons', { method: 'POST' }); return { fresh } },
-    before: read,
-    probe: ({ fresh }) => kovo.sync([1, 2].map(() => () => fresh.fetch('/redeem', { method: 'POST' }))),
-    after: read,
+  await kovo.setup(async () => {
+    ${LOGIN}
+    const code = kovo.mint('mutationCanary')
+    await fresh.fetch('/coupons', { method: 'POST', json: { code } })
+    return { fresh, code }
+  })
+  await kovo.probe(({ fresh, code }) => kovo.sync([1, 2].map(() => () => fresh.fetch('/redeem', { method: 'POST', json: { code } }))), {
+    observe: ({ fresh }) => fresh.fetch('/balance'),
+    params: { statePath: '/balance' },
   })`
 
 describe('user.loginAs of a persona no lab fork can sign in', () => {
@@ -166,18 +170,21 @@ describe('user.loginAs in the setup of a twins scope', () => {
       const out = await l.proveTwins()
       assert.notEqual(out.reasonCode, 'fork_scope_unsupported', JSON.stringify(out))
       assert.ok(l.liveTwins() >= 1, JSON.stringify(out))
-      assert.equal(l.logins.length, 2 * l.liveTwins(), JSON.stringify(out))
+      // The script's own setup, then one more run of it per twin.
+      assert.equal(l.logins.length, 3 * l.liveTwins(), JSON.stringify(out))
       assert.deepEqual([...new Set(l.logins)], ['live'])
       assert.deepEqual([...new Set(l.hops)], ['live'])
       assert.equal(l.replays(), 0)
     })
 
-  it('twins on forks still refuse a login no fork serves, with zero logins', async () => {
+  it('a race whose setup needs a login no fork serves is refused before any twin runs', async () => {
     const l = lab(UNSERVED['mailed link']!)
     const out = await l.proveTwins()
-    assert.equal(out.reasonCode, 'fork_scope_unsupported', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'fork_unavailable', JSON.stringify(out))
+    assert.match(out.hint ?? '', /race twins run only on their own forks/)
     assert.equal(l.liveTwins(), 0)
-    assert.deepEqual([...l.logins, ...l.hops], [])
+    // The setup itself signed in live, created its coupon and was read back; no twin repeated it, nothing was redeemed.
+    assert.deepEqual([l.logins, l.sent], [['live'], ['POST /coupons', 'GET /balance']])
   })
 })
 

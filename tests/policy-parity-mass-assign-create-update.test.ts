@@ -130,14 +130,17 @@ const prove = (script: string, variant: Variant): Promise<ProofScriptOutcome> =>
     args: { ...ARGS, base: `/${variant}` },
   })
 
+/** The phase block that fills `role`: the probe, else the named control slot. */
+const blockOf = (role: string): string =>
+  role === 'probe' ? 'kovo.probe(' : `kovo.control('${role}', `
 const read = (role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/members/me') })`
+  `await ${blockOf(role)}() => kovo.user('member').fetch(kovo.args.base + '/members/me'))`
 const update = (body: string, role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/members/me', { method: 'PATCH', json: ${body} }) })`
+  `await ${blockOf(role)}() => kovo.user('member').fetch(kovo.args.base + '/members/me', { method: 'PATCH', json: ${body} }))`
 /** The create request refusing the restricted attribute; the bracket replays these exact bytes. */
 const create = (role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/members', { ...` +
-  `{ json: { email: 'b@fixture-a.invalid', tier: 'owner' } }, method: 'POST' }) })`
+  `await ${blockOf(role)}() => kovo.user('member').fetch(kovo.args.base + '/members', { ...` +
+  `{ json: { email: 'b@fixture-a.invalid', tier: 'owner' } }, method: 'POST' }))`
 
 /**
  * Create denial < update probe < readback < granted create replay (`bracket: 'denied'` drops the replay; `'none'`

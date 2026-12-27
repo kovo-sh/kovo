@@ -70,23 +70,27 @@ beforeEach(() => {
   anonReads = 0
 })
 
+/** The phase block that fills `role`: `probe` and the plain `control` have their own, every other slot is a named control. */
+const blockOf = (role: string): string =>
+  role === 'probe' || role === 'control' ? `kovo.${role}(` : `kovo.control('${role}', `
+
 const proveCors = (controls: string, path = '/account', variantRole = 'variant') =>
   rt.kernel.runProofScript({
     oracle: 'header_contract',
     mode: 'cors_credentialed_read',
     script: `
       const canary = kovo.mint('corsCanaryOrigin')
-      kovo.bind({ ${variantRole}: await kovo.user('alice').fetch('${path}', { headers: { Origin: canary } }) })
       ${controls}
+      await ${blockOf(variantRole)}() => kovo.user('alice').fetch('${path}', { headers: { Origin: canary } }))
     `,
   })
 const bindControl = (role: string, persona: string, path = '/account') =>
-  `kovo.bind({ ${role}: await kovo.user('${persona}').fetch('${path}') })`
+  `await ${blockOf(role)}() => kovo.user('${persona}').fetch('${path}'))`
 
 describe('cors_credentialed_read control binding by role synonym', () => {
   for (const role of ['control', 'benignControl']) {
     it(`an anonymous '${role}' arm is the control and the host sends no second one`, async () => {
-      const out = await proveCors(bindControl(role, 'anonymous'))
+      const out = await proveCors(bindControl(role, 'anonymous'), '/account', 'probe')
       assert.equal(out.reasonCode, ALL_CORS_ARMS_ACCEPTED, JSON.stringify(out))
       assert.equal(anonReads, 1)
     })
@@ -100,6 +104,8 @@ describe('cors_credentialed_read control binding by role synonym', () => {
   it('a control beside an earlier synonym arm is ambiguous: the host picks neither', async () => {
     const out = await proveCors(
       `${bindControl('benignControl', 'bob')}\n${bindControl('control', 'anonymous')}`,
+      '/account',
+      'probe',
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))
@@ -134,9 +140,11 @@ describe('open_redirect judges the latest exchange under the variant tag', () =>
       script: `
         const canary = kovo.mint('redirectCanary')
         const go = next => kovo.users.anon.fetch('${path}?next=' + encodeURIComponent(next))
-        kovo.bind({ variant: await go(canary + '/landing') })
-        kovo.bind({ variant: await go(canary + '/landing') })
-        kovo.bind({ benignControl: await go('/home') })
+        await kovo.control('variant', async () => {
+          const first = await go(canary + '/landing')
+          return first.status === 503 ? await go(canary + '/landing') : first
+        })
+        await kovo.control('benignControl', () => go('/home'))
       `,
     })
 

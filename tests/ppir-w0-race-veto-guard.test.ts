@@ -4,8 +4,8 @@
  *
  *   - The causal request states a `single_winner` invariant, so the veto judges only single-winner rounds: a two-seat
  *     quota overrun (`allowedLimit: 2`) lawfully has two sequential winners and keeps its legacy confirmation.
- *   - A script without a `beforeRead` stays unarmed and keeps its legacy confirmation.
- *   - The atomic clean twin of either limit, and a served write inside the burst window, never confirm (0 FP).
+ *   - A script that marks no readback keeps its confirmation: the host reads the raced target around each run itself.
+ *   - The atomic clean twin of either limit, and a served write inside the burst window (refused before any kernel), never confirm (0 FP).
  * The producer's `ledgerWriteFloor` alignment is pinned in `prove-causal-race-producer.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -40,7 +40,8 @@ async function signupApp(t: TestContext, opts: AppOptions): Promise<string> {
         taken = 0
         return send(201, { ok: true })
       }
-      if (req.method === 'GET' && path === '/members') return send(200, { members })
+      if (req.method === 'GET' && (path === '/members' || path === '/register'))
+        return send(200, { members })
       if (req.method === 'POST' && path === '/note') return send(201, { ok: true })
       if (req.method === 'POST' && path === '/register')
         return void (async () => {
@@ -67,32 +68,30 @@ async function signupApp(t: TestContext, opts: AppOptions): Promise<string> {
 }
 
 const REGISTER = `() => kovo.user(a.id).fetch('/register',
-  { method: 'POST', json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })`
+  { method: 'POST', json: { event, name: kovo.mint('mutationCanary', { format: 'slug' }) } })`
 
 interface ScriptOptions {
   readonly limit: number
-  readonly beforeRead?: boolean
+  /** Whether the script marks its own `/members` readback (else the host reads the raced target itself). */
+  readonly observed?: boolean
   /** Extra hops inside the burst's window. */
   readonly inWindow?: string
 }
 
-/** The sequential twin, then the barrier-released burst: `limit + 1` identical signups each, on a fresh state. */
-function raceScript({ limit, beforeRead = true, inWindow = '' }: ScriptOptions): string {
+/** `limit + 1` identical signups on a fresh state per twin: the host runs the sequential twin, then the burst. */
+function raceScript({ limit, observed = true, inWindow = '' }: ScriptOptions): string {
   const arms = Array.from({ length: limit + 1 }, () => REGISTER)
-  const run = (writes: string, extra = '') =>
-    [
-      `kovo.bind({ freshState: await kovo.user(a.id).fetch('/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }) })`,
-      beforeRead ? `kovo.bind({ beforeRead: await kovo.user(a.id).fetch('/members') })` : '',
-      writes,
-      extra,
-      `kovo.bind({ afterRead: await kovo.user(a.id).fetch('/members') })`,
-    ].join('\n')
-  return [
-    'const [a] = kovo.personas',
-    `kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: ${limit} } })`,
-    run(arms.map(arm => `kovo.bind({ serial: [await (${arm})()] })`).join('\n')),
-    run(`kovo.bind({ parallel: await kovo.sync([${arms.join(', ')}]) })`, inWindow),
-  ].join('\n')
+  return `
+    const [a] = kovo.personas
+    await kovo.setup(async () => {
+      const event = kovo.mint('mutationCanary')
+      await kovo.user(a.id).fetch('/reset', { method: 'POST', json: { event } })
+      return event
+    })
+    await kovo.probe(async event => { await kovo.sync([${arms.join(', ')}]); ${inWindow} }, {
+      ${observed ? "observe: () => kovo.user(a.id).fetch('/members')," : ''}
+      params: { invariant: 'count_exceeds_serial', allowedLimit: ${limit} },
+    })`
 }
 
 async function proveRace(t: TestContext, app: AppOptions, script: ScriptOptions) {
@@ -136,20 +135,21 @@ describe('PPIR-W0 A2: the causal veto judges single-winner rounds only', () => {
     })
 })
 
-describe('PPIR-W0 A2: an unarmed round keeps its legacy confirmation', () => {
-  it('recall: a script with no beforeRead', async t => {
-    const { out, causal, why } = await proveRace(t, { seats: 1 }, { limit: 1, beforeRead: false })
+describe('PPIR-W0 A2: a round whose script marks no readback keeps its confirmation', () => {
+  it('recall: the host brackets the raced target itself, and the causal race arms on that', async t => {
+    const { out, causal, why } = await proveRace(t, { seats: 1 }, { limit: 1, observed: false })
     assert.equal(out.confirmed, true, why)
-    assert.deepEqual(causal, ['unarmed.readback_missing'], why)
+    assert.deepEqual(causal, ['confirmed'], why)
   })
 })
 
 describe('PPIR-W0 A2: a served write inside the burst window', () => {
-  it('FP: never confirms, whichever kernel leaf refuses it first', async t => {
+  it('FP: the host refuses the round before any kernel leaf judges it', async t => {
     const inWindow = `await kovo.user(a.id).fetch('/note', { method: 'POST', json: { n: 1 } })`
     const { out, causal, why } = await proveRace(t, { seats: 1 }, { limit: 1, inWindow })
     assert.equal(out.confirmed, false, why)
-    assert.equal(out.reasonCode, 'mixed_op_race_intervening_mutation', why)
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', why)
+    assert.match(out.hint ?? '', /ONE kovo\.sync\(\[\.\.\.\]\) barrier and send nothing else/, why)
     assert.deepEqual(causal, [], why)
   })
 })

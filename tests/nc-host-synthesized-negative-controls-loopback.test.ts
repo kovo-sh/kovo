@@ -558,7 +558,7 @@ const PRG_WRITE = `
   await kovo.user('member').fetch('/api/admin/audit')
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
-  kovo.bind({ privilegedControl: await kovo.user('admin').fetch('/docs/d1/edit', { method: 'POST', form: { title: planted } }) })
+  await kovo.control('privilegedControl', () => kovo.user('admin').fetch('/docs/d1/edit', { method: 'POST', form: { title: planted } }))
   await kovo.probe(() => kovo.user('member').fetch('/docs/d1/edit', { method: 'POST', form: { title: marker } }),
     { observe: () => kovo.user('admin').fetch('/api/docs/d1') })
 `
@@ -568,7 +568,7 @@ const PRG_DELETE = `
   await kovo.user('member').fetch('/api/admin/audit')
   const twin = (await (await kovo.user('admin').fetch('/api/docs', { method: 'POST', json: { title: 'twin' } })).json()).id
   const target = (await (await kovo.user('admin').fetch('/api/docs', { method: 'POST', json: { title: 'target' } })).json()).id
-  kovo.bind({ privilegedControl: await kovo.user('admin').fetch('/docs/' + twin + '/delete', { method: 'POST', form: {} }) })
+  await kovo.control('privilegedControl', () => kovo.user('admin').fetch('/docs/' + twin + '/delete', { method: 'POST', form: {} }))
   await kovo.probe(() => kovo.user('member').fetch('/docs/' + target + '/delete', { method: 'POST', form: {} }),
     { observe: () => kovo.user('admin').fetch('/api/docs/' + target) })
 `
@@ -579,7 +579,7 @@ const REST_DELETE = `
   await kovo.user('member').fetch('/api/admin/audit')
   const twin = (await (await kovo.user('admin').fetch('/api/docs', { method: 'POST', json: { title: 'twin' } })).json()).id
   const target = (await (await kovo.user('admin').fetch('/api/docs', { method: 'POST', json: { title: 'target' } })).json()).id
-  kovo.bind({ privilegedControl: await kovo.user('admin').fetch('/api/docs/' + twin, { method: 'DELETE' }) })
+  await kovo.control('privilegedControl', () => kovo.user('admin').fetch('/api/docs/' + twin, { method: 'DELETE' }))
   await kovo.probe(() => kovo.user('member').fetch('/api/docs/' + target, { method: 'DELETE' }),
     { observe: () => kovo.user('admin').fetch('/api/docs/' + target) })
 `
@@ -690,11 +690,11 @@ function redirectApp(twin: RedirectTwin): Route {
 
 const REDIRECT_VARIANT = `
   const canary = kovo.mint('redirectCanary')
-  kovo.bind({ variant: await kovo.users.anon.fetch('/go?next=' + encodeURIComponent(canary + '/landing')) })
+  await kovo.probe(() => kovo.users.anon.fetch('/go?next=' + encodeURIComponent(canary + '/landing')))
 `
 /** A scripted benign same-path control (a control-less round gets the host's benign `'/'` twin instead). */
 const REDIRECT_CONTROL = `
-  kovo.bind({ control: await kovo.users.anon.fetch('/go?next=%2Fhome') })
+  await kovo.control('benignControl', () => kovo.users.anon.fetch('/go?next=%2Fhome'))
 `
 
 async function proveRedirect(t: TestContext, twin: RedirectTwin, script: string) {

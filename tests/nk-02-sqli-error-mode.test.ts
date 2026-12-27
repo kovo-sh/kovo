@@ -73,9 +73,9 @@ after(async () => {
 const SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
   const read = id => kovo.users.anon.fetch(kovo.args.base + '/rows?id=' + encodeURIComponent(id));
-  kovo.bind({ baseline: await read(bp.base) });
-  kovo.bind({ trueArm: await read(bp.trueArm) });
-  kovo.bind({ falseArm: await read(bp.falseArm) });
+  await kovo.control('baseline', () => read(bp.base));
+  await kovo.control('trueArm', () => read(bp.trueArm));
+  await kovo.control('falseArm', () => read(bp.falseArm));
 `
 
 /** The two advertised spellings: `--prove query_differential --mode sqli_error` and `--prove sqli_error`. */

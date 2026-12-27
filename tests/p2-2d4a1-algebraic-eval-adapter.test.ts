@@ -349,11 +349,15 @@ describe('stored compute_expr settlement: host twin auto-replay re-renders each 
       script: `
         const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
         const render = id => kovo.users.anon.fetch('${ORIGIN}/render?signature=' + id)
-        kovo.bind({ afterRead: await render(0) })
-        const c = await kovo.users.anon.fetch('${ORIGIN}/notes', { method: 'POST', json: { body: m.benign } })
-        kovo.bind({ afterRead: await render((await c.json()).id) })
-        const r = await kovo.users.anon.fetch('${ORIGIN}/notes', { method: 'POST', json: { body: m.expr } })
-        kovo.bind({ afterRead: await render((await r.json()).id) })
+        let id = 0
+        const store = async body => {
+          const res = await kovo.users.anon.fetch('${ORIGIN}/notes', { method: 'POST', json: { body } })
+          id = (await res.json()).id
+          return res
+        }
+        await kovo.setup(() => render(0))
+        await kovo.control(() => store(m.benign))
+        await kovo.probe(() => store(m.expr), { observe: () => render(id) })
       `,
     })
     return [

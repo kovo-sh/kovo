@@ -376,7 +376,7 @@ describe('observational_quotient producer: query_differential round telemetry (l
   const REPEATED_BASE = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
     await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base));
-    kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+    await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
     await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
     await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
   `
