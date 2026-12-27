@@ -28,10 +28,11 @@ const READ_CHUNK_BYTES = 1 << 20
  * @typedef {VmManifest & { launchers: readonly MuslLauncher[] }} SnapshotHostManifest
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
- * @typedef {{ kind: 'ready', qemu: Launcher, qemuImg: Launcher, baseImage: string, firmware: string }} VmArtifactsReady
+ * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,
+ *   firmware: string }} VmArtifactsReady
  * @typedef {{ kind: 'failed', reason: string, remediation: Remediation[] }} VmArtifactsFailed
  * @typedef {VmArtifactsReady | VmArtifactsFailed} VmArtifactsResult
- * @typedef {{ kind: 'ready', qemu: Launcher, qemuImg: Launcher, baseImage: string, firmware: string,
+ * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string, firmware: string,
  *   launchers: Record<string, string> }} SnapshotHostReady `launchers`: absolute wrapper path by name
  * @typedef {'unsupported_arch' | 'kvm_absent' | 'kvm_denied' | 'bundle_missing' | 'executable_missing'
  *   | 'executable_sha256_mismatch' | 'launcher_invalid' | 'guest_image_missing' | 'guest_image_sha256_mismatch'} SnapshotGapReason
@@ -496,6 +497,7 @@ function ready(manifest, root, imagePath) {
   const launcher = binary => ({ argv: [loader, '--library-path', libraryPath, join(root, 'usr', 'bin', binary)], env: { ...env } })
   return {
     kind: 'ready',
+    arch: manifest.arch,
     qemu: launcher(`qemu-system-${manifest.arch}`),
     qemuImg: launcher('qemu-img'),
     baseImage: imagePath,
