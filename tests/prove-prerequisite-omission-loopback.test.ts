@@ -160,6 +160,30 @@ const withParams = (params: string): string => {
   return ex.replace(line, `kovo.bind({ params: ${params} })`)
 }
 
+/** The example with its omission and terminal marked by the primitives' own slots (`probe`, `control`). */
+const primitiveSlots = (): string => {
+  const ex = example()
+  for (const slot of ['kovo.bind({ omission:', 'kovo.bind({ terminal:'])
+    assert.equal(ex.split(slot).length, 2, slot)
+  return ex
+    .replace('kovo.bind({ omission:', 'kovo.bind({ probe:')
+    .replace('kovo.bind({ terminal:', 'kovo.bind({ control:')
+}
+
+describe('prerequisite_omission reads the arms a round marked as probe and control', () => {
+  it('confirms on the vulnerable app exactly like the named slots', async () => {
+    const vuln = await prove('vuln', primitiveSlots())
+    assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+  })
+
+  for (const twin of ['clean', 'flag', 'editable'] as const)
+    it(`never confirms on the ${twin} twin (0 FP)`, async () => {
+      const [named, marked] = [await prove(twin), await prove(twin, primitiveSlots())]
+      assert.equal(marked.confirmed, false)
+      assert.equal(marked.reasonCode, named.reasonCode, marked.hint ?? '')
+    })
+})
+
 describe('prerequisite_omission example settles through the real host + untouched kernel', () => {
   it('confirms on the app whose sibling PATCH writes the readOnly state (restricted-field premise)', async () => {
     const vuln = await prove('vuln')

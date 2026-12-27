@@ -38,12 +38,7 @@
  * Every refusal is `sandbox_api_misuse` before any slot binds. Returns the response view of each marked arm.
  */
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import {
-  runDiffArms,
-  runDiffPhaseAlone,
-  type DiffCallRecord,
-  type KovoDiffDeps,
-} from './prove-diff.ts'
+import { runDiffArms, runDiffPhaseAlone, type KovoDiffDeps } from './prove-diff.ts'
 import { browserExecArmReceiptOf } from './prove-causal-browser-exec-producer.ts'
 import { exchangeIdOf, indexOfRecorded } from './prove-explicit-bindings.ts'
 import {
@@ -57,8 +52,11 @@ import {
   PROVE_TWIN_KINDS,
   PROVE_WITNESS_KINDS,
   type ProveCallRecord,
+  type ProveTwinRun,
 } from './prove-sealed-round-facts.ts'
 import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
+import { differentialOf, type ProbeAnchor } from './prove-phase-ledger.ts'
+import { NO_READBACKS, type PhaseReadbacks } from './prove-phase-runner.ts'
 import { proveParamsOf, proveRolesOf } from './prove-prove-roles.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 import {
@@ -149,13 +147,30 @@ function witnessOf(raw: unknown): ProveCallRecord['witness'] {
   return { kind: 'declared', of: kind }
 }
 
+/** A race's probe is its burst twin's barrier; the prerequisite twins' is the one omission request. */
+function twinAnchorOf(
+  ran: TwinProveOutcome,
+  runs: readonly ProveTwinRun[],
+): Exclude<ProbeAnchor, { kind: 'none' }> {
+  const burst = runs.find(r => r.role === 'parallel')
+  return burst === undefined
+    ? { kind: 'exchange', exchangeId: ran.probe.exchangeId }
+    : { kind: 'barrier', armIds: burst.arms }
+}
+
 /** Record one host twin custody run once all its twins ran (its slots are bound by the custody itself). */
 function recordTwins(
   deps: KovoProveDeps,
   ran: TwinProveOutcome,
   witness: ProveCallRecord['witness'],
 ): ProveResult {
-  if (ran.twins.kind === 'twins')
+  if (ran.twins.kind === 'twins') {
+    deps.twins.state.phases.records.push({
+      phase: 'probe',
+      anchor: twinAnchorOf(ran, ran.twins.runs),
+      beforeRead: ran.before.exchangeId,
+      afterRead: ran.after.exchangeId,
+    })
     deps.record({
       probe: ran.probe.exchangeId,
       control: null,
@@ -163,6 +178,7 @@ function recordTwins(
       witness,
       twins: ran.twins,
     })
+  }
   return Object.freeze({
     probe: deps.diff.view(ran.probe),
     control: null,
@@ -306,6 +322,12 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
         },
         controls,
       })
+      deps.twins.state.phases.records.push({
+        phase: 'probe',
+        anchor: { kind: 'exchange', exchangeId: probe.ex.exchangeId },
+        beforeRead: beforeId,
+        afterRead: afterEx?.exchangeId ?? null,
+      })
       deps.record({
         probe: probe.ex.exchangeId,
         control: recordedId(control),
@@ -347,10 +369,16 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       }
       return value
     }
-    const calls: DiffCallRecord[] = []
+    const { phases } = deps.twins.state
+    const from = phases.records.length
     const thunkOf = (a: ProveArm | null): ScriptCallback | null =>
       a?.kind === 'thunk' ? a.fn : null
     const readback = observe === undefined ? null : (observe as ScriptCallback)
+    const [beforeFn, afterFn] = [thunkOf(before), thunkOf(after)]
+    const splitReadbacks: PhaseReadbacks =
+      beforeFn === null && afterFn === null
+        ? NO_READBACKS
+        : { kind: 'split', before: beforeFn, after: afterFn }
     const block = deps.registeredSetup()
     const here = scriptRunMarkOf(deps.twins.core, deps.twins.state)
     // A twin re-running a setup block starts before it ran: its own params go, the call's static ones stay.
@@ -366,24 +394,13 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
             ]),
           }
     const watched = await watchRaceProbe(() =>
-      runDiffArms(
-        {
-          ...deps.diff,
-          callScript,
-          record: c => {
-            deps.diff.record(c)
-            calls.push(c)
-          },
-        },
-        {
-          setup: setupThunk,
-          control: thunkOf(control),
-          before: readback ?? thunkOf(before),
-          after: readback ?? thunkOf(after),
-          probe: probe.fn,
-          browserReceipt: browserExecArmReceiptOf(deps.twins.state),
-        },
-      ),
+      runDiffArms({ ...deps.diff, callScript }, phases, {
+        setup: setupThunk,
+        control: thunkOf(control),
+        readbacks: readback === null ? splitReadbacks : { kind: 'observe', observe: readback },
+        probe: probe.fn,
+        browserReceipt: browserExecArmReceiptOf(deps.twins.state),
+      }),
     )
     if (watched.kind === 'race') {
       refuseTwinned()
@@ -393,8 +410,8 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       return recordTwins(deps, await runMetRace(deps.twins, race, mark), witness)
     }
     const ran = watched.value
-    const call = calls[0]
-    if (call === undefined) throw misuse('probe thunk settled no attributed exchange')
+    const call = differentialOf(phases.records.slice(from))
+    if (call === null) throw misuse('probe thunk settled no attributed exchange')
     deps.record({
       probe: call.probe,
       control: control?.kind === 'recorded' ? control.ex.exchangeId : call.control,

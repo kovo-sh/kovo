@@ -20,6 +20,7 @@ import {
   type WitnessDrain,
 } from '../../boundary/browser/browser-witness-cdp.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from '../../run-status.ts'
 import { spec as BROWSER_CLICKJACKING_ROUTE } from './oracles/browser_clickjacking.route.ts'
 import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
 import { spec as BROWSER_CSWSH_ROUTE } from './oracles/browser_cswsh.route.ts'
@@ -51,6 +52,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { crossSiteWindowBreach } from './prove-cross-site-window.ts'
 import { clockSpanOf } from './causal/producer-kit.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { probeAnchorOf, type ProbeAnchor } from './prove-phase-ledger.ts'
 import {
   inferPathTemplate,
   roundProbeOf,
@@ -71,13 +73,29 @@ const BROWSER_CSWSH_ORACLE = BROWSER_CSWSH_ROUTE.route[0]
 // kovo-cap: physical:CROSS_SITE_SSO_SETTLE_DRAIN_MS — upper bound draining open cross-site pages before SSO settlement.
 const CROSS_SITE_SSO_SETTLE_DRAIN_MS = 2_000
 
+/** Whether the script marked a recorded request of its own (an exchange or a race) as the round's probe. */
+function marksOwnRequest(anchor: ProbeAnchor): boolean {
+  switch (anchor.kind) {
+    case 'exchange':
+    case 'barrier':
+      return true
+    case 'none':
+    case 'cross_site_window':
+      return false
+    default:
+      return assertNever(anchor, 'ProbeAnchor')
+  }
+}
+
 /**
  * The round's kernel judge: every `evaluateBrowser*` call of a cross-site round runs through `judgeKernelWithKis`. The
  * four oracles have no KIS codec, so an evaluation marks the round's probe exchange as judged: a rejection is sealed as
- * the kernel's own (`kernel_direct`), and a `target_safe` one keeps its refutation.
+ * the kernel's own (`kernel_direct`), and a `target_safe` one keeps its refutation. A probe the script marked itself is
+ * another claim's request, which no cross-site kernel read: it is never credited, so that claim stays open when its own
+ * kernel did not judge it.
  */
 function crossSiteJudgeOf(core: ProveHostCore, state: RoundState): CrossSiteKernelJudge {
-  const probe = roundProbeOf(state)
+  const probe = marksOwnRequest(probeAnchorOf(state.phases)) ? undefined : roundProbeOf(state)
   return evaluate =>
     judgeKernelWithKis(core, {
       family: 'browser_cross_site',

@@ -66,7 +66,11 @@ const settlesUniversally = (facts: SealedRoundFacts): boolean =>
  * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone.
  */
 export const mayJudgeRound = (facts: SealedRoundFacts, oracle: string): boolean =>
-  facts.proveCalls > 0 || resolveOracleRoute(oracle)?.spec.effectPlane === 'cross_site_boundary'
+  facts.proveCalls > 0 || judgesCrossSiteRecording(oracle)
+
+/** Whether `oracle` judges the round's cross-site recording, never its marked probe. */
+const judgesCrossSiteRecording = (oracle: string): boolean =>
+  resolveOracleRoute(oracle)?.spec.effectPlane === 'cross_site_boundary'
 
 /** The exchanges a confirmed candidate's receipt cites (`receipt.exchangeIds`, else its kernel citations). */
 function citedExchangeIdsOf(r: RoundExecutionResult): readonly string[] {
@@ -186,6 +190,9 @@ export async function settleUniversalSet(
  * A write candidate rejected for a `mutationCanary` the script never minted is no claim of the round: a disclosure over
  * `POST` whose policy stays open reports its open read, never the write nobody claimed.
  *
+ * A round that marked a probe is attributed to the candidates that read it; one judging the round's cross-site recording is
+ * named only when no other candidate settled.
+ *
  * When the round's mints name a non-AuthZ claim alone, only its non-AuthZ candidates are read (all of them when it has
  * none): an anonymous template-evaluation probe reports `compute_expr`, never the owner canary `missing_authentication`
  * asks for.
@@ -195,13 +202,15 @@ function attributedRejectOf<
 >(facts: SealedRoundFacts, settled: readonly S[]): S {
   const unjudged = settled.find(s => isUnjudged(s.result))
   if (unjudged !== undefined) return unjudged
+  const readsProbe = settled.filter(s => !judgesCrossSiteRecording(s.oracle))
+  const own = facts.proveCalls > 0 && readsProbe.length > 0 ? readsProbe : settled
   const specific = hasExclusiveNonAuthzMint(facts)
-    ? settled.filter(s => {
+    ? own.filter(s => {
         const route = resolveOracleRoute(s.oracle)
         return route !== null && routeSettlesNonAuthz(route)
       })
     : []
-  const pool = specific.length > 0 ? specific : settled
+  const pool = specific.length > 0 ? specific : own
   const judged = (s: S) =>
     isVerdictBearingReject(s.result) && s.result.reasonCode !== 'missing_mutation_canary'
   return pool.find(judged) ?? pool[0]!
