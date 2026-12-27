@@ -212,6 +212,46 @@ describe('claim is one compare-and-swap', () => {
     h.refused('w3', /name one lead number/, 'claim', 'first')
   })
 
+  it('leads --open keeps the leads its caller holds, with what the wire answered so far', t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.ok('w2', 'claim', '1')
+    const openFor = (workerId: string) => h.ok(workerId, 'leads', '--open')
+    const held = /^held by you: \[claimed by w2\] observed_wire=unprobed #1 lead [^\n]*$/
+    assert.match(openFor('w2'), held)
+    assert.equal(openFor('w3'), 'no open leads', "another worker's claim stays omitted")
+
+    h.refused(
+      'w2',
+      /line out of range/,
+      'acquit',
+      '1',
+      '--basis',
+      'source',
+      '--at',
+      `${FILE}:99`,
+      'x',
+    )
+    assert.match(openFor('w2'), held, 'a refused acquittal leaves the lead in sight')
+
+    h.ok('w1', ...lead('csrf', 'no token'))
+    h.ok('w1', ...lead('xss', 'raw name'))
+    h.ok('w3', 'claim', '3')
+    h.explore('w2', 'r1', ['p1', 'GET /api/projects/7', 200], ['p2', 'DELETE /api/projects/7', 403])
+    assert.match(
+      openFor('w2'),
+      /^held by you: \[claimed by w2\] observed_wire=p2 403 w2:r1 #1 lead [^\n]*\n\[open\] #2 lead [^\n]*$/,
+    )
+    assert.match(
+      h.ok('w2', 'leads'),
+      /^\[claimed by w2\] #1 lead [^\n]*\n\[open\] #2 lead [^\n]*\n\[claimed by w3\] #3 lead [^\n]*$/,
+    )
+
+    h.ok('w2', 'acquit', '1', ...GUARD)
+    assert.match(openFor('w2'), /^\[open\] #2 lead [^\n]*$/, 'a settled lead leaves the list')
+    assert.match(h.ok('w2', 'leads'), /^\[acquitted by w2 \(source\)\] #1 lead /)
+  })
+
   it("a stopped worker's claims reopen; its settled leads do not", t => {
     const h = harness(t)
     for (const oracle of ['bola', 'csrf', 'xss']) h.ok('w1', ...lead(oracle, oracle))

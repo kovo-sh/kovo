@@ -35,7 +35,7 @@
  *                         (default KOVO_MERGE_COALESCE_MS, else 60000; 0 under `node --test` unless set); exported
  *                         as KOVO_MERGE_COALESCE_MS to the consume cycles (speculative-batch coalescing)
  *   --interval <s>        `--daemon` fallback poll interval when no queue-file change arrives (default 60)
- *   --remote-gate <mode>  auto (default) | local | <host>. Env default: KOVO_MERGE_REMOTE_GATE.
+ *   --remote-gate <mode>  auto (default) | local. Env default: KOVO_MERGE_REMOTE_GATE.
  *
  * Exit codes: 0 idle / merged / BLOCKED_RED_LOCK / LOCK_BUSY / YIELD_FAST_LANE (`--once`); 1 a cycle failed, `--drain` found the
  * consumer lock busy, or (`--once` only) a ticket failed; `--drain` settles failed tickets and still exits 0;
@@ -98,7 +98,7 @@ const USAGE = `usage:
   merge-queue-daemon.mjs --status [--json]
   merge-queue-daemon.mjs --fast-lane b1,b2 [--push]   (land in order under the consumer flock)
 options: --base <ref> --repo <dir> --coalesce-ms <ms>
-         --remote-gate auto|local|<host> (default: auto, env KOVO_MERGE_REMOTE_GATE)`
+         --remote-gate auto|local (default: auto, env KOVO_MERGE_REMOTE_GATE)`
 
 export function parseArgs(argv) {
   const opts = {
@@ -144,8 +144,8 @@ export function parseArgs(argv) {
     }
   }
   if (!opts.mode && !opts.help) throw new UsageError('one of --once, --daemon, --status, --drain is required')
-  if (!/^(auto|local|[A-Za-z0-9][A-Za-z0-9._-]{0,62})$/.test(opts.remoteGate)) {
-    throw new UsageError(`invalid --remote-gate '${opts.remoteGate}' (expected auto|local|<host>)`)
+  if (!['auto', 'local'].includes(opts.remoteGate)) { // the train never pins a gate host: refused, not run as `auto`
+    throw new UsageError(`invalid --remote-gate '${opts.remoteGate}' (expected auto|local)`)
   }
   return opts
 }

@@ -112,24 +112,26 @@ function rejectedView(fact: RoundRejectFacts, reasonCode: string): ProveTextView
 }
 
 describe('front-loaded why: / fix: in kovo-run --prove stdout', () => {
-  it('lines 2-3 carry the diagnosis (raw typed fact) ahead of a 30-exchange timeline and 12 hint lines', () => {
+  it('lines 2-4 carry the raw typed fact and its plain diagnosis ahead of a 30-exchange timeline and 12 hint lines', () => {
     const text = renderProveRunPlainText(
       rejectedView(sameTenantPivot, 'same_tenant_not_cross_tenant'),
     )
     const lines = text.split('\n')
-    assert.deepEqual(lines.slice(0, 3), [
+    assert.deepEqual(lines.slice(0, 4), [
       'REJECTED [not_applicable] same_tenant_not_cross_tenant cross_tenant_read/read r1',
       'why: stage settlement reason same_tenant_not_cross_tenant',
       'why: fact tenancy_topology_gap ' +
         'pivot={"gap":"same_tenant_not_cross_tenant","oracle":"intra_tenant_rbac","mode":"bfla"} ' +
         'probePersona=bob probeTenant=t1 peers=["alice"]',
+      'diagnosis: bob and same-tenant peer (alice) share tenant t1, so cross-tenant isolation does not apply. ' +
+        'Pivot immediately to intra_tenant_rbac on existing seeded records without mutating team or role membership.',
     ])
-    const diagnosis = lines.flatMap((l, i) => (/^(why|fix): /.test(l) ? [i + 1] : []))
-    assert.deepEqual(diagnosis, [2, 3])
+    const diagnosis = lines.flatMap((l, i) => (/^(why|fix|diagnosis): /.test(l) ? [i + 1] : []))
+    assert.deepEqual(diagnosis, [2, 3, 4])
     assert.ok(lines.length > 40, 'the fixture must overflow head -40')
     const head = spawnSync('head', ['-40'], { input: text, encoding: 'utf8' })
     assert.equal(head.status, 0, head.stderr)
-    assert.deepEqual(head.stdout.split('\n').slice(0, 3), lines.slice(0, 3))
+    assert.deepEqual(head.stdout.split('\n').slice(0, 4), lines.slice(0, 4))
   })
 })
 

@@ -165,7 +165,11 @@ describe('the unproved facts', () => {
       rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
       forbidden: { forbidden: 0, sends: 0 },
       ...{ personaExchanges: [], authenticatedSends: [], surfaceCollapse: '', boardLeads: 0 },
-      ...{ refusedWrites: 0, anchoredDirs: { anchored: 0, total: 1 }, routeCoverageFile: null },
+      ...{
+        refusedWrites: 0,
+        anchoredDirs: { anchored: 0, total: 1, unvisited: ['src/'] },
+        routeCoverageFile: null,
+      },
       surface: adapter.tally(),
     })
     const open =

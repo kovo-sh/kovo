@@ -151,7 +151,7 @@ const fullFacts: RootFooterFacts = {
   surfaceCollapse: ' target_surface_collapsed=2 after="POST /x" by=alice seq=4 paths=/a,/b',
   boardLeads: 2,
   refusedWrites: 3,
-  anchoredDirs: { anchored: 1, total: 2 },
+  anchoredDirs: { anchored: 1, total: 2, unvisited: ['lib/'] },
   surface: {
     unproved: {
       sourceRoutes: 4,

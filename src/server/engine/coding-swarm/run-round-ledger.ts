@@ -6,6 +6,7 @@
  * that requires one cannot be handed the raw kernel.
  */
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
+import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { OriginLivenessMonitor } from './origin-liveness.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import type { SharedReceiptCapsules } from './shared-plane-receipts.ts'
@@ -39,6 +40,8 @@ export interface RunRoundLedgerDeps {
   /** Every non-dry-run kernel prove, split by oracle class. */
   readonly provesRun: { authz: number; nonAuthz: number }
   readonly anchoredDirs: () => readonly string[]
+  /** The checkout's live source directories, read once at run start. */
+  readonly liveSourceDirs: () => LiveSourceDirs
   /** The run-shared wire index (`null`: no plane bound yet). */
   readonly wireIndexFile: () => string | null
   /** Rewrite `/kovo-shared/route-coverage.json` from {@link RunRoundLedger.routeCoverage}. */
@@ -55,9 +58,11 @@ export class RunRoundLedger {
     this.d = d
   }
 
-  /** The run's raw surface rows and the source directories a verified anchor names. */
+  /** The run's raw surface rows, the source directories a verified anchor names and the live ones none does. */
   routeCoverage(): RouteCoverageFacts {
-    return { ...this.d.routeLedger.coverage(), anchoredDirs: this.d.anchoredDirs() }
+    const anchoredDirs = this.d.anchoredDirs()
+    const { unvisited } = anchoredDirShareOf(anchoredDirs, this.d.liveSourceDirs())
+    return { ...this.d.routeLedger.coverage(), anchoredDirs, unvisitedDirs: unvisited }
   }
 
   /** The run's runtime with observed rounds; a round no worker identity is stamped on ran as `sessionWorkerId`. */

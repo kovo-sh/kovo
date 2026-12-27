@@ -51,6 +51,7 @@ import { pendingRedLockProof } from './main-red-lock-proof.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever, runFaultRow } from './merge-infra-verdict.mts'
 import { rowHeadMismatch } from './merge-batch-pin.mts'
+import { type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import {
   applyBatchResults,
@@ -593,7 +594,7 @@ export function defaultRedFixForwardDeps(
   opts: {
     readonly repo: string
     readonly base: string
-    readonly remoteGate: string
+    readonly remoteGate: TrainRemoteGate
     readonly push: boolean
   },
   io: {

@@ -6,7 +6,8 @@
  *   success hands over a `QmpPostMigrateSession` that has no migrate at all; the live session answers nothing after it.
  * - Correlation: every request carries an `id` the reply must echo. The line client alone pairs replies by order, so an
  *   answer that arrives after its timeout would pass for the next command's. A missed, foreign or malformed reply poisons
- *   the session (`poisoned: true`): it is closed and never answers `ok` again.
+ *   the session (`poisoned: true`): it is closed and never answers `ok` again. Its `cause` says whether the wire was lost
+ *   or lied: only after a lost one ({@link qmpConnectionLost}) may a new connection to the same VM be asked again.
  * - Every session opens with `events` and `x-ignore-shared` on, so a capture and its restore always agree on them.
  */
 import { channel } from 'node:diagnostics_channel'
@@ -18,12 +19,41 @@ import type { VmFileMigrationUri } from '../sandbox-rule-vm.ts'
 
 const migrateCompleted = channel('lab.vm.qmp_migrate_completed')
 
+/** Why a session is over. */
+type QmpPoisonCause =
+  /** The peer or the kernel ended the connection. */
+  | 'disconnected'
+  /** No greeting or reply in time: a command may still take effect. */
+  | 'unanswered'
+  /** What arrived is no QMP, or answers another request: nothing the peer says counts. */
+  | 'protocol'
+  /** The snapshot migration went out of sight: the VM's state is unknown. */
+  | 'migration'
+  /** This side closed it. */
+  | 'closed'
+
 /** A failed step. `poisoned`: request and reply can no longer be paired (or the VM's state is unknown); start over. */
-export interface QmpFailure {
-  readonly kind: 'error'
-  readonly reason: string
-  readonly poisoned: boolean
+export type QmpFailure = { readonly kind: 'error'; readonly reason: string } & (
+  | { readonly poisoned: false }
+  | { readonly poisoned: true; readonly cause: QmpPoisonCause }
+)
+
+/** Whether the connection was lost with the VM possibly intact, and nothing it said was wrong. */
+export function qmpConnectionLost(failure: QmpFailure): boolean {
+  if (!failure.poisoned) return false
+  switch (failure.cause) {
+    case 'disconnected':
+    case 'unanswered':
+      return true
+    case 'protocol':
+    case 'migration':
+    case 'closed':
+      return false
+    default:
+      return assertNever(failure.cause)
+  }
 }
+
 export type QmpResult = { readonly kind: 'ok'; readonly value: unknown } | QmpFailure
 
 export interface QmpEvent {
@@ -79,7 +109,17 @@ export type QmpMigrateResult =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-type EventWaiter = { accept(event: QmpEvent): boolean; closed(reason: string): void }
+/** The first thing that ended a connection. */
+interface QmpEnd {
+  readonly cause: QmpPoisonCause
+  readonly reason: string
+}
+type EventWaiter = { accept(event: QmpEvent): boolean; closed(end: QmpEnd): void }
+
+const poisoned = ({ cause, reason }: QmpEnd): QmpFailure => ({
+  ...{ kind: 'error', reason },
+  ...{ poisoned: true, cause },
+})
 
 /** The stream the line client sees: requests gain an `id`, replies must echo it, events are taken out. */
 class CorrelatedStream implements QmpStream {
@@ -90,17 +130,17 @@ class CorrelatedStream implements QmpStream {
   #buffer = ''
   #issued = 0
   #answered = 0
-  #dead: string | null = null
+  #dead: QmpEnd | null = null
 
   constructor(raw: QmpStream) {
     this.#raw = raw
     raw.on('data', chunk => this.#read(chunk))
-    raw.on('error', err => this.kill(`QMP connection error: ${err.message}`))
-    raw.on('close', () => this.kill('QMP connection closed'))
+    raw.on('error', err => this.kill('disconnected', `QMP connection error: ${err.message}`))
+    raw.on('close', () => this.kill('disconnected', 'QMP connection closed'))
   }
 
   /** Why no later reply can be trusted, or `null`. */
-  get dead(): string | null {
+  get dead(): QmpEnd | null {
     return this.#dead
   }
 
@@ -109,13 +149,15 @@ class CorrelatedStream implements QmpStream {
     return this.#answered !== this.#issued
   }
 
-  /** End the session for good; every event waiter hears why. */
-  kill(reason: string): void {
-    if (this.#dead !== null) return
-    this.#dead = reason
-    for (const waiter of this.#waiters) waiter.closed(reason)
+  /** End the session for good; every event waiter hears why. Answers what ended it first. */
+  kill(cause: QmpPoisonCause, reason: string): QmpEnd {
+    if (this.#dead !== null) return this.#dead
+    const end: QmpEnd = { cause, reason }
+    this.#dead = end
+    for (const waiter of this.#waiters) waiter.closed(end)
     this.#waiters.clear()
     this.#raw.destroy()
+    return end
   }
 
   addWaiter(waiter: EventWaiter): () => void {
@@ -150,8 +192,11 @@ class CorrelatedStream implements QmpStream {
     }
   }
 
+  /** The line client gives up on its own only over a missing reply; {@link CorrelatedQmp.close} is this side's close. */
   destroy(): unknown {
-    return this.kill('QMP session closed')
+    return this.#issued === 0 || this.unanswered
+      ? this.kill('unanswered', `QMP sent no reply to request ${this.#issued} in time`)
+      : this.kill('closed', 'QMP session closed')
   }
 
   #read(chunk: Buffer | string): void {
@@ -165,14 +210,18 @@ class CorrelatedStream implements QmpStream {
     }
   }
 
+  #garbled(reason: string): void {
+    this.kill('protocol', reason)
+  }
+
   #line(line: string): void {
     let message: unknown
     try {
       message = JSON.parse(line)
     } catch (err) {
-      return this.kill(`QMP sent malformed JSON: ${err instanceof Error ? err.message : err}`)
+      return this.#garbled(`QMP sent malformed JSON: ${err instanceof Error ? err.message : err}`)
     }
-    if (!isRecord(message)) return this.kill('QMP sent a message that is no object')
+    if (!isRecord(message)) return this.#garbled('QMP sent a message that is no object')
     if (typeof message.event === 'string') {
       const event = { event: message.event, data: isRecord(message.data) ? message.data : {} }
       for (const waiter of [...this.#waiters])
@@ -181,7 +230,7 @@ class CorrelatedStream implements QmpStream {
     }
     if (!('QMP' in message)) {
       if (message.id !== this.#issued || !this.unanswered)
-        return this.kill(
+        return this.#garbled(
           `QMP reply id ${JSON.stringify(message.id)} does not answer request ${this.#issued}`,
         )
       this.#answered = this.#issued
@@ -203,28 +252,25 @@ class CorrelatedQmp {
 
   run(command: string, args: Record<string, unknown>): Promise<QmpResult> {
     const step = async (): Promise<QmpResult> => {
-      if (this.#wire.dead !== null) return this.#poisoned(this.#wire.dead)
+      if (this.#wire.dead !== null) return poisoned(this.#wire.dead)
       const bare = Object.keys(args).length === 0
       const reply = await this.#inner.execute(command, bare ? undefined : args)
       if (reply.kind === 'ok') return reply
       // An answered request that failed is QEMU's own refusal: the session is still in step.
       if (!this.#wire.unanswered) return { ...reply, poisoned: false }
-      this.#wire.kill(reply.reason)
-      return this.#poisoned(this.#wire.dead ?? reply.reason)
+      const end = this.#wire.kill('unanswered', reply.reason)
+      // The line client knows which command was not answered, and for how long.
+      return poisoned(end.cause === 'unanswered' ? { ...end, reason: reply.reason } : end)
     }
     const result = this.#tail.then(step)
     this.#tail = result
     return result
   }
 
-  #poisoned(reason: string): QmpFailure {
-    return { kind: 'error', reason, poisoned: true }
-  }
-
   /** The next event `match` accepts; an abort leaves the session usable. */
   waitFor(match: (event: QmpEvent) => boolean, signal: AbortSignal): Promise<QmpEventResult> {
     return new Promise(resolve => {
-      if (this.#wire.dead !== null) return resolve(this.#poisoned(this.#wire.dead))
+      if (this.#wire.dead !== null) return resolve(poisoned(this.#wire.dead))
       if (signal.aborted) return resolve(aborted(signal))
       const settle = (result: QmpEventResult): void => {
         signal.removeEventListener('abort', onAbort)
@@ -240,18 +286,19 @@ class CorrelatedQmp {
           settle({ kind: 'ok', event })
           return true
         },
-        closed: reason => settle(this.#poisoned(reason)),
+        closed: end => settle(poisoned(end)),
       })
       signal.addEventListener('abort', onAbort, { once: true })
     })
   }
 
-  poison(reason: string): QmpFailure {
-    this.#wire.kill(reason)
-    return this.#poisoned(reason)
+  poison(cause: QmpPoisonCause, reason: string): QmpFailure {
+    this.#wire.kill(cause, reason)
+    return poisoned({ cause, reason })
   }
 
   close(): void {
+    this.#wire.kill('closed', 'QMP session closed')
     this.#inner.close()
   }
 }
@@ -288,7 +335,7 @@ async function migrate(
   }
   const end = await ended
   // QEMU is still writing the snapshot: nothing may follow on this session.
-  if (end.kind === 'error') return qmp.poison(end.reason)
+  if (end.kind === 'error') return qmp.poison('migration', end.reason)
   const { status } = end.event.data
   if (status !== 'completed')
     return { kind: 'error', reason: `migration ${String(status)}`, poisoned: false }
@@ -339,7 +386,10 @@ export async function openCorrelatedQmpSession(
 ): Promise<{ readonly kind: 'ok'; readonly session: QmpLiveSession } | QmpFailure> {
   const wire = new CorrelatedStream(stream)
   const opened = await openQmpSession(wire, { timeoutMs: opts.replyTimeoutMs })
-  if (opened.kind === 'error') return { ...opened, poisoned: true }
+  if (opened.kind === 'error') {
+    const { cause } = wire.kill('unanswered', opened.reason)
+    return poisoned({ cause, reason: opened.reason })
+  }
   const qmp = new CorrelatedQmp(wire, opened.session)
   const enabled = await qmp.run('migrate-set-capabilities', {
     capabilities: ['events', 'x-ignore-shared'].map(capability => ({ capability, state: true })),
@@ -352,5 +402,5 @@ export async function openCorrelatedQmpSession(
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled QMP stream event ${JSON.stringify(value)}`)
+  throw new Error(`Unhandled QMP case ${JSON.stringify(value)}`)
 }

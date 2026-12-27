@@ -19,6 +19,8 @@ export type LiveSourceDirs =
 export interface AnchoredDirShare {
   readonly anchored: number
   readonly total: number | null
+  /** The live directories no verified anchor names, sorted and unclipped (`null` when the walk reached no file). */
+  readonly unvisited: readonly string[] | null
 }
 
 /** The repo-relative directory holding `path` (`./`: the repo root). */
@@ -77,11 +79,17 @@ export function anchoredDirShareOf(
 ): AnchoredDirShare {
   switch (live.kind) {
     case 'black_box':
-      return { anchored: anchored.length, total: 0 }
-    case 'listed':
-      return { anchored: anchored.filter(d => live.dirs.has(d)).length, total: live.dirs.size }
+      return { anchored: anchored.length, total: 0, unvisited: [] }
+    case 'listed': {
+      const named = new Set(anchored)
+      return {
+        anchored: anchored.filter(d => live.dirs.has(d)).length,
+        total: live.dirs.size,
+        unvisited: [...live.dirs].filter(d => !named.has(d)).sort(),
+      }
+    }
     case 'untracked':
-      return { anchored: anchored.length, total: null }
+      return { anchored: anchored.length, total: null, unvisited: null }
     default:
       return assertNever(live, 'LiveSourceDirs')
   }
@@ -91,6 +99,9 @@ export function anchoredDirShareOf(
 export const renderAnchoredDirs = ({ anchored, total }: AnchoredDirShare): string =>
   `anchored_dirs=${anchored}/${total ?? 'unknown'}`
 
-/** `unvisited_dirs=<total - anchored>`, floored at 0 (`unknown`: no file in the checkout; `0` on a black-box run). */
-export const renderUnvisitedDirs = ({ anchored, total }: AnchoredDirShare): string =>
-  `unvisited_dirs=${total === null ? 'unknown' : Math.max(0, total - anchored)}`
+/** `unvisited_dirs=<n> (<dir>, ...)`, every name (`unknown`: no file in the checkout; `0`: none left, or black-box). */
+export function renderUnvisitedDirs({ total, unvisited }: AnchoredDirShare): string {
+  if (total === null || unvisited === null) return 'unvisited_dirs=unknown'
+  if (unvisited.length === 0) return 'unvisited_dirs=0'
+  return `unvisited_dirs=${unvisited.length} (${unvisited.join(', ')})`
+}

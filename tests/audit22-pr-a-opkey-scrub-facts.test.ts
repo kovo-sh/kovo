@@ -218,7 +218,7 @@ describe('(c) uncollected_reports footer fact', () => {
     surfaceCollapse: '',
     boardLeads: 0,
     refusedWrites: 0,
-    anchoredDirs: { anchored: 0, total: 0 },
+    anchoredDirs: { anchored: 0, total: 0, unvisited: [] },
     surface: EMPTY_TALLY,
     routeCoverageFile: null,
   })

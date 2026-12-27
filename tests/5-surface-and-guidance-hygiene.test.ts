@@ -103,7 +103,7 @@ describe('unproved_delete_beside_collection_403', () => {
     const spilled = (): unknown => {
       writeRouteCoverage(
         { hostDir, mountedAt: '/kovo-shared' },
-        { ...adapter.coverage(), anchoredDirs: [] },
+        { ...adapter.coverage(), anchoredDirs: [], unvisitedDirs: [] },
       )
       const facts = JSON.parse(readFileSync(join(hostDir, ROUTE_COVERAGE_FILE), 'utf8'))
       return facts.unproved_delete_beside_collection_403

@@ -57,7 +57,8 @@ export interface MergeBatchArgs {
    * re-checks before a publish, for unclaimed tickets (the operator fast lane; merge-batch-live-tickets.mts).
    */
   admissionQueueFile?: string
-  push: boolean
+  /** `--push` / `--no-push`; null = told neither (KOVO_MERGE_AUTO_PUSH decides, `resolveBatchPush`). */
+  push: boolean | null
   dryRun: boolean
   json: boolean
   help: boolean
@@ -69,7 +70,7 @@ export interface MergeBatchArgs {
 const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')
 
 export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...] [--base main]
-         [--remote-gate auto|force|off] [--clear-red-lock | --clear-red-lock-if <lockId>] [--push]
+         [--remote-gate auto|force|off] [--clear-red-lock | --clear-red-lock-if <lockId>] [--push | --no-push]
          [--pin <branch>=<sha> ...] [--train-queue <file> | --admission-queue <file>] [--sync-warm-farm] [--dry-run] [--no-opus-review] [--integration] [--json]
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
@@ -94,6 +95,7 @@ in rolling groups as slots free up (binary bisect over a group's passers if that
                         lane): a hold, a drop or a re-headed ticket issued mid-gate is DROPPED, not published
   --push                push every landing to origin <base> right as it lands (also KOVO_MERGE_AUTO_PUSH=1;
                         origin moved -> re-gate on its tip; other push failures warn, end-of-run push retries)
+  --no-push             never push, whatever KOVO_MERGE_AUTO_PUSH says
   --sync-warm-farm      bash scripts/sync-warm-farm.sh --ref <base> after a PASS landing (also
                         KOVO_MERGE_AUTO_SYNC_FARM=1; offline host / sync failure only warns)
   --dry-run             gate + bisect, but never stamp notes or move <base>
@@ -157,7 +159,7 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
     remoteGate: 'auto',
     clearRedLock: false,
     pins: {},
-    push: false,
+    push: null,
     dryRun: false,
     json: false,
     help: false,
@@ -182,6 +184,7 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
     } else if (a === '--train-queue') o.trainQueueFile = val()
     else if (a === '--admission-queue') o.admissionQueueFile = val()
     else if (a === '--push') o.push = true
+    else if (a === '--no-push') o.push = false
     else if (a === '--sync-warm-farm') o.syncWarmFarm = true
     else if (a === '--dry-run') o.dryRun = true
     else if (a === '--no-opus-review') o.opusReview = false

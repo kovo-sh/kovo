@@ -22,6 +22,7 @@ import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-dif
 import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
 import {
   planeOpenapiRoutesOf,
+  repoSpecRows,
   writeSurfaceTopologyDocs,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
@@ -231,7 +232,9 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
       const unsubscribe = rt.hopTap.subscribe(hop => ledger.recordHop(hop))
       const sink = new SourceRouteSink()
       try {
-        writeSurfaceTopologyDocs(buildSurfaceTopology(repoRoot, null), planeDir, [origin], r => r)
+        const topology = buildSurfaceTopology(repoRoot, null)
+        const repoRows = repoSpecRows(topology.openapiRoutes.records, [origin])
+        writeSurfaceTopologyDocs(topology, repoRows, planeDir, r => r)
         ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(planeDir))
         const plane = { hostDir: planeDir, mountedAt: '/kovo-shared' }
         sink.bind({ repoRoot, plane, routeLedger: ledger, spillRouteCoverage: () => {} })

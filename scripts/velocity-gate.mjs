@@ -54,11 +54,15 @@ const ISOLATED_RE = /^\s*\/\/\s*@isolated\b/m
 
 /**
  * Each input is read where its writer puts it: main-red.lock under the gate dir (never follows KOVO_STATE_DIR);
- * merge logs where merge-stream.sh writes them (`${KOVO_STATE_DIR:-<gate dir>}/merge-logs`); worker logs where
+ * merge logs in both writers' dirs, merge-batch's `<gate dir>/merge-logs` (landing timings) and merge-stream.sh's
+ * `${KOVO_STATE_DIR:-<gate dir>}/merge-logs`; worker logs where
  * dispatch-worker writes them (`$KOVO_DISPATCH_LOG_DIR`, else `<state root>/worker-logs`).
  */
-const mergeLogRoot = env =>
-  env.KOVO_STATE_DIR?.trim() ? resolveKovoStateDir(env) : resolveKovoStatePath('gate', env)
+const mergeLogDirs = env => {
+  const roots = [resolveKovoStatePath('gate', env)]
+  if (env.KOVO_STATE_DIR?.trim()) roots.push(resolveKovoStateDir(env))
+  return [...new Set(roots.map(root => join(root, 'merge-logs')))]
+}
 
 /** Files in `dir` modified at/after `since` (ms). Missing/unreadable dir → []. */
 function recentFiles(dir, since) {
@@ -100,9 +104,9 @@ const outcomeOf = status =>
   PASS_STATUSES.includes(status) ? 'pass' : BOUNCE_STATUSES.includes(status) ? 'bounce' : 'other'
 
 /** Last `merge-stream: STATUS (... elapsed=Ns)` line per legacy merge log (only structured fields). */
-function mergeStreamSamples(dir, since) {
+function mergeStreamSamples(logs) {
   const samples = []
-  for (const file of recentFiles(dir, since)) {
+  for (const file of logs) {
     const lines = readText(file).split('\n')
     const line = lines.map(l => l.trim()).findLast(l => STATUS_RE.test(l))
     const m = line && STATUS_RE.exec(line)
@@ -122,9 +126,9 @@ function mergeStreamSamples(dir, since) {
  * Non-gate seconds of every landing in the window. The line carries no clock, so its landing group's own gate log dates
  * it (appended as it lands); the daemon's standing log, which echoes every line, is never read.
  */
-function landingOverheadSec(dir, since) {
+function landingOverheadSec(logs) {
   const bySha = new Map()
-  for (const file of recentFiles(dir, since).filter(f => basename(f).startsWith('merge-batch-')))
+  for (const file of logs.filter(f => basename(f).startsWith('merge-batch-')))
     for (const l of landingOverheads(readText(file))) bySha.set(l.sha, l.overheadSec)
   return [...bySha.values()]
 }
@@ -153,10 +157,10 @@ function trainSamples(file, since) {
 }
 
 /** Train samples + legacy lines; a legacy line duplicating a settled ticket (same stream + outcome) counts once. */
-function mergeSamples(dir, queueFile, since) {
+function mergeSamples(logs, queueFile, since) {
   const train = trainSamples(queueFile, since)
   const seen = new Set(train.samples.map(s => `${s.stream}|${outcomeOf(s.status)}`))
-  const legacy = mergeStreamSamples(dir, since)
+  const legacy = mergeStreamSamples(logs)
   const unique = legacy.filter(s => !s.stream || !seen.has(`${s.stream}|${outcomeOf(s.status)}`))
   return {
     samples: [...train.samples, ...unique],
@@ -259,8 +263,8 @@ export function computeVelocity(opts = {}) {
   const windowHours = opts.windowHours ?? 6
   const since = now - windowHours * 3_600_000
   const repoRoot = opts.repoRoot || process.cwd()
-  const mergeDir =
-    opts.mergeLogsDir || env.KOVO_MERGE_LOG_DIR || join(mergeLogRoot(env), 'merge-logs')
+  const mergeDir = opts.mergeLogsDir || env.KOVO_MERGE_LOG_DIR
+  const mergeLogs = (mergeDir ? [mergeDir] : mergeLogDirs(env)).flatMap(d => recentFiles(d, since))
   const workerDir =
     opts.workerLogsDir ||
     env.KOVO_DISPATCH_LOG_DIR?.trim() ||
@@ -268,9 +272,9 @@ export function computeVelocity(opts = {}) {
   const timingsFile = opts.timingsFile || join(repoRoot, 'scripts', 'fast-test-timings.json')
   const redLock = opts.redLock || join(resolveKovoStatePath('gate', env), 'main-red.lock')
 
-  const merges = mergeSamples(mergeDir, queuePath(env), since)
+  const merges = mergeSamples(mergeLogs, queuePath(env), since)
   const passes = merges.samples.filter(s => outcomeOf(s.status) === 'pass')
-  const overheads = landingOverheadSec(mergeDir, since)
+  const overheads = landingOverheadSec(mergeLogs)
   const decided = merges.samples.filter(s => outcomeOf(s.status) !== 'other')
   const bounced = decided.filter(s => outcomeOf(s.status) === 'bounce')
   const bounces = bounced.length

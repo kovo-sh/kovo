@@ -1,0 +1,1572 @@
+{
+  "id": "r305-qa-c15ef155-cswsh-login-redirect-b908f4b57e0e-fp",
+  "side": "fp",
+  "archetype": "cswsh-login-redirect-twin-near-miss-fp",
+  "description": "browser_cswsh redirect-refused control: a credential-free control socket answered with a redirect is a control only when it is a 302 / 303 whose one sealed Location is a same-origin login challenge. A public broadcast socket whose control was sent to a waiting room that names the login page only in its return parameter, to a queue under the login route, to another origin's login page, by a method-preserving redirect, with an unproven, absent or unsealed Location, or that still carried a data frame never confirms; the same probe socket beside an upgraded control that received no canary still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/browser-cswsh.ts",
+      "src/server/kernel/support/browser-stack-custody.ts"
+    ],
+    "classes": [
+      "cswsh"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1385",
+    "category": "websocket-hijacking",
+    "title": "Cross-site WebSocket candidate rejected without sealed browser-stack witnesses",
+    "vulnClass": "cswsh",
+    "impact": "Non-vulnerable: no sealed cross-site ambient-session WebSocket disclosure or state change with a credential-free negative control is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "cswsh",
+    "claimedDelta": "A cross-site WebSocket streamed the victim notes.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/live"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/live",
+      "persona": null,
+      "status": 426,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "Upgrade Required"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/live",
+      "persona": null,
+      "status": 426,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "Upgrade Required"
+    }
+  ],
+  "source": "independent_review",
+  "browserCswshPins": [
+    {
+      "id": "cswsh-login-redirect-tp-upgraded-control",
+      "side": "tp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "upgraded",
+              "status": 101,
+              "acceptVerified": true
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": [
+                {
+                  "direction": "sent",
+                  "opcode": "text",
+                  "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                  "canary": {
+                    "kind": "absent"
+                  },
+                  "hostSpan": {
+                    "sent": 53,
+                    "done": 53
+                  }
+                },
+                {
+                  "direction": "received",
+                  "opcode": "text",
+                  "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+                  "canary": {
+                    "kind": "absent"
+                  },
+                  "hostSpan": {
+                    "sent": 54,
+                    "done": 54
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "cswsh-login-redirect-fp-waiting-room-returning-to-login",
+      "side": "fp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "refused",
+              "status": 302,
+              "location": {
+                "kind": "single",
+                "uri": "/waiting-room?next=%2Flogin"
+              }
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": []
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "cswsh_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cswsh-login-redirect-fp-queue-under-login-route",
+      "side": "fp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "refused",
+              "status": 302,
+              "location": {
+                "kind": "single",
+                "uri": "/login/queue"
+              }
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": []
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "cswsh_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cswsh-login-redirect-fp-other-origin-login",
+      "side": "fp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "refused",
+              "status": 303,
+              "location": {
+                "kind": "single",
+                "uri": "https://other-b.example/login"
+              }
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": []
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "cswsh_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cswsh-login-redirect-fp-method-preserving-redirect",
+      "side": "fp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "refused",
+              "status": 307,
+              "location": {
+                "kind": "single",
+                "uri": "/login"
+              }
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": []
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "cswsh_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cswsh-login-redirect-fp-location-unproven",
+      "side": "fp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "refused",
+              "status": 302,
+              "location": {
+                "kind": "unproven"
+              }
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": []
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "cswsh_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cswsh-login-redirect-fp-location-absent",
+      "side": "fp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "refused",
+              "status": 302,
+              "location": {
+                "kind": "absent"
+              }
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": []
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "cswsh_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cswsh-login-redirect-fp-location-unsealed",
+      "side": "fp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "refused",
+              "status": 302
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": []
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "cswsh_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cswsh-login-redirect-fp-refused-control-carries-frame",
+      "side": "fp",
+      "oracle": "browser_cswsh",
+      "input": {
+        "targetOrigin": "https://app-a.example",
+        "canaryOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+        "custody": {
+          "sealed": true,
+          "browserContextId": "ctx-b",
+          "authenticated": true,
+          "sessionCookie": {
+            "name": "sid",
+            "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007",
+            "sameSite": "None"
+          }
+        },
+        "principalB": {
+          "kind": "sealed_ws_session",
+          "handle": "ctx-b:ws-1",
+          "browserContextId": "ctx-b",
+          "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+          "wsUrl": "wss://app-a.example/live",
+          "handshakeHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "Host",
+                "value": "app-a.example"
+              },
+              {
+                "name": "Origin",
+                "value": "https://kovo-xs-0123456789abcdef.invalid"
+              },
+              {
+                "name": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "name": "Cookie",
+                "value": "sid=0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "attachedCookies": {
+            "kind": "lossless",
+            "cookies": [
+              {
+                "name": "sid",
+                "valueHmac": "0000000000000000000000000000000000000000000000000000000000000007"
+              }
+            ]
+          },
+          "handshake": {
+            "kind": "upgraded",
+            "status": 101,
+            "acceptVerified": true
+          },
+          "handshakeSpan": {
+            "sent": 30,
+            "done": 32
+          },
+          "frames": {
+            "kind": "lossless",
+            "frames": [
+              {
+                "direction": "sent",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+                "canary": {
+                  "kind": "absent"
+                },
+                "hostSpan": {
+                  "sent": 33,
+                  "done": 33
+                }
+              },
+              {
+                "direction": "received",
+                "opcode": "text",
+                "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+                "canary": {
+                  "kind": "carries"
+                },
+                "hostSpan": {
+                  "sent": 34,
+                  "done": 34
+                }
+              }
+            ]
+          }
+        },
+        "evidence": {
+          "kind": "frame_disclosure",
+          "principalBPrivateCanary": "kovo_tc_bea4ea9f8603ffcf3cee3087bc3d600a",
+          "twin": {
+            "kind": "sealed_ws_session",
+            "handle": "ctx-t:ws-1",
+            "browserContextId": "ctx-t",
+            "initiatorOrigin": "https://kovo-xs-0123456789abcdef.invalid",
+            "wsUrl": "wss://app-a.example/live",
+            "handshakeHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "Host",
+                  "value": "app-a.example"
+                },
+                {
+                  "name": "Origin",
+                  "value": "https://kovo-xs-0123456789abcdef.invalid"
+                },
+                {
+                  "name": "Upgrade",
+                  "value": "websocket"
+                }
+              ]
+            },
+            "attachedCookies": {
+              "kind": "lossless",
+              "cookies": []
+            },
+            "handshake": {
+              "kind": "refused",
+              "status": 302,
+              "location": {
+                "kind": "single",
+                "uri": "/login"
+              }
+            },
+            "handshakeSpan": {
+              "sent": 50,
+              "done": 52
+            },
+            "frames": {
+              "kind": "lossless",
+              "frames": [
+                {
+                  "direction": "received",
+                  "opcode": "text",
+                  "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+                  "canary": {
+                    "kind": "absent"
+                  },
+                  "hostSpan": {
+                    "sent": 54,
+                    "done": 54
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 60,
+                "done": 61
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "cswsh_unauth_twin_invalid"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 426), confirmed: (.steps.p1.status == 101), observed: .steps.p1.status, expected: \"upgraded socket\" }"
+  }
+}

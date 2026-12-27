@@ -87,6 +87,15 @@ export interface ColdDockerFallback {
   readonly detail: string
 }
 
+/** How long the target may take to become healthy: the operator's own budget, or its registered default. */
+export interface VmHealthBudget {
+  readonly healthTimeoutMs: number
+}
+
+/** `signal`, bounded for one step that waits on the target's VM. */
+export const vmStepSignal = (signal: AbortSignal, target: VmHealthBudget): AbortSignal =>
+  AbortSignal.any([signal, AbortSignal.timeout(target.healthTimeoutMs)])
+
 export const errorText = (err: unknown): string =>
   err instanceof Error ? err.message : String(err)
 

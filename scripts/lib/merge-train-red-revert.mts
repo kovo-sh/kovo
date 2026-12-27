@@ -62,6 +62,7 @@ import {
   rerunTestsOnBase,
 } from './merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase, type RunRemoteJob } from './merge-batch-remote-rerun.mts'
+import { resolveBatchPush, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { conclusive } from './merge-infra-verdict.mts'
 import { mergeLockWaitSec } from './merge-batch-build-cache.mts'
 import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
@@ -634,7 +635,7 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
  * `--remote-gate local` picks no node. Re-run evidence is not recorded: gate-worker-health only flushes runs that include a gate.
  */
 async function placedBaseRerun(
-  opts: { readonly remoteGate: string },
+  opts: { readonly remoteGate: TrainRemoteGate },
   io: { readonly log: (line: string) => void },
 ): Promise<RerunOnBase> {
   // pool-scheduler.mjs ships no typings; merge-batch-default-gate probes the pool: both load only for production deps.
@@ -658,7 +659,7 @@ async function placedBaseRerun(
  * re-runs) to the next consumer's red-lock wake.
  */
 export function provenLockClear(
-  opts: { readonly repo: string; readonly remoteGate: string },
+  opts: { readonly repo: string; readonly remoteGate: TrainRemoteGate },
   io: {
     readonly lockFile: string
     readonly log: (line: string) => void
@@ -688,7 +689,7 @@ export async function defaultRedRevertDeps(
   opts: {
     readonly repo: string
     readonly base: string
-    readonly remoteGate: string
+    readonly remoteGate: TrainRemoteGate
     readonly push: boolean
   },
   io: {
@@ -721,8 +722,7 @@ export async function defaultRedRevertDeps(
   return {
     repo: opts.repo,
     base: opts.base,
-    // merge-batch's own --push resolution in the child's env (KOVO_MERGE_AUTO_PUSH opts in, KOVO_MERGE_NO_PUSH wins).
-    push: (opts.push || io.env.KOVO_MERGE_AUTO_PUSH === '1') && io.env.KOVO_MERGE_NO_PUSH !== '1',
+    push: resolveBatchPush(opts.push, io.env), // as the merge-batch child resolves it
     lockFile: io.lockFile,
     stateDir: io.stateDir,
     queueFile: io.queueFile,

@@ -371,16 +371,17 @@ function rolePremiseGapOf(outcome: ProveOutcomeEvidence): RolePremiseGap | null 
 
 /**
  * Total class of each role-premise gap kind. `premise_absent` is `not_applicable` only for a genuinely unguarded route
- * (the kernel judged it over checked evidence; `premise_unobserved` stays `open`); an elevated writer has nothing to grant. A retryable slot gap or an unresolved citation
- * leaves the restriction unresolved, not absent: the obligation stays `open` for a re-supplied slot, a corrected
- * citation or a live denial witness.
+ * (the kernel judged it over checked evidence; `premise_unobserved` stays `open`). An elevated writer has nothing to
+ * grant itself, which says nothing about a low-privilege persona. A retryable slot gap or an unresolved citation
+ * leaves the restriction unresolved, not absent. Each keeps the obligation `open` for a lower-privileged writer, a
+ * re-supplied slot, a corrected citation or a live denial witness.
  */
 const ROLE_PREMISE_GAP_CLASS: Readonly<Record<RolePremiseGap['kind'], 'not_applicable' | 'open'>> =
   Object.freeze({
     premise_absent: 'not_applicable',
     premise_unobserved: 'open',
     premise_evidence_malformed: 'open',
-    writer_elevated: 'not_applicable',
+    writer_elevated: 'open',
     anchor_candidate_rejected: 'open',
     slot_unbound: 'open',
     citation_unresolved: 'open',
@@ -439,8 +440,21 @@ export type ProveGapKind = 'no_round' | 'host_unarmed' | 'kernel_open'
 
 /** A role-premise gap a host settlement stage minted before the kernel ran (`ROLE_PREMISE_GAP_STAGES`). */
 function hostPremiseStage(evidence: ProveOutcomeEvidence): boolean {
-  const kind = rolePremiseGapOf(evidence)?.kind
-  return kind === 'slot_unbound' || kind === 'citation_unresolved'
+  const gap = rolePremiseGapOf(evidence)
+  if (gap === null) return false
+  switch (gap.kind) {
+    case 'slot_unbound':
+    case 'citation_unresolved':
+    case 'writer_elevated':
+      return true
+    case 'premise_absent':
+    case 'premise_unobserved':
+    case 'premise_evidence_malformed':
+    case 'anchor_candidate_rejected':
+      return false
+    default:
+      return assertNever(gap, 'RolePremiseGap')
+  }
 }
 
 /** The gap kind of a verdict that settled nothing (`open` / `blocked_missing_prereq`, or no round at all). */
