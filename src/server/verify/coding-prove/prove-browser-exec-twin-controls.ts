@@ -385,11 +385,16 @@ type ObservedVisit =
   | { readonly kind: 'observed'; readonly render: SweptRender; readonly callbackCount: number }
   | { readonly kind: 'unrun'; readonly reason: InertControlUnrun }
 
-/** Visit `url` as `rec`'s persona with `nonce` armed, conclusive only when it renders the page `rec` rendered. */
+/**
+ * Visit `url` as `rec`'s persona with `nonce` armed, conclusive only when it renders the page `rec` rendered. `carried`
+ * is the value `url` holds where `rec`'s URL held `nonce` (the inert mint of a control, `nonce` itself on a plain
+ * replay): a landing path echoing it is read back under `nonce`, so only that swap, never a redirect, is forgiven.
+ */
 async function observedVisitOf(
   rec: BrowserAttestationRecord,
   url: string,
   nonce: string,
+  carried: string,
   priorExchangeCount: number,
   browser: Extract<InertControlBrowser, { kind: 'bound' }>,
 ): Promise<ObservedVisit> {
@@ -416,7 +421,8 @@ async function observedVisitOf(
       const { documentLoad, startedAtMs, endedAtMs, attestation, hydration } = visit
       const page = wirePageOf(rec)
       const served = documentLoad.status >= 200 && documentLoad.status < 300
-      const onPage = served && page !== null && samePage(pageOf(documentLoad.finalUrl), page)
+      const landed = pageOf(documentLoad.finalUrl.split(carried).join(nonce))
+      const onPage = served && page !== null && samePage(landed, page)
       // A visit that rendered another page (or an error) proves nothing about this page's silence.
       if (!onPage) return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
@@ -452,8 +458,9 @@ async function runInertControl(
   nonce: string,
   browser: Extract<InertControlBrowser, { kind: 'bound' }>,
 ): Promise<ReflectedInertControl> {
-  const url = probe.navigatedUrls[0].split(nonce).join(inertMintOf(nonce))
-  const visit = await observedVisitOf(probe, url, nonce, probe.priorExchangeCount, browser)
+  const inert = inertMintOf(nonce)
+  const url = probe.navigatedUrls[0].split(nonce).join(inert)
+  const visit = await observedVisitOf(probe, url, nonce, inert, probe.priorExchangeCount, browser)
   if (visit.kind === 'unrun') return visit
   const { callbackCount } = visit
   return callbackCount > 0 ? { kind: 'fired', callbackCount } : { kind: 'silent' }
@@ -478,6 +485,7 @@ export async function observedLiveRecordOf(
   const visit = await observedVisitOf(
     live,
     navigatedUrls[0],
+    attestationNonce,
     attestationNonce,
     priorExchangeCount,
     browser,
