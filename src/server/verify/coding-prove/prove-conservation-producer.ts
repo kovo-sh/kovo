@@ -43,7 +43,6 @@ import {
 } from './prove-round-state.ts'
 import {
   roundTwinsOf,
-  serialFirstLiveRace,
   type ProveCallTwins,
   type ProveTwinRun,
 } from './prove-sealed-round-facts.ts'
@@ -164,16 +163,16 @@ function twinBindingsOf(
 }
 
 /**
- * The host-recorded reason the twins ran on the live target instead of their own forks. Twins that are no race the host
- * met mid-round ({@link serialFirstLiveRace}) ran on a target attested as never forkable: no script change helps.
+ * The host-recorded reason the twins ran on the live target instead of their own forks; on a target attested as never
+ * forkable no script change helps.
  */
 function forkLossOf(twins: Extract<ProveCallTwins, { kind: 'twins' }>): ForkLoss {
   const live = twins.runs.flatMap(r => (r.universe.kind === 'live_fresh_state' ? [r.universe] : []))
   if (live.length === 0) return { kind: 'none' }
   const reasons = [...new Set(live.map(u => u.forkUnavailable))].join(', ')
-  const standing = serialFirstLiveRace(twins)
-    ? ''
-    : '; this target cannot be forked, so no script change gives the twins their own forks'
+  const standing = live.every(u => u.attestation === 'permanently_unforkable')
+    ? '; this target cannot be forked, so no script change gives the twins their own forks'
+    : ''
   return {
     kind: 'live_twins',
     detail: `the twins ran on the live target, not on their own forks (${reasons})${standing}`,

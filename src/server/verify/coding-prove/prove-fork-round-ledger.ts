@@ -26,6 +26,7 @@ import type {
   ProveRoleWitnessPort,
 } from './prove-host-ports.ts'
 import type { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
+import type { ProveTwinRun, ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 
 /** The fork role one `kovo.prove({ twins })` twin rides: a race burst / serial twin, or a prerequisite sibling. */
 export type TwinForkRole = 'race_parallel' | 'race_serial' | 'twin_sibling'
@@ -143,6 +144,20 @@ export const UNREAD_FORK_SESSION: ForkHopSession = Object.freeze({
 })
 
 /**
+ * The round's whole-round race replay. `demanded`: a race was met on the round's own fork after it had sent requests, so
+ * the runner replays the round. `replaying`: this round is that replay; its script runs once per race twin
+ * (`prove-twin-race.ts` `runRaceTwinPasses`), `pass` is the running one (`null`: between passes) and `runs` the twins so far.
+ */
+export type RaceTwinReplay =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'demanded' }
+  | {
+      readonly kind: 'replaying'
+      pass: { readonly index: number; readonly universe: ProveTwinUniverse } | null
+      readonly runs: ProveTwinRun[]
+    }
+
+/**
  * The round's fork ledger (`RoundState.fork`): the universe its wire is committed to, and which recorded exchanges
  * dialed a fork. A round that enters a fork runs its WHOLE wire on forks: the entry must precede the round's first
  * exchange, and once used, no hop of the round (a later script hop, a host settlement replay or cleanup) dials the live
@@ -156,6 +171,8 @@ export interface RoundForkLedger {
   explore: ExploreForkState
   /** A plane only the live target serves was refused because the host auto-forked this proof round. */
   canonicalDemanded: boolean
+  /** The round's whole-round race replay ({@link RaceTwinReplay}). */
+  raceTwins: RaceTwinReplay
   /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
   readonly sentinels: ForkSentinelLedger
 }
@@ -166,6 +183,7 @@ export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger =
   scopes: [],
   explore,
   canonicalDemanded: false,
+  raceTwins: { kind: 'none' },
   sentinels: newForkSentinelLedger(),
 })
 

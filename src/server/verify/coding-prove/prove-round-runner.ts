@@ -13,6 +13,7 @@
  *     (`dryQuiesceEligibilityOf`, a boolean gate whose kernel results are discarded).
  */
 import type { Context } from 'node:vm'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofCleanupWarning, ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   closeAndDrainScope,
@@ -138,6 +139,8 @@ export interface ProveRoundOut {
   cleanupWarnings: readonly ProofCleanupWarning[]
   /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
   canonicalDemanded: boolean
+  /** A race met on the round's own fork needs the whole-round replay on two fresh forks (`prove-twin-race.ts`). */
+  raceTwinsDemanded: boolean
   /** Every finished attempt of the proof through this one, oldest first (what its next round may have re-run). */
   attempts: readonly EarlierRound[]
   /** The tag-free probe the round's settlement adjudicated (`null`: none). */
@@ -169,6 +172,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   quietWindowRace: 'none',
   cleanupWarnings: [],
   canonicalDemanded: false,
+  raceTwinsDemanded: false,
   attempts: [],
   probeAdjudication: null,
   preProbeObserve: 'unsent',
@@ -191,8 +195,25 @@ export const roundRecordOf = (
   scrub: out.scrub,
 })
 
-/** Where a proof round's HTTP hops run: its own fork wherever one can be checked out, or pinned to the live target. */
-type RoundUniversePlan = 'auto_fork' | 'canonical'
+/**
+ * Where a proof round's HTTP hops run: its own fork wherever one can be checked out, pinned to the live target, or its
+ * whole script once per race twin, each on that twin's own fresh fork.
+ */
+type RoundUniversePlan = 'auto_fork' | 'canonical' | 'race_twins'
+
+function applyUniversePlan(plan: RoundUniversePlan, fork: RoundState['fork']): void {
+  switch (plan) {
+    case 'auto_fork':
+      return
+    case 'canonical':
+      return pinCanonicalRound(fork)
+    case 'race_twins':
+      fork.raceTwins = { kind: 'replaying', pass: null, runs: [] }
+      return
+    default:
+      return assertNever(plan, 'RoundUniversePlan')
+  }
+}
 
 /** How a round opens on its pre-probe `observe`: free to send it, or without it for the rest of the proof. */
 type RoundObservePlan = Exclude<PreProbeObserve, 'sent'>
@@ -228,7 +249,7 @@ async function runIsolatedRound(
     cancel,
   )
   const { state, roundAbort, vmContext, scope } = sandbox
-  if (universe === 'canonical') pinCanonicalRound(state.fork)
+  applyUniversePlan(universe, state.fork)
   state.preProbeObserve = observe
   state.earlierRounds = earlier
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
@@ -299,6 +320,7 @@ async function runIsolatedRound(
     await closeAndDrainScope(core.runtime, scope, timeoutMs, core.onCounter)
     await releaseRoundFork(state, core)
     roundOut.canonicalDemanded = state.fork.canonicalDemanded
+    roundOut.raceTwinsDemanded = state.fork.raceTwins.kind === 'demanded'
     if (releaseQuietWindow(core, state.session))
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)
@@ -369,7 +391,8 @@ export async function runRoundInQuietWindow(
 
 /**
  * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on the live target when the
- * auto-forked round needed a plane no fork serves (its writes went with the fork), and one quiet-window replay.
+ * auto-forked round needed a plane no fork serves (its writes went with the fork), one on two fresh forks (burst twin,
+ * serial twin) when it met a race on its own fork, and one quiet-window replay.
  */
 async function quietWindowAttempt(
   runner: ProveRoundRunner,
@@ -405,6 +428,11 @@ async function quietWindowAttempt(
   if (!first.result.confirmed && first.out.canonicalDemanded && !cancel?.aborted) {
     core.onCounter?.('coding_prove.fork.prove_auto_canonical_replay')
     universe = 'canonical'
+    first = supersedeAttempt(first, await attempt(first.out.attempts))
+  }
+  if (!first.result.confirmed && first.out.raceTwinsDemanded && !cancel?.aborted) {
+    core.onCounter?.('coding_prove.fork.race_twin_replay')
+    universe = 'race_twins'
     first = supersedeAttempt(first, await attempt(first.out.attempts))
   }
   const race = first.out.quietWindowRace
