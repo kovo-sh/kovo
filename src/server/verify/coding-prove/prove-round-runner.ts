@@ -38,6 +38,7 @@ import {
   type PreProbeObserve,
   type RoundExecutionResult,
   type RoundState,
+  type VaultAtomReads,
 } from './prove-round-state.ts'
 import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
 import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
@@ -93,6 +94,8 @@ import { earlierRoundOf, type EarlierRound } from './prove-own-earlier-round.ts'
 /** The run-scoped host state a proof round reads (owned by `CodingProveHost`). */
 export interface ProveRoundRunner {
   readonly core: ProveHostCore
+  /** Which vault credentials the proof's session reads present, fixed for both of its rounds. */
+  readonly vaultAtomReads: VaultAtomReads
   /** The round's script phase (`prove-host.ts`): a rejecting result on script failure, else `null`. */
   readonly scriptPhase: ProveRoundScriptPhase
   /** The host's round settlement through the untouched kernel (`prove-host.ts` wires `settleRound`). */
@@ -306,6 +309,7 @@ async function runIsolatedRound(
   state.preProbeObserve = opening.observe
   state.bracketPeer = opening.bracketPeer
   state.earlierRounds = earlier
+  state.vaultAtomReads = runner.vaultAtomReads
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
   pinRestoreVerificationSlot(state)
   roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)

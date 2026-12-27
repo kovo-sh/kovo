@@ -46,6 +46,8 @@ import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts
 import type { ProveCallRecord, UniversalSettlement } from './prove-sealed-round-facts.ts'
 import { newRoundPhaseLedger, type RoundPhaseLedger } from './prove-phase-ledger.ts'
 import type { EarlierRound } from './prove-own-earlier-round.ts'
+import type { PreparedExchange } from './prove-prepared-exchange.ts'
+import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
@@ -342,8 +344,36 @@ export interface RoundState {
   bracketPeer: BracketPeerCustody
   /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
   earlierRounds: readonly EarlierRound[]
+  /** Which vault credentials the round's session reads present (`prove-vault-atom-isolation.ts`). */
+  vaultAtomReads: VaultAtomReads
   /** What the running universal settlement pass falls back to at the phase deadline (`null`: no pass is running). */
   standingSettlement: StandingSettlement | null
+}
+
+/** One persona's session read: every hop of the round that sends it presents the isolated credential alone. */
+export interface VaultAtomRead {
+  readonly persona: string
+  readonly method: string
+  readonly path: string
+}
+
+/** The round's session reads carry the whole login, or (`reads` only) exactly one vault credential of it. */
+export type VaultAtomReads = { readonly kind: 'whole_login' } | LoneVaultAtomReads
+export interface LoneVaultAtomReads {
+  readonly kind: 'lone_atom'
+  readonly atom: HostOnlyVaultAtom
+  readonly reads: readonly VaultAtomRead[]
+}
+
+/** The credential custody of one prepared hop: the lone atom on a named read, `none` on every other hop. */
+export function hopVaultAtomOf(
+  { vaultAtomReads: v }: Pick<RoundState, 'vaultAtomReads'>,
+  hop: VaultAtomRead,
+): PreparedExchange['hostCookieCustody'] {
+  const named =
+    v.kind === 'lone_atom' &&
+    v.reads.some(r => r.persona === hop.persona && r.method === hop.method && r.path === hop.path)
+  return named ? { kind: 'vault_atom', atom: v.atom } : { kind: 'none' }
 }
 
 /**
@@ -388,6 +418,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'fork'
   | 'preProbeObserve'
   | 'bracketPeer'
+  | 'vaultAtomReads'
   | 'standingSettlement'
   | 'earlierRounds'
 > => ({
@@ -410,6 +441,7 @@ export const newRoundExecLedgers = (): Pick<
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
   bracketPeer: 'deferrable',
+  vaultAtomReads: { kind: 'whole_login' },
   standingSettlement: null,
   earlierRounds: [],
 })
@@ -513,6 +545,11 @@ export interface RoundExecutionResult {
   readonly errorLine?: number | undefined
   /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
   readonly peerRetarget?: PeerTenancyRetarget | undefined
+  /**
+   * Set only by `withVaultAtomCandidates` on a rejected round 1: the lone-credential reads the driver re-proves as
+   * fresh 2-round proofs, in order.
+   */
+  readonly vaultAtomCandidates?: readonly LoneVaultAtomReads[] | undefined
   /**
    * The universal (`kovo-run --prove` without `<oracle>`) set settlement's typed witness: the one settled oracle, the
    * confirming `{ oracle, citedExchangeIds }` of an ambiguous round, or the rejected candidates; absent: declared oracle.

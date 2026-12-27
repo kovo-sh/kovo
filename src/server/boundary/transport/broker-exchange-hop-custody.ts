@@ -55,6 +55,7 @@ import type {
   ForkSessionGap,
   RuntimeJarSnapshotHandle,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { vaultAtomBindingOf } from './broker-vault-atom.ts'
 import { cloneDrawnOn, forkCookieGapOf } from './broker-fork-session.ts'
 import {
   captureJarSnapshot,
@@ -365,6 +366,21 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     }
     // DJ-RCP S2 (CE-6): a refreshed persona credential moves the jar incarnation before this hop's `atSend` read.
     if (jar) bumpJarOnPersonaDrift(this.lineageRegistry, jar, personaUpdatedAtMs)
+    // After the session-sharing check, which still compares the persona's whole credential.
+    if (req.hostOnlyVaultAtom !== undefined) {
+      const lone = vaultAtomBindingOf(req, req.hostOnlyVaultAtom, {
+        ...{ method: hop.activeMethod, vaultCookies: s.vaultCookies },
+        vaultNames: s.includePersona ? Object.keys(s.personaHeaders ?? {}) : [],
+      })
+      if (lone.kind === 'refused')
+        return hop.deny(`Lone vault credential refused: ${lone.why}; no request was sent.`)
+      s.vaultCookies = new Map(lone.binding.mergedCookies)
+      for (const [name, value] of lone.binding.mergedCookies)
+        this.setOutboundHeader(s.outboundHeaders, 'Cookie', `${name}=${value}`)
+      s.jarSnapshot = null
+      s.hopCookieLineage = { binding: lone.binding, eligibleJarEntries: new Map() }
+      return lone.binding
+    }
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jarCookies) {
       const one = {

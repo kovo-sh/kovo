@@ -9,6 +9,7 @@
 import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import type {
   RuntimeHostCookieCustody,
+  RuntimeHostOnlyVaultAtom,
   RuntimeJarSnapshotHandle,
 } from '../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../run-status.ts'
@@ -19,6 +20,7 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
   readonly hostCookieSlotSwap?: { readonly name: string; readonly value: string }
   readonly frozenForkFromJarId?: string
   readonly pinnedJarSnapshot?: RuntimeJarSnapshotHandle
+  readonly hostOnlyVaultAtom?: RuntimeHostOnlyVaultAtom
 } {
   if (custody === undefined) return {}
   switch (custody.kind) {
@@ -32,6 +34,8 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
       }
     case 'jar_snapshot':
       return { pinnedJarSnapshot: custody.snapshot }
+    case 'vault_atom':
+      return { hostOnlyVaultAtom: custody.atom }
     default:
       return assertNever(custody, 'RuntimeHostCookieCustody')
   }

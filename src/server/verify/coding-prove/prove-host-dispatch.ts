@@ -104,7 +104,7 @@ import {
   acquireSurfaceCsrfPreWindow,
   anonControlJarOf,
 } from './choreography/csrf-surface-custody.ts'
-import { custodyMintsOf, type RoundState } from './prove-round-state.ts'
+import { custodyMintsOf, hopVaultAtomOf, type RoundState } from './prove-round-state.ts'
 import { execMintsWireOf } from './prove-exec-mints.ts'
 import { hopRetryAfterPolicyOf, retryAfterWireOf } from './prove-rate-limit-probe.ts'
 import {
@@ -351,6 +351,7 @@ async function prepareHop(
   // disable auto re-auth in its round send view (`prove-session-lifecycle-custody.ts` `sessionEndingAutoReauth`).
   const rideFrozen = hostRideAutoReauthOf(core, persona) === 'disabled'
   if (rideFrozen) core.onCounter?.('coding_prove.persona_ride.auto_reauth_disabled')
+  const lone = hopVaultAtomOf(state, { persona, method, path: resolvedUrl.pathname })
   return {
     ...{
       persona,
@@ -364,14 +365,14 @@ async function prepareHop(
       usedHandles,
     },
     ...resolved,
-    ...{ secrets, disableAutoReauth: rideFrozen },
+    ...{ secrets, disableAutoReauth: rideFrozen || lone.kind !== 'none' },
     wireArm: 'hop' as const,
     dial,
     plant,
     sessionKey: state.personaSessionOf(persona),
     hopRole: role,
     dbPreWindow,
-    hostCookieCustody: { kind: 'none' },
+    hostCookieCustody: lone,
   }
 }
 
