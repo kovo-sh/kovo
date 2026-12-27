@@ -1,5 +1,5 @@
 /**
- * Prove-loop sandbox friction (the kernel's rejection stands): a script reading a member the `kovo.http` response view
+ * Prove-loop sandbox friction (the kernel's rejection stands): a script reading a member the `user.fetch` response view
  * lacks fails fast as `sandbox_api_misuse` naming the real fields / methods, while presence tests, JSON, promise
  * resolution, `console.log` and `kovo.bind` still work.
  */
@@ -9,7 +9,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
 
-describe('kovo.http response view fails fast on missing members', () => {
+describe('user.fetch response view fails fast on missing members', () => {
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
     runId: 'view-guard',
@@ -26,7 +26,7 @@ describe('kovo.http response view fails fast on missing members', () => {
   const run = (script: string) => host.runProofScript({ oracle: 'tenancy_canary', script })
 
   it('an absent helper is sandbox_api_misuse naming the real fields and methods', async () => {
-    const out = await run(`const r = await kovo.http('alice', '/api/x')\nr['header']('x-a')`)
+    const out = await run(`const r = await kovo.user('alice').fetch('/api/x')\nr['header']('x-a')`)
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
     assert.match(out.hint ?? '', /no member "header"/)
     assert.match(out.hint ?? '', /r\.status, r\.ok, r\.url, r\.headers, r\.trailers/)
@@ -35,7 +35,7 @@ describe('kovo.http response view fails fast on missing members', () => {
 
   it('present members, presence tests, JSON, promise resolution and console.log stay untouched', async () => {
     const out = await run(`
-      const r = await Promise.resolve(await kovo.http('alice', '/api/x'))
+      const r = await Promise.resolve(await kovo.user('alice').fetch('/api/x'))
       console.log(r)
       console.log('shape', [r.status, (await r.text()).length, (await r.json()).items.length, 'data' in r, JSON.stringify(r).length > 0].join('|'))
       kovo.bind({ probe: r })
@@ -45,7 +45,9 @@ describe('kovo.http response view fails fast on missing members', () => {
   })
 
   it('an invalid kovo.bind call shape is sandbox_api_misuse with the bind signature', async () => {
-    const out = await run(`const r = await kovo.http('alice', '/api/x')\nkovo.bind('probe', r)`)
+    const out = await run(
+      `const r = await kovo.user('alice').fetch('/api/x')\nkovo.bind('probe', r)`,
+    )
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
     assert.match(out.hint ?? '', /kovo\.bind: expected one plain object\. Usage: kovo\.bind\(/)
   })

@@ -225,14 +225,13 @@ const READ = { oracle: 'tenancy_canary', mode: 'read', timeoutMs: 4_000 } as con
 /** bob's note, refused to alice, read signed out; `between` runs after the first HTTP hop. */
 const readNote = (between = '') => `
   const text = kovo.mint('victimCanary')
-  const made = await kovo.http('bob', { method: 'POST', url: '/notes', json: { text } })
-  kovo.bind({ victimSetup: made })
+  const made = await kovo.setup(() => kovo.user('bob').fetch('/notes', { method: 'POST', json: { text } }))
   ${between}
   const url = '/notes/' + (await made.json()).id
-  kovo.bind({ control: await kovo.http('bob', { method: 'GET', url }) })
-  await kovo.http('anonymous', { method: 'POST', url: '/notes', json: { text: 'draft' } })
-  await kovo.http('alice', { method: 'GET', url })
-  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url }) })`
+  await kovo.control(() => kovo.user('bob').fetch(url))
+  await kovo.user('anonymous').fetch('/notes', { method: 'POST', json: { text: 'draft' } })
+  await kovo.user('alice').fetch(url)
+  await kovo.probe(() => kovo.user('anonymous').fetch(url))`
 
 describe('whole proofs through the untouched kernel', () => {
   for (const twin of ['vulnerable', 'clean'] as const)
@@ -314,7 +313,7 @@ describe('a hop or page no fork serves keeps the live target', () => {
       allowedOrigins: [lab.live.origin, second.origin],
     })
     // The scripted broker grants the target alone, so the live replay's own hop there is refused: caught, never sent.
-    const elsewhere = `await kovo.http('bob', '${second.origin}/login')`
+    const elsewhere = `await kovo.user('bob').fetch('${second.origin}/login')`
     const replays = () => counters.get('coding_prove.fork.prove_auto_canonical_replay') ?? 0
     const explicit = `await kovo.fork(async () => {${readNote(elsewhere)}})`
     const refused = await host.runProofScript({ ...READ, script: explicit })

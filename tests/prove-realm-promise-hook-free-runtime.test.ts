@@ -78,7 +78,7 @@ const proveHostChild = (hooks: boolean, rounds: number) => `
     personas: attestedPersonas([{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }]),
     send: async () => { sends++; return { status: 200, headers: {}, body: '{}' } },
   })
-  const spin = "for (;;) { try { await kovo.http('alice', 42) } catch {} }"
+  const spin = "for (;;) { try { await kovo.user('alice').fetch(42) } catch {} }"
   const codes = []
   let refused = 0
   for (let i = 0; i < ${rounds}; i++) {

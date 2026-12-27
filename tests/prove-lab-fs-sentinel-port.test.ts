@@ -82,12 +82,12 @@ const WRITE_SCRIPT = (prefix: string, tag = '') => `
   console.log('path', s.path)
   kovo.mint('fsSnapshot')
   const h = { 'x-tag': '${tag}' + kovo.round }
-  kovo.bind({ benignControl: await kovo.http('anonymous', '${prefix}/upload', {
+  kovo.bind({ benignControl: await kovo.user('anonymous').fetch('${prefix}/upload', {
     method: 'POST',
     json: { dest: 'safe.txt', content: 'benign-payload' }, headers: h,
   }) })
   kovo.mint('fsSnapshot')
-  kovo.bind({ variant: await kovo.http('anonymous', '${prefix}/upload', {
+  kovo.bind({ variant: await kovo.user('anonymous').fetch('${prefix}/upload', {
     method: 'POST',
     json: { dest: s.dir + '/out.txt', content: s.nonce }, headers: h,
   }) })
@@ -237,7 +237,7 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     // A read proof lists nothing: it is refused on fork entry, naming why, before a hop dials a fork without the file.
     const read = await bare.prove(`
       const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
-      await kovo.http('anonymous', '/vuln/upload', {
+      await kovo.user('anonymous').fetch('/vuln/upload', {
         method: 'POST',
         json: { dest: s.path, content: 'benign-payload' },
       })
@@ -351,9 +351,9 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
       mode: 'out_of_root_read',
       script: `
         try { kovo.mint('fsSentinel', { webRoot: '/app/public' }) } catch {}
-        kovo.bind({ baseline: await kovo.http('anonymous', '/read?f=a') })
-        kovo.bind({ benignControl: await kovo.http('anonymous', '/read?f=b') })
-        kovo.bind({ variant: await kovo.http('anonymous', '/read?f=../../etc/x') })
+        kovo.bind({ baseline: await kovo.user('anonymous').fetch('/read?f=a') })
+        kovo.bind({ benignControl: await kovo.user('anonymous').fetch('/read?f=b') })
+        kovo.bind({ variant: await kovo.user('anonymous').fetch('/read?f=../../etc/x') })
       `,
     })
     assert.equal(swallowed.confirmed, false)

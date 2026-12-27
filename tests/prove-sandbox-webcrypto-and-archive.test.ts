@@ -8,7 +8,7 @@
  *      stored data's CRC-32, and the kernel ZIP parser accepts it.
  *   3. `archive.tar` writes a POSIX ustar header with the exact checksum (long paths split into prefix + name).
  *   4. An archive past the in-memory request body bound fails closed before allocation (`request_body_too_large`).
- *   5. A real proof round exposes both globals and an archive rides `kovo.http` as an uploaded file's bytes.
+ *   5. A real proof round exposes both globals and an archive rides `user.fetch` as an uploaded file's bytes.
  *   6. Realm `Buffer` search and fill return exactly what host Node `Buffer` returns for bytes, strings and encodings.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -381,7 +381,7 @@ describe('proof realm Buffer search and fill', () => {
 })
 
 describe('real proof round', () => {
-  it('exposes crypto + archive and a ZIP rides kovo.http as an uploaded file', async () => {
+  it('exposes crypto + archive and a ZIP rides user.fetch as an uploaded file', async () => {
     const sent: unknown[] = []
     const fn = async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
       sent.push((req as { multipartParts?: unknown }).multipartParts)
@@ -403,7 +403,7 @@ describe('real proof round', () => {
         console.log('mac', Buffer.from(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('m'))).toString('hex'))
         const fd = new FormData()
         fd.append('file', new Blob([archive.zip([{ name: '../escape.txt', data: new Uint8Array([0xff]) }])]), 'a.zip')
-        await kovo.http('alice', 'POST /upload', { body: fd })
+        await kovo.user('alice').fetch('/upload', { method: 'POST', body: fd })
       `,
     })
     assert.match(

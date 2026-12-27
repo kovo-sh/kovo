@@ -116,15 +116,18 @@ async function harness() {
 
 const SETUP = `
   const canary = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
+  const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+    method: 'POST',
+    json: { body: canary },
+  })).json()));
 `
 
 describe('prove-host tenant persona choreography', () => {
   it('a) an anonymous probe tag stays the probe verbatim: the host never retags it or substitutes another exchange', async () => {
     const { app, prove } = await harness()
     const anonTagged = `${SETUP}
-      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
-      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id });
+      await kovo.probe(() => kovo.user('anonymous').fetch('/api/notes/' + created.id));
+      await kovo.user('org_b').fetch('/api/notes/' + created.id);
     `
     const kept = await prove(anonTagged)
     assert.equal(kept.confirmed, false, JSON.stringify(kept))
@@ -135,8 +138,8 @@ describe('prove-host tenant persona choreography', () => {
 
     // The author tags the authenticated cross-tenant read: vulnerable confirms, clean-twin rejects.
     const script = `${SETUP}
-      await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+      await kovo.user('anonymous').fetch('/api/notes/' + created.id);
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const vuln = await prove(script)
     assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
@@ -151,9 +154,9 @@ describe('prove-host tenant persona choreography', () => {
   it('a2) no role: probe tag rejects and lists the authenticated cross-tenant candidate steps', async () => {
     const { prove } = await harness()
     const out = await prove(`${SETUP}
-      await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id });
-      kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
-      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id });
+      await kovo.user('anonymous').fetch('/api/notes/' + created.id);
+      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+      await kovo.user('org_b').fetch('/api/notes/' + created.id);
     `)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'missing_cross_tenant_probe', JSON.stringify(out))
@@ -173,9 +176,12 @@ describe('prove-host tenant persona choreography', () => {
     const { app, prove } = await harness()
     const anonFirst = `
       const canary = kovo.mint('victimCanary');
-      await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: canary } });
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+      await kovo.user('anonymous').fetch('/api/notes', { method: 'POST', json: { body: canary } });
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: canary },
+      })).json()));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const out = await prove(anonFirst)
     // The mint binds to org_a; the kernel still judges the earlier anonymous send of the canary (fail-closed).
@@ -184,9 +190,12 @@ describe('prove-host tenant persona choreography', () => {
 
     const anonControlFirst = `
       const canary = kovo.mint('victimCanary');
-      await kovo.http('anonymous', { method: 'GET', url: '/api/notes' });
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+      await kovo.user('anonymous').fetch('/api/notes');
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: canary },
+      })).json()));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const ok = await prove(anonControlFirst)
     assert.equal(ok.reasonCode, 'effect_policy_open', JSON.stringify(ok))
@@ -197,7 +206,7 @@ describe('prove-host tenant persona choreography', () => {
   it('c) an anonymous-only probe stays rejected (no secrets)', async () => {
     const { prove } = await harness()
     const out = await prove(`${SETUP}
-      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
+      await kovo.probe(() => kovo.user('anonymous').fetch('/api/notes/' + created.id));
     `)
     assert.equal(out.confirmed, false)
     assert.doesNotMatch(out.hint ?? '', /personas \(|retry:/, 'facts only, no canned recipe')
@@ -208,11 +217,11 @@ describe('prove-host tenant persona choreography', () => {
     const { app, prove } = await harness()
     // The host's firstSight inference binds the id org_a's 2xx showed first (`prove-auto-infer.ts`).
     const script = `
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
-      await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: 'b' } });
-      kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+      const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } })).json());
+      await kovo.user('org_a').fetch('/api/notes/' + created.id);
+      await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
+      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const vuln = await prove(script)
     assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
@@ -231,8 +240,8 @@ describe('prove-host tenant persona choreography', () => {
     // No tenant-B request ever targets a tenant-A id: nothing is bound, the ceremony rejection stands.
     app.setMode('vulnerable')
     const unbound = await prove(`
-      await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } });
-      await kovo.http('org_b', { method: 'GET', url: '/api/notes' });
+      await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } });
+      await kovo.user('org_b').fetch('/api/notes');
     `)
     assert.equal(unbound.confirmed, false)
     assert.equal(unbound.reasonCode, 'missing_host_victim_canary')
@@ -242,17 +251,18 @@ describe('prove-host tenant persona choreography', () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('org_a', {
-        method: 'POST', url: '/api/notes', json: { body: victim }
-      }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: victim },
+      })).json()));
+      await kovo.user('org_a').fetch('/api/notes/' + created.id);
       kovo.mint('mutationCanary');
       const sent = kovo.mint('mutationCanary');
-      await kovo.diff({ probe: () => kovo.http('org_b', {
-        method: 'PUT', url: '/api/notes/' + created.id,
-        bodyBase64: btoa(JSON.stringify({ body: sent }))
-      }) });
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, {
+        method: 'PUT',
+        bodyBase64: btoa(JSON.stringify({ body: sent })),
+      }));
+      await kovo.user('org_a').fetch('/api/notes/' + created.id);
     `
     const vulnerable = await prove(script, 'write')
     assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
@@ -266,8 +276,8 @@ describe('prove-host tenant persona choreography', () => {
     const { prove } = await harness()
     const out = await prove(`
       const canary = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: canary } })).json());
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/x' }) });
+      const created = (await (await kovo.user('anonymous').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/x'));
     `)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'victim_canary_not_owner_sent', JSON.stringify(out))
@@ -278,7 +288,7 @@ describe('prove-host tenant persona choreography', () => {
     const { prove } = await harness()
     const out = await prove(
       `
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes' });
+      await kovo.user('org_a').fetch('/api/notes');
     `,
       'write',
     )
@@ -640,8 +650,8 @@ describe('canary_provenance_tainted', () => {
   it('a minted canary reused across setup steps is rejected by the kernel (loopback, vulnerable app)', async () => {
     const { prove } = await harness()
     const out = await prove(`${SETUP}
-      await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+      await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))

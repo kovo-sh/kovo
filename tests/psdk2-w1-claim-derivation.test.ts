@@ -126,12 +126,14 @@ describe('field_scope_rls: fieldPath from the privileged control', () => {
       oracle: 'field_scope_rls',
       mode: 'differential_mask',
       script: `const doc = id => '/docs/' + id
-await kovo.prove({
-  setup: async () => String((await (await kovo.http('owner', 'POST /docs', { json: { notes: kovo.mint('victimCanary') } })).json()).id),
+await kovo.setup(async () => String((await (await kovo.user('owner').fetch('/docs', {
+  method: 'POST',
+  json: { notes: kovo.mint('victimCanary') },
+})).json()).id))
+await kovo.control(id => kovo.user('owner').fetch(doc(id)))
+await kovo.probe(id => kovo.user('member').fetch(doc(id) + '/activity'), {
+  observe: id => kovo.user('member').fetch(doc(id)),
   params: id => (${params}),
-  control: id => kovo.http('owner', doc(id)),
-  observe: id => kovo.http('member', doc(id)),
-  probe: id => kovo.http('member', doc(id) + '/activity'),
   witness: 'field_scope',
 })`,
     })
@@ -181,12 +183,12 @@ describe('tenancy_handle_squat: handle from the claim hop', () => {
     (await runtimeOf(t, itemsApp(twin))).runProofScript({
       oracle: 'tenancy_handle_squat',
       mode: 'sequential_prediction',
-      script: `const p = String(Number((await (await kovo.http('member', 'POST /items', { json: {} })).json()).id) + 1)
+      script: `const p = String(Number((await (await kovo.user('member').fetch('/items', { method: 'POST', json: {} })).json()).id) + 1)
 ${bind}
 const at = ${at}
-kovo.bind({ commit: await kovo.http('member', at) })
-kovo.bind({ victimSetup: await kovo.http('other', 'POST /items', { json: { name: kovo.mint('victimCanary') } }) })
-await kovo.diff({ probe: () => kovo.http('member', at) })`,
+kovo.bind({ commit: await kovo.user('member').fetch(at) })
+await kovo.setup(() => kovo.user('other').fetch('/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
+await kovo.probe(() => kovo.user('member').fetch(at))`,
     })
 
   it('TP: a sole carried value confirms; the clean twin rejects in the kernel', async t => {
@@ -244,11 +246,14 @@ describe('sensitive_disclosure secret_mint: fieldPath from served -> exposure', 
       mode: 'secret_mint',
       script: `${over.bind ?? ''}
 const n = '/notes/n-1', c = n + '/card'
-for (const who of ['owner', 'member']) await kovo.http(who, '/settings') // the refusal ranks owner above member
-kovo.bind({ lowBefore: await kovo.http('member', c) })
-kovo.bind({ plant: await kovo.http('owner', n, { method: 'PATCH', json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) } }) })
-${over.pair === false ? '' : "kovo.bind({ served: await kovo.http('owner', n) })\nkovo.bind({ withheld: await kovo.http('member', n) })"}
-kovo.bind({ exposure: await kovo.http('member', c) })`,
+for (const who of ['owner', 'member']) await kovo.user(who).fetch('/settings') // the refusal ranks owner above member
+kovo.bind({ lowBefore: await kovo.user('member').fetch(c) })
+kovo.bind({ plant: await kovo.user('owner').fetch(n, {
+  method: 'PATCH',
+  json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) },
+}) })
+${over.pair === false ? '' : "kovo.bind({ served: await kovo.user('owner').fetch(n) })\nkovo.bind({ withheld: await kovo.user('member').fetch(n) })"}
+kovo.bind({ exposure: await kovo.user('member').fetch(c) })`,
     })
 
   it('the omitted path settles exactly like the explicit one', async t => {
@@ -294,10 +299,10 @@ describe('secondary_fk_write: fkLeafPath from the owner anchor', () => {
     (await runtimeOf(t, tasksApp(twin))).runProofScript({
       oracle: 'tenancy_canary',
       mode: 'secondary_fk_write',
-      script: `const victim = await kovo.http('other', '/projects')
+      script: `const victim = await kovo.user('other').fetch('/projects')
 const id = (await victim.json()).projects[0].id
 const title = kovo.mint('mutationCanary')
-const probe = await kovo.http('member', '/tasks', { method: 'POST', json: ${json} })
+const probe = await kovo.user('member').fetch('/tasks', { method: 'POST', json: ${json} })
 kovo.bind({ victimSetup: victim, probe${bind} })`,
     })
 
@@ -369,7 +374,7 @@ describe('signed_url_upload_policy: the minted-URL scan has no depth ceiling', (
     const settle = (path: string) =>
       kernel.runProofScript({
         oracle: 'signed_url_upload_policy',
-        script: `await kovo.diff({ probe: () => kovo.http('member', '${path}', { method: 'POST', json: {} }) })`,
+        script: `await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: {} }))`,
         args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
       })
     const vuln = await settle('/open')

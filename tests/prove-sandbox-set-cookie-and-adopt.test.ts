@@ -1,6 +1,6 @@
 /**
  * Prove-sandbox custody at the script boundary: script-forged `__KOVO_MINT_*__` placeholders never reach the wire
- * (`kovo.http` and `kovo.browser`), a broker refusal of a browser drive names its denial reason and origin, and a
+ * (`user.fetch` and `kovo.browser`), a broker refusal of a browser drive names its denial reason and origin, and a
  * minted plaintext reflected in a custom-named `Set-Cookie` stays scrubbed from every script-facing view.
  *
  * Defensive QA only: in-process fake transports and a fake browser port, benign fixture canaries.
@@ -47,29 +47,29 @@ function hostWith(sent: Sent[], respond?: (body: string) => Record<string, strin
 
 describe('unminted __KOVO_MINT_ placeholders fail closed', () => {
   for (const [label, call] of [
-    ['url', `kovo.http('alice', '/api/items/__KOVO_MINT_x__')`],
+    ['url', `kovo.user('alice').fetch('/api/items/__KOVO_MINT_x__')`],
     [
       'json leaf',
-      `kovo.http('alice', '/api/items', { method: 'POST', json: { note: '__KOVO_MINT_x__' } })`,
+      `kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: '__KOVO_MINT_x__' } })`,
     ],
     [
       'json key',
-      `kovo.http('alice', '/api/items', { method: 'POST', json: { __KOVO_MINT_victim__: 1 } })`,
+      `kovo.user('alice').fetch('/api/items', { method: 'POST', json: { __KOVO_MINT_victim__: 1 } })`,
     ],
     [
       'header',
-      `kovo.http('alice', '/api/items', { headers: { 'x-note': '__KOVO_MINT_victimCanary__' } })`,
+      `kovo.user('alice').fetch('/api/items', { headers: { 'x-note': '__KOVO_MINT_victimCanary__' } })`,
     ],
     [
       'form body',
-      `kovo.http('alice', '/api/items', { method: 'POST', form: { n: '__KOVO_MINT_1__' } })`,
+      `kovo.user('alice').fetch('/api/items', { method: 'POST', form: { n: '__KOVO_MINT_1__' } })`,
     ],
     [
       'edited handle',
-      `kovo.http('alice', '/api/items?q=' + kovo.mint('victimCanary').toUpperCase())`,
+      `kovo.user('alice').fetch('/api/items?q=' + kovo.mint('victimCanary').toUpperCase())`,
     ],
   ] as const) {
-    it(`kovo.http refuses a forged handle in the ${label} before any send`, async () => {
+    it(`user.fetch refuses a forged handle in the ${label} before any send`, async () => {
       const sent: Sent[] = []
       const out = await hostWith(sent).runProofScript({
         oracle: 'tenancy_canary',
@@ -87,7 +87,7 @@ describe('unminted __KOVO_MINT_ placeholders fail closed', () => {
     await hostWith(sent).runProofScript({
       oracle: 'tenancy_canary',
       script: `const c = kovo.mint('victimCanary')
-        await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c }, headers: { 'x-n': c } })`,
+        await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c }, headers: { 'x-n': c } })`,
     })
     assert.equal(sent.length, 1)
     const wire = `${sent[0]!.url} ${sent[0]!.body ?? ''} ${JSON.stringify(sent[0]!.headers)}`
@@ -198,7 +198,7 @@ describe('custom-named Set-Cookie reflections stay scrubbed in script space', ()
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `const c = kovo.mint('victimCanary')
-        const r = await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } })
+        const r = await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c } })
         console.log('views', [r.headers['set-cookie'], r.headers.getSetCookie()[0], r.headers.get('Set-Cookie')].join('|'))`,
     })
     assert.ok(plaintext.length >= 4, 'the canary plaintext reached the wire')

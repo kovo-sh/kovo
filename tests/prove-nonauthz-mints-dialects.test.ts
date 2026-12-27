@@ -67,8 +67,8 @@ describe('compute_expr custom delimiters (same exchange)', () => {
     disposers.push(() => rt.dispose())
     const script = (path: string) => `
       const m = kovo.mint('mathChallenge', { openDelim: '[[', closeDelim: ']]' })
-      await kovo.http('anonymous', '${path}?v=' + encodeURIComponent(m.benign))
-      await kovo.http('anonymous', '${path}?v=' + encodeURIComponent(m.expr))
+      await kovo.user('anonymous').fetch('${path}?v=' + encodeURIComponent(m.benign))
+      await kovo.user('anonymous').fetch('${path}?v=' + encodeURIComponent(m.expr))
     `
     const ok = await rt.kernel.runProofScript({
       oracle: 'compute_expr',
@@ -108,11 +108,11 @@ describe('compute_expr stored mode (store -> afterRead render)', () => {
     disposers.push(() => rt.dispose())
     const script = (board: string, baseline: boolean) => `
       const m = kovo.mint('mathChallenge')
-      ${baseline ? `kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })` : ''}
-      await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.benign })
-      kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
-      await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.expr })
-      kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
+      ${baseline ? `kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render') })` : ''}
+      await kovo.user('anonymous').fetch('/${board}/note', { method: 'POST', body: m.benign })
+      kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render') })
+      await kovo.user('anonymous').fetch('/${board}/note', { method: 'POST', body: m.expr })
+      kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render') })
     `
     const ok = await rt.kernel.runProofScript({
       oracle: 'compute_expr',

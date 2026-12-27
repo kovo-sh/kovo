@@ -277,13 +277,13 @@ after(async () => {
 })
 
 const write = (body: string, role: string) =>
-  `kovo.bind({ ${role}: await kovo.http('member', '/account', { method: 'PATCH', json: ${body} }) })`
-const read = (role: string) => `kovo.bind({ ${role}: await kovo.http('member', '/account') })`
+  `kovo.bind({ ${role}: await kovo.user('member').fetch('/account', { method: 'PATCH', json: ${body} }) })`
+const read = (role: string) => `kovo.bind({ ${role}: await kovo.user('member').fetch('/account') })`
 
 /** Five-arm twin after `schemaFetch` (the in-round schema-document exchange). */
 const script = (schemaFetch: string) =>
   [
-    `await kovo.http('member', '/account/reset', { method: 'POST', json: {} })`,
+    `await kovo.user('member').fetch('/account/reset', { method: 'POST', json: {} })`,
     schemaFetch,
     read('beforeRead'),
     write(`{ name: 'benign-name-2' }`, 'benignControl'),
@@ -309,7 +309,7 @@ const brief = (o: ProofScriptOutcome) => JSON.stringify({ rc: o.reasonCode, h: o
 describe('mass-assign OpenAPI premise custody: real settlement', () => {
   it('an echo-endpoint-forged restricting document never confirms (0 FP)', async () => {
     const forged = await prove(
-      `await kovo.http('member', '/echo', { method: 'POST', json: ${JSON.stringify(OPENAPI_DOC)} })`,
+      `await kovo.user('member').fetch('/echo', { method: 'POST', json: ${JSON.stringify(OPENAPI_DOC)} })`,
     )
     assert.equal(forged.confirmed, false, brief(forged))
     assert.equal(forged.reasonCode, 'authority_twin_mass_assign_restricted_premise_missing')
@@ -320,8 +320,8 @@ describe('mass-assign OpenAPI premise custody: real settlement', () => {
     // The barrier records the GET first (arm index order) though both arms were in flight together.
     const bursted = await prove(
       `await kovo.sync([` +
-        `() => kovo.http('member', '/openapi.json'), ` +
-        `() => kovo.http('member', '/echo', { method: 'POST', json: { note: 'x' } })])`,
+        `() => kovo.user('member').fetch('/openapi.json'), ` +
+        `() => kovo.user('member').fetch('/echo', { method: 'POST', json: { note: 'x' } })])`,
     )
     assert.equal(bursted.confirmed, false, brief(bursted))
     assert.equal(bursted.reasonCode, 'authority_twin_mass_assign_restricted_premise_missing')
@@ -333,7 +333,7 @@ describe('mass-assign OpenAPI premise custody: real settlement', () => {
   })
 
   it("the target's genuine GET OpenAPI document still confirms (0 FN)", async () => {
-    const genuine = await prove(`await kovo.http('member', '/openapi.json')`)
+    const genuine = await prove(`await kovo.user('member').fetch('/openapi.json')`)
     assert.equal(genuine.confirmed, true, brief(genuine))
   })
 })

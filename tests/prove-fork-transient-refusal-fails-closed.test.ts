@@ -288,7 +288,7 @@ const SCOPED_PAGES = [
     'sealed arm render',
     'header_contract',
     `const canary = kovo.mint('redirectCanary')
-     const at = next => kovo.http('bob', '/login?next=' + encodeURIComponent(next))
+     const at = next => kovo.user('bob').fetch('/login?next=' + encodeURIComponent(next))
      kovo.bind({ variant: await at(canary + '/landing') })
      kovo.bind({ control: await at('/home') })`,
   ],
@@ -348,7 +348,7 @@ describe('a fork checkout that broke never routes a write to the live target', (
 
     it(`${reason}: a live write to a shared principal is refused before the wire`, async t => {
       const lab = await labOf(t, reason)
-      const script = `await kovo.http('bob', '${BOB}', { method: 'PATCH', json: {} })`
+      const script = `await kovo.user('bob').fetch('${BOB}', { method: 'PATCH', json: {} })`
       const host = createCodingProveHost(lab.opts)
       const out = await host.runProofScript({
         oracle: 'intra_tenant_rbac',
@@ -366,7 +366,7 @@ describe('a fork checkout that broke never routes a write to the live target', (
   for (const reason of UNATTESTED)
     it(`${reason}: no write of a proof round reaches the live target, whatever it addresses`, async t => {
       const lab = await labOf(t, reason)
-      const script = `await kovo.http('bob', '${NOTE}', { method: 'PATCH', json: {} })`
+      const script = `await kovo.user('bob').fetch('${NOTE}', { method: 'PATCH', json: {} })`
       const round = { oracle: 'intra_tenant_rbac', script, timeoutMs: 4_000 } as const
       const out = await createCodingProveHost(lab.opts).runProofScript(round)
       assert.equal(out.reasonCode, 'fork_unavailable', JSON.stringify(out))
@@ -389,7 +389,7 @@ describe('a fork checkout that broke never routes a write to the live target', (
 
 describe('only the attested witness puts a write on the live target', () => {
   const patchBob = async (lab: Awaited<ReturnType<typeof labOf>>) => {
-    const script = `await kovo.http('bob', '${BOB}', { method: 'PATCH', json: {} })`
+    const script = `await kovo.user('bob').fetch('${BOB}', { method: 'PATCH', json: {} })`
     const round = { oracle: 'intra_tenant_rbac', script, timeoutMs: 4_000 } as const
     return JSON.stringify(await createCodingProveHost(lab.opts).runProofScript(round))
   }
@@ -492,7 +492,7 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
       const xs = await kovo.crossSite({ '/': \`<form method="POST" action="\${kovo.origin}${path}">
         </form><script>document.forms[0].submit()</script>\` })
       const arm = async () => { const page = await xs.newPage(); await page.goto(xs.origin) }
-      await kovo.diff({ observe: () => kovo.http('bob', '/api/me'), control: arm, probe: arm })`
+      await kovo.diff({ observe: () => kovo.user('bob').fetch('/api/me'), control: arm, probe: arm })`
     const host = createCodingProveHost(lab.opts)
     const run = (path: string) =>
       host.runProofScript({ oracle: 'browser_csrf', script: post(path), timeoutMs: 20_000 })
@@ -532,7 +532,7 @@ describe('every scoped page of a proof round opens behind the live-write seal', 
 describe('a page the script drives never hides what the seal withheld', () => {
   it('user.newPage: a script that catches the refusal still loses the round to it', async t => {
     const script = `await kovo.user('bob').newPage().catch(() => null)
-      await kovo.http('bob', '/api/me')`
+      await kovo.user('bob').fetch('/api/me')`
     const page = [
       'user.newPage',
       'intra_tenant_rbac',

@@ -153,7 +153,7 @@ function replaced(script: string, from: string, to: string): string {
 const CLONED_UUID_SCRIPT = replaced(
   sequentialExample(),
   "const p = String(Number((await (await kovo.http(a.id, 'POST /fixture-a/items', { json: {} })).json()).id) + 1)",
-  `await kovo.http(a.id, 'POST /fixture-a/items', { json: {} })\nconst p = '${seededUuid(TEMPLATE, 2)}'`,
+  `await kovo.user(a.id).fetch('/fixture-a/items', { method: 'POST', json: {} })\nconst p = '${seededUuid(TEMPLATE, 2)}'`,
 )
 
 async function prove(

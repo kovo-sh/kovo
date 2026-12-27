@@ -776,8 +776,7 @@ async function prove(t: TestContext, twin: Twin, oracle: { mode: string; script:
 const FORMSET_DELETE = `
   const { owner, outsider } = kovo.users
   const canary = kovo.mint('victimCanary')
-  const created = await owner.fetch('/api/items', { method: 'POST', json: { title: canary } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => owner.fetch('/api/items', { method: 'POST', json: { title: canary } }))
   const { id } = await created.json()
   kovo.bind({ beforeRead: await owner.fetch('/api/items/' + id) })
   const page = await owner.newPage()
@@ -789,7 +788,7 @@ const FORMSET_DELETE = `
   ])
   await page.close()
   await outsider.fetch('/items/new')
-  await kovo.diff({ probe: () => outsider.fetch(req) })
+  await kovo.probe(() => outsider.fetch(req))
   kovo.bind({ afterRead: await owner.fetch('/api/items/' + id) })
 `
 
@@ -800,8 +799,7 @@ const FORMSET_DELETE = `
 const SERVER_ACTION_READ = `
   const { owner, outsider } = kovo.users
   const canary = kovo.mint('victimCanary')
-  const created = await owner.fetch('/api/items', { method: 'POST', json: { title: canary } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => owner.fetch('/api/items', { method: 'POST', json: { title: canary } }))
   const { id } = await created.json()
   const page = await owner.newPage()
   await page.goto('/app#' + id)
@@ -812,7 +810,7 @@ const SERVER_ACTION_READ = `
   ])
   await page.close()
   await outsider.fetch('/items/new')
-  await kovo.diff({ probe: () => outsider.fetch(req) })
+  await kovo.probe(() => outsider.fetch(req))
   afterEach(() => owner.fetch(req))
 `
 
@@ -823,8 +821,7 @@ const SERVER_ACTION_READ = `
 const MULTIPART_UPLOAD_READ = `
   const { owner, outsider } = kovo.users
   const canary = kovo.mint('victimCanary')
-  const created = await owner.fetch('/api/items', { method: 'POST', json: { title: canary } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => owner.fetch('/api/items', { method: 'POST', json: { title: canary } }))
   const { id } = await created.json()
   const page = await owner.newPage()
   await page.goto('/upload#' + id)
@@ -836,7 +833,7 @@ const MULTIPART_UPLOAD_READ = `
   await page.close()
   // Each persona's jar renders its own form token (the captured owner token part is stripped from every replay).
   for (const user of [owner, outsider]) await user.fetch('/items/new')
-  await kovo.diff({ probe: () => outsider.fetch(req) })
+  await kovo.probe(() => outsider.fetch(req))
   afterEach(() => owner.fetch(req))
 `
 
@@ -971,7 +968,7 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
   it("CT-2: forged and spread requests send 0 hops; csrf: 'omit' strips the owner token and sends none", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const script = (probe: string) =>
-      FORMSET_DELETE.replace('await kovo.diff({ probe: () => outsider.fetch(req) })', probe)
+      FORMSET_DELETE.replace('await kovo.probe(() => outsider.fetch(req))', probe)
     for (const forged of [
       `await outsider.fetch({ ...req })`,
       `await outsider.fetch({ url: () => req.url(), method: () => 'POST', headers: () => ({}), postData: () => null })`,
@@ -983,7 +980,7 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
     }
     const { hits } = await prove(t, 'vulnerable', {
       mode: 'delete',
-      script: script(`await kovo.diff({ probe: () => outsider.fetch(req, { csrf: 'omit' }) })`),
+      script: script(`await kovo.probe(() => outsider.fetch(req, { csrf: 'omit' }))`),
     })
     const omitted = hits.filter(h => h.who === 'bob' && h.path.endsWith('/delete'))
     assert.ok(omitted.length >= 1, JSON.stringify(hits))

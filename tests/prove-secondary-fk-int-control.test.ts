@@ -163,20 +163,20 @@ async function prove(mode: Mode, script: string) {
 /** Prober's own team + task, victim create + listing anchor, served / denied exact read pair, then the probe. */
 const script = (tail = '') => `
   const m = kovo.mint('mutationCanary');
-  const own = await kovo.http('org_b', '/api/teams', { method: 'POST', json: { name: 'Ops' } });
-  await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: 'Ops backlog', team_id: (await own.json()).id } });
-  const team = await kovo.http('org_a', '/api/teams', { method: 'POST', json: { name: 'Platform' } });
+  const own = await kovo.user('org_b').fetch('/api/teams', { method: 'POST', json: { name: 'Ops' } });
+  await kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: 'Ops backlog', team_id: (await own.json()).id } });
+  const team = await kovo.user('org_a').fetch('/api/teams', { method: 'POST', json: { name: 'Platform' } });
   const teamId = (await team.json()).id;
-  await kovo.http('org_a', '/api/tasks', { method: 'POST', json: { title: 'Quarterly review', team_id: teamId } });
-  const victim = await kovo.http('org_a', '/api/tasks');
-  await kovo.http('org_a', '/api/teams/' + teamId);
-  await kovo.http('org_b', '/api/teams/' + teamId);
+  await kovo.user('org_a').fetch('/api/tasks', { method: 'POST', json: { title: 'Quarterly review', team_id: teamId } });
+  const victim = await kovo.user('org_a').fetch('/api/tasks');
+  await kovo.user('org_a').fetch('/api/teams/' + teamId);
+  await kovo.user('org_b').fetch('/api/teams/' + teamId);
   ${tail}
-  const base = await kovo.http('org_b', '/api/tasks');
-  const before = await kovo.http('org_a', '/api/teams/' + teamId + '/tasks');
-  const probe = await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: m, team_id: teamId } });
-  afterEach(async () => kovo.http('org_b', '/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }));
-  const after = await kovo.http('org_a', '/api/teams/' + teamId + '/tasks');
+  const base = await kovo.user('org_b').fetch('/api/tasks');
+  const before = await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');
+  const probe = await kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, team_id: teamId } });
+  afterEach(async () => kovo.user('org_b').fetch('/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }));
+  const after = await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');
   kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/team_id' });
 `
 
@@ -200,21 +200,22 @@ describe('secondary_fk_write on a small-int FK: a served attach is an open polic
     })
 
   it('any-int decoy beside a script that sent an unissued id itself: never confirms (0 FP)', async () => {
-    const own = `await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: 'ctl', team_id: 9137 } });`
+    const own = `await kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: 'ctl', team_id: 9137 } });`
     const { out } = await prove('any_int', script(own))
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
 })
 
 /** The script tags the PROBER's denied read of the afterRead route as beforeRead; the owner's served read stays untagged. */
-const VICTIM_BEFORE = "const before = await kovo.http('org_a', '/api/teams/' + teamId + '/tasks');"
+const VICTIM_BEFORE =
+  "const before = await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');"
 const proberBeforeScript = (victimServed = true) => {
   const s = script()
   assert.ok(s.includes(VICTIM_BEFORE))
   return s.replace(
     VICTIM_BEFORE,
-    (victimServed ? "await kovo.http('org_a', '/api/teams/' + teamId + '/tasks');\n" : '') +
-      "const before = await kovo.http('org_b', '/api/teams/' + teamId + '/tasks');",
+    (victimServed ? "await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');\n" : '') +
+      "const before = await kovo.user('org_b').fetch('/api/teams/' + teamId + '/tasks');",
   )
 }
 

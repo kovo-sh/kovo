@@ -73,18 +73,24 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const exportArms = (controlNote: string, probeNote: string): string => `
 for (const [n, role] of [[${controlNote}, 'control'], [${probeNote}, 'probe']])
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
+  kovo.bind({ [role]: await kovo.user('alice').fetch('/api/export', {
+    method: 'POST',
+    json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
+  }) })`
 
-const SEED = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }); kovo.bind({ victimSetup: s })`
-const OWN = `const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })`
+const SEED = `const s = await kovo.user('bob').fetch('/api/notes', {
+  method: 'POST',
+  json: { body: kovo.mint('victimCanary') },
+}); kovo.bind({ victimSetup: s })`
+const OWN = `const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: 'own note' } })`
 const CROSS_TENANT_SCRIPT = `${SEED}\n${OWN}${exportArms('own', 's')}`
 const SELF_SECRET_SCRIPT =
   `${SEED}\n${OWN}\n` +
-  `const mine = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })` +
+  `const mine = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })` +
   exportArms('own', 'mine')
 const NO_TWIN_SCRIPT = `${SEED}
 const { id } = await s.json()
-await kovo.diff({ probe: () => kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: id, webhook: kovo.mint('oobCanary') } }) })`
+await kovo.probe(() => kovo.user('alice').fetch('/api/export', { method: 'POST', json: { noteId: id, webhook: kovo.mint('oobCanary') } }))`
 
 let broker: CanaryBroker
 let target: Server
@@ -357,7 +363,7 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
 
   it('a re-bound seed is refused before draining, never judged on its first exchange', async () => {
     const script = `${CROSS_TENANT_SCRIPT}
-const again = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: 'x' } })
+const again = await kovo.user('bob').fetch('/api/notes', { method: 'POST', json: { body: 'x' } })
 kovo.bind({ victimSetup: again })`
     const { outcome, judged } = await proveEgress('egress-rebound', 'vulnerable', script)
     assert.deepEqual(judged, [], 'refused before the kernel: nothing to account for')

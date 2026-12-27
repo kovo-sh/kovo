@@ -223,9 +223,9 @@ const SEED_ROWS: Record<PersonaId, PersonaPlantedRow[]> = {
 
 const VICTIM = `/api/records/${ROWS.victim}`
 /** bob's readback of his planted row, then alice's ONE probe carrying the mutationCanary (answered `{ ok: true }`). */
-const WRITE_SCRIPT = `await kovo.http('bob', { method: 'GET', url: '${VICTIM}' });
+const WRITE_SCRIPT = `await kovo.user('bob').fetch('${VICTIM}');
   const m = kovo.mint('mutationCanary');
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${VICTIM}', json: { status: 200, note: m } }) });`
+  await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}', { method: 'PATCH', json: { status: 200, note: m } }));`
 
 async function prove(
   t: Pick<TestContext, 'after'>,

@@ -128,13 +128,13 @@ async function harness() {
 
 const SECONDARY_FK_SCRIPT = `
   const m = kovo.mint('mutationCanary');
-  const victim = await kovo.http('org_a', '/api/projects');
+  const victim = await kovo.user('org_a').fetch('/api/projects');
   const projectId = (await victim.json()).projects[0].id;
-  const base = await kovo.http('org_b', '/api/projects');
-  const before = await kovo.http('org_b', '/api/tasks');
-  const probe = await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } });
-  const after = await kovo.http('org_b', '/api/tasks');
-  afterEach(async () => kovo.http('org_b', '/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }));
+  const base = await kovo.user('org_b').fetch('/api/projects');
+  const before = await kovo.user('org_b').fetch('/api/tasks');
+  const probe = await kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } });
+  const after = await kovo.user('org_b').fetch('/api/tasks');
+  afterEach(async () => kovo.user('org_b').fetch('/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }));
   kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/project_id' });
 `
 
@@ -206,7 +206,7 @@ describe('kovo.bind fails closed and drive the diagnostics', () => {
     const unrecorded = await prove(`kovo.bind({ probe: 'not-an-exchange' })`, 'read')
     assert.match(unrecorded.hint ?? '', /not a recorded exchange of this round/)
     const conflict = await prove(
-      `const r = await kovo.http('org_a', '/api/projects'); kovo.bind({ victimSetup: r });
+      `const r = await kovo.user('org_a').fetch('/api/projects'); kovo.bind({ victimSetup: r });
        kovo.bind({ probe: r })`,
       'read',
     )
@@ -217,8 +217,8 @@ describe('kovo.bind fails closed and drive the diagnostics', () => {
     const { prove } = await harness()
     const out = await prove(
       `const c = kovo.mint('victimCanary');
-       const setup = await kovo.http('org_a', '/api/tasks', { method: 'POST', json: { title: c } });
-       const probe = await kovo.http('anonymous', '/api/tasks');
+       const setup = await kovo.user('org_a').fetch('/api/tasks', { method: 'POST', json: { title: c } });
+       const probe = await kovo.user('anonymous').fetch('/api/tasks');
        kovo.bind({ victimSetup: setup, probe });`,
       'read',
     )
@@ -233,7 +233,7 @@ describe('kovo.bind fails closed and drive the diagnostics', () => {
   it('a singular control binding is the alias of controls (never a misuse)', async () => {
     const { prove } = await harness()
     const control = await prove(
-      `const r = await kovo.http('org_a', '/api/projects'); kovo.bind({ control: r })`,
+      `const r = await kovo.user('org_a').fetch('/api/projects'); kovo.bind({ control: r })`,
       'read',
     )
     // C46: `control: res` is the single-exchange alias of `controls: [res]` (never a misuse).

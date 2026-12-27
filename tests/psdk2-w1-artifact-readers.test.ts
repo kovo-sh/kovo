@@ -82,7 +82,7 @@ const currentArtifact = (origin: string) =>
     proof: {
       oracle: 'tenancy_canary',
       mode: 'read',
-      script: "await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/items/9' }) })",
+      script: "await kovo.probe(() => kovo.user('bob').fetch('/api/items/9'))",
       hypothesis: 'cross-tenant item read',
     },
     targetOrigin: origin,

@@ -33,7 +33,7 @@ const lint = (oracle: string, tenantCount: number, mode?: string) =>
   lintProofScriptBeforeRun(
     {
       oracle,
-      script: `await kovo.diff({ probe: () => kovo.http('anonymous', '/api/items/1') })`,
+      script: `await kovo.probe(() => kovo.user('anonymous').fetch('/api/items/1'))`,
       ...(mode ? { mode } : {}),
     },
     { ...ROUTES, tenantCount },
@@ -109,7 +109,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
     })
     const out = await host.runProofScript({
       oracle: 'cross_tenant_write',
-      script: `await kovo.diff({ probe: () => kovo.http('bob', '/api/items/1', { method: 'PATCH', json: { n: 1 } }) })`,
+      script: `await kovo.probe(() => kovo.user('bob').fetch('/api/items/1', { method: 'PATCH', json: { n: 1 } }))`,
     })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'topology_incompatible_oracle')
@@ -141,7 +141,7 @@ function itemsServer(vulnerable: boolean): Server {
 const QUOTE_SCRIPT = `
   const m = kovo.mint('booleanPair', { baseValue: '42', style: 'single_quote' })
   for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-    kovo.bind({ [role]: await kovo.http('anonymous', '/items', { query: { id: v } }) })
+    kovo.bind({ [role]: await kovo.user('anonymous').fetch('/items', { query: { id: v } }) })
 `
 
 describe('(b) query_differential untried boolean style auto-replay', () => {

@@ -103,9 +103,9 @@ async function harness(
 }
 
 const CREATE =
-  "(await (await kovo.http('owner', { method: 'POST', url: '/cards', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json())"
+  "(await kovo.setup(async () => (await kovo.user('owner').fetch('/cards', { method: 'POST', json: { title: canary } })).json()))"
 const GET = (persona: string, role: string) =>
-  `(await (await kovo.http('${persona}', { method: 'GET', url: '/cards/' + id }).then(x => (kovo.bind({ ${role}: x }), x))).json())`
+  `(await (await kovo.user('${persona}').fetch('/cards/' + id).then(x => (kovo.bind({ ${role}: x }), x))).json())`
 
 /** Requests one tenant sent with `method` to a card item path. */
 const itemCalls = (seen: readonly SeenRequest[], tenant: string, method: string): number =>
@@ -141,7 +141,7 @@ test('write: a mutating probe is never replayed as the owner', async t => {
     const id = ${CREATE}.id;
     ${GET('owner', 'beforeRead')};
     const mutation = kovo.mint('mutationCanary');
-    await kovo.diff({ probe: () => kovo.http('other', { method: 'PATCH', url: '/cards/' + id, json: { title: mutation } }) });
+    await kovo.probe(() => kovo.user('other').fetch('/cards/' + id, { method: 'PATCH', json: { title: mutation } }));
     ${GET('owner', 'afterRead')};
   `,
     'write',

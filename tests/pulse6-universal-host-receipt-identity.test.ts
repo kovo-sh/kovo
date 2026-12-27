@@ -57,16 +57,12 @@ function recordsApp(mode: 'public_read' | 'signed_out_hole') {
 // No oracle token: the script marks the owner plant, the owner control and the signed-out probe once.
 const SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } });
-  const rec = await created.json();
-  const control = await kovo.http('owner', { method: 'GET', url: '/api/records/' + rec.id });
-  await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } });
-  await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id });
-  await kovo.prove({
-    setup: created,
-    control,
-    probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/records/' + rec.id }),
-  });
+  const rec = await kovo.setup(async () =>
+    (await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } })).json());
+  await kovo.control(() => kovo.user('owner').fetch('/api/records/' + rec.id));
+  await kovo.user('anonymous').fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
+  await kovo.user('peer').fetch('/api/records/' + rec.id);
+  await kovo.probe(() => kovo.user('anonymous').fetch('/api/records/' + rec.id));
 `
 
 async function harness(t: TestContext, mode: 'public_read' | 'signed_out_hole') {

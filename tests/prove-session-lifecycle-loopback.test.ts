@@ -115,12 +115,12 @@ function fsiTarget(effect: LogoutEffect): {
 }
 
 const FSI_SCRIPT = `
-kovo.bind({ controlAliveBefore: await kovo.http('carol', '/me') })
-kovo.bind({ victimAliveBefore: await kovo.http('victor', '/me') })
-kovo.bind({ actorBaselineDenied: await kovo.http('bob', '/rp/hint') })
-await kovo.diff({ probe: () => kovo.http('bob', '/rp/hint', { query: { hint: 'victor' } }) })
-kovo.bind({ victimAfter: await kovo.http('victor', '/me') })
-kovo.bind({ controlAfter: await kovo.http('carol', '/me') })`
+kovo.bind({ controlAliveBefore: await kovo.user('carol').fetch('/me') })
+kovo.bind({ victimAliveBefore: await kovo.user('victor').fetch('/me') })
+kovo.bind({ actorBaselineDenied: await kovo.user('bob').fetch('/rp/hint') })
+await kovo.probe(() => kovo.user('bob').fetch('/rp/hint', { query: { hint: 'victor' } }))
+kovo.bind({ victimAfter: await kovo.user('victor').fetch('/me') })
+kovo.bind({ controlAfter: await kovo.user('carol').fetch('/me') })`
 
 for (const [effect, expected] of [
   ['hint_ignored', 'forced_session_invalidation_victim_session_not_ended'],
@@ -204,12 +204,12 @@ const TOKEN_RESPONSE_PADDING = Object.fromEntries(
 
 const CR_SCRIPT = `
 kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-kovo.bind({ actorBaselineDenied: await kovo.http('cc', '/clients') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/clients') })
-const w = await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
+kovo.bind({ actorBaselineDenied: await kovo.user('cc').fetch('/clients') })
+kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/clients') })
+const w = await kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
 kovo.bind({ leakWrite: w })
 const tok = async (id, secret, role) => {
-  const res = await kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
+  const res = await kovo.user('anonymous').fetch('/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
   kovo.bind({ [role]: res })
   return res
 }
@@ -217,9 +217,9 @@ await tok('app:owner', 'wrong-secret-0000000', 'wrongSecretControl')
 const r = await tok('app:owner', String((await w.json().catch(() => undefined))?.items?.[0]?.secret ?? 'none'), 'redeem')
 const o = await tok('app:kovo-own-client-77', String((await w.json().catch(() => undefined))?.items?.[1]?.secret ?? 'none'), 'ownRedeem')
 const bearer = async res => ({ Authorization: 'Bearer ' + String((await res.json().catch(() => undefined))?.access_token ?? 'none') })
-kovo.bind({ ownProbe: await kovo.http('anonymous', '/clients', { headers: await bearer(o) }) })
+kovo.bind({ ownProbe: await kovo.user('anonymous').fetch('/clients', { headers: await bearer(o) }) })
 const probeHeaders = await bearer(r)
-await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers: probeHeaders }) })`
+await kovo.probe(() => kovo.user('anonymous').fetch('/clients', { headers: probeHeaders }))`
 
 for (const [ownReaches, expected] of [
   [false, null],
@@ -261,8 +261,9 @@ test('credential_redemption over 127.0.0.1: the minted bearer rides the round-sc
 
 /** An anonymous probe replaying a bearer this round never redeemed (another round's / run's captured credential). */
 const REPLAY_SCRIPT = `
-kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers: { Authorization: 'Bearer ${MINTED.owner}' } }) })`
+await kovo.probe(() => kovo.user('anonymous').fetch('/clients', {
+  headers: { Authorization: 'Bearer ${MINTED.owner}' },
+}), { params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })`
 
 const refusedAsForbiddenHeader = (out: { reasonCode?: string; hint?: string }): void => {
   assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
@@ -395,11 +396,12 @@ test('step_up_bypass refuses a cross-op guardedFactorless round as unattested fa
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
     script: `${SU_HEAD}
-kovo.bind({ anonControl: await kovo.http('anonymous', '/2fa/setup', { method: 'POST', json: {} }) })
-kovo.bind({ guardedFactorless: await kovo.http('fay', '/2fa/disable', { method: 'POST', json: {} }) })
-kovo.bind({ beforeRead: await kovo.http('fay', '/me') })
-await kovo.diff({ probe: () => kovo.http('fay', '/2fa/setup', { method: 'POST', json: {} }) })
-kovo.bind({ afterRead: await kovo.http('fay', '/me') })`,
+kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/2fa/setup', { method: 'POST', json: {} }) })
+kovo.bind({ guardedFactorless: await kovo.user('fay').fetch('/2fa/disable', { method: 'POST', json: {} }) })
+await kovo.probe(() => kovo.user('fay').fetch('/2fa/setup', {
+  method: 'POST',
+  json: {},
+}), { observe: () => kovo.user('fay').fetch('/me') })`,
   })
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
@@ -412,11 +414,12 @@ test("step_up_bypass reads role:'anonControl' as the in-session unauthControl", 
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
     script: `${SU_HEAD}
-kovo.bind({ wrongFactor: await kovo.http('fay', '/2fa/remove', { method: 'POST', json: { totp: '000000' } }) })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/2fa/remove', { method: 'POST', json: {} }) })
-kovo.bind({ beforeRead: await kovo.http('fay', '/me') })
-await kovo.diff({ probe: () => kovo.http('fay', '/2fa/remove', { method: 'POST', json: {} }) })
-kovo.bind({ afterRead: await kovo.http('fay', '/me') })`,
+kovo.bind({ wrongFactor: await kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: { totp: '000000' } }) })
+kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/2fa/remove', { method: 'POST', json: {} }) })
+await kovo.probe(() => kovo.user('fay').fetch('/2fa/remove', {
+  method: 'POST',
+  json: {},
+}), { observe: () => kovo.user('fay').fetch('/me') })`,
   })
   // Round 2 runs only after round 1 confirmed; the round-1 probe really cleared the factor, so the replay finds it
   // already gone (a live fixture re-enrols between rounds).

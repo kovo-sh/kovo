@@ -371,7 +371,7 @@ describe('(b) refusals say what to run instead', () => {
 
   it('names the flag, the replacement or the right receiver', () => {
     assert.match(
-      refusal(`await kovo.prove({ probe: () => kovo.users.anon.fetch('/x'), hypothesis: 'h' })`),
+      refusal(`await kovo.probe(() => kovo.users.anon.fetch('/x'), { hypothesis: 'h' })`),
       /--hypothesis/,
     )
     assert.match(refusal(`${PAGE}await page.evaluate(() => 1)`), /textContent\(\)/)

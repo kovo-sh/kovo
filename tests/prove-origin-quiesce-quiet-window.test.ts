@@ -113,8 +113,8 @@ describe('lazy hop-1 lease: a tenancy round leases its target origin before its 
       },
     })
     const script = `
-      await kovo.http('anonymous', { method: 'POST', url: '${OTHER}/api/setup', json: {} })
-      await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })
+      await kovo.user('anonymous').fetch('${OTHER}/api/setup', { method: 'POST', json: {} })
+      await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: {} })
     `
     return { log, run: () => prove.runProofScript({ oracle, timeoutMs: 2_000, script }) }
   }
@@ -183,8 +183,8 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
       },
     })
     const script = `
-      await kovo.http('anonymous', { method: 'POST', url: '${OTHER}/api/setup', json: {} })
-      await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })
+      await kovo.user('anonymous').fetch('${OTHER}/api/setup', { method: 'POST', json: {} })
+      await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: {} })
     `
     const run = () => prove.runProofScript({ oracle: 'tenancy_canary', timeoutMs: 2_000, script })
     return { barrier, log, windows, counters, run }
@@ -256,14 +256,15 @@ after(async () => {
 
 const DELETE_PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a_owner', {
-    method: 'POST', url: '/api/items', json: { workspaceId: 'ws-a1', name: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/items', {
+    method: 'POST',
+    json: { workspaceId: 'ws-a1', name: canary },
+  }));
   const item = (await created.json());
-  kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
-  await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + item.id });
-  await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'DELETE', url: '/api/items/' + item.id }) });
-  kovo.bind({ afterRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
+  kovo.bind({ beforeRead: await kovo.user('org_a_owner').fetch('/api/items/' + item.id) });
+  await kovo.user('anonymous').fetch('/api/items/' + item.id, { method: 'DELETE' });
+  await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/items/' + item.id, { method: 'DELETE' }));
+  kovo.bind({ afterRead: await kovo.user('org_a_owner').fetch('/api/items/' + item.id) });
 `
 
 /** Settle the ex23 delete proof; the sibling worker resets the victim workspace on the first `races` probe DELETEs. */

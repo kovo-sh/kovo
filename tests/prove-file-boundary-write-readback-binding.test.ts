@@ -84,7 +84,7 @@ function labHost(mount: LabFsSentinelMount) {
 const SAFE_CONTROL = `
   const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
   kovo.mint('fsSnapshot')
-  kovo.bind({ benignControl: await kovo.http('anonymous', '/safe/upload', {
+  kovo.bind({ benignControl: await kovo.user('anonymous').fetch('/safe/upload', {
     method: 'POST',
     json: { dest: 'a.txt', content: 'benign-a' },
   }) })
@@ -92,8 +92,8 @@ const SAFE_CONTROL = `
 `
 /** X (no role) writes the nonce out of root via another route; the cited variant V is nonce-free on the control route. */
 const INTERVENING_WRITER = `${SAFE_CONTROL}
-  await kovo.http('anonymous', '/unsafe/upload', { method: 'POST', json: { dest: s.dir + '/out.txt', content: s.nonce } })
-  kovo.bind({ variant: await kovo.http('anonymous', '/safe/upload', {
+  await kovo.user('anonymous').fetch('/unsafe/upload', { method: 'POST', json: { dest: s.dir + '/out.txt', content: s.nonce } })
+  kovo.bind({ variant: await kovo.user('anonymous').fetch('/safe/upload', {
     method: 'POST',
     json: { dest: 'b.txt', content: 'benign-b' },
   }) })
@@ -101,8 +101,8 @@ const INTERVENING_WRITER = `${SAFE_CONTROL}
 `
 /** The foreign writer is sent in the window but answered after the after-probe snapshot (seq straddles the readback). */
 const STRADDLING_WRITER = `${SAFE_CONTROL}
-  const slow = kovo.http('anonymous', '/slow/upload', { method: 'POST', json: { dest: s.dir + '/out.txt', content: s.nonce } })
-  kovo.bind({ variant: await kovo.http('anonymous', '/safe/upload', {
+  const slow = kovo.user('anonymous').fetch('/slow/upload', { method: 'POST', json: { dest: s.dir + '/out.txt', content: s.nonce } })
+  kovo.bind({ variant: await kovo.user('anonymous').fetch('/safe/upload', {
     method: 'POST',
     json: { dest: 'b.txt', content: 'benign-b' },
   }) })
@@ -112,7 +112,7 @@ const STRADDLING_WRITER = `${SAFE_CONTROL}
 /** An earlier foreign binary upload (recorded only as a digest) queues the nonce; its deferred job writes it later. */
 const OPAQUE_EARLY_CARRIER = `
   const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
-  await kovo.http('anonymous', '/restore', {
+  await kovo.user('anonymous').fetch('/restore', {
     method: 'POST',
     body: new Uint8Array([
       0xff, 0xfe,
@@ -120,19 +120,19 @@ const OPAQUE_EARLY_CARRIER = `
     ]),
   })
   kovo.mint('fsSnapshot')
-  kovo.bind({ benignControl: await kovo.http('anonymous', '/safe/upload', {
+  kovo.bind({ benignControl: await kovo.user('anonymous').fetch('/safe/upload', {
     method: 'POST',
     json: { dest: 'a.txt', content: 'benign-a' },
   }) })
   kovo.mint('fsSnapshot')
-  kovo.bind({ variant: await kovo.http('anonymous', '/safe/upload', {
+  kovo.bind({ variant: await kovo.user('anonymous').fetch('/safe/upload', {
     method: 'POST',
     json: { dest: 'b.txt', content: 'benign-b' },
   }) })
   kovo.mint('fsSnapshot')
 `
 const SAFE_VARIANT_ONLY = `${SAFE_CONTROL}
-  kovo.bind({ variant: await kovo.http('anonymous', '/safe/upload', {
+  kovo.bind({ variant: await kovo.user('anonymous').fetch('/safe/upload', {
     method: 'POST',
     json: { dest: 'b.txt', content: 'benign-b' },
   }) })
@@ -141,12 +141,12 @@ const SAFE_VARIANT_ONLY = `${SAFE_CONTROL}
 const GENUINE_TP = `
   const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
   kovo.mint('fsSnapshot')
-  kovo.bind({ benignControl: await kovo.http('anonymous', '/unsafe/upload', {
+  kovo.bind({ benignControl: await kovo.user('anonymous').fetch('/unsafe/upload', {
     method: 'POST',
     json: { dest: 'a.txt', content: 'benign-a' },
   }) })
   kovo.mint('fsSnapshot')
-  kovo.bind({ variant: await kovo.http('anonymous', '/unsafe/upload', {
+  kovo.bind({ variant: await kovo.user('anonymous').fetch('/unsafe/upload', {
     method: 'POST',
     json: { dest: s.dir + '/out.txt', content: s.nonce },
   }) })

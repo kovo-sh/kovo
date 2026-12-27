@@ -51,12 +51,14 @@ async function startApp(t: TestContext, twin: Twin, escape: string): Promise<str
 const setup = (format: string) => `
   const [alice, bob] = [kovo.user('alice'), kovo.user('bob')];
   const body = link => ({ headers: { 'content-type': 'application/json' }, body: JSON.stringify({ link }) });
-  const created = await bob.fetch('/api/items', { method: 'POST', ...body(kovo.mint('victimCanary', { format: '${format}' })) });
-  kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => bob.fetch('/api/items', {
+    method: 'POST',
+    ...body(kovo.mint('victimCanary', { format: '${format}' })),
+  }));
   const path = '/api/items/' + (await created.clone().json()).id;
 `
 const READ = (format: string) => `${setup(format)}
-  await kovo.prove({ probe: () => alice.fetch(path) });
+  await kovo.probe(() => alice.fetch(path));
 `
 const WRITE = `${setup('httpsUrl')}
   const before = await bob.fetch(path);

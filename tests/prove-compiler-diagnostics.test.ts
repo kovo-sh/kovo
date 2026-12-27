@@ -159,7 +159,10 @@ describe('ex7 stored markup: Round 2 reuses a Round 1 created id', () => {
       { path: '/api/announcements/an-3', role: 'probe', res: { error: 'gone' }, status: 404 },
     ])
     const { out, hint } = reject(
-      { oracle: 'cross_tenant_read', script: "await kovo.http(b.id, '/api/announcements/an-3')" },
+      {
+        oracle: 'cross_tenant_read',
+        script: "await kovo.user(b.id).fetch('/api/announcements/an-3')",
+      },
       { reasonCode: 'victim_anchor_unverified' },
       r1,
       r2,

@@ -98,16 +98,20 @@ async function rbacHarness() {
 
 /** Witness: owner 2xx + `denied` 403 on the sibling GET, then the denied persona's active-session GET. */
 const witness = (denied: string) => `
-  await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' });
-  await kovo.http('${denied}', { method: 'GET', url: '/api/projects/p_owner_99' });
-  await kovo.http('${denied}', { method: 'GET', url: '/api/me' });
+  await kovo.user('owner').fetch('/api/projects/p_owner_99');
+  await kovo.user('${denied}').fetch('/api/projects/p_owner_99');
+  await kovo.user('${denied}').fetch('/api/me');
 `
 const MUTATING_PROBE = `
   const mark = kovo.mint('mutationCanary');
-  kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'PUT', url: '/api/projects/p_owner_99/settings', json: { title: 'owner-set' } }) });
-  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' }) });
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'PUT', url: '/api/projects/p_owner_99/settings', json: { title: mark } }) });
-  kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' }) });
+  kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/projects/p_owner_99/settings', {
+    method: 'PUT',
+    json: { title: 'owner-set' },
+  }) });
+  await kovo.probe(() => kovo.user('member').fetch('/api/projects/p_owner_99/settings', {
+    method: 'PUT',
+    json: { title: mark },
+  }), { observe: () => kovo.user('owner').fetch('/api/projects/p_owner_99') });
 `
 
 describe('an open role policy names raw facts only (no recipe prose)', () => {
@@ -125,8 +129,8 @@ describe('an open role policy names raw facts only (no recipe prose)', () => {
   it('a read probe below a denied parent sends no further owner or re-denial read of the parent', async () => {
     const { prove } = await rbacHarness()
     const out = await prove(`${witness('member')}
-      kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99/settings' }) });
-      await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/projects/p_owner_99/settings' }) });
+      kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/projects/p_owner_99/settings') });
+      await kovo.probe(() => kovo.user('member').fetch('/api/projects/p_owner_99/settings'));
     `)
     const trace = out.trace ?? []
     const probeAt = trace.findIndex(t =>
@@ -199,8 +203,8 @@ describe('missing_host_victim_canary on integer ids', () => {
   it('an integer-id cross-tenant probe without a mint stays rejected with the bare reason code', async () => {
     const { prove } = await tenancyHarness()
     const out = await prove(`
-      const created = (await (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: 'plain' } })).json());
-      await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
+      const created = (await (await kovo.user('principal_b').fetch('/api/items', { method: 'POST', json: { title: 'plain' } })).json());
+      await kovo.probe(() => kovo.user('principal_a').fetch('/api/items/' + created.id));
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
@@ -212,8 +216,11 @@ describe('missing_host_victim_canary on integer ids', () => {
     const { prove, setClean } = await tenancyHarness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
+      const created = (await kovo.setup(async () => (await kovo.user('principal_b').fetch('/api/items', {
+        method: 'POST',
+        json: { title: canary },
+      })).json()));
+      await kovo.probe(() => kovo.user('principal_a').fetch('/api/items/' + created.id));
     `
     const vuln = await prove(script)
     assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))

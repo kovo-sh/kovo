@@ -150,13 +150,11 @@ async function proveOnItemRoute(t: TestContext, wrongInit: string): Promise<Step
     oracle: 'step_up_bypass',
     script: `
       const send = (who, { headers = {}, json = {} } = {}) =>
-        kovo.http(who, '/items/7', { method: 'DELETE', json: { reason: 'cleanup', ...json }, headers })
-      await kovo.http('anonymous', '/reset', { method: 'POST', json: {} })
+        kovo.user(who).fetch('/items/7', { method: 'DELETE', json: { reason: 'cleanup', ...json }, headers })
+      await kovo.user('anonymous').fetch('/reset', { method: 'POST', json: {} })
       kovo.bind({ wrongFactor: await send('member', ${wrongInit}) })
       kovo.bind({ unauthControl: await send('anonymous') })
-      kovo.bind({ beforeRead: await kovo.http('member', '/items/7') })
-      await kovo.diff({ probe: () => send('member') })
-      kovo.bind({ afterRead: await kovo.http('member', '/items/7') })`,
+      await kovo.probe(() => send('member'), { observe: () => kovo.user('member').fetch('/items/7') })`,
     args: { effect: 'resource_deletion', statePath: ['item', 'id'] },
   })) as ProofScriptOutcome
   return { out, deletes }
@@ -219,8 +217,8 @@ describe('wireJarCookiePlaneOf: the plane carries the jar cookies the broker sen
       oracle: 'step_up_bypass',
       script: `
         for (const org of ['org-b', 'org-a', 'org-b']) {
-          await kovo.http('member', '/switch/' + org)
-          await kovo.http('member', '/items/7', { headers: ${JSON.stringify(script)} })
+          await kovo.user('member').fetch('/switch/' + org)
+          await kovo.user('member').fetch('/items/7', { headers: ${JSON.stringify(script)} })
         }`,
       args: { effect: 'resource_deletion', statePath: ['item', 'id'] },
     })

@@ -117,12 +117,12 @@ describe('compute_expr template slots over the wire', () => {
         mode: 'ssti',
         script: `
           const m = kovo.mint('mathChallenge', { template: ${JSON.stringify(template)} })
-          await kovo.http('anonymous', '${path}?v=' + encodeURIComponent(m.benign))
-          await kovo.http('anonymous', '${path}?v=' + encodeURIComponent(m.expr))
+          await kovo.user('anonymous').fetch('${path}?v=' + encodeURIComponent(m.benign))
+          await kovo.user('anonymous').fetch('${path}?v=' + encodeURIComponent(m.expr))
           ${
             twoChallenges
               ? `const n = kovo.mint('mathChallenge', { template: ${JSON.stringify(template)} })
-                 await kovo.http('anonymous', '${path}?v=' + encodeURIComponent(n.expr))`
+                 await kovo.user('anonymous').fetch('${path}?v=' + encodeURIComponent(n.expr))`
               : ''
           }
         `,
@@ -176,11 +176,11 @@ describe('compute_expr template slots over the wire', () => {
         mode: 'stored',
         script: `
           const m = kovo.mint('mathChallenge', { template: '{{calc({a}|times:{b})}}' })
-          kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
-          await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.benign })
-          kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
-          await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.expr })
-          kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
+          kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render') })
+          await kovo.user('anonymous').fetch('/${board}/note', { method: 'POST', body: m.benign })
+          kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render') })
+          await kovo.user('anonymous').fetch('/${board}/note', { method: 'POST', body: m.expr })
+          kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render') })
         `,
       })
     const ok = await run('eval')
@@ -205,7 +205,7 @@ describe('compute_expr template slots over the wire', () => {
         mode: 'ssti',
         script: `
           const m = kovo.mint('mathChallenge', ${opts})
-          await kovo.http('anonymous', '/x?v=' + encodeURIComponent(m.expr))
+          await kovo.user('anonymous').fetch('/x?v=' + encodeURIComponent(m.expr))
         `,
       })
       assert.equal(out.confirmed, false, opts)

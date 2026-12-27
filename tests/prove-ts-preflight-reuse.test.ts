@@ -9,18 +9,17 @@ import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-
 
 type Preflight = typeof import('../src/server/verify/coding-prove/prove-ts-preflight.ts')
 
-const CLEAN =
-  "const r = await kovo.http('alice', { method: 'GET', url: '/a' });\nawait kovo.prove({ probe: r });"
+const CLEAN = "const alice = kovo.user('alice');\nawait kovo.probe(() => alice.fetch('/a'));"
 const SCRIPTS = {
   clean: CLEAN,
   /** The clean script changed by one member name: an SDK misuse. */
-  misuse: CLEAN.replace('kovo.http(', 'kovo.htttp('),
+  misuse: CLEAN.replace('kovo.user(', 'kovo.userr('),
   missingArgument: 'await kovo.mint();',
   undefinedGlobal: 'setTimeout(() => 1, 5);',
   warningOnly: 'const f = x => x;\nconst n: number = "s";\nconsole.log(f(n));',
   /** Declares names the other scripts read off the SDK and the realm: must not leak into a later program. */
   shadowing:
-    'const kovo: any = {};\nfunction setTimeout(f: unknown, n: number) {}\nsetTimeout(kovo.htttp, 1);',
+    'const kovo: any = {};\nfunction setTimeout(f: unknown, n: number) {}\nsetTimeout(kovo.userr, 1);',
   syntaxError: 'const = 1;',
 } as const
 type Name = keyof typeof SCRIPTS

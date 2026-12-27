@@ -56,7 +56,7 @@ async function prove(origin: string, oracle: string, mode: string, script: strin
 
 const EXPR_ONLY = `
   const m = kovo.mint('mathChallenge');
-  await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.expr) });
+  await kovo.user('anonymous').fetch('/calc?v=' + encodeURIComponent(m.expr));
 `
 
 describe('compute_expr control replay', () => {
@@ -91,8 +91,8 @@ describe('compute_expr control replay', () => {
 
 const ARMS_ONLY = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+  await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+  await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
 `
 
 const rows = (filters: boolean) => (_path: string, raw: string) => {

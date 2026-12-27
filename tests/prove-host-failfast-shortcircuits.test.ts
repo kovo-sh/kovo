@@ -100,8 +100,8 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
       oracle: 'tenancy_canary',
       timeoutMs: 2_000,
       script: `
-        await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })
-        await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })
+        await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: {} })
+        await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: {} })
         throw new Error('crash after the target hops')
       `,
     })

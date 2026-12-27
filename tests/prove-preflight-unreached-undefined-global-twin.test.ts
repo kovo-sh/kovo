@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
 
-const SEND = `await kovo.http('alice', 'GET /items')`
+const SEND = `await kovo.user('alice').fetch('/items')`
 
 describe('undefined_global refuses only reached, uncaught calls', () => {
   it('admits a call that never runs or whose throw is swallowed', () => {
@@ -42,7 +42,7 @@ describe('undefined_global refuses only reached, uncaught calls', () => {
       `const r = ${SEND.slice(6)}\nif (r.status !== 200) throw new Error('setup')\nnew AbortController()`,
       `do { setTimeout(() => 1, 1) } while (false)`,
       `try { performance.now() } finally { console.log('done') }`,
-      `const r = ${SEND.slice(6)}\nawait kovo.prove({ setup: r, probe: () => fetch(new Request('/x')) })`,
+      `const r = ${SEND.slice(6)}\nawait kovo.probe(() => fetch(new Request('/x')))`,
     ]) {
       const out = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
       assert.deepEqual(

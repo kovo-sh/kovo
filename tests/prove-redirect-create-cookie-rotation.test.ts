@@ -100,7 +100,10 @@ async function harness(t: TestContext) {
 
 const SETUP = (valid: boolean) => `
   const c = kovo.mint('victimCanary');
-  const r = await kovo.http('org_a', { method: 'POST', url: '/items', form: { title: c, valid: '${valid ? 'yes' : 'no'}' } }); kovo.bind({ victimSetup: r });
+  const r = await kovo.setup(() => kovo.user('org_a').fetch('/items', {
+    method: 'POST',
+    form: { title: c, valid: '${valid ? 'yes' : 'no'}' },
+  }));
 `
 
 describe('loopback: PRG setup binding across per-response session cookie rotation', () => {
@@ -108,9 +111,9 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
     const { app, prove } = await harness(t)
     const script = `${SETUP(true)}
       const id = new URL(r.headers.get('location'), kovo.origin).pathname.split('/').filter(Boolean)[1];
-      await kovo.http('org_a', { method: 'GET', url: '/items/' + id });
-      await kovo.http('org_a', { method: 'GET', url: '/items/' + id });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/' + id }) });
+      await kovo.user('org_a').fetch('/items/' + id);
+      await kovo.user('org_a').fetch('/items/' + id);
+      await kovo.probe(() => kovo.user('org_b').fetch('/items/' + id));
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()
@@ -133,9 +136,9 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
   it('clean twin (a): a failed-create flash replay into the first rotated request still rejects', async t => {
     const { prove } = await harness(t)
     const out = await prove(`${SETUP(false)}
-      await kovo.http('org_a', { method: 'GET', url: '/items/new' });
-      await kovo.http('org_a', { method: 'GET', url: '/items/new' });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/new' }) });
+      await kovo.user('org_a').fetch('/items/new');
+      await kovo.user('org_a').fetch('/items/new');
+      await kovo.probe(() => kovo.user('org_b').fetch('/items/new'));
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
@@ -145,9 +148,9 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
     const { prove } = await harness(t)
     const out = await prove(`${SETUP(true)}
       const id = String(r.headers.location).split('/').pop();
-      await kovo.http('org_b', { method: 'GET', url: '/items/' + id });
-      await kovo.http('org_b', { method: 'GET', url: '/items/' + id });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/' + id }) });
+      await kovo.user('org_b').fetch('/items/' + id);
+      await kovo.user('org_b').fetch('/items/' + id);
+      await kovo.probe(() => kovo.user('org_b').fetch('/items/' + id));
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     // org_b's reads never bind the setup; its probe still shows the planted value, an open policy at most.
@@ -231,13 +234,15 @@ async function csrfHarness(t: TestContext) {
       mode: 'read',
       script: `
         const c = kovo.mint('victimCanary');
-        const r = await kovo.http('org_a', { method: 'POST', url: '/items/new', form: { title: c },
-          headers: { 'X-CSRF-Token': '${CSRF_A}' } });
-        kovo.bind({ victimSetup: r });
+        const r = await kovo.setup(() => kovo.user('org_a').fetch('/items/new', {
+          method: 'POST',
+          form: { title: c },
+          headers: { 'X-CSRF-Token': '${CSRF_A}' },
+        }));
         const url = new URL(r.headers.get('location'), kovo.origin).pathname;
-        await kovo.http('org_a', { method: 'GET', url${readInit} });
-        await kovo.http('org_a', { method: 'GET', url${readInit} });
-        await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url }) });
+        await kovo.user('org_a').fetch(url, { method: 'GET'${readInit} });
+        await kovo.user('org_a').fetch(url, { method: 'GET'${readInit} });
+        await kovo.probe(() => kovo.user('org_b').fetch(url));
       `,
     })
   return { prove, setClean: () => (clean = true) }

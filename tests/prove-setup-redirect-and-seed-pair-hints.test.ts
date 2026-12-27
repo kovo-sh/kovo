@@ -1,7 +1,7 @@
 /**
  * Rung-1 guard (<5s) for two tenancy settlement diagnostics (verdicts unchanged, 0 clean-twin FP):
  *   a) an owner setup answered only by 3xx (PRG / redirect) settles the bare `setup_rejected_non2xx` reason code
- *      (prove-mode `kovo.http` never follows redirects);
+ *      (prove-mode `user.fetch` never follows redirects);
  *   b) a round with no `victimCanary` is the bare `missing_host_victim_canary` code, whatever else it minted.
  */
 import assert from 'node:assert/strict'
@@ -130,8 +130,8 @@ describe('a) a 3xx-only owner setup settles setup_rejected_non2xx', () => {
     const { app, prove } = await harness()
     const script = `
       const c = kovo.mint('victimCanary');
-      kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'POST', url: '/form/notes', form: { body: c } }) });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/unknown' }) });
+      await kovo.setup(() => kovo.user('org_a').fetch('/form/notes', { method: 'POST', form: { body: c } }));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/unknown'));
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()
@@ -158,9 +158,9 @@ describe('b) no victimCanary is the bare reason code', () => {
   it('loopback: a write minting only mutationCanary rejects on both twins with no recipe', async () => {
     const { app, prove } = await harness()
     const script = `
-      kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'GET', url: '/api/notes/none' }) });
+      await kovo.setup(() => kovo.user('org_a').fetch('/api/notes/none'));
       const mut = kovo.mint('mutationCanary');
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/none', json: { body: mut } }) });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/none', { method: 'PUT', json: { body: mut } }));
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()

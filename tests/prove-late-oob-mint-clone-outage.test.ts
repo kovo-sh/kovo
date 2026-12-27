@@ -132,13 +132,13 @@ async function prove(t: TestContext, twin: Twin, boots: Boots, beforeCanary = ''
   })
   using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
   const post = (url: string) =>
-    `kovo.http('alice', { method: 'POST', url: '/preview', json: { url: ${url} } })`
-  const script = `await kovo.http('alice', { method: 'GET', url: '/me' })
+    `kovo.user('alice').fetch('/preview', { method: 'POST', json: { url: ${url} } })`
+  const script = `await kovo.user('alice').fetch('/me')
     ${beforeCanary}
     const live = kovo.mint('oobCanary')
     const inert = kovo.mint('oobCanary', { carrier: 'inert' })
     kovo.bind({ control: await ${post('inert')} })
-    await kovo.diff({ probe: () => ${post('live')} })`
+    await kovo.probe(() => ${post('live')})`
   const out = await host.runProofScript({ oracle: 'oob_custody', script })
   const count = (name: string) => counters.get(`coding_prove.fork.${name}`) ?? 0
   return { out, needs, live, count }

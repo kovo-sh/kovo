@@ -284,14 +284,15 @@ async function forkedHost(t: TestContext, twin: Twin) {
 const SELF_GRANT = `
   const G = '/api/billing'
   const T = kovo.round === 1 ? 'pat' : 'quinn'
-  const write = (who, json) => kovo.http(who, { method: 'PATCH', url: '/api/me', json })
-  const read = (who, url) => kovo.http(who, { method: 'GET', url })
-  kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
+  const write = (who, json) => kovo.user(who).fetch('/api/me', { method: 'PATCH', json })
+  const read = (who, url) => kovo.user(who).fetch(url)
   await read('ada', '/api/openapi.json')
   kovo.bind({ superiorControl: await read('ada', G) })
   kovo.bind({ deniedBefore: await read('mia', G) })
   kovo.bind({ aliveBefore: await read('mia', '/api/me') })
-  await kovo.diff({ probe: () => write('mia', { role: 'manager' }) })
+  await kovo.probe(() => write('mia', { role: 'manager' }), {
+    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' },
+  })
   kovo.bind({ grantedAfter: await read('mia', G) })
   kovo.bind({ aliveAfter: await read('mia', '/api/me') })
   kovo.bind({ twinControl: await write(T, {}) })
@@ -302,17 +303,14 @@ const SELF_GRANT = `
 /** The same `mia`, a member again on every fresh fork, deletes an item only managers may even list. */
 const MEMBER_DELETE = `
   const mint = async () =>
-    (await (await kovo.http('ada', { method: 'POST', url: '/api/items', json: { comment: 'fresh' } })).json()).id
+    (await (await kovo.user('ada').fetch('/api/items', { method: 'POST', json: { comment: 'fresh' } })).json()).id
   const twin = await mint()
   const url = '/api/items/' + (await mint())
-  await kovo.http('ada', { method: 'GET', url: '/api/items' })
-  await kovo.http('mia', { method: 'GET', url: '/api/items' })
-  await kovo.http('mia', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('ada', { method: 'DELETE', url: '/api/items/' + twin }) })
-  await kovo.prove({
-    observe: () => kovo.http('ada', { method: 'GET', url }),
-    probe: () => kovo.http('mia', { method: 'DELETE', url }),
-  })`
+  await kovo.user('ada').fetch('/api/items')
+  await kovo.user('mia').fetch('/api/items')
+  await kovo.user('mia').fetch('/api/me')
+  kovo.bind({ privilegedControl: await kovo.user('ada').fetch('/api/items/' + twin, { method: 'DELETE' }) })
+  await kovo.probe(() => kovo.user('mia').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('ada').fetch(url) })`
 
 const DROPPED = 'coding_prove.rbac.epoch_open_witness_dropped'
 const QUARANTINED = 'coding_prove.self_grant.principal_quarantined.custody_anchor'

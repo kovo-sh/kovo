@@ -193,7 +193,7 @@ test('explore: a 1-line expression returns its value; explore never settles or e
       onRejected: r => rejected.push(r),
     })
     const one = await host.runExploreScript({
-      script: `await kovo.http('anonymous', '/api/health')`,
+      script: `await kovo.user('anonymous').fetch('/api/health')`,
     })
     assert.equal(one.ok, true)
     assert.equal(one.exitCode, 0)
@@ -215,13 +215,13 @@ test('explore: a 1-line expression returns its value; explore never settles or e
     assert.equal(one.exchanges[0]!.persona, 'anonymous')
 
     const trailingSemicolon = await host.runExploreScript({
-      script: `(await (await kovo.http('anonymous', '/api/health')).json()).service;`,
+      script: `(await (await kovo.user('anonymous').fetch('/api/health')).json()).service;`,
     })
     assert.equal(trailingSemicolon.returnValue, 'loopback')
 
     const statements = await host.runExploreScript({
       script: `
-        const r = await kovo.http('alice', { url: '/api/session' })
+        const r = await kovo.user('alice').fetch('/api/session')
         console.log('status', r.status)
         return { status: r.status, keys: Object.keys((await r.json())).sort() }
       `,
@@ -249,7 +249,7 @@ test('console.* is buffered, keeps target tokens readable, and is bounded by the
     const host = hostFor(lb.origin, { onCounter: n => counters.push(n) })
     const out = await host.runExploreScript({
       script: `
-        const s = (await (await kovo.http('alice', '/api/session')).json())
+        const s = (await (await kovo.user('alice').fetch('/api/session')).json())
         console.log('csrf', s.csrf)
         console.info({ token: s.token })
         console.warn('key', s.apiKey)
@@ -280,7 +280,9 @@ test('console.* is buffered, keeps target tokens readable, and is bounded by the
     assert.match(flood.consoleLines.at(-1)!, /console line\(s\) dropped/)
     assert.ok(counters.includes('coding_prove.console_line_dropped'))
 
-    const big = await host.runExploreScript({ script: `await kovo.http('anonymous', '/api/big')` })
+    const big = await host.runExploreScript({
+      script: `await kovo.user('anonymous').fetch('/api/big')`,
+    })
     assert.ok(
       Buffer.byteLength(big.exchanges[0]!.preview) <= PROVE_SCRIPT_IO_BUDGETS.previewBytes + 32,
     )
@@ -304,7 +306,7 @@ test('rejected proofs carry round-1 console + notes through the hosted runtime; 
     const outcome = await rt.kernel.runProofScript!({
       oracle: 'tenancy_canary',
       script: `
-        const s = (await (await kovo.http('alice', '/api/session')).json())
+        const s = (await (await kovo.user('alice').fetch('/api/session')).json())
         console.log('jwt', s.token, 'csrf', s.csrf)
       `,
     })
@@ -341,7 +343,7 @@ test('console applies no pattern redaction: only exact-value broker custody of p
     const outcome = await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `
-        const s = (await (await kovo.http('alice', '/api/session')).json())
+        const s = (await (await kovo.user('alice').fetch('/api/session')).json())
         console.log('echo', s.echoedAuth)
         console.log('jwt', s.token, 'csrf', s.csrf)
       `,
@@ -371,7 +373,7 @@ test('errors carry the script line (wrapper offset adjusted) plus output recorde
     const runtime = await host.runExploreScript({
       script: [
         `console.log('before')`,
-        `await kovo.http('anonymous', '/api/health')`,
+        `await kovo.user('anonymous').fetch('/api/health')`,
         `missingBinding.call()`,
         `console.log('after')`,
         `let missingBinding = null`,
@@ -424,10 +426,10 @@ test('timeout returns partial output and always runs afterEach cleanups', async 
     const round = host.runExploreScript({
       timeoutMs: 300,
       script: `
-        afterEach(() => kovo.http('alice', { method: 'DELETE', url: '/api/items/cleanup-1' }))
+        afterEach(() => kovo.user('alice').fetch('/api/items/cleanup-1', { method: 'DELETE' }))
         console.log('started')
-        await kovo.http('anonymous', '/api/health')
-        await kovo.http('anonymous', '/api/slow')
+        await kovo.user('anonymous').fetch('/api/health')
+        await kovo.user('anonymous').fetch('/api/slow')
         console.log('unreachable')
       `,
     })
@@ -452,7 +454,7 @@ test('broker refusals are catchable script errors and surface a structured reaso
     const caught = await host.runExploreScript({
       script: `
         const codes = []
-        try { await kovo.http('anonymous', 'http://203.0.113.9/api') } catch (e) { codes.push(e.reasonCode) }
+        try { await kovo.user('anonymous').fetch('http://203.0.113.9/api') } catch (e) { codes.push(e.reasonCode) }
         const stranger = ['mal', 'lory'].join('')
         try { await kovo.http(stranger, '/api/health') } catch (e) { codes.push(e.reasonCode) }
         try { await kovo.ws({ url: '/ws' }) } catch (e) { codes.push(e.code) }
@@ -464,7 +466,7 @@ test('broker refusals are catchable script errors and surface a structured reaso
     assert.equal(caught.exchanges.length, 0, 'refusals never reach the wire')
 
     const uncaught = await host.runExploreScript({
-      script: `await kovo.http('anonymous', 'http://203.0.113.9/api')`,
+      script: `await kovo.user('anonymous').fetch('http://203.0.113.9/api')`,
     })
     assert.equal(uncaught.error?.errorClass, 'http_error')
     assert.equal(uncaught.error?.reasonCode, 'off_scope_origin')
@@ -489,12 +491,12 @@ test('multipart and bodyBase64 bodies (non-UTF-8 too) arrive byte-exact; oversiz
     const out = await host.runExploreScript({
       args: { b64: payload.toString('base64') },
       script: `
-        const a = await kovo.http('alice', { method: 'POST', url: '/upload/form', multipart: [
+        const a = await kovo.user('alice').fetch('/upload/form', { method: 'POST', multipart: [
           { name: 'title', value: 'quarterly "report"' },
           { name: 'file', filename: 'notes.bin', base64: kovo.args.b64 },
           { name: 'doc', filename: 'a.svg', contentType: 'image/svg+xml', value: '<svg/>' },
         ] })
-        const b = await kovo.http('alice', { method: 'PUT', url: '/upload/raw', bodyBase64: kovo.args.b64 })
+        const b = await kovo.user('alice').fetch('/upload/raw', { method: 'PUT', bodyBase64: kovo.args.b64 })
         return [a.status, b.status]
       `,
     })
@@ -532,7 +534,7 @@ test('multipart and bodyBase64 bodies (non-UTF-8 too) arrive byte-exact; oversiz
       script: `
         const codes = []
         const tryIt = async req => {
-          try { await kovo.http('alice', { method: 'POST', url: '/upload/x', ...req }) } catch (e) { codes.push(e.reasonCode) }
+          try { await kovo.user('alice').fetch('/upload/x', { method: 'POST', ...req }) } catch (e) { codes.push(e.reasonCode) }
         }
         await tryIt({ bodyBase64: kovo.args.huge })
         await tryIt({ multipart: [{ name: 'f', path: '/etc/hosts' }] })

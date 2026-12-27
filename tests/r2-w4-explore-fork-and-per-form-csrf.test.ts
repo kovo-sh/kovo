@@ -2,7 +2,7 @@
  * Explore universe pinning and per-form CSRF custody over real 127.0.0.1 targets (<5s, $0).
  *
  * - F-11: an explore round on a forkable lab that signs in first (`loginAs` runs only on the shared target) keeps its
- *   later `kovo.http` hops there, under shared recon custody: destructive writes and reserved personas stay refused. An
+ *   later `user.fetch` hops there, under shared recon custody: destructive writes and reserved personas stay refused. An
  *   HTTP hop to another allowed origin pins nothing: the next canonical hop still checks the fork out.
  * - F-16: the broker submits each form's own token (multi-form pages, cross-path `<form action>`), a page of many forms
  *   never evicts the header token, and one persona's jar never yields another persona's token.
@@ -162,7 +162,7 @@ async function exploreLab(t: TestContext) {
   return { live, fork, assets, custody, explore, checkouts: () => checkouts }
 }
 
-const CODE = `const code = async (id, req) => { try { return (await kovo.http(id, req)).status } catch (e) {
+const CODE = `const code = async (id, req) => { try { return (await kovo.user(id).fetch(req)).status } catch (e) {
   return /shared_recon_destructive_refused/.test(e.message) ? 'destructive_refused' : e.reasonCode ?? e.message } };`
 const SIGN_IN = `await kovo.users.anon.loginAs({ label: 'sso', steps: [
   { request: { method: 'POST', url: '/login' }, capture: { kind: 'set_cookie' } }] })`

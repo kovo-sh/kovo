@@ -55,8 +55,8 @@ describe('host settlement transport error', () => {
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge');
-        await kovo.http('anonymous', { method: 'GET', url: '/render?v=' + encodeURIComponent(m.benign) });
-        await kovo.http('anonymous', { method: 'GET', url: '/render?v=' + encodeURIComponent(m.expr) });
+        await kovo.user('anonymous').fetch('/render?v=' + encodeURIComponent(m.benign));
+        await kovo.user('anonymous').fetch('/render?v=' + encodeURIComponent(m.expr));
       `,
     })
     assert.equal(out.confirmed, false)
