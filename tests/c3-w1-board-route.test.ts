@@ -3,7 +3,6 @@
  *   - an anchor naming a missing file, a line past its end or a path outside the checkout exits 2 and writes nothing;
  *   - a batch lands in `source-routes.jsonl` and the route ledger only: the board and `board_messages` stay empty;
  *   - `lead --at` verifies the anchor and persists one anchored lead (no unserved line cache is promised);
- *   - a wire-fact lead on a registered route reaches only the workers on that code;
  *   - `fact --prelude` posts the fact and freezes it into the app prelude once;
  *   - the production engine binds the sink: a scripted Root registers routes end to end.
  */
@@ -21,10 +20,7 @@ import {
   renderSharedPlaneReadme,
   SOURCE_ROUTES_FILE,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import {
-  postWireFactLead,
-  SourceLeadEmitter,
-} from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type {
@@ -279,42 +275,6 @@ describe('kovo-board lead --at', () => {
     assert.equal(out.exitCode, 0)
     const both = 'access_control and not_access_control'
     assert.equal(out.text, `posted lead #1 for area app; reviewed_as=${both} (no --oracle)`)
-  })
-
-  it('a wire fact on a registered route reaches only the workers on its handler', t => {
-    const h = harness(t)
-    assert.equal(h.run(['route', '-'], BATCH).exitCode, 0)
-    h.board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'app/orders.py' })
-    h.board.recordWorkerLifecycle('w3', { phase: 'spawned', area: 'web' })
-    const sink = {
-      rt: h.rt,
-      board: h.board,
-      workerId: 'host',
-      area: 'whole-target',
-      sources: h.sourceRoutes,
-    }
-    const servedBy = { origin: toCanonicalOrigin('http://app-a.test')!, target: true }
-    const post = (path: string, from = servedBy) =>
-      postWireFactLead(sink, {
-        kind: 'principal_split',
-        servedBy: from,
-        route: operationKey(`DELETE ${path}`),
-        exchangeIds: ['x1'],
-        origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
-        detail: 'split',
-      })
-    post('/orders/:id')
-    post('/unmapped')
-    // The registered handler serves the target only: the same path on another origin is nobody's in this checkout.
-    post('/orders/:id', { origin: toCanonicalOrigin('http://svc-b.test')!, target: false })
-    const areas = h.board
-      .readDeltaSince(0)
-      .events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e.targetArea] : []))
-    assert.deepEqual(areas, ['app/orders.py', 'whole-target', 'whole-target'])
-    const seen = (id: string) =>
-      h.board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
-    assert.equal(seen('w2'), 3)
-    assert.equal(seen('w3'), 2)
   })
 })
 

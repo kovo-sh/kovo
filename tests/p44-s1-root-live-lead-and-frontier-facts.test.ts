@@ -190,6 +190,8 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     state = facts.state
     return facts.text
   }
+  /** The full footer, as a fresh session reads it. */
+  const footer = (): string => roleProgressFacts(role, () => {}, FRESH_ROLE_PROGRESS).text
   const spawn = (args: object) =>
     orchestrator.dispatch({
       id: 'c',
@@ -200,7 +202,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
       },
     })
   const failLaunch = (fails: boolean) => void (launchFails = fails)
-  return { board, counters, orchestrator, role, progress, spawn, failLaunch }
+  return { board, counters, orchestrator, role, progress, footer, spawn, failLaunch }
 }
 
 describe('(b) spawned lead seqs', () => {
@@ -222,10 +224,10 @@ describe('(b) spawned lead seqs', () => {
     await h.spawn({})
     h.failLaunch(true)
     assert.throws(() => h.orchestrator.dispatchQueued(), /launch failed/)
-    assert.match(h.progress(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/, 'given back')
+    assert.match(h.footer(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/, 'given back')
     h.failLaunch(false)
     await h.spawn({ lead: 1 })
-    assert.match(h.progress(), / open_leads=2 /, 'a finder holds no lead')
+    assert.match(h.footer(), / open_leads=2 /, 'a finder holds no lead')
     h.orchestrator.dispatchQueued()
     assert.match(h.progress(), / open_leads=1 /, 'lead 1 already had its one prover')
     h.board.leads.claim(1, 'root', { readWire: cursor => ({ rows: [], cursor }) })

@@ -11,7 +11,6 @@ import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.
 import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import type { RuntimeSourceLead } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
-import { postWireFactLead } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -204,31 +203,6 @@ describe('a protocol-state sub-oracle is its own contract', () => {
 })
 
 describe('the origin of a lead survives its hand-off', () => {
-  test('a wire anomaly on a secondary origin keeps its origin and route', () => {
-    const durable: RuntimeSourceLead[] = []
-    const rt = { kernel: { postSourceLead: (l: RuntimeSourceLead) => void durable.push(l) } }
-    const board = new SwarmBoard(() => {})
-    const sink = {
-      rt: rt as unknown as MinimalSwarmRuntime,
-      ...{ board, workerId: 'host', area: 'whole-target', sources: new SourceRouteSink() },
-    }
-    const route = parseSourceOperationKey(OP)
-    assert.ok(route)
-    const anomaly: WireAnomaly = {
-      kind: 'principal_split',
-      servedBy: { origin: B, target: false },
-      route,
-      exchangeIds: ['e1'],
-      origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
-      detail: 'statuses differ',
-    }
-    postWireFactLead(sink, anomaly)
-    assert.deepEqual(
-      durable.map(l => [l.source, l.origin, l.route]),
-      [['wire_fact', B, OP]],
-    )
-  })
-
   test('the store keeps a posted origin, reads a legacy row as none, and drops one redaction alters', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-board-origin-'))
     const store = new Store(dir)

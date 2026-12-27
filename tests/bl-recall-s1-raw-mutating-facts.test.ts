@@ -84,7 +84,7 @@ function harness() {
 }
 
 describe('unsent mutating operations, GET-only paths and unsent Allow methods', () => {
-  it('render every row by origin, and elide at zero', () => {
+  it('render their counts, leave the rows to the coverage file, and elide at zero', () => {
     const h = harness()
     assert.deepEqual(h.shown(), [])
     h.declare('GET', '/reports') // an unsent read is no mutating operation
@@ -96,12 +96,23 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     h.hop('GET', `${B}/jobs`, 200)
     h.hop('OPTIONS', `${A}/orders`, 204, { allow: 'GET, POST, OPTIONS' })
     assert.deepEqual(h.shown(), [
-      `unsent_mutating_ops=3 (${A}: POST /items, PATCH /items/:id; ${B}: DELETE /jobs/:id)`,
-      `get_only_paths=2 (${A}: /items/:id [200,404]; ${B}: /jobs [200])`,
-      `unsent_allowed_methods=1 (${A}: /orders [GET,POST])`,
+      'unsent_mutating_ops=3',
+      'get_only_paths=2',
+      'unsent_allowed_methods=1',
     ])
     const coverage = h.adapter.coverage()
     const { siblings } = h.adapter.tally()
+    assert.deepEqual(
+      coverage.get_only_paths.map(r => [r.origin, r.path, r.statuses]),
+      [
+        [A, '/items/:id', [200, 404]],
+        [B, '/jobs', [200]],
+      ],
+    )
+    assert.deepEqual(
+      coverage.unsent_allowed_methods.map(r => [r.origin, r.path, r.methods]),
+      [[A, '/orders', ['GET', 'POST']]],
+    )
     assert.deepEqual(siblings.getOnlyPaths, coverage.get_only_paths)
     assert.deepEqual(siblings.unsentAllowed, coverage.unsent_allowed_methods)
     assert.deepEqual(
@@ -112,7 +123,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     )
   })
 
-  it('repeat on every delta until the sends clear them, then read none once', () => {
+  it('are stated once while unchanged, then read none once when the sends clear them', () => {
     const h = harness()
     h.declare('POST', '/items')
     h.hop('GET', `${A}/items`, 200)
@@ -120,10 +131,11 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     const rows = h.shown()
     assert.equal(rows.length, 3)
     const first = renderRootFooterDelta(h.segments(), FRESH_ROOT_FOOTER)
+    assert.ok(first.text.includes(` ${rows.join(' ')} `), first.text)
     const second = renderRootFooterDelta(h.segments(), first.state)
     const third = renderRootFooterDelta(h.segments(), second.state)
     for (const { text } of [second, third])
-      assert.equal(text, `left=$1.00 (100%) / none ${rows.join(' ')}`)
+      assert.equal(text, 'left=$1.00 (100%) / none')
     h.hop('POST', `${A}/items`, 403)
     h.hop('POST', `${A}/orders`, 403)
     const cleared = renderRootFooterDelta(h.segments(), third.state)

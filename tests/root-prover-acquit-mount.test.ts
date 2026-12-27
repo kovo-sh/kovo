@@ -266,19 +266,12 @@ describe('board acquittals', () => {
     assert.equal(h.wire('w2', '1', 'r9'), 0)
   })
 
-  it('on source: a rejected proof does not block it, a standing wire anomaly does', t => {
+  it('on source: a rejected proof does not block it', t => {
     const h = harness(t)
     h.post('thin check')
     h.run('w2', 'claim', '1')
     h.board.leads.observeProof('w2', ['r1'], OPEN_REJECT)
     assert.equal(h.source('1').exitCode, 0)
-    h.post('second hypothesis')
-    h.run('w2', 'claim', '2')
-    h.post('host fact')
-    h.board.leads.bindWireFact(3, 'principal_split')
-    const blocked = h.source('2')
-    assert.equal(blocked.exitCode, 2)
-    assert.match(blocked.text, /already answered anomalously on .* \(lead #3\)/)
   })
 })
 

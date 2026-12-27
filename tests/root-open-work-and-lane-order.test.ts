@@ -1,6 +1,6 @@
 /**
- * T23 (Rung 1, hermetic, `$0`, < 5s): open work stays in the Root's sight, and the review pass argues its cases in order.
- *   (a) non-zero `open_leads` / `idle_worker_slots` ride every footer delta, a zero is stated once;
+ * T23 (Rung 1, hermetic, `$0`, < 5s): open work is stated on change, and the review pass argues its cases in order.
+ *   (a) `open_leads` / `idle_worker_slots` ride the footer delta only when they change, the coverage file pointer always;
  *   (b) open leads split by the oracle they name;
  *   (c) `anchored_dirs=<n>/<total>` counts git-tracked directories with a live code line, whatever they are called;
  *   (d) the review pass settles every sealed review first, then argues an independent source case before a dependent one.
@@ -70,7 +70,7 @@ const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
   ...over,
 })
 
-test('(a) open work rides every delta while non-zero; a zero is stated once', () => {
+test('(a) an unchanged count is stated once, a zero included; the coverage file pointer rides every delta', () => {
   let state = FRESH_ROOT_FOOTER
   const delta = (over: Partial<RootFooterFacts>): string => {
     const next = renderRootFooterDelta(rootFooterSegments(facts(over)), state)
@@ -82,10 +82,13 @@ test('(a) open work rides every delta while non-zero; a zero is stated once', ()
   const lead = 'open_leads=6 (authz=1 non_authz=2 untagged=3)'
   assert.ok(delta(open).includes(` ${lead} idle_worker_slots=2 `))
   for (let turn = 0; turn < 3; turn += 1)
-    assert.equal(delta(open), `${left} ${lead} idle_worker_slots=2`)
+    assert.equal(delta(open), left)
   const busy = { activeChildren: 2, idleSlots: 0 }
   assert.equal(delta(busy), `${left} active_children=2 idle_worker_slots=0 open_leads=none`)
   assert.equal(delta(busy), left, 'zeros do not repeat')
+  const spilled = { ...busy, routeCoverageFile: '/kovo-shared/route-coverage.json' }
+  for (let turn = 0; turn < 3; turn += 1)
+    assert.equal(delta(spilled), `${left} route_coverage=/kovo-shared/route-coverage.json`)
 })
 
 test('(b) leads split by the oracle they name', () => {

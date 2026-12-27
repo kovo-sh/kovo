@@ -10,10 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import {
-  renderWireAnomaly,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import {
   foreignCanaryHitsOf,
   grantSeedHitCountOf,
@@ -159,10 +156,7 @@ describe('canary reader rank', () => {
       ],
     })
     const kinds = board.map(a => a.kind)
-    assert.ok(
-      renderWireAnomaly(board[0]!).startsWith('[wire_fact vertical_canary] GET'),
-      String(kinds),
-    )
     assert.deepEqual(kinds, ['vertical_canary'])
+    assert.equal(board[0]!.route, 'GET /api/notes/:id')
   })
 })

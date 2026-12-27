@@ -424,7 +424,7 @@ describe('gate 6: finish, budget and deadline', () => {
   })
 })
 
-describe('gate 7: a host wire fact starts no prover', () => {
+describe('gate 7: a wire anomaly posts no lead and starts no prover', () => {
   const hopTap = createRouteHopTap(name => assert.fail(name))
   /** One explore round in which both personas write to each of 10 routes: 10 `multi_persona_write` facts. */
   const runExploreScript: KovoScanRuntime['kernel']['runExploreScript'] = async () => ({
@@ -443,7 +443,7 @@ describe('gate 7: a host wire fact starts no prover', () => {
   const explore: Call = ['bash', { command: 'kovo-run', stdin: "await alice.fetch('/')" }]
 
   for (const own of [0, 1])
-    it(`10 wire facts and ${own} session-authored lead(s) start ${own} prover(s)`, async () => {
+    it(`10 wire anomalies and ${own} session-authored lead(s) start ${own} prover(s)`, async () => {
       const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
       const s = await withContractScope(scope, () =>
         scan({
@@ -460,8 +460,9 @@ describe('gate 7: a host wire fact starts no prover', () => {
         }),
       )
       scope.assertClean()
-      const listed = s.text(ROOT).match(/^.*\[open\].*\[wire_fact multi_persona_write\].*$/gm)
-      assert.equal(new Set(listed).size, 10, s.text(ROOT))
+      assert.equal(s.c('wire_anomaly.multi_persona_write'), 10)
+      assert.doesNotMatch(s.text(ROOT), /lead \(host\)|\[wire_fact/)
+      assert.equal(s.text(ROOT).includes('no leads'), own === 0, s.text(ROOT))
       assert.equal(s.opened.length, own)
       assert.equal(s.c('root.spawn.prover'), own)
     })

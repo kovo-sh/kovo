@@ -44,10 +44,7 @@ import {
   RefusedWriteFrontier,
   refusedWriteLeadSink,
 } from '../../src/server/engine/coding-swarm/refused-write-lead.ts'
-import {
-  postWireFactLead,
-  SourceLeadEmitter,
-} from '../../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceLeadEmitter } from '../../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
@@ -690,11 +687,7 @@ export async function openTwoRoleRun(
         target: fx.live.origin,
         counter: () => {},
         personas: Object.keys(TWO_ROLE_PERSONAS).map(id => ({ id, authenticated: true })),
-        onAnomaly: a =>
-          postWireFactLead(
-            { rt: worker, board, workerId: 'host', area: 'whole-target', sources },
-            a,
-          ),
+        onAnomaly: () => {},
       })
       sources.bind({
         repoRoot: repoDir,

@@ -5,7 +5,7 @@
  *   (a) declared spellings and refused sends are listed side by side, never joined;
  *   (b) a repeated send is never blocked, and a direct host send is a sighting;
  *   (d) an unchanged Root footer segment is elided from the delta, a cleared one reads `none` once;
- *   (e) a browser `unexplored_template` lead is Root-only and spawnable on any area through its route anchor;
+ *   (e) a browser `unexplored_template` anomaly is handed off once; a Root-only lead is spawnable on any area;
  *   (f) a child reads a lead or confirmation that landed during its last reply before it exits.
  */
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -27,8 +27,6 @@ import {
   type RootFooterSegment,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
-import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { postWireFactLead } from '../src/server/engine/coding-swarm/source-leads.ts'
 import {
   ROOT_ONLY_LEAD_AREA,
   SwarmBoard,
@@ -36,6 +34,7 @@ import {
   WHOLE_TARGET_LEASE_AREA,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
   createSwarmRunLedger,
@@ -203,7 +202,7 @@ describe('(d) Root footer delta', () => {
     const first = renderRootFooterDelta(footer(3), FRESH_ROOT_FOOTER)
     assert.equal(first.text, 'left=$1.00 (50%) / 9s active_children=0 open_leads=3 live_routes=4')
     const same = renderRootFooterDelta(footer(3), first.state)
-    assert.equal(same.text, 'left=$1.00 (50%) / 9s open_leads=3', 'open leads stand')
+    assert.equal(same.text, 'left=$1.00 (50%) / 9s', 'an unchanged count is stated once')
     const cleared = renderRootFooterDelta(footer(0), same.state)
     assert.equal(cleared.text, 'left=$1.00 (50%) / 9s open_leads=none')
     assert.equal(renderRootFooterDelta(footer(0), cleared.state).text, 'left=$1.00 (50%) / 9s')
@@ -211,31 +210,33 @@ describe('(d) Root footer delta', () => {
 })
 
 describe('(e) browser coverage leads', () => {
-  test('unexplored_template reaches the Root only, and its route anchors a spawn on any area', () => {
+  test('unexplored_template is handed off once; a Root-only lead on its route anchors a spawn on any area', () => {
     const board = new SwarmBoard(() => {})
     for (const [id, area] of [
       ['w1', 'src/api'],
       ['w2', WHOLE_TARGET_LEASE_AREA],
     ] as const)
       board.recordWorkerLifecycle(id, { phase: 'spawned', area })
-    const { rt } = chaosRuntime({
-      runId: 'link3-leads',
-      target: TARGET,
-      llm: scripted(() => 'unused'),
-      kernel: { postSourceLead: () => {} },
-    })
-    const sink = {
-      rt,
-      board,
-      workerId: 'host',
-      area: WHOLE_TARGET_LEASE_AREA,
-      sources: new SourceRouteSink(),
-    }
-    const { ledger, round, dir } = harness(a => postWireFactLead(sink, a))
+    const anomalies: WireAnomaly[] = []
+    const { ledger, round, dir } = harness(a => void anomalies.push(a))
     const wireIndexFile = join(dir, 'wire-index.jsonl')
     const frame = { method: 'GET', url: `${TARGET}/api/exports/3`, persona: 'alice', status: 200 }
     writeFileSync(wireIndexFile, `${JSON.stringify({ ...frame, visit: 'v1', line: 1 })}\n`)
     ledger.foldWireIndex(wireIndexFile)
+    assert.deepEqual(
+      anomalies.map(a => [a.kind, a.route, a.origin]),
+      [
+        [
+          'unexplored_template',
+          'GET /api/exports/:id',
+          { kind: 'browser', visit: 'v1', line: 1 },
+        ],
+      ],
+    )
+    const { origin } = anomalies[0]!.servedBy
+    const anchor = { origin, route: anomalies[0]!.route, oracle: null }
+    const authorship = { kind: 'model_authored' } as const
+    board.postLead('w9', ROOT_ONLY_LEAD_AREA, 'unexplored export', authorship, anchor)
     const leads = () =>
       board
         .readDeltaSince(0)
@@ -253,10 +254,10 @@ describe('(e) browser coverage leads', () => {
     const split = [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)]
     round('r2', tapExchanges(ledger, TARGET, split))
     assert.deepEqual(
-      [leadsSeenBy('w1'), leadsSeenBy('w2')],
-      [1, 1],
-      'a wire differential still fans out',
+      anomalies.map(a => a.kind),
+      ['unexplored_template', 'principal_split'],
     )
+    assert.equal(leads().length, 1, 'a wire differential posts no lead')
   })
 })
 
