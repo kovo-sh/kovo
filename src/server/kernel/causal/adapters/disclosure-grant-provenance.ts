@@ -79,9 +79,12 @@ function citedArms(
  * `outsider`. A write or a refused hop never reads as public (recall-cf7fe12448).
  *
  * A jar is a session: a visitor who redeemed an invite in it reads members' data while still signed out. So a guest-jar
- * read is public only when every hop nobody signed in sent, not surely after it, was refused or a served read (an
- * unrefused write or a redirect may have redeemed a grant; the join may itself have minted the jar, so no shared cookie
- * value is asked for). A read with no credential carries no such state.
+ * read is public only when no hop nobody signed in sent, not surely after it, may have redeemed a grant (the join may
+ * itself have minted the jar, so no shared cookie value is asked for). A read with no credential carries no such state.
+ *
+ * Such a hop is an unrefused write, a redirect, or (R3-05 P0 cb14f72fc53c) a served read presenting a handle no earlier
+ * public read issued: an invite or share link is a capability in the request itself, whatever status, method or cookie
+ * answers it. That read is not public either, with or without a jar, and what it shows issues nothing publicly.
  */
 export function provenancePrincipal(
   p: FactEvidenceProjection,
@@ -107,19 +110,19 @@ export function provenancePrincipal(
       ? 'served_read'
       : 'may_act'
   }
-  const visitorActs = p.facts
-    .filter(f => f.canonicalActor === null)
-    .map(p.arm)
-    .filter(arm => arm === null || answerOf(arm) === 'may_act')
+  const signedOut = new Set(p.facts.filter(f => f.canonicalActor === null).map(p.arm))
+  const visitorActs = new Set(
+    [...signedOut].filter(arm => arm === null || answerOf(arm) === 'may_act'),
+  )
   const readCustody = (arm: CustodyArm): UnauthenticatedReadCustody => {
-    if (answerOf(arm) !== 'served_read') return 'credentialed'
+    if (visitorActs.has(arm) || answerOf(arm) !== 'served_read') return 'credentialed'
     const custody = unauthenticatedReadCustody(arm.fact, hasProjectedCustody)
     return custody === 'guest_bound' &&
-      visitorActs.some(act => act === null || p.view.order(arm.ref, act.ref) !== 'before')
+      [...visitorActs].some(act => act === null || p.view.order(arm.ref, act.ref) !== 'before')
       ? 'credentialed'
       : custody
   }
-  return arm => {
+  const principal = (arm: CustodyArm): ProvenanceExchange['principal'] => {
     if (arm === probe || holds(SAME_PRINCIPAL, arm, probe)) return 'prober'
     if (arm === owner) return 'owner'
     const anon = readCustody(arm)
@@ -128,6 +131,40 @@ export function provenancePrincipal(
     if (!holds(OTHER_PRINCIPAL, arm, probe)) return 'prober'
     return anon === 'guest_bound' ? 'public' : 'outsider'
   }
+  // The shared off-wire hop rule, asked of every signed-out served read, where only a public read issues a handle. Each
+  // hit stops being public, which may unissue a later read's handle: repeat until none is left (one arm per turn).
+  const arms = new Map(
+    p.facts
+      .map(p.arm)
+      .filter(arm => arm !== null)
+      .map(arm => [arm.fact.exchangeId, arm] as const),
+  )
+  const visitorHandleHop = (): CustodyArm | null => {
+    const ports = [...arms].map(([id, arm]): ProvenanceExchange => {
+      const isPublic = readCustody(arm) !== 'credentialed' && principal(arm) === 'public'
+      const res = isPublic ? bodyText(p, arm, 'response') : ''
+      return {
+        id,
+        role: 'timeline',
+        scope: 'run',
+        sameOperationAsProbe: false,
+        sameTargetAsRunOwner: false,
+        principal: signedOut.has(arm) && !visitorActs.has(arm) ? 'prober' : 'outsider',
+        refused: answerOf(arm) === 'refused',
+        committedWrite: false,
+        requestText: null,
+        responseJson: undefined,
+        responseText: res && [res, ...Object.values(arm.fact.responseHeaders)].join('\n'),
+      }
+    })
+    const before = (x: ProvenanceExchange, y: ProvenanceExchange) =>
+      p.view.order(arms.get(x.id)!.ref, arms.get(y.id)!.ref) === 'before'
+    const round = { create: owner, cited: new Set([probe.fact.exchangeId]) }
+    const hop = offWireHandleHop(p, arms, ports, before, new Set(), round)
+    return hop === null ? null : arms.get(hop)!
+  }
+  for (let hop = visitorHandleHop(); hop !== null; hop = visitorHandleHop()) visitorActs.add(hop)
+  return principal
 }
 
 /** The veto a confirmed cross-tenant disclosure owes its sealed round (`null`: the wire grants the actor nothing). */
