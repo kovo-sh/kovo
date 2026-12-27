@@ -11,7 +11,7 @@ import { openLoopTimeline } from '../../src/server/observability/loop-timeline.t
 import type { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import { eventsTable, openRunTimelineViewer } from '../helpers/run-timeline-viewer.ts'
-import { ensureUiBuilt } from './shared-browser-fixture.ts'
+import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 
@@ -112,17 +112,22 @@ async function saveOldTranscript(store: Store, runId: string) {
 }
 
 test('run timeline page: the chat', async t => {
-  const viewer = await openRunTimelineViewer(t, async ({ store, dataDir, newRun }) => {
-    const loopRunId = newRun('A run with a loop')
-    const liveRunId = newRun('A run still going', 'going')
-    const finished = loopRecorder(store, dataDir, loopRunId)
-    for (let turn = 1; turn <= 30; turn += 1) await finished.record(turn)
-    await finished.close()
-    const transcriptRunId = newRun('An older run with a transcript')
-    await saveOldTranscript(store, transcriptRunId)
-    return { loopRunId, liveRunId, transcriptRunId }
-  })
-  if (!viewer) return
+  const chromium = await resolveSharedChromium()
+  if (!chromium) return t.skip('Chromium is not available')
+  const viewer = await openRunTimelineViewer(
+    t,
+    () => chromium.launch(),
+    async ({ store, dataDir, newRun }) => {
+      const loopRunId = newRun('A run with a loop')
+      const liveRunId = newRun('A run still going', 'going')
+      const finished = loopRecorder(store, dataDir, loopRunId)
+      for (let turn = 1; turn <= 30; turn += 1) await finished.record(turn)
+      await finished.close()
+      const transcriptRunId = newRun('An older run with a transcript')
+      await saveOldTranscript(store, transcriptRunId)
+      return { loopRunId, liveRunId, transcriptRunId }
+    },
+  )
   const { loopRunId, liveRunId, transcriptRunId } = viewer.runs
   const {
     origin,

@@ -3,14 +3,20 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openRunTimelineViewer } from '../helpers/run-timeline-viewer.ts'
 import { recordSyntheticLoop } from '../helpers/synthetic-loop-run.ts'
+import { resolveSharedChromium } from './shared-browser-fixture.ts'
 
 test('run timeline page: a long run', async t => {
-  const viewer = await openRunTimelineViewer(t, async ({ store, newRun }) => {
-    const syntheticRunId = newRun('A synthetic run of 1,000 turns')
-    await recordSyntheticLoop(store, syntheticRunId, 1_000)
-    return { syntheticRunId }
-  })
-  if (!viewer) return
+  const chromium = await resolveSharedChromium()
+  if (!chromium) return t.skip('Chromium is not available')
+  const viewer = await openRunTimelineViewer(
+    t,
+    () => chromium.launch(),
+    async ({ store, newRun }) => {
+      const syntheticRunId = newRun('A synthetic run of 1,000 turns')
+      await recordSyntheticLoop(store, syntheticRunId, 1_000)
+      return { syntheticRunId }
+    },
+  )
   const { syntheticRunId } = viewer.runs
   const { origin, page, pageErrors, row, turns, turn, untilTurnInUrl } = viewer
 

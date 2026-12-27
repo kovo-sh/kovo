@@ -19,6 +19,7 @@ import {
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import type { Store } from '../../src/server/store.ts'
 import { ORIGIN, eventsTable, openRunTimelineViewer } from '../helpers/run-timeline-viewer.ts'
+import { resolveSharedChromium } from './shared-browser-fixture.ts'
 
 const BRIEF = `# Turn-0 brief for app-a\n\n${'- GET /items/{id}\n'.repeat(120)}LAST LINE OF THE BRIEF`
 
@@ -264,20 +265,25 @@ async function recordEnding(store: Store, runId: string) {
 }
 
 test('run timeline page', async t => {
-  const viewer = await openRunTimelineViewer(t, async ({ store, dataDir, newRun }) => {
-    const runId = newRun('Check app-a', 'going')
-    const olderRunId = newRun('An older run')
-    tracer(store, runId).failedAttempt()
-    const agentsRunId = newRun('A run with sub-agents')
-    await recordAgents(store, dataDir, agentsRunId)
-    const endedRunId = newRun('A run the deadline ended')
-    await recordEnding(store, endedRunId)
-    const shared = join(dataDir, 'scratch', runId, 'shared')
-    mkdirSync(shared, { recursive: true })
-    writeFileSync(join(shared, 'sdk.md'), 'SDK docs for the run\n')
-    return { runId, olderRunId, agentsRunId, endedRunId }
-  })
-  if (!viewer) return
+  const chromium = await resolveSharedChromium()
+  if (!chromium) return t.skip('Chromium is not available')
+  const viewer = await openRunTimelineViewer(
+    t,
+    () => chromium.launch(),
+    async ({ store, dataDir, newRun }) => {
+      const runId = newRun('Check app-a', 'going')
+      const olderRunId = newRun('An older run')
+      tracer(store, runId).failedAttempt()
+      const agentsRunId = newRun('A run with sub-agents')
+      await recordAgents(store, dataDir, agentsRunId)
+      const endedRunId = newRun('A run the deadline ended')
+      await recordEnding(store, endedRunId)
+      const shared = join(dataDir, 'scratch', runId, 'shared')
+      mkdirSync(shared, { recursive: true })
+      writeFileSync(join(shared, 'sdk.md'), 'SDK docs for the run\n')
+      return { runId, olderRunId, agentsRunId, endedRunId }
+    },
+  )
   const { runId, olderRunId, agentsRunId, endedRunId } = viewer.runs
   const {
     origin,

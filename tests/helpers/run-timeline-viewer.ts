@@ -11,11 +11,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { TestContext } from 'node:test'
-import type { Locator, Page } from '@playwright/test'
+import type { Browser, Locator, Page } from '@playwright/test'
 import { Store } from '../../src/server/store.ts'
 import { RunViewer } from '../../tools/run-viewer/server/app.ts'
 import { assertLayoutGates, settleUi } from '../ui/_gates.ts'
-import { resolveSharedChromium } from '../ui/shared-browser-fixture.ts'
 import { ensureRunViewerPages } from './run-viewer-pages.ts'
 import { seedEnabledModelProfile } from './seed-model-profile.ts'
 
@@ -58,19 +57,12 @@ export interface RunRecording {
   readonly newRun: (goal: string, state?: 'going') => string
 }
 
-/**
- * Records runs, then opens the viewer on them in a browser, signed in and at the runs list. Null, with the test skipped,
- * when there is no Chromium.
- */
+/** Records runs, then opens the viewer on them in the test's own browser, signed in and at the runs list. */
 export async function openRunTimelineViewer<Runs>(
   t: TestContext,
+  launch: () => Promise<Browser>,
   record: (recording: RunRecording) => Promise<Runs>,
 ) {
-  const chromium = await resolveSharedChromium()
-  if (!chromium) {
-    t.skip('Chromium is not available')
-    return null
-  }
   const pagesDir = ensureRunViewerPages()
   const dataDir = await mkdtemp(join(tmpdir(), 'kovo-ui-timeline-'))
   t.after(() => rm(dataDir, { recursive: true, force: true }))
@@ -110,7 +102,7 @@ export async function openRunTimelineViewer<Runs>(
     server.close()
   })
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const browser = await chromium.launch()
+  const browser = await launch()
   t.after(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
   const page = await context.newPage()

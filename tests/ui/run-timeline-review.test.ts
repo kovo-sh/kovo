@@ -18,6 +18,7 @@ import { reviewTranscriptDir } from '../../src/server/orchestration/reviewer-con
 import type { Store } from '../../src/server/store.ts'
 import { ORIGIN, openRunTimelineViewer } from '../helpers/run-timeline-viewer.ts'
 import { settleUi } from './_gates.ts'
+import { resolveSharedChromium } from './shared-browser-fixture.ts'
 
 /** One Root turn with a call of every kind, each with the facts the engine hands the recorder. */
 async function recordResults(
@@ -284,16 +285,21 @@ async function recordReview(store: Store, runId: string) {
 }
 
 test('run timeline page: results and review', async t => {
-  const viewer = await openRunTimelineViewer(t, async ({ store, dataDir, newRun }) => {
-    const reviewedRunId = newRun('A run that chose its leads')
-    recordChosenLeads(store, reviewedRunId)
-    const leadsRunId = newRun('A run that reviewed its leads')
-    await recordReview(store, leadsRunId)
-    const resultsRunId = newRun('A run with results')
-    await recordResults(store, dataDir, resultsRunId)
-    return { reviewedRunId, leadsRunId, resultsRunId }
-  })
-  if (!viewer) return
+  const chromium = await resolveSharedChromium()
+  if (!chromium) return t.skip('Chromium is not available')
+  const viewer = await openRunTimelineViewer(
+    t,
+    () => chromium.launch(),
+    async ({ store, dataDir, newRun }) => {
+      const reviewedRunId = newRun('A run that chose its leads')
+      recordChosenLeads(store, reviewedRunId)
+      const leadsRunId = newRun('A run that reviewed its leads')
+      await recordReview(store, leadsRunId)
+      const resultsRunId = newRun('A run with results')
+      await recordResults(store, dataDir, resultsRunId)
+      return { reviewedRunId, leadsRunId, resultsRunId }
+    },
+  )
   const { reviewedRunId, leadsRunId, resultsRunId } = viewer.runs
   const {
     origin,
