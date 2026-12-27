@@ -1,4 +1,4 @@
 {
   "id": "r305-p3-w0-dominance-served-grant-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "surviving_evaluator/causal:causal_spec_malformed:dominance_served_not_safe_read"
 }

@@ -1,4 +1,4 @@
 {
   "id": "r3-05-file-boundary-sentinel-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/file_boundary:benign_control_tripped_sentinel+chronology_mismatch+nonce_in_control_request+nonce_mismatch+origin_mismatch+sentinel_dir_not_empty+sentinel_echoed_in_request+sentinel_in_baseline+sentinel_inside_web_root+sentinel_predictable+sentinel_short_or_malformed+sentinel_unattested+snapshot_run_mismatch+snapshot_unattested"
 }

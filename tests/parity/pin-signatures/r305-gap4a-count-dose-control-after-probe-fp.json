@@ -1,4 +1,4 @@
 {
   "id": "r305-gap4a-count-dose-control-after-probe-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:control_after_probe"
 }

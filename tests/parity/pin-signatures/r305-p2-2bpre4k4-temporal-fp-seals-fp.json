@@ -1,4 +1,4 @@
 {
   "id": "r305-p2-2bpre4k4-temporal-fp-seals-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:anon_control_inconclusive+causal_boundary_uncontrolled:anon_control_straddles_revocation+causal_boundary_uncontrolled:fresh_login_after_baseline+causal_boundary_uncontrolled:fresh_login_granted_not_minting+causal_boundary_uncontrolled:host_order_partially_stamped+causal_boundary_uncontrolled:replay_precedes_effect+causal_boundary_uncontrolled:revocation_effect_on_replayed_surface+causal_boundary_uncontrolled:revocation_effect_redirect_not_login_challenge"
 }

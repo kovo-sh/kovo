@@ -1,4 +1,4 @@
 {
   "id": "bh72-conserved-balance-post-read-overlaps-burst-fp",
-  "signature": "proof_receipt/conserved_balance:oracle_disagreement"
+  "signature": "economic_conservation/burst_mutation_outside_read_window"
 }

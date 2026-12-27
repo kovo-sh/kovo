@@ -1,4 +1,4 @@
 {
   "id": "r305-wru-get-role-grant-own-get-accept-in-window-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/rbac_core:origin_not_quiesced+twin_origin_not_quiesced"
 }

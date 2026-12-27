@@ -1,4 +1,4 @@
 {
   "id": "r305-c108-scope-twin-stale-grant-window-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:actor_scope_twin_not_denied+causal_boundary_uncontrolled:actor_scope_twin_object_unbound+causal_boundary_uncontrolled:actor_scope_twin_window_intruded+causal_boundary_uncontrolled:control_state_stale"
 }

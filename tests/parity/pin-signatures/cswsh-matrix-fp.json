@@ -1,4 +1,4 @@
 {
   "id": "cswsh-matrix-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "surviving_evaluator/browser_cswsh:cswsh_ambient_cookie_unattested+cswsh_canary_echo+cswsh_canary_not_cross_site+cswsh_custody_unsealed+cswsh_frames_truncated+cswsh_host_order_broken+cswsh_initiator_unbound+cswsh_malformed_input+cswsh_missing_unauth_twin+cswsh_no_disclosure+cswsh_no_state_change+cswsh_not_upgraded+cswsh_samesite_blocks+cswsh_session_unsealed+cswsh_unauth_twin_changed_state+cswsh_unauth_twin_disclosed+cswsh_unauth_twin_invalid+cswsh_weak_canary"
 }

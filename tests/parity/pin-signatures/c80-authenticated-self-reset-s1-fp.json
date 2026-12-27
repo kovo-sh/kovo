@@ -1,4 +1,4 @@
 {
   "id": "c80-authenticated-self-reset-s1-fp",
-  "signature": "proof_receipt/auth_bypass:oracle_disagreement"
+  "signature": "surviving_evaluator/identity_binding:principal_not_distinct"
 }

@@ -1,4 +1,4 @@
 {
   "id": "cso-w1-sso-login-csrf-matrix-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "surviving_evaluator/browser_sso:sso_callback_not_cross_site+sso_contexts_not_disjoint+sso_invalid_callback_accepted+sso_invalid_callback_control_invalid+sso_malformed_input+sso_missing_invalid_callback_control+sso_no_session_swap+sso_pre_callback_set_cookie+sso_victim_dispatched_inputs"
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-tsafd3-unrecorded-request-plane-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:clean_twin_after_sink_write+causal_boundary_uncontrolled:clean_twin_unserved+causal_boundary_uncontrolled:frame_precedes_sink_write"
 }

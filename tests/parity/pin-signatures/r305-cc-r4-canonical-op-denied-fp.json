@@ -1,4 +1,4 @@
 {
   "id": "r305-cc-r4-canonical-op-denied-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:control_after_probe+causal_boundary_uncontrolled:control_forgery_plane_unproven+causal_boundary_uncontrolled:peer_capability_unbound+causal_boundary_uncontrolled:post_control_re_read_missing+causal_effect_unwitnessed:grant_window_write"
 }

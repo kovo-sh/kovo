@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-compute-query-r305-header-plane-bypass",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal_query_differential:operand_not_host_fresh"
 }

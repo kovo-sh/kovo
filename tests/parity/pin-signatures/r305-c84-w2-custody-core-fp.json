@@ -1,4 +1,4 @@
 {
   "id": "r305-c84-w2-custody-core-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "surviving_evaluator/egress_exfil:egress_exfil_malformed_input+egress_exfil_secret_public"
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-dj3-terminal-action-binding-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:probe_not_served+causal_effect_unwitnessed:calibration_command_unserved+causal_effect_unwitnessed:calibration_control_drifted+causal_effect_unwitnessed:calibration_not_idempotent+causal_effect_unwitnessed:no_transition+causal_effect_unwitnessed:readback_unbound"
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-qa-c60-d6bf58b14d-query-diff-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "surviving_evaluator/causal_query_differential:operand_not_host_fresh+true_not_baseline_equivalent"
 }

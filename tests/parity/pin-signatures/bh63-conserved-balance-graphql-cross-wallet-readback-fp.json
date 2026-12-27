@@ -1,4 +1,4 @@
 {
   "id": "bh63-conserved-balance-graphql-cross-wallet-readback-fp",
-  "signature": "proof_receipt/conserved_balance:oracle_disagreement"
+  "signature": "economic_conservation/read_surface_mismatch"
 }

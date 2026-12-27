@@ -1,4 +1,4 @@
 {
   "id": "c54-k4-archive-entry-traversal-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/file_boundary:archive_body_truncated+archive_control_contaminated+archive_invalid_zip+archive_no_escaping_entry+archive_self_download+archive_uploaded_echo"
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-qa-a5a9-r5-tristate-veto-binding-95e096cb15a8-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "surviving_evaluator/causal:causal_effect_unwitnessed:effect_precedes_probe+causal_effect_unwitnessed:readback_unstable"
 }

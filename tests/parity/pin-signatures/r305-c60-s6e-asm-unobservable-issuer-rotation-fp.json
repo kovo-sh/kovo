@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-s6e-asm-unobservable-issuer-rotation-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/auth_state_machine:credential_swap_unattested+json_walk_budget_exhausted"
 }

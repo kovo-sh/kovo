@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-compute-query-r305-c51-review-same-request-repeats",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "surviving_evaluator/causal_query_differential:ambiguous_repeat_volatile+same_request_repeats+slot_unresolved"
 }
