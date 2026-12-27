@@ -28,11 +28,13 @@ import {
   launchVm,
   openGuestEngine,
   qmpValue,
+  vmStepSignal,
 } from './vm-guest-engine.ts'
 import type {
   ColdDockerFallback,
   VmGuestContract,
   VmGuestEngine,
+  VmHealthBudget,
   VmHostPorts,
 } from './vm-guest-engine.ts'
 import { assertGuestImageIntact, stageImagesIntoGuest } from './vm-image-stage.ts'
@@ -53,7 +55,7 @@ export interface CaptureTemplateInput {
   readonly ports: VmHostPorts
   readonly guest: VmGuestContract
   readonly s0Epoch: string
-  readonly target: { readonly healthTimeoutMs: number }
+  readonly target: VmHealthBudget
   /** Images of the stack, present in the host's engine. */
   readonly images: readonly string[]
   /**
@@ -112,8 +114,7 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
   const templateId = `vm-template-${randomUUID()}`
   const templateGenId = randomUUID()
   const files = templateFiles(templateDir)
-  const healthy = (): AbortSignal =>
-    AbortSignal.any([input.signal, AbortSignal.timeout(input.target.healthTimeoutMs)])
+  const healthy = (): AbortSignal => vmStepSignal(input.signal, input.target)
   const { memoryMiB } = guest.shape
   const storage = await prepareTemplateDir(templateDir, ports.env, input.signal)
   await using ramScope = new RunScope()

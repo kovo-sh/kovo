@@ -6,6 +6,9 @@
  * `vm-clone-gates.ts` passed) -> `serving` (its app origin and its engine handed out). The step after each phase exists
  * only on that phase's own type, and {@link openCloneIngress} checks the phase again at run time.
  *
+ * Each step that waits on the machine (its start, its snapshot, its guest's answers) gets the target's own
+ * `healthTimeoutMs`, as in the capture: a clone that wakes wedged ends, and the run forks by cold Docker.
+ *
  * Between `restored_paused` and `gated` a busy host may lose the QMP connection around `cont` ({@link resumeCpus}).
  */
 import { randomUUID } from 'node:crypto'
@@ -21,6 +24,7 @@ import type { QmpLiveSession } from './qmp-session.ts'
 import { attestCleanS0Heap, attestCloneGates } from './vm-clone-gates.ts'
 import type { AttestedCleanS0Heap, CloneGatesReceipt } from './vm-clone-gates.ts'
 import { readVmGuestGenerationId, stepVmGuestClock } from './vm-guest-agent.ts'
+import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
 import {
   claimVm,
   createOverlayDisk,
@@ -28,8 +32,14 @@ import {
   launchVm,
   openGuestEngine,
   qmpValue,
+  vmStepSignal,
 } from './vm-guest-engine.ts'
-import type { ColdDockerFallback, VmGuestEngine, VmHostPorts } from './vm-guest-engine.ts'
+import type {
+  ColdDockerFallback,
+  VmGuestEngine,
+  VmHealthBudget,
+  VmHostPorts,
+} from './vm-guest-engine.ts'
 import { topologyDigestOf } from './vm-machine-spec.ts'
 import { checkTemplate, templateFiles } from './vm-template-store.ts'
 import type { TemplateBinding, VmTemplate } from './vm-template-store.ts'
@@ -73,6 +83,7 @@ export interface RestoreCloneInput {
   /** The `S_0` this fork is asked for: another template never serves it. */
   readonly binding: TemplateBinding
   readonly forkId: string
+  readonly target: VmHealthBudget
   readonly signal: AbortSignal
 }
 
@@ -135,8 +146,20 @@ async function resumeCpus(
   }
 }
 
+/** What the resumed guest answers its gates with; one that woke wedged takes the connection and says nothing. */
+async function askGuest(agent: VmGuestAgentTarget, signal: AbortSignal, target: VmHealthBudget) {
+  const healthy = vmStepSignal(signal, target)
+  try {
+    const clock = await stepVmGuestClock(agent, healthy)
+    return { clock, guestGenId: await readVmGuestGenerationId(agent, healthy) }
+  } catch (err) {
+    if (signal.aborted || !healthy.aborted) throw err
+    throw new Error(`the guest agent never answered: ${errorText(err)}`, { cause: err })
+  }
+}
+
 async function restore(input: RestoreCloneInput, scope: RunScope): Promise<PausedClone> {
-  const { ports, template, forkId, signal } = input
+  const { ports, template, forkId, target, signal } = input
   const { host } = ports
   const { guest, identity } = template
   const startedAt = performance.now()
@@ -153,13 +176,13 @@ async function restore(input: RestoreCloneInput, scope: RunScope): Promise<Pause
   const relays = await ports.openRelays({ forkId, socketBaseDir, overlayDir })
   scope.defer(() => relays.close())
   const { pid, qmp, agent, appHostPort } = await launchVm(scope, {
-    ...{ host, vm, guest, relays, signal },
+    ...{ host, vm, guest, relays, signal: vmStepSignal(signal, target) },
     machine: {
       ...{ mode: 'restore', ramFile: files.ram, ramWrites: 'private' },
       ...{ overlayDisk, backingDisk: files.disk, generationId: cloneGenId },
     },
   })
-  await loadSnapshot(qmp, files.vmstate, signal)
+  await loadSnapshot(qmp, files.vmstate, vmStepSignal(signal, target))
   // Where `launchVm` has QEMU listen.
   const qmpSocket = join(relays.socketDir, 'qmp.sock')
 
@@ -202,8 +225,8 @@ async function restore(input: RestoreCloneInput, scope: RunScope): Promise<Pause
   }
   const gate = async (stepSignal: AbortSignal): Promise<GatedClone> => {
     await resumeCpus(qmp, scope, { forkId, qmpSocket }, stepSignal)
-    const clock = await stepVmGuestClock(agent, stepSignal)
-    const guestGenId = await readVmGuestGenerationId(agent, stepSignal)
+    // The budget starts here: a `cont` sent again over a new connection has its own reply timeouts.
+    const { clock, guestGenId } = await askGuest(agent, stepSignal, target)
     const gates = attestCloneGates({
       ...{ template: identity, restoredVmstateSha256: check.vmstateSha256 },
       ...{ cloneGenId, guestGenId, clock },

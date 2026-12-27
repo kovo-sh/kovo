@@ -190,6 +190,7 @@ export class RunForkTemplate {
     const restored = await this.#input.engine.restore({
       ...{ ports: this.#portsOf(plan), template, forkId, signal },
       binding: { s0Epoch, frozenDbDigest },
+      target: { healthTimeoutMs: target.healthTimeoutMs },
     })
     if (restored.kind === 'cold_docker_only') return this.#goCold(restored.detail)
     this.#clones.add(forkId)
