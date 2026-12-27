@@ -474,6 +474,7 @@ function finishedBeforeMint(
 const KEY_RUN_CHARS = 16
 
 /** The letters and digits of a lower-cased text, so a key spelled with separators (`6d:69:6e`, `[109, 105]`) reads whole. */
+// @syntactic-regex: canary `canaryByteForms` — drops the separators between the encoded bytes of a host-minted key
 const joinedChars = (text: string): string => text.replace(/[^a-z0-9]+/g, '')
 
 /** What a sent key looks like: every {@link KEY_RUN_CHARS}-character run of its spellings, and each shorter spelling whole. */
@@ -518,10 +519,8 @@ function keySpellings(key: string): KeySpellings {
  */
 function mayHaveSentKey(entry: WebhookTranscriptEntry, spelled: KeySpellings): boolean {
   const text = SC.stepBodyText(entry.step)
-  const { route, pathAndQuery, requestHeaders, requestBody, requestJson } = entry.step
-  // The ledger omits the body fields of a request sent without one, so an explicit `null` is a body nobody read.
-  const unread = text === null || (requestBody === null && requestJson == null)
-  if (unread || requestHeaders == null || carriesBrokerCutMark(requestHeaders)) return true
+  const { route, pathAndQuery, requestHeaders } = entry.step
+  if (text === null || requestHeaders == null || carriesBrokerCutMark(requestHeaders)) return true
   const planes = [entry.carrierText, route, pathAndQuery, JSON.stringify(requestHeaders), text]
   const sent = observedCustodyText(planes.join('\n'))
   if (sent === null) return true

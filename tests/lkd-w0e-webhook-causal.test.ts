@@ -554,7 +554,7 @@ describe('clean-twin negative controls', () => {
       ['separated hex bytes', secret(HEX_KEY.match(/../g)!.join(':'))],
       ['a decimal byte array', secret([...RAW])],
       ['broker-cut request', { ...UNRELATED, requestHeaders: { 'X-Kovo-Truncated': '1' } }],
-      ['unread request body', { requestBody: null }],
+      ['request body lost to a lossy record', { requestJson: { name: 'billing', seat: 2 ** 60 } }],
       ['unrecorded header plane', { ...UNRELATED, requestHeaders: undefined }],
     ]
 
