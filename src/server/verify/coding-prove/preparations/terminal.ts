@@ -3,12 +3,15 @@
  *   - `temporal_revocation` `same_surface_reuse`: the subject's missing post-revocation effect read goes out first (its
  *     ordered replay re-send with it), then a `kovo.prove`-anchored round's host legs (Hook 2 anonymous control, ordered
  *     replay after every effect read);
+ *   - a planted `cryptographic_scope_replay` / `parser_cache_differential` round (`prove-v8-adapter-wiring.ts`): the
+ *     probe's anonymous replay, then its disclosure citation's host binding (which may send one third-tenant control);
  *   - a cross-site browser route: its open pages drain (`prove-cross-site-settlement.ts`);
  *   - live `economic_conservation` race twins: nothing;
  *   - every other round: the host's OOB custody attestation (with host arms), then the auth-contract causal ablation
  *     replays the kernel's R4-H-7 ablation and value-gated stages read (only for a round no OOB attestation settles).
  */
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
+import { assertNever } from '../../../run-status.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { storedSinkPersonasOf } from '../choreography/stored-sink.ts'
 import { armTemporalDiffSynthesis, armTemporalEffect } from '../prove-temporal-diff-synthesis.ts'
@@ -38,7 +41,13 @@ import {
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
-import { settlesTemporalSameSurface } from '../prove-temporal-revocation-settlement.ts'
+import { bindSensitiveDisclosureSpec } from '../prove-causal-disclosure-producer.ts'
+import { armPlannedAnonReplay } from '../choreography/neg-controls.ts'
+import {
+  personaBoundedClaimOf,
+  V8_DISCLOSURE_CALL,
+  v8AdapterRouteOf,
+} from '../prove-v8-adapter-wiring.ts'
 
 /** The round's OOB host-arm port: the kernel attestation over the round as it stands, plus host mint / dispatch. */
 function oobHostArmPort(
@@ -104,10 +113,23 @@ export async function prepareTerminalRound({
   state,
   input,
 }: ProjectorSettlementContext): Promise<TerminalEvidence> {
-  if (settlesTemporalSameSurface(input)) {
-    await armTemporalEffect(core, state, input)
-    await armTemporalDiffSynthesis(core, state)
-    return { kind: 'temporal_same_surface' }
+  const route = v8AdapterRouteOf(input, state.exchanges)
+  switch (route.kind) {
+    case 'temporal_revocation':
+      await armTemporalEffect(core, state, input)
+      await armTemporalDiffSynthesis(core, state)
+      return { kind: 'temporal_same_surface' }
+    case 'persona_bounded': {
+      const claim = personaBoundedClaimOf(core, state, route)
+      if (claim.kind === 'gap') return { kind: 'v8_persona_bounded', round: claim }
+      await armPlannedAnonReplay(core, state, V8_DISCLOSURE_CALL, claim.probe)
+      const bound = await bindSensitiveDisclosureSpec(core, state, claim.spec)
+      return { kind: 'v8_persona_bounded', round: { kind: 'bound', claim, bound } }
+    }
+    case 'no_adapter':
+      break
+    default:
+      return assertNever(route, 'V8AdapterRoute')
   }
   if (settlesCrossSite(input)) {
     return { kind: 'cross_site', drained: await drainCrossSiteRound(state, input) }

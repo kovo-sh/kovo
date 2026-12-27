@@ -3,7 +3,9 @@
  * kernel reads, the denied control / probe role pair, example scripts) compiled by `oracle-spec-registry.ts`.
  * `temporal_revocation` `same_surface_reuse` settles through `prove-temporal-revocation-settlement.ts` (causal kernel
  * `evaluateCausalProof`; the kind picks its `revocationScope` witnesses: `loginRepeat`, the fresh-login pair or the
- * grant witnesses); every other row settles through the kernel v8 family handler. `kernelSubRule` says how
+ * grant witnesses). A `cryptographic_scope_replay` / `parser_cache_differential` round that tags a `plant` settles through
+ * its persona-bounded causal adapter (`V8_CAUSAL_ADAPTERS`, `prove-v8-adapter-wiring.ts`); every other round settles
+ * through the kernel v8 family handler. `kernelSubRule` says how
  * the kernel selects the row's sub-rule: `mode_forwarded` (the row's `mode` is the kernel's exact `mode` value, so
  * prove settlement forwards a registered `--mode` verbatim) or `role_inferred` (the kernel infers it from the bound
  * role fields; the row's `mode` is a registry label only and is never forwarded).
@@ -275,6 +277,19 @@ export const V8_MODE_ROWS: Readonly<Partial<Record<V8OracleFamilyId, readonly V8
   cryptographic_scope_replay: CRYPTOGRAPHIC_SCOPE_REPLAY_ROWS,
   parser_cache_differential: PARSER_CACHE_DIFFERENTIAL_ROWS,
 }
+/** A persona-bounded causal adapter: the actor's probe reads the victim's planted secret across a tenant line. */
+export type V8CausalAdapter = 'crypto_scope_replay' | 'cache_primed' | 'framing_differential'
+/**
+ * Family -> mode -> the causal adapter a planted round settles through (`prove-v8-adapter-wiring.ts` routes by it; its
+ * `temporal_revocation` arm is `same_surface_reuse`, whatever the round tags). A mode not listed has no adapter.
+ */
+export const V8_CAUSAL_ADAPTERS = {
+  cryptographic_scope_replay: { signed_scope_replay: 'crypto_scope_replay' },
+  parser_cache_differential: {
+    cache_primed: 'cache_primed',
+    parser_differential: 'framing_differential',
+  },
+} as const satisfies Partial<Record<V8OracleFamilyId, Readonly<Record<string, V8CausalAdapter>>>>
 /** The persona pairing each v8 family's examples bind (`dual_tenant_abac` spans two tenants). */
 export const V8_PERSONAS: Readonly<Partial<Record<V8OracleFamilyId, PersonaPairing>>> = {
   dual_tenant_abac: 'cross_tenant',
