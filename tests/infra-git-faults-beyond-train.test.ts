@@ -274,10 +274,7 @@ function placedCheck(
   mkdirSync(state)
   if (ledger) writeFileSync(join(state, 'merge-train-failure-classes.json'), JSON.stringify(ledger))
   const runEnv: Record<string, string | undefined> = {
-    // Drop the runner's ambient CI=true too: poolOffByEnv pins CI hosts local (no remote placement).
-    ...Object.fromEntries(
-      Object.entries(plainGitEnv).filter(([k]) => !/^_?KOVO_/.test(k) && k !== 'CI'),
-    ),
+    ...Object.fromEntries(Object.entries(plainGitEnv).filter(([k]) => !/^_?KOVO_/.test(k))),
     KOVO_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(dir, 'tmp'),

@@ -49,7 +49,7 @@ function realHost(t: TestContext) {
   git('commit', '-q', '-m', 'init')
   writeFileSync(join(root, 'brief.md'), 'Map the module graph and report the seams.\n')
   const gate = join(root, 'gate')
-  const env = { ...hermeticHostEnv(join(root, 'host'), { CI: '' }), KOVO_GATE_STATE_DIR: gate }
+  const env = { ...hermeticHostEnv(join(root, 'host')), KOVO_GATE_STATE_DIR: gate }
   const ledger = () => {
     const file = join(gate, 'dispatch-rejections.jsonl')
     if (!existsSync(file)) return []

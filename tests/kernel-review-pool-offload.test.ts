@@ -66,9 +66,9 @@ test('pool-test.mts: in place on a placed pool node; usage exit 2 without args',
   assert.match(usage.stderr, /Usage: node scripts\/pool-test\.mts/)
 })
 
-/** process.env minus the pool routing switches a gate host exports (`CI`, `KOVO_POOL_OFF` force the local route). */
+/** process.env minus the pool routing switches a gate host exports (`KOVO_POOL_OFF` forces the local route). */
 function hostEnv(): Record<string, string | undefined> {
-  const { CI: _ci, KOVO_POOL_OFF: _off, ...rest } = process.env
+  const { KOVO_POOL_OFF: _off, ...rest } = process.env
   return rest
 }
 

@@ -12,6 +12,10 @@ concurrency:
   group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# No pool worker is reachable from a GitHub runner: every step's scripts stay on the runner (run-batch.mjs `poolOffByEnv`).
+env:
+  KOVO_POOL_OFF: '1'
+
 # Wall-clock layout (Plan K): every job runs in parallel and `verify` aggregates them fail-closed.
 #   static-and-typecheck | fast-tests x4 | e2e-ui x4 | boundaries | docker-smoke  ->  verify
 # Caching policy (all caches are semantics-free accelerators; a miss only costs time):

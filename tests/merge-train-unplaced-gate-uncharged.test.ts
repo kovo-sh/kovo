@@ -64,12 +64,11 @@ async function drain(
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
   }
-  // `CI` / `KOVO_POOL_OFF` (poolOffByEnv) turn the pool registry off: a GitHub runner would un-park `local`.
+  // `KOVO_POOL_OFF` (poolOffByEnv) turns the pool registry off, which would un-park `local`.
   const ambient = [
     'NODE_TEST_CONTEXT',
     'KOVO_COMPUTE_POOL',
     'KOVO_MERGE_BATCH_GATE_CMD',
-    'CI',
     'KOVO_POOL_OFF',
   ]
   for (const k of ambient) delete env[k]

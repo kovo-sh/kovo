@@ -163,7 +163,6 @@ function batchFixture(blocked: 'offline' | 'saturated') {
     KOVO_POOL_EVENTS_PATH: join(dir, 'pool-events.jsonl'),
     KOVO_COMPUTE_POOL: JSON.stringify([{ name: NODE, host: NODE }]),
     KOVO_POOL_OFF: '',
-    CI: '',
     MARK: mark,
     [POOL_NODES_OFFLINE_DEADLINE_ENV]: '1500',
   })

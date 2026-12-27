@@ -36,11 +36,20 @@ import {
   type DispatchPreflightPorts,
   type PreflightParsedOpts,
 } from '../scripts/lib/kovo-dispatch-preflight.mts'
+import { POST_JOB_KIND, withPostJobPlacement } from '../scripts/lib/post-job-placement.mts'
+import {
+  isLocalNodeDisabled,
+  runOffloadedPostJobCommand,
+} from '../scripts/lib/post-job-remote-offload.mts'
 import { signalGroup } from '../scripts/lib/process-group-reaper.mts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
-const { buildRemoteExecArgs, resolveRemoteBundleConfig } = await load('scripts/run-batch.mjs')
+const {
+  buildRemoteExecArgs,
+  parseArgs: parseBatchArgs,
+  resolveRemoteBundleConfig,
+} = await load('scripts/run-batch.mjs')
 
 const PARKED = JSON.stringify({
   nodes: [
@@ -51,9 +60,9 @@ const PARKED = JSON.stringify({
 const OPEN = JSON.stringify({ nodes: [{ name: 'local' }, { name: 'w1', host: 'w1' }] })
 class UsageError extends Error {}
 
-test('a parked local is locked even under KOVO_POOL_OFF=1 / CI; only the emergency env opens it', () => {
+test('a parked local is locked even under KOVO_POOL_OFF=1; only the emergency env opens it', () => {
   const quiet = { KOVO_COMPUTE_POOL: PARKED, HOME: '/nonexistent' }
-  assert.equal(readLocalPoolLock({ ...quiet, KOVO_POOL_OFF: '1', CI: 'true' }).kind, 'locked')
+  assert.equal(readLocalPoolLock({ ...quiet, KOVO_POOL_OFF: '1' }).kind, 'locked')
   assert.equal(readLocalPoolLock({ ...quiet, [LOCAL_EMERGENCY_ENV]: '1' }).kind, 'emergency')
   assert.equal(readLocalPoolLock({ ...quiet, [LOCAL_EMERGENCY_ENV]: 'yes' }).kind, 'locked')
   assert.equal(readLocalPoolLock({ KOVO_COMPUTE_POOL: OPEN }).kind, 'open')
@@ -62,6 +71,58 @@ test('a parked local is locked even under KOVO_POOL_OFF=1 / CI; only the emergen
     { stream: 'b', placement: { candidates: ['local', 'remote'], pinnedLocal: null } },
   ]
   assert.deepEqual(localOnlyJobs(pinned), ['a (dirty resume)'])
+})
+
+test('KOVO_POOL_OFF=1 keeps batch, dispatcher, post-job placement and offload local; CI alone changes nothing', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-pool-off-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'brief.md'), 'Read the report.\n')
+  const base = {
+    HOME: dir,
+    KOVO_STATE_DIR: dir,
+    KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
+    KOVO_COMPUTE_POOL: PARKED,
+  }
+  const off = { ...base, KOVO_POOL_OFF: '1' }
+  const ci = { ...base, CI: 'true' }
+  const { parseDispatchArgs } = await load('scripts/kovo-dispatch.mjs')
+  const dispatchPool = (env: object) =>
+    parseDispatchArgs(['--stream', 's', '--prompt-file', 'brief.md', '--mode', 'research'], {
+      cwd: dir,
+      env,
+    }).pool
+  const batchPool = (env: object) => parseBatchArgs(['--job', 'a=true'], { env }).pool
+  assert.deepEqual([dispatchPool(off), batchPool(off)], ['local', 'off'])
+  assert.deepEqual([dispatchPool(ci), batchPool(ci)], ['auto', 'auto'])
+  assert.deepEqual(
+    [isLocalNodeDisabled(undefined, off), isLocalNodeDisabled(undefined, ci)],
+    [false, true],
+  )
+
+  const lines: string[] = []
+  const say = (line: string) => void lines.push(line)
+  const noScheduler = (): never => assert.fail('the pool scheduler was spawned')
+  const where = withPostJobPlacement(
+    { stream: 's', branch: 'agents/s', localWorktree: dir },
+    POST_JOB_KIND.session,
+    { repoRoot: REPO_ROOT, env: off, say, spawnSync: noScheduler },
+    p => p.where,
+  )
+  assert.equal(where, 'local')
+  assert.match(lines.join('\n'), /KOVO_POOL_OFF=1/)
+  const outcome = runOffloadedPostJobCommand({
+    label: 'pool-off',
+    cwd: dir,
+    argv: ['true'],
+    writes: [],
+    jobKind: 'static-check',
+    timeoutMs: 1_000,
+    env: off,
+    runLocal: () => ({ status: 0, stdout: '', stderr: '' }),
+    scheduler: noScheduler,
+    say,
+  })
+  assert.equal(outcome.where === 'local' && outcome.route, 'pool_off')
 })
 
 function ports(pool: PreflightParsedOpts['pool'], locked: boolean): DispatchPreflightPorts {

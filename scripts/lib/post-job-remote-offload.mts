@@ -5,7 +5,7 @@
  *
  *  - `isLocalNodeDisabled`: the compute-pool registry (`KOVO_COMPUTE_POOL`, else
  *    `${KOVO_STATE_DIR:-~/.config/kovo}/compute-pool.json`, read through pool-registry `loadPoolConfig`) parks
- *    `local` (`disabled: true` or no `local` entry at all; the registry alone decides). `KOVO_POOL_OFF=1` / CI: never
+ *    `local` (`disabled: true` or no `local` entry at all; the registry alone decides). `KOVO_POOL_OFF=1`: never
  *    disabled (the pool is off, so this host is the only executor).
  *  - `runOffloadedPostJobCommand`: ONE routing decision, logged as
  *    `POST_JOB_OFFLOAD host=<node> cmd=<cmd> reason=<why>` on stderr. Local runs (`pool_off`, `local_enabled`, or

@@ -200,7 +200,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          and cmd jobs always wait.
                          --dry-run prints the topological wave plan and which jobs could start early.
   --batch <jobs.json>    Deprecated alias for --dag. Dry runs retain the JSON worker plan.
-  --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote. When compute-pool.json
+  --pool <mode>          auto (default; local under KOVO_POOL_OFF=1) | local | remote. When compute-pool.json
                          disables \`local\`, pool local or any local-only job fails closed (LOCAL_POOL_DISABLED, exit 2;
                          only the human KOVO_ALLOW_DEVBOX_LOCAL_EMERGENCY=1 env opens it): use --attach for input files.
   --post-job-pool <mode> auto (default, even with --pool local) | local | remote: pre-enqueue / preflight / review placement.
