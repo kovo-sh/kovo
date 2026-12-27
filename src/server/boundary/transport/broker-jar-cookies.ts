@@ -5,7 +5,11 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
-import { custodyCookieOfRecord, recordedDomainOf } from '../custody/session-snapshot-codec.ts'
+import {
+  custodyCookieOfRecord,
+  recordedDomainOf,
+  recordOfCustodyCookie,
+} from '../custody/session-snapshot-codec.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
@@ -178,9 +182,20 @@ function jarCleared(jar: Pick<SessionJar, 'cookies' | 'cleared'>, cookie: Custod
 }
 
 /**
+ * Whether a server write of `written` replaces the `held` vault cookie (`cookieCodec.merge`'s rule): the same slot (name,
+ * scope, path and CHIPS partition), or a held `Cookie` request pair, whose scope and partition were never observed. A
+ * same-name twin in another slot stays, as in a browser.
+ */
+function replacesVaultCookie(written: CustodyCookie, held: CustodyCookie): boolean {
+  if (held.name !== written.name || held.path !== written.path) return false
+  const slot = (cookie: CustodyCookie) => cookieCodec.jarKey(recordOfCustodyCookie(cookie))
+  return held.sameSite.kind === 'unknown' || slot(held) === slot(written)
+}
+
+/**
  * The cookies a browser holds for `persona`'s session at `target`, `HttpOnly` ones included: the vault's, overlaid with
  * `jar` under the hop merge's rule (`mergeHopCookies`). A server rotation (`jarCookieSupersedesVault`) replaces the vault
- * cookie at its own path, a jar cookie the vault outranks where it rides is left out, and a slot the server cleared is
+ * cookie of its own slot, a jar cookie the vault outranks where it rides is left out, and a slot the server cleared is
  * dropped. Every path is kept, and `Secure` / `SameSite` are left to the browser's own send-time decision.
  */
 export function overlaidPersonaCookies(
@@ -215,7 +230,7 @@ export function overlaidPersonaCookies(
     )
       continue
     live.push(cookie)
-    for (const v of riding) if (v.path === cookie.path) rotated.add(v)
+    for (const v of riding) if (replacesVaultCookie(cookie, v)) rotated.add(v)
   }
   return [...vault.filter(cookie => !rotated.has(cookie)), ...live]
 }

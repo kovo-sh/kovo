@@ -24,6 +24,10 @@ import {
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
+import {
+  overlaidPersonaCookies,
+  parseSetCookieHeaderEntries,
+} from '../src/server/boundary/transport/broker-jar-cookies.ts'
 import type { Grant, JarKeyScope } from '../src/server/boundary/transport/broker.ts'
 import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { roundCookieSourceOf } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
@@ -196,6 +200,62 @@ describe('effective cross-site cookies', () => {
     await h.hop([`sid=; Max-Age=0; ${ATTRS}; Partitioned`])
     assert.deepEqual(h.pairs(), [`sid=${VAULT}`])
   })
+
+  const plain = { name: 'sid', value: VAULT }
+  const chips = { name: 'sid', value: 'chips_value_0123456789', partitioned: true }
+  for (const vault of [
+    [plain, chips],
+    [chips, plain],
+  ])
+    for (const written of [plain, chips]) {
+      const [first] = vault
+      const label = (c: typeof plain) => (c === chips ? 'CHIPS' : 'unpartitioned')
+      test(`a rotation of the ${label(written)} cookie keeps its twin (${label(first!)} first)`, async () => {
+        const h = await harness(vault)
+        await h.hop([`sid=${ROTATED}; ${ATTRS}${written === chips ? '; Partitioned' : ''}`])
+        const { seeds, dropped } = crossSiteSeedCookies(h.effective(), h.target)
+        assert.deepEqual(dropped, [])
+        const seeded = seeds.map(c => [c.partitionKey === undefined ? 'plain' : 'chips', c.value])
+        assert.equal(seeded.length, 2, 'the stale value of the rotated cookie is gone')
+        assert.deepEqual(Object.fromEntries(seeded), {
+          plain: written === plain ? ROTATED : plain.value,
+          chips: written === chips ? ROTATED : chips.value,
+        })
+      })
+    }
+
+  test('a CHIPS rotation replaces a request-pair cookie, whose partition was never observed', async () => {
+    const h = await harness([{ ...plain, sameSite: undefined, issuedSameSite: undefined }])
+    await h.hop([`sid=${ROTATED}; ${ATTRS}; Partitioned`])
+    assert.deepEqual(h.pairs(), [`sid=${ROTATED}`])
+  })
+})
+
+test('a rotation of a host-only cookie keeps its `Domain` twin', () => {
+  const target = new URL('https://app.example.com')
+  const cookies = ['app.example.com', '.example.com'].map(domain => ({
+    ...{ name: 'sid', value: `vault_${domain}`, domain, path: '/', secure: true },
+    sameSite: 'None' as const,
+  }))
+  const persona = { authKind: 'login', session: { bundle: { cookies } } }
+  const [write] = parseSetCookieHeaderEntries(
+    { 'set-cookie': [`sid=${ROTATED}; ${ATTRS}`] },
+    target,
+  )
+  assert.ok(write)
+  const entry = { ...write.entry, vaultValueAtWrite: 'vault_app.example.com' }
+  const held = overlaidPersonaCookies(
+    persona as unknown as Parameters<typeof overlaidPersonaCookies>[0],
+    { cookies: new Map([[entry.key, entry]]), cleared: new Map() },
+    target,
+  )
+  assert.deepEqual(
+    held.map(c => [c.scope.kind, c.value]),
+    [
+      ['domain', 'vault_.example.com'],
+      ['host_only', ROTATED],
+    ],
+  )
 })
 
 describe('cross-site pages fail closed without a cookie', () => {
