@@ -137,7 +137,7 @@ function findingOwnership<B extends OwnedBranch>(
   repo: string,
   o: { readonly baseSha: string; readonly tip: string; readonly group: readonly B[] },
   findings: readonly GateFinding[],
-): TestOwnership<B> {
+): TestOwnership<B> | { readonly kind: 'all_own'; readonly reason: string } {
   let evidence: ReadonlyArray<LineEvidence<B>>
   try {
     evidence = lineEvidence(git, repo, o, findings)
@@ -153,8 +153,7 @@ function findingOwnership<B extends OwnedBranch>(
     ownerOfFile.set(f.file, (ownerOfFile.get(f.file) ?? new Set()).add(e.owner.name))
   }
   const plan = planOpusEjection(o.group, findings, { byBranch, unattributed: [] })
-  if (!plan.rest.length)
-    return { kind: 'ambiguous', reason: 'every member owns a finding', reach: [] }
+  if (!plan.rest.length) return { kind: 'all_own', reason: 'every member owns a finding' }
   const carried = plan.ejected.find(e => e.branch.carry)
   if (carried)
     return {
@@ -176,6 +175,7 @@ function findingOwnership<B extends OwnedBranch>(
 /**
  * What a red gate's own log says about its culprits (merge-batch-static-attribution reads it first):
  *  - `eject`: line evidence names the owners (`line`: the STATIC_EJECT telemetry; `note`: a blamed owner's row);
+ *  - `all_own`: line evidence blames every member, so nobody is healthy to re-gate apart (always so for a lone ticket);
  *  - `unnamed`: typecheck / static checks alone are red, but no line names one owner of every finding;
  *  - `not_static`: another phase failed, an infra fault, or no failed phase at all.
  */
@@ -187,7 +187,11 @@ export type LineOwnership<B> =
       readonly line: string
       readonly note: (b: B, files: readonly string[]) => string
     }
-  | { readonly kind: 'unnamed'; readonly phases: readonly string[]; readonly reason: string }
+  | {
+      readonly kind: 'all_own' | 'unnamed'
+      readonly phases: readonly string[]
+      readonly reason: string
+    }
   | { readonly kind: 'not_static'; readonly reason: string }
 
 /** The line-level owners of a red (non-MAIN_RED) typecheck / static-only gate (scripts/merge-batch.mjs). */
@@ -211,6 +215,8 @@ export function lineOwnership<B extends OwnedBranch>(
       const own = findingOwnership(git, repo, o, found.findings)
       if (own.kind === 'ambiguous')
         return { kind: 'unnamed', phases: found.phases, reason: own.reason }
+      if (own.kind === 'all_own')
+        return { kind: 'all_own', phases: found.phases, reason: own.reason }
       const names = own.owners.map(w => w.member.name).join(',')
       const at = found.findings.map(f => `${f.file}:${f.line}`).join(',')
       const phases = found.phases.join(';')

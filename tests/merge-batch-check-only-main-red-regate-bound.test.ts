@@ -9,7 +9,8 @@
  *
  * Correct behavior asserted: a check-only MAIN_RED either locks main (the drain then stops: BLOCKED_RED_LOCK,
  * and red-revert / fix-forward can start) or bounds the free re-queues. Clean twin: a static check that PASSES
- * on base is branch blame (GATE_FAILED), never MAIN_RED and never a lock.
+ * on base is branch blame (GATE_FAILED), never MAIN_RED and never a lock. The same verdict of a typecheck, and of a base
+ * re-run that never ran, is at the end.
  * Hermetic: real runMergeBatch over a temp git repo, fake gate and base re-runs (no network, no LLM).
  */
 import { test, type TestContext } from 'node:test'
@@ -22,6 +23,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
+const { RETRY_BUDGET } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-infra-verdict.mts')).href
+)
 const q = {
   ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href)),
   ...(await import(
@@ -75,12 +79,17 @@ function setup(t: TestContext) {
 }
 
 /** One merge-batch run whose gate fails ONLY the static phase (no failing test file named). */
-async function runOnce(env: ReturnType<typeof setup>, baseRed: boolean) {
+async function runOnce(
+  env: ReturnType<typeof setup>,
+  baseRed: boolean | 'unplaced',
+  log = `worker-gate: FAILED_PHASES=${PHASE}\n`,
+) {
   let gates = 0
+  const asked: string[] = []
   const gate = async () => {
     gates += 1
     const logPath = join(env.stateDir, `gate-${Date.now()}-${gates}.log`)
-    writeFileSync(logPath, `worker-gate: FAILED_PHASES=${PHASE}\n`)
+    writeFileSync(logPath, log)
     return { ok: false, logPath }
   }
   const realWrite = process.stderr.write
@@ -101,13 +110,15 @@ async function runOnce(env: ReturnType<typeof setup>, baseRed: boolean) {
         landingChecks: async () => ({ ok: true, reason: '' }),
         skipSync: true,
         rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
-        rerunChecksOnBase: async () => ({
-          kind: 'conclusive',
-          value: { failing: new Map([[PHASE, baseRed]]) },
-        }),
+        rerunChecksOnBase: async ({ phases }: { phases: readonly string[] }) => {
+          asked.push(...phases)
+          return baseRed === 'unplaced'
+            ? { kind: 'inconclusive', fault: 'unplaced', detail: 'no node' }
+            : { kind: 'conclusive', value: { failing: new Map(phases.map(p => [p, baseRed])) } }
+        },
       },
     )
-    return { s, gates }
+    return { s, gates, asked }
   } finally {
     process.stderr.write = realWrite
   }
@@ -153,4 +164,40 @@ test('clean twin: a static check passing on base is branch blame (GATE_FAILED), 
   const { s } = await runOnce(env, false)
   assert.equal(statusOf(s), 'GATE_FAILED')
   assert.ok(!existsSync(env.lockFile), 'a branch-caused check failure never locks main')
+})
+
+test('a base re-run no node took is charged to no head, however often it repeats', async t => {
+  const env = setup(t)
+  q.enqueueBranch({ branch: BRANCH, sha: env.sha }, { file: env.queueFile })
+  for (let i = 0; i <= RETRY_BUDGET; i += 1) {
+    const claimed = q.dequeueReadyBatch({ file: env.queueFile, soloSlots: 4 })
+    assert.equal(claimed.length, 1, `cycle ${i}: still queued`)
+    const { s } = await runOnce(env, 'unplaced')
+    assert.equal(statusOf(s), 'GATE_UNAVAILABLE')
+    q.applyBatchResults(claimed, s.results, { file: env.queueFile, mainSha: env.sha })
+  }
+  const e = q.readQueue(env.queueFile).entries.find((x: { branch: string }) => x.branch === BRANCH)
+  assert.equal(e.state, 'queued', JSON.stringify(e))
+})
+
+const tscLog = (file: string) =>
+  `== typecheck\n${file}(1,14): error TS2322: Type 'number' is not assignable.\n\n` +
+  `== phase summary\nworker-gate: FAILED_PHASES=typecheck\n`
+
+test("type errors in a line the ticket never changed: main's own lock main, else the ticket's", async t => {
+  const red = setup(t)
+  const onRed = await runOnce(red, true, tscLog('src/lib.ts'))
+  assert.equal(statusOf(onRed.s), 'MAIN_RED')
+  assert.ok(existsSync(red.lockFile), 'a main that fails its own typecheck is locked')
+
+  const green = setup(t)
+  const onGreen = await runOnce(green, false, tscLog('src/lib.ts'))
+  assert.deepEqual([statusOf(onGreen.s), onGreen.asked], ['GATE_FAILED', ['typecheck']])
+  assert.ok(!existsSync(green.lockFile))
+})
+
+test('type errors in a line the ticket wrote are its own: main is never asked', async t => {
+  const env = setup(t)
+  const { s, asked } = await runOnce(env, true, tscLog(`${BRANCH}.md`))
+  assert.deepEqual([statusOf(s), asked], ['GATE_FAILED', []])
 })

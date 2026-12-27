@@ -115,8 +115,12 @@ test('4. MAIN_RED classifier: absent / unreadable / empty gate log -> MAIN_RED_U
   const empty = join(dir, 'empty.log')
   writeFileSync(empty, '  \n')
   for (const logPath of ['', join(dir, 'gone.log'), dir, empty]) {
-    const v = await classifier.classify({ baseSha: 'a'.repeat(40), logPath })
-    assert.equal(v.inconclusive, true, logPath)
+    const v = await classifier.classify({
+      baseSha: 'a'.repeat(40),
+      logPath,
+      typecheck: 'rerun',
+    })
+    assert.equal(v.unknown, 'no_verdict', logPath)
     assert.equal(v.mainRed, false, logPath)
     assert.ok(v.note.startsWith(`${MAIN_RED_UNKNOWN}: gate log`), v.note)
   }
