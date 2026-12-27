@@ -750,19 +750,23 @@ const foldOneToOne = (v: string): string =>
     return folded.length === 1 ? folded : ch
   }).join('')
 
-/** A whole `..` path segment, up to a separator or a path-parameter / truncation delimiter; `v1..v2` is a flat name. */
+/**
+ * A whole `..` path segment (or `..;`, an empty path parameter), ended by a separator or the end of the value. Any other
+ * character makes it a flat name: `v1..v2`, `..#1`, `.. drafts`, or a name whose next letter is still percent-encoded.
+ */
 const namesParentSegment = (path: string): boolean =>
   // @syntactic-regex: rfc RFC 3986 §3.3 path separators and dot segments
-  /(?:^|[\\/])\.\.(?=$|[\\/;?#%\s\p{Cc}])/u.test(path)
+  /(?:^|[\\/])\.\.;?(?=$|[\\/])/.test(path)
 
 /**
  * A parent-directory segment as sent, or after wire decoding (backslash/unicode + percent) with one-to-one folds and
  * invisible characters removed. `....//` and `..././` also count: each is a `../` once a server deletes `../` a single time.
+ * The deletion must leave `..` before a separator (the appended `.` is no end of value): a folder `..../` stays flat.
  */
 const carriesParentTraversal = (v: string): boolean =>
   [v, stripZeroWidthAndInvisible(foldOneToOne(decodeWire(v, true, false, true).decoded))]
     .map(reading => reading.trim())
-    .flatMap(path => [path, path.replaceAll('../', '').replaceAll('..\\', '')])
+    .flatMap(path => [path, `${path.replaceAll('../', '').replaceAll('..\\', '')}.`])
     .some(namesParentSegment)
 
 /**
