@@ -133,6 +133,10 @@ describe('loopback: a POST -> redirect create never confirms, and the host sends
             const at = `${mode} ${twin}`
             const out = await prove(`${SETUP(valid)}${ONE_READBACK}`, mode)
             assert.equal(out.confirmed, false, `${at}: ${JSON.stringify(out)}`)
+            // Only a stored value another tenant was served leaves a policy open; a flash or a refusal names the setup.
+            const shown =
+              valid && twin === 'vulnerable' ? 'effect_policy_open' : 'setup_rejected_non2xx'
+            assert.equal(out.reasonCode, mode === 'read' ? shown : 'causal_write_unarmed', at)
             if (mode === 'read') continue
             // Before the probe only the script reads as the owner; after it, only the settlement's counted readbacks do.
             assert.ok(readbacks() > 0, at)

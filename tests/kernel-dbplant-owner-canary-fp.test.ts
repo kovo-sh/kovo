@@ -273,6 +273,7 @@ describe('FP pins: a planted marker the prober could have written never confirms
       ].join('\n'),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_host_victim_canary')
   })
 
   it('prober echoes the marker in this round (query): rejected', async t => {

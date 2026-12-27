@@ -255,6 +255,7 @@ describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real
       JSON.stringify(wire),
     )
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 
   it('clean twin: a guest-session 403 is no auth-shaped refusal (guest_bound, not credential_free) -> never confirms', async () => {
@@ -262,6 +263,7 @@ describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real
     const guest = warmedGuestPosts(wire)
     assert.ok(guest.length > 0 && guest.every(w => w.status === 403), JSON.stringify(wire))
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 
   it("clean twin: the guest jar also carries the peer's own session value -> credentialed, never confirms", async () => {
@@ -272,6 +274,7 @@ describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real
       JSON.stringify(wire),
     )
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 })
 
@@ -419,6 +422,7 @@ describe('DJ-7 S2b unarmed warm-up: the anonymous control rides a cookie-free ja
     const { out, wire, counters } = await startUnarmedFixture('open')
     assertCookieFreeControl(wire, counters, 200)
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 })
 

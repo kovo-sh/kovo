@@ -165,6 +165,7 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
         timeoutMs: 4_000,
       })
       assert.equal(forced.confirmed, false, 'clean twin: 0 FP')
+      assert.equal(forced.reasonCode, 'probe_not_ok_or_empty_data')
     }
   })
 

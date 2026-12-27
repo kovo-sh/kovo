@@ -253,6 +253,7 @@ describe('DJ-GFT F1 clean_twin_negative_control: host-attested platformScope rej
         assert.equal(roleOf(retest), 'superadmin', 'live / retest parity')
         const { out, relation } = await proveRead(t, live, 'owner_b', 'ops_a')
         assert.equal(out.confirmed, false, JSON.stringify(out))
+        assert.equal(out.reasonCode, 'prober_platform_scope')
         rejects(relation, 'prober_platform_scope')
       })
     })

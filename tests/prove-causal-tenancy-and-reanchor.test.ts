@@ -196,6 +196,7 @@ test('afterRead arm clean twin: the denied cross-tenant write leaves the replaye
   const h = await harness(t, 'clean')
   const out = await h.prove(WRITE_NO_AFTER_READ, 'write')
   assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
   assert.ok(h.counter('coding_prove.after_read_replay.replayed') >= 1)
 })
 

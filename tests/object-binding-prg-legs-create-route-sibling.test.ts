@@ -191,6 +191,7 @@ describe('PRG two-create differential injectivity witness (P38)', () => {
     it(`negative control (${twin}): a board page never binds, even beside a second create`, async t => {
       const out = await run(t, twin, 'minted')
       assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'effect_policy_open')
     })
   }
 })

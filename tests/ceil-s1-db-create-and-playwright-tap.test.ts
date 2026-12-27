@@ -38,6 +38,7 @@ describe('DRAW: a form-encoded email canary has the same carriers as its plainte
   await kovo.http('principal_b', { method: 'POST', url: '/board', form: { title: c } });`
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script: emailCreate(echo) })
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     assert.ok(count(r, 'db_canary_locate.owner_ambiguous') >= 1, dump(r))
     assert.equal(count(r, 'db_row_bracket.not_opened.peerless'), 0, dump(r))
     assert.equal(count(r, 'db_row_bracket.opened'), 0, dump(r))

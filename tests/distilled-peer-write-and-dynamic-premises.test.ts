@@ -170,6 +170,7 @@ describe('prove host: equal-rank same-tenant peer write settles with its mutatio
   it('clean twin: the equal-rank peer is denied (403), rejects (0 FP)', async t => {
     const out = await proveWrite(t, 'clean', 'user_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   it('an elevated org admin writing the member note never confirms', async t => {

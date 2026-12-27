@@ -204,6 +204,7 @@ describe('collection probe over a DB-adopted embedded-marker row (untouched kern
     const { host } = adoptedHost(app.origin)
     const out = await runList(host)
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data')
   })
 
   it('0 FP: anonymous also lists the adopted row (public), never a tenancy leak', async t => {

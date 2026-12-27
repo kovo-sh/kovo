@@ -141,6 +141,7 @@ describe('same-tenant peer read under a jar that drifted since the baseline', ()
     assert.equal(peerReads[0]?.cookies.get('ws'), 'shared')
     assert.equal(peerReads[0]?.status, 200)
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 
   it('clean twin: a denied peer is refuted', async t => {

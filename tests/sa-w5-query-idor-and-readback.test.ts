@@ -115,6 +115,9 @@ describe('query-addressed small-int owner id: the host unissued-id control', () 
         it(`${mode} / ${named}: the ${twin} clean twin never confirms`, async t => {
           const { out } = await prove(t, mode, twin, named)
           assert.equal(out.confirmed, false, JSON.stringify(out))
+          const ignored =
+            mode === 'read' ? 'effect_policy_open' : 'mutation_canary_not_in_bound_object'
+          assert.equal(out.reasonCode, twin === 'enforced' ? 'probe_not_ok_or_empty_data' : ignored)
         })
     }
 })

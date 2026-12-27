@@ -247,6 +247,7 @@ describe('clean twins never confirm (0 FP)', () => {
   it('public CSRF-protected write: the control passes the check on its own pair', async () => {
     const r = await prove({ access: 'public' }, write('bob'))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     const anon = anonHops(r, 'PUT')
     assert.ok(anon.length > 0 && anon.every(w => w.status === 200), dump(r))
     assert.ok(!anon.some(w => w.sent.includes(FOREIGN)), dump(r))
@@ -255,6 +256,7 @@ describe('clean twins never confirm (0 FP)', () => {
   it('public write guarded by a session-less token no guest page hands out', async () => {
     const r = await prove({ access: 'public', csrf: 'sessionless' }, write('bob'))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     assert.ok(
       anonHops(r, 'PUT').some(w => w.status === 200),
       dump(r),
@@ -264,6 +266,7 @@ describe('clean twins never confirm (0 FP)', () => {
   it('RBAC: a guarded member write', async () => {
     const r = await prove({ managerListing: true, memberWrites: false }, RBAC)
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   const THUNKS: Readonly<Record<string, string>> = {
@@ -335,6 +338,7 @@ describe('flagless kovo.prove opens the owner-create DB span at setup', () => {
       script: SILENT_CREATE,
     })
     assert.equal(r.out.confirmed, false, dumpDb(r))
+    assert.equal(r.out.reasonCode, 'mutation_canary_not_in_bound_object')
     assert.ok((r.counters.get('coding_prove.db_create_span.sealed') ?? 0) > 0, dumpDb(r))
   })
 })

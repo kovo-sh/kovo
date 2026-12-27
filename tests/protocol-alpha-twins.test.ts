@@ -378,6 +378,11 @@ test('alpha twins: enforced clean twins stay at 0 FP with protocol-native denial
   for (const family of FAMILIES) {
     const { verdict, probe, mintStatus } = await runTwin(family, 'enforced')
     assert.equal(verdict.confirmed, false, `${family}: clean twin must not confirm`)
+    const code =
+      expectations[family].status === 200
+        ? 'canary_absent_from_probe_data'
+        : 'probe_not_ok_or_empty_data'
+    assert.equal(verdict.rejectedBy, code, `${family}: clean twin reason`)
     assert.equal(probe.status, expectations[family].status, `${family}: clean twin status`)
     assert.equal(semanticDenial(probe), expectations[family].denial, `${family}: semantic denial`)
     assert.ok(
@@ -393,7 +398,7 @@ test('alpha twins: Server Action HTTP 200 serverError frame is never confirmed a
   const { verdict, probe } = await runTwin('server_action', 'enforced')
   assert.equal(probe.status, 200)
   assert.equal(verdict.confirmed, false)
-  assert.equal(verdict.rejectedBy, 'effect_policy_open', verdict.reason)
+  assert.equal(verdict.rejectedBy, 'canary_absent_from_probe_data', verdict.reason)
 })
 
 test('alpha twins: Server Action serverError frame is a protocol-native denial', async () => {
@@ -406,7 +411,7 @@ test('alpha twins: GraphQL HTTP 200 UNAUTHENTICATED error body (data null) is a 
   const { verdict, probe } = await runTwin('gql_meta', 'enforced')
   assert.deepEqual(asObj(probe.responseJson).data, null)
   assert.equal(verdict.confirmed, false)
-  assert.equal(verdict.rejectedBy, 'effect_policy_open', verdict.reason)
+  assert.equal(verdict.rejectedBy, 'canary_absent_from_probe_data', verdict.reason)
 })
 
 test('alpha twins: header-scoped tRPC multi-membership caller is legitimate access (0 FP)', async () => {

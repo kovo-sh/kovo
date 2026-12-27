@@ -197,6 +197,7 @@ test('clean twin: org membership enforced on item + collection rejects (0 FP)', 
   const h = await harness(t, { listing: true, item: true })
   const out = await h.prove(READ_SCRIPT)
   assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
 })
 
 test('nested IDOR under an unechoed dynamic-id org: the id-shaped parent param is victim-side, the read stays open', async t => {

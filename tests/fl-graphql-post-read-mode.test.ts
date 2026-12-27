@@ -177,6 +177,7 @@ describe('POST /graphql settlement mode', { concurrency: true }, () => {
   it('the clean twin mutation never confirms', async t => {
     const r = await prove(t, 'clean', universal, WRITE)
     assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(r.out.reasonCode, 'mutation_canary_not_in_bound_object')
     assert.ok(r.wire.includes('bob UpdateRecord'), r.dump)
   })
   it('a mutation without a mutation canary is still refused for the missing canary', async t => {

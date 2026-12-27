@@ -117,6 +117,7 @@ describe('same-tenant peer write: the anonymous control and its sealed arm ident
     for (const guestSession of [false, true]) {
       const { out, brief } = await provePeerWrite(t, { guestSession, ownerChecked: true })
       assert.equal(out.confirmed, false, brief)
+      assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
     }
   })
 })

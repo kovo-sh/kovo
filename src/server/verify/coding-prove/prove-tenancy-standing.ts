@@ -13,6 +13,7 @@ import {
   type TenantBoundaryRejectCode,
   type TenantHierarchyAttestation,
 } from '../../kernel/support/tenant-boundary-relation.ts'
+import { binaryExportPresence } from '../../kernel/support/response-leaves.ts'
 import { isAnonExchange } from '../../kernel/support/tenant-identity.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
@@ -53,7 +54,14 @@ export interface TenancyStandingRound {
   readonly exchanges: readonly RecordedProveExchange[]
 }
 
-const shows = (e: RecordedProveExchange, value: string): boolean => e.responseBody.includes(value)
+/** The response serves `value`: in its text, or in a text leaf of a ZIP / PDF export the broker holds as raw bytes. */
+const shows = (e: RecordedProveExchange, value: string): boolean =>
+  e.responseBody.includes(value) || binaryExportPresence(e.binaryCustody, value) === 'present'
+
+/** The whole response was read and lacks `value`: raw bytes prove that only as a fully decoded export. */
+const isAbsenceSeen = (e: RecordedProveExchange, value: string | null): boolean =>
+  e.binaryCustody === undefined ||
+  (value !== null && binaryExportPresence(e.binaryCustody, value) === 'absent')
 
 /** A `kovo.ws` conversation the target opened: its handshake answered `101` (RFC 6455 section 4.2.2), its frames the rest. */
 const isOpenedSocket = (e: RecordedProveExchange): boolean => e.method === 'WS' && e.status === 101
@@ -84,7 +92,7 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   if (mode === 'read') {
     if (victimCanary === null || !shows(probe, victimCanary))
-      return probe.binaryCustody === undefined
+      return isAbsenceSeen(probe, victimCanary)
         ? 'canary_absent_from_probe_data'
         : 'canary_absence_unobservable'
     const isPublic = exchanges.some(

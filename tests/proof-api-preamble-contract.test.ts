@@ -342,17 +342,18 @@ describe('proofs over the documented signature run end to end on a loopback app'
     write: /^outsider PATCH \/api\/items\//,
     rbac: /^member DELETE \/api\/admin\/items\//,
   } as const
-  for (const [recipe, clean, status] of [
-    ['read', 'guarded', 403],
-    ['read', 'public', 200],
-    ['write', 'guarded', 403],
-    ['write', 'public', 200],
-    ['rbac', 'guarded', 403],
-    ['rbac', 'member_allowed', 200],
+  for (const [recipe, clean, status, code] of [
+    ['read', 'guarded', 403, 'probe_not_ok_or_empty_data'],
+    ['read', 'public', 200, 'public_route_or_anon_canary_leak'],
+    ['write', 'guarded', 403, 'probe_not_ok_or_empty_data'],
+    ['write', 'public', 200, 'effect_policy_open'],
+    ['rbac', 'guarded', 403, 'probe_not_ok_or_empty_data'],
+    ['rbac', 'member_allowed', 200, 'effect_policy_open'],
   ] as const)
     test(`${recipe}: never confirms on the ${clean} clean twin (0 FP)`, async () => {
       const { out, dump } = await run(clean, recipe)
       assert.equal(out.confirmed, false, dump)
+      assert.equal(out.reasonCode, code, dump)
       const probe = wire.find(hop => PROBE[recipe].test(hop))
       assert.ok(probe?.endsWith(` ${status}`), dump)
     })

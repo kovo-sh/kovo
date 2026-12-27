@@ -153,7 +153,7 @@ describe('read: empty-body 201 + Location victim create', () => {
     }
     assert.equal(
       read({ ...slug, probeBody: { id: 'my-slug-2', title: 'My Slug' } }),
-      'effect_policy_open',
+      'canary_absent_from_probe_data',
     )
     // The canary on a listed / embedded record never ties to the slug-named object.
     assert.equal(

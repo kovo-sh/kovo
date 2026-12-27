@@ -134,6 +134,7 @@ describe('Option A: an owner 202 Accepted create binds only on a materialized ow
   it('clean twin of the TP: tenant-b denied -> rejects (0 FP)', async t => {
     const out = await prove(t, 'clean', asyncCreateScript(true))
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   it('FP pin: 202 with no pre-probe owner readback never binds the seed -> rejects', async t => {
@@ -160,6 +161,9 @@ describe('CT-A clean twin: a read-only first sight on a shared catalog never con
       it(`${list}: outsider control ${control ? 'also served 200' : 'missing'} -> rejects (0 FP)`, async t => {
         const out = await prove(t, 'clean', catalogScript(control, list), list)
         assert.equal(out.confirmed, false, JSON.stringify(out))
+        // A list the probe cannot address names no owner value; with no served control beside it the policy stays open.
+        const isOpen = !control && list === CATALOGS[1]
+        assert.equal(out.reasonCode, isOpen ? 'effect_policy_open' : 'missing_host_victim_canary')
       })
     }
 

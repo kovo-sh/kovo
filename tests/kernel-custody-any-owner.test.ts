@@ -247,7 +247,7 @@ test('FP: a masked or low-entropy value is never a held secret', () => {
     'prb',
     ex('prb', 'GET', '/api/integrations/731/export', 'member_a', 200, masked),
   )
-  assert.equal(round(xs), 'effect_policy_open')
+  assert.equal(round(xs), 'canary_absent_from_probe_data')
   const weak = 'hook-7'
   const w = heldRound().map(x => ({ ...x, body: x.body.replaceAll(SECRET, weak) }))
   assert.equal(round(w, { canary: weak }), 'effect_policy_open')

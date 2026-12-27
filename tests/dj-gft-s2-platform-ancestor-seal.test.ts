@@ -251,6 +251,7 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
     const root: Declared = { ...ADMIN_A, handle: 'root_a', roleLabel: 'superadmin' }
     const { out, relation } = await proveRead(t, [OWNER_B, root], 'owner_b', 'root_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'prober_platform_scope')
     rejects(relation, 'prober_platform_scope')
   })
 
@@ -268,6 +269,7 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
     )
     const { out, relation } = await proveRead(t, [OWNER_B, shadowed], 'owner_b', 'ops_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'prober_platform_scope')
     rejects(relation, 'prober_platform_scope')
   })
 
@@ -292,6 +294,7 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_tenant_ancestor', () => 
     const declared = [ownerIn('branch-b', 'head-office'), adminIn('head-office')]
     const { out, relation, hierarchy } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'prober_tenant_ancestor')
     rejects(relation, 'prober_tenant_ancestor')
     assert.deepEqual(hierarchy, HEAD_OFFICE)
     // The capsule carries the sealed edge verbatim and hydrates the identical seal.
@@ -315,6 +318,7 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_tenant_ancestor', () => 
     ]
     const { out, relation, hierarchy } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'prober_tenant_ancestor')
     rejects(relation, 'prober_tenant_ancestor')
     assert.deepEqual(hierarchy.kind === 'sealed' && hierarchy.parentsOf.get('branch-b'), [
       'hq-a',
@@ -326,6 +330,7 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_tenant_ancestor', () => 
     const declared = [ownerIn('Acme_Corp', 'HQ_Org'), adminIn('hq_org')]
     const { out, relation } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'prober_tenant_ancestor')
     rejects(relation, 'prober_tenant_ancestor')
   })
 
@@ -333,6 +338,7 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_tenant_ancestor', () => 
     const declared = [ownerIn('tenant-a', 'tenant-b'), adminIn('tenant-b', 'tenant-a')]
     const { out, relation } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'prober_tenant_ancestor')
     rejects(relation, 'prober_tenant_ancestor')
     assert.match(relation.kind === 'rejected' ? relation.detail : '', /cycle/)
   })

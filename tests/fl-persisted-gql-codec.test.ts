@@ -197,6 +197,7 @@ describe('FL-PERSISTED-GQL-CODEC: persisted named-operation GraphQL envelopes', 
   it('clean twin: a 200 {"data":null,"errors":[...]} refusal is strict 0 FP', async t => {
     const out = await prove(t, 'clean')
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data')
     const refusal = decodeProtocolResponse(
       gqlPost({ operationName: 'GetRecord', variables: { id: 'r1' } }),
       { status: 200, json: { data: null, errors: [{ message: 'Forbidden' }] } },

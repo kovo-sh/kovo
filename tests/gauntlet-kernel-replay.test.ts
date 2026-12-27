@@ -333,7 +333,7 @@ test('query-token-selector-bola: `?q=ID <pk>` and `?copy_record=<pk>` confirm; t
   // The tenant-scoped search answers an empty result list; the foreign `copy_record` answers 403.
   assert.equal(
     await queryTokenSelector('clean_twin', 'q'),
-    'effect_policy_open: effect_policy_open: no_owner_canary_in_probe',
+    'canary_absent_from_probe_data: canary_absent_from_probe_data: no_owner_canary_in_probe',
   )
   rejectedWith(await queryTokenSelector('clean_twin', 'copy'), 'probe_not_ok_or_empty_data')
 })

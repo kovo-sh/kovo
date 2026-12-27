@@ -75,6 +75,7 @@ describe('a charset mislabeled as Content-Encoding', () => {
     const { out, peerRead } = await prove(t, true, 'utf-8')
     assert.equal(peerRead, true, 'the probe reached the wire')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   it('a coding nobody can undo is still never evidence', async t => {

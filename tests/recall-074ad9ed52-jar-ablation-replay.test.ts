@@ -215,6 +215,8 @@ describe('write and delete rounds whose owner jar drifts between the readbacks',
     for (const twin of Object.keys(lastRead) as (keyof typeof lastRead)[]) {
       const { out, ownerReads } = await run(twin)
       assert.equal(out.confirmed, false, `${twin}: ${brief(out)}`)
+      const code = twin.startsWith('delete_') ? 'delete_probe_zero_affected' : 'effect_policy_open'
+      assert.equal(out.reasonCode, code, twin)
       if (lastRead[twin] !== null) assert.equal(ownerReads.at(-1)?.status, lastRead[twin], twin)
     }
   })

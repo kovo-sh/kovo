@@ -113,7 +113,7 @@ describe('a wire fact that answers the claim names itself', () => {
   })
   it('a read that never shows the owner value; lossy bytes prove no absence', () => {
     assert.equal(code({ probe: probe({}) }), 'canary_absent_from_probe_data')
-    const binaryCustody = {} as NonNullable<RecordedProveExchange['binaryCustody']>
+    const binaryCustody = { bodyBase64: 'AAEC', truncated: false }
     assert.equal(code({ probe: probe({ binaryCustody }) }), 'canary_absence_unobservable')
   })
   it('an object the anonymous control was served too; a refused control leaves it open', () => {

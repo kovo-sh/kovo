@@ -160,7 +160,7 @@ test('public / shared search catalog entry rejects exactly like the unfiltered l
 test('clean twin: tenant-scoped search returning only the prober items rejects (0 FP)', () => {
   const v = judgeRecordedTenancy(searchRead({ probePath: `${LIST}?q=movie`, listed: [proberItem] }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'effect_policy_open')
+  assert.equal(v.rejectedBy, 'canary_absent_from_probe_data')
 })
 
 test('search read stays out of the seed-collection path even with a served or different-query control', () => {

@@ -145,6 +145,7 @@ describe('(1) a kovo.fork round settles on the fork its probe ran in', () => {
   test('clean twin: the enforcing app never confirms, and its fork is disposed too (0 FP)', async t => {
     const { out, live, forks, disposed } = await forkedRead(t, true)
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
     assert.ok(forks[0]?.wire.includes('attacker GET 404'), forks[0]?.wire.join(', '))
     assert.deepEqual(live.wire, [])
     assert.equal(disposed.length, forks.length)

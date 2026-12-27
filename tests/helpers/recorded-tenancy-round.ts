@@ -13,6 +13,7 @@ import {
   type TenancyCanaryVerdict,
 } from '../../src/server/kernel/index.ts'
 import { evaluateAnonymousPrivateRead } from '../../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { binaryExportPresence } from '../../src/server/kernel/support/response-leaves.ts'
 import { rejectVerdict } from '../../src/server/kernel/support/tenancy-verdict.ts'
 import { isAnonExchange } from '../../src/server/kernel/support/tenant-identity.ts'
 import { EFFECT_POLICY_OPEN } from '../../src/server/core/ports/reject-reason-codes.ts'
@@ -53,16 +54,30 @@ function judgeOnEffectCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     kind: 'unattested',
     persona: probe.actorPersona ?? '',
   })
+  // As the standing settlement reads it (a hand-built round may record the decoded body alone).
+  const canary = input.victimCanary ?? ''
+  const exported = binaryExportPresence(probe.responseBinary, canary)
+  const isShown =
+    mode !== 'read' ||
+    [probe.responseBody ?? '', JSON.stringify(probe.responseJson ?? '')].some(b =>
+      b.includes(canary),
+    ) ||
+    exported === 'present'
+  const unshown =
+    probe.responseBinary && exported !== 'absent'
+      ? 'canary_absence_unobservable'
+      : 'canary_absent_from_probe_data'
+  const open = (reason: string) =>
+    isShown ? rejected(EFFECT_POLICY_OPEN, reason) : rejected(unshown, reason)
   if (build.kind !== 'input') {
     // The standing settlement (`prove-tenancy-standing.ts`): a probe the target never served leaves no policy open.
     const isServed =
       isHttp2xx(probe.status) ||
       (mode !== 'read' && exchangeIsPostRedirectGet({ ...probe, requestBody: null }))
-    const code = isServed ? EFFECT_POLICY_OPEN : 'probe_not_ok_or_empty_data'
-    return rejected(code, build.reason)
+    return isServed ? open(build.reason) : rejected('probe_not_ok_or_empty_data', build.reason)
   }
   const settled = settleAuthzEffect(build.input)
-  if (settled.kind === 'effect_policy_open') return rejected(EFFECT_POLICY_OPEN, settled.reason)
+  if (settled.kind === 'effect_policy_open') return open(settled.reason)
   const { verdict } = settled
   return verdict.confirmed
     ? { ...rejected('confirmed', verdict.reason), confirmed: true, rejectedBy: null }

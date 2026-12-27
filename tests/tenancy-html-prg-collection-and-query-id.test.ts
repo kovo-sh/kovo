@@ -238,7 +238,7 @@ describe('1c query-carried created id', () => {
     const p = '/tenant-a/items?page=4'
     assert.equal(
       readVerdict(listRound(p, '/tenant-a/items', { probe: { path: p, html: page('mine') } })),
-      'effect_policy_open',
+      'canary_absent_from_probe_data',
     )
   })
   it('a missing, canary-carrying, pre-create or multi-parameter baseline never binds', () => {

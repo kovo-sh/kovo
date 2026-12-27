@@ -183,6 +183,7 @@ describe('C78-W1A clean twin: 0 FP across host-order variants', () => {
     for (const [label, spans] of variants) {
       const v = verdict(spans, { probe: denied })
       assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'probe_not_ok_or_empty_data')
     }
   })
 })

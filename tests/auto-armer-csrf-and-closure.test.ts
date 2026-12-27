@@ -212,6 +212,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
       script: writeScript(),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
     const anon = anonWrites(wire)
     assert.ok(anon.length > 0, `host sent the anonymous write control: ${JSON.stringify(wire)}`)
     assert.ok(
@@ -272,6 +273,7 @@ describe('C104b Change 2 credential-free redirect closure', () => {
       script: readScript,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak')
     const counters = rt.counters()
     assert.ok(
       (counters['coding_prove.anon_control.redirect_closure_reprobed'] ?? 0) > 0,

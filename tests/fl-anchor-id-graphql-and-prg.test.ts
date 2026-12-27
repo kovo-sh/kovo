@@ -137,6 +137,7 @@ describe('nested GraphQL create anchor: data.<op>.id binds the created object', 
     const origin = await startGraphql(t, 'clean')
     const { out } = await runScript(t, origin, gqlPersonas, gqlScript)
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data')
   })
   it('negative control: an echoed parent id the create never minted never binds', async t => {
     const origin = await startGraphql(t, 'unbound')
@@ -230,6 +231,7 @@ describe('PRG 303 Location create anchor: host owner readback binds the created 
     const app = await startConsole(t, 'clean')
     const { out } = await runScript(t, app.origin, prgPersonas, prgScript)
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'setup_rejected_non2xx')
   })
   it('negative control: an unrelated 303 Location never confirms', async t => {
     const app = await startConsole(t, 'unrelated')
@@ -326,6 +328,7 @@ describe('PRG 302 change-page create: a static nav link at the id slot hides no 
     const app = await startAdmin(t, 'clean')
     const { out } = await runScript(t, app.origin, prgPersonas, adminScript('clean'))
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'setup_rejected_non2xx')
   })
   for (const twin of ['board', 'slug-board'] as const) {
     it(`negative control (${twin}): a board page linking sibling records never confirms`, async t => {

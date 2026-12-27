@@ -109,6 +109,7 @@ describe('prove host: equal-rank same-tenant peerIsolation wiring', () => {
   it('clean twin: the equal-rank peer is denied (403), rejects (0 FP)', async t => {
     const { out } = await proveOn(t, 'clean', 'user_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   it('org-wide shared collection lists the note: an open policy, never confirmed (0 FP)', async t => {

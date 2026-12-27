@@ -340,6 +340,7 @@ describe('user.loginAs round bridge', () => {
       ${READ_TAIL}`,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'unauth_probe_not_credential_free')
   })
 
   it('persona_login / user.secret fail closed without a bound host vault', async () => {

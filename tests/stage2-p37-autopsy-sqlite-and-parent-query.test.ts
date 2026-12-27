@@ -137,6 +137,7 @@ describe('(2) the prober listing refuter under a kept query', () => {
     const arms = [...r.counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
     assert.deepEqual(arms, ['coding_prove.prober_listing.replayed'], dump(r))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
   })
 })
 
