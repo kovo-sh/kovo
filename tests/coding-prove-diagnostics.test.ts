@@ -279,7 +279,8 @@ describe('structured rejection diagnostics', () => {
       targetPath: '/api/records/101',
       script: `
         const canary = kovo.mint('victimCanary')
-        const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary, slug: 'fixed-slug' } }))
+        const created = await kovo.setup(() =>
+          kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary, slug: 'fixed-slug' } }))
         console.log('created', created.status)
         afterEach(async () => { await kovo.user('victim').fetch('/api/records/101', { method: 'DELETE' }) })
         await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'x', slug: 'y' } })
@@ -445,7 +446,9 @@ describe('protocol-faithful ensureAnonControl', () => {
       oracle: 'intra_tenant_rbac',
       script: `
         const c = kovo.mint('mutationCanary')
-        await kovo.probe(() => kovo.user('bob').fetch('/act', { method: 'POST', headers: { 'Next-Action': 'act_1', authorization: 'Bearer script-set' }, json: { id: 'r-9', note: c } }))
+        await kovo.probe(() =>
+          kovo.user('bob').fetch('/act', {
+          method: 'POST', headers: { 'Next-Action': 'act_1', authorization: 'Bearer script-set' }, json: { id: 'r-9', note: c } }))
       `,
     })
     // The RBAC round warms its control jar first (a credential-free `GET`); the control replays the probe's `POST`.

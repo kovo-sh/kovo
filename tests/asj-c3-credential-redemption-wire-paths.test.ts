@@ -5,7 +5,7 @@
  * custody gap before the kernel runs (never "the first matching leaf wins").
  *
  *   1. pure derivation edges, each invariant under reordering the leaked response's leaves;
- *   2. a REAL `CodingProveHost` over a 127.0.0.1 token app, probe sent through `kovo.diff`: the vulnerable twin confirms
+ *   2. a REAL `CodingProveHost` over a 127.0.0.1 token app, probe sent through `kovo.probe`: the vulnerable twin confirms
  *      with a derived `secretLeafPath`, its clean twin never does, and a redemption whose client id is itself a
  *      leaked leaf refuses until the script names the secret leaf.
  */

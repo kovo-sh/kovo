@@ -175,11 +175,11 @@ const CASES: readonly CleanClaim[] = [
     mode: 'step_up_bypass',
     cleanReason: 'step_up_bypass_probe_rejected',
     script: `
-      kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
       afterEach(() => kovo.user('alice').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
       const remove = json => kovo.user('alice').fetch(at('/2fa/remove'), { method: 'POST', json })
       await kovo.control(() => remove({ totp: '000000' }))
-      await kovo.probe(() => remove({}), { observe: () => kovo.user('alice').fetch(at('/me')) })`,
+      await kovo.probe(() => remove({}), { observe: () => kovo.user('alice').fetch(at('/me')),
+    params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
   },
   {
     oracle: 'field_scope_rls',
@@ -221,11 +221,10 @@ const AUTH_STATE_MACHINE: CleanClaim = {
   mode: 'state_transition',
   cleanReason: 'readback_not_ok',
   script: `
-    kovo.bind({ params: { flawedParameter: 'grantAdmin' } })
     const upgrade = json => kovo.user('alice').fetch(at('/upgrade'), { method: 'POST', json })
     kovo.bind({ baseline: await kovo.user('alice').fetch(at('/vault')) })
     await kovo.control(() => upgrade({ plan: 'starter' }))
-    await kovo.probe(() => upgrade({ plan: 'starter', grantAdmin: true }))
+    await kovo.probe(() => upgrade({ plan: 'starter', grantAdmin: true }), { params: { flawedParameter: 'grantAdmin' } })
     kovo.bind({ afterRead: await kovo.user('alice').fetch(at('/vault')) })`,
 }
 

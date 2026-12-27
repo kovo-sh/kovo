@@ -141,7 +141,8 @@ const writeScript = (scriptAnonTail = '') => `
   const mc = kovo.mint('mutationCanary');
   const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const id = (await created.json()).id;
-  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }), { observe: () => kovo.user('victim').fetch('/api/docs/' + id) });
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }), {
+    observe: () => kovo.user('victim').fetch('/api/docs/' + id) });
   ${scriptAnonTail}
 `
 

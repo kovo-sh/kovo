@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`) pins for the `self_role_grant` login-generation session bridge
- * (`prove-self-grant-session-bridge.ts`): principal_a writes its role, re-logs in inside the `kovo.diff` probe
+ * (`prove-self-grant-session-bridge.ts`): principal_a writes its role, re-logs in inside the `kovo.probe`
  * (`alice.loginAs(alice)` mints the vault generation `alice#g<n>`) and its post-grant `observe` rides that generation.
  * The host attests `C_0 -> C_1` from its own handshake custody (the generation's minted liveness read emits the handle,
  * every later generation hop consumes it); no `sessionBridge` tag. On a REAL `CodingProveHost` over a 127.0.0.1 target:

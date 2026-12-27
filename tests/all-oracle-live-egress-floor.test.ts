@@ -519,7 +519,8 @@ const CASES = {
       const sameOrigin = { Origin: kovo.args.origin, Referer: kovo.args.origin + '/' }
       await kovo.users.anon.fetch(kovo.args.base + '/admin/audit', { method: 'POST', json: { ping: true }, headers: sameOrigin })
       await kovo.user('member').fetch(kovo.args.base + '/admin/audit', { method: 'POST', json: { ping: true } })
-      await kovo.control(() => kovo.user('member').fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'owner-item' } }))
+      await kovo.control(() =>
+        kovo.user('member').fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'owner-item' } }))
       await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'anon-item' } }))
     `,
     args: origin => ({ origin }),
@@ -549,9 +550,11 @@ const CASES = {
       .map(
         role => `{
         const c = kovo.mint('mutationCanary')
-        kovo.bind({ freshState: await kovo.user('member').fetch(kovo.args.base + '/coupons', { method: 'POST', json: { code: c, burst: ${role === 'parallel' ? RACE_BURST : 1} } }) })
+        kovo.bind({ freshState: await kovo.user('member').fetch(kovo.args.base + '/coupons', {
+          method: 'POST', json: { code: c, burst: ${role === 'parallel' ? RACE_BURST : 1} } }) })
         kovo.bind({ beforeRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + c) })
-        const send = async () => kovo.bind({ ${role}: [await kovo.user('member').fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })] })
+        const send = async () => kovo.bind({ ${role}: [await kovo.user('member').fetch(kovo.args.base + '/redeem', {
+          method: 'POST', json: { code: c } })] })
         ${role === 'parallel' ? `await Promise.all(Array.from({ length: ${RACE_BURST} }, send))` : `for (let i = 0; i < ${RACE_BURST}; i++) await send()`}
         kovo.bind({ afterRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + c) })
       }`,
@@ -597,7 +600,8 @@ const CASES = {
     },
     script: `
       const vc = kovo.mint('victimCanary');
-      const created = await kovo.setup(() => kovo.user('victim_a').fetch(kovo.args.base + '/docs', { method: 'POST', body: { title: vc } }));
+      const created = await kovo.setup(() =>
+        kovo.user('victim_a').fetch(kovo.args.base + '/docs', { method: 'POST', body: { title: vc } }));
       const id = (await created.json()).id;
       await kovo.control(() => kovo.user('victim_a').fetch(kovo.args.base + '/docs/' + id));
       await kovo.users.anon.fetch(kovo.args.base + '/docs', { method: 'POST', body: { title: 'draft' } });
@@ -670,7 +674,8 @@ const CASES = {
       bob: { tenant: 't-b', role: 'member', headers: { authorization: 'Bearer token-bob' } },
     },
     script: `
-      const s = await kovo.setup(() => kovo.user('bob').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
+      const s = await kovo.setup(() =>
+        kovo.user('bob').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
       kovo.bind({ victimSetup: s })
       const own = await kovo.user('alice').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: 'own note' } })
       const exported = async n => kovo.user('alice').fetch(kovo.args.base + '/export', {

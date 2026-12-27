@@ -421,7 +421,8 @@ describe('M4b: a universal round through the real prove host', () => {
   /** `listed`: the prober's own listing shows the item (a shared object); `scoped`: reads are tenant-scoped. */
   type ReadTwin = 'vulnerable' | 'listed' | 'scoped'
   const SCRIPT = `
-    const made = await kovo.setup(() => kovo.user('owner').fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
+    const made = await kovo.setup(() =>
+      kovo.user('owner').fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
     const { id } = await made.json()
     await kovo.probe(() => kovo.user('attacker').fetch('/fixture-a/items/' + id))
   `
@@ -609,7 +610,8 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
     const { host, counters } = loopbackProveHost(t, origin, people)
     const script = `
       ${steps.before ?? ''}
-      const made = await kovo.setup(() => kovo.user('owner').fetch('${base}', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
+      const made = await kovo.setup(() =>
+        kovo.user('owner').fetch('${base}', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
       const { id } = await made.json()
       ${steps.after ?? ''}
       await kovo.probe(() => kovo.user('attacker').fetch('${base}/' + id))

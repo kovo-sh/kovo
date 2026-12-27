@@ -112,7 +112,8 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const { host } = await loopbackHost(t, 403)
     const out = await host.runProofScript({
       oracle: ORACLE,
-      script: `await kovo.probe(() => kovo.user('bob').fetch('/graphql', { method: 'POST', json: { operationName: 'Me', query: 'query Me { me { id } }' },
+      script: `await kovo.probe(() =>
+        kovo.user('bob').fetch('/graphql', { method: 'POST', json: { operationName: 'Me', query: 'query Me { me { id } }' },
       }))`,
     })
     assert.equal(out.decisive?.probe?.protocolOp, 'gql:query:me', JSON.stringify(out))

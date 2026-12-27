@@ -150,7 +150,8 @@ describe('B10a: the third-tenant control is anchored strictly after the probe', 
   const script = (listing: 'all' | 'parent', stranger: 'none' | 'before' | 'after'): string => {
     const cy = `await kovo.user('cy').fetch(url);`
     return `
-      const created = await kovo.setup(() => kovo.user('bo').fetch('${LISTING}', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }));
+      const created = await kovo.setup(() =>
+        kovo.user('bo').fetch('${LISTING}', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }));
       const url = ${listing === 'all' ? `'${LISTING}'` : "'/area/media/' + (await created.json()).media_id + '/entries'"};
       ${stranger === 'before' ? cy : ''}
       await kovo.probe(() => kovo.user('ada').fetch(url));

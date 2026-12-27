@@ -246,7 +246,8 @@ function inviteApp(kind: 'toctou' | 'atomic'): () => Handler {
 
 const INVITE_TWINS = `
   const register = inv => () =>
-    kovo.user('member').fetch('/register', { method: 'POST', json: { invite: inv.token, name: kovo.mint('mutationCanary', { format: 'slug' }) },
+    kovo.user('member').fetch('/register', {
+      method: 'POST', json: { invite: inv.token, name: kovo.mint('mutationCanary', { format: 'slug' }) },
     })
   await kovo.setup(() => kovo.user('member').fetch('/invites', { method: 'POST', json: {} }).then(r => r.json()))
   await kovo.probe(inv => kovo.sync([register(inv), register(inv)]), {

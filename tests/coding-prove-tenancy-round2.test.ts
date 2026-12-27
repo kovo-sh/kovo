@@ -197,8 +197,10 @@ describe('c) loopback twins (0 FP)', () => {
   it('c) delete mode: the anonymous same-object control precedes the destructive probe', async () => {
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
-      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'DELETE' }), { observe: () => kovo.user('org_a').fetch('/api/notes/' + created.id) });
+      const created = await kovo.setup(async () =>
+        (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'DELETE' }), {
+        observe: () => kovo.user('org_a').fetch('/api/notes/' + created.id) });
     `
     const vulnerableApp = await startNotesApp(false)
     const vulnerable = await vulnerableApp.prove(script, 'delete')

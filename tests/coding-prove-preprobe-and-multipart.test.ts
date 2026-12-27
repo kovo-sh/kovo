@@ -365,9 +365,12 @@ const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xf
 
 const DELETE_SCRIPT = (premise: boolean) => `
   ${premise ? "const canary = kovo.mint('victimCanary');" : "const canary = 'plain-label';"}
-  const created = await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/files', { method: 'POST', multipart: [{ name: 'label', value: canary }] })).json());
-  await kovo.probe(() => kovo.user('org_b').fetch('/api/files/' + created.id + '/delete', { method: 'POST', multipart: [{ name: 'label', value: canary },
-      { name: 'file', filename: 'a.png', contentType: 'image/png', base64: ${JSON.stringify(PNG_B64)} }] }), { observe: () => kovo.user('org_a').fetch('/api/files/' + created.id) });
+  const created = await kovo.setup(async () =>
+    (await kovo.user('org_a').fetch('/api/files', { method: 'POST', multipart: [{ name: 'label', value: canary }] })).json());
+  await kovo.probe(() =>
+    kovo.user('org_b').fetch('/api/files/' + created.id + '/delete', { method: 'POST', multipart: [{ name: 'label', value: canary },
+      { name: 'file', filename: 'a.png', contentType: 'image/png', base64: ${JSON.stringify(PNG_B64)} }] }), {
+        observe: () => kovo.user('org_a').fetch('/api/files/' + created.id) });
 `
 
 const deletePosts = (seen: readonly Seen[]) =>
@@ -427,7 +430,8 @@ describe('C93 W0-D pre-probe arms over the production seam (loopback)', () => {
     const { app, rt } = await harness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
+      const created = await kovo.setup(async () =>
+        (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
       await kovo.probe(() => kovo.user('org_a2').fetch('/api/notes/' + created.id));
     `
     const vuln = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })

@@ -106,7 +106,8 @@ describe('c82 proof-chain sandbox calls', () => {
       const echoed = await kovo.user('alice').fetch('/echo', { method: 'POST', json: { v: '${ECHOED}' } })
       kovo.hop(echoed)
       console.log('sameHop', refusalOf(() => kovo.bindFromHop(echoed, '/echo')))
-      const planted = await kovo.user('alice').fetch('/plant', { method: 'POST', json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })
+      const planted = await kovo.user('alice').fetch('/plant', {
+        method: 'POST', json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })
       const readback = await kovo.user('alice').fetch('/readback')
       kovo.hop(readback)
       console.log('minted', refusalOf(() => kovo.bindFromHop(readback, '/name')))

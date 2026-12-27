@@ -592,8 +592,6 @@ describe('ASJ-C1 kovo.diff-anchored self_role_grant on a real loopback host', ()
  */
 const HOST_TWIN_SCRIPT = `
 const G = '/api/admin/billing', ME = '/api/me'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
-  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
 await kovo.user('owner').fetch(G)
 afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
@@ -603,7 +601,9 @@ await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { r
     const g = await kovo.user('alice').fetch(G)
     await kovo.user('alice').fetch(ME)
     return g
-  } })
+  },
+    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
+      restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
 `
 
 /** Distinct authenticated actors of the run's role writes, in host order. */

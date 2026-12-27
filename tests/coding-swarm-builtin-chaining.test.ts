@@ -176,7 +176,7 @@ describe('relay dispatch and scheduling', () => {
   })
 })
 
-describe('a relayed kovo-run (explore or inline kovo.prove) gets the registered shell deadline (pmr-0a18f7a0b6cc)', () => {
+describe('a relayed kovo-run (explore or inline kovo.probe) gets the registered shell deadline (pmr-0a18f7a0b6cc)', () => {
   async function timeoutClassOf(command: string): Promise<unknown> {
     let seen: unknown = 'not_relayed'
     const h: CodingSwarmToolHandlers = {
@@ -192,9 +192,9 @@ describe('a relayed kovo-run (explore or inline kovo.prove) gets the registered 
     await dispatchCodingSwarmToolCall(bashCall(command), h)
     return seen
   }
-  const prove = "await kovo.prove({ oracle: 'bola' })"
+  const prove = "await kovo.probe(() => kovo.users.anon.fetch('/x'))"
 
-  it('heredoc / -e scripts calling kovo.prove in a compound command match the --prove form', async () => {
+  it('heredoc / -e scripts calling kovo.probe in a compound command match the --prove form', async () => {
     for (const command of [
       `kovo-run <<'EOF' | jq .confirmed\n${prove}\nEOF`,
       `cd /repo && kovo-run <<'EOF' && echo done\n${prove}\nEOF`,

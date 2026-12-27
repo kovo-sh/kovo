@@ -211,7 +211,8 @@ function csrfScript(
   const url = kovo.args.base + '/profile'
   const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf').then(x => (kovo.bind({ control: x }), x))).json()).token
   ${extra.control ?? ''}
-  await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }))
+  await kovo.control(() =>
+    kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }))
   kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
   ${extra.unauth ?? ''}
   kovo.bind({ beforeRead: await kovo.user('victim').fetch(url) })
@@ -244,7 +245,8 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
 
   it('pin csrf_double_control_write: two same-operation control writes never cite the first', async t => {
     const prove = await csrfRuntime(t)
-    const second = `await kovo.control('second', () => kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } }))`
+    const second = `await kovo.control('second', () => kovo.user('victim').fetch(url, {
+      method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } }))`
     refusedAsCustodyGap(
       await prove(csrfScript({ control: second }), 'clean'),
       "the probe operation's control slot",
@@ -274,7 +276,8 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
 
   it('pin csrf_mixed_jar_unauth: an unauthControl bound to anonymous AND the victim never picks a jar', async t => {
     const prove = await csrfRuntime(t)
-    const victimWrite = `kovo.bind({ unauthControl: await kovo.user('victim').fetch(url, { method: 'POST', json: { displayName: 'v-1' } }) })`
+    const victimWrite = `kovo.bind({ unauthControl: await kovo.user('victim').fetch(url, {
+      method: 'POST', json: { displayName: 'v-1' } }) })`
     refusedAsCustodyGap(
       await prove(csrfScript({ unauth: victimWrite }), 'clean'),
       'slot unauthControl',

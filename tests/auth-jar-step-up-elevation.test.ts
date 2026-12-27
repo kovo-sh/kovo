@@ -305,7 +305,8 @@ const JAR_ELEVATION_SCRIPT = `
   const unauthJar = kovo.jar()
   kovo.bind({ unauthControl: await unauthJar.fetch('/api/v1/session', { method: 'POST', json: {} }) })
   const jar = kovo.jar()
-  await kovo.probe(() => jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }), { observe: () => jar.fetch('/api/v1/account/security') })
+  await kovo.probe(() => jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }), {
+    observe: () => jar.fetch('/api/v1/account/security') })
 `
 
 const VAULT_CHEAT_SCRIPT = `
@@ -505,7 +506,7 @@ test('(e) kovo.jar().fetch refuses a user.secret placeholder in the URL (zero ho
   assert.deepEqual(rt.loginBodies, [])
 })
 
-test('(e) an afterEach kovo.http cleanup refuses a user.secret placeholder (zero hops)', async t => {
+test('(e) an afterEach user.fetch cleanup refuses a user.secret placeholder (zero hops)', async t => {
   const rt = await loopbackRuntime(t, 'vulnerable_password')
   const out = await rt.kernel.runExploreScript({
     timeoutMs: 10_000,

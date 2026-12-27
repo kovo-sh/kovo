@@ -153,7 +153,8 @@ const chainScript = (producer: string, consumer: string, method: 'get' | 'post' 
   const leak = await kovo.user('${producer}').fetch('/leak')
   kovo.hop(leak)
   const token = kovo.bindFromHop(leak, '/token')
-  const act = await kovo.user('${consumer}').fetch('/act?token=' + token${method === 'post' ? ", { method: 'POST', json: { scope: 'keys' } }" : ''})
+  const act = await kovo.user('${consumer}').fetch('/act?token=' + token${method === 'post' ? ", {
+    method: 'POST', json: { scope: 'keys' } }" : ''})
   kovo.hop(act)
 `
 

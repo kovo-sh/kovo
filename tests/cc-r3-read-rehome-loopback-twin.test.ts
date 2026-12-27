@@ -267,7 +267,8 @@ async function prove(
   const write = `
     ${selfWrite}
     const ownItem = await kovo.user('carol').fetch('/api/items', { method: 'POST', json: { title: 'own' } });
-    await kovo.user('carol').fetch('/api/items/' + (await ownItem.json()).id, { method: 'PATCH', json: { boardId: (await own.json()).id } });
+    await kovo.user('carol').fetch('/api/items/' + (await ownItem.json()).id, {
+      method: 'PATCH', json: { boardId: (await own.json()).id } });
     const mine = await kovo.user('alice').fetch('/api/boards', { method: 'POST', json: {} });
     const mineId = (await mine.json()).id;
     ${preProbe}

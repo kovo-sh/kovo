@@ -167,7 +167,8 @@ const PROBE_HEADERS = {
 
 const script = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary }, headers: { 'X-Inertia': 'true' } }));
+  const created = await kovo.setup(() =>
+    kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary }, headers: { 'X-Inertia': 'true' } }));
   const rec = (await created.json());
   await kovo.control(() => kovo.user('victim').fetch('/api/records/' + rec.id, { headers: { 'X-Inertia': 'true' } }));
   await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id, { headers: ${JSON.stringify(PROBE_HEADERS)} }));

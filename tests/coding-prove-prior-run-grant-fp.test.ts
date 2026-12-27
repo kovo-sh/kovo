@@ -113,7 +113,8 @@ async function startFixture(mode: Mode): Promise<string> {
 
 /** Sibling worker (as `org_a_owner`): invites `org_b_owner` into account 1 — a legitimate, recorded owner grant. */
 const SIBLING_INVITE = `
-  const r = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/agents', { method: 'POST', json: { name: 'Owner B', email: '${USERS['tok-owner-b'].email}', role: 'agent' } });
+  const r = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/agents', {
+    method: 'POST', json: { name: 'Owner B', email: '${USERS['tok-owner-b'].email}', role: 'agent' } });
   return { status: r.status };
 `
 
@@ -127,7 +128,8 @@ const SIBLING_THIRD_PARTY = `
 /** Proof round: `org_a_owner` creates an account-1 note carrying the canary; `org_b_owner` reads it cross-tenant. */
 const PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: canary } }));
+  const created = await kovo.setup(() =>
+    kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: canary } }));
   const note = (await created.json());
   await kovo.control(() => kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id));
   await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/v1/accounts/1/notes/' + note.id));

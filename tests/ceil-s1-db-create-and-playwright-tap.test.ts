@@ -22,7 +22,8 @@ const INFERRED_ID = `
   const id = lastId + 1;`
 
 const BLIND_WRITE = `
-  await kovo.probe(() => kovo.user('principal_b').fetch('/notes/' + id + '/edit', { method: 'POST', form: { title: kovo.mint('mutationCanary') } }));`
+  await kovo.probe(() =>
+    kovo.user('principal_b').fetch('/notes/' + id + '/edit', { method: 'POST', form: { title: kovo.mint('mutationCanary') } }));`
 
 /** alice creates with an `email` canary in a urlencoded form; `between` runs before bob's probe. */
 const emailCreate = (between = ''): string => `${INFERRED_ID}

@@ -87,10 +87,13 @@ async function prove(script: string) {
 /** Write-mode round whose cross-tenant probe carries the mutation mint in `bodyBase64` after `prefix` (latin1 chars). */
 const writeScript = (prefix: string): string => `
   const victim = kovo.mint('victimCanary');
-  const created = await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json());
+  const created = await kovo.setup(async () =>
+    (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json());
   await kovo.user('org_a').fetch('/api/notes/' + created.id);
   const sent = kovo.mint('mutationCanary');
-  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', bodyBase64: btoa(${JSON.stringify(prefix)} + JSON.stringify({ body: sent })) }));
+  await kovo.probe(() =>
+    kovo.user('org_b').fetch('/api/notes/' + created.id, {
+    method: 'PUT', bodyBase64: btoa(${JSON.stringify(prefix)} + JSON.stringify({ body: sent })) }));
   await kovo.user('org_a').fetch('/api/notes/' + created.id);
 `
 

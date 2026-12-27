@@ -405,7 +405,8 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const script = `
       const live = kovo.mint('oobCanary')
       const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-      await kovo.control(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: 'http://127.0.0.1/...?x=' + inert } }))
+      await kovo.control(() =>
+        kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: 'http://127.0.0.1/...?x=' + inert } }))
       await kovo.probe(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }))
     `
     const { outcome } = await proveOob('oob-wrapped-inert', 'vulnerable', undefined, script)

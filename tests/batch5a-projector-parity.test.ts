@@ -3,7 +3,7 @@
  * live through host preparation (`preparations/<name>.ts`, every send) -> custody builder (`projector/builders/<name>.ts`,
  * synchronous, zero sends) -> untouched kernel.
  *   - live (prove host -> broker -> 127.0.0.1 target): every vulnerable target confirms in both rounds and every clean
- *     twin rejects with its pinned kernel code. The `protocol_state` cases cover both host hooks a tag-free `kovo.diff`
+ *     twin rejects with its pinned kernel code. The `protocol_state` cases cover both host hooks a tag-free `kovo.probe`
  *     round leaves to the preparation: the anonymous control sent before the first `observe` (step-up) and the one sent
  *     after the script's last hop (csrf);
  *   - sealed (recorded race rounds, no wire): the shaped `protocol_state` request confirms on the kernel and its clean twin rejects.
@@ -198,11 +198,11 @@ const CASES: readonly Case[] = [
     // Wrong factor, then the host's anonymous replay of it, then the first state read.
     hostLeg: ['user POST /2fa/remove 403', 'anon POST /2fa/remove 401', 'user GET /me 200'],
     script: `
-      kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
       afterEach(() => kovo.user('member').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
       const remove = json => kovo.user('member').fetch(at('/2fa/remove'), { method: 'POST', json })
       await kovo.control(() => remove({ totp: '000000' }))
-      await kovo.probe(() => remove({}), { observe: () => kovo.user('member').fetch(at('/me')) })`,
+      await kovo.probe(() => remove({}), { observe: () => kovo.user('member').fetch(at('/me')),
+    params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
   },
   {
     ...{ name: 'protocol_state csrf_bypass', arm: 'protocol_state', oracle: 'csrf_bypass' },
@@ -214,7 +214,8 @@ const CASES: readonly Case[] = [
       const token = (await (await kovo.user('victim').fetch(at('/form'))).json()).token
       const write = init => kovo.user('victim').fetch(at('/profile'), { method: 'POST', ...init })
       await kovo.control(() => write({ headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }))
-      await kovo.probe(() => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), { observe: () => kovo.user('victim').fetch(at('/profile')) })`,
+      await kovo.probe(() => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), {
+        observe: () => kovo.user('victim').fetch(at('/profile')) })`,
   },
 ]
 

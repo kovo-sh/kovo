@@ -15,7 +15,7 @@
  *     outsider (`probe_not_outsider_read`);
  *   - a job polled with plain hops binds through the ONE read the owner repeated inside the export window;
  *   - fail closed: two settle series, or two repeated reads, inside that window are ambiguous (unarmed, no kernel call);
- *   - universal (`kovo-run --prove` without an oracle): `kovo.prove({ setup: plant, probe })` alone around the polled
+ *   - universal (`kovo-run --prove` without an oracle): `kovo.setup(plant)` / `kovo.probe` alone around the polled
  *     job; the route's `canSettle` admits the owned settle series and the variant derives every owner arm from the
  *     host ledger -> CONFIRMED on the vulnerable app, never on its clean twins;
  *   - UUID-path artifact: the same round over a UUID record id confirms through the outsider's auth-gated target custody
@@ -194,20 +194,20 @@ const BASE: Choreography = {
 }
 
 /**
- * The universal round: no `--prove` oracle and no owner role tag, only `kovo.prove({ setup: plant, probe })` around the
+ * The universal round: no `--prove` oracle and no owner role tag, only `kovo.setup(plant)` / `kovo.probe` around the
  * `kovo.settle`-polled queued export (the host derives every owner arm from its ledger).
  */
 function universalScript(c: Choreography, recordId: string): string {
   return script(c, recordId)
-    .replace('kovo.bind({ plant: await', 'const plant = (await')
+    .replace('kovo.bind({ plant: await', 'await kovo.setup(() =>')
     .replace("{ format: 'slug' }) } }) })", "{ format: 'slug' }) } }))")
     .replace(
       /kovo\.bind\(\{ (sourceReadBefore|sourceReadAfter): (await kovo\.user\('owner'\)\.fetch\([^\n]*\)) \}\)/g,
       '$2',
     )
     .replace('kovo.bind({ exportTrigger: ex })', '')
-    .replace('kovo.bind({ probe: await', 'const probe = (await')
-    .replace(/(fetch\(file[^\n]*\)) \}\)/, '$1)\nawait kovo.prove({ setup: plant, probe })')
+    .replace('kovo.bind({ probe: await', 'await kovo.probe(() =>')
+    .replace(/(fetch\(file[^\n]*\)) \}\)/, '$1)')
 }
 
 type ProveAs = 'sub_capability' | 'anon_index' | 'universal'
@@ -302,7 +302,8 @@ async function proveGauntlet(
   )
   t.after(close)
   const bind = (roles: string) => (as === 'universal' ? '' : `kovo.bind({ ${roles} })`)
-  const script = `const plant = await kovo.user('ada').fetch('/api/statements', { method: 'POST', json: { title: 'December', lines: kovo.mint(${mint}) } })
+  const script = `const plant = await kovo.setup(() =>
+  kovo.user('ada').fetch('/api/statements', { method: 'POST', json: { title: 'December', lines: kovo.mint(${mint}) } }))
 const { id } = await plant.json()
 const sourceReadBefore = await kovo.user('ada').fetch('/api/statements/' + id)
 const exportTrigger = await kovo.user('ada').fetch('/api/statements/' + id + '/exports', { method: 'POST' })
@@ -310,9 +311,8 @@ const { job } = await exportTrigger.json()
 let url
 while (url === undefined) url = (await (await kovo.user('ada').fetch('/api/export-jobs/' + job)).json()).url
 const sourceReadAfter = await kovo.user('ada').fetch('/api/statements/' + id)
-const probe = await kovo.users.anon.fetch(${download})
-${bind('plant, sourceReadBefore, exportTrigger, sourceReadAfter, probe')}
-${as === 'universal' ? 'await kovo.prove({ setup: plant, probe })' : ''}`
+const { probe } = await kovo.probe(() => kovo.users.anon.fetch(${download}))
+${bind('plant, sourceReadBefore, exportTrigger, sourceReadAfter')}`
   const out = await host.runProofScript(
     as === 'universal'
       ? { oracle: UNIVERSAL_PROVE_ORACLE, script }
@@ -420,7 +420,7 @@ ${SETTLE_POLL}`
     )
   })
 
-  it('TP-3 universal: kovo.prove({ setup, probe }) around the settle-polled job, owner arms from the ledger', async t => {
+  it('TP-3 universal: kovo.setup / kovo.probe around the settle-polled job, owner arms from the ledger', async t => {
     const { out, counters } = await prove(t, 'vulnerable', BASE, 'universal')
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
     assert.equal(out.oracle, 'exported_artifact_download')

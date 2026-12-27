@@ -318,7 +318,6 @@ const READ_STORED = "await kovo.user('alice').fetch('/api/files/spec')"
 /** A tag-free self grant that fetches no schema of its own (`extra` runs first); the host replays the twin. */
 const selfGrantScript = (extra = '') => `
 const G = '/api/admin/billing', ME = '/api/me'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
 ${extra}
 await kovo.user('owner').fetch(G)
 afterEach(async ({ mutatedUsers }) => {
@@ -329,7 +328,8 @@ await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { r
     const g = await kovo.user('alice').fetch(G)
     await kovo.user('alice').fetch(ME)
     return g
-  } })
+  },
+    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
 `
 const REFETCHED = 'coding_prove.self_grant.schema_refetched'
 
@@ -387,7 +387,8 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
   const withArgs = async (t: TestContext, args: Json) => {
     const run = await runOver(t, accountApp({ schema: () => RESTRICTING }), ACCOUNT_PERSONAS)
     await run.explore(READ_SCHEMA)
-    const script = selfGrantScript().replace(/^kovo\.bind.*$/m, '')
+    const script = selfGrantScript().replace(/^ *params: .*$/m, '})')
+    assert.notEqual(script, selfGrantScript())
     return { ...(await run.prove('self_role_grant', script, args)), counters: run.counters }
   }
 
