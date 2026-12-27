@@ -30,7 +30,7 @@ import { responseWireRequestAttestationOf } from '../src/server/boundary/transpo
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../src/server/run-safety-budgets.ts'
-import { attestedCsrfModeOf } from '../src/server/verify/coding-prove/prove-control-replay.ts'
+import { replayRequestOf } from '../src/server/verify/coding-prove/prove-control-replay.ts'
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import {
   OriginDispatchLedger,
@@ -243,7 +243,13 @@ describe('broker CSRF carrier attestation', () => {
 
   it('replay reproduces the attested binding; an unattested bind replays as unattested', () => {
     const at = (csrf: 'host_bound' | 'bind_no_token' | 'not_bound' | 'bind_unattested') =>
-      attestedCsrfModeOf({ wireRequest: { hostAddedHeaders: [], csrf } } as never)
+      replayRequestOf(
+        {
+          ...{ method: 'POST', rawRequestUrl: '/items', rawRequestHeaders: {} },
+          wireRequest: { hostAddedHeaders: [], csrf },
+        } as never,
+        [],
+      ).csrf ?? null
     const modes = [at('host_bound'), at('bind_no_token'), at('not_bound'), at('bind_unattested')]
     assert.deepEqual(modes, ['auto', 'auto', 'omit', null])
   })
