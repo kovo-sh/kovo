@@ -78,7 +78,7 @@ import type {
   ProveForkUniverse,
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { FORK_IDLE } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -269,7 +269,7 @@ function lab(
             fsSentinel: { kind: 'not_armed' },
             dbSnapshots: port,
             warmReset: clone === undefined ? dbReset : withClonedMounts(dbReset, clone.store),
-            ...{ writeSurface, heap: CLEAN_S0_HEAP, ...FORK_IDLE },
+            ...{ writeSurface, heap: CLEAN_S0_HEAP, entropy: OWN_BOOT, ...FORK_IDLE },
             dispose: async () => void (forks.disposed += 1),
           },
         }

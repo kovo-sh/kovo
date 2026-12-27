@@ -20,6 +20,10 @@
  * the round {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
  * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
  *
+ * A mint the host witnesses from outside the fork (an FS sentinel, a blind exec) needs an independent boot
+ * (`prove-sensor-clone-reach.ts`). Minted before the first hop it grades the checkout; minted on a template clone, the
+ * runner replays the rejected round once on an independent one.
+ *
  * Fail closed: a checkout that fails on a target that forked before, is attested forkable, or has a topology the host
  * could not attest (`topologyUnattested`) is `fork_unavailable`, never a live hop, and an explicit `kovo.fork` never falls back to the live target.
  */
@@ -78,7 +82,10 @@ type AutoForkCore = Pick<
   ProveHostCore,
   'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'
 >
-type AutoForkRound = Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore' | 'hostClock'>
+type AutoForkRound = Pick<
+  RoundState,
+  'fork' | 'signal' | 'clock' | 'explore' | 'hostClock' | 'round' | 'mints'
+>
 type LiveSensorCore = Pick<ProveHostCore, 'statementJournal'>
 type LiveSensorRound = Pick<RoundState, 'oobMints' | 'booleanPairs'>
 

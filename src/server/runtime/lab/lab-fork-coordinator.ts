@@ -67,6 +67,7 @@ import { mintSqliteS0, sqliteS0Pairs, SqliteS0Store } from './lab-fork-sqlite-s0
 import type { FrozenSqliteS0, SqliteS0 } from './lab-fork-sqlite-s0.ts'
 import type { SqliteForkStore } from './lab-fork-sqlite-reset.ts'
 import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
+import type { IndependentBoot } from '../../core/ports/fork-entropy.ts'
 import type { CleanS0Heap, ForkWriteSurface, WarmPodResetPort } from './lab-fork-warm-pod.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabFsSentinelMount, LabUniverseMembers } from './lab-runner-types.ts'
@@ -97,6 +98,8 @@ export interface LaunchedForkUniverse {
   readonly warmReset: WarmPodResetPort
   /** Where its app container can persist a write (`lab-fork-write-surface.ts`). */
   readonly writeSurface: ForkWriteSurface
+  /** The boot of its app container: every fork this lab launches starts its own processes. */
+  readonly entropy: IndependentBoot
   /** No round has dialed a launched fork yet: the pool never takes one back. */
   readonly heap: CleanS0Heap
 }

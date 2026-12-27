@@ -22,6 +22,7 @@ import type {
   RuntimeForkDial,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
+import type { BrokerOptions } from './broker.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 /** Storage event: a fork's own re-login failed; the exchange is no evidence and the live session is untouched. */
@@ -29,6 +30,18 @@ const FORK_RELOGIN_FAILED_EVENT = 'broker.fork_session.relogin_failed'
 
 /** Storage event and counter: the run's other forks of this `S_0` sign the persona in before its first hop. */
 export const FORK_LOGIN_LATCHED_EVENT = 'broker.persona_auth.fork_epoch_login_latched'
+
+/** Storage event and counter: two clones of one VM template drew the same session id for two personas. */
+const SIBLING_COLLISION_EVENT = 'broker.fork_sessions.same_template_collision_exempted'
+
+export function noteSiblingCloneCollision(storage: BrokerOptions['storage'], runId: string): void {
+  storage?.event(
+    runId === 'default' ? null : runId,
+    SIBLING_COLLISION_EVENT,
+    'Two clones of one VM template drew the same session credential: each login keeps its own.',
+    {},
+  )
+}
 
 /** Recover an expired fork login (single-flighted per fork, persona and origin); `null` when no refresh applies. */
 export async function runForkSessionSentinel(

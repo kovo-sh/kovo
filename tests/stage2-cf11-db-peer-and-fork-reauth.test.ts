@@ -295,6 +295,7 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
       loopbackOrigin: fork.origin,
       canonicalOrigin: live.origin,
       s0Epoch: null,
+      templateId: null,
     },
   }
   const send = (
@@ -498,6 +499,7 @@ describe('a session that expires inside a lab fork', () => {
       loopbackOrigin: fork.origin,
       canonicalOrigin: live.origin,
       s0Epoch: null,
+      templateId: null,
     }
     const egress = forkLoginEgress(defaultEgressBoundary, dial)
     await assert.rejects(egress.fetch(`${other.origin}/api/me`), { code: 'ORIGIN_REFUSED' })

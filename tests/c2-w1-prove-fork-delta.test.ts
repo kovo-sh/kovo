@@ -190,7 +190,7 @@ async function proveInFork(
         forkHops.push(hops)
         const forkId = `kovo_fork_${String(forkHops.length).padStart(16, '0')}`
         const dbSnapshots = forkDb ? sqlitePortOf(file, () => void queries.fork++) : NO_FORK_DB
-        const fork: FreshForkUniverse = {
+        const fork = {
           forkId,
           origin,
           fsSentinel: { kind: 'not_armed' },
@@ -198,7 +198,7 @@ async function proveInFork(
           ...FORK_IDLE,
           dbSnapshots,
           dispose: async () => undefined,
-        }
+        } satisfies FreshForkUniverse
         return { kind: 'forked', fork }
       },
     },
@@ -403,6 +403,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
       loopbackOrigin: fork.origin,
       canonicalOrigin: 'http://127.0.0.1:4201',
       s0Epoch: null,
+      templateId: null,
     },
   } as const
 

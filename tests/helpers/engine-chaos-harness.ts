@@ -310,7 +310,7 @@ export function labForkSource(
       const n = checkedOut.length + 1
       const forkId = `fork-${n}`
       checkedOut.push(forkId)
-      const fork: FreshForkUniverse = {
+      const fork = {
         forkId,
         origin,
         fsSentinel: { kind: 'not_armed' },
@@ -325,7 +325,7 @@ export function labForkSource(
             throw fault
           }
         },
-      }
+      } satisfies FreshForkUniverse
       return { kind: 'forked', fork }
     },
   }
@@ -341,7 +341,7 @@ export async function exploreOnFork<T>(
   body: (forkOrigin: string) => Promise<T>,
 ): Promise<T> {
   const checkout = source
-    .fork(new AbortController().signal, 'explore')
+    .fork(new AbortController().signal, 'explore', { kind: 'fresh_state' })
     .then((out): ForkCheckout =>
       out.kind === 'forked'
         ? { ...out, s0Epoch: null }

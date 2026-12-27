@@ -30,6 +30,7 @@ import { POOL_RUN, scriptedForkPool } from './helpers/lab-fork-pool-harness.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-no-lab-'))
@@ -78,6 +79,7 @@ function checkoutsOf(t: TestContext, source: Pick<LabRunner, 'forkPortFor'>, ori
     checkout: () =>
       checkoutFork(core, {
         ...{ signal: t.signal, explore: false },
+        ...{ round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
         clock: new ProveRoundClock(liveHostRuntime),
       }),
   }

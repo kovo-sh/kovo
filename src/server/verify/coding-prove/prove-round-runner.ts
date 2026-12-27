@@ -53,7 +53,10 @@ import {
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
+import { entropyServes, type CheckedOutForkEntropy } from '../../core/ports/fork-entropy.ts'
 import { pinCanonicalRound } from './prove-auto-fork.ts'
+import { FORK_COUNTER } from './prove-fork-checkout.ts'
+import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 import { countForkIsolation } from './prove-fork-isolation.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
@@ -138,6 +141,10 @@ export interface ProveRoundOut {
   cleanupWarnings: readonly ProofCleanupWarning[]
   /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
   canonicalDemanded: boolean
+  /** The entropy of every fork the round was served ({@link RoundForkLedger.served}). */
+  served: readonly CheckedOutForkEntropy[]
+  /** The round came to need an independent boot after it was served a template clone. */
+  outgrewClone: boolean
   /** Every finished attempt of the proof through this one, oldest first (what its next round may have re-run). */
   attempts: readonly EarlierRound[]
   /** The tag-free probe the round's settlement adjudicated (`null`: none). */
@@ -169,6 +176,8 @@ const pendingRoundOut = (): ProveRoundOut => ({
   quietWindowRace: 'none',
   cleanupWarnings: [],
   canonicalDemanded: false,
+  served: [],
+  outgrewClone: false,
   attempts: [],
   probeAdjudication: null,
   preProbeObserve: 'unsent',
@@ -191,8 +200,11 @@ export const roundRecordOf = (
   scrub: out.scrub,
 })
 
-/** Where a proof round's HTTP hops run: its own fork wherever one can be checked out, or pinned to the live target. */
-type RoundUniversePlan = 'auto_fork' | 'canonical'
+/**
+ * Where a proof round's HTTP hops run: its own fork wherever one can be checked out (`independent_fork`: never a template
+ * clone), or pinned to the live target.
+ */
+type RoundUniversePlan = 'auto_fork' | 'independent_fork' | 'canonical'
 
 /** How a round opens on its pre-probe `observe`: free to send it, or without it for the rest of the proof. */
 type RoundObservePlan = Exclude<PreProbeObserve, 'sent'>
@@ -229,6 +241,7 @@ async function runIsolatedRound(
   )
   const { state, roundAbort, vmContext, scope } = sandbox
   if (universe === 'canonical') pinCanonicalRound(state.fork)
+  if (universe === 'independent_fork') state.fork.boot = 'independent_only'
   state.preProbeObserve = observe
   state.earlierRounds = earlier
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
@@ -299,6 +312,9 @@ async function runIsolatedRound(
     await closeAndDrainScope(core.runtime, scope, timeoutMs, core.onCounter)
     await releaseRoundFork(state, core)
     roundOut.canonicalDemanded = state.fork.canonicalDemanded
+    roundOut.served = state.fork.served
+    const need = forkNeedOf(state)
+    roundOut.outgrewClone = state.fork.served.some(entropy => !entropyServes(entropy, need))
     if (releaseQuietWindow(core, state.session))
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)
@@ -369,7 +385,8 @@ export async function runRoundInQuietWindow(
 
 /**
  * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on the live target when the
- * auto-forked round needed a plane no fork serves (its writes went with the fork), and one quiet-window replay.
+ * auto-forked round needed a plane no fork serves (its writes went with the fork), one on an independent boot when its
+ * mints need a host-bound sensor that never reached the template clone it ran on, and one quiet-window replay.
  */
 async function quietWindowAttempt(
   runner: ProveRoundRunner,
@@ -402,6 +419,11 @@ async function quietWindowAttempt(
     return { ...closed, notes, exchanges: out.transcript, out }
   }
   let first = await attempt(earlier)
+  if (!first.result.confirmed && first.out.outgrewClone && !cancel?.aborted) {
+    core.onCounter?.('coding_prove.fork.independent_boot_replay')
+    universe = 'independent_fork'
+    first = supersedeAttempt(first, await attempt(first.out.attempts))
+  }
   if (!first.result.confirmed && first.out.canonicalDemanded && !cancel?.aborted) {
     core.onCounter?.('coding_prove.fork.prove_auto_canonical_replay')
     universe = 'canonical'
@@ -494,6 +516,8 @@ function pairWithRound1(
   r1: ProveRoundAttempt,
   attempt: ProveRoundAttempt,
 ): ProveRoundAttempt {
+  if (r1.result.confirmed && lineageDiverged(r1, attempt))
+    core.onCounter?.(`${FORK_COUNTER}.clone_lineage_diverged`)
   const [s1, s2] = [r1.out.firstSight, attempt.out.firstSight]
   if (!r1.result.confirmed || !s1 || !s2) return attempt
   const check = checkRoundPair(
@@ -503,4 +527,17 @@ function pairWithRound1(
   )
   if (check.diff !== null) core.onCounter?.(`coding_prove.round_diff.${check.diff.divergenceKind}`)
   return { ...attempt, result: withRoundPairCheck(attempt.result, check) }
+}
+
+/**
+ * Whether a proof that confirmed on a template clone was then judged and rejected on an independent boot: what Round 1
+ * saw may have been the clones' shared seeds. A Round 2 that timed out was never judged, so it says nothing of the kind.
+ */
+function lineageDiverged(r1: ProveRoundAttempt, r2: ProveRoundAttempt): boolean {
+  return (
+    !r2.result.confirmed &&
+    round2TransientTimeoutOf(r2.result) === null &&
+    r1.out.served.some(e => e.kind === 'template_clone') &&
+    r2.out.served.some(e => e.kind === 'independent_boot')
+  )
 }

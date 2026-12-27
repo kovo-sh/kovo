@@ -28,6 +28,7 @@ import {
   startJsonFixture,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -104,6 +105,7 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
         signal: t.signal,
         clock: new ProveRoundClock(liveHostRuntime),
         explore: false,
+        ...{ round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
       }),
   }
 }

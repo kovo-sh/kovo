@@ -14,15 +14,19 @@
  * caches there, beside a SQLite file or without one, and only a reset of the mount itself restores them. It counts as a
  * clone only while the engine names the very volume the launcher made; anything else at its target is shared.
  *
+ * The same answer names the container's boot ({@link IndependentBoot}): one inspect, so both describe one process start.
+ *
  * What a round leaves in a tmpfs or an image `VOLUME` stands like the rootfs: the dirty heap's explore-only standing, never a proof's.
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
+import { independentBootOf, type IndependentBoot } from '../../core/ports/fork-entropy.ts'
 import type { ForkWriteSurface } from './lab-fork-warm-pod.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
-export const WRITE_SURFACE_FORMAT = '[{{json .HostConfig.ReadonlyRootfs}},{{json .Mounts}}]'
+export const LAUNCHED_FORK_FORMAT =
+  '[{{json .HostConfig.ReadonlyRootfs}},{{json .Mounts}},{{json .Id}},{{json .State.StartedAt}}]'
 
 /** Who fills a mount the launcher gave the fork, by in-container target. */
 export type ForkMountOwner =
@@ -45,18 +49,29 @@ export interface LaunchedForkMounts {
   readonly owners: readonly ForkMountOwner[]
 }
 
-/** Reads the container's write surface; an answer of any other shape throws (nothing is assumed unwritable). */
-export async function readForkWriteSurface(
+/** What the engine says of a fork's running app container. */
+export interface LaunchedForkFacts {
+  readonly writeSurface: ForkWriteSurface
+  readonly entropy: IndependentBoot
+}
+
+/** Reads the container's write surface and boot; an answer of any other shape throws (nothing is assumed). */
+export async function readLaunchedFork(
   docker: DockerRunner,
   launched: LaunchedForkMounts,
   signal: AbortSignal,
-): Promise<ForkWriteSurface> {
+): Promise<LaunchedForkFacts> {
   const argv = [
-    ...['inspect', '--type', 'container', '--format', WRITE_SURFACE_FORMAT],
+    ...['inspect', '--type', 'container', '--format', LAUNCHED_FORK_FORMAT],
     launched.container,
   ]
   assertSandboxRuleArgv(argv, 'lab')
-  return parseWriteSurface(await docker(argv, signal), launched)
+  const answer = await docker(argv, signal)
+  const [, , containerId, startedAt] = JSON.parse(answer) as unknown[]
+  return {
+    writeSurface: parseWriteSurface(answer, launched),
+    entropy: independentBootOf({ engine: { kind: 'host' }, containerId, startedAt }),
+  }
 }
 
 /** A mount target as one spelling: normalized, without a trailing slash. */
@@ -78,7 +93,7 @@ function standingOf(owner: ForkMountOwner, type: unknown, name: unknown): MountS
   }
 }
 
-/** {@link WRITE_SURFACE_FORMAT}'s answer without the mounts the module doc leaves out. */
+/** {@link LAUNCHED_FORK_FORMAT}'s answer without the mounts the module doc leaves out. */
 export function parseWriteSurface(
   answer: string,
   { launchArgv, owners }: Omit<LaunchedForkMounts, 'container'>,

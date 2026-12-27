@@ -24,6 +24,7 @@ import {
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, loginIn } from '../src/server/broker-session-isolation.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ABSENT: WireCredential = { kind: 'absent' }
@@ -164,12 +165,12 @@ describe('IsolatedSessionCache principal binding', () => {
       mintedLogin({ headers: { Authorization: 'Bearer shared_iso_token_123' } })
     const alice = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'alice', origin },
-      mint,
+      loginIn(mint, CANONICAL_LOGIN),
     )
     assert.equal(alice.kind, 'session')
     const bob = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'bob', origin },
-      mint,
+      loginIn(mint, CANONICAL_LOGIN),
     )
     assert.equal(bob.kind, 'mint_failed')
     assert.ok(bob.kind === 'mint_failed')
@@ -177,7 +178,7 @@ describe('IsolatedSessionCache principal binding', () => {
     assert.equal(cache.countForRun('r'), 1)
     const again = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:b', personaHandle: 'alice', origin },
-      mint,
+      loginIn(mint, CANONICAL_LOGIN),
     )
     assert.equal(again.kind, 'session')
   })
@@ -188,7 +189,7 @@ describe('IsolatedSessionCache principal binding', () => {
       mintedLogin({ headers: { Authorization: 'Bearer anon_iso_token_456' } })
     const out = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'anonymous', origin },
-      mint,
+      loginIn(mint, CANONICAL_LOGIN),
     )
     assert.ok(out.kind === 'mint_failed')
     assert.match(out.error, /^PrincipalBindingError: .*no authenticated principal/)

@@ -93,6 +93,7 @@ describe('P5C canonical-origin fork dial on the broker', () => {
     loopbackOrigin: 'http://127.0.0.1:4200',
     canonicalOrigin: logical,
     s0Epoch: null,
+    templateId: null,
   }
 
   it('dials the fork forwarder while Host / Origin / Referer stay canonical', () => {

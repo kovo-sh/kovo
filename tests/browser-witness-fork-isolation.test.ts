@@ -110,6 +110,7 @@ const dialOf = (forkId: string, fork: string, live: string): RuntimeForkDial => 
   loopbackOrigin: fork,
   canonicalOrigin: live,
   s0Epoch: null,
+  templateId: null,
 })
 const forkOf = (dial: RuntimeForkDial): LoginUniverse => ({ kind: 'fork', dial })
 

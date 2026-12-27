@@ -118,6 +118,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
           loopbackOrigin: 'http://127.0.0.1:9',
           canonicalOrigin: APP,
           s0Epoch: null,
+          templateId: null,
         },
       },
     })

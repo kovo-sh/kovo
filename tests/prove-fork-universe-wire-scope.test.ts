@@ -123,6 +123,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
         loopbackOrigin: FORK_ORIGIN,
         canonicalOrigin: ORIGIN,
         s0Epoch,
+        templateId: null,
       })
     }
   })
@@ -190,6 +191,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       loopbackOrigin: FORK_ORIGIN,
       canonicalOrigin: ORIGIN,
       s0Epoch: null,
+      templateId: null,
     }
     assert.ok(brokerForkDialOf({ origin: ORIGIN, forkDial }))
     assert.throws(() => brokerForkDialOf({ origin: SECOND, forkDial }), /canonical target origin/)

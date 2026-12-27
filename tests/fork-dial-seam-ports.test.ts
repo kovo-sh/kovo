@@ -224,6 +224,7 @@ describe('a round vault login signs in to its own universe', () => {
         loopbackOrigin: fork.origin,
         canonicalOrigin: live.origin,
         s0Epoch: null,
+        templateId: null,
       },
     }
     const login = async (forkDial: RuntimeForkDial | null): Promise<string> => {

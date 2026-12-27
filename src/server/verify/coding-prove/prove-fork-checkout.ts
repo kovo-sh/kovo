@@ -5,6 +5,11 @@
  * checkout was refused with; every `failed` checkout fails closed.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import {
+  entropyServes,
+  type CheckedOutForkEntropy,
+  type ForkNeed,
+} from '../../core/ports/fork-entropy.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import {
@@ -26,11 +31,14 @@ import type {
 } from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 
 /** Live counter prefix (`.checked_out` / `.unavailable` / `.checkout_retried`). */
 export const FORK_COUNTER = 'coding_prove.fork'
 
 const DIAL_ISOLATED = defineContract('verify.prove_fork.dial_isolated', 'soundness')
+/** A checkout that needs an independent boot was served a template clone. */
+const BOOT_INDEPENDENT = defineContract('verify.prove_fork.boot_independent', 'soundness')
 
 /** Why a checkout served no fork; every `detail` is already redacted ({@link checkoutFailureOf}). */
 export type CheckoutFailure =
@@ -347,14 +355,17 @@ type CheckoutAttempt =
 
 const settledAs = (checkout: ForkCheckout): CheckoutAttempt => ({ kind: 'settled', checkout })
 
-/** Refuse a served fork whose dial is the live target: the breach is recorded before the disposal, which may fail. */
-async function refuseLiveDial(fork: FreshForkUniverse): Promise<never> {
+/** Refuse a served fork that breaks `contract`: the breach is recorded before the disposal, which may fail. */
+async function refuseServed(
+  contract: typeof DIAL_ISOLATED | typeof BOOT_INDEPENDENT,
+  fork: FreshForkUniverse,
+): Promise<never> {
   try {
-    return unreachable(DIAL_ISOLATED, { fork_id: maskedFact(fork.forkId) })
+    return unreachable(contract, { fork_id: maskedFact(fork.forkId) })
   } finally {
     await fork.dispose().catch((error: unknown) => {
       const { detail } = checkoutFailureOf(error, new AbortController().signal)
-      console.warn(`[coding-prove] fork on the live target not disposed: ${detail}`)
+      console.warn(`[coding-prove] refused fork not disposed: ${detail}`)
     })
   }
 }
@@ -364,6 +375,7 @@ async function attemptCheckout(
   core: ForkCheckoutCore,
   signal: AbortSignal,
   purpose: ForkCheckoutPurpose,
+  need: ForkNeed,
 ): Promise<CheckoutAttempt> {
   const universe = core.forkUniverse
   try {
@@ -371,7 +383,7 @@ async function attemptCheckout(
       const failure = { kind: 'no_universe', universe: universe.reason } as const
       return settledAs(await refusedCheckout(universe, failure, signal))
     }
-    const outcome = await universe.port.fork(signal, purpose)
+    const outcome = await universe.port.fork(signal, purpose, need)
     if (outcome.kind !== 'forked') {
       const failure = checkoutRefusalOf(outcome)
       checkPeersAttested(failure.refusal, failure.detail)
@@ -384,7 +396,9 @@ async function attemptCheckout(
     }
     const { fork } = outcome
     if (new URL(fork.origin).origin === new URL(core.targetOrigin).origin)
-      return await refuseLiveDial(fork)
+      return await refuseServed(DIAL_ISOLATED, fork)
+    // The port's type already says so; a clone cast past it must still never decide a round.
+    if (!entropyServes(fork.entropy, need)) return await refuseServed(BOOT_INDEPENDENT, fork)
     checkoutHistories.set(universe, { served: true, unattested: null })
     return settledAs({ kind: 'forked', fork, s0Epoch: await s0EpochOf(core, signal) })
   } catch (err) {
@@ -400,18 +414,39 @@ async function attemptCheckout(
  * paused while it boots ({@link heldForForkWait}); the round's own deadline bounds everything after. A fork whose dial is
  * the live target itself isolates nothing: it breaks a `soundness` contract, so the checkout throws and the round with it.
  * A transient failure is re-issued once under the same signal; the second answer stands (the recorded port persists each
- * attempt's own cause). An unattested topology the run already read is not re-issued ({@link refusalRetries}).
+ * attempt's own cause). The round itself says what fork it needs ({@link forkNeedOf}): no caller passes it, so none can
+ * forget that Round 2, its retries and its replays decide on an independent boot. An unattested topology the run already read is not re-issued ({@link refusalRetries}).
  */
 export async function checkoutFork(
   core: ForkCheckoutCore,
-  state: Pick<RoundState, 'signal' | 'clock' | 'explore'>,
+  state: Pick<RoundState, 'signal' | 'clock' | 'explore' | 'round' | 'mints'> & {
+    readonly fork: Pick<RoundState['fork'], 'boot' | 'served'>
+  },
 ): Promise<ForkCheckout> {
   const signal = effectiveRoundSignal(state.signal)
   const purpose = state.explore ? 'explore' : 'prove'
-  return heldForForkWait(core, state, async () => {
-    const first = await attemptCheckout(core, signal, purpose)
+  const need = forkNeedOf(state)
+  const checkout = await heldForForkWait(core, state, async () => {
+    const first = await attemptCheckout(core, signal, purpose, need)
     if (first.kind === 'settled') return first.checkout
     core.onCounter?.(`${FORK_COUNTER}.checkout_retried`)
-    return (await attemptCheckout(core, signal, purpose)).checkout
+    return (await attemptCheckout(core, signal, purpose, need)).checkout
   })
+  if (checkout.kind === 'forked') {
+    const { entropy } = checkout.fork
+    state.fork.served.push(entropy)
+    countServedEntropy(core, state.round, entropy)
+  }
+  return checkout
+}
+
+/** Which grade each proof round's forks were served at. */
+function countServedEntropy(
+  { onCounter }: Pick<ProveHostCore, 'onCounter'>,
+  round: RoundState['round'],
+  { kind }: CheckedOutForkEntropy,
+): void {
+  if (round === 1 && kind === 'template_clone') onCounter?.(`${FORK_COUNTER}.r1_snapshot_clone`)
+  if (round === 2 && kind === 'independent_boot')
+    onCounter?.(`${FORK_COUNTER}.r2_independent_boot`)
 }

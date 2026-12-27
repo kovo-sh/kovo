@@ -130,6 +130,7 @@ async function harness(t: TestContext) {
     loopbackOrigin: forkServer.origin,
     canonicalOrigin: origin,
     s0Epoch: null,
+    templateId: null,
   }
   const send = async (who: Who, universe: 'canonical' | 'fork') => {
     const req: V9EngineHttpRequest = {

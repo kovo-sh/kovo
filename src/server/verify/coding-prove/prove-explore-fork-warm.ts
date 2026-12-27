@@ -27,6 +27,7 @@
  *     the pod decides (a drifted fork with no bound reset port, or a round spent for any other reason, goes cold).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { entropyServes, type ForkNeed } from '../../core/ports/fork-entropy.ts'
 import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { DbScopeDigest, DbScopeDigestRefusal } from '../../runtime/lab/db-row-digest-stream.ts'
 import {
@@ -187,11 +188,15 @@ export class WarmExploreForks {
    * (`null`: none is left that is proven alive; the round checks out a fresh one). A fork leaves the pool before its
    * read, so no other round sees it meanwhile and its last owner's end no longer reaches it.
    */
-  async take(caller: RuntimeRoundCaller, signal: AbortSignal): Promise<ProveForkUniverse | null> {
+  async take(
+    caller: RuntimeRoundCaller,
+    signal: AbortSignal,
+    need: ForkNeed,
+  ): Promise<ProveForkUniverse | null> {
     const owner = warmForkOwnerOf(caller)
     if (owner === null) return null
     while (!signal.aborted) {
-      const idle = this.#popIdle(owner.workerId)
+      const idle = this.#popIdle(owner.workerId, need)
       if (idle === null) return null
       if (!(await this.#tracked(this.#aliveOrDisposed(idle.fork, signal)))) continue
       this.#taken.set(idle.fork.forkId, idle.db)
@@ -201,9 +206,12 @@ export class WarmExploreForks {
     return null // an ended round reads no fork, so it disposes none another worker could take
   }
 
-  /** The idle fork `workerId` left, else the one idle longest, out of the pool and off its owner's watch. */
-  #popIdle(workerId: string): IdleFork | null {
-    const from = this.#idle.has(workerId) ? workerId : this.#idle.keys().next().value
+  /** Of the idle forks that serve `need`: the one `workerId` left, else the one idle longest, off its owner's watch. */
+  #popIdle(workerId: string, need: ForkNeed): IdleFork | null {
+    const serving = [...this.#idle].flatMap(([id, { fork }]) =>
+      entropyServes(fork.entropy, need) ? [id] : [],
+    )
+    const from = serving.includes(workerId) ? workerId : serving[0]
     const idle = from === undefined ? undefined : this.#idle.get(from)
     if (from === undefined || idle === undefined) return null
     this.#idle.delete(from)

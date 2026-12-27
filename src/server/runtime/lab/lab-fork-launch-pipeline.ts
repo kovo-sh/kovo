@@ -58,7 +58,7 @@ import { settleForkSteps } from './lab-fork-volume-clone.ts'
 import { CLEAN_S0_HEAP } from './lab-fork-warm-pod.ts'
 import { openForkWarmReset } from './lab-fork-warm-reset.ts'
 import type { ForkResetStores } from './lab-fork-warm-reset.ts'
-import { readForkWriteSurface } from './lab-fork-write-surface.ts'
+import { readLaunchedFork } from './lab-fork-write-surface.ts'
 import type { ForkMountOwner } from './lab-fork-write-surface.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
@@ -268,7 +268,7 @@ async function runLaunchStages(
   const health = { origin, healthPath, timeoutMs: healthTimeoutMs, containerName }
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
   const own = [containerName, ...isolation.clones.map(c => c.container)]
-  const writeSurface = await timed('attest', async () => {
+  const { writeSurface, entropy } = await timed('attest', async () => {
     const owners: ForkMountOwner[] = [
       ...clones.map(({ volume: { dataDir, volumeName } }) => {
         return { kind: 'app_volume_clone', target: dataDir, volumeName } as const
@@ -277,10 +277,10 @@ async function runLaunchStages(
     ]
     if (sentinelDir !== null) owners.push({ kind: 'host_sentinel', target: sentinelDir.writeDir })
     const launched = { container: containerName, launchArgv: argv, owners }
-    const surface = await readForkWriteSurface(docker, launched, signal)
+    const facts = await readLaunchedFork(docker, launched, signal)
     launch.sampleRss(own)
     lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
-    return surface
+    return facts
   })
   const writableClones = clonedMountsOf(clones, writeSurface.clonedMounts, bound)
   const dbReset = openForkWarmReset(forkBoundExecutor(exec, lifetime), stores)
@@ -293,7 +293,7 @@ async function runLaunchStages(
     ...{ forkId, backend: backendOf(db), origin, containerName, connections },
     fsSentinel: forkFsSentinelOf(sentinel),
     warmReset: writableClones.length === 0 ? dbReset : withClonedMounts(dbReset, mountSnapshot()),
-    ...{ writeSurface, heap: CLEAN_S0_HEAP },
+    ...{ writeSurface, entropy, heap: CLEAN_S0_HEAP },
   }
   // Without its proxy a fork answers nobody, so its proxy counts as part of it.
   const vitality = (s: AbortSignal) => readForkVitality(docker, [...own, binding.proxyContainer], s)

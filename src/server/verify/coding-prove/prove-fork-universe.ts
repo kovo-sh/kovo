@@ -75,6 +75,7 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 import type { ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
@@ -240,6 +241,7 @@ type ExploreForkRound = Pick<
   | 'mints'
   | 'oobMints'
   | 'booleanPairs'
+  | 'round'
 >
 
 async function sourcedDialOf(
@@ -378,7 +380,7 @@ async function checkoutExploreFork(
 ): Promise<ForkCheckout<ProveForkUniverse>> {
   const signal = effectiveRoundSignal(state.signal)
   const idle = await heldForForkWait(core, state, () =>
-    core.warmExploreForks.take(state.caller, signal),
+    core.warmExploreForks.take(state.caller, signal, forkNeedOf(state)),
   )
   const out =
     idle === null
@@ -481,7 +483,7 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
 /** Run `body` on one checked-out fork as `role`, disposed with the scope (a teardown failure surfaces). */
 async function onFork<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore' | 'round' | 'mints'>,
   entry: string,
   usage: string,
   role: ForkScopeRole,
@@ -578,7 +580,10 @@ function closeForkEntry(ledger: RoundForkLedger): void {
 /** `kovo.fork(fn)`: run `fn` on a probe fork (a proof round's own one, {@link runInProveFork}); resolves to its result. */
 export function runInFork(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'hostClock' | 'exchanges' | 'explore'>,
+  state: Pick<
+    RoundState,
+    'fork' | 'signal' | 'clock' | 'hostClock' | 'exchanges' | 'explore' | 'round' | 'mints'
+  >,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,
 ): Promise<unknown> {
@@ -608,7 +613,10 @@ const liveTwinUniverse = (witness: PermanentlyUnforkableWitness): ProveTwinUnive
  */
 export function runTwinForks<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'exchanges' | 'explore'>,
+  state: Pick<
+    RoundState,
+    'fork' | 'signal' | 'clock' | 'exchanges' | 'explore' | 'round' | 'mints'
+  >,
   usage: string,
   roles: readonly TwinForkRole[],
   twin: (i: number, universe: ProveTwinUniverse) => Promise<T>,

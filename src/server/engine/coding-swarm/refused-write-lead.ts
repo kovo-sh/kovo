@@ -86,9 +86,9 @@ export function recordingForkUniverse(
     kind: 'bound',
     port: {
       forkability: signal => universe.port.forkability(signal),
-      async fork(signal, purpose) {
+      async fork(signal, purpose, need) {
         try {
-          const out = await universe.port.fork(signal, purpose)
+          const out = await universe.port.fork(signal, purpose, need)
           if (out.kind === 'forked') record({ kind: 'fork_available' })
           else {
             const reason = checkoutFailureText(checkoutRefusalOf(out))

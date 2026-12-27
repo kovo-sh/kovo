@@ -89,6 +89,7 @@ async function harness(t: TestContext) {
     loopbackOrigin: copy.origin,
     canonicalOrigin: origin,
     s0Epoch: null,
+    templateId: null,
   })
   const forkA = dialOf('fork-a', a)
   const forkB = dialOf('fork-b', b)
@@ -313,6 +314,7 @@ describe('fork hops under an active canonical exclusive hold', () => {
       loopbackOrigin: `http://127.0.0.1:${port}`,
       canonicalOrigin: origin,
       s0Epoch: null,
+      templateId: null,
     })
     const own = dial('fork-a', 4101)
     const token = await quiesce.acquireLease({

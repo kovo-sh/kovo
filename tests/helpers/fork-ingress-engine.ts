@@ -15,7 +15,7 @@ import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { listenDisposableStream } from '../../src/server/runtime/disposable-handles.ts'
 import { LAB_FORK_SOCKET_FILE } from '../../src/server/runtime/lab/lab-proxy-relay.ts'
-import { WRITE_SURFACE_FORMAT } from '../../src/server/runtime/lab/lab-fork-write-surface.ts'
+import { LAUNCHED_FORK_FORMAT } from '../../src/server/runtime/lab/lab-fork-write-surface.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues } from './pg-fork-server-engine.ts'
 
@@ -101,7 +101,7 @@ export interface ForkIngressEngine {
 const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
 const VITALITY_FORMAT = '{{.Name}}\t{{.State.Status}}'
 
-/** What the engine says of a container launched with `run`: its rootfs, and every `--mount` as writable as spelled. */
+/** What the engine says of a container launched with `run`: its boot, its rootfs, and every `--mount` as writable as spelled. */
 function writeSurfaceAnswer(run: readonly string[]): string {
   const mounts = flagValues(run, '--mount').map(value => {
     const fields = value.split(',')
@@ -111,7 +111,10 @@ function writeSurfaceAnswer(run: readonly string[]): string {
     const type = field('type')
     return { Type: type, ...(type === 'volume' ? { Name: field('source') } : {}), ...at }
   })
-  return JSON.stringify([run.includes('--read-only'), mounts])
+  return JSON.stringify([
+    ...[run.includes('--read-only'), mounts],
+    ...[`${nameOf(run)}-id`, '2026-01-01T00:00:00Z'],
+  ])
 }
 
 /** `inner` plus the attach runs' proxies; every fork they reach is answered by `app`. */
@@ -137,7 +140,7 @@ export function withForkIngress(
       .join('')
   const docker: DockerRunner = async (args, signal, scope) => {
     if (args[0] === 'inspect' && args[4] === VITALITY_FORMAT) return vitality(args.slice(5))
-    if (args[0] === 'inspect' && args[4] === WRITE_SURFACE_FORMAT) {
+    if (args[0] === 'inspect' && args[4] === LAUNCHED_FORK_FORMAT) {
       const run = launched.get(args[5] ?? '')
       if (run === undefined) throw new Error(`No such container: ${args[5] ?? ''}`)
       return writeSurfaceAnswer(run)

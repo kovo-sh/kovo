@@ -33,6 +33,7 @@ import {
   proveHostTestPorts,
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
+import { OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const GIB = 1024 ** 3
@@ -205,7 +206,7 @@ function gated(bootMs: number) {
       forkability: () => assert.fail('no attestation is read'),
       fork: async () => {
         await clock.sleep(bootMs, signal)
-        return { kind: 'forked', fork: {} }
+        return { kind: 'forked', fork: { entropy: OWN_BOOT } }
       },
     },
   } as unknown as ProveForkUniversePort)
@@ -218,7 +219,7 @@ function gated(bootMs: number) {
     kernel: {
       observedForkBootMs: () => boots.latestMs(),
       runExploreScript: async () => {
-        await port.fork(signal, 'explore')
+        await port.fork(signal, 'explore', { kind: 'fresh_state' })
         const round = Promise.withResolvers<void>()
         rounds.push(round)
         await round.promise

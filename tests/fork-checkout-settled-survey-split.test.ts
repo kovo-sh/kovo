@@ -77,7 +77,7 @@ function lab(t: TestContext, surveys = 1) {
   const checkout = (
     purpose: 'prove' | 'explore',
     signal: AbortSignal = AbortSignal.timeout(4_000),
-  ) => port.fork(signal, purpose)
+  ) => port.fork(signal, purpose, { kind: 'fresh_state' })
   return { state, settled, checkout }
 }
 

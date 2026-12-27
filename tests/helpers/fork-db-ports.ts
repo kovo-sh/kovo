@@ -3,6 +3,7 @@
  * its OWN databases. A fake fork with no database of its own carries {@link NO_FORK_DB}; a lab `LabForkPort` reaches
  * the prove host through the production run binding ({@link boundForkUniverse}), exactly as a live run session's does.
  */
+import { independentBootOf } from '../../src/server/core/ports/fork-entropy.ts'
 import { resolveLabForkStandbyDepth } from '../../src/server/run-safety-budgets.ts'
 import type { LabForkStandbySizing } from '../../src/server/run-safety-budgets.ts'
 import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
@@ -35,12 +36,20 @@ export const NO_WARM_RESET: WarmPodResetPort = Object.freeze({
   reason: 'test_fork_reset_unbound',
 })
 
+/** A fake fork's entropy: an independent boot, as every container the host engine starts. */
+export const OWN_BOOT = independentBootOf({
+  engine: { kind: 'host' },
+  containerId: 'c-test-fork',
+  startedAt: '2026-01-01T00:00:00Z',
+})
+
 /** A fake fork's pod facts: nobody dialed it, its app can persist nothing, and nothing puts its DB back. */
 export const FRESH_FORK_POD = Object.freeze({
   warmReset: NO_WARM_RESET,
   writeSurface: { rootfs: 'read_only', writableMounts: [], clonedMounts: [] },
   heap: CLEAN_S0_HEAP,
-} satisfies Pick<LaunchedForkUniverse, 'warmReset' | 'writeSurface' | 'heap'>)
+  entropy: OWN_BOOT,
+} satisfies Pick<LaunchedForkUniverse, 'warmReset' | 'writeSurface' | 'heap' | 'entropy'>)
 
 const GIB = 1024 ** 3
 

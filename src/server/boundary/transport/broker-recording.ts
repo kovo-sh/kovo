@@ -41,6 +41,7 @@ import { createWsTransport } from './transports/ws.ts'
 import { notePersonaCookieJar, type PersonaCookieLedger } from '../identity/cookie-ablation.ts'
 import type { SessionJar } from './broker-jar.ts'
 import { PersonaAuthCustody, type RunPersonaCustodyBinding } from './persona-auth-custody.ts'
+import { noteSiblingCloneCollision } from './broker-fork-session.ts'
 import { brokerLoadEventFeed } from './run-keyed-feed.ts'
 import {
   type AggregateRateBucket,
@@ -145,7 +146,9 @@ export abstract class BrokerRecordingBase {
   protected mintIsolatedSessionHandler?: BrokerOptions['mintIsolatedSession']
   protected readonly isolatedSessions = new IsolatedSessionCache()
   /** Logins minted inside lab forks (`forkSessionKey`): their own table, so none ever evicts a live login. */
-  protected readonly forkSessions = new IsolatedSessionCache()
+  protected readonly forkSessions = new IsolatedSessionCache(runId =>
+    noteSiblingCloneCollision(this.options.storage, runId),
+  )
   protected readonly forkLogins = new ForkLoginLatches()
   /** Each run's persona credentials as its first hop found them. */
   protected readonly s0Vault = new S0SessionVault()

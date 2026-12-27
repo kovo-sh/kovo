@@ -28,6 +28,7 @@ import {
   isolatedSessionToPersonaHeaders,
   mintedSessionToIsolatedResult,
 } from '../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, loginIn } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import type { IsolatedMintResult } from '../src/server/boundary/auth/isolated-mint-target.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
@@ -239,9 +240,10 @@ test('A8-06: login times are strictly ordered, and a login ended by a sibling ex
   const cache = new IsolatedSessionCache()
   let n = 0
   const mint = async () => mintedLogin({ headers: { Cookie: `sid=${(n += 1)}-abcdefgh` } })
+  const login = loginIn(mint, CANONICAL_LOGIN)
   const key = { runId: 'r', sessionKey: 'k', personaHandle: HANDLE, origin }
   const at = async (served: { mintedAt: number; deadSince: number | null } | null) => {
-    const out = served ? await cache.remint(key, served, mint) : await cache.getOrMint(key, mint)
+    const out = served ? await cache.remint(key, served, login) : await cache.getOrMint(key, login)
     assert.ok(out.kind === 'session')
     return out.lookup
   }

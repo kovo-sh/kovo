@@ -54,7 +54,7 @@ import type {
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { FORK_IDLE } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -121,7 +121,7 @@ async function hostRounds(
             forkId: `kovo_fork_${String(forked).padStart(16, '0')}`,
             origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
             fsSentinel: { kind: 'not_armed' },
-            ...{ dbSnapshots, warmReset, heap: CLEAN_S0_HEAP, ...FORK_IDLE },
+            ...{ dbSnapshots, warmReset, heap: CLEAN_S0_HEAP, entropy: OWN_BOOT, ...FORK_IDLE },
             writeSurface: { rootfs: 'read_only', writableMounts: [], clonedMounts: [] },
             dispose: async () => void (disposed += 1),
           },

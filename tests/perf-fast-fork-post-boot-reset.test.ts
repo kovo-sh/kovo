@@ -28,7 +28,7 @@ import type {
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { FORK_IDLE } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -145,7 +145,7 @@ function lab(t: TestContext, bend: Bend = asBound, storeOf: StoreOf = hostStaged
             dbSnapshots: bindLabDbSnapshotPort({ exec, connections }),
             warmReset: resetPortOf(exec, storeOf(file, s0File), r => bend(r, file, s0File)),
             writeSurface: { rootfs: 'read_only', writableMounts: [], clonedMounts: [] },
-            ...{ heap: CLEAN_S0_HEAP, ...FORK_IDLE },
+            ...{ heap: CLEAN_S0_HEAP, entropy: OWN_BOOT, ...FORK_IDLE },
             dispose: async () => void (disposed += 1),
           },
         }

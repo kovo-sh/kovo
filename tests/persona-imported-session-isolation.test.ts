@@ -181,6 +181,7 @@ for (const { form, adapter, secret } of [
     const forkDial = {
       ...{ forkId: 'f1', loopbackOrigin: fork.origin, canonicalOrigin: run.app.origin },
       s0Epoch: null,
+      templateId: null,
     }
     const ended = await run.send('POST', '/logout', { session: ROUND_SESSION, forkDial })
     assert.equal(ended.status, 200)

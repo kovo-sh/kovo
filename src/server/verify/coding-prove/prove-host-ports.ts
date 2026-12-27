@@ -25,6 +25,11 @@ import type {
 } from '../../boundary/transport/canary-broker-types.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type {
+  CheckedOutForkEntropy,
+  ForkCheckoutOutcome,
+  ForkNeed,
+} from '../../core/ports/fork-entropy.ts'
+import type {
   ForkabilityResolver,
   ForkServedFrom,
   StandingUnforkableReason,
@@ -429,6 +434,8 @@ export interface ProveForkUniverse {
   readonly forkId: string
   /** What the checkout that delivered THIS fork was served from (telemetry only). */
   readonly servedFrom: ForkServedFrom
+  /** Where THIS fork's userspace randomness comes from: its own boot, or a template its sibling clones share. */
+  readonly entropy: CheckedOutForkEntropy
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
   readonly origin: string
   /** Host dir bound at the lab's sentinel write path inside THIS fork only, or why it has none. */
@@ -477,18 +484,19 @@ export type ForkCheckoutPurpose = 'prove' | 'explore'
 interface ProveForkPort {
   /** The target's frozen `S_0` forkability; an `unsettled` reading proves nothing. */
   readonly forkability: ForkabilityResolver
-  fork(
+  /** `need` grades the fork that comes back, so a port or wrapper that ignores it must still serve that grade. */
+  fork<N extends ForkNeed>(
     signal: AbortSignal,
     purpose: ForkCheckoutPurpose,
-  ): Promise<
-    | { readonly kind: 'forked'; readonly fork: FreshForkUniverse }
-    /** `detail`: what the lab saw, verbatim and unredacted (`checkoutRefusalOf` masks it). */
-    | {
-        readonly kind: 'unavailable'
-        readonly reason: ProveForkRefusal
-        readonly detail?: string
-      }
-  >
+    need: N,
+  ): Promise<ForkCheckoutOutcome<N, FreshForkUniverse, ProveForkUnavailable>>
+}
+
+interface ProveForkUnavailable {
+  readonly kind: 'unavailable'
+  readonly reason: ProveForkRefusal
+  /** What the lab saw, verbatim and unredacted (`checkoutRefusalOf` masks it). */
+  readonly detail?: string
 }
 
 /**

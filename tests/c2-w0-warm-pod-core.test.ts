@@ -35,7 +35,7 @@ import type {
   WarmPodSidecar,
   WarmPodView,
 } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
-import { readForkWriteSurface } from '../src/server/runtime/lab/lab-fork-write-surface.ts'
+import { readLaunchedFork } from '../src/server/runtime/lab/lab-fork-write-surface.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 
@@ -147,8 +147,8 @@ test('the engine-read write surface: a staged DB, image volumes and a covered cl
     sidecars: readonly WarmPodSidecar[] = [clonedDb()],
     effect: WarmPodRoundEffect = dirty,
   ) => {
-    const { run } = engine([['inspect --type container', JSON.stringify([true, mounts])]])
-    const writeSurface = await readForkWriteSurface(run, launched, NO_SIGNAL)
+    const { run } = engine([['inspect --type container', JSON.stringify([true, mounts, 'c1', '2026-01-01T00:00:00Z'])]])
+    const { writeSurface } = await readLaunchedFork(run, launched, NO_SIGNAL)
     return resetOrReuseWarmPod(pod(0, { writeSurface, reset: bound(sidecars) }), effect)
   }
   const settled = await settle([staged, image])

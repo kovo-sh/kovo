@@ -117,6 +117,7 @@ async function openRun(t: Pick<TestContext, 'after'>) {
   }
   const dialOf = (forkId: string): RuntimeForkDial => ({
     ...{ forkId, loopbackOrigin: fork.origin, canonicalOrigin: live.origin, s0Epoch: 's0-a' },
+    templateId: null,
   })
   const send = (
     persona: Handle | null,
@@ -245,11 +246,11 @@ const login = (forkId = FORK): ForkHopSession => ({
 })
 const anonymous: ForkHopSession = { kind: 'anonymous', forkId: FORK }
 
-const freshFork: FreshForkUniverse = {
+const freshFork = {
   ...{ forkId: FORK, origin: 'http://127.0.0.1:4101', dbSnapshots: NO_FORK_DB },
   ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } },
   dispose: async () => undefined,
-}
+} satisfies FreshForkUniverse
 
 const onFork = (s0Epoch: string | null = 's0-a', installedAt = 0): RoundUniverseState => ({
   ...{ kind: 'fork_settling', entry: 'auto', fork: freshFork, installedAt },
