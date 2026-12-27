@@ -9,7 +9,7 @@ import { decodedRequestOf } from './wire-request.ts'
 import { statusMayHaveLanded, responseLeavesOf } from './wire-answer.ts'
 
 /** The mint purpose of a prober's own mutation marker: proof of its write's effect, never of a restriction. */
-const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
+export const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
 
 /** `counterparty`: owned by another recorded principal; `own`: the actor's, or an effect marker; else unattributed. */
 type MintCustody = 'counterparty' | 'own' | 'unattributed'

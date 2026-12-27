@@ -38,6 +38,10 @@ import {
   type RunAuthority,
 } from '../verify/policy-corroboration/state-pollution.ts'
 import {
+  declaredRouteReaderOf,
+  type HeldRoute,
+} from '../verify/policy-corroboration/declared-route-words.ts'
+import {
   withRowUniverse,
   withRowUniverses,
   type RowUniverseReader,
@@ -96,11 +100,15 @@ function kept<T>(read: () => T): { readonly get: () => T; readonly drop: () => v
   return { get: () => (held ??= { value: read() }).value, drop: () => void (held = null) }
 }
 
-/** The recorded evidence of `runId`. Nothing is read here: every part reads on first use. */
+/**
+ * The recorded evidence of `runId`. Nothing is read here: every part reads on first use. `routes`: the routes the run
+ * holds; with none, every path segment of a read may be a token another fork leaked (fail closed).
+ */
 export function readRunEvidence(
   { storage, trace }: { readonly storage: RunEvidenceStore } & Pick<LiveRunGraph, 'trace'>,
   runId: string,
   confirmed: Pick<ConfirmedOperationLedger, 'operations'>,
+  routes: readonly HeldRoute[] = [],
 ): RunEvidence {
   const capsules = kept(() => storage.listKernelInputSnapshots(runId))
   const sealed = kept(() => sealedSelectionOf(capsules.get()))
@@ -189,6 +197,7 @@ export function readRunEvidence(
     authority: {
       flips: readFlips,
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
+      declaredRoute: declaredRouteReaderOf(routes),
     },
     readExchange,
     snapshotOf: ({ kisSnapshotId }) => {

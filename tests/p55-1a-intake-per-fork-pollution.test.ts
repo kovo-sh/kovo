@@ -208,6 +208,7 @@ describe('a value handed across forks', () => {
     mayHaveReached(
       fact('g', 'owner_a', 'POST', '/api/grants', 201, A, { ...answering(body), ...grant }),
       [fact('r', 'principal_b', 'GET', '/api/me', 200, B, read)],
+      NO_RUN_AUTHORITY.declaredRoute,
     )
   const JSON_BODY = { 'content-type': 'application/json' }
 

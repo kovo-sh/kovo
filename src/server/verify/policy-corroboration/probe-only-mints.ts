@@ -1,0 +1,59 @@
+/**
+ * The host mints that only the probe sent. Such a value names its writer, so a later read that shows it shows the
+ * probe's own write, whatever another write did before the probe was sent. Pure over the sealed facts: any doubt drops
+ * the mint.
+ */
+import { REDACTED } from '../../../secret-redaction.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { isGrantOnWire } from './state-pollution.ts'
+import { decodedRequestOf, EFFECT_MINT, objectArgsOf, requestTextOf } from './wire-facts.ts'
+
+/** The request headers say it carried a body (no headers recorded: it may have). */
+const declaresBody = ({ requestHeaders }: KisFact): boolean =>
+  requestHeaders === undefined ||
+  headerCI(requestHeaders, 'content-type') !== '' ||
+  headerCI(requestHeaders, 'transfer-encoding') !== '' ||
+  Number(headerCI(requestHeaders, 'content-length')) !== 0
+
+/** Everything a request sent, as folded text; `null`: some of it cannot be read. */
+function sentTextOf(f: KisFact): string | null {
+  const decoded = decodedRequestOf(f)
+  const args = objectArgsOf(f, decoded)
+  if (args === null) return null
+  const { requestBody: body } = f
+  if (body === undefined || body === null || body === '') {
+    if (!decoded.isReadOperation && declaresBody(f)) return null
+  } else {
+    const text = typeof body === 'string' ? body : JSON.stringify(body)
+    // A masked value, or bytes that are no text (a compressed body), may hide the mint.
+    if (text.includes(REDACTED) || text.includes('�')) return null
+  }
+  return `${requestTextOf(f)}\n${JSON.stringify(args).toLowerCase()}`
+}
+
+/** The prober's own `attacker_mutation` mints (folded) that its probe sent and no other recorded request carries. */
+export function probeOnlyMintsOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly string[] {
+  const own = snapshot.canaries
+    .filter(c => c.purpose === EFFECT_MINT && c.ownerPersona === probe.actorPersona)
+    .map(c => c.value.trim().toLowerCase())
+    .filter(mint => mint !== '' && requestTextOf(probe).includes(mint))
+  if (own.length === 0) return []
+  const others = snapshot.facts.filter(f => f !== probe).map(sentTextOf)
+  return own.filter(mint => others.every(text => text !== null && !text.includes(mint)))
+}
+
+/** The served answer of `f` shows `mint` anywhere. */
+export const showsMint = (f: KisFact, mint: string): boolean =>
+  `${f.responseBody ?? ''}\n${JSON.stringify(f.responseJson) ?? ''}`.toLowerCase().includes(mint)
+
+/**
+ * A write that cannot have put the probe's own mint in a later read: served, and no share or grant (it may have opened
+ * the probed object to the prober). An answer that is no clean `2xx` does not say what it granted.
+ */
+export const isPlainServedWrite = (w: KisFact): boolean =>
+  outcomeIsOk(foldStatus(w.status)) && !isGrantOnWire(w)
