@@ -187,13 +187,13 @@ function settlementCopy(r: HostConfirmedProofReceipt): {
     return {
       confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) as composite chain ${chainId}`,
       rationale: `Kernel-confirmed composite chain (${r.oracle}), graded from host persona / tenant facts.`,
-      recheck: `Re-run the stored proof script (kovo.prove ${r.oracle}) so the kernel re-judges the composite chain.`,
+      recheck: `Re-run the stored proof script (${r.oracle}) so the kernel re-judges the composite chain.`,
     }
   }
   return {
     confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) in 2 isolated rounds`,
     rationale: `Confirmed 2x by the coding prove host confirmation kernel (${r.oracle}).`,
-    recheck: `Re-run the stored proof script (kovo.prove ${r.oracle}) for two isolated host rounds.`,
+    recheck: `Re-run the stored proof script (${r.oracle}) for two isolated host rounds.`,
   }
 }
 

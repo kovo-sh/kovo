@@ -47,7 +47,7 @@ interface KovoResponse extends Response {
   clone(): KovoResponse
   /** The broker cut the body at its response-size cap: every body reader returns only the prefix. */
   readonly bodyTruncated: boolean
-  /** Pass to \`kovo.bind\` / \`kovo.hop\`. */
+  /** Pass to \`kovo.hop\`; to fill a slot, return the response from \`kovo.control(name, fn)\`. */
   readonly exchangeId: string
 }
 /**
@@ -58,7 +58,7 @@ type KovoBodyInit = BodyInit | ArrayBufferView
 /** Fetch \`HeadersInit\`: a \`Headers\`, a record or \`[name, value]\` pairs (repeated names join with \`, \`). */
 type KovoHeadersInit = HeadersInit | Record<string, string | number | boolean> | ReadonlyArray<readonly [string, string]>
 /**
- * The init of every sender, \`user.fetch\`, \`kovo.http\` and \`kovo.jar().fetch\` (a DOM \`RequestInit\` is assignable): the
+ * The init of every sender, \`user.fetch(...)\` and \`kovo.jar().fetch\` (a DOM \`RequestInit\` is assignable): the
  * Fetch fields \`method\`, \`headers\`, \`body\`, \`redirect\` plus
  * the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...). \`credentials: 'include' | 'same-origin'\`, \`cache\` (not
  * \`'only-if-cached'\`), \`mode: 'cors'\`, \`keepalive\` and \`priority\` are accepted and change nothing (the jar always

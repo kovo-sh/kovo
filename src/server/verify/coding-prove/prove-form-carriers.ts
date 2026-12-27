@@ -191,7 +191,7 @@ export const HTTP_CARRIER_HANDLES = realmShimHandles((v, path) => {
     case 'copy':
       return false
     default:
-      return assertNever(handle, 'kovo.http carrier handle')
+      return assertNever(handle, 'request carrier handle')
   }
 })
 

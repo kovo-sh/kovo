@@ -250,7 +250,7 @@ export async function proveAutoForkDialOf(
   if (hostForked(ledger) && liveSensorOf(core, state) !== null) refuseLiveSensor(core, ledger)
   if (onTarget && ledger.raceTwins.kind === 'off_target') {
     core.onCounter?.(`${FORK_COUNTER}.race_twin_live_refused`)
-    throw forkMisuse('kovo.prove', RACE_ON_LIVE, KOVO_FORK_USAGE, 'fork_unavailable')
+    throw forkMisuse('kovo.probe', RACE_ON_LIVE, KOVO_FORK_USAGE, 'fork_unavailable')
   }
   if (ledger.universe.kind !== 'uncommitted') return committedDialOf(ledger, onTarget)
   switch (ledger.explore.kind) {

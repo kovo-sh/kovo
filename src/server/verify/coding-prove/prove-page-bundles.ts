@@ -349,7 +349,7 @@ function matcherOf(match: unknown): Matcher | null {
 /** The page read off the brokered `kovo.http` Web `Response` (its `text()` body and broker `bodyTruncated` mark). */
 async function viewOf(res: unknown): Promise<PageResponseView> {
   if (typeof res !== 'object' || res === null || !isProveResponseView(res))
-    throw new Error('kovo.fetchPageBundles: the brokered GET returned no kovo.http Response')
+    throw new Error('kovo.fetchPageBundles: the brokered GET returned no brokered Response')
   const view = res as ProveResponseView
   return {
     status: view.status,

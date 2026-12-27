@@ -100,7 +100,7 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
 }
 
 function misuse(problem: string): ProveSandboxApiMisuseError {
-  return new ProveSandboxApiMisuseError(`kovo.http: ${problem}`, KOVO_HTTP_USAGE)
+  return new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, KOVO_HTTP_USAGE)
 }
 
 function isSet(raw: Record<string, unknown>, key: string): boolean {
@@ -122,7 +122,7 @@ export function asMisuse<T>(fn: () => T): T {
     if (err instanceof RequestCarrierError) throw misuse(err.problem)
     if (err instanceof ProveHttpBodyError) {
       throw new ProveSandboxApiMisuseError(
-        `kovo.http: ${err.message}`,
+        `user.fetch: ${err.message}`,
         KOVO_HTTP_USAGE,
         err.reasonCode,
       )

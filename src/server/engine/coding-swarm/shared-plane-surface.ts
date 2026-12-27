@@ -227,7 +227,7 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
   }
   return (
     `Run-shared plane (read-only, the same for every worker): ${plane.mountedAt} — ` +
-    `${entries.length > 0 ? entries.join(', ') : 'empty so far'}; workers' kovo.browser / ` +
+    `${entries.length > 0 ? entries.join(', ') : 'empty so far'}; workers' user.newPage / ` +
     'kovo.fetchPageBundles rounds append wire-index.jsonl and archive bundles/ there as they probe; ' +
     `every kovo-board fact is mirrored (redacted) to ${SHARED_FACTS_FILE}; ` +
     `${SHARED_PLANE_README_FILE} documents each file's schema.`

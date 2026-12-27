@@ -64,7 +64,7 @@ export function selectCsrfControl<E extends ControlCandidate>(
     refusal: null,
     mismatch:
       `none of the ${controls.length} control-slot steps [${sent}] sends the probe's operation ` +
-      `${probe.method.toUpperCase()} ${redact(probe.path)}; keep the control slot (kovo.diff control arm) for the ` +
+      `${probe.method.toUpperCase()} ${redact(probe.path)}; keep the control slot (the kovo.control arm) for the ` +
       'valid-token same-origin request of that exact operation and leave setup steps (token fetch, login) unbound',
   }
 }

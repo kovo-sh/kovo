@@ -318,7 +318,7 @@ async function exploreHopDialOf(
       return roundHopDialOf(state, origin)
     case 'fork_released':
       throw forkMisuse(
-        'kovo.http',
+        'user.fetch',
         'fork_unavailable — the explore round already released its fork universe',
         ROUND_FORK_USAGE,
         'fork_unavailable',
@@ -333,7 +333,7 @@ async function exploreHopDialOf(
   const out = await checkout
   if (ledger.explore.kind === 'fork_released')
     throw forkMisuse(
-      'kovo.http',
+      'user.fetch',
       'fork_unavailable — the explore round already released its fork universe',
       ROUND_FORK_USAGE,
       'fork_unavailable',
@@ -416,8 +416,8 @@ export function recordForkScope(
 }
 
 const ROUND_FORK_SPLIT =
-  "fork_scope_unsupported — this round's kovo.http hops run on its disposable fork, which this call never " +
-  'reaches; make it in a separate round that sends no kovo.http before it'
+  "fork_scope_unsupported — this round's user.fetch hops run on its disposable fork, which this call never " +
+  'reaches; make it in a separate round that sends no user.fetch before it'
 
 const SCOPE_FORK_SPLIT =
   'fork_scope_unsupported — no fork of this target carries it (a fork serves the target origin alone)'
@@ -609,7 +609,7 @@ export function runTwinForks<T>(
   roleAt: (i: number) => TwinForkRole | null,
   twin: (i: number, universe: ProveTwinUniverse, db: ProveDbSnapshotPort) => Promise<T>,
 ): Promise<T[]> {
-  return withForkEntry(state, 'kovo.prove', usage, async () => {
+  return withForkEntry(state, 'kovo.probe', usage, async () => {
     const out: T[] = []
     const first = await checkoutFork(core, state)
     if (first.kind === 'unforkable' && !hasServedFork(core)) {
@@ -624,7 +624,7 @@ export function runTwinForks<T>(
       const fork = ({ forkId, dbSnapshots }: ProveForkUniverse) =>
         twin(i, { kind: 'fork', forkId }, dbSnapshots)
       const checkedOut = i === 0 ? first : null
-      out.push(await onFork(core, state, 'kovo.prove', usage, role, fork, checkedOut))
+      out.push(await onFork(core, state, 'kovo.probe', usage, role, fork, checkedOut))
     }
     return out
   })

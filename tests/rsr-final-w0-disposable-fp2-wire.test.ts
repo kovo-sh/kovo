@@ -272,9 +272,9 @@ describe('RSR-W0 user.fetch refuses unsubstituted secret placeholders (zero hops
     const lines = out.consoleLines.join('\n')
     assert.match(
       lines,
-      /REFUSED kovo\.http: the request carries a user\.secret\(\) \/ kovo\.users\.disposable\(\)/,
+      /REFUSED user\.fetch: the request carries a user\.secret\(\) \/ kovo\.users\.disposable\(\)/,
     )
-    assert.match(lines, /HEADER kovo\.http: the request carries/)
+    assert.match(lines, /HEADER user\.fetch: the request carries/)
     assert.match(lines, /PUBLIC 200/, lines)
     const sent = hits.slice(from)
     assert.deepEqual(

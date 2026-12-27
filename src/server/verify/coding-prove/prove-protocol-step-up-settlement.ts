@@ -179,7 +179,7 @@ const unsealedTranscriptGap = (exchangeId: string): StepUpShape => ({
   reasonCode: 'missing_protocol_state_custody',
   gap:
     `round exchange ${exchangeId} has no sealed host fact-log row, so the step_up_bypass transcript is incomplete; ` +
-    'send every round request through user.fetch / kovo.http (never an unrecorded side channel)',
+    'send every round request through user.fetch(...) (never an unrecorded side channel)',
   subGap: null,
 })
 
