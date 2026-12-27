@@ -2,17 +2,30 @@
  * pmr-07881779c5a1: runLandingChecks (the real LANDING_SH over the real merge-stream.sh run_docker_fidelity) maps a
  * docker-fidelity host fault (exit 75, no verdict) to fault 'infra', never the 'lane' fault that ejects a clean
  * member; a real suite failure stays 'lane', and a tip with no boundary diff passes.
+ * The pre-enqueue check runs the same lane on the branch's own merged commit (`thenDockerSuites`): a red suite is the
+ * branch's failure before it is queued, a host fault defers to the merge gate.
  * Landing overhead: scripts/velocity-gate.mjs `merge_overhead_median_sec` counts a landing's time outside its gate runs
  * (real LANDING_TIMING lines), so slow gates alone never trip the merge-speed tripwire and a slow preflight does.
  * Real processes: a real git repo and a `docker` shim on PATH (< 5s, no Docker daemon).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import { runLandingChecks } from '../scripts/lib/merge-batch-landing.mts'
+import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import { preEnqueueDeferral } from '../scripts/lib/pre-enqueue-deferral.mts'
+import { thenDockerSuites } from '../scripts/lib/pre-enqueue-docker-suites.mts'
 import { createLandingTiming } from '../scripts/lib/merge-batch-landing-timing.mts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'mbl-df-host-fault-'))
@@ -117,6 +130,44 @@ test('the suite that failed is the one the log and the reason name', async () =>
   assert.ok(!got.ok && got.fault === 'lane', JSON.stringify(got))
   assert.equal(got.reason, `landing checks: docker landing suites (${VM_SUITE}) exited 1`)
   assert.deepEqual(stderr.match(/^FAIL tests\/.*$/gm), [`FAIL ${VM_SUITE}`])
+})
+
+const STATS = {
+  ...{ elapsedMs: 5, selected: 1, deferredBuild: 0, selection: 'all' },
+  phasesMs: { plan: 1, setup: 1, tsc: 1, static: 1, tests: 1 },
+}
+const CHECKED: PreEnqueueResult = { ok: true, tsc: 'ok', ...STATS }
+/** The same lane before the branch is queued, and what it left behind. */
+function beforeQueueing(main: string, merged: string, checked: PreEnqueueResult = CHECKED) {
+  const said: string[] = []
+  const env = process.env
+  const got = thenDockerSuites(checked, { repoRoot: repo, main, merged, env }, l => said.push(l))
+  assert.equal(sh('git worktree list', repo).split('\n').length, 1, 'no worktree is left')
+  assert.deepEqual(readdirSync(process.env.KOVO_TMPDIR!), [])
+  return { got, said }
+}
+
+test('a branch that breaks a Docker suite fails its pre-enqueue check, naming the suite', () => {
+  const { got } = beforeQueueing(tip, vmTip)
+  assert.ok(!got.ok, JSON.stringify(got))
+  assert.deepEqual([got.reason, got.failedFiles], ['docker-suite', [VM_SUITE]])
+  assert.ok(got.firstError.includes(VM_SUITE), got.firstError)
+  assert.ok(got.phasesMs!.tests > 1, 'the suites count as tests')
+})
+
+test('a pre-enqueue lane without a verdict defers to the merge gate', () => {
+  const { got } = beforeQueueing('deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', tip)
+  assert.ok(got.ok, JSON.stringify(got))
+  assert.match(preEnqueueDeferral(got) ?? '', /cannot diff deadbeef/)
+})
+
+test('a branch that triggers no suite passes unchanged, and one that already failed runs none', () => {
+  const { got, said } = beforeQueueing(base, plain)
+  assert.ok(got.ok && got.skipped === undefined, JSON.stringify(got))
+  assert.match(said.join('\n'), /^PRE_ENQUEUE_DOCKER_SUITES ok=1 ms=\d+$/)
+  const why = { detail: 'd', failedFiles: [], firstError: 'e' }
+  const failed: PreEnqueueResult = { ok: false, reason: 'tsc', ...why, ...STATS }
+  assert.deepEqual(beforeQueueing(tip, vmTip, failed), { got: failed, said: [] })
 })
 
 test('no boundary diff passes', async () => {

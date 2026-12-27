@@ -121,6 +121,7 @@ const LOCK_SCOPE: Readonly<Record<PreEnqueueFailReason, LockScope>> = {
   static: 'whole-tree',
   unwired: 'whole-tree',
   'fast-test': 'tests',
+  'docker-suite': 'tests',
   conflict: 'own',
   'provider-secret': 'own',
   'stale-revert': 'own',

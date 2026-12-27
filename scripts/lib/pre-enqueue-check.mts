@@ -85,6 +85,7 @@ import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
 import { failureFields } from './pre-enqueue-failure-fields.mts'
+import { thenDockerSuites } from './pre-enqueue-docker-suites.mts'
 
 export { parseTreeResult } from './pre-enqueue-tree-result.mts'
 export { PRE_ENQUEUE_TSC_TIMEOUT_MS } from './pre-enqueue-tree-check.mts'
@@ -119,6 +120,7 @@ export type PreEnqueueFailReason =
   | 'static'
   | 'stale-revert'
   | 'parity-pin' // pre-enqueue-pin-signature-guard.mts: an FP corpus case without its pin signature
+  | 'docker-suite' // pre-enqueue-docker-suites.mts: a Docker or VM suite the landing would run
   | 'proof-gt-replay' // pre-enqueue-proof-gt-replay.mts: a kernel-lane branch's cassette replay --fail-on-fp
   | 'cutover-deferral' // proof-gt-enqueue-gates.mts (job-done, before R3-05): no gate phase
   | 'prove-flip-not-met'
@@ -210,6 +212,7 @@ const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, NoPhaseReason>, string> 
   'stale-revert': 'static: superseded-content revert guard (pre-enqueue)',
   'parity-pin': 'static: parity FP pin-signature guard (pre-enqueue)',
   'proof-gt-replay': 'static: Proof-GT cassette replay --fail-on-fp (pre-enqueue)',
+  'docker-suite': 'docker landing suites (pre-enqueue)',
   'contract-change': trailerGuardPhase('contract-change'),
   'verdict-flip': trailerGuardPhase('verdict-flip'),
 }
@@ -426,8 +429,8 @@ export function runPlacedPreEnqueueCheck(
   }
   const kind = POST_JOB_KIND.preEnqueue
   const warmBuildInfo = input.warmBuildInfo ?? join(input.repoRoot, LOCAL_BUILDINFO)
-  return runPrepared(input, deps, (prep, stats, setup) =>
-    withPostJobPlacement(job, kind, post, (p, step) => {
+  return runPrepared(input, deps, (prep, stats, setup) => {
+    const checked = withPostJobPlacement(job, kind, post, (p, step) => {
       setup.lap('place_wait') // the wall since the merged commit settled: waiting for a node
       const unplaced = (why: string) =>
         deferToMergeGate('setup', `pre-enqueue unplaced: ${why}`, stats)
@@ -490,8 +493,12 @@ export function runPlacedPreEnqueueCheck(
       const fault = why ?? 'no remote verdict'
       const fb = logPostJobFallback(job, kind, p, fault, post)
       return fb.to === 'local' ? local(fault) : unplaced(fb.reason)
-    }),
-  )
+    })
+    const { main, merged } = prep
+    return pinned || !runsTests(env)
+      ? checked
+      : thenDockerSuites(checked, { repoRoot: input.repoRoot, main, merged, env }, place.say)
+  })
 }
 
 /**
