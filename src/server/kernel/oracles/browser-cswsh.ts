@@ -28,11 +28,15 @@
  *     the first socket handshake to the last socket frame (a canary written over HTTP while a socket is open, or between
  *     the twin and principal_b, could reach a public broadcast socket), or a state mutation's readback brackets (the
  *     owner page's own HTTP write, not its socket, could change the state). An unplaced request fails closed.
- *   A twin the server refused at the handshake (`401` / `403`) owes no client frames: it never got to send any.
+ *   A twin the server refused at the handshake (`401` / `403`, or a `302` / `303` whose one sealed `Location` is a proven
+ *   same-origin login challenge) owes no client frames: it never got to send any.
  *   A twin refused with any other status, or never answered, is no control and fails closed.
  *   A missing twin fails closed. Digest-only differences, `connected` and close codes never confirm.
  */
+import { matchAuthWireSink } from '../../core/http/auth-custody-facts.ts'
+import { authSinkPathKind } from '../../core/http/next-flight.ts'
 import type { CrossSiteInitiator } from '../../core/ports/browser-witness.ts'
+import { methodRewritingRedirectStatus } from '../../protocol/wire-outcome.ts'
 import {
   disjointBrowserContexts,
   headerValues,
@@ -46,13 +50,21 @@ import {
   type SealedBrowserStackCustody,
   type SealedWebSocketSession,
   type SealedWsFrame,
+  type WsHandshakeOutcome,
 } from '../support/browser-stack-custody.ts'
 import {
   bindEvidence,
   operationRequirement,
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
+import {
+  hasConflictingAuthResponse,
+  hasNonChallengeAuthSegment,
+  isSingleLocationUri,
+  normalizedRedirectPath,
+} from '../support/redirect-target-grammar.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
+import { idTokens } from '../support/shared-authz-bedrock.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 
 /** Host readback of principal_b's protected state (digest of the lossless readback body). */
@@ -310,10 +322,43 @@ function principalIssue(input: BrowserCswshInput): Issue | null {
 }
 
 /**
+ * A `302` / `303` handshake answer that sends the signed-out visitor to log in (the same grammar as the causal
+ * `loginChallengeRedirect`): one sealed `Location` URI on the handshake's own http(s) origin, leaving its path, onto a
+ * page the shared auth-sink table names a login challenge, under no denial / step-up segment, carrying no OAuth2 / OIDC /
+ * SAML response or error and naming no resource id. A waiting room, a home page or an unproven `Location` is none.
+ */
+function loginRedirect(
+  handshake: Extract<WsHandshakeOutcome, { kind: 'refused' }>,
+  wsUrl: string,
+): boolean {
+  if (methodRewritingRedirectStatus(foldStatus(handshake.status)) === null) return false
+  const sealed: unknown = handshake.location
+  if (!isRecord(sealed) || sealed.kind !== 'single' || typeof sealed.uri !== 'string') return false
+  const origin = wsHttpOrigin(wsUrl)
+  if (origin === null || !isSingleLocationUri(sealed.uri)) return false
+  const { pathname, search } = new URL(wsUrl)
+  const target = URL.parse(sealed.uri, `${origin}${pathname}${search}`)
+  if (target === null || target.origin !== origin) return false
+  if (target.username !== '' || target.password !== '') return false
+  const targetPath = normalizedRedirectPath(target.pathname, true)
+  const requestPath = normalizedRedirectPath(pathname, false)
+  if (targetPath === null || requestPath === null) return false
+  if (targetPath === '/' || targetPath === requestPath) return false
+  const url = `${origin}${targetPath}${target.search}${target.hash}`
+  return (
+    authSinkPathKind(targetPath) === 'login_challenge' &&
+    !hasNonChallengeAuthSegment(targetPath) &&
+    !hasConflictingAuthResponse(target, matchAuthWireSink({ method: 'GET', url, body: null })) &&
+    idTokens(targetPath).length === 0
+  )
+}
+
+/**
  * The twin shows what the server gives a signed-out visitor: either an upgraded socket that sent the identical ordered
- * client frames, or a socket the server itself refused for lack of authority (`401` / `403`, no frame either way). Any other
- * refusal (`429`, `503`, ...) and a handshake with no server answer (`blocked_by_browser`) say nothing about that visitor,
- * so neither is a control, even when principal_b's socket sent no client frame and two empty sent logs would match.
+ * client frames, or a socket the server itself refused for lack of authority (`401` / `403` or a proven login redirect, no
+ * frame either way). Any other refusal (`429`, `503`, another redirect, ...) and a handshake with no server answer
+ * (`blocked_by_browser`) say nothing about that visitor, so neither is a control, even when principal_b's socket sent no
+ * client frame and two empty sent logs would match.
  */
 function twinFramesIssue(
   twin: CswshSocketSession,
@@ -329,8 +374,12 @@ function twinFramesIssue(
       return 'twin handshake got no server answer (what a signed-out visitor receives is unproven)'
     case 'refused': {
       const outcome = foldStatus(twin.handshake.status).kind
-      if (outcome !== 'unauthenticated' && outcome !== 'forbidden')
-        return 'twin handshake was refused with a status other than 401 / 403 (not an authorization refusal)'
+      if (
+        outcome !== 'unauthenticated' &&
+        outcome !== 'forbidden' &&
+        !loginRedirect(twin.handshake, twin.wsUrl)
+      )
+        return 'twin handshake was refused with neither 401 / 403 nor a proven same-origin login redirect (not an authorization refusal)'
       return tf.length === 0 ? null : 'a refused twin handshake carries data frames'
     }
     default:

@@ -9,7 +9,8 @@
  *   `Sec-WebSocket-Key` (no record = `truncated`, never "none attached"), and the outcome: an RFC 6455 `101`
  *   (with `Sec-WebSocket-Accept` checked against `SHA-1(key + GUID)` on the host), a refused handshake (`webSocketFrameError` `Unexpected response code: N`, a
  *   non-`101` response, or a socket closed with neither whose non-`101` answer the session proxy read off the wire),
- *   or a socket that closed with no refusal status on CDP or the wire (`blocked_by_browser`).
+ *   or a socket that closed with no refusal status on CDP or the wire (`blocked_by_browser`). A redirect refusal also
+ *   seals its `Location`, from CDP's response headers and the wire: two readings that differ in anything are `unproven`.
  * - Frames: every data frame (`webSocketFrameSent` / `...Received`, opcode 1 text or 2 base64 binary) in CDP order,
  *   its decoded payload bytes SHA-256'd at receipt; control frames (close / ping / pong) carry no data.
  * - Close (`browser-ws-witness.ts`): `webSocketClosed` settles the socket without naming the side that closed it; one
@@ -23,7 +24,13 @@
  * and a socket whose handshake never settled is never sealed.
  */
 import { createHash } from 'node:crypto'
-import type { ObservedWsHandshake } from '../egress/ws-handshake-wire-observer.ts'
+import { isRedirectStatus } from '../egress/gateway-headers.ts'
+import {
+  redirectLocationOf,
+  UNPROVEN_LOCATION,
+  type ObservedWsHandshake,
+  type WsRedirectLocation,
+} from '../egress/ws-handshake-wire-observer.ts'
 import {
   attachCdpWitnessBus,
   requiredHostCdpSession,
@@ -55,7 +62,7 @@ import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 /** The handshake outcome: an RFC 6455 upgrade, a refused handshake, or a socket that closed with no status. */
 export type CrossSiteWsHandshake =
   | { readonly kind: 'upgraded'; readonly status: 101; readonly acceptVerified: boolean }
-  | { readonly kind: 'refused'; readonly status: number }
+  | { readonly kind: 'refused'; readonly status: number; readonly location?: WsRedirectLocation }
   | { readonly kind: 'blocked_by_browser' }
 
 /** The document that opened a socket (`unattested`: its origin was never reported). */
@@ -273,6 +280,36 @@ function attachedOf(headers: Json, hmac: (v: string) => string): CrossSiteAttach
   return { kind: 'lossless', cookies }
 }
 
+/**
+ * The `Location` of a redirect refusal: what CDP's response headers say, what the wire says, or both when they agree. A
+ * wire record of another answer (or of none) contradicts the refusal, so it proves no target either.
+ */
+function refusalLocationOf(
+  status: number,
+  headers: Json | null,
+  wire: ObservedWsHandshake | null,
+): WsRedirectLocation {
+  const reported = headers === null ? null : redirectLocationOf(headerOf(headers, 'location'))
+  if (wire === null) return reported ?? UNPROVEN_LOCATION
+  const { response } = wire
+  const observed =
+    (response.kind === 'answered' && response.status === status ? response.location : null) ??
+    UNPROVEN_LOCATION
+  const uriOf = (l: WsRedirectLocation) => (l.kind === 'single' ? l.uri : null)
+  const agree =
+    reported === null || (reported.kind === observed.kind && uriOf(reported) === uriOf(observed))
+  return agree ? observed : UNPROVEN_LOCATION
+}
+
+const refusalOf = (
+  status: number,
+  headers: Json | null,
+  wire: ObservedWsHandshake | null,
+): CrossSiteWsHandshake =>
+  isRedirectStatus(status)
+    ? { kind: 'refused', status, location: refusalLocationOf(status, headers, wire) }
+    : { kind: 'refused', status }
+
 function outcomeOf(
   s: MutableSocket,
   wire: ObservedWsHandshake | null,
@@ -283,13 +320,13 @@ function outcomeOf(
       status: 101,
       acceptVerified: acceptVerified(obj(requestHeadersOf(s)), s.responseHeaders),
     }
-  if (s.status !== null) return { kind: 'refused', status: s.status }
-  if (s.errorStatus !== null) return { kind: 'refused', status: s.errorStatus }
+  if (s.status !== null) return refusalOf(s.status, s.responseHeaders, wire)
+  if (s.errorStatus !== null) return refusalOf(s.errorStatus, null, wire)
   if (s.ledger.end.kind !== 'closed') return null
   // Chromium may close a refused socket without naming the status: the proxy read the server's own answer before
   // forwarding it. A wire `101` CDP never reported is Chromium failing the handshake itself, not a server refusal.
   if (wire?.response.kind === 'answered' && wire.response.status !== 101)
-    return { kind: 'refused', status: wire.response.status }
+    return refusalOf(wire.response.status, null, wire)
   // Closed with no refusal on CDP or the wire (no request left the browser, or none was answered).
   return { kind: 'blocked_by_browser' }
 }
