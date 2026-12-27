@@ -2,6 +2,8 @@
  * GATE-NODE a node roles hold on every pre-enqueue placement path, not only inside pool-scheduler `selectNode`:
  *  - the shard floor pick (pool-headroom `selectShardFloorNode`, which never checks roles) never leases a
  *    `pre-enqueue-check` shard onto the merge_checks_first kovo-worker-3, nor counts it as a late-join slot;
+ *  - the floor pick never leases a shard onto a `gateDisabled` node while a warm-farm scan holds a lock there, and
+ *    leaves it a late-join slot for when the scan ends;
  *  - a retry pick whose only candidate is kovo-worker-3 classifies selectNode's permanent `refuse` as a refuse
  *    (never a cast-through wait that would spawn a shard on an undefined node).
  * Hermetic: injected node rows, real scheduler/headroom placement, in-memory lease transaction (< 1s).
@@ -69,6 +71,23 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
     assert.ok(!picks.some(p => p.node === W(3)), JSON.stringify(picks))
     assert.deepEqual(picks.map(p => p.node).sort(), [W(1), W(2)])
     assert.equal(unplaced, 0)
+  })
+
+  it('floor picks skip a gateDisabled node while a scan runs there and keep it as a late-join slot', async () => {
+    const place = (scanLocks: number) => {
+      const slow = { ...node(W(4)), gateDisabled: true, scanLocks } as Row
+      const beside = { ...node(W(1)), scanLocks } as Row // a gate node takes checks beside its scan
+      return placePreEnqueuePeers(hermetic([slow, beside], 'none'), [], [], 5, () => {})
+    }
+    const busy = await place(1)
+    assert.deepEqual(
+      busy.picks.map(p => p.node),
+      [W(1)],
+    )
+    assert.equal(busy.unplaced, 1)
+    const idle = await place(0)
+    assert.deepEqual(idle.picks.map(p => p.node).sort(), [W(1), W(4)])
+    assert.equal(idle.unplaced, 0)
   })
 
   it('a retry whose only candidate is kovo-worker-3 is a permanent refuse, never a placement', () => {
