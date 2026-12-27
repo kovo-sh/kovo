@@ -5,7 +5,7 @@
  * engine executor stands in for `docker exec <db> sqlite3`). The KIS tap (a host port) hands back each sealed tenancy
  * input; used by
  * `dj-db-create-binding-e2e-sqlite.test.ts` (`kovo.diff` probes) and `dj-db-create-binding-activation-smoke.test.ts`
- * ( * (`kovo.http` + `kovo.bind({ probe })`), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
+ * ( * (`user.fetch` + `kovo.bind({ probe })`), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
  * real live pages over the same broker). Synthetic names only names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
 import assert from 'node:assert/strict'
@@ -599,7 +599,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
         ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
         // As the live egress: the reader-attested `Location` line count (a minted created key reads only through it).
         ...responseHeaderCustodyOf(ex),
-        // As the live egress: page and `kovo.http` hops of one persona attest the same broker fingerprint.
+        // As the live egress: page and `user.fetch` hops of one persona attest the same broker fingerprint.
         ...responseCredentialAttestationOf(ex),
       }
     },

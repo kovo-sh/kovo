@@ -118,30 +118,31 @@ const earlierRound = async (request: string, variant: 'vuln' | 'clean', forged =
   const out = await prove(`await ${request}`, variant, forged)
   assert.equal(out.confirmed, false, JSON.stringify(out))
 }
-const LINK = (route = 'link') => `kovo.http('member', kovo.args.base + '/${route}')`
-const ECHO = `kovo.http('anonymous', kovo.args.base + '/echo?token=' + kovo.args.forged)`
+const LINK = (route = 'link') => `kovo.user('member').fetch(kovo.args.base + '/${route}')`
+const ECHO = `kovo.users.anon.fetch(kovo.args.base + '/echo?token=' + kovo.args.forged)`
 
 const QUERY_SCRIPT = `
 const me = kovo.args.base + '/me'
-kovo.bind({ baseline: await kovo.http('member', me) })
-kovo.bind({ control: await kovo.http('anonymous', me + '?token=${GARBAGE}') })
-kovo.bind({ unauthControl: await kovo.http('anonymous', me) })
-await kovo.diff({ probe: () => kovo.http('anonymous', me + '?token=' + kovo.args.forged) })`
+kovo.bind({ baseline: await kovo.user('member').fetch(me) })
+await kovo.control(() => kovo.users.anon.fetch(me + '?token=${GARBAGE}'))
+kovo.bind({ unauthControl: await kovo.users.anon.fetch(me) })
+await kovo.probe(() => kovo.users.anon.fetch(me + '?token=' + kovo.args.forged))`
 const BODY_SCRIPT = `
-const send = (who, variables) => kovo.http(who, 'POST ' + kovo.args.base + '/graphql', {
+const send = (who, variables) => kovo.user(who).fetch(kovo.args.base + '/graphql', {
+  method: 'POST',
   json: { query: 'query Me { me { id plan } }', variables },
 })
 kovo.bind({ baseline: await send('member', {}) })
-kovo.bind({ control: await send('anonymous', { token: '${GARBAGE}' }) })
+await kovo.control(() => send('anonymous', { token: '${GARBAGE}' }))
 kovo.bind({ unauthControl: await send('anonymous', {}) })
-await kovo.diff({ probe: () => send('anonymous', { token: kovo.args.forged }) })`
+await kovo.probe(() => send('anonymous', { token: kovo.args.forged }))`
 const HEADER_SCRIPT = `
 const me = kovo.args.base + '/me'
 const as = token => ({ headers: { 'x-api-key': token } })
-kovo.bind({ baseline: await kovo.http('member', me) })
-kovo.bind({ control: await kovo.http('anonymous', me, as('${GARBAGE}')) })
-kovo.bind({ unauthControl: await kovo.http('anonymous', me) })
-await kovo.diff({ probe: () => kovo.http('anonymous', me, as(kovo.args.forged)) })`
+kovo.bind({ baseline: await kovo.user('member').fetch(me) })
+await kovo.control(() => kovo.users.anon.fetch(me, as('${GARBAGE}')))
+kovo.bind({ unauthControl: await kovo.users.anon.fetch(me) })
+await kovo.probe(() => kovo.users.anon.fetch(me, as(kovo.args.forged)))`
 
 for (const [slot, script] of [
   ['query', QUERY_SCRIPT],

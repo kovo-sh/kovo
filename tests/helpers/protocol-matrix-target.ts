@@ -228,7 +228,7 @@ const routedPrelude = (table: RouteTable, body: 'json' | 'form', headers: Data) 
     const [method, template] = ROUTES[op]
     const { id, ...rest } = args
     const url = template.replace('{id}', id)
-    return kovo.http(who, method === 'GET' ? { method, url, headers } : { method, url, headers, ${body}: rest })
+    return kovo.user(who).fetch(url, method === 'GET' ? { headers } : { method, headers, ${body}: rest })
   }
   const idOf = async r => (await r.json()).id
 `
@@ -355,7 +355,7 @@ const GRAPHQL: WireProtocol = {
   const OPS = ${JSON.stringify(GQL_OPS)}
   const call = (who, op, variables) => {
     const [operationName, , query] = OPS[op]
-    return kovo.http(who, { method: 'POST', url: '/graphql', json: { operationName, query, variables } })
+    return kovo.user(who).fetch('/graphql', { method: 'POST', json: { operationName, query, variables } })
   }
   const idOf = async r => Object.values((await r.json()).data)[0].id
 `,
@@ -403,8 +403,8 @@ const TRPC_BATCH: WireProtocol = {
   const call = (who, op, args) => {
     const input = { 0: { json: args } }
     return QUERIES.includes(op)
-      ? kovo.http(who, { method: 'GET', url: '/trpc/' + op + '?batch=1&input=' + encodeURIComponent(JSON.stringify(input)) })
-      : kovo.http(who, { method: 'POST', url: '/trpc/' + op + '?batch=1', json: input })
+      ? kovo.user(who).fetch('/trpc/' + op + '?batch=1&input=' + encodeURIComponent(JSON.stringify(input)))
+      : kovo.user(who).fetch('/trpc/' + op + '?batch=1', { method: 'POST', json: input })
   }
   const idOf = async r => (await r.json())[0].result.data.json.id
 `,
@@ -450,7 +450,7 @@ const JSON_RPC: WireProtocol = {
   prelude: `
   let rpcId = 0
   const call = (who, method, params) =>
-    kovo.http(who, { method: 'POST', url: '/rpc', json: { jsonrpc: '2.0', id: ++rpcId, method, params } })
+    kovo.user(who).fetch('/rpc', { method: 'POST', json: { jsonrpc: '2.0', id: ++rpcId, method, params } })
   const idOf = async r => (await r.json()).result.id
 `,
   decodeHttp: req => {

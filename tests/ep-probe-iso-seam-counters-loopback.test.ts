@@ -85,22 +85,22 @@ async function harness(t: TestContext, twin: Twin) {
 
 /** An earlier explore hop of each persona: the run-log prior-run grant candidates of the later proof round. */
 const EXPLORE = `
-  await kovo.http('owner', { method: 'GET', url: '/me' });
-  await kovo.http('other', { method: 'GET', url: '/me' });
+  await kovo.user('owner').fetch('/me');
+  await kovo.user('other').fetch('/me');
 `
 
 /** The owner's canary-carrying create and readback, the refused signed-out create and
  * outsider read, then the signed-out read probe. */
 const PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('owner', {
-    method: 'POST', url: '/items', json: { name: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/items', {
+    method: 'POST', json: { name: canary },
+  }))
   const url = '/items/' + (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url }) });
-  await kovo.http('anonymous', { method: 'POST', url: '/items', json: { name: 'draft' } });
-  await kovo.http('other', { method: 'GET', url });
-  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url }) });
+  kovo.bind({ beforeRead: await kovo.user('owner').fetch(url) });
+  await kovo.users.anon.fetch('/items', { method: 'POST', json: { name: 'draft' } });
+  await kovo.user('other').fetch(url);
+  await kovo.probe(() => kovo.users.anon.fetch(url));
 `
 
 async function proveOverLoopback(t: TestContext, twin: Twin) {

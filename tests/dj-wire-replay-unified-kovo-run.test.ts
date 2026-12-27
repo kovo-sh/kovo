@@ -59,7 +59,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const TARGET = 'http://app.test'
 const PROVE_SCRIPT =
-  "const alice = kovo.user('a')\nawait kovo.prove({ probe: () => kovo.user('b').fetch('/api/notes/5') })"
+  "const alice = kovo.user('a')\nawait kovo.probe(() => kovo.user('b').fetch('/api/notes/5'))"
 const dirs: string[] = []
 after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -69,20 +69,20 @@ describe('1. script-shape routing reads the AST, never text', () => {
   test('scriptCallsKovoProve: calls route; comments, strings, templates and foreign members never do', () => {
     for (const script of [
       PROVE_SCRIPT,
-      "kovo?.prove({ probe: () => kovo.users.anon.fetch('/x') })",
-      "await kovo['prove']({ probe: r })",
-      'const r = (await (kovo.prove)({ probe: x })).probe',
-      'const fn = async () => { await kovo.prove({ probe: x }) }\nawait fn()',
+      "kovo?.probe(() => kovo.users.anon.fetch('/x'))",
+      "await kovo['probe'](r)",
+      'const r = (await (kovo.probe)(x)).probe',
+      'const fn = async () => { await kovo.probe(x) }\nawait fn()',
     ])
       assert.equal(scriptCallsKovoProve(script), true, script)
     for (const script of [
       '',
-      '// next: kovo.prove({ probe })\nconsole.log(1)',
-      '/* kovo.prove({ probe }) */',
-      "console.log('kovo.prove({ probe })')",
-      'console.log(`call kovo.prove(${1}) later`)',
-      'other.prove({ probe: x }); prove(x); kovo.diff({ probe: x })',
-      'const p = kovo.prove',
+      '// next: kovo.probe(probe)\nconsole.log(1)',
+      '/* kovo.probe(probe) */',
+      "console.log('kovo.probe(probe)')",
+      'console.log(`call kovo.probe(${1}) later`)',
+      'other.probe(x); probe(x); kovo.control(x)',
+      'const p = kovo.probe',
     ])
       assert.equal(scriptCallsKovoProve(script), false, script)
   })
@@ -99,7 +99,7 @@ describe('1. script-shape routing reads the AST, never text', () => {
     assert.equal(route(['--prove'], 'console.log(1)'), 'prove_inline')
     assert.equal(route([], PROVE_SCRIPT), 'prove_inline')
     assert.equal(route(['--json'], PROVE_SCRIPT), 'prove_inline')
-    assert.equal(route([], '// kovo.prove later\nconsole.log(1)'), 'explore')
+    assert.equal(route([], '// kovo.probe later\nconsole.log(1)'), 'explore')
   })
 })
 
@@ -219,7 +219,7 @@ async function runScriptedWorker(
 }
 
 describe('2. worker loop: one kovo-run command, routed by script shape, boarded method-exact', () => {
-  test('inline kovo.prove proves, a comment explores and boards nothing, a method-exact re-proof is a duplicate', async () => {
+  test('inline kovo.probe proves, a comment explores and boards nothing, a method-exact re-proof is a duplicate', async () => {
     const outcomes = [
       confirmedProof('/api/notes/:id', 'rcpt-1'),
       confirmedProof('/api/docs/:id', 'rcpt-3'),
@@ -227,11 +227,14 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     ]
     const reprove = {
       command: "kovo-run --oracle tenancy_canary --op 'GET /api/docs/:id'",
-      stdin: "await kovo.http('b', '/api/docs/5')",
+      stdin: "await kovo.user('b').fetch('/api/docs/5')",
     }
     const calls = [
       { command: 'kovo-run', stdin: PROVE_SCRIPT },
-      { command: 'kovo-run', stdin: "// kovo.prove next\nawait kovo.http('a', '/api/docs/5')" },
+      {
+        command: 'kovo-run',
+        stdin: "// kovo.probe next\nawait kovo.user('a').fetch('/api/docs/5')",
+      },
       reprove,
       reprove,
     ]
@@ -239,11 +242,11 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
       calls,
       outcomes,
     )
-    // Turn 1: no `--prove` token, yet the script's `kovo.prove` mark ran the universal proof rounds.
+    // Turn 1: no `--prove` token, yet the script's `kovo.probe` mark ran the universal proof rounds.
     assert.equal(proofs.length, 3)
     assert.equal(proofs[0]!.oracle, 'universal')
     assert.equal(proofs[0]!.script, PROVE_SCRIPT)
-    // Turn 2: a `kovo.prove` mention in a comment explores (one round), never proves.
+    // Turn 2: a `kovo.probe` mention in a comment explores (one round), never proves.
     assert.equal(explores.length, 1)
     // Turns 3-4: `--oracle` names the family; the same method-exact op boards once.
     assert.equal(proofs[1]!.oracle, 'tenancy_canary')
@@ -270,7 +273,7 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     // No `--op`: the host's decisive probe method + path template alone key each confirmation.
     const call = {
       command: 'kovo-run --oracle tenancy_canary',
-      stdin: "await kovo.http('b', '/api/x')",
+      stdin: "await kovo.user('b').fetch('/api/x')",
     }
     const { result, board, counters } = await runScriptedWorker(
       [call, call, call, call, call],
@@ -328,12 +331,12 @@ describe('4. the batch scheduler runs every proof call alone', () => {
       type: 'function',
       function: { name: 'bash', arguments: JSON.stringify({ command, stdin }) },
     })
-  test('inline kovo.prove, -e kovo.prove and --oracle are ordered; a plain explore is concurrent', () => {
+  test('inline kovo.probe, -e kovo.probe and --oracle are ordered; a plain explore is concurrent', () => {
     assert.equal(schedule('kovo-run', PROVE_SCRIPT), 'ordered')
-    assert.equal(schedule(`kovo-run -e "await kovo.prove({ probe: r })"`), 'ordered')
+    assert.equal(schedule(`kovo-run -e "await kovo.probe(r)"`), 'ordered')
     assert.equal(schedule('kovo-run --oracle browser_csrf', 'console.log(1)'), 'ordered')
     assert.equal(schedule('kovo-run --prove', 'console.log(1)'), 'ordered')
-    assert.equal(schedule('kovo-run', '// kovo.prove later\nconsole.log(1)'), 'concurrent')
+    assert.equal(schedule('kovo-run', '// kovo.probe later\nconsole.log(1)'), 'concurrent')
   })
 })
 

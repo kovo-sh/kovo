@@ -645,15 +645,17 @@ describe('FN6-K5 live producers', () => {
       return [200, { url }]
     }
   }
-  const exportScript = `const own = await kovo.http('viewer', 'POST /api/records/77/export')
-await kovo.http('viewer', 'GET ' + (await own.json()).url)
+  const exportScript = `const own = await kovo.user('viewer').fetch('/api/records/77/export', { method: 'POST' })
+await kovo.user('viewer').fetch((await own.json()).url)
 const rec = '/api/records/42'
-kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }) })
-kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ' + rec) })
-const ex = await kovo.http('owner', 'POST ' + rec + '/export')
+kovo.bind({ plant: await kovo.user('owner').fetch(rec, {
+  method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) },
+}) })
+kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch(rec) })
+const ex = await kovo.user('owner').fetch(rec + '/export', { method: 'POST' })
 kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ' + rec) })
-kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await ex.json()).url) })
+kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch(rec) })
+kovo.bind({ probe: await kovo.users.anon.fetch((await ex.json()).url) })
 `
   const proveExport = async (t: TestContext, named: (n: number) => string) => {
     const { host } = await liveHost(t, reports(named))
@@ -683,8 +685,10 @@ kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await ex.json()).url) 
       return readable(who) ? [200, { memo }] : [403, { error: 'denied' }]
     }
   }
-  const readScript = `const made = await kovo.http('owner', 'POST /api/notes', { json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) } })
-kovo.bind({ probe: await kovo.http('viewer', 'GET /api/notes/' + (await made.json()).id) })
+  const readScript = `const made = await kovo.user('owner').fetch('/api/notes', {
+    method: 'POST', json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) },
+  })
+kovo.bind({ probe: await kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id) })
 `
   const proveRead = async (t: TestContext, readable: (who: string) => boolean) => {
     const { host, counters } = await liveHost(t, notesApp(readable))

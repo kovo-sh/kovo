@@ -58,6 +58,7 @@ import {
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { boundForkUniverse, independentForks } from './helpers/fork-db-ports.ts'
 import {
+  assertRacedForks,
   couponApp,
   couponForkPort,
   forkUniverseOf,
@@ -156,14 +157,12 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
       assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
       if (twin === 'clean')
         assert.match(out.reasonCode ?? '', /serial_twin_race_parallel_within_limit/)
-      // Two distinct fresh forks per settled round, all disposed; each served the SAME S_0 code, yet the twins settle
-      // as distinct fresh states (fork:<forkId>): a served-value identity alone would read as one shared state.
+      // One fork per twin and one that met the race per settled round, distinct and all disposed; each served the SAME
+      // S_0 code, yet the twins settle as distinct fresh states (fork:<forkId>): a served-value identity alone would read as one shared state.
       const { checkouts } = forks.ledger
-      assert.ok(checkouts.length >= 2 && checkouts.length % 2 === 0, checkouts.join(','))
+      assertRacedForks(forks.ledger)
       assert.equal(new Set(checkouts).size, checkouts.length)
       assert.deepEqual([...forks.ledger.disposed].sort(), [...checkouts].sort())
-      for (const id of forks.ledger.checkouts)
-        assert.ok(forks.ledger.logs.get(id)!.includes('POST /redeem'))
       assert.equal(
         liveLog.filter(l => l !== 'GET /').length,
         0,

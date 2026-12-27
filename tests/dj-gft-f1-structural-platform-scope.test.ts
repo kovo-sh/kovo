@@ -206,12 +206,12 @@ async function proveRead(t: T, personas: CodingProvePersonaInfo[], owner: string
     mode: 'read',
     script: `
       const v = kovo.mint('victimCanary');
-      const created = await kovo.http('${owner}', {
-        method: 'POST', url: '/api/notes', json: { body: v },
-      }); kovo.bind({ victimSetup: created });
-      kovo.bind({ attackerBaseline: await kovo.http('${reader}', { method: 'GET', url: '/api/notes' }) });
+      const created = await kovo.setup(() => kovo.user('${owner}').fetch('/api/notes', {
+        method: 'POST', json: { body: v },
+      }))
+      kovo.bind({ attackerBaseline: await kovo.user('${reader}').fetch('/api/notes') });
       const { id } = await created.json();
-      await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + id }) });
+      await kovo.probe(() => kovo.user('${reader}').fetch('/api/notes/' + id));
     `,
   })
   return { out, relation: relationOf(personas, owner, reader) }

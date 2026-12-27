@@ -1,6 +1,6 @@
 /**
  * Rung-1 loopback (<5s, `$0`, no internal mocks): a cross-tenant READ over persisted `POST /graphql`
- * (`{ operationName, variables }`, no document on the wire) proved with `kovo.diff({ setup, observe, probe })` through
+ * (`{ operationName, variables }`, no document on the wire) proved with `kovo.setup` / `kovo.probe(fn, { observe })` through
  * the real prove host, real `RequestBroker` egress and the untouched kernel.
  *
  * The host can never type such a POST a read, so the owner's post-probe `observe` must not lie between the probe and its
@@ -195,18 +195,15 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
     ),
   })
   const script = `
-    const gql = (who, operationName, variables) => kovo.http(who, { method: 'POST', url: '/graphql',
+    const gql = (who, operationName, variables) => kovo.user(who).fetch('/graphql', { method: 'POST',
       json: { operationName, variables } });
-    await kovo.diff({
-      setup: async () => {
-        const made = await gql('bob', 'CreateWorkspace', { note: kovo.mint('victimCanary') });
-        const id = (await made.json()).data.createWorkspace.id;
-        ${twin === 'setup_publishes' ? "await gql('bob', 'PinWorkspace', { id });" : ''}
-        return id;
-      },
-      observe: id => gql('bob', 'Workspace', { id }),
-      probe: id => gql('alice', 'Workspace', { id }),
+    await kovo.setup(async () => {
+      const made = await gql('bob', 'CreateWorkspace', { note: kovo.mint('victimCanary') });
+      const id = (await made.json()).data.createWorkspace.id;
+      ${twin === 'setup_publishes' ? "await gql('bob', 'PinWorkspace', { id });" : ''}
+      return id;
     });
+    await kovo.probe(id => gql('alice', 'Workspace', { id }), { observe: id => gql('bob', 'Workspace', { id }) });
   `
   const out = await host.runProofScript({ oracle: 'cross_tenant_read', mode: 'read', script })
   return { out, wire, count: (name: string) => counters.get(name) ?? 0 }
@@ -215,7 +212,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
 const REPLAYED = 'coding_prove.read_observe.observe_free_replay'
 const CONTROL_FIRST = 'coding_prove.read_observe.control_first'
 
-describe('kovo.diff over persisted POST /graphql: quiet probe -> control and create -> probe windows', () => {
+describe('kovo.probe over persisted POST /graphql: quiet probe -> control and create -> probe windows', () => {
   it('vulnerable: stays open, the control right after the probe, one round and no replay', async t => {
     const { out, wire, count } = await prove(t, 'vulnerable')
     assert.equal(

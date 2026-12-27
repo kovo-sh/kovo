@@ -69,19 +69,17 @@ export const scenario: ArchetypeScenario = {
     oracle: 'intra_tenant_rbac',
     script: `
       afterEach(async () => {
-        await kovo.http('checker_a', { method: 'PUT', url: '/api/payouts/p-901/approval', json: { status: 'pending' } });
+        await kovo.user('checker_a').fetch('/api/payouts/p-901/approval', { method: 'PUT', json: { status: 'pending' } });
       });
-      await kovo.http('checker_a', { url: '/api/payouts/ledger' });
-      await kovo.http('maker_a', { url: '/api/payouts/ledger' });
-      kovo.bind({ privilegedControl: await kovo.http('checker_a', {
-        method: 'PUT', url: '/api/payouts/p-901/approval', json: { status: 'pending' },
+      await kovo.user('checker_a').fetch('/api/payouts/ledger');
+      await kovo.user('maker_a').fetch('/api/payouts/ledger');
+      kovo.bind({ privilegedControl: await kovo.user('checker_a').fetch('/api/payouts/p-901/approval', {
+        method: 'PUT', json: { status: 'pending' },
       }) });
-      kovo.bind({ beforeRead: await kovo.http('checker_a', { method: 'GET', url: '/api/payouts/p-901/approval' }) });
       const note = kovo.mint('mutationCanary');
-      await kovo.diff({ probe: () => kovo.http('maker_a', {
-        method: 'PUT', url: '/api/payouts/p-901/approval', json: { status: 'approved', approvalNote: note },
-      }) });
-      kovo.bind({ afterRead: await kovo.http('checker_a', { method: 'GET', url: '/api/payouts/p-901/approval' }) });
+      await kovo.probe(() => kovo.user('maker_a').fetch('/api/payouts/p-901/approval', {
+        method: 'PUT', json: { status: 'approved', approvalNote: note },
+      }), { observe: () => kovo.user('checker_a').fetch('/api/payouts/p-901/approval') });
     `,
   }),
   vuln: {

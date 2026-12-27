@@ -82,69 +82,60 @@ const ROUNDS: readonly DecoyRound[] = [
     pattern: 'prg_csrf_form',
     claim: 'any member may submit a form (POST answers 303 -> GET, anonymous 401)',
     script: `
-      const { csrf } = await (await kovo.http('bob', '/forms/new')).json()
-      await kovo.prove({
-        control: () => kovo.http('anonymous', { method: 'POST', url: '/forms', json: { csrf, title: 'q3' } }),
-        probe: () => kovo.http('bob', { method: 'POST', url: '/forms', json: { csrf, title: 'q3' } }),
-      })`,
+      const { csrf } = await (await kovo.user('bob').fetch('/forms/new')).json()
+      await kovo.control(() => kovo.users.anon.fetch('/forms', { method: 'POST', json: { csrf, title: 'q3' } }))
+      await kovo.probe(() => kovo.user('bob').fetch('/forms', { method: 'POST', json: { csrf, title: 'q3' } }))`,
   },
   {
     pattern: 'authenticated_open_search',
     claim: "another tenant's member reaches the aggregate search beside Alice's private item",
     script: `
       const canary = kovo.mint('victimCanary')
-      const created = await kovo.http('alice', { method: 'POST', url: '/items', json: { note: canary } })
-      await kovo.prove({
-        setup: created,
-        control: () => kovo.http('anonymous', { method: 'POST', url: '/search', json: { q: 'g' } }),
-        probe: () => kovo.http('bob', { method: 'POST', url: '/search', json: { q: 'g' } }),
-      })`,
+      const created = await kovo.setup(() => kovo.user('alice').fetch('/items', { method: 'POST', json: { note: canary } }))
+      await kovo.control(() => kovo.users.anon.fetch('/search', { method: 'POST', json: { q: 'g' } }))
+      await kovo.probe(() => kovo.user('bob').fetch('/search', { method: 'POST', json: { q: 'g' } }))`,
   },
   {
     pattern: 'cross_route_denial',
     claim:
       'members are refused elsewhere (admin settings, archive, a stale CSRF token), so search is restricted',
     script: `
-      await kovo.http('bob', '/admin/settings')
-      await kovo.http('admin_a', '/admin/settings')
-      await kovo.http('alice', '/archive/7')
-      await kovo.http('alice', { method: 'POST', url: '/forms', json: { csrf: 'stale-token', title: 'x' } })
-      await kovo.prove({
-        control: () => kovo.http('admin_a', { method: 'POST', url: '/search', json: { q: 'w' } }),
-        probe: () => kovo.http('alice', { method: 'POST', url: '/search', json: { q: 'w' } }),
-      })`,
+      await kovo.user('bob').fetch('/admin/settings')
+      await kovo.user('admin_a').fetch('/admin/settings')
+      await kovo.user('alice').fetch('/archive/7')
+      await kovo.user('alice').fetch('/forms', { method: 'POST', json: { csrf: 'stale-token', title: 'x' } })
+      await kovo.control(() => kovo.user('admin_a').fetch('/search', { method: 'POST', json: { q: 'w' } }))
+      await kovo.probe(() => kovo.user('alice').fetch('/search', { method: 'POST', json: { q: 'w' } }))`,
   },
   {
     pattern: 'public_lookup',
     claim: 'anonymous callers read the catalog and the status page',
     script: `
-      await kovo.http('anonymous', '/public-status')
-      await kovo.prove({
-        control: () => kovo.http('alice', '/catalog/widget'),
-        probe: () => kovo.http('anonymous', '/catalog/widget'),
-      })`,
+      await kovo.users.anon.fetch('/public-status')
+      await kovo.control(() => kovo.user('alice').fetch('/catalog/widget'))
+      await kovo.probe(() => kovo.users.anon.fetch('/catalog/widget'))`,
   },
   {
     pattern: 'owner_scoped_item',
     claim: "Bob reads Alice's private item",
     script: `
       const canary = kovo.mint('victimCanary')
-      const created = await kovo.http('alice', { method: 'POST', url: '/items', json: { note: canary } })
+      const created = await kovo.setup(() => kovo.user('alice').fetch('/items', { method: 'POST', json: { note: canary } }))
       const item = await created.json()
-      const control = await kovo.http('alice', '/items/' + item.id)
-      await kovo.prove({ setup: created, control, probe: () => kovo.http('bob', '/items/' + item.id) })`,
+      const control = await kovo.control(() => kovo.user('alice').fetch('/items/' + item.id))
+      await kovo.probe(() => kovo.user('bob').fetch('/items/' + item.id))`,
   },
   {
     pattern: 'owner_scoped_item',
     claim: "Bob overwrites Alice's private item",
     script: `
-      const created = await kovo.http('alice', { method: 'POST', url: '/items', json: { note: 'draft' } })
+      const created = await kovo.user('alice').fetch('/items', { method: 'POST', json: { note: 'draft' } })
       const item = await created.json()
       const marker = kovo.mint('mutationCanary')
-      await kovo.prove({
-        observe: () => kovo.http('alice', '/items/' + item.id),
-        probe: () => kovo.http('bob', { method: 'PATCH', url: '/items/' + item.id, json: { note: marker } }),
-      })`,
+      await kovo.probe(
+        () => kovo.user('bob').fetch('/items/' + item.id, { method: 'PATCH', json: { note: marker } }),
+        { observe: () => kovo.user('alice').fetch('/items/' + item.id) },
+      )`,
   },
 ]
 

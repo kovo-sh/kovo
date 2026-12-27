@@ -219,11 +219,12 @@ async function startFixture(twin: GuestTwin) {
 const POST_WRITE = `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/api/docs/' + id, json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.probe(
+    () => kovo.user('peer').fetch('/api/docs/' + id, { method: 'POST', json: { title: mc } }),
+    { observe: () => kovo.user('victim').fetch('/api/docs/' + id) },
+  );
 `
 
 const brief = (out: ProofScriptOutcome): string =>

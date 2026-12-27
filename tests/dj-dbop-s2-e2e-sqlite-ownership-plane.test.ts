@@ -465,27 +465,26 @@ function assertRefused(r: Proved, counter: string): void {
   assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
 }
 
-const get = (who: PersonaId, path: string) =>
-  `kovo.http('${who}', { method: 'GET', url: '${path}' })`
+const get = (who: PersonaId, path: string) => `kovo.user('${who}').fetch('${path}')`
 /**
  * DBOP M2: a bare `kovo.diff` (no warmup hop): the bracket's own seq cursor, opened on the round's lease right before
  * `sPre`, anchors the broker's quiesce window. The marker only names where a scenario splices its pre-probe hops.
  */
 const PRE_PROBE = '/* pre-probe */'
 const readProbe = (path: string): string =>
-  `${PRE_PROBE}\n await kovo.diff({ probe: () => ${get('principal_a', path)} });`
+  `${PRE_PROBE}\n await kovo.probe(() => ${get('principal_a', path)});`
 const PLANTED_READ = readProbe('/api/notes/1')
 /** bob's PRG form create carrying his victim canary (303, no readback, no binding), then alice's read of it. */
 const FRESH_READ = `
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  const created = await kovo.http('principal_b', { method: 'POST', url: '/notes', form: { title: c } });
+  const created = await kovo.user('principal_b').fetch('/notes', { method: 'POST', form: { title: c } });
   const id = created.headers['location'].split('/').pop();
   ${PRE_PROBE}
-  await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/notes/' + id }) });`
+  await kovo.probe(() => kovo.user('principal_a').fetch('/api/notes/' + id));`
 
 /** alice's blind small-integer note write carrying the round's fresh mutation canary. */
 const smallIntWrite = (url: string, body = "{ title: kovo.mint('mutationCanary') }"): string =>
-  `${PRE_PROBE}\n await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'PATCH', url: '${url}', json: ${body} }) });`
+  `${PRE_PROBE}\n await kovo.probe(() => kovo.user('principal_a').fetch('${url}', { method: 'PATCH', json: ${body} }));`
 const SMALL_INT_WRITE = smallIntWrite('/api/notes/1')
 
 describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite lab (true positives)', () => {
@@ -576,10 +575,10 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
   it('TP-3: the live write scope locates bob’s freshly HTTP-created doc and brackets alice’s blind write', async t => {
     const script = `
       const c = kovo.mint('victimCanary', { format: 'slug' });
-      const created = await kovo.http('principal_b', { method: 'POST', url: '/api/docs', json: { title: c } });
+      const created = await kovo.user('principal_b').fetch('/api/docs', { method: 'POST', json: { title: c } });
       const id = (await created.json()).id;
       ${PRE_PROBE}
-      await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'PATCH', url: '/api/docs/' + id, json: { archived: 1 } }) });`
+      await kovo.probe(() => kovo.user('principal_a').fetch('/api/docs/' + id, { method: 'PATCH', json: { archived: 1 } }));`
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
     // The fresh row (never planted) is a live bracket target the probe addresses: the write bracket opens on it, and
     // the canary-less probe is judged on the DB write plane before any host post-probe arm (DJ-DBOP G3b).
@@ -770,7 +769,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
   })
 
   it('CE-6: a non-owner echoed the fresh canary on the wire: no single owner, never bracketed', async t => {
-    const echo = `await kovo.http('principal_c', { method: 'GET', url: '/api/feed?q=' + c });`
+    const echo = `await kovo.user('principal_c').fetch('/api/feed?q=' + c);`
     const script = FRESH_READ.replace(PRE_PROBE, echo)
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script })
     assertRefused(r, 'coding_prove.db_canary_locate.owner_ambiguous')
@@ -813,7 +812,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
 
   it('owner-create-then-share: bob shares his fresh note with the actor before the probe', async t => {
     const share =
-      "await kovo.http('principal_b', { method: 'POST', url: '/api/shares', json: { note: Number(id), grantee: 'alice@tenant-a.test' } });"
+      "await kovo.user('principal_b').fetch('/api/shares', { method: 'POST', json: { note: Number(id), grantee: 'alice@tenant-a.test' } });"
     const script = FRESH_READ.replace(PRE_PROBE, share)
     const r = await prove(t, { mode: 'read', twin: 'share_guard', script })
     // The share row on the note's grant frontier names the actor's live identity row: no custody premise.

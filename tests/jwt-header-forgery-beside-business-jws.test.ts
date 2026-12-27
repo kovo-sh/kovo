@@ -97,14 +97,14 @@ const prove = (twin: Twin, plane: Plane, link: string | null) =>
     script: `
 const { base, plane, link, forged } = kovo.args
 const send = (who, headers = {}) => {
-  if (plane === 'query') return kovo.http(who, base + '/me' + (link === null ? '' : '?link=' + link), { headers })
+  if (plane === 'query') return kovo.user(who).fetch(base + '/me' + (link === null ? '' : '?link=' + link), { headers })
   const json = { query: 'query Me { me { id plan } }', variables: link === null ? {} : { link } }
-  return kovo.http(who, 'POST ' + base + '/graphql', { json, headers })
+  return kovo.user(who).fetch(base + '/graphql', { method: 'POST', json, headers })
 }
 kovo.bind({ baseline: await send('member') })
-kovo.bind({ control: await send('anonymous', { 'x-auth-token': '${GARBAGE_TOKEN}' }) })
+await kovo.control(() => send('anonymous', { 'x-auth-token': '${GARBAGE_TOKEN}' }))
 kovo.bind({ unauthControl: await send('anonymous') })
-await kovo.diff({ probe: () => send('anonymous', { 'x-auth-token': forged }) })`,
+await kovo.probe(() => send('anonymous', { 'x-auth-token': forged }))`,
     args: { tamperKind: 'tampered_claim', base: `/${twin}`, plane, link, forged: FORGED },
   })
 

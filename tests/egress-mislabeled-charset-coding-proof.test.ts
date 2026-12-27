@@ -48,10 +48,10 @@ function notesApp(ownerChecked: boolean, contentEncoding: string | null) {
 
 const SCRIPT = `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/notes', json: { note: canary } })
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { note: canary } }))
   const { id } = await created.json()
-  const read = who => kovo.http(who, { method: 'GET', url: '/api/notes/' + id })
-  await kovo.prove({ setup: created, before: await read('owner'), probe: () => read('peer'), after: () => read('owner') })
+  const read = who => kovo.user(who).fetch('/api/notes/' + id)
+  await kovo.probe(() => read('peer'), { observe: () => read('owner') })
 `
 
 async function prove(t: TestContext, ownerChecked: boolean, contentEncoding: string | null) {

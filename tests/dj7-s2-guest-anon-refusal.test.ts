@@ -201,19 +201,20 @@ async function startFixture(opts: FixtureOpts) {
 const writeScript = `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.probe(
+    () => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }),
+    { observe: () => kovo.user('victim').fetch('/api/docs/' + id) },
+  );
 `
 
 const searchScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/api/search', json: { id } }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/' + id))
+  await kovo.probe(() => kovo.user('peer').fetch('/api/search', { method: 'POST', json: { id } }));
 `
 
 const guestRides = (wire: readonly WireLine[], method: string, pathPrefix: string) =>
@@ -393,14 +394,15 @@ async function startRbacFixture(twin: RbacTwin) {
 
 /** The admin's PRG control plants a canary its `beforeRead` serves; the member's PRG probe writes another. */
 const PRG_WRITE = `
-  await kovo.http('admin', { url: '/api/admin/audit' })
-  await kovo.http('member', { url: '/api/admin/audit' })
+  await kovo.user('admin').fetch('/api/admin/audit')
+  await kovo.user('member').fetch('/api/admin/audit')
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
-  kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/d1/edit', form: { title: planted } }) })
-  kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/d1' }) })
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'POST', url: '/docs/d1/edit', form: { title: marker } }) })
-  kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/d1' }) })
+  kovo.bind({ privilegedControl: await kovo.user('admin').fetch('/docs/d1/edit', { method: 'POST', form: { title: planted } }) })
+  await kovo.probe(
+    () => kovo.user('member').fetch('/docs/d1/edit', { method: 'POST', form: { title: marker } }),
+    { observe: () => kovo.user('admin').fetch('/api/docs/d1') },
+  )
 `
 
 const brief = (out: ProofScriptOutcome): string =>

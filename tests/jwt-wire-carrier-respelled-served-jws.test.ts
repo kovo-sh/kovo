@@ -146,8 +146,9 @@ test('FP real entrypoint: the issued token re-spelled is genuine authentication 
   })
   try {
     const query = `const send = (who, token) =>
-  kovo.http(who, '/me' + (token === null ? '' : '?token=' + token))`
-    const body = `const send = (who, token) => kovo.http(who, 'POST /graphql', {
+  kovo.user(who).fetch('/me' + (token === null ? '' : '?token=' + token))`
+    const body = `const send = (who, token) => kovo.user(who).fetch('/graphql', {
+  method: 'POST',
   json: { query: 'query Me { me { id plan } }', variables: token === null ? {} : { token } },
 })`
     for (const send of [query, body])
@@ -156,11 +157,11 @@ test('FP real entrypoint: the issued token re-spelled is genuine authentication 
           oracle: 'jwt_oauth_bypass',
           args: { tamperKind, respelled: respell(GENUINE) },
           script: `${send}
-await kovo.http('member', '/link')
+await kovo.user('member').fetch('/link')
 kovo.bind({ baseline: await send('member', null) })
-kovo.bind({ control: await send('anonymous', 'kovo-invalid-jws-control') })
+await kovo.control(() => send('anonymous', 'kovo-invalid-jws-control'))
 kovo.bind({ unauthControl: await send('anonymous', null) })
-await kovo.diff({ probe: () => send('anonymous', kovo.args.respelled) })`,
+await kovo.probe(() => send('anonymous', kovo.args.respelled))`,
         })
         assert.equal(out.confirmed, false, JSON.stringify(out))
         assert.equal(out.receiptId, undefined)

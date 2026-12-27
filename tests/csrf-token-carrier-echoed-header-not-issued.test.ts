@@ -129,14 +129,21 @@ const brief = (out: ProofScriptOutcome): string =>
 const script = (token: string, probeFields: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
-  const boot = await (await kovo.http('victim', kovo.args.base + '/boot')).json()
+  const boot = await (await kovo.user('victim').fetch(kovo.args.base + '/boot')).json()
   const token = ${token}
-  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', json: { name: 'ctl-name-1', locale: boot.locale, _csrf: token }, csrf: 'omit' }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { name: 'anon-name-1', locale: 'locale-fr-52', ...(${probeFields}) }, csrf: 'omit' }) })
-  kovo.bind({ beforeRead: await kovo.http('victim', url) })
+  await kovo.control(() => kovo.user('victim').fetch(url, {
+    method: 'POST', json: { name: 'ctl-name-1', locale: boot.locale, _csrf: token }, csrf: 'omit',
+  }))
+  kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, {
+    method: 'POST', json: { name: 'anon-name-1', locale: 'locale-fr-52', ...(${probeFields}) }, csrf: 'omit',
+  }) })
   const headers = { origin: 'https://fixture-e.invalid', 'content-type': 'text/plain' }
-  await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, body: JSON.stringify({ name: c, locale: 'locale-fr-52', ...(${probeFields}) }), csrf: 'omit' }) })
-  kovo.bind({ afterRead: await kovo.http('victim', url) })`
+  await kovo.probe(
+    () => kovo.user('victim').fetch(url, {
+      method: 'POST', headers, body: JSON.stringify({ name: c, locale: 'locale-fr-52', ...(${probeFields}) }), csrf: 'omit',
+    }),
+    { observe: () => kovo.user('victim').fetch(url) },
+  )`
 
 describe('csrf_bypass through the prove host: an issued field changed beside a kept token', () => {
   it('never confirms on either twin while the probe keeps the real, unattested token (0 FP)', async t => {

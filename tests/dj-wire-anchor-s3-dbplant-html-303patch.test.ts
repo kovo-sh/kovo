@@ -391,11 +391,11 @@ async function liveRound(t: Pick<TestContext, 'after'>, page: 'record' | 'bleed'
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
   return { confirmed: out.confirmed, reasonCode: out.confirmed ? null : out.reasonCode }
 }
-const OWNER_READ = `kovo.bind({ victimSetup: await kovo.http('owner_a', { url: '${ROW}' }) })`
-const THIRD_DENIED = `await kovo.http('third_c', { url: '${ROW}' })`
-const ANON = `await kovo.http('anonymous', { url: '${ROW}' })`
-const OWNER_WRITE = `await kovo.http('owner_a', { method: 'POST', url: '/groups/tenant-a/settings', form: { audience: 'opaque-77' } })`
-const PROBE = `await kovo.diff({ probe: () => kovo.http('member_b', { url: '${ROW}' }) })`
+const OWNER_READ = `kovo.bind({ victimSetup: await kovo.user('owner_a').fetch('${ROW}') })`
+const THIRD_DENIED = `await kovo.user('third_c').fetch('${ROW}')`
+const ANON = `await kovo.users.anon.fetch('${ROW}')`
+const OWNER_WRITE = `await kovo.user('owner_a').fetch('/groups/tenant-a/settings', { method: 'POST', form: { audience: 'opaque-77' } })`
+const PROBE = `await kovo.probe(() => kovo.user('member_b').fetch('${ROW}'))`
 
 test('F3b live chain: the planted GET readback round is an open policy; its quiet-window, span-bleed and no-denial twins never confirm', async t => {
   // DJ-DBOP S3: no planted-row HTTP bridge binds the mint, and a served foreign read nobody was refused is Tier 2's.

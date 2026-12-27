@@ -43,7 +43,8 @@ const stopped = (text: string): ReplyChannels => ({
 
 const SCRIPT = `const alice = kovo.user('alice')
 const bob = kovo.user('bob')
-await kovo.prove({ setup: await alice.fetch('/api/x', { method: 'POST' }), probe: () => bob.fetch('/api/x/1') })`
+await kovo.setup(() => alice.fetch('/api/x', { method: 'POST' }))
+await kovo.probe(() => bob.fetch('/api/x/1'))`
 
 /** A raw DSML tool call as a live DeepSeek Flash reply carries it in `message.content`. */
 const dsml = (command: string, bar = '｜'): string =>

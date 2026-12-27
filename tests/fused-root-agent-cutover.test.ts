@@ -209,7 +209,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const { port, seen } = scriptedLlm(async (id, turn) => {
       assert.equal(id, ROOT, 'a solo Root run serves the Root conversation only')
       if (turn === 0)
-        return reply('', [bash('kovo-run', "await kovo.http('alice', '/api/items/2')")])
+        return reply('', [bash('kovo-run', "await kovo.user('alice').fetch('/api/items/2')")])
       if (turn === 1) return reply('', [['spawn_worker', { area: 'src/api', brief: 'b' }]])
       if (turn < 6) return reply('', [bash('ls /kovo-scratch')])
       if (turn === 6) return reply('I have reviewed the main surface and will summarize next.')
@@ -349,7 +349,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     for (const path of ['/api/a', '/api/b', '/api/c']) discover(path)
     const { port, seen } = scriptedLlm(async (_id, turn) => {
       if (turn === 0)
-        return reply('', [bash('kovo-run', "await kovo.http('alice', '/api/items/2')")])
+        return reply('', [bash('kovo-run', "await kovo.user('alice').fetch('/api/items/2')")])
       discover('/api/d')
       if (turn === 1) return reply('', [bash('ls /kovo-scratch')])
       return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])

@@ -60,8 +60,8 @@ describe('F5 over the live engine', () => {
       seedTemplates: [],
     })
     t.after(() => rt.dispose())
-    const explore = `await kovo.http('bob', '/notes')
-await kovo.http('bob', { method: 'POST', url: '/notes/7/title' })`
+    const explore = `await kovo.user('bob').fetch('/notes')
+await kovo.user('bob').fetch('/notes/7/title', { method: 'POST' })`
     const calls: readonly (readonly [string, object])[] = [
       ['bash', { command: 'kovo-run', stdin: explore }],
       ['bash', { command: 'kovo-run --json', stdin: explore }],

@@ -73,7 +73,7 @@ const exchangeOf = (
 /** A script page lease whose entry never commits (no pairing, but the round's pages still navigated). */
 const uncommitted = { brokeredEntry: () => null } as unknown as LiveNavCustody
 
-/** One `kovo.http`-arm round on a fake core; `control: null` leaves the control to the host planner. */
+/** One `user.fetch`-arm round on a fake core; `control: null` leaves the control to the host planner. */
 async function settleHttpRound(opts: {
   readonly sidePages: number
   readonly variant: (canary: string) => ArmShape
@@ -121,7 +121,7 @@ const REDIRECT_302 = (canary: string): ArmShape => ({
 })
 
 describe('DJ-SSM S2 routing: script pages before the HTTP-twin planner', () => {
-  it('TP: kovo.http arms with no script page still confirm', async () => {
+  it('TP: user.fetch arms with no script page still confirm', async () => {
     const { out } = await settleHttpRound({
       sidePages: 0,
       variant: REDIRECT_302,
@@ -130,7 +130,7 @@ describe('DJ-SSM S2 routing: script pages before the HTTP-twin planner', () => {
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
   })
 
-  it('clean twin: a scripted round with a lone kovo.http variant never arms the planner twin', async () => {
+  it('clean twin: a scripted round with a lone user.fetch variant never arms the planner twin', async () => {
     const { out, sent } = await settleHttpRound({
       sidePages: 1,
       variant: REDIRECT_302,

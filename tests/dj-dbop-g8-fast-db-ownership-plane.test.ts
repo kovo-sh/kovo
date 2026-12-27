@@ -615,13 +615,12 @@ async function proveAccountRead(
       })),
     ),
   })
-  const get = (who: PersonaId, path: string) =>
-    `kovo.http('${who}', { method: 'GET', url: '${path}' })`
+  const get = (who: PersonaId, path: string) => `kovo.user('${who}').fetch('${path}')`
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'read',
     script: `await ${get('principal_a', '/api/notes/5')};
-      await kovo.diff({ probe: () => ${get('principal_a', '/api/accounts/102')} });`,
+      await kovo.probe(() => ${get('principal_a', '/api/accounts/102')});`,
   })
   return { out, counters }
 }

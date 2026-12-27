@@ -488,7 +488,8 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
       })),
     ),
   })
-  const script = "kovo.bind({ probe: await kovo.http('principal_a', '/api/notes/1/details') });"
+  const script =
+    "kovo.bind({ probe: await kovo.user('principal_a').fetch('/api/notes/1/details') });"
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
   return { out, counters }
 }

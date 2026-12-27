@@ -183,34 +183,37 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
 
 const searchReadScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/search', json: { id } }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/' + id))
+  await kovo.probe(() => kovo.user('peer').fetch('/search', { method: 'POST', json: { id } }));
 `
 
 // The same read round, its POST probe bound outside \`kovo.diff\` (the pre-window warm-up cannot tell it from a setup write).
 const boundSearchReadScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.user('victim').fetch('/api/docs', {
+    method: 'POST', json: { title: vc },
+  }); kovo.bind({ victimSetup: created });
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  kovo.bind({ probe: await kovo.http('peer', { method: 'POST', url: '/search', json: { id } }) });
+  kovo.bind({ beforeRead: await kovo.user('victim').fetch('/api/docs/' + id) });
+  kovo.bind({ probe: await kovo.user('peer').fetch('/search', { method: 'POST', json: { id } }) });
 `
 
 const getOnlyScript = `
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/100' }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/docs/100' }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/100'))
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/100'));
 `
 
 const writeScript = `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.probe(
+    () => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }),
+    { observe: () => kovo.user('victim').fetch('/api/docs/' + id) },
+  );
 `
 
 const anonOn = (wire: readonly WireLine[], method: string, path: string) =>

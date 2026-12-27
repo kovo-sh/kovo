@@ -760,7 +760,7 @@ function saveInit(row: ProtocolRow, seededId: string, body: string): string {
 /**
  * The peer renames the owner's seeded record after two owner saves and with no minted canary, so the round ends in the
  * host's own `causal_write_unarmed` on both twins: the sealed readback alone tells them apart, which is what the source
- * review is offered. (`kovo.prove` names no unminted setup, so the arms are bound by role.)
+ * review is offered. (`kovo.setup` marks no unminted write beside others, so the arms are bound by role.)
  */
 export function reviewProof(row: ProtocolRow, seededId: string) {
   const { mount, served } = TOPOLOGY[row.route]

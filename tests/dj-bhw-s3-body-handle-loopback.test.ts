@@ -1099,24 +1099,22 @@ const RESET_ASSIGNEES = 'UPDATE records SET assignee_id = NULL'
  * shared container: `{"records":{"<pk>":{"assignee_id":"<uuid>"}}}` (no owner anchor, no owner readback).
  */
 const blindMapKeyScript = (pk: string): string => `
-  await kovo.http('alice', { method: 'GET', url: '/api/records/${DB_ROWS.alice}' });
-  await kovo.diff({ probe: () => kovo.http('alice', {
+  await kovo.user('alice').fetch('/api/records/${DB_ROWS.alice}');
+  await kovo.probe(() => kovo.user('alice').fetch('/api/containers/${DB_ROWS.aliceContainer}', {
     method: 'PATCH',
-    url: '/api/containers/${DB_ROWS.aliceContainer}',
     json: { records: { '${pk}': { assignee_id: '${ASSIGNEE}' } } },
-  }) });`
+  }));`
 
 /**
  * bob's own safe read of his planted record (`beforeRead`, strictly before `s0`), then alice's JSON map-key write
  * re-assigning it through the shared container; no differential key control is ever recorded (a planted map-key row).
  */
 const plantedMapKeyScript = (pk: string): string => `
-  kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/records/${DB_ROWS.victim}' }) });
-  await kovo.diff({ probe: () => kovo.http('alice', {
+  kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/records/${DB_ROWS.victim}') });
+  await kovo.probe(() => kovo.user('alice').fetch('/api/containers/${DB_ROWS.aliceContainer}', {
     method: 'PATCH',
-    url: '/api/containers/${DB_ROWS.aliceContainer}',
     json: { records: { '${pk}': { assignee_id: '${ASSIGNEE}' } } },
-  }) });`
+  }));`
 
 describe('DJ-BHW F2b TP 2: a blind JSON map-key parent write confirms on the DB row-diff plane', () => {
   test('TP 2: principal_b record re-assigned through a shared container confirms (body_swap peer twin)', async t => {

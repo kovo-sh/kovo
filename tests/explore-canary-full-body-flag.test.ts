@@ -171,8 +171,8 @@ describe('explore foreign-canary full-body flag', () => {
     const out = await host.runExploreScript({
       script: [
         "const c = kovo.mint('victimCanary')",
-        "await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } })",
-        "await kovo.http('bob', '/api/items')",
+        "await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c } })",
+        "await kovo.user('bob').fetch('/api/items')",
       ].join('\n'),
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

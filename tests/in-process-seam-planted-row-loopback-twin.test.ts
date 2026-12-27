@@ -148,8 +148,8 @@ async function proveTwin(t: Listen, twin: PlantedRowTwin) {
   const { storage, services } = await cellStore()
   const sink: { outcome: ProofScriptOutcome | null } = { outcome: null }
   const script = [
-    `kovo.bind({ victimSetup: await kovo.http('${fx.owner.id}', { url: '${fx.ownerPath}' }) })`,
-    `await kovo.diff({ probe: () => kovo.http('${fx.prober.id}', { url: '${fx.probePath}' }) })`,
+    `kovo.bind({ victimSetup: await kovo.user('${fx.owner.id}').fetch('${fx.ownerPath}') })`,
+    `await kovo.probe(() => kovo.user('${fx.prober.id}').fetch('${fx.probePath}'))`,
   ].join('\n')
   const result = await runCell({
     ...cellOptions(storage, services, fx, target),

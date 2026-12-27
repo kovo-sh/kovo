@@ -53,8 +53,8 @@ const urlOf = (rel: string) => pathToFileURL(new URL(rel, import.meta.url).pathn
 
 /** Post-await host-freezing loops (plus the bare microtask spin, bounded by the evaluation's own drain). */
 const RUNAWAY_SCRIPTS = [
-  `await kovo.http('alice', '/a'); const re = /a/; while (re.exec('a')) {}`,
-  `await kovo.http('alice', '/a'); for (;;) await 0`,
+  `await kovo.user('alice').fetch('/a'); const re = /a/; while (re.exec('a')) {}`,
+  `await kovo.user('alice').fetch('/a'); for (;;) await 0`,
   `for (;;) await 0`,
 ]
 
@@ -151,14 +151,14 @@ async function countRealmDrains(t: TestContext): Promise<() => number> {
 }
 
 describe('a running realm drain schedules no second drain', () => {
-  it('a round of three kovo.http calls and one kovo.prove makes 5 drains (7 when an in-drain settlement scheduled another)', async t => {
+  it('a round of three user.fetch calls and one kovo.prove makes 5 drains (7 when an in-drain settlement scheduled another)', async t => {
     const sent: string[] = []
     const host = instantHost(sent)
     const drains = await countRealmDrains(t)
     await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.http('alice', '/a'); await kovo.http('alice', '/b')
-        const probe = await kovo.http('alice', '/c'); await kovo.prove({ probe })`,
+      script: `await kovo.user('alice').fetch('/a'); await kovo.user('alice').fetch('/b')
+        const probe = await kovo.user('alice').fetch('/c'); await kovo.prove({ probe })`,
       timeoutMs: 5_000,
     })
     assert.deepEqual(sent.slice(0, 3), ['/a', '/b', '/c'])
@@ -171,11 +171,11 @@ describe('a running realm drain schedules no second drain', () => {
     const host = instantHost(sent)
     const params = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.prove({
-        setup: () => kovo.http('alice', '/setup'),
-        probe: () => kovo.http('alice', '/probe'),
-        params: async () => { await kovo.http('alice', '/params'); return { objectId: '1' } },
-      })`,
+      script: `await kovo.setup(() => kovo.user('alice').fetch('/setup'))
+      await kovo.probe(
+        () => kovo.user('alice').fetch('/probe'),
+        { params: async () => { await kovo.user('alice').fetch('/params'); return { objectId: '1' } } },
+      )`,
       timeoutMs: 5_000,
     })
     assert.notEqual(params.reasonCode, 'sandbox_timeout')
@@ -183,8 +183,8 @@ describe('a running realm drain schedules no second drain', () => {
     sent.length = 0
     const spun = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `afterEach(async () => { await kovo.http('alice', '/cleanup-1'); await kovo.http('alice', '/cleanup-2') })
-        await kovo.http('alice', '/a'); for (;;) {}`,
+      script: `afterEach(async () => { await kovo.user('alice').fetch('/cleanup-1'); await kovo.user('alice').fetch('/cleanup-2') })
+        await kovo.user('alice').fetch('/a'); for (;;) {}`,
       timeoutMs: 200,
     })
     assert.equal(spun.reasonCode, 'sandbox_timeout')
@@ -197,7 +197,7 @@ describe('a running realm drain schedules no second drain', () => {
     const started = performance.now()
     const spun = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.http('alice', '/a'); await kovo.http('alice', '/b'); for (;;) await 0`,
+      script: `await kovo.user('alice').fetch('/a'); await kovo.user('alice').fetch('/b'); for (;;) await 0`,
       timeoutMs: 200,
     })
     assert.equal(spun.reasonCode, 'sandbox_timeout')
@@ -205,7 +205,7 @@ describe('a running realm drain schedules no second drain', () => {
     sent.length = 0
     const next = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.http('alice', '/c'); await kovo.http('alice', '/d')`,
+      script: `await kovo.user('alice').fetch('/c'); await kovo.user('alice').fetch('/d')`,
       timeoutMs: 5_000,
     })
     assert.notEqual(next.reasonCode, 'sandbox_timeout')
@@ -301,14 +301,14 @@ describe('origin quiesce queue wait', () => {
         })
       const holder = hostOf('worker-a', 600).runProofScript({
         oracle,
-        script: `await kovo.http('alice', '/api/items/1')`,
+        script: `await kovo.user('alice').fetch('/api/items/1')`,
         timeoutMs: 3_000,
       })
       await sleep(30)
       const started = Date.now()
       const queued = await hostOf('worker-b', 0).runProofScript({
         oracle,
-        script: `await kovo.http('alice', '/api/items/1')`,
+        script: `await kovo.user('alice').fetch('/api/items/1')`,
         timeoutMs: 400,
       })
       assert.notEqual(queued.reasonCode, 'sandbox_timeout', JSON.stringify(queued))
@@ -382,7 +382,7 @@ async function loopbackHost(
 describe('in-flight target HTTP wait', () => {
   it('a target slower than the whole round budget never times the round out', async t => {
     const { host, counters } = await loopbackHost(t, 800)
-    const script = `return (await kovo.http('alice', '/slow')).status`
+    const script = `return (await kovo.user('alice').fetch('/slow')).status`
     const explored = await host.runExploreScript({ script, timeoutMs: 400 })
     assert.equal(explored.ok, true, JSON.stringify(explored.error))
     assert.equal(explored.returnValue, 200)
@@ -394,7 +394,7 @@ describe('in-flight target HTTP wait', () => {
 
   it('a script hanging after its answered hop still times out on the round budget', async t => {
     const { host } = await loopbackHost(t, 0)
-    const script = `await kovo.http('alice', '/ok'); await new Promise(() => {})`
+    const script = `await kovo.user('alice').fetch('/ok'); await new Promise(() => {})`
     const out = await host.runProofScript({ oracle: 'tenancy_canary', script, timeoutMs: 200 })
     assert.equal(out.reasonCode, 'sandbox_timeout')
   })
@@ -406,7 +406,7 @@ describe('in-flight target HTTP wait', () => {
     const round = host
       .runProofScript({
         oracle: 'tenancy_canary',
-        script: `await kovo.http('alice', '/stall')`,
+        script: `await kovo.user('alice').fetch('/stall')`,
         timeoutMs: 80,
       })
       .finally(() => (settled = true))

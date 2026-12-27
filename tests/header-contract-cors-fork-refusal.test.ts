@@ -97,8 +97,8 @@ async function proveCors(t: TestContext, twin: Twin) {
     timeoutMs: 4_000,
     script: `
       const canary = kovo.mint('corsCanaryOrigin')
-      kovo.bind({ variant: await kovo.http('alice', '/account', { headers: { origin: canary } }) })
-      kovo.bind({ control: await kovo.http('anonymous', '/account') })`,
+      kovo.bind({ variant: await kovo.user('alice').fetch('/account', { headers: { origin: canary } }) })
+      kovo.bind({ control: await kovo.users.anon.fetch('/account') })`,
   })
   const count = (name: string) => counters.get(`coding_prove.${name}`) ?? 0
   assert.ok(count('fork.prove_auto_checked_out') >= 1, 'the host forked the round')

@@ -94,10 +94,8 @@ if (!member) throw new Error('needs an authenticated persona')
   it('the universal `kovo-run --prove` proof rejects on the denied anonymous probe', async () => {
     const out = await rt.kernel.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
-      script: `${MEMBER}await kovo.prove({
-  control: () => kovo.user(member.id).fetch('${CONFIG}'),
-  probe: () => kovo.users.anon.fetch('${CONFIG}'),
-})`,
+      script: `${MEMBER}await kovo.control(() => kovo.user(member.id).fetch('${CONFIG}'))
+await kovo.probe(() => kovo.users.anon.fetch('${CONFIG}'))`,
     })
     assertWireRejected(out, 'universal')
     assert.equal(out.reasonCode, 'probe_denied', out.hint ?? '')
@@ -108,9 +106,8 @@ if (!member) throw new Error('needs an authenticated persona')
     const out = await rt.kernel.runProofScript({
       oracle: 'missing_authentication',
       mode: 'read',
-      script: `${MEMBER}const control = await kovo.user(member.id).fetch('${CONFIG}')
-kovo.bind({ control })
-const probe = (await kovo.diff({ probe: () => kovo.users.anon.fetch('${CONFIG}') })).probe
+      script: `${MEMBER}const control = await kovo.control(() => kovo.user(member.id).fetch('${CONFIG}'))
+const { probe } = await kovo.probe(() => kovo.users.anon.fetch('${CONFIG}'))
 console.log('statuses', control.status, probe.status)`,
     })
     assertWireRejected(out, 'missing_authentication read')

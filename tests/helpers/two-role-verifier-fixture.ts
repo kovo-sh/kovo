@@ -442,10 +442,10 @@ export function rowsOf(universe: Universe, table: string): readonly Record<strin
 /** `owner` creates a canary-carrying row, `member` reads it back. */
 export const foreignReadScript = (collection: string): string => `
   const c = kovo.mint('victimCanary');
-  const made = await kovo.http('owner', { method: 'POST', url: '${collection}', json: { title: c } });
+  const made = await kovo.user('owner').fetch('${collection}', { method: 'POST', json: { title: c } });
   const url = '${collection}/' + (await made.json()).id;
-  await kovo.http('owner', { method: 'GET', url });
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url }) });`
+  await kovo.user('owner').fetch(url);
+  await kovo.probe(() => kovo.user('member').fetch(url));`
 
 /** The same script on its own lab fork. */
 export const onFork = (script: string): string => `await kovo.fork(async () => {${script}});`
@@ -456,12 +456,12 @@ export const onFork = (script: string): string => `await kovo.fork(async () => {
  */
 export const unarmedWriteScript = (method: string, path: string): string => `
   const item = '/api/invoices/${SEEDED.invoice}';
-  const rename = title => kovo.http('owner', { method: 'PATCH', url: item, json: { title } });
-  const read = () => kovo.http('owner', { method: 'GET', url: item });
+  const rename = title => kovo.user('owner').fetch(item, { method: 'PATCH', json: { title } });
+  const read = () => kovo.user('owner').fetch(item);
   const victimSetup = await rename('first');
   await rename('second');
   const beforeRead = await read();
-  const probe = await kovo.http('member', { method: '${method}', url: '${path}', json: { title: 'renamed' } });
+  const probe = await kovo.user('member').fetch('${path}', { method: '${method}', json: { title: 'renamed' } });
   const afterRead = await read();
   kovo.bind({ victimSetup, beforeRead, probe, afterRead });`
 

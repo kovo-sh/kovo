@@ -73,8 +73,8 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
     const out = await kis.prove(host, {
       oracle: 'intra_tenant_rbac',
       script: `
-        const put = (who, signature) => kovo.http(who, { method: 'PUT', url: '${PREFS}', json: { signature } });
-        const read = who => kovo.http(who, { method: 'GET', url: '${PREFS}' });
+        const put = (who, signature) => kovo.user(who).fetch('${PREFS}', { method: 'PUT', json: { signature } });
+        const read = who => kovo.user(who).fetch('${PREFS}');
         await put('anonymous', 'nobody');
         kovo.bind({ privilegedControl: await put('ada', 'signed by ada') });
         kovo.bind({ beforeRead: await read('${reader}') });

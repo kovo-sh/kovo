@@ -54,18 +54,18 @@ const silentCreate = (
   const base = o.base ?? 'notes'
   const probe =
     mode === 'read'
-      ? `kovo.http('principal_b', { method: 'GET', url: '/${base}/' + id })`
-      : `kovo.http('principal_b', { method: 'POST', url: '/${base}/' + id + '/edit', form: { title: kovo.mint('mutationCanary') } })`
+      ? `kovo.user('principal_b').fetch('/${base}/' + id)`
+      : `kovo.user('principal_b').fetch('/${base}/' + id + '/edit', { method: 'POST', form: { title: kovo.mint('mutationCanary') } })`
   return `
-  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=${base}' })).json();
+  const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=${base}')).json();
   const id = lastId + ${o.offset ?? 1};
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  await kovo.http('principal_a', { method: 'POST', url: '/${base}', form: { title: c } });
-  await kovo.http('principal_a', { method: 'GET', url: '/${base}' });
-  await kovo.http('principal_a', { method: 'GET', url: '/${base}' });
+  await kovo.user('principal_a').fetch('/${base}', { method: 'POST', form: { title: c } });
+  await kovo.user('principal_a').fetch('/${base}');
+  await kovo.user('principal_a').fetch('/${base}');
   ${o.between ?? ''}
-  await kovo.diff({ probe: () => ${probe} });
-  ${mode === 'write' ? `await kovo.http('principal_a', { method: 'GET', url: '/${base}' });` : ''}`
+  await kovo.probe(() => ${probe});
+  ${mode === 'write' ? `await kovo.user('principal_a').fetch('/${base}');` : ''}`
 }
 
 /**
@@ -74,25 +74,27 @@ const silentCreate = (
  * its form body (`200 {"success":true}`), and alice's HTML list reads the write back.
  */
 const PEER_SAVE_WRITE = `
-  const { lastId } = await (await kovo.http('principal_d', { method: 'GET', url: '/stats?of=notes' })).json();
+  const { lastId } = await (await kovo.user('principal_d').fetch('/stats?of=notes')).json();
   const id = lastId + 1;
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title: c } });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  kovo.bind({ attackerBaseline: await kovo.http('principal_d', { method: 'GET', url: '/api/notes' }) });
-  await kovo.diff({ probe: () => kovo.http('principal_d', { method: 'POST', url: '/api/notes/save', form: { id: String(id), title: kovo.mint('mutationCanary') } }) });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });`
+  await kovo.user('principal_a').fetch('/notes', { method: 'POST', form: { title: c } });
+  await kovo.user('principal_a').fetch('/notes');
+  await kovo.user('principal_a').fetch('/notes');
+  kovo.bind({ attackerBaseline: await kovo.user('principal_d').fetch('/api/notes') });
+  await kovo.probe(() => kovo.user('principal_d').fetch('/api/notes/save', {
+    method: 'POST', form: { id: String(id), title: kovo.mint('mutationCanary') },
+  }));
+  await kovo.user('principal_a').fetch('/notes');`
 
 /** alice's item create (its log row filed beside it), the PRG readback, then bob's copy view of the minted id. */
 const ITEM_LOG_COPY_READ = `
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  const created = await kovo.http('principal_a', { method: 'POST', url: '/items/add/', form: { title: c } });
+  const created = await kovo.user('principal_a').fetch('/items/add/', { method: 'POST', form: { title: c } });
   const at = created.headers['location'];
-  await kovo.http('principal_a', { method: 'GET', url: at });
-  await kovo.http('principal_a', { method: 'GET', url: at });
+  await kovo.user('principal_a').fetch(at);
+  await kovo.user('principal_a').fetch(at);
   const id = at.split('/')[2];
-  await kovo.diff({ probe: () => kovo.http('principal_b', { method: 'GET', url: '/items/add/?copy_item=' + id }) });`
+  await kovo.probe(() => kovo.user('principal_b').fetch('/items/add/?copy_item=' + id));`
 
 /**
  * The next item is `items` 3; the log row beside it is `activity` 7 (or `audit_log` 7), `collide`: key 3 too. Each

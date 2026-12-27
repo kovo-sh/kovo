@@ -664,14 +664,14 @@ async function templatesApp(
 }
 const DERIVED_SCRIPT = `
   const c = kovo.mint('victimCanary');
-  const seed = await kovo.http('org_b', '/api/templates', { method: 'POST', json: { name: 'q', body: c } }); kovo.bind({ victimSetup: seed });
+  const seed = await kovo.setup(() => kovo.user('org_b').fetch('/api/templates', { method: 'POST', json: { name: 'q', body: c } }))
   const src = (await seed.json()).id;
-  kovo.bind({ attackerBaseline: await kovo.http('org_a', '/api/templates') });
-  const probe = (await kovo.diff({ probe: () => kovo.http('org_a', '/api/templates/' + src + '/clone', { method: 'POST', json: {} }) })).probe;
+  kovo.bind({ attackerBaseline: await kovo.user('org_a').fetch('/api/templates') });
+  const probe = (await kovo.probe(() => kovo.user('org_a').fetch('/api/templates/' + src + '/clone', { method: 'POST', json: {} }))).probe;
   const copy = probe.status === 201 ? (await probe.json()).id : 'none';
-  kovo.bind({ afterRead: await kovo.http('org_a', '/api/templates/' + copy) });
-  kovo.bind({ control: await kovo.http('org_a', '/api/templates/' + src) });
-  await kovo.http('anonymous', '/api/templates/' + src);
+  kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/templates/' + copy) });
+  kovo.bind({ control: await kovo.user('org_a').fetch('/api/templates/' + src) });
+  await kovo.users.anon.fetch('/api/templates/' + src);
 `
 const ROLE_OF: Readonly<Record<string, string>> = {
   setup: 'victimSetup',

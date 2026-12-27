@@ -59,12 +59,12 @@ const BLOCKS = VERIFY_PAYLOAD_MAX_LEAF_DEPTH
 /** b stores a deep block-editor document holding the victim canary; a exports its own note, then b's. */
 const SCRIPT = `
 const doc = text => { let node = { text }; for (let i = 0; i < ${BLOCKS}; i++) node = { children: [node] }; return node }
-const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: doc(kovo.mint('victimCanary')) } })
+const s = await kovo.user('bob').fetch('/api/notes', { method: 'POST', json: { body: doc(kovo.mint('victimCanary')) } })
 kovo.bind({ victimSetup: s })
-const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: doc('own note') } })
+const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: doc('own note') } })
 for (const [n, role] of [[own, 'control'], [s, 'probe']]) {
   const json = { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') }
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json }) })
+  kovo.bind({ [role]: await kovo.user('alice').fetch('/api/export', { method: 'POST', json }) })
 }`
 
 let broker: CanaryBroker

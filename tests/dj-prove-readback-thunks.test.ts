@@ -51,9 +51,9 @@ function recordsApp(wire: string[], twin: 'vulnerable' | 'clean') {
 /** The owner plant, then `prove` (the `kovo.prove({ ... })` body); `read(p)` is a GET of the record tagged `phase=p`. */
 const script = (prove: string) => `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } })
+  const created = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } })
   const rec = await created.json()
-  const read = (who, phase) => kovo.http(who, { method: 'GET', url: '/api/records/' + rec.id + '?phase=' + phase })
+  const read = (who, phase) => kovo.user(who).fetch('/api/records/' + rec.id + '?phase=' + phase)
   const out = await kovo.prove({ setup: created, ${prove} })
   if (typeof out.probe.status !== 'number') throw new Error('probe view is not a response')
   for (const k of ['before', 'after'])

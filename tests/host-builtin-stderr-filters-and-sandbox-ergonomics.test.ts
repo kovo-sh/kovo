@@ -116,10 +116,10 @@ describe('proof-script response headers: fetch-style reads', () => {
     await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `
-        const r = await kovo.http('alice', '/me')
+        const r = await kovo.user('alice').fetch('/me')
         const seen = []
         r.headers.forEach((v, k) => seen.push(k + '=' + v))
-        await kovo.http('alice', 'POST /echo', { json: {
+        await kovo.user('alice').fetch('/echo', { method: 'POST', json: {
           get: r.headers.get('X-TENANT'), missing: r.headers.get('nope'), has: r.headers.has('Content-Type'),
           seen, entries: r.headers.entries(), keys: Object.keys(r.headers), json: JSON.stringify(r.headers),
           escape: (() => { try { return r.headers.get.constructor('return typeof process')() } catch (e) { return e.message } })(),

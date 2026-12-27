@@ -213,7 +213,7 @@ describe('minimal worker progress + sandbox resilience', () => {
   test('appends one host progress line per turn, keeps history append-only, survives sandbox errors', async () => {
     const seen: SwarmLlmRequest['messages'][] = []
     const script = [
-      reply('explore', [bash('c1', 'kovo-run', "await kovo.http('alice', '/x')")]),
+      reply('explore', [bash('c1', 'kovo-run', "await kovo.user('alice').fetch('/x')")]),
       reply('shell', [bash('c2', 'ls /repos')]),
       reply('prove', [bash('c3', 'kovo-run --prove bola --from r1')]),
       reply('done'),

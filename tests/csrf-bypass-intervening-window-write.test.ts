@@ -93,19 +93,21 @@ const brief = (out: ProofScriptOutcome): string =>
 const script = (midWindow: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
-  const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
-  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
-  kovo.bind({ beforeRead: await kovo.http('victim', url) })
+  const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf')).json()).token
+  await kovo.control(() => kovo.user('victim').fetch(url, {
+    method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' },
+  }))
+  kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
+  kovo.bind({ beforeRead: await kovo.user('victim').fetch(url) })
   // csrf:'omit': the broker binds no jar token, so the probe carries only what the script wrote (a CORS simple form POST).
   const headers = { origin: 'https://fixture-d.invalid' }
-  await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }) })
+  await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }))
   ${midWindow}
-  kovo.bind({ afterRead: await kovo.http('victim', url) })`
+  kovo.bind({ afterRead: await kovo.user('victim').fetch(url) })`
 
 /** Same-origin valid-token write of the probe's canary. */
 const TOKEN_WRITE =
-  "await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: c } })"
+  "await kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: c } })"
 const UNTAGGED_TOKEN_WRITE = TOKEN_WRITE
 const SECOND_CONTROL_WRITE = `kovo.bind({ control: ${TOKEN_WRITE} })`
 

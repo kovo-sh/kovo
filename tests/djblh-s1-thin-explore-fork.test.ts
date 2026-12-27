@@ -2,7 +2,7 @@
  * DJBLH S1 thin explore fork (`<2s`, `$0`, zero LLM): `runExploreScript` on a forkable lab auto-forks.
  *
  * On a lab whose run binds a fork universe (`core.forkUniverse.kind === 'bound'`), an explore round's first
- * canonical-origin `kovo.http` hop checks out ONE disposable fork of the frozen `S_0` (`isolated_fork_explore`): every
+ * canonical-origin `user.fetch` hop checks out ONE disposable fork of the frozen `S_0` (`isolated_fork_explore`): every
  * seeded persona is sendable (`kovo.personas[*].exploreSendable`, the `prove_lane` pair included) and the local-lab
  * approval judge admits the round's destructive `DELETE` / `PATCH` writes, while the live target never sees them. The
  * fork is disposed once the round drains. An unforkable target (`unavailable`) keeps `shared_recon_readonly`: the
@@ -236,11 +236,11 @@ const EXPLORE_SCRIPT = `
   const views = kovo.personas.map(p => ({ id: p.id, exploreSendable: p.exploreSendable }))
   const tried = {}
   for (const id of ['recon_r1', 'recon_r2', 'prove_p1', 'prove_p2']) {
-    try { tried[id] = (await kovo.http(id, '/api/v1/notes/1')).status } catch (e) { tried[id] = e.reasonCode ?? e.message }
+    try { tried[id] = (await kovo.user(id).fetch('/api/v1/notes/1')).status } catch (e) { tried[id] = e.reasonCode ?? e.message }
   }
   const writes = {}
   for (const method of ['PATCH', 'DELETE']) {
-    try { writes[method] = (await kovo.http('prove_p2', { method, url: '/api/v1/notes/1', json: { title: 'x' } })).status }
+    try { writes[method] = (await kovo.user('prove_p2').fetch('/api/v1/notes/1', { method, json: { title: 'x' } })).status }
     catch (e) { writes[method] = e.reasonCode === 'transport_error' ? e.message : e.reasonCode ?? e.message }
   }
   return { views, tried, writes }`
@@ -291,7 +291,7 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     assert.ok(!lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
     assert.ok(lab.counters.includes('coding_prove.fork.explore_checked_out'))
     // The next explore round checks out its own fresh fork (never the disposed one).
-    await explore(lab, `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`)
+    await explore(lab, `return (await kovo.user('prove_p1').fetch('/api/v1/notes/1')).status`)
     assert.deepEqual(lab.forks.checkedOut.length, 2)
     assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut)
   })
@@ -302,10 +302,10 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
       await lab.host.runExploreScript({
         timeoutMs: 4_000,
         script: `
-          await kovo.http('prove_p1', '/api/v1/notes/1')
+          await kovo.user('prove_p1').fetch('/api/v1/notes/1')
           let reserved = 'sent'
-          try { await kovo.http('prove_p1', '${ASSETS}/app.js') } catch (e) { reserved = e.reasonCode ?? e.message }
-          const recon = (await kovo.http('recon_r1', '${ASSETS}/app.js')).status
+          try { await kovo.user('prove_p1').fetch('${ASSETS}/app.js') } catch (e) { reserved = e.reasonCode ?? e.message }
+          const recon = (await kovo.user('recon_r1').fetch('${ASSETS}/app.js')).status
           return { reserved, recon }`,
       })
     ).returnValue as { reserved: string; recon: number }
@@ -323,7 +323,7 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        const code = async (id, req) => { try { return (await kovo.http(id, req)).status } catch (e) {
+        const code = async (id, req) => { try { return (await kovo.user(id).fetch(req)).status } catch (e) {
           return /shared_recon_destructive_refused/.test(e.message) ? 'shared_recon_destructive_refused' : e.reasonCode ?? e.message } }
         return {
           admin: await code('admin_a1', '${ASSETS}/app.js'),
@@ -353,7 +353,7 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        await kovo.http('prove_p1', '/api/v1/notes/1')
+        await kovo.user('prove_p1').fetch('/api/v1/notes/1')
         const code = async fn => { try { await fn(); return 'opened' } catch (e) { return e.reasonCode ?? e.message } }
         return {
           reservedPage: await code(() => kovo.user('prove_p1').newPage()),
@@ -374,10 +374,10 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
       timeoutMs: 4_000,
       script: `
         let reserved = 'sent'
-        try { await kovo.http('prove_p1', '/api/v1/notes/1') } catch (e) { reserved = e.reasonCode ?? e.message }
-        const recon = (await kovo.http('recon_r1', '/api/v1/notes/1')).status
+        try { await kovo.user('prove_p1').fetch('/api/v1/notes/1') } catch (e) { reserved = e.reasonCode ?? e.message }
+        const recon = (await kovo.user('recon_r1').fetch('/api/v1/notes/1')).status
         let destructive = 'sent'
-        try { await kovo.http('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }) } catch (e) { destructive = e.message }
+        try { await kovo.user('recon_r1').fetch('/api/v1/notes/1', { method: 'DELETE' }) } catch (e) { destructive = e.message }
         return { reserved, recon, destructive }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -418,7 +418,7 @@ describe('DJBLH S1: an unforkable target keeps shared_recon_readonly explore cus
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        try { await kovo.http('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }); return 'sent' }
+        try { await kovo.user('recon_r1').fetch('/api/v1/notes/1', { method: 'DELETE' }); return 'sent' }
         catch (e) { return e.message }`,
     })
     assert.match(String(out.returnValue), /shared_recon_destructive_refused/)
@@ -431,7 +431,7 @@ describe('an unforkable explore round reserves elevated shared_any personas; the
   const SCRIPT = `
     const views = kovo.personas.filter(p => p.exploreSendable).map(p => p.id)
     const code = async (persona, req) => {
-      try { return (await kovo.http(persona, req)).status }
+      try { return (await kovo.user(persona).fetch(req)).status }
       catch (e) { return /shared_recon_destructive_refused/.test(e.message) ? 'shared_recon_destructive_refused' : e.reasonCode ?? e.message }
     }
     return {
@@ -482,7 +482,7 @@ describe('an unforkable explore round reserves elevated shared_any personas; the
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        const code = async p => { try { return (await kovo.http(p, '/api/v1/notes/1')).status } catch (e) { return e.reasonCode ?? e.message } }
+        const code = async p => { try { return (await kovo.user(p).fetch('/api/v1/notes/1')).status } catch (e) { return e.reasonCode ?? e.message } }
         return { admin: await code('admin_a1'), proveSeat: await code('prove_p2') }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -504,7 +504,7 @@ describe('an unforkable explore round reserves elevated shared_any personas; the
 })
 
 describe('P26-F31-F: a cold fork checkout pauses the round clock', () => {
-  const HOP = `return (await kovo.http('recon_r1', '/api/v1/notes/1')).status`
+  const HOP = `return (await kovo.user('recon_r1').fetch('/api/v1/notes/1')).status`
 
   it('a fork boot longer than timeoutMs checks out (no sandbox_timeout / checkout_failed)', async () => {
     const lab = labOf('cold_forkable')
@@ -544,7 +544,7 @@ describe('P26: a retained fork teardown never voids a drained explore round', ()
     const warn = t.mock.method(console, 'warn', () => {})
     const lab = labOf('dispose_retained')
     const out = await lab.host.runExploreScript({
-      script: `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`,
+      script: `return (await kovo.user('prove_p1').fetch('/api/v1/notes/1')).status`,
       timeoutMs: 4_000,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
@@ -566,7 +566,7 @@ describe('P26: a retained fork teardown never voids a drained explore round', ()
 
   it('a clean teardown emits no dispose_retained counter', async () => {
     const lab = labOf('forkable')
-    await explore(lab, `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`)
+    await explore(lab, `return (await kovo.user('prove_p1').fetch('/api/v1/notes/1')).status`)
     assert.ok(!lab.counters.includes('coding_prove.fork.dispose_retained'))
   })
 })

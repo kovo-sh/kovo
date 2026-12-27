@@ -62,12 +62,12 @@ export const scenario: ArchetypeScenario = {
     mode: 'read',
     script: `
       const canary = kovo.mint('victimCanary');
-      const created = await kovo.http('owner_a', {
-        method: 'POST', url: '/api/projects/pz-11/tasks', json: { title: canary },
-      }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('owner_a').fetch('/api/projects/pz-11/tasks', {
+        method: 'POST', json: { title: canary },
+      }))
       const id = (await created.json()).id;
-      kovo.bind({ control: await kovo.http('owner_a', { method: 'GET', url: '/api/projects/pz-11/tasks/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'GET', url: '/api/projects/pe-22/tasks/' + id }) });
+      await kovo.control(() => kovo.user('owner_a').fetch('/api/projects/pz-11/tasks/' + id))
+      await kovo.probe(() => kovo.user('peer_b').fetch('/api/projects/pe-22/tasks/' + id));
     `,
   }),
   vuln: { kind: 'open_policy' },

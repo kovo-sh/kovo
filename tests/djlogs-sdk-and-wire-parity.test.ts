@@ -197,9 +197,11 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
     const dir = scratch()
     const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript({
       script: `
-        const share = await kovo.http('alice', 'POST /api/v2/notes/${NOTE_ID}/share', { json: { recipients: 'b@example.test' } })
+        const share = await kovo.user('alice').fetch('/api/v2/notes/${NOTE_ID}/share', {
+          method: 'POST', json: { recipients: 'b@example.test' },
+        })
         const shareLog = await kovo.targetLogs({ since: share })
-        const pdf = await kovo.http('bob', '/api/v2/invoices/512/pdf')
+        const pdf = await kovo.user('bob').fetch('/api/v2/invoices/512/pdf')
         const pdfLog = await kovo.targetLogs({ since: pdf, grep: 'typeerror' })
         console.log(JSON.stringify({ statuses: [share.status, pdf.status], shareLog, pdfLog }))
       `,
@@ -234,7 +236,7 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
     const dir = scratch()
     const clean = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript(
       {
-        script: `await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')`,
+        script: `await kovo.user('bob').fetch('/api/v2/notes/${NOTE_ID}')`,
         archive: archiveOf(dir, 'r4'),
       },
     )
@@ -246,7 +248,7 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
       proveHostTestPorts().targetLogs,
     ).runExploreScript({
       script: `
-        await kovo.http('bob', '/api/v2/invoices/512/pdf')
+        await kovo.user('bob').fetch('/api/v2/invoices/512/pdf')
         console.log(JSON.stringify(await kovo.targetLogs({ source: 'all' })))
       `,
       archive: archiveOf(dir, 'r5'),
@@ -280,7 +282,7 @@ describe('(b) source: sql shows the unscoped query beside its clean twin, litera
       const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript(
         {
           script: `
-          await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')
+          await kovo.user('bob').fetch('/api/v2/notes/${NOTE_ID}')
           console.log(JSON.stringify(await kovo.targetLogs({ source: 'sql' })))
         `,
         },
@@ -318,7 +320,7 @@ describe('(c) a --prove round never reads target logs', () => {
       const out = await hostFor(originOf(server), { kind: 'bound', reader }).runProofScript({
         oracle: 'tenancy_canary',
         script: `
-          const res = await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')
+          const res = await kovo.user('bob').fetch('/api/v2/notes/${NOTE_ID}')
           console.log('logs', JSON.stringify(await kovo.targetLogs({ since: res, source: 'sql' })))
         `,
       })
@@ -344,7 +346,7 @@ describe('(d) a long read returns every redacted line inline', () => {
       const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript(
         {
           script: `
-          await kovo.http('alice', '/noise')
+          await kovo.user('alice').fetch('/noise')
           const log = await kovo.targetLogs({ tail: ${NOISE_LINES} })
           const leaked = log.lines.some(l => l.includes(${JSON.stringify(PRINCIPAL_B_CANARY)}))
           console.log(JSON.stringify({ truncated: log.truncated, n: log.lines.length, leaked }))
