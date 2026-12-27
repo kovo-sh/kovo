@@ -153,6 +153,12 @@ function jsonReadingsOf(f: FactExchange): readonly unknown[] | null {
   return sealed.readings.every(r => r !== null && typeof r === 'object') ? sealed.readings : null
 }
 
+/** The scalar values under `record`'s own-id keys. */
+const ownIdsOf = (record: Record<string, unknown>): readonly string[] =>
+  Object.entries(record).flatMap(([k, v]) =>
+    isRecordIdKey(k) && (typeof v === 'string' || typeof v === 'number') ? [String(v)] : [],
+  )
+
 /**
  * The one row the probe created, as the wire names it: the sole own id of the outermost records of the probe's response
  * (an object nested in a record, such as its parent, never counts) that the readback shows and the read before the probe
@@ -168,10 +174,8 @@ function createdRowId(
   const ids = new Set<string>()
   const ownIds = leafVisitor(() => undefined, {
     skipObject: record => {
-      const own = Object.entries(record).filter(
-        ([k, v]) => isRecordIdKey(k) && (typeof v === 'string' || typeof v === 'number'),
-      )
-      for (const [, v] of own) ids.add(String(v))
+      const own = ownIdsOf(record)
+      for (const id of own) ids.add(id)
       return own.length > 0
     },
   })
@@ -182,6 +186,51 @@ function createdRowId(
       now.every(r => leafSpellings(r, id)?.has(id) === true),
   )
   return fresh.length === 1 ? fresh[0]! : null
+}
+
+/**
+ * The own ids of the sole outermost record of `root` when no list holds a record beside or above it (a list inside the
+ * record never counts). `null` for a collection, for several records, for none, or when the walk was cut.
+ */
+function singletonIds(root: unknown): readonly string[] | null {
+  const records: (readonly string[])[] = []
+  let listed = Array.isArray(root)
+  const walked = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, {
+      onEntry: (_key, value) => {
+        if (Array.isArray(value) && value.some(x => x !== null && typeof x === 'object'))
+          listed = true
+        return 'descend'
+      },
+      skipObject: record => {
+        const own = ownIdsOf(record)
+        if (own.length > 0) records.push(own)
+        return own.length > 0
+      },
+    }),
+  )
+  return walked.kind === 'complete' && !listed && records.length === 1 ? records[0]! : null
+}
+
+/**
+ * The probe replaced a singleton in place and minted it a new row id (`recall-0fb4689cf4`): a REST `PUT` to the
+ * readback's own path, where the read before it and the readback each show one unlisted record, the latter `created`.
+ * The method alone proves nothing (a `PUT` may add a row to a collection), nor does the shape (a `POST` may add a row
+ * to a log that shows its newest one). `created` is absent from `before` ({@link createdRowId}), so the record changed.
+ */
+function replacedInPlace(
+  created: string,
+  readback: FactExchange,
+  probe: FactExchange,
+  before: FactExchange,
+): boolean {
+  if (probe.transport !== 'rest' || probe.method !== 'PUT') return false
+  if (![readback, before].every(r => sameBasePath(probe.pathAndQuery, r.pathAndQuery))) return false
+  const [was, now] = [before, readback].map(f => jsonReadingsOf(f)?.map(singletonIds))
+  return (
+    was?.every(ids => ids !== null) === true && now?.every(ids => ids?.includes(created)) === true
+  )
 }
 
 /** `w` deletes the row the probe created: its item path directly below the readback's or the probe's own path. */
@@ -223,6 +272,7 @@ function itemPathOf(
  * `DELETE` of the row the probe created, or that id as an argument of the probe's own operation or of a non-REST call
  * (one endpoint names every object). The id is `targetId` as the wire spells it ({@link wireTargetId}). A write that adds
  * another row beside the target never names it: the create the probe ran, run again, or a `POST` to the item's collection.
+ * A `PUT` that replaced a singleton in place adds none, whatever row id it minted ({@link replacedInPlace}).
  */
 function writesReadbackTarget(
   w: FactExchange,
@@ -235,7 +285,8 @@ function writesReadbackTarget(
     return false
   if (writeAccepted(w).kind === 'not_accepted' || w.hasTypedDenialError) return false
   const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
-  if (probesOperation && createdRowId(probe, before, readback) !== null) return false
+  const created = probesOperation ? createdRowId(probe, before, readback) : null
+  if (created !== null && !replacedInPlace(created, readback, probe, before)) return false
   const target = wireTargetId(targetId, probe, readback)
   if (w.transport === 'rest') {
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
