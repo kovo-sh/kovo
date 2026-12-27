@@ -46,6 +46,7 @@ import {
   CONSERVATION_PIN_KEY,
   conservationSeedsOf,
 } from './clean-twin-corpus-conservation-seeds.mts'
+import { EVAL_ROUND_PIN_KEY, evalRoundSeedsOf } from './clean-twin-corpus-eval-round-seeds.mts'
 import {
   FORCED_LOGOUT_PIN_KEY,
   forcedLogoutSeedsOf,
@@ -324,6 +325,8 @@ export interface CorpusSeeds {
   readonly multipartCsrf: FuzzFixture[]
   /** Every confirming TP `wireRbacPins` round (`clean-twin-corpus-wire-rbac-seeds.mts`): Family BI's seeds. */
   readonly wireRbac: FuzzFixture[]
+  /** Every confirming TP `Location` round of `causalEvalExecPins` (`clean-twin-corpus-eval-round-seeds.mts`): Family BU's seeds. */
+  readonly evalRound: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
   readonly browserExecMessage: FuzzFixture[]
   /**
@@ -379,6 +382,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const sqlContainment: FuzzFixture[] = []
   const multipartCsrf: FuzzFixture[] = []
   const wireRbac: FuzzFixture[] = []
+  const evalRound: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   const browserExecPeerDenied: FuzzFixture[] = []
   const sealerPins: CorpusPin[] = []
@@ -416,6 +420,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       multipartCsrf.push(...multipartCsrfSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(WIRE_RBAC_PIN_KEY))
       wireRbac.push(...wireRbacSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(EVAL_ROUND_PIN_KEY))
+      evalRound.push(...evalRoundSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -469,6 +475,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     sqlContainment,
     multipartCsrf,
     wireRbac,
+    evalRound,
     browserExecMessage,
     browserExecPeerDenied,
     sealerPins,

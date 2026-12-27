@@ -389,11 +389,26 @@ function creditPlanes(a: EvalArm): readonly string[] {
 /** The planes the raw-echo veto reads: the body, plus the `Location` a redirect outcome credits. */
 export const evalEchoPlanes = (a: EvalArm): readonly string[] =>
   a.response.kind === 'whole' ? [...new Set([a.response.text, ...creditPlanes(a)])] : []
+const UTF8_ENCODER = new TextEncoder()
+const UTF8_DECODER = new TextDecoder('utf-8', { ignoreBOM: true })
+/**
+ * `view` with its code units up to `0xFF` read as UTF-8 bytes. A percent decode of {@link echoViews} yields one such unit
+ * per escape, and so does a raw header byte; an invalid sequence costs only itself, never the rest of the value.
+ */
+const utf8Reading = (view: string): string =>
+  UTF8_DECODER.decode(
+    Uint8Array.from(
+      [...view].flatMap(c => (c > '\u00FF' ? [...UTF8_ENCODER.encode(c)] : [c.charCodeAt(0)])),
+    ),
+  )
+/** Every veto reading of one recorded `Location`: a superset of the raw and UTF-8 decoded spellings credit reads. */
+const locationViews = (location: string): readonly string[] =>
+  echoViews(location).flatMap(v => [v, utf8Reading(v)])
 /** Veto reading of a whole response: its body or any recorded `Location` view holds a spelling of the answer. */
 const armMayShow = (a: EvalArm, j: Pick<Judged, 'answer' | 'numeric'>): boolean =>
   [
     ...evalEchoPlanes(a),
-    ...(a.response.kind === 'whole' ? a.response.locations.flatMap(echoViews) : []),
+    ...(a.response.kind === 'whole' ? a.response.locations.flatMap(locationViews) : []),
   ].some(p => mayShow(p, j))
 /** Every reason an arm's outcome plane witnesses nothing, classified totally by the `compute-expr` reject registry. */
 export type EvalOutcomeRejectCode =
