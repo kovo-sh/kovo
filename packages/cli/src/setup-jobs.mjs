@@ -15,7 +15,7 @@ import { identityOf } from './process-identity.mjs'
 import { runtimeFor } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { completed, failed, localConnection, needsHuman, remediation } from './setup-recovery.mjs'
-import { isPassed, stoppedData } from './setup-state.mjs'
+import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import {
   enableLocalLab,
   readContainerSessionToken,
@@ -356,6 +356,30 @@ export async function labLiveness(ctx, home, state, deps, deadline) {
   return live
 }
 
+/**
+ * {@link labLiveness}; when the lab is down, a "ready" its job left unread is from before that and is forgotten.
+ * @param {object} ctx @param {string} home @param {object} state @param {JobDeps} deps @param {number} deadline
+ */
+async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
+  const live = await labLiveness(ctx, home, state, deps, deadline)
+  if (live.kind === 'down' || live.kind === 'unrecorded') dropOutdatedReady(home, labJobName(state.app.path), ctx.now())
+  return live
+}
+
+/**
+ * Before setup's first lab boot takes the "ready" an earlier boot left unread: forget it when that lab is down by now,
+ * so the step boots afresh. That "ready" proves the lab was booted although setup has not recorded it, so the lab is
+ * checked as a booted one. Without such a "ready" nothing is probed.
+ * @param {object} ctx @param {string} home @param {object} state its `app` is a repo @param {JobDeps} deps
+ * @param {number} deadline
+ */
+export async function dropReadyBeforeFirstBoot(ctx, home, state, deps, deadline) {
+  const left = peekJob(home, labJobName(state.app.path), ctx.now())
+  if (left?.kind !== 'finished' || left.result.kind !== 'ready') return
+  const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString() } }
+  await labLivenessDroppingReady(ctx, home, { ...state, steps }, deps, deadline)
+}
+
 /** A start job poll as a stack revival. @param {JobPoll} poll @returns {StackRevival} */
 export function startRevival(poll) {
   switch (poll.kind) {
@@ -382,8 +406,7 @@ export function startRevival(poll) {
  * @param {Announce} announce @param {JobReader} reader @returns {Promise<LabRevival>}
  */
 export async function reviveLab(local, home, state, deps, deadline, announce, reader) {
-  const live = await labLiveness(local, home, state, deps, deadline)
-  if (live.kind === 'down' || live.kind === 'unrecorded') dropOutdatedReady(home, labJobName(state.app.path), local.now())
+  const live = await labLivenessDroppingReady(local, home, state, deps, deadline)
   switch (live.kind) {
     case 'live':
       return { kind: 'live' }
@@ -550,6 +573,25 @@ export function stepJobStatus(home, state, step, now) {
   const job = runningJobData(poll)
   if (waitsOnHuman(poll.progress)) return { kind: 'running', message: `${poll.progress.label}. ${UAC_THEN}`, job }
   return { kind: 'running', message: `Kovo setup is running (step: ${step}): ${progressText(poll.progress)}.`, job }
+}
+
+/** The steps whose job runs again after they passed, to restore Kovo or the lab, in the order setup restores them. */
+const RESTORED_STEPS = Object.freeze(/** @type {const} */ (['start', 'lab_boot']))
+
+/**
+ * The job `kovo status` reports before it probes anything: a running restore of a step that already passed, else the
+ * job of the next step. A crashed restore is not reported here: what it was restoring may run again by now.
+ * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {number} now
+ * @returns {(NonNullable<ReturnType<typeof stepJobStatus>> & { step: import('./setup-state.mjs').SetupStep }) | null}
+ */
+export function setupJobStatus(home, state, now) {
+  for (const step of RESTORED_STEPS) {
+    const restore = isPassed(state.steps[step]) ? stepJobStatus(home, state, step, now) : null
+    if (restore?.kind === 'running') return { ...restore, step }
+  }
+  const step = nextStep(state)
+  const job = step === null ? null : stepJobStatus(home, state, step, now)
+  return job === null ? null : { ...job, step }
 }
 
 /** What follows the UAC waiting line in every surface. */

@@ -8,7 +8,7 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
-import { JOB_WAIT_MS, labLiveness, setupRunStatus, stepJobStatus } from './setup-jobs.mjs'
+import { JOB_WAIT_MS, labLiveness, setupJobStatus, setupRunStatus, stepJobStatus } from './setup-jobs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 
@@ -49,27 +49,36 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         [remediation('Check setup progress', STATUS)],
       )
     }
-    // A job the last `kovo setup --json` call left running (the Windows sandbox job waits on the UAC dialog).
-    const job = data.complete || state.restartPending ? null : stepJobStatus(home, state, data.next.step, ctx.now())
+    // A job the last `kovo setup --json` call left running (the Windows sandbox job waits on the UAC dialog), also one
+    // that restores Kovo or the lab after every step has passed.
+    const job = state.restartPending ? null : setupJobStatus(home, state, ctx.now())
     if (job?.kind === 'running') {
-      const next = { kind: 'running', step: data.next.step, command: STATUS }
-      return emit('ok', job.message, { ...data, job: job.job, next }, [remediation('Check setup progress', STATUS)])
+      const next = { kind: 'running', step: job.step, command: STATUS }
+      return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [
+        remediation('Check setup progress', STATUS),
+      ])
     }
     if (job?.kind === 'crashed') {
       // Nothing runs any more (e.g. after a restart): polling status would wait forever, so send the agent to setup.
-      const next = { kind: 'run', step: data.next.step, command: STEP_COMMAND_RESUME }
+      const next = { kind: 'run', step: job.step, command: STEP_COMMAND_RESUME }
       return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [
         remediation('Continue setup', STEP_COMMAND_RESUME),
       ])
     }
     if (isPassed(state.steps.start) && !state.restartPending) {
+      // What is down now may be down because the job that was restoring it crashed: then say so.
+      const downBecause = (step, message) => {
+        const restore = stepJobStatus(home, state, step, ctx.now())
+        return restore?.kind === 'crashed' ? { message: restore.message, job: { job: restore.job } } : { message, job: {} }
+      }
       const health = await deps.checkHealth(ctx, localConnection(ctx, home))
       if (health.ok && (await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS)).kind !== 'live') {
         const command = STEP_COMMAND_RESUME
+        const why = downBecause('lab_boot', 'The lab app is not running (for example after a restart). Run setup to restore it.')
         return emit(
           'ok',
-          'The lab app is not running (for example after a restart). Run setup to restore it.',
-          { ...data, complete: false, live: { kind: 'lab_down' }, next: { kind: 'run', step: 'lab_boot', command } },
+          why.message,
+          { ...data, ...why.job, complete: false, live: { kind: 'lab_down' }, next: { kind: 'run', step: 'lab_boot', command } },
           [remediation('Restore the lab and continue setup', command)],
         )
       }
@@ -77,11 +86,13 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         const command = STEP_COMMAND_RESUME
         const vm = await deps.vmState(ctx, home)
         const where = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
+        const why = downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
         return emit(
           'ok',
-          `Kovo is not running (for example after a restart). Run setup to start it again.${where}`,
+          `${why.message}${where}`,
           {
             ...data,
+            ...why.job,
             complete: false,
             live: vm === null ? { kind: 'down' } : { kind: 'down', vm },
             next: { kind: 'run', step: 'start', command },
