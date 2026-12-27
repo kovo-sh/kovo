@@ -13,7 +13,7 @@
  * attestation rides a disclosure request, so the round is always unattested (fail closed). It only ever adds a veto.
  */
 import { evaluateObligationTree } from '../../primitives/obligation-core.ts'
-import { credentialHeaderEntries } from '../../support/request-credentials.ts'
+import { hasNoCredential } from '../../support/request-credentials.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -75,7 +75,7 @@ export function disclosureGrantMiss(
       ? 'prober'
       : arm === victim || !holds(OTHER_PRINCIPAL, arm, victim)
         ? 'owner'
-        : credentialHeaderEntries(arm.fact).length === 0
+        : hasNoCredential(arm.fact)
           ? 'public'
           : holds(OTHER_PRINCIPAL, arm, probe)
             ? 'outsider'
