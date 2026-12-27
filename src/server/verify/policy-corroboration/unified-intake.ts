@@ -447,7 +447,8 @@ function decideLead(
 
 /**
  * Same origin, and either operation key covers the other, or one is the other spelled without the origin's proved mount
- * prefix. THE operation relation of the intake, the acquittal cache and the lane order, so they never disagree.
+ * prefix, where the origin answered `404`. THE operation relation of the intake, the acquittal cache and the lane order, so
+ * they never disagree.
  */
 export function coversOperation(
   a: ReviewedOperationRef,
@@ -461,7 +462,7 @@ export function coversOperation(
   return mounts.some(
     m =>
       normalizeOrigin(m.origin) === origin &&
-      (isMountedSpellingOf(x, y, m.prefix) || isMountedSpellingOf(y, x, m.prefix)),
+      (isMountedSpellingOf(x, y, m) || isMountedSpellingOf(y, x, m)),
   )
 }
 
