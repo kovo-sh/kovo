@@ -317,19 +317,28 @@ export type InertControlBrowser =
     }
   | { readonly kind: 'unavailable' }
 
-async function runInertControl(
-  probe: BrowserAttestationRecord,
+/** A host visit whose binding was observed: a verified callback, or silence on a page seen settled with it attached. */
+type ObservedVisit =
+  | { readonly kind: 'observed'; readonly render: SweptRender; readonly callbackCount: number }
+  | { readonly kind: 'unrun'; readonly reason: InertControlUnrun }
+
+/** Visit `url` as `rec`'s persona with `nonce` armed, conclusive only when it renders the page `rec` rendered. */
+async function observedVisitOf(
+  rec: BrowserAttestationRecord,
+  url: string,
   nonce: string,
+  priorExchangeCount: number,
   browser: Extract<InertControlBrowser, { kind: 'bound' }>,
-): Promise<ReflectedInertControl> {
+): Promise<ObservedVisit> {
   const remaining = browser.budget.remainingMs()
   if (remaining === null) return { kind: 'unrun', reason: 'round_clock_unarmed' }
   if (remaining <= 0) return { kind: 'unrun', reason: 'budget_exhausted' }
-  // The control page runs the target's own scripts live, exactly as the probe's visit did: behind the same seal.
+  // The page runs the target's own scripts live, exactly as the script's visit did: behind the same seal.
   const seal = browser.openWriteSeal()
+  const { persona } = rec
   const visit = await browser.port.visit({
-    persona: probe.persona,
-    url: probe.navigatedUrls[0].split(nonce).join(inertMintOf(nonce)),
+    persona,
+    url,
     timeoutMs: remaining,
     attestationNonce: nonce,
     guard: { kind: 'write_seal', requestGuard: seal.requestGuard },
@@ -341,28 +350,29 @@ async function runInertControl(
     case 'aborted':
       return { kind: 'unrun', reason: 'visit_aborted' }
     case 'loaded': {
-      const load = visit.documentLoad
-      const page = wirePageOf(probe)
-      const served = load.status >= 200 && load.status < 300
-      const onPage = served && page !== null && samePage(pageOf(load.finalUrl), page)
-      // A control that rendered another page (or an error) proves nothing about the probe page's silence.
+      const { documentLoad, startedAtMs, endedAtMs, attestation, hydration } = visit
+      const page = wirePageOf(rec)
+      const served = documentLoad.status >= 200 && documentLoad.status < 300
+      const onPage = served && page !== null && samePage(pageOf(documentLoad.finalUrl), page)
+      // A visit that rendered another page (or an error) proves nothing about this page's silence.
       if (!onPage) return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
-      const { hydration } = visit
+      const navigatedUrls = [url, visit.finalUrl] as const
+      const facts = { persona, url, documentLoad, startedAtMs, endedAtMs, navigatedUrls }
+      const render = { ...facts, attestation, attestationNonce: nonce, priorExchangeCount }
       switch (hydration.kind) {
         case 'quiesced': {
-          const fired = visit.attestation.callbackCount
-          if (fired > 0) return { kind: 'fired', callbackCount: fired }
-          return visit.attestation.binding.kind === 'attached'
-            ? { kind: 'silent' }
+          const { callbackCount } = attestation
+          return callbackCount > 0 || attestation.binding.kind === 'attached'
+            ? { kind: 'observed', render, callbackCount }
             : { kind: 'unrun', reason: 'binding_unattached' }
         }
         case 'dom_idle_network_unobserved':
         case 'budget_exhausted':
         case 'unreadable': {
-          const fired = visit.attestation.callbackCount
-          return fired > 0
-            ? { kind: 'fired', callbackCount: fired }
+          const { callbackCount } = attestation
+          return callbackCount > 0
+            ? { kind: 'observed', render, callbackCount }
             : { kind: 'unrun', reason: 'hydration_unsettled' }
         }
         default:
@@ -372,6 +382,46 @@ async function runInertControl(
     default:
       return assertNever(visit, 'RenderSweepVisit')
   }
+}
+
+async function runInertControl(
+  probe: BrowserAttestationRecord,
+  nonce: string,
+  browser: Extract<InertControlBrowser, { kind: 'bound' }>,
+): Promise<ReflectedInertControl> {
+  const url = probe.navigatedUrls[0].split(nonce).join(inertMintOf(nonce))
+  const visit = await observedVisitOf(probe, url, nonce, probe.priorExchangeCount, browser)
+  if (visit.kind === 'unrun') return visit
+  const { callbackCount } = visit
+  return callbackCount > 0 ? { kind: 'fired', callbackCount } : { kind: 'silent' }
+}
+
+/**
+ * The evidence of a reflected round's live page. One whose binding was called stands as it is. A silent one closed with
+ * its script, so its silence says nothing: the host opens the same URL again as the same persona in an isolated visit it
+ * watches settle, and judges that render. A page the script drove past its one `goto`, or a visit that is not
+ * conclusive, leaves the live record, whose silence the settlement then rejects.
+ */
+export async function observedLiveRecordOf(
+  state: RoundState,
+  live: BrowserAttestationRecord,
+  tag: string,
+  browser: InertControlBrowser,
+): Promise<BrowserAttestationRecord> {
+  if (live.callbackCount > 0 || live.rejectedAttempts > 0 || live.entry !== 'visit') return live
+  if (browser.kind === 'unavailable') return live
+  const { navigatedUrls, attestationNonce } = live
+  const priorExchangeCount = state.exchanges.length
+  const visit = await observedVisitOf(
+    live,
+    navigatedUrls[0],
+    attestationNonce,
+    priorExchangeCount,
+    browser,
+  )
+  const outcome = visit.kind === 'observed' ? 'observed' : `unrun.${visit.reason}`
+  browser.emitCounter(`coding_prove.browser_live_witness.settled_visit.${outcome}`)
+  return visit.kind === 'observed' ? sweptRecordOf(state, visit.render, tag) : live
 }
 
 /**

@@ -87,6 +87,7 @@ import {
   executingPageOf,
   inertControlReject,
   manualOrPrewriteTwin,
+  observedLiveRecordOf,
   pageOf,
   prewriteTwinForProbe,
   reflectedInertControlOf,
@@ -621,7 +622,8 @@ export async function sweptNavigationsOf(
  * pre-write twin when the script recorded no `control` visit, or only a silent one at parity drift
  * (`manualOrPrewriteTwin`). With no manual probe, an
  * executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`; one sent to a nonce-carrying URL
- * passes the same inert-mint control as a manual reflected probe); else the host sweeps the
+ * passes the same inert-mint control as a manual reflected probe, and a silent page of that pair is judged on the host's
+ * own settled visit of its URL, `observedLiveRecordOf`); else the host sweeps the
  * round's read templates as `principal_b` after the planting write and supplies the swept render as the judged probe
  * (with its pre-write twin, else the `control` visit); nothing swept settles as the missing-probe reject.
  * A manual reflected probe first passes the host's B4 inert-mint control ({@link reflectedInertGate}) on the same
@@ -656,12 +658,20 @@ export async function sealBrowserExecRoundWithRenderSweep(
     emitCounter,
   })
   if (live.kind === 'reflected') {
-    // Only an execution can confirm, so only one needs the inert control; a silent probe is the kernel's to refute.
+    const browser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
+    const judged = await observedLiveRecordOf(state, live.probe, PROBE_TAG, browser)
+    // Only an execution can confirm, so only one needs the inert control; a settled silence is the kernel's to refute.
     const gated =
-      live.probe.callbackCount > 0
-        ? await reflectedInertGate(state, input, live.probe, sweep)
-        : null
-    return gated ?? seal({ probe: live.probe, twin: live.twin ?? twinSlot })
+      judged.callbackCount > 0 ? await reflectedInertGate(state, input, judged, sweep) : null
+    if (gated !== null) return gated
+    const page =
+      live.twin && (await observedLiveRecordOf(state, live.twin, CLEAN_TWIN_TAG, browser))
+    // A control page that called the binding always holds the slot; a silent one never hides a recorded `control` visit.
+    const called = page !== null && (page.callbackCount > 0 || page.rejectedAttempts > 0)
+    return seal({
+      probe: judged,
+      twin: called ? page : manualOrPrewriteTwin(judged, twinSlot, page),
+    })
   }
   if (live.kind === 'tainted') {
     const path = inferPathTemplate(input, state)
