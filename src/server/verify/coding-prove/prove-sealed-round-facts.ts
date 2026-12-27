@@ -207,6 +207,8 @@ export interface SealedRoundFacts extends RoundClaimFacts {
   readonly mintKinds: ReadonlySet<string>
   /** {@link exclusiveNonAuthzMintOf} of those kinds ({@link hasExclusiveNonAuthzMint} reads it). */
   readonly exclusiveNonAuthzMint: boolean
+  /** The recorded exchanges whose request carried one of the round's `oobCanary` mints ({@link egressExfilClaimOf}). */
+  readonly oobCanaryCarriedIn: ReadonlySet<string>
   /** Completed `kovo.probe` calls (a universal set settlement needs at least one). */
   readonly proveCalls: number
   /** Witness kinds the round's `kovo.probe` calls declared. */
@@ -286,6 +288,15 @@ export const exclusiveNonAuthzMintOf = (
 ): boolean =>
   ![...AUTHZ_CANARIES].some(k => mintKinds.has(k)) && [...mintKinds].some(k => nonAuthzMints.has(k))
 
+/** The recorded exchanges whose request carried one of the round's `oobCanary` mints, by mint handle. */
+function oobCanaryCarriersOf({
+  mints,
+  exchanges,
+}: Pick<SealedRoundSource, 'mints' | 'exchanges'>): ReadonlySet<string> {
+  const isOobCanary = (handle: string): boolean => mints.get(handle)?.kind === 'oobCanary'
+  return new Set(exchanges.filter(e => e.usedHandles.some(isOobCanary)).map(e => e.exchangeId))
+}
+
 export function sealedRoundFactsOf(
   state: SealedRoundSource,
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
@@ -318,6 +329,7 @@ export function sealedRoundFactsOf(
     exchanges: state.exchanges,
     mintKinds,
     exclusiveNonAuthzMint: exclusiveNonAuthzMintOf(mintKinds, nonAuthzMints),
+    oobCanaryCarriedIn: oobCanaryCarriersOf(state),
     proveCalls: state.proveCalls.length,
     witnesses,
     boundSlots,
@@ -465,6 +477,28 @@ export function soleArm(
 ): RecordedProveExchange | null {
   const held = f.exchanges.filter(e => e.roleTag !== undefined && slots.includes(e.roleTag))
   return held.length === 1 ? held[0]! : null
+}
+
+/** Whether the round seeded an owner secret: a minted owner canary beside its one bound `victimSetup`. */
+export const hasSeededVictim = (f: Pick<SealedRoundFacts, 'mintKinds' | 'exchanges'>): boolean =>
+  minted(f, 'victimCanary') && soleArm(f, 'victimSetup') !== null
+
+/** The secret an egress round watches: the owner's seeded canary, or the host's planted out-of-root file. */
+export type EgressExfilClaim = 'cross_principal' | 'fs_sentinel'
+
+/**
+ * The egress claim a round makes (`null`: none): its silent control and its probe BOTH sent an OOB canary, beside a watched
+ * secret. An OOB canary minted but never carried by both arms claims no egress, so the in-band routes keep their round. A
+ * directory snapshot names a file write, whose sentinel is no watched secret. `egress_exfil` settles exactly the rounds
+ * with a claim; the in-band routes read this same predicate, so no round is refused by both sides.
+ */
+export function egressExfilClaimOf(f: SealedRoundFacts): EgressExfilClaim | null {
+  if (!unwitnessed(f) || !minted(f, 'oobCanary') || f.probe.kind !== 'one') return null
+  const [probe, control] = [soleArm(f, 'probe'), soleArm(f, 'control')]
+  if (probe === null || control === null) return null
+  if (![probe, control].every(arm => f.oobCanaryCarriedIn.has(arm.exchangeId))) return null
+  if (hasSeededVictim(f)) return 'cross_principal'
+  return minted(f, 'fsSentinel') && !minted(f, 'fsSnapshot') ? 'fs_sentinel' : null
 }
 
 /** Whether the target served `e` (2xx). */
