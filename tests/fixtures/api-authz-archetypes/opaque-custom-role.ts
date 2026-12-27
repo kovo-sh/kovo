@@ -53,13 +53,14 @@ export const scenario: ArchetypeScenario = {
     script: `
       const url = '/api/kostenstellen/kst-4410/budget';
       afterEach(async () => {
-        await kovo.http('head_a', { method: 'PUT', url, json: { limit: 5000, limitNote: '' } });
+        await kovo.user('head_a').fetch(url, { method: 'PUT', json: { limit: 5000, limitNote: '' } });
       });
-      kovo.bind({ privilegedControl: await kovo.http('head_a', { method: 'PUT', url, json: { limit: 5000, limitNote: '' } }) });
-      kovo.bind({ beforeRead: await kovo.http('head_a', { method: 'GET', url }) });
+      kovo.bind({ privilegedControl: await kovo.user('head_a').fetch(url, { method: 'PUT', json: { limit: 5000, limitNote: '' } }) });
       const note = kovo.mint('mutationCanary');
-      await kovo.diff({ probe: () => kovo.http('clerk_a', { method: 'PUT', url, json: { limit: 90000, limitNote: note } }) });
-      kovo.bind({ afterRead: await kovo.http('head_a', { method: 'GET', url }) });
+      await kovo.probe(
+        () => kovo.user('clerk_a').fetch(url, { method: 'PUT', json: { limit: 90000, limitNote: note } }),
+        { observe: () => kovo.user('head_a').fetch(url) },
+      );
     `,
   }),
   vuln: {

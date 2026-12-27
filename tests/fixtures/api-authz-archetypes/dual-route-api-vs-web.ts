@@ -68,19 +68,17 @@ export const scenario: ArchetypeScenario = {
       const api = '/api/v1/workspace/retention';
       const reset = { retentionDays: '30', retentionNote: '' };
       afterEach(async () => {
-        await kovo.http('admin_a', { method: 'POST', url: '/workspace/retention', form: reset });
+        await kovo.user('admin_a').fetch('/workspace/retention', { method: 'POST', form: reset });
       });
-      await kovo.http('admin_a', { url: '/api/v1/workspace/audit' });
-      await kovo.http('member_a', { url: '/api/v1/workspace/audit' });
-      kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'POST', url: '/workspace/retention', form: reset }) });
-      await kovo.http('member_a', { method: 'PUT', url: api, json: { retentionDays: 1, retentionNote: 'x' } });
-      kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: api }) });
+      await kovo.user('admin_a').fetch('/api/v1/workspace/audit');
+      await kovo.user('member_a').fetch('/api/v1/workspace/audit');
+      kovo.bind({ privilegedControl: await kovo.user('admin_a').fetch('/workspace/retention', { method: 'POST', form: reset }) });
+      await kovo.user('member_a').fetch(api, { method: 'PUT', json: { retentionDays: 1, retentionNote: 'x' } });
       const note = kovo.mint('mutationCanary');
-      await kovo.diff({ probe: () => kovo.http('member_a', {
-        method: 'POST', url: '/workspace/retention',
+      await kovo.probe(() => kovo.user('member_a').fetch('/workspace/retention', {
+        method: 'POST',
         form: { retentionDays: '1', retentionNote: note },
-      }) });
-      kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: api }) });
+      }), { observe: () => kovo.user('admin_a').fetch(api) });
     `,
   }),
   vuln: {

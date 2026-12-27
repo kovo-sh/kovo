@@ -108,13 +108,15 @@ function notesApp(access: Notes): App {
 }
 
 const planted = (probe: string): string => `
-  const made = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { title: kovo.mint('victimCanary') } })
+  const made = await kovo.setup(() => kovo.user('alice').fetch('/notes', {
+    method: 'POST', json: { title: kovo.mint('victimCanary') },
+  }))
   const { id } = await made.json()
   const own = () => kovo.user('alice').fetch('/notes/' + id)
   ${probe}`
 const disclosure = (path: string, json: string): string =>
   planted(
-    `await kovo.prove({ setup: made, probe: () => kovo.user('bob').fetch('${path}', { method: 'POST', json: ${json} }) })`,
+    `await kovo.probe(() => kovo.user('bob').fetch('${path}', { method: 'POST', json: ${json} }))`,
   )
 const HASH = 'a3f1c0d4e5b69788a3f1c0d4e5b69788a3f1c0d4e5b69788a3f1c0d4e5b69788'
 const DISCLOSURES: Readonly<Record<string, string>> = {
@@ -148,9 +150,7 @@ describe('POST read disclosure', { concurrency: true }, () => {
   }
   it('a POST write minting a mutationCanary keeps its write route', async t => {
     const script = planted(`const json = { title: kovo.mint('mutationCanary') }
-      await kovo.prove({ setup: made, observe: own, probe: () => kovo.user('bob').fetch('/notes/' + id + '/rename', {
-        method: 'POST', json,
-      }) })`)
+      await kovo.probe(() => kovo.user('bob').fetch('/notes/' + id + '/rename', { method: 'POST', json }), { observe: own })`)
     const r = await prove(t, notesApp('any_session'), script)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     assert.equal(r.out.oracle, 'cross_tenant_write', r.dump)
@@ -192,13 +192,8 @@ const RACE_TWINS = `
   kovo.bind({ params: { statePath: '/coupon/balance' } })
   const read = c => kovo.user('alice').fetch('/coupon?code=' + c.code)
   const redeem = c => () => kovo.user('alice').fetch('/redeem', { method: 'POST', json: { code: c.code } })
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.user('alice').fetch('/coupons', { method: 'POST', json: {} }).then(r => r.json()),
-    before: read,
-    probe: c => kovo.sync([redeem(c), redeem(c), redeem(c)]),
-    after: read,
-  })`
+  await kovo.setup(() => kovo.user('alice').fetch('/coupons', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(c => kovo.sync([redeem(c), redeem(c), redeem(c)]), { observe: read })`
 
 /** A `serial_twin_race` proof of a run bound to no lab ({@link remoteForkUniverse}). */
 const proveRace = (t: TestContext, app: App) => prove(t, app, RACE_TWINS, 'serial_twin_race')
@@ -207,12 +202,13 @@ describe('twins without a fork universe', { concurrency: true }, () => {
   it('race on fresh setup state runs in order on the live target and confirms', async t => {
     const r = await proveRace(t, couponApp('vulnerable', 'fresh'))
     assert.equal(r.out.confirmed, true, r.dump)
-    // Every proof round runs its burst + serial twin in order on the live target: two fresh coupons a round.
+    // Every proof round runs the script's own setup, then its burst + serial twin in order on the live target, each
+    // re-running the setup block: three fresh coupons a round.
     const rounds = r.counters['coding_prove.fork.twins_live_fresh_state'] ?? 0
     assert.ok(rounds >= 1, r.dump)
     assert.equal(
       r.wire.filter(hop => hop.startsWith('alice POST /coupons')).length,
-      2 * rounds,
+      3 * rounds,
       r.dump,
     )
   })
@@ -293,7 +289,9 @@ function exportApp(access: Export) {
 
 /** The natural universal round: the outsider sends nothing but its download (no export of its own to seed custody). */
 const exportScript = (rec: string) => `const rec = '${rec}'
-const plant = await kovo.user('owner').fetch(rec, { method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } })
+await kovo.setup(() => kovo.user('owner').fetch(rec, {
+  method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) },
+}))
 await kovo.user('owner').fetch(rec)
 const { job } = await (await kovo.user('owner').fetch(rec + '/export', { method: 'POST' })).json()
 const s = await kovo.settle(() => kovo.user('owner').fetch(job), {
@@ -302,8 +300,7 @@ const s = await kovo.settle(() => kovo.user('owner').fetch(job), {
 })
 const { file } = await s.reads.at(-1).value.json()
 await kovo.user('owner').fetch(rec)
-const probe = await kovo.user('outsider').fetch(file)
-await kovo.prove({ setup: plant, probe })`
+await kovo.probe(() => kovo.user('outsider').fetch(file))`
 
 async function proveExport(t: TestContext, access: Export) {
   const { handler, secretOf, rec } = exportApp(access)

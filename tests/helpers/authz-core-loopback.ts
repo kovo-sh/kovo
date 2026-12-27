@@ -240,24 +240,22 @@ export const TWO_WORKSPACES = { olga: 'org-a', mia: 'org-b' }
 /** Mia reads her own report in both spellings first, so only the address differs from her probe of Olga's. */
 export const crossScript = (refused: boolean): string => `
 const make = async (who, note) =>
-  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note } })).json()).id
+  (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
 const own = await make('mia', 'mine')
-await kovo.http('mia', '/api/reports/' + own)
-await kovo.http('mia', '/api/%72eports/' + own)
+await kovo.user('mia').fetch('/api/reports/' + own)
+await kovo.user('mia').fetch('/api/%72eports/' + own)
 const v = kovo.mint('victimCanary')
 const id = await make('olga', String(v))
-await kovo.http('olga', '/api/reports/' + id)
-${refused ? "await kovo.http('mia', '/api/reports/' + id)" : ''}
-await kovo.diff({ probe: () => kovo.http('mia', '/api/%72eports/' + id) })
+await kovo.user('olga').fetch('/api/reports/' + id)
+${refused ? "await kovo.user('mia').fetch('/api/reports/' + id)" : ''}
+await kovo.probe(() => kovo.user('mia').fetch('/api/%72eports/' + id))
 `
 
 /** The member is refused the report, then asks for it in another spelling. */
 export const readScript = (refused: boolean): string => `
 const v = kovo.mint('victimCanary')
-const { id } = await (await kovo.http('olga', '/api/reports', { method: 'POST', json: { note: String(v) } })).json()
-${refused ? "await kovo.http('mia', '/api/reports/' + id)" : ''}
-await kovo.diff({
-  control: () => kovo.http('olga', '/api/reports/' + id),
-  probe: () => kovo.http('mia', '/api/%72eports/' + id),
-})
+const { id } = await (await kovo.user('olga').fetch('/api/reports', { method: 'POST', json: { note: String(v) } })).json()
+${refused ? "await kovo.user('mia').fetch('/api/reports/' + id)" : ''}
+await kovo.control(() => kovo.user('olga').fetch('/api/reports/' + id))
+await kovo.probe(() => kovo.user('mia').fetch('/api/%72eports/' + id))
 `

@@ -44,7 +44,7 @@ function storedJson(db: DatabaseSync, findingId: string): string {
 test('serialized prove artifact scrubs persona password from script, args, premise and nested JSON', t => {
   const db = memoryDb(t)
   const script = [
-    "await kovo.http('anonymous', { method: 'POST', url: '/api/auth/login',",
+    "await kovo.users.anon.fetch('/api/auth/login', { method: 'POST',",
     `  body: JSON.stringify({ auth: 'alice', password: '${PASSWORD}' }) });`,
     `await kovo.user('alice').fetch('/api/projects', { headers: { Authorization: 'Bearer ${BEARER}' } });`,
   ].join('\n')
@@ -86,7 +86,7 @@ test('serialized prove artifact scrubs persona password from script, args, premi
   assert.equal(stored.createdAt, 1_000)
   assert.deepEqual(stored.roleBindings.personas, artifact.roleBindings.personas)
   assert.ok(
-    stored.scriptSource.includes("url: '/api/auth/login'"),
+    stored.scriptSource.includes("fetch('/api/auth/login'"),
     'non-secret script structure kept',
   )
   assert.deepEqual((stored.args?.['login'] as Record<string, unknown>)['username'], 'alice')

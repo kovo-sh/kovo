@@ -129,7 +129,7 @@ async function prove(t: TestContext, twin: Twin, call: Call, proof: string) {
     })
     const own = (await (await gql('bob', 'CreateWorkspace', {})).json()).data.createWorkspace.id
     const w = (await (await gql('alice', 'CreateWorkspace', {})).json()).data.createWorkspace.id
-    const setup = await gql('alice', 'CreateRecord', { w, body: kovo.mint('victimCanary') })
+    const setup = await kovo.setup(() => gql('alice', 'CreateRecord', { w, body: kovo.mint('victimCanary') }))
     const r = (await setup.json()).data.createRecord.id
     const observe = () => gql('alice', 'WorkspaceRecord', { w, r })
     ${proof}`
@@ -137,11 +137,11 @@ async function prove(t: TestContext, twin: Twin, call: Call, proof: string) {
   return { out, wire, dump: JSON.stringify([out, wire, rt.counters()], null, 1) }
 }
 
-const READ = `await kovo.prove({ setup, probe: () => gql('bob', 'WorkspaceRecord', { w: own, r }) })`
+const READ = `await kovo.probe(() => gql('bob', 'WorkspaceRecord', { w: own, r }))`
 const WRITE = `const body = kovo.mint('mutationCanary')
-    await kovo.prove({ setup, observe, probe: () => gql('bob', 'UpdateRecord', { r, body }) })`
+    await kovo.probe(() => gql('bob', 'UpdateRecord', { r, body }), { observe })`
 const WRITE_NO_CANARY = `
-    await kovo.prove({ setup, observe, probe: () => gql('bob', 'UpdateRecord', { r, body: 'x' }) })`
+    await kovo.probe(() => gql('bob', 'UpdateRecord', { r, body: 'x' }), { observe })`
 /** Every spelling of an absent mutation canary: the kernel's reject code and the host gap it maps to. */
 const MUTATION_CANARY_GAP = /mutation_canary_missing_or_weak|missing_mutation_canary/
 

@@ -383,7 +383,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   })
   const { method, path = `/api/records/${bob.record}` } = s.probe ?? { method: 'PATCH' }
   const json = method === 'PATCH' ? ', json: { exported: 1 }' : ''
-  const script = `await kovo.diff({ probe: () => kovo.http('alice', { method: '${method}', url: '${path}'${json} }) });`
+  const script = `await kovo.probe(() => kovo.user('alice').fetch('${path}', { method: '${method}'${json} }));`
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     mode: s.mode ?? 'write',

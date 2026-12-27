@@ -136,9 +136,9 @@ const TWO_PROBES = `${SEED}
   await kovo.users.anon.fetch('/api/templates/' + src);
 `
 const READS_RACE = `${SEED}
-  const probe = (await kovo.diff({ probe: () => kovo.user('org_a').fetch('/api/templates/' + src + '/clone', {
+  const probe = (await kovo.probe(() => kovo.user('org_a').fetch('/api/templates/' + src + '/clone', {
     method: 'POST', json: {},
-  }) })).probe;
+  }))).probe;
   const copy = probe.status === 201 ? (await probe.json()).id : 'none';
   await Promise.all([
     kovo.user('org_a').fetch('/api/templates/' + copy).then(x => (kovo.bind({ afterRead: x }), x)),

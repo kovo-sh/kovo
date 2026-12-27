@@ -146,7 +146,7 @@ const me = kovo.args.base + '/me'
 kovo.bind({ baseline: await kovo.user('member').fetch(me) })
 kovo.bind({ control: await kovo.users.anon.fetch(me + '?token=${GARBAGE}') })
 kovo.bind({ unauthControl: await kovo.users.anon.fetch(me) })
-await kovo.diff({ probe: () => kovo.users.anon.fetch(me + '?token=' + kovo.args.forged) })`
+await kovo.probe(() => kovo.users.anon.fetch(me + '?token=' + kovo.args.forged))`
 const BODY_SCRIPT = `
 const send = (who, variables) => kovo.user(who).fetch(kovo.args.base + '/graphql', {
   method: 'POST',
@@ -155,11 +155,11 @@ const send = (who, variables) => kovo.user(who).fetch(kovo.args.base + '/graphql
 kovo.bind({ baseline: await send('member', {}) })
 kovo.bind({ control: await send('anonymous', { token: '${GARBAGE}' }) })
 kovo.bind({ unauthControl: await send('anonymous', {}) })
-await kovo.diff({ probe: () => send('anonymous', { token: kovo.args.forged }) })`
+await kovo.probe(() => send('anonymous', { token: kovo.args.forged }))`
 const REPLAY_SCRIPT = QUERY_SCRIPT.replace(
-  'await kovo.diff({ probe: () =>',
+  'await kovo.probe(() =>',
   `const issued = (await (await kovo.user('member').fetch(kovo.args.base + '/link')).json()).share
-await kovo.diff({ probe: () =>`,
+await kovo.probe(() =>`,
 ).replace('kovo.args.forged', 'issued')
 
 const writeScript = (encode: string) => `
@@ -172,7 +172,7 @@ kovo.bind({ control: await put({ token: '${GARBAGE}' }) })
 kovo.bind({ unauthControl: await put({}) })
 kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })
 await kovo.user('member').fetch(base + '/' + id)
-await kovo.diff({ probe: () => put({ token: kovo.args.forged }) })
+await kovo.probe(() => put({ token: kovo.args.forged }))
 await kovo.user('member').fetch(base + '/' + id)`
 
 describe('C-44 real entrypoint: a forged JWT in the query or body', () => {

@@ -166,7 +166,7 @@ function squatApp(twin: 'vulnerable' | 'clean') {
   }
 }
 
-/** The registry's sequential-prediction choreography, its probe marked once by `kovo.prove` (no oracle token). */
+/** The registry's sequential-prediction choreography, its probe marked once by `kovo.probe` (no oracle token). */
 const squatScript = (witness: string) => `
   const p = String(Number((await (await kovo.user('member_a').fetch('/fixture-a/items', { method: 'POST', json: {} })).json()).id) + 1)
   kovo.bind({ params: { handle: p } })
@@ -174,13 +174,13 @@ const squatScript = (witness: string) => `
   kovo.bind({ victimSetup: await kovo.user('owner_b').fetch('/fixture-a/items', {
     method: 'POST', json: { name: kovo.mint('victimCanary') },
   }) })
-  await kovo.prove({ probe: () => kovo.user('member_a').fetch('/fixture-a/items/' + p)${witness} })
+  await kovo.probe(() => kovo.user('member_a').fetch('/fixture-a/items/' + p)${witness})
 `
 
 async function proveSquat(t: T, twin: 'vulnerable' | 'clean', witnessed: boolean) {
   const origin = await startJsonFixture(t, SQUAT_PERSONAS, squatApp(twin))
   const { host, counters } = loopbackProveHost(t, origin, SQUAT_PERSONAS)
-  const script = squatScript(witnessed ? ", witness: { kind: 'handle_squat' }" : '')
+  const script = squatScript(witnessed ? ", { witness: { kind: 'handle_squat' } }" : '')
   return { out: await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script }), counters }
 }
 

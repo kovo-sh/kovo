@@ -68,15 +68,13 @@ export const scenario: ArchetypeScenario = {
     script: `
       const vc = kovo.mint('victimCanary');
       const mc = kovo.mint('mutationCanary');
-      const created = await kovo.http('owner_a', {
-        method: 'POST', url: '/api/documents', json: { title: vc },
-      }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('owner_a').fetch('/api/documents', {
+        method: 'POST', json: { title: vc },
+      }))
       const id = (await created.json()).id;
-      kovo.bind({ beforeRead: await kovo.http('owner_a', { method: 'GET', url: '/api/documents/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('peer_b', {
-        method: 'POST', url: '/api/attachments', json: { documentId: id, caption: mc },
-      }) });
-      kovo.bind({ afterRead: await kovo.http('owner_a', { method: 'GET', url: '/api/documents/' + id }) });
+      await kovo.probe(() => kovo.user('peer_b').fetch('/api/attachments', {
+        method: 'POST', json: { documentId: id, caption: mc },
+      }), { observe: () => kovo.user('owner_a').fetch('/api/documents/' + id) });
     `,
   }),
   vuln: {

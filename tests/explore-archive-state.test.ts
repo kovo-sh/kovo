@@ -82,7 +82,7 @@ function scratch(): string {
   return d
 }
 
-/** One explore round whose `kovo.http` is a real loopback fetch recording host-shaped exchanges. */
+/** One explore round whose `user.fetch` is a real loopback fetch recording host-shaped exchanges. */
 function openRound() {
   const exchanges: ExploreRecordedExchange[] = []
   const http = async (persona: string, pathAndQuery: string) => {
@@ -107,8 +107,9 @@ function openRound() {
     })
     return { status: res.status, bytes: responseBody.length }
   }
+  const user = (id: string) => ({ fetch: (pathAndQuery: string) => http(id, pathAndQuery) })
   return (io: ExploreRoundIo) => {
-    const vmContext = createContext({ kovo: { http, ...(io.state ? { state: io.state } : {}) } })
+    const vmContext = createContext({ kovo: { user, ...(io.state ? { state: io.state } : {}) } })
     return {
       vmContext,
       clock: new ProveRoundClock(liveHostRuntime),
@@ -147,7 +148,7 @@ describe('explore exchange archive', () => {
     const dir = scratch()
     const counters = new Map<string, number>()
     const out = await runExploreRound(
-      { script: "await kovo.http('alice', '/orgs/o1/export?page=1')" },
+      { script: "await kovo.user('alice').fetch('/orgs/o1/export?page=1')" },
       openRound(),
       deps(counters, { scratchDir: dir, runTag: 'r1' }),
     )
@@ -202,13 +203,13 @@ describe('explore exchange archive', () => {
   test('no scratch dir -> no archive; a failed write is surfaced, never silent', async () => {
     const counters = new Map<string, number>()
     const plain = await runExploreRound(
-      { script: "await kovo.http('alice', '/a')" },
+      { script: "await kovo.user('alice').fetch('/a')" },
       openRound(),
       deps(counters),
     )
     assert.equal((plain.exchanges[0] as ProveExploreExchange).archive, undefined)
     const bad = await runExploreRound(
-      { script: "await kovo.http('alice', '/a')" },
+      { script: "await kovo.user('alice').fetch('/a')" },
       openRound(),
       deps(counters, { scratchDir: scratch(), runTag: '../escape' }),
     )
@@ -413,7 +414,7 @@ describe('kovo.state through the real CodingProveHost', () => {
   test('explore exchanges archive under the host scratch dir with worker-readable modes', async () => {
     const dir = scratch()
     const out = await host().runExploreScript({
-      script: "(await kovo.http('alice', '/api/health')).status",
+      script: "(await kovo.user('alice').fetch('/api/health')).status",
       archive: { scratchDir: dir, shared: sharedOf(dir), runTag: 'r1' },
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

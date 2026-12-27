@@ -1,7 +1,7 @@
 /**
  * A bare `kovo-run --prove` settles an SSO callback recording, so it must also admit the captured token the way a
  * declared `browser_sso` round does: `anon.fetch` presenting it as `Authorization: Bearer`, through the REAL run broker
- * and real Chromium. The clean twin, a forged token and a leaked vault credential never confirm. A `kovo.prove` probe
+ * and real Chromium. The clean twin, a forged token and a leaked vault credential never confirm. A `kovo.probe`
  * marked before or after the redemption (the round's `ProbeAnchor`) changes neither: the recording confirms the leak
  * alone, and the captured bearer never becomes an anonymous-access finding (0 FP).
  */
@@ -37,11 +37,14 @@ function scriptWith(
 const ANON_BASELINE = "await anon.fetch('/api/me')\n"
 
 /** The redeemed read itself marked as the probe, beside the owner's served read and the refused anonymous one. */
+const REDEEMED_READ =
+  "const me = await anon.fetch('/api/me', { headers: { Authorization: `Bearer ${present}` } })"
+const REDEEMED_PROBE =
+  "const { probe: me } = await kovo.probe(() => anon.fetch('/api/me', { headers: { Authorization: `Bearer ${present}` } }))"
 const MARKED_REDEMPTION_SCRIPT = scriptWith(
-  "console.log('redeemed', String(me.status))",
-  `console.log('redeemed', String(me.status))
-    const control = await owner.fetch('/api/me')
-    await kovo.prove({ probe: me, control })`,
+  REDEEMED_READ,
+  `await kovo.control(() => owner.fetch('/api/me'))
+    ${REDEEMED_PROBE}`,
 )
 
 /** The same marked redemption with no credential-free baseline: the leak lacks its control, so only the probe is judged. */
@@ -53,8 +56,16 @@ const MARKED_FIRST_SCRIPT = scriptWith(
   "await kovo.probe(() => anon.fetch('/api/me'))\n",
 )
 
+/** The credential-free baseline as the `kovo.control` phase, before `xs.newPage`; the redeemed read is the probe. */
+const CONTROL_FIRST_SCRIPT = scriptWith(
+  ANON_BASELINE,
+  "await kovo.control(() => anon.fetch('/api/me'))\n",
+  scriptWith(REDEEMED_READ, REDEEMED_PROBE),
+)
+
 const MARKED_SCRIPTS = [
   ['before the page opens', MARKED_FIRST_SCRIPT],
+  ['on the redeemed read, its control before the page opens', CONTROL_FIRST_SCRIPT],
   ['on the redeemed read', MARKED_REDEMPTION_SCRIPT],
 ] as const
 
