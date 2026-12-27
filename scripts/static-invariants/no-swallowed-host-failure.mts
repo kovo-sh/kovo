@@ -71,7 +71,9 @@ const LAB_SENSORS = [
  * removal in `worker-backend-portability.ts` is locked by rule 11; its other `catch` only skips a `PATH` entry.
  */
 const CONTAINER_REMOVAL = [
+  'src/server/runtime/sandbox/container-supervisor-forwarders.ts',
   'src/server/runtime/sandbox/container-supervisor-reaper.ts',
+  'src/server/runtime/sandbox/container-supervisor-vm-reap.ts',
   'src/server/runtime/sandbox/worker-backend-exec.ts',
 ]
 /** Target log custody: rule 6 only. */
