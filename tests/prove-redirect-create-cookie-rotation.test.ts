@@ -119,7 +119,11 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
       if (twin === 'clean') app.setClean()
       const out = await prove(script)
       assert.notEqual(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
-      assert.notEqual(out.reasonCode, 'setup_prg_readback_missing', `${twin}: ${JSON.stringify(out)}`)
+      assert.notEqual(
+        out.reasonCode,
+        'setup_prg_readback_missing',
+        `${twin}: ${JSON.stringify(out)}`,
+      )
       // The mint bound to the PRG setup: the settlement reached the kernel with that setup as the victim anchor. Since
       // TENANCY-HTML-PRG-CREATED-ID round 1 binds the HTML PRG id; round 2 may still meet the run-wide handle veto (this
       // app re-issues Set-Cookie on every response, so round 1's probe counts as a redeemer hop).
@@ -258,7 +262,11 @@ describe('loopback: CSRF-echoed PRG setup binds its bare GET readback on the bro
       if (twin === 'clean') setClean()
       const out = await prove('')
       assert.notEqual(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
-      assert.notEqual(out.reasonCode, 'setup_prg_readback_missing', `${twin}: ${JSON.stringify(out)}`)
+      assert.notEqual(
+        out.reasonCode,
+        'setup_prg_readback_missing',
+        `${twin}: ${JSON.stringify(out)}`,
+      )
       assert.doesNotMatch(out.hint ?? '', /credential mismatch/, twin)
       assert.match(JSON.stringify(out), /#1 org_a \[victimSetup\] POST \/items\/new -> 302/, twin)
       if (twin === 'clean') assert.equal(out.confirmed, false, JSON.stringify(out))

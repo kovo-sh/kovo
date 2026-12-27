@@ -158,7 +158,10 @@ describe('a) an owner setup answered by a non-2xx', () => {
           out.hint.startsWith(`setup_prg_readback_missing: #1 [victimSetup] HTTP ${status}: `),
           out.hint,
         )
-        assert.match(out.hint, /plant -> owner readback -> probe, or plant -> probe -> owner readback/)
+        assert.match(
+          out.hint,
+          /plant -> owner readback -> probe, or plant -> probe -> owner readback/,
+        )
       }
     // Beside a refused setup only the redirect create is named.
     const mixed = [answered(422, null, { exchangeId: 'a' }), answered(303, '/n/42', { seq: 2 })]
@@ -205,11 +208,7 @@ describe('a) an owner setup answered by a non-2xx', () => {
       if (twin === 'clean') app.setClean()
       const out = await prove(script, 'read')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-      assert.equal(
-        out.reasonCode,
-        'setup_prg_readback_missing',
-        `${twin}: ${JSON.stringify(out)}`,
-      )
+      assert.equal(out.reasonCode, 'setup_prg_readback_missing', `${twin}: ${JSON.stringify(out)}`)
     }
   })
 })
@@ -255,7 +254,9 @@ describe('c) the worked CSRF example of the probe-not-first refusal', () => {
        });`,
       'write',
     )
-    const example = /const csrf = await kovo\.setup.*json: \{\} \}\)\)/.exec(refused.hint ?? '')?.[0]
+    const example = /const csrf = await kovo\.setup.*json: \{\} \}\)\)/.exec(
+      refused.hint ?? '',
+    )?.[0]
     assert.ok(example, JSON.stringify(refused))
     app.itemPosts.length = 0
     const out = await prove(`const user = kovo.user('org_a'); ${example}`, 'write')
