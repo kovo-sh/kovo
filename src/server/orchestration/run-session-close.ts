@@ -36,6 +36,7 @@ import {
 } from '../verify/policy-corroboration/intake-pin.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
+  openLeadsToReview,
   planTier2JudgedPass,
   skipJudged,
   startLiveUnifiedReviewPass,
@@ -213,7 +214,7 @@ export type PostLoopReviewPass = (
 
 /**
  * Phase 2: when the close reconciled a lead (`reviewed.leadSet`) or the run left a board lead, pin the repo intake ONCE (lazily, off the event loop, under
- * `parent`), wait until the run's live targets are gone (`targetsReleased`), open the pass's one registered wall
+ * `parent`), wait until the run's live targets are gone (`targetsReleased`), plan the pass, open its one registered wall
  * (`plan.maxWallMs`) under `parent`, run the one review pass over it, and delete the sealed store once it settled.
  * Neither the pin nor the teardown spends the wall; only `parent` bounds them. A `parent` that aborts before the wall
  * opens starts no pass (the skip is recorded). `parent` is the mandate's signal
@@ -227,9 +228,9 @@ export function startPostLoopReview(
   parent: Phase2AbortSignal,
   targetsReleased: Promise<void>,
 ): Promise<void> | null {
-  const plan = planTier2JudgedPass(session, reviewed)
+  const open = openLeadsToReview(session, reviewed)
   const { repoDir } = session
-  if (repoDir === null || plan === null) return null
+  if (repoDir === null || open === null) return null
   return (async () => {
     const intake = await reviewed.timeline.pinning(() =>
       pinRepoIntake(repoDir, session.intakeSnapshotParent, parent),
@@ -238,9 +239,10 @@ export function startPostLoopReview(
       await releasedOrAborted(targetsReleased, parent)
       // An unpinned intake still goes to the pass, which records why nothing was pinned.
       if (parent.aborted && intake.kind === 'pinned') {
-        skipJudged(session, plan.timeline, 'aborted_before_review')
+        skipJudged(session, reviewed.timeline, 'aborted_before_review')
         return
       }
+      const plan = planTier2JudgedPass(session, reviewed, open, intake)
       const wall = openReviewWall(
         { signal: parent, runtime: session.graph.runtime },
         plan.maxWallMs,

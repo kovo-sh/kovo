@@ -54,6 +54,7 @@ import {
   type AttorneyPort,
   type LeadAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
+import { acquittedReviewIn } from '../verify/policy-corroboration/acquittal-cache.ts'
 import type { SealedEffectSource } from '../verify/policy-corroboration/thin-wire-effect.ts'
 import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
@@ -362,12 +363,14 @@ const sealedEffectsOf = ({ run, graph }: Tier2JudgedSession): SealedEffectSource
 
 /**
  * `open` with one lead per probe exchange its review would argue (`oneReviewPerProbeExchange`). Each folded lead stays an
- * internal one and leaves a `lead_deduplicated` event naming the review that covers it. A single lead reads nothing.
+ * internal one and leaves a `lead_deduplicated` event naming the review that covers it. A lead an earlier close acquitted
+ * at `intakeHeadSha` covers none. A single lead reads nothing.
  */
 function distinctReviewsOf(
   session: Tier2JudgedSession,
   evidence: RunEvidence,
   open: readonly StoredVerificationLead[],
+  intakeHeadSha: string,
 ): readonly StoredVerificationLead[] {
   if (open.length < 2) return open
   const routes = judgedRoutesOf(session)
@@ -378,6 +381,7 @@ function distinctReviewsOf(
       effects: sealedEffectsOf(session),
       authority: evidence.authority,
       source: { routes },
+      isAcquitted: acquittedReviewIn(intakeHeadSha, acquittedKeysOf(session)),
     },
     open,
   )
@@ -393,15 +397,15 @@ function distinctReviewsOf(
 }
 
 /**
- * What the pass argues: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
+ * What there is to review: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
  * still hold a row the operator kept and newer evidence refuted). `null` when there is none, whatever the board holds: a
  * board post is never argued, so it buys no wall, lane or reviewer container (the skip is recorded,
  * under the fault's own reason when the settlement failed).
  */
-export function planTier2JudgedPass(
+export function openLeadsToReview(
   session: Tier2JudgedSession,
-  { leadSet, evidence, timeline }: ReviewedRun,
-): Tier2JudgedPlan | null {
+  { leadSet, timeline }: ReviewedRun,
+): readonly StoredVerificationLead[] | null {
   if (session.repoDir === null) {
     skipJudged(session, timeline, 'no_mounted_repo')
     return null
@@ -411,7 +415,23 @@ export function planTier2JudgedPass(
     skipJudged(session, timeline, whenEmpty, diag)
     return null
   }
-  const leads = distinctReviewsOf(session, evidence, open)
+  return open
+}
+
+/**
+ * What the pass argues of `open`, planned once the intake is pinned: an acquittal holds for one commit, and the leads it
+ * leaves to argue decide the dedup and the wall. An unpinned intake argues none, so nothing is folded.
+ */
+export function planTier2JudgedPass(
+  session: Tier2JudgedSession,
+  { leadSet, evidence, timeline }: ReviewedRun,
+  open: readonly StoredVerificationLead[],
+  intake: RepoIntakePin,
+): Tier2JudgedPlan {
+  const leads =
+    intake.kind === 'pinned'
+      ? distinctReviewsOf(session, evidence, open, intake.repo.intakeHeadSha)
+      : open
   const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
   const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, leads.length)
   return { leadSet, leads, evidence, timeline, boardLeads, maxWallMs }
