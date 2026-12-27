@@ -30,6 +30,7 @@ import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts
 import {
   surfaceOutcomeOf,
   type ObservedMountFact,
+  type RunSurfaceSnapshot,
   type SurfaceAnswer,
   type SurfaceDiscoverySource,
   type SurfaceOperationRecord,
@@ -83,6 +84,7 @@ import {
 } from './served-openapi-ops.ts'
 import { hopFactsOf, RoutePriorIndex, type RouteHop, type RouteUniverse } from './swarm-hop-tap.ts'
 import {
+  joinMountedSourceRoutes,
   unprovedOperationsOf,
   unprovedTallyOf,
   type CrossPersonaRow,
@@ -504,9 +506,15 @@ export class RunSurfaceAdapter {
     this.verbsSent.set(method, (this.verbsSent.get(method) ?? 0) + 1)
   }
 
+  /** The ledger's facts, a source route seen live under a mount listed once (`joinMountedSourceRoutes`). */
+  private surface(): RunSurfaceSnapshot {
+    const s = this.ledger.snapshot()
+    return { ...s, operations: joinMountedSourceRoutes(s.operations, s.mounts) }
+  }
+
   /** Raw operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
-    const { operations, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
+    const { operations, declaredSpecOps, unanchoredSiblingFiles } = this.surface()
     const count = (is: (o: SurfaceOperationRecord) => boolean): number =>
       operations.filter(is).length
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
@@ -537,7 +545,7 @@ export class RunSurfaceAdapter {
 
   /** Every raw operation row, mount sighting and spec / file fact in one read (the `route-coverage.json` spill). */
   coverage(): SurfaceCoverage {
-    const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
+    const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.surface()
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
     const unproved = unprovedOperationsOf(operations)
     const unplaced = this.graphql.unplaced()
