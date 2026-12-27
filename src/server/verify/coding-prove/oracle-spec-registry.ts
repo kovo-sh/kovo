@@ -105,6 +105,12 @@ export const SDK_MINT_SPECS = Object.freeze({
     ['persona', 'decoy'],
     "One-time code of the persona's host-held TOTP factor (decoy: a wrong code of the same format).",
   ),
+  webhookKey: sdkMint(
+    'handle',
+    false,
+    [],
+    'Unregistered inline key to sign a `webhook_forgery` delivery with.',
+  ),
   browserExecNonce: sdkMint(
     'handle',
     false,

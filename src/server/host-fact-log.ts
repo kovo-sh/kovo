@@ -49,6 +49,7 @@ import type {
   HostOobEvent,
   HostSignedTranscript,
 } from './composite-receipt.ts'
+import type { HostMintedWebhookKey } from './core/receipts/receipt-records.ts'
 import type {
   HostMintedExpressionChallenge,
   HostMintedRedirectCanary,
@@ -309,6 +310,7 @@ interface HostExchangeCommonFields {
   credentialPlacement?: HostCredentialPlacement
   raceBatchId?: string | null
   hostRedirectCanary?: HostMintedRedirectCanary
+  hostWebhookKey?: HostMintedWebhookKey
   startedAt?: number
   endedAt?: number
   timestampMs?: number
@@ -532,6 +534,7 @@ const COMMON_EXCHANGE_KEYS = [
   'hostTimingChallenge',
   'hostBooleanPair',
   'hostRedirectCanaryHost',
+  'hostWebhookKey',
   'startedAt',
   'endedAt',
   'consumedCapabilityId',
@@ -1526,6 +1529,7 @@ export class HostFactLog {
       hostTimingChallenge: freezeShallow(input.hostTimingChallenge),
       hostBooleanPair: freezeShallow(input.hostBooleanPair),
       hostRedirectCanary: freezeShallow(input.hostRedirectCanary),
+      hostWebhookKey: freezeShallow(input.hostWebhookKey),
       oobCallbacks,
       operation: stampOperation({ origin, method, pathAndQuery, requestHeaders, rawRequestBody }),
       durationMs: Math.max(0, Number.isFinite(input.durationMs ?? 0) ? (input.durationMs ?? 0) : 0),

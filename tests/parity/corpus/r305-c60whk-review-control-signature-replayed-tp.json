@@ -162,6 +162,7 @@
     }
   ],
   "proofReceipt": {
+    "hostMintedWebhookKey": true,
     "vulnClass": "webhook_forgery",
     "targetMethod": "POST",
     "targetPathAndQuery": "/hooks/inbound",

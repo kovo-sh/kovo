@@ -227,6 +227,16 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       "never the URL) on the persona's own origins. Throws `no_host_factor_atom` when the host holds no factor for it. " +
       'Valid and wrong answers are plain exchanges: the host records no contrast between them.',
   },
+  webhookKey: {
+    opts: NO_OPTS,
+    optsRequired: false,
+    returns: 'string',
+    doc:
+      'Fresh random key for `webhook_forgery` against a receiver that verifies a delivery with a key the delivery itself ' +
+      'carries: send it as the inline key and compute the signature with it (`crypto.subtle` HMAC). First send the ' +
+      'delivery with an altered signature (the control), then correctly signed (the probe), changing nothing else. Never ' +
+      'register the key with the target.',
+  },
   browserExecNonce: {
     opts: NO_OPTS,
     optsRequired: false,

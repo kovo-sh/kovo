@@ -39,6 +39,7 @@ import {
   type RoundForkLedger,
 } from './prove-fork-round-ledger.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
+import type { HostMintedWebhookKey } from '../../core/receipts/receipt-records.ts'
 import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
@@ -79,7 +80,8 @@ export type { RolePremiseGapFacts, RolePremisePeerPivot, RoundRejectFacts }
  * Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint, the
  * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded `kovo.browser` attestations) and the
  * isolated-persona `passwordCanary`, the `field_scope_rls` owner-canary permutation `membershipDecoy`
- * and the host-custodied second-factor code `stepUpFactor` (held in the round's secret custody, never in `mints`).
+ * and the host-custodied second-factor code `stepUpFactor` (held in the round's secret custody, never in `mints`), and the
+ * inline `webhookKey` a forged delivery is signed with.
  */
 export type ProveMintKind =
   | CatalogProveMintKind
@@ -88,6 +90,7 @@ export type ProveMintKind =
   | 'passwordCanary'
   | 'membershipDecoy'
   | 'stepUpFactor'
+  | 'webhookKey'
 
 /**
  * Ledger-only mint kinds: the per-arm plaintexts of a composite mint. They live in `RoundState.mints` (so handle
@@ -304,6 +307,8 @@ export interface RoundState {
   readonly browserAttestations: BrowserAttestationRecord[]
   /** Host-minted `browser_exec` sink nonces of the round. */
   readonly browserExecNonces: BrowserExecNonceMintRecord[]
+  /** Host-minted inline webhook keys of the round (each key is its own handle: the script signs with it). */
+  readonly webhookKeys: HostMintedWebhookKey[]
   /**
    * Typed-state-delta host mint ledger keyed by mint handle: only mints whose every wire code point was drawn
    * uniformly from the declared alphabet (`canaryDeltaMintOf`), so the kernel never credits fixed punctuation.
@@ -361,6 +366,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'wsLedger'
   | 'browserAttestations'
   | 'browserExecNonces'
+  | 'webhookKeys'
   | 'deltaMints'
   | 'openWsSockets'
   | 'chain'
@@ -380,6 +386,7 @@ export const newRoundExecLedgers = (): Pick<
   wsLedger: { ordinal: 0, inputs: new Map() },
   browserAttestations: [],
   browserExecNonces: [],
+  webhookKeys: [],
   deltaMints: new Map(),
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },
@@ -509,7 +516,7 @@ const BOOLEAN_ARM_OF = {
   booleanFalse: 'false',
 } as const
 
-/** The custody-bearing host mints (boolean arms, arithmetic challenges) a dispatched request carries. */
+/** The custody-bearing host mints (boolean arms, arithmetic challenges, webhook keys) a dispatched request carries. */
 export function custodyMintsOf(
   state: RoundState,
   handles: ReadonlySet<string>,
@@ -520,6 +527,9 @@ export function custodyMintsOf(
     if (kind === 'mathChallenge') {
       const mc = state.mathChallenges.find(m => m.exprHandle === handle)
       if (mc) out.push({ kind: 'expression', challenge: mc.challenge })
+    } else if (kind === 'webhookKey') {
+      const minted = state.webhookKeys.find(k => k.key === handle)
+      if (minted) out.push({ kind: 'webhook_key', challenge: minted })
     } else if (kind === 'booleanBase' || kind === 'booleanTrue' || kind === 'booleanFalse') {
       const bp = state.booleanPairs.find(b =>
         [b.baseHandle, b.trueHandle, b.falseHandle].includes(handle),

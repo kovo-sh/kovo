@@ -7,6 +7,7 @@ import type {
   HostMintedExpressionChallenge,
   HostMintedTimingChallenge,
   HostMintedRedirectCanary,
+  HostMintedWebhookKey,
   NonceStamp,
   ExpressionConstructFamily,
   NonceBinding,
@@ -398,6 +399,54 @@ export class HostMintedOracle {
       payloadDigest: redirectPayloadDigest(stored),
     })
       ? stored
+      : null
+  }
+
+  /** Draw a fresh 256-bit inline webhook key: it exists nowhere before this call, so no receiver has registered it. */
+  mintWebhookKey(binding: Partial<Omit<NonceBinding, 'oracleId'>>): HostMintedWebhookKey {
+    const runId = typeof binding.runId === 'string' ? binding.runId.trim() : ''
+    if (!runId) throw new Error('HostMintedOracle.mintWebhookKey requires a host runId.')
+    const base = {
+      challengeId: `whk_${randomUUID()}`,
+      key: randomBytes(32).toString('hex'),
+      mintedAtMs: 0,
+    }
+    const nonceStamp = this.ledger.mintStamp({ ...binding, runId, oracleId: 'webhook_key' }, base, {
+      stampId: base.challengeId,
+      mintedAtMs: base.mintedAtMs,
+    })
+    return Object.freeze({ ...base, nonceStamp })
+  }
+
+  /** The key stamped for one recorded exchange; `null` when the ledger refuses the binding (never the unbound root). */
+  bindWebhookKeyToExchange(
+    minted: HostMintedWebhookKey,
+    binding: { origin: string; method: string; route: string; exchangeId: string },
+  ): HostMintedWebhookKey | null {
+    const { exchangeId, ...target } = binding
+    const bound = this.ledger.bindStampToExchange(minted.nonceStamp, exchangeId, undefined, target)
+    return bound ? Object.freeze({ ...minted, nonceStamp: bound }) : null
+  }
+
+  /** The minted key when its stamp verifies for exactly this run and exchange, read from the ledger's own payload. */
+  verifyWebhookKey(
+    minted: HostMintedWebhookKey | null | undefined,
+    expected: { runId: string; origin: string; method: string; route: string; exchangeId: string },
+  ): string | null {
+    const stamp = minted?.nonceStamp
+    if (!minted || !stamp || !stampMatchesChallengeId(stamp.stampId, minted.challengeId))
+      return null
+    if (!this.ledger.verifyStamp(stamp, { ...expected, oracleId: 'webhook_key' })) return null
+    const stored = this.ledger.getVerifiedPayload<Omit<HostMintedWebhookKey, 'nonceStamp'>>(
+      stamp.stampId,
+      expected.runId,
+    )
+    return stored !== null &&
+      stored.challengeId === minted.challengeId &&
+      typeof stored.key === 'string' &&
+      stored.key.length > 0 &&
+      stored.key === minted.key
+      ? stored.key
       : null
   }
 

@@ -15,6 +15,7 @@ import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const CASE_ID = 'r305-p0-338977a7a1-webhook-unread-baseline-86bda0f3a1d2-fp'
 const ORIGIN = 'http://127.0.0.1:4412'
@@ -100,7 +101,7 @@ const verdict = (entries: ReceiptTranscriptEntry[]) =>
       oobEventIds: [],
       claimedDelta: corpus.proofReceipt.claimedDelta,
     },
-    { entries },
+    withHostMintedWebhookKeys(entries),
   )
 
 describe('P0 338977a7a1: an unread pre-probe baseline vetoes the identifier-bound webhook readback', () => {

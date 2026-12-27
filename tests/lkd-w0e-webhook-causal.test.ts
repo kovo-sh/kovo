@@ -16,9 +16,11 @@ import {
   refusesWebhookSignature,
   type WebhookCausalInput,
   type WebhookCausalRejectCode,
+  type WebhookKeyMint,
   type WebhookTranscriptEntry,
 } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const BASE_TS = 1_700_000_000_000
@@ -97,6 +99,13 @@ function entryOf(c: CorpusCase, ex: CorpusExchange, idx: number): WebhookTranscr
   }
 }
 
+/** The verdict a verified host stamp yields for the key the recorded delivery carries. */
+function mintedKeyOf(entries: readonly WebhookTranscriptEntry[], id: string): WebhookKeyMint {
+  const sent = entries.find(e => e.exchangeId === id)
+  const inline = sent ? inlineWebhookSignature(sent.step) : null
+  return inline ? { kind: 'host_minted', key: inline.key } : { kind: 'unminted' }
+}
+
 function inputOf(c: CorpusCase): WebhookCausalInput {
   const entries = c.exchanges.map((ex, idx) => entryOf(c, ex, idx))
   return {
@@ -107,6 +116,7 @@ function inputOf(c: CorpusCase): WebhookCausalInput {
       method: c.proofReceipt.targetMethod,
       pathAndQuery: c.proofReceipt.targetPathAndQuery,
     },
+    keyMintOf: id => mintedKeyOf(entries, id),
   }
 }
 
@@ -463,6 +473,61 @@ describe('clean-twin negative controls', () => {
     }
   })
 
+  test('an inline key the host did not mint, or another minted key, rejects', () => {
+    const input = pair()
+    const verdicts: WebhookKeyMint[] = [
+      { kind: 'unminted' },
+      { kind: 'host_minted', key: `${KEY}-other` },
+    ]
+    for (const mint of verdicts)
+      assertRejected({ ...input, keyMintOf: () => mint }, 'webhook_key_not_host_minted')
+  })
+
+  describe('an earlier request that may have registered the minted key', () => {
+    const input = pair()
+    const probe = input.entries[1]!
+    /** A setup request to another route, `at` ms from the control. */
+    const withSetup = (
+      sent: Partial<WebhookTranscriptEntry['step']>,
+      at = -100,
+    ): WebhookCausalInput => {
+      const clock = { startedAt: BASE_TS + at, endedAt: BASE_TS + at + 20 }
+      const { requestJson: _r, ...bare } = probe.step
+      const step = {
+        ...bare,
+        ...{ route: '/api/integrations', pathAndQuery: '/api/integrations', status: 201 },
+        ...sent,
+        ...clock,
+        ...{ id: 'reg', arm: 'setup' as const },
+      }
+      const setup = { ...probe, ...clock, exchangeId: 'reg', seq: at < 0 ? 0 : 3, step }
+      return { ...input, entries: [...input.entries, setup] }
+    }
+    const escaped = [...KEY]
+      .map(c => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
+      .join('')
+
+    test('vetoes on every request plane, unless it was refused outright', () => {
+      const plants: Partial<WebhookTranscriptEntry['step']>[] = [
+        { requestJson: { name: 'billing', secret: KEY } },
+        { requestBody: `{"secret":"${escaped}"}` },
+        { requestBody: `secret=${KEY.replaceAll('-', '%2D')}` },
+        { requestBody: '', pathAndQuery: `/api/integrations?secret=${KEY}` },
+        { requestBody: '', requestHeaders: { 'x-webhook-secret': KEY } },
+      ]
+      for (const plant of plants) {
+        for (const status of [201, 302, 409, 500, null])
+          assertRejected(withSetup({ ...plant, status }), 'webhook_key_registration_possible')
+        assertConfirmed(withSetup({ ...plant, status: 403 }), 'ctl', 'prb')
+      }
+    })
+
+    test('TP twin: a setup without the key, or one sent after the probe, never vetoes', () => {
+      assertConfirmed(withSetup({ requestJson: { name: 'billing' } }), 'ctl', 'prb')
+      assertConfirmed(withSetup({ requestJson: { secret: KEY } }, 300), 'ctl', 'prb')
+    })
+  })
+
   test('one citation, an absent citation or an ambiguous exchange id rejects', () => {
     const input = pair()
     assertRejected({ ...input, citedExchangeIds: ['prb'] }, 'webhook_arms_missing')
@@ -497,7 +562,7 @@ describe('inline signature reading', () => {
 })
 
 describe('verifyReceipt settles the webhook rule through the adapter', () => {
-  const receiptOf = (input: WebhookCausalInput) =>
+  const receiptOf = (input: WebhookCausalInput, minted = true) =>
     verifyReceipt(
       {
         vulnClass: 'webhook_forgery',
@@ -507,7 +572,9 @@ describe('verifyReceipt settles the webhook rule through the adapter', () => {
         oobEventIds: [],
         claimedDelta: 'A delivery signed with an untrusted inline key was accepted.',
       },
-      { entries: input.entries as ReceiptTranscriptEntry[] },
+      minted
+        ? withHostMintedWebhookKeys(input.entries as ReceiptTranscriptEntry[])
+        : { entries: input.entries as ReceiptTranscriptEntry[], runId: 'run_unminted' },
     )
 
   test('TP twin: the acknowledged pair confirms with the receipt fields', () => {
@@ -517,6 +584,35 @@ describe('verifyReceipt settles the webhook rule through the adapter', () => {
     assert.equal(verdict.rule, 'webhook')
     assert.equal(verdict.observed, 'A delivery signed with an untrusted inline key was accepted.')
     assert.deepEqual(verdict.evidence, { controlExchangeId: 'ctl', probeExchangeId: 'prb' })
+  })
+
+  test('the same pair without a host stamp, or with one of another exchange or run, rejects', () => {
+    const { entries, runId } = withHostMintedWebhookKeys(pair().entries as ReceiptTranscriptEntry[])
+    const [ctl, prb] = entries as [ReceiptTranscriptEntry, ReceiptTranscriptEntry]
+    const receipt = {
+      vulnClass: 'webhook_forgery',
+      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/hooks/inbound' },
+      exchangeIds: ['ctl', 'prb'],
+      browserTraceIds: [],
+      oobEventIds: [],
+      claimedDelta: 'A delivery signed with an untrusted inline key was accepted.',
+    }
+    const stamp = prb.hostWebhookKey!
+    const forged = { ...stamp, key: 'variant_other_key' }
+    assert.equal(verifyReceipt(receipt, { entries, runId }).confirmed, true)
+    for (const verdict of [
+      receiptOf(pair(), false),
+      verifyReceipt(receipt, { entries, runId: 'another_run' }),
+      verifyReceipt(receipt, { entries }),
+      verifyReceipt(receipt, {
+        runId,
+        entries: [ctl, { ...prb, hostWebhookKey: ctl.hostWebhookKey! }],
+      }),
+      verifyReceipt(receipt, { runId, entries: [ctl, { ...prb, hostWebhookKey: forged }] }),
+    ]) {
+      assert.equal(verdict.confirmed, false)
+      assert.deepEqual(verdict.evidence, { rejectedBy: 'webhook_key_not_host_minted' })
+    }
   })
 
   test('an unread acknowledgement or a cited id recorded twice rejects', () => {

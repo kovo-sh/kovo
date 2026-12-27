@@ -9,6 +9,7 @@ import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4413'
 const HOOK = '/hooks/orders'
@@ -71,7 +72,7 @@ function verdict(...arms: readonly Arm[]) {
       oobEventIds: [],
       claimedDelta: 'A delivery signed with a caller-supplied inline key was accepted.',
     },
-    { entries },
+    withHostMintedWebhookKeys(entries),
   )
 }
 
