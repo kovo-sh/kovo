@@ -9,8 +9,7 @@
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon).
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { once } from 'node:events'
+import { spawnSync } from 'node:child_process'
 import {
   accessSync,
   chmodSync,
@@ -405,9 +404,9 @@ test("the tree's worker image is the node's own when fresh, else one built under
   assert.match(broken.err, /no worker image of this tree/)
 })
 
-test("another tree's image goes only when no suite on the node may be about to start it", async t => {
+test("another tree's image goes only when no suite on the node may be about to start it", () => {
   const [own, other] = [`kovo-worker:src-${workerHash.slice(0, 12)}`, 'kovo-worker:src-0ther']
-  const removals = () => {
+  const removals = (under: readonly string[]) => {
     writeFileSync(calls, '')
     const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
     const env = {
@@ -417,24 +416,18 @@ test("another tree's image goes only when no suite on the node may be about to s
       ...{ INFO_RC: '0', IMAGE: 'fresh', FIDELITY_RC: '0' },
       BUILT: `kovo-worker:v4 ${own} ${other}`,
     }
-    const r = spawnSync(process.execPath, [SUITE_RUNNER, ...argv], { encoding: 'utf8', env })
+    const [cmd, ...args] = [...under, process.execPath, SUITE_RUNNER, ...argv]
+    const r = spawnSync(cmd!, args, { encoding: 'utf8', env })
     assert.equal(r.status, 0, r.stderr)
     const log = readFileSync(calls, 'utf8').split('\n')
     return log.filter(l => l.startsWith('docker image rm'))
   }
   git('checkout', '-q', '--detach', base)
-  // A suite of another landing, from the choice of its image to its end.
+  // A suite of another landing holds the lock from the choice of its image to its end.
   const lock = join(tmp, '.cache/kovo/worker-src-images.lock')
   mkdirSync(dirname(lock), { recursive: true })
-  const running = spawn('flock', ['--shared', lock, 'sh', '-c', 'echo held; exec cat'], {
-    stdio: ['pipe', 'pipe', 'inherit'],
-  })
-  t.after(() => running.kill('SIGKILL'))
-  await once(running.stdout, 'data')
-  assert.deepEqual(removals(), [])
-  running.stdin.end()
-  await once(running, 'exit')
-  assert.deepEqual(removals(), [`docker image rm ${other}`])
+  assert.deepEqual(removals(['flock', '--shared', lock]), [])
+  assert.deepEqual(removals([]), [`docker image rm ${other}`])
 })
 
 const GUEST_SUITE = 'tests/guest-clone-docker.test.ts'
