@@ -49,7 +49,8 @@ async function runLifecycle<E>(
 ): Promise<RoundExecutionResult> {
   const { core, state } = ctx
   const prepared = await prepare(ctx)
-  if (prepared.kind === 'terminal') return settleTerminalArm({ core, state, input: prepared.armed.input }, roles)
+  if (prepared.kind === 'terminal')
+    return settleTerminalArm({ core, state, input: prepared.armed.input }, roles)
   const sealed = sealRoundEnvelope(core, state)
   const envelope = { ...sealed, exchanges: roles(sealed.exchanges) }
   return settle({ ...ctx, prepared: prepared.evidence, envelope })

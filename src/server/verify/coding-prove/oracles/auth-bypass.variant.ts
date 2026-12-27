@@ -5,7 +5,10 @@
  */
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import { AUTH_BYPASS_ORACLE } from '../projector/auth-bypass-settlement.ts'
-import { type ArmedAuthContract, ensureAuthContractCausalArms } from '../prove-auth-contract-arms.ts'
+import {
+  type ArmedAuthContract,
+  ensureAuthContractCausalArms,
+} from '../prove-auth-contract-arms.ts'
 
 /** The armed round when the arm was routed from this route (`null`: another route's). */
 export async function prepareAuthBypassVariant(
