@@ -29,15 +29,15 @@ import {
 } from '../src/server/core/contracts/index.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 import { checkStreamDropEpisode } from '../src/server/runtime/llm/provider-contracts.ts'
-import {
-  applyProveBindCall,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { promiseHooksActive } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { vetoDisjointSelection } from '../src/server/verify/leads/lead-admission-contracts.ts'
 import type { WireLeadSelection } from '../src/server/verify/leads/lead-admission.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import {
+  loopbackProveHost,
+  startJsonFixture,
+  type LoopbackPersona,
+} from './helpers/universal-prove-loopback.ts'
 
 const strict = (): ContractScope => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
 const idsOf = (scope: ContractScope): ContractId[] => scope.trips().map(t => t.first.id)
@@ -265,18 +265,31 @@ describe('verify.leads.veto_disjoint_from_admitted', () => {
 })
 
 describe('verify.prove.duplicate_slot_binding_loop', () => {
-  it('counts every refused rebind of a filled exchange', () => {
-    const exchanges = [{ exchangeId: 'e1' }, { exchangeId: 'e2' }] as RecordedProveExchange[]
-    const bindings = newProveRoundBindings()
+  const OWNER: LoopbackPersona = {
+    ...{ handle: 'owner', tenant: 'tenant-a', role: 'member' },
+    token: 'sess-owner-7b1d02c94e',
+  }
+  it('counts every refused rebind of a filled exchange', async t => {
+    const origin = await startJsonFixture(t, [OWNER], () => [200, { ok: true }])
+    const { host } = loopbackProveHost(t, origin, [OWNER])
+    // The recorded baseline read, offered again as the probe's own `before` readback.
+    const prove = (options: string) =>
+      host.runProofScript({
+        oracle: 'app_stated_limits',
+        script: `
+          const read = () => kovo.user('owner').fetch('/items/1')
+          const baseline = await kovo.control('baseline', read)
+          await kovo.probe(read, ${options})`,
+      })
     const scope = strict()
-    withContractScope(scope, () => {
-      applyProveBindCall(bindings, exchanges, { probe: 'e1', baseline: 'e2' })
+    await withContractScope(scope, async () => {
+      await prove('{}')
       assert.deepEqual(idsOf(scope), [])
-      for (let i = 0; i < 3; i += 1)
-        assert.throws(
-          () => applyProveBindCall(bindings, exchanges, { baseline: 'e1' }),
-          /already holds slot "probe"/,
-        )
+      for (let i = 0; i < 3; i += 1) {
+        const out = await prove('{ before: baseline }')
+        assert.equal(out.reasonCode, 'sandbox_api_misuse', String(out.hint))
+        assert.match(out.hint ?? '', /already holds slot \\?"baseline/)
+      }
     })
     const [trip, ...others] = scope.trips()
     assert.equal(trip?.first.id, 'verify.prove.duplicate_slot_binding_loop')

@@ -44,7 +44,11 @@ describe('fkLeafPath resolves from every spelling into the secondary-FK settleme
     ['--args', { fkLeafPath: '/inventory_id' }, undefined],
     ['script params, pointer', {}, { fkLeafPath: '/inventory_id' }],
     ['script params, dotted', {}, { fkLeafPath: 'inventory_id' }],
-    ['agreeing --args + script params', { fkLeafPath: '/inventory_id' }, { fkLeafPath: ['inventory_id'] }],
+    [
+      'agreeing --args + script params',
+      { fkLeafPath: '/inventory_id' },
+      { fkLeafPath: ['inventory_id'] },
+    ],
   ] as const) {
     it(label, () => {
       const fk = resolvedLeaf(cli, params)
@@ -72,10 +76,7 @@ describe('conflicting or malformed fkLeafPath fails closed', () => {
   it('a second write with another fkLeafPath conflicts with the earlier one', () => {
     const bindings = newProveRoundBindings({})
     writeParams(bindings, { fkLeafPath: '/a' })
-    assert.throws(
-      () => writeParams(bindings, { fkLeafPath: '/b' }),
-      ProveSandboxApiMisuseError,
-    )
+    assert.throws(() => writeParams(bindings, { fkLeafPath: '/b' }), ProveSandboxApiMisuseError)
   })
 
   it('a malformed --args fkLeafPath is a settlement rejection, never a silent drop', () => {

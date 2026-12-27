@@ -83,9 +83,7 @@ export function attestedLivePages(
       }
     }
     const execWitness = (): LiveExecWitness =>
-      nonce === undefined
-        ? { kind: 'unarmed', reason: 'no_minted_nonce' }
-        : { kind: 'armed', seal }
+      nonce === undefined ? { kind: 'unarmed', reason: 'no_minted_nonce' } : { kind: 'armed', seal }
     const navCustody: LiveNavCustody = {
       jarRef: `live-${persona}`,
       entryExchangeRef: () => null,

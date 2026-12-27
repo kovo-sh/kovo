@@ -20,9 +20,7 @@ import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
-import {
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import {
   type ProveRedeemedTokenPort,
   registerRoundRedeemedTokens,
@@ -96,7 +94,9 @@ async function target(t: Hooks) {
 const DECLARED = { secretLeafPath: '/client_secret', credentialPath: '/access_token' }
 const redeemAs = (who: string, clientId = 'app-a') =>
   `kovo.user('${who}').fetch('/token', { method: 'POST', form: { client_id: '${clientId}', client_secret: 's-1' } })`
-const probeWith = (opts = '') => `const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
+const probeWith = (
+  opts = '',
+) => `const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
 const headers = await bearer(r)
 await kovo.probe(() => kovo.users.anon.fetch('/clients', { headers })${opts})`
 const PROBE = probeWith()
@@ -139,7 +139,11 @@ test('a redeem slot stays supported and idempotent with the commit-time registra
   )
   assert.notEqual(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
   assert.deepEqual(seen, [MINTED])
-  assert.equal(rt.counters()[REGISTERED], 1, 'one registration across commit, slot and restated params')
+  assert.equal(
+    rt.counters()[REGISTERED],
+    1,
+    'one registration across commit, slot and restated params',
+  )
 })
 
 test('credentialPath declared after the redemption: the probe params register the already committed response', async t => {
@@ -153,11 +157,7 @@ test('credentialPath declared after the redemption: the probe params register th
 
 for (const [label, script, args] of [
   ['no credentialPath declared', `const r = await ${redeemAs('anonymous')}\n${PROBE}`, {}],
-  [
-    'a non-2xx response',
-    `const r = await ${redeemAs('anonymous', 'refused')}\n${PROBE}`,
-    DECLARED,
-  ],
+  ['a non-2xx response', `const r = await ${redeemAs('anonymous', 'refused')}\n${PROBE}`, DECLARED],
   ['a persona-authenticated response', `const r = await ${redeemAs('cc')}\n${PROBE}`, DECLARED],
 ] as const) {
   test(`never registered: ${label}; the anonymous Bearer is forbidden_header with the actionable hint`, async t => {

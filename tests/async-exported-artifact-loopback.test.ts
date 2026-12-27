@@ -231,9 +231,8 @@ const evaluated = (counters: ReadonlyMap<string, number>): number =>
   [...counters].filter(([k]) => k.startsWith('coding_prove.exported_artifact_read.causal_')).length
 
 /** The `anon_index` mode's listing arm, sent by `who` between the source re-read and the probe. */
-const listingBy = (
-  who: Who,
-): string => `await kovo.control('index', () => kovo.user('${who}').fetch('/api/export'))`
+const listingBy = (who: Who): string =>
+  `await kovo.control('index', () => kovo.user('${who}').fetch('/api/export'))`
 
 /** A universal round no candidate confirms, whose exported-artifact candidate the kernel refused with exactly `code`. */
 function assertUniversalRejects(out: ProofScriptOutcome, code: KernelMiss['code']): void {

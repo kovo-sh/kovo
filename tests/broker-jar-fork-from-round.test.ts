@@ -133,7 +133,9 @@ function diffRunner(pageScope: () => WireTapBrokerScope) {
     record: () => {},
     crossSite: { kind: 'none' },
   }
-  const diff = (arms: Partial<Omit<DiffArmCallbacks, 'browserReceipt'>> & Pick<DiffArmCallbacks, 'probe'>) =>
+  const diff = (
+    arms: Partial<Omit<DiffArmCallbacks, 'browserReceipt'>> & Pick<DiffArmCallbacks, 'probe'>,
+  ) =>
     runDiffArms(deps, newRoundPhaseLedger(), {
       setup: null,
       control: null,

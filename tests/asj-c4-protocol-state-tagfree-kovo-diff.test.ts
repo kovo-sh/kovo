@@ -166,7 +166,8 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a re
       method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } })\n`
     const script = CSRF_SCRIPT.replace(
       /await kovo\.control\(\(\) =>\n(.*)\)\n/,
-      (_all, call: string) => `await kovo.control(async () => {\n${second}return ${call.trim()}\n})\n`,
+      (_all, call: string) =>
+        `await kovo.control(async () => {\n${second}return ${call.trim()}\n})\n`,
     )
     assert.notEqual(script, CSRF_SCRIPT)
     const hits: Hit[] = []
@@ -190,7 +191,11 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a re
     assert.equal(out.confirmed, false, brief(out))
     // The settlement's own `ambiguous_csrf_control` refusal is pinned in `asj-c3-protocol-state-causal-fp.test.ts`.
     assert.equal(out.reasonCode, 'sandbox_api_misuse', brief(out))
-    assert.match(String(out.hint), /control returned a response but sent 2 state-changing request\(s\)/, brief(out))
+    assert.match(
+      String(out.hint),
+      /control returned a response but sent 2 state-changing request\(s\)/,
+      brief(out),
+    )
   })
 })
 

@@ -258,7 +258,11 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + persona.newPage() -
     assert.equal(self.confirmed, false)
     // The host renders pre-write twins for viewers other than the writer only: the round ends before the kernel, whose own
     // `frame_is_writer_self_render` is pinned in `settlement-browser-exec-host-stored-separation.test.ts`.
-    assert.match(String(self.reasonCode), /browser_exec_twin_hydration_unsettled/, String(self.hint))
+    assert.match(
+      String(self.reasonCode),
+      /browser_exec_twin_hydration_unsettled/,
+      String(self.hint),
+    )
   })
 
   it('rejects a script-made (forged) nonce even when the page executes it', async () => {
