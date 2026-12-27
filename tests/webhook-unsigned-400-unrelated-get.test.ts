@@ -1,0 +1,128 @@
+// @kernel @fixes recall-7eaa6da7de
+/**
+ * An unsigned delivery the hook refuses with `400` carries the minted inline key but no signature. A later unrelated
+ * request must not turn it into a possible two-step registration. Every neighbouring shape that may still hold a
+ * registration keeps its veto: another status, another operation, another key field, a signature field, an unread body.
+ */
+import assert from 'node:assert/strict'
+import { createHash, createHmac } from 'node:crypto'
+import { test } from 'node:test'
+import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
+
+const ORIGIN = 'http://127.0.0.1:4417'
+const HOOK = '/hooks/inbound'
+const EVENT = { id: 'evt_un_5b20d9e4', type: 'invoice.paid' }
+const KEY = createHash('sha256').update('minted key').digest('hex')
+const UNSIGNED = { event: EVENT, signing_key: KEY }
+
+const entryOf = (id: string, over: Partial<ImpactStep>): ReceiptTranscriptEntry => {
+  const step: ImpactStep = {
+    ...{ id, arm: 'setup', method: 'POST', route: HOOK, pathAndQuery: HOOK },
+    actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
+    ...{ status: 200, requestHeaders: {}, json: { ok: 7 }, body: '{"ok":7}', origin: ORIGIN },
+    responseHeaders: { 'content-type': 'application/json' },
+    ...over,
+  }
+  return { exchangeId: id, seq: 0, origin: ORIGIN, step }
+}
+const delivery = (arm: 'control' | 'probe'): ReceiptTranscriptEntry => {
+  const ok = arm === 'probe'
+  const valid = createHmac('sha256', KEY).update(JSON.stringify(EVENT)).digest('hex')
+  const json = ok ? { received: true } : { error: 'bad signature' }
+  return entryOf(arm, {
+    ...{ arm, status: ok ? 200 : 401 },
+    requestJson: { ...UNSIGNED, signature: ok ? valid : '0'.repeat(64) },
+    ...{ json, body: JSON.stringify(json) },
+  })
+}
+const at = (path: string): Partial<ImpactStep> => ({ route: path, pathAndQuery: path })
+const unsigned = (over: Partial<ImpactStep> = {}): ReceiptTranscriptEntry =>
+  entryOf('unsigned', { status: 400, requestJson: UNSIGNED, ...over })
+const unrelatedGet = entryOf('list', { ...at('/api/invoices'), method: 'GET', requestBody: '' })
+const approve = entryOf('approve', { ...at('/api/approve'), requestJson: { pending_change: 7 } })
+
+const receipt = {
+  vulnClass: 'webhook_forgery' as const,
+  target: { origin: ORIGIN, method: 'POST', pathAndQuery: HOOK },
+  exchangeIds: ['control', 'probe'],
+  browserTraceIds: [],
+  oobEventIds: [],
+  claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
+}
+const judgeAll = (...entries: ReceiptTranscriptEntry[]) =>
+  verifyReceipt(receipt, withHostMintedWebhookKeys(entries.map((e, i) => ({ ...e, seq: i + 1 }))))
+const judge = (...setup: ReceiptTranscriptEntry[]) =>
+  judgeAll(...setup, delivery('control'), delivery('probe'))
+const vetoes = (label: string, v: ReturnType<typeof judge>): void => {
+  assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
+  assert.deepEqual(v.evidence, { rejectedBy: 'webhook_key_registration_possible' }, label)
+}
+const confirms = (label: string, v: ReturnType<typeof judge>): void =>
+  assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+
+test('an unsigned delivery refused 400 never vetoes, whatever unrelated request follows', () => {
+  confirms('then an unrelated GET', judge(unsigned(), unrelatedGet))
+  confirms('alone', judge(unsigned()))
+  confirms(
+    'GET between the arms',
+    judgeAll(unsigned(), delivery('control'), unrelatedGet, delivery('probe')),
+  )
+  const raw = { requestJson: undefined, requestBody: JSON.stringify(UNSIGNED) }
+  confirms('recorded as raw text', judge(unsigned(raw), unrelatedGet))
+})
+
+test('any other refusal status keeps its veto on the hook route', () => {
+  for (const status of [401, 403, 409, 422])
+    for (const later of [approve, unrelatedGet])
+      vetoes(`${status} then ${later.exchangeId}`, judge(unsigned({ status }), later))
+})
+
+test('a 400 on another operation or origin keeps its veto', () => {
+  vetoes('another route', judge(unsigned(at('/api/webhook-secrets')), approve))
+  vetoes('another path of one template', judge(unsigned({ pathAndQuery: `${HOOK}/7` }), approve))
+  vetoes('another method', judge(unsigned({ method: 'PUT' }), approve))
+  const origin = 'http://127.0.0.1:4418'
+  vetoes('another origin', judge({ ...unsigned({ origin }), origin }, approve))
+})
+
+test('a 400 whose request has no single full reading keeps its veto', () => {
+  const text = JSON.stringify(UNSIGNED)
+  const bodies: Record<string, string> = {
+    cut: text.slice(0, -4),
+    'repeated key': `${text.slice(0, -1)},"signing_key":"${KEY}"}`,
+    form: `signing_key=${KEY}`,
+    list: `[${text}]`,
+  }
+  for (const [label, requestBody] of Object.entries(bodies))
+    vetoes(label, judge(unsigned({ requestJson: undefined, requestBody }), unrelatedGet))
+  const lossy = { ...UNSIGNED, sequence: 2 ** 60 } // re-serializes to other bytes, so the body is read as lost
+  vetoes('lost body', judge(unsigned({ requestJson: lossy }), unrelatedGet))
+  const carrierText = `POST ${HOOK}\n${text}`
+  vetoes(
+    'body only in the carrier',
+    judge({ ...unsigned({ requestJson: undefined }), carrierText }, unrelatedGet),
+  )
+  const requestHeaders = { 'x-kovo-truncated': '1' }
+  vetoes('marked as cut', judge(unsigned({ requestHeaders }), unrelatedGet))
+  vetoes('unrecorded headers', judge(unsigned({ requestHeaders: undefined }), unrelatedGet))
+})
+
+test('a 400 that names a signature or sends the key as another field keeps its veto', () => {
+  for (const signature of ['', null, 7, { v1: 'x' }])
+    vetoes(
+      `signature ${JSON.stringify(signature)}`,
+      judge(unsigned({ requestJson: { ...UNSIGNED, signature } }), approve),
+    )
+  const registration = { label: 'billing', signing_secret: KEY }
+  vetoes('registered as a secret', judge(unsigned({ requestJson: registration }), approve))
+})
+
+test('a set-aside delivery never covers a registration beside it', () => {
+  const held = entryOf('save', {
+    ...at('/api/webhook-secrets'),
+    ...{ status: 403, requestJson: { signing_secret: KEY } },
+  })
+  vetoes('held then approved', judge(unsigned(), held, approve))
+})
