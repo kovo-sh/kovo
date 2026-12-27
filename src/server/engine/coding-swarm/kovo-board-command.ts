@@ -28,6 +28,7 @@ import {
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
 import {
+  operationMatchesLeadRoute,
   renderSwarmBoardEvent,
   UNANCHORED_LEAD,
   type LeadAnchor,
@@ -73,8 +74,9 @@ const LEAD_ROUTE_HINT =
  * the source review never reads it. A lead with neither is refused. `route` registers one line of source-declared routes,
  * or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method).
  *
- * `leads [--open]` lists the whole run's leads with their state, `claim` takes one for this worker, and `acquit` rules a
- * held lead out on a basis the host checks, for the live board only (the post-run blind review still reads its post). A refused verb exits 2 and changes nothing.
+ * `leads` lists the whole run's leads with their state (`--open`: the open ones and those this worker holds),
+ * `claim` takes one for this worker, and `acquit` rules a held lead out on a basis the host checks, for the live board only
+ * (the post-run blind review still reads its post). A refused verb exits 2 and changes nothing.
  */
 export function runKovoBoardCommand(
   board: SwarmBoard,
@@ -85,7 +87,7 @@ export function runKovoBoardCommand(
   host: BoardLeadHost,
 ): CodingSwarmToolOutput {
   const [kind, ...rest] = argv
-  if (kind === 'leads') return listBoardLeads(board, rest)
+  if (kind === 'leads') return listBoardLeads(board, workerId, rest, host)
   if (kind === 'claim') return claimBoardLead(board, workerId, rest, sources, host)
   if (kind === 'attach') return attachLeadRoute(board, workerId, rest, sources)
   if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, sources, host)
@@ -261,14 +263,37 @@ const COMPOUND_NUMBER_HINT =
 const leadLine = (r: BoardLeadRow): string =>
   `[${leadStateLabel(r.state)}] ${renderSwarmBoardEvent(r.lead)}`
 
-/** `kovo-board leads [--open]`: every area's leads, one per line. */
-function listBoardLeads(board: SwarmBoard, rest: readonly string[]): CodingSwarmToolOutput {
+/** A lead the caller holds, with what the wire has answered on its route so far. */
+function heldLeadLine({ lead, state }: BoardLeadRow, wire: readonly LeadWireRow[]): string {
+  const { origin, route } = lead
+  const onRoute =
+    route === null
+      ? []
+      : wire.filter(w =>
+          operationMatchesLeadRoute({ origin, route }, { origin: w.origin, operationKey: w.op }),
+        )
+  const observed = `observed_wire=${observedWireOf(onRoute)}`
+  return `held by you: [${leadStateLabel(state)}] ${observed} ${renderSwarmBoardEvent(lead)}`
+}
+
+/** `kovo-board leads [--open]`: every area's leads, one per line; `--open` keeps the open ones and the caller's own claims. */
+function listBoardLeads(
+  board: SwarmBoard,
+  workerId: string,
+  rest: readonly string[],
+  host: BoardLeadHost,
+): CodingSwarmToolOutput {
   const openOnly = rest[0] === '--open'
   if (rest.length > (openOnly ? 1 : 0))
     return boardUsageError(`kovo-board leads: takes only --open (usage: ${KOVO_BOARD_USAGE})`)
-  const rows = openOnly ? board.leads.openRows() : board.leads.rows()
-  const none = openOnly ? 'no open leads' : 'no leads'
-  return { exitCode: 0, text: rows.map(leadLine).join('\n') || none }
+  if (!openOnly)
+    return { exitCode: 0, text: board.leads.rows().map(leadLine).join('\n') || 'no leads' }
+  const isHeld = ({ state }: BoardLeadRow) =>
+    state.kind === 'claimed' && state.workerId === workerId
+  const rows = board.leads.unsettledRows().filter(r => r.state.kind === 'open' || isHeld(r))
+  const wire = rows.some(isHeld) ? host.readWire(0).rows : []
+  const lines = rows.map(r => (isHeld(r) ? heldLeadLine(r, wire) : leadLine(r)))
+  return { exitCode: 0, text: lines.join('\n') || 'no open leads' }
 }
 
 /** Each distinct answer the host recorded on a route (`lab_fork`: a fork's, never the live target's), with the first round that drew it. */
