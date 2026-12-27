@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type {
   BrokerHttpRequest,
@@ -22,7 +23,7 @@ const owner: ResolvedPersona = {
   ...{ id: 'p1', handle: 'owner', roleLabel: 'member', originAllowlist: [ORIGIN] },
   ...{ authKind: 'cookie', headerName: null, canaryMarkers: [] },
   secret: 'sid=vault-sid-0001; csrf=vault-csrf-0001',
-  extraHeaders: { Authorization: 'Bearer vault-token-0001' },
+  extraHeaders: custodyHeaderMap({ Authorization: 'Bearer vault-token-0001' }),
   session: {
     headers: {},
     headerCustody: { minted: {}, companions: { [ORIGIN]: { [COMPANION]: 'c-1' } }, retired: [] },

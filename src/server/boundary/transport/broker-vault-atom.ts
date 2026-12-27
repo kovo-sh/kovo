@@ -4,25 +4,18 @@
  * not say which of them the target checks. Sent alone, one credential's answer is its own. Pure: the exchange layers
  * (`broker-exchange-h1.ts`, `broker-exchange-hop-custody.ts`) write the result onto the hop.
  */
-import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../run-status.ts'
 import type { HopCookieBinding } from './broker-hop-cookie-merge.ts'
 import type { BrokerHttpRequest, HostOnlyVaultAtom } from './broker-types.ts'
 
 /**
- * The persona headers a lone-atom hop stages: the atom's own header, or none. The `Cookie` header is always kept, for
- * the session-sharing check compares it whole; {@link vaultAtomBindingOf} then decides which cookie is sent.
+ * Whether the persona header `name` is staged on a hop that presents `atom` alone: the atom's own header. `Cookie` is
+ * always kept, for the session-sharing check compares it whole; {@link vaultAtomBindingOf} then decides which one rides.
  */
-export function vaultAtomPersonaHeaders(
-  headers: Readonly<Record<string, string>> | undefined,
-  atom: HostOnlyVaultAtom,
-): Record<string, string> {
-  const kept = (name: string): boolean =>
-    name === 'cookie' || (atom.carrier === 'header' && name === atom.name.toLowerCase())
-  return Object.fromEntries(
-    Object.entries(headers ?? {}).filter(([name]) => kept(name.toLowerCase())),
-  )
+export function stagedWithVaultAtom(atom: HostOnlyVaultAtom, name: string): boolean {
+  const lower = name.toLowerCase()
+  return lower === 'cookie' || (atom.carrier === 'header' && lower === atom.name.toLowerCase())
 }
 
 /** The cookies a lone-atom hop sends (at most the atom), or why the hop cannot be sent. */
@@ -49,8 +42,8 @@ export function vaultAtomBindingOf(
   hop: {
     readonly method: string
     readonly vaultCookies: ReadonlyMap<string, string>
-    /** The persona's credential headers (`undefined`: the hop carries no persona). */
-    readonly personaHeaders: Readonly<Record<string, string>> | undefined
+    /** The names of the persona's credential headers (`[]`: the hop carries no persona). */
+    readonly vaultNames: readonly string[]
   },
 ): VaultAtomBinding {
   const refused = (why: string): VaultAtomBinding => ({ kind: 'refused', why })
@@ -64,7 +57,8 @@ export function vaultAtomBindingOf(
       return value ? bound([[atom.name, value]]) : refused(missing)
     }
     case 'header':
-      return atom.name.toLowerCase() !== 'cookie' && headerCI(hop.personaHeaders, atom.name)
+      return atom.name.toLowerCase() !== 'cookie' &&
+        hop.vaultNames.some(name => name.toLowerCase() === atom.name.toLowerCase())
         ? bound([])
         : refused(missing)
     default:

@@ -130,10 +130,12 @@ async function prove(t: Hooks, app: App) {
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
 
   const wireOf = (creds: Credentials) => {
+    const headers: Record<string, string> = {}
     const inHeader = app.sidCarrier === 'header'
     const cookies = Object.entries(creds).filter(([name]) => !inHeader || name !== 'sid')
+    if (inHeader) headers.Authorization = `Bearer ${creds.sid}`
     return {
-      headers: inHeader ? { Authorization: `Bearer ${creds.sid}` } : {},
+      headers,
       cookies: Object.fromEntries(cookies),
       cookieHeader: cookies.map(([name, value]) => `${name}=${value}`).join('; '),
     }

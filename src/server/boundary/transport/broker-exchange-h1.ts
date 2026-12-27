@@ -30,7 +30,7 @@ import {
 import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
-import { vaultAtomPersonaHeaders } from './broker-vault-atom.ts'
+import { stagedWithVaultAtom } from './broker-vault-atom.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { mintRedirectHopArmIdentity } from './broker-arm-identity.ts'
@@ -315,7 +315,11 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const atom = req.hostOnlyVaultAtom
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
-          personaHeaders: atom ? vaultAtomPersonaHeaders(s.personaHeaders, atom) : s.personaHeaders,
+          personaHeaders: atom
+            ? Object.fromEntries(
+                Object.entries(s.personaHeaders ?? {}).filter(([k]) => stagedWithVaultAtom(atom, k)),
+              )
+            : s.personaHeaders,
           outboundHeaders,
           stripSensitiveHeaders: s.stripSensitiveHeaders,
           crossOriginSensitiveHeaders: CREDENTIAL_HEADERS,

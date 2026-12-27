@@ -370,7 +370,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     if (req.hostOnlyVaultAtom !== undefined) {
       const lone = vaultAtomBindingOf(req, req.hostOnlyVaultAtom, {
         ...{ method: hop.activeMethod, vaultCookies: s.vaultCookies },
-        personaHeaders: s.includePersona ? s.personaHeaders : undefined,
+        vaultNames: s.includePersona ? Object.keys(s.personaHeaders ?? {}) : [],
       })
       if (lone.kind === 'refused')
         return hop.deny(`Lone vault credential refused: ${lone.why}; no request was sent.`)
