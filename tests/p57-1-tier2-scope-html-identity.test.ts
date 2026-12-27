@@ -236,8 +236,10 @@ describe('3. an excluded lead keeps what polluted it', () => {
 
   test('the code and the raw events reach the entry, the plan row and the settled outcome', () => {
     const { entry, pollution, decision } = pollutionOf([sharedOn(LIVE)])
-    assert.deepEqual(pollution, [{ code: SEALED_GRANT_BEFORE_PROBE, events: [SHARED] }])
-    const detail = `${SEALED_GRANT_BEFORE_PROBE}: ${SHARED}`
+    assert.deepEqual(pollution, [
+      { code: SEALED_GRANT_BEFORE_PROBE, events: [SHARED], forkScope: ['live_target'] },
+    ])
+    const detail = `${SEALED_GRANT_BEFORE_PROBE}: ${SHARED} (live_target)`
     assert.deepEqual(decision, { kind: 'skipped', reason: 'state_pollution', detail })
     const outcome: LeadJudgedOutcome = {
       ...{ kind: 'source_excluded', reason: entry.reason, detail: exclusionDetailOf(entry) },
@@ -259,7 +261,9 @@ describe('3. an excluded lead keeps what polluted it', () => {
       flips: () => ({ kind: 'flipped', flip }),
     }
     const { pollution } = pollutionOf([attempt()], authority)
-    assert.deepEqual(pollution, [{ code: PERSONA_AUTHORITY_CHANGED, events: [event] }])
+    assert.deepEqual(pollution, [
+      { code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+    ])
   })
 
   test('every polluted witness is kept, and a repeated cause is told once', () => {
@@ -272,7 +276,9 @@ describe('3. an excluded lead keeps what polluted it', () => {
     assert.ok(decision?.kind === 'skipped')
     assert.equal(
       decision.detail,
-      [SHARED, `POST ${members} -> 201`].map(e => `${SEALED_GRANT_BEFORE_PROBE}: ${e}`).join(' | '),
+      [SHARED, `POST ${members} -> 201`]
+        .map(e => `${SEALED_GRANT_BEFORE_PROBE}: ${e} (same_fork)`)
+        .join(' | '),
     )
   })
 
