@@ -339,6 +339,21 @@ async function settleBoundTenancy(
     db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled' && db.result.confirmed) return db.result
   }
+  // A canary-less write on a bound owner mint (an enum / state-transition command) is a causal claim on that owner's
+  // setup. With no bracket (`null`: a judged one is never judged twice) the causal kernel judges it; only a confirm
+  // returns, so a miss keeps the standing `missing_mutation_canary`.
+  if (ownerMint && !grantSeed && !mutationMint && mode === 'write' && db === null) {
+    const causal = await dispatchCanarylessRound(
+      buffer,
+      core,
+      state,
+      input,
+      mode,
+      selected,
+      pathTemplate,
+    )
+    if (causal.kind === 'settled' && causal.result.confirmed) return causal.result
+  }
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
   await armPlannedNegControls(core, state, {
     family: 'tenancy_canary',
