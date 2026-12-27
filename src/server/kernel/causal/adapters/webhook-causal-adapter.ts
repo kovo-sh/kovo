@@ -702,7 +702,8 @@ function refusedOutright({ step }: WebhookTranscriptEntry): boolean {
  * for a step-up or an approval, and the request that completes it need not repeat the key: it is set aside only when no
  * unrefused request may have followed it before the probe. That holds for an unsigned `400` on the hook itself too (P0
  * 6de176abd6a0): a receiver may hold the key it carries for an approval, and no recorded byte tells that from a plain
- * refusal. Another inline-key delivery to the probed operation is judged by the signature gates.
+ * refusal. Another inline-key delivery to the probed operation is judged by the signature gates; the same path on another
+ * origin is another operation, so a signature field there never sets a key write aside.
  */
 function mayHaveRegisteredKey(
   entries: readonly WebhookTranscriptEntry[],
@@ -713,7 +714,11 @@ function mayHaveRegisteredKey(
   const others = entries.filter(
     e =>
       e !== probe &&
-      !(operationKey(e) === operationKey(probe) && inlineWebhookSignature(e.step) !== null) &&
+      !(
+        operationKey(e) === operationKey(probe) &&
+        evaluateOriginParity(e, probe).ok &&
+        inlineWebhookSignature(e.step) !== null
+      ) &&
       !finishedBeforeMint(e, mintedAtMs) &&
       !strictlyBefore(probe, e),
   )
