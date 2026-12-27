@@ -1478,7 +1478,8 @@ function writtenFirstSeen(
 }
 /**
  * c60-e4f5019ac5: a readback is a proven read. An arm or evidence-role label may only vouch for an exchange whose state
- * effect is `unknown` (a WS frame); it never makes a proven write, whose response echoes its own effect, a read.
+ * effect is `unknown` (a WS frame); it never makes a proven write, whose response echoes its own effect, a read. This gates
+ * credit alone: a GraphQL document id is classed a write yet may read, so its unchanged state still proves zero delta.
  */
 const mayServeReadback = (e: HydratableEntry): boolean =>
   stepReadsState(e.step) ||
@@ -1506,8 +1507,7 @@ function selectReadback<T extends HydratableEntry>(
     if (!e || e.exchangeId === termEx.exchangeId || !succeeded(e)) continue
     // C60: a readback sent with the terminal (equal timestamp, no host order) or completing before it is no post-mutation read.
     if (!before(termEx, e)) continue
-    if (!mayServeReadback(e) || !hasEntryBody(e) || (isCrossTenantCls && isOwnTenantOnly(e)))
-      continue
+    if (!hasEntryBody(e) || (isCrossTenantCls && isOwnTenantOnly(e))) continue
     const pre = strict ? preWriteDelta(e, termEx, entriesById, before) : null
     const delta = pre?.delta ?? routeBaselineDelta(e, termEx, entriesById)
     switch (delta.kind) {
@@ -1524,6 +1524,8 @@ function selectReadback<T extends HydratableEntry>(
       default:
         return unreachableDelta(delta)
     }
+    // Credit polarity only: the zero-delta veto above already read this candidate, whatever its state effect.
+    if (!mayServeReadback(e)) continue
     if (pre !== null && !soleWriter(e, termEx, pre.baselines, entriesById, before)) continue
     if (
       pre !== null
