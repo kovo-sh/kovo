@@ -351,6 +351,8 @@ export const outcomeIsWholeOk = (o: TypedOutcome): boolean =>
 /** Wire-only {@link outcomeIsWholeOk} of a bare status: whole-request 2xx credit, never a per-item `207` / `208`. */
 export const isWholeOkStatus = (status: number | null | undefined): boolean =>
   statusAdmitsOk(status, 'credit')
+/** Exactly `200 OK`: no `201 Created` / `202 Accepted` claim that a write landed or may still land (RFC 9110 15.3). */
+export const isPlainOkStatus = (status: number | null | undefined): boolean => status === 200
 /** Not found, including `410 Gone`. */
 export const outcomeIsNotFound = (o: TypedOutcome): boolean => o.kind === 'not_found'
 /** Denied-control outcome: auth denial or a non-`gone` not-found (401 / 403 / 404). */
