@@ -630,6 +630,7 @@ describe('Wave-0 falsification cases through the production close', () => {
     assert.deepEqual([run.reviews, run.spanChecks, run.mounts], [[], [], []])
     assert.deepEqual(run.detailOf(TIER2_JUDGED_EVENT.leadAbstained), [])
     assert.equal(run.counters()['policy.review.excluded.unwitnessed_source_only'], 1)
+    assert.equal(run.counters()['policy.review.source_only'], 1)
     assert.deepEqual(run.order, ['clones', 'forks'])
   })
 

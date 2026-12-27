@@ -132,7 +132,7 @@ export interface Phase2Scorecard {
   /** Stored leads and `kovo-board lead` posts handed to the intake. */
   readonly leads: number
   readonly boardLeads: number
-  /** Cases with a sealed live effect (Tier 2 candidates), and source-only cases (the pass argues none). */
+  /** Cases with a sealed live effect (Tier 2 candidates), and stored leads without one (never argued). */
   readonly sealedEffects: number
   readonly sourceOnly: number
   /** Cases the intake settled without a review, by reason. */

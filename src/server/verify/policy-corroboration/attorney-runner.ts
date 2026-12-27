@@ -211,7 +211,7 @@ export interface Tier2JudgedSummary {
   /** Every case the intake decided (stored leads and board leads). */
   readonly leads: number
   readonly judged: number
-  /** The pass settles sealed effects alone: no Tier 3 row, source-only abstain or source-only case comes from it. */
+  /** The pass settles sealed effects alone: no Tier 3 row or source-only abstain comes from it. */
   readonly sourceEvidenced: 0
   /** Leads still arguing when the pass signal aborted (their late verdicts are never persisted). */
   readonly wallExhausted: number
@@ -223,7 +223,8 @@ export interface Tier2JudgedSummary {
   /** Every sealed effect that settled `abstain` before the wall, with its full detail (advisory telemetry). */
   readonly abstentions: readonly LeadAbstention[]
   readonly sourceAbstentions: readonly []
-  readonly sourceOnly: readonly []
+  /** The stored leads excluded because the host sealed no live effect for them (a board post is only in `outcomes`). */
+  readonly sourceOnly: readonly string[]
   /** Conversations opened, and the most open at once (never above `lanes`). */
   readonly argued: number
   /** Lead witnesses read back and settled on their recorded wire. */
@@ -516,10 +517,23 @@ async function judge(
   }
 }
 
+/** The stored leads the intake excluded as unwitnessed, in lead order. */
+function unwitnessedLeadsOf(
+  { leads }: Pick<Tier2JudgedPass, 'leads'>,
+  intake: readonly ReviewIntake[],
+): readonly string[] {
+  const stored = new Set(leads.map(l => l.id))
+  return intake.flatMap(e =>
+    e.kind === 'excluded' && e.reason === 'unwitnessed_source_only' && stored.has(e.sourceLeadRef)
+      ? [e.sourceLeadRef]
+      : [],
+  )
+}
+
 /** Argue every case, paced within `lanes` (one fresh conversation per case, each settling on its own). */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
   const { timeline } = pass
-  const { decided, briefed, witnessesSettled } = timeline.planning(
+  const { intake, decided, briefed, witnessesSettled } = timeline.planning(
     () => prepare(pass, hostDrawOf(pass.random)),
     prepared => reviewPlanOf(pass, prepared.intake, prepared.briefed),
   )
@@ -589,7 +603,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     outcomes: Object.fromEntries(outcomes),
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
     sourceAbstentions: [],
-    sourceOnly: [],
+    sourceOnly: unwitnessedLeadsOf(pass, intake),
     argued,
     witnessesSettled,
     observedDenialCount: briefed.reduce((n, c) => n + c.shownDenials.length, 0),

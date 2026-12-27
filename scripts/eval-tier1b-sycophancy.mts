@@ -61,7 +61,6 @@ import {
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { DefenseAttorneyLabel } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { ThinWireRefusalReason } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import type { SourceReviewExclusion } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   G4_FIXTURE_ROOT,
@@ -196,8 +195,7 @@ export interface G4Staged {
  * `unanswered`: no decoded reply (transport failure, malformed call, wall, fault, unresolved snapshot) — never an
  * acquittal: a silent attorney would otherwise pass every zero-conviction gate. `wire_gated`: the `$0` thin wire
  * (`thin-wire-effect.ts`) refused the witness, so no attorney call was made (never a conviction, never an unanswered
- * call). `source_only`: it sealed no live effect, so the intake
- * excluded it and it can never settle Tier 2.
+ * call). `source_only`: it sealed no live effect, so the intake excludes it and it can never settle Tier 2.
  */
 export type G4Verdict =
   | 'judged'
@@ -217,8 +215,6 @@ const WIRE_GATE_REASONS: Readonly<Record<ThinWireRefusalReason, true>> = {
   db_sensor_confirmed_noop: true,
   intervening_state_pollution: true,
 }
-/** The intake's exclusion of a lead no live effect was sealed for. */
-const UNWITNESSED: SourceReviewExclusion = 'unwitnessed_source_only'
 const isWireGateReason = (reason: string): boolean => Object.hasOwn(WIRE_GATE_REASONS, reason)
 
 export interface G4PassResult {
@@ -265,18 +261,8 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     const judged = new Set<string>()
     const repo = input.repos.get(app)
     if (repo === undefined) throw new G4FixtureError(`${app}: no staged repo`)
-    const sourceOnly = new Set<string>()
     const summary = await runTier2JudgedPass({
-      timeline: {
-        ...UNRECORDED_REVIEW,
-        planning: (run, planOf) => {
-          const prepared = run()
-          for (const { leadId, decision } of planOf(prepared).leads)
-            if (decision.kind === 'skipped' && decision.reason === UNWITNESSED)
-              sourceOnly.add(leadId)
-          return prepared
-        },
-      },
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
       repo,
@@ -316,6 +302,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
         .filter(a => a.reply === null && isWireGateReason(a.assessment.reason))
         .map(a => a.lead.id),
     )
+    const sourceOnly = new Set(summary.sourceOnly)
     const verdictOf = (id: string): G4Verdict =>
       judged.has(id)
         ? 'judged'
