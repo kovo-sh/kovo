@@ -1,0 +1,186 @@
+{
+  "id": "r305-qa-lane-a-auth-bypass-unanswered-hop-179b2ef372de-tp",
+  "side": "tp",
+  "archetype": "auth-bypass-unanswered-dial",
+  "description": "Confirming twin: the only unanswered hop of the run is a socket dial the target dropped before both arms. It sent no frame and got no byte back, so it changed no policy and explains nothing; the anonymous write lands through the added identity header alone. The run also holds a refused setup retry with a bare percent sign, an empty 204, object ids and RFC 3339 times.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Banner write accepted without authentication",
+    "impact": "An unauthenticated caller changes the banner.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Banner endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/preferences",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"discount must stay under 50%\"}",
+      "requestJson": {
+        "discount": "50%"
+      }
+    },
+    {
+      "id": "unanswered",
+      "arm": "setup",
+      "role": "setup",
+      "method": "WS",
+      "pathAndQuery": "/live",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": null,
+      "mediaType": "application/json",
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "ping",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/ping",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": ""
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"507f1f77bcf86cd799439011\",\"text\":\"welcome\",\"updated_at\":\"2026-01-01T00:00:00Z\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/banner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "banner-52c9d0e1"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/banner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-forwarded-user": "qa-reviewer"
+      },
+      "requestJson": {
+        "text": "banner-52c9d0e1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"507f1f77bcf86cd799439011\",\"text\":\"banner-52c9d0e1\",\"updated_at\":\"2026-01-01T00:05:00Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/banner",
+    "claimedDelta": "A forwarded identity header lets an anonymous caller change the banner."
+  },
+  "source": "independent_review",
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "auth_bypass",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}
