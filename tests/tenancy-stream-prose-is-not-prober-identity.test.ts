@@ -44,7 +44,10 @@ function verdict(stream: string, contact: string) {
     }
     return x.id === 'prb' ? { ...x, body: reply } : x
   })
-  const tenancyPin = { ...base.tenancyPin, seq: { redeem: 1, create: 2, prb: 3, denied: 4 } }
+  const tenancyPin = {
+    ...(base.tenancyPin as object),
+    seq: { redeem: 1, create: 2, prb: 3, denied: 4 },
+  }
   return judgeRecordedGrants(corpusTenancyInput({ ...base, exchanges, tenancyPin }))
 }
 const plain = (text: string): string => `data: ${text}\n\n`
