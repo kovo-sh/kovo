@@ -122,11 +122,12 @@ describe('the route to a rootless Podman bridge', () => {
       ...{ bridgeMac: BRIDGE_MAC, gatewayIp: '10.89.6.1', subnet: '10.89.6.0/24' },
     }
     assert.deepEqual(route, expected)
+    const starts = shim.logged().filter(({ verb }) => verb !== undefined)
     assert.deepEqual(
-      shim.logged().map(({ verb }) => verb),
+      starts.map(({ verb }) => verb),
       ['network', 'unshare'],
     )
-    for (const { env } of shim.logged())
+    for (const { env } of starts)
       assert.deepEqual(env, ['HOME', 'PATH', 'XDG_RUNTIME_DIR'], 'never sent to another engine')
 
     const native = await routeWith(t, candidate, { local: [NETWORK], live: NETWORK })

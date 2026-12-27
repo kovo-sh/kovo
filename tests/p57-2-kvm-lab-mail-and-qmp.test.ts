@@ -129,14 +129,20 @@ describe('the mail catcher beside the target', () => {
     assert.deepEqual(await ask(ROUTED, nowhere), COLD, 'no endpoint to relay to')
   })
 
-  it('keeps the run cold when the run has mail services bound, listening yet or not', async t => {
-    const { ask } = await mailLab(t)
-    const extServices: RunRelayLookup['extServices'] = {
+  it("is the clone's own when the run serves it, routed or not, and cold when another process does", async t => {
+    const { ask, dir } = await mailLab(t)
+    const servedIn = (served: string): RunRelayLookup['extServices'] => ({
       extHostFor: () => ({ openCloneScope: () => assert.fail('nothing is cloned') }),
-      servesSocketsIn: () => true,
+      servesSocketsIn: (_runId, at) => at === served,
       bindClone: () => assert.fail('nothing is cloned'),
+    })
+    for (const relays of [NO_RUN_RELAYS, ROUTED]) {
+      const out = await ask({ ...relays, extServices: servedIn(dir) })
+      assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
+      assert.ok(out.plan.relayed.ext !== null, 'each clone has its own scope of them')
+      assert.deepEqual(out.plan.relayed.peers, [], 'the live front is never dialed')
+      assert.deepEqual(await ask({ ...relays, extServices: servedIn('/srv/other') }), COLD)
     }
-    assert.deepEqual(await ask({ ...NO_RUN_RELAYS, extServices }), COLD)
   })
 
   it('takes nothing but its one bind on this host for an idle front', async t => {

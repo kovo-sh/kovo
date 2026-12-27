@@ -35,9 +35,9 @@ interface PeerSocket {
   readonly port: number
 }
 
-// @syntactic-regex: wire-grammar Linux interface name (IFNAMSIZ: 15 bytes)
+// @syntactic-regex: wire-grammar `IFNAMSIZ` — a Linux interface name of at most 15 bytes
 const INTERFACE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$/
-// @syntactic-regex: wire-grammar IEEE 802 MAC address as Linux prints it
+// @syntactic-regex: wire-grammar `/sys/class/net/*/address` — an IEEE 802 MAC address as Linux prints it
 const MAC_ADDRESS = /^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/
 const NO_MAC = '00:00:00:00:00:00'
 const LAST_TCP_PORT = 65_535
