@@ -93,7 +93,10 @@ describe('the hint of an unsettled clean twin names its cause', () => {
 
   it('a visit that never settled: its outcome, never the GET advice', () => {
     const nav = { rejectedAttempts: 0, callbackCount: 0, persona: 'bob', navigatedUrls: [FEED] }
-    const probe = { ...nav, attestationNonce: 'n'.repeat(16) } as unknown as BrowserAttestationRecord
+    const probe = {
+      ...nav,
+      attestationNonce: 'n'.repeat(16),
+    } as unknown as BrowserAttestationRecord
     const outcomes = [
       { kind: 'budget_exhausted', cycles: 1, inflightRequests: 2, elapsedMs: 900 },
       { kind: 'dom_idle_network_unobserved', cycles: 1, reason: 'test', elapsedMs: 900 },

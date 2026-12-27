@@ -574,7 +574,8 @@ export async function captureRenderSweepTwinsBeforeWrite(
     twins = await capturePrewriteTwins(sweepHostOf(state, sweep, mint), hop.persona)
   } finally {
     if (twins === null) prewriteTwinsByRound.delete(state)
-    else prewriteTwinsByRound.set(state, { kind: 'captured', prewrite: { nonce: mint.nonce, twins } })
+    else
+      prewriteTwinsByRound.set(state, { kind: 'captured', prewrite: { nonce: mint.nonce, twins } })
     settled.resolve()
   }
 }

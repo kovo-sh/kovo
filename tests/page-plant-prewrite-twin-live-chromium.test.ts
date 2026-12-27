@@ -142,7 +142,10 @@ async function prove(t: TestContext, escapes: boolean) {
     if (ex.method === 'GET') return run.sealLoad(ex.personaHandle, url.href, ex.status, ex.body)
     return run.sealHop(ex.personaHandle, {
       ...{ method: ex.method, url, status: ex.status, responseBody: ex.body },
-      ...{ requestHeaders: { 'content-type': 'application/json' }, body: app.written.at(-1) ?? null },
+      ...{
+        requestHeaders: { 'content-type': 'application/json' },
+        body: app.written.at(-1) ?? null,
+      },
       responseHeaders: { 'content-type': 'application/json' },
     })
   })

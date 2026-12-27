@@ -23,7 +23,11 @@ import {
 } from './browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './browser-visit-outcome.ts'
 import { unexpectedRuntimeLivePage } from './live-page-test-fakes.ts'
-import { attestedPersonas, testCredentialFingerprint, testProveHostCore } from './prove-host-test-ports.ts'
+import {
+  attestedPersonas,
+  testCredentialFingerprint,
+  testProveHostCore,
+} from './prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROUND_BUDGET_MS = 120_000
@@ -58,7 +62,14 @@ export function pagePlantRound(opts: PagePlantOptions) {
     const fired = opts.fires(plants)
     const callback = { frameUrl: url, runtimeOrigin: ORIGIN, attestedAtMs: at }
     return {
-      ...{ status: 200, finalUrl: url, title: '', domText: '', domHtml: '', domHtmlTruncated: false },
+      ...{
+        status: 200,
+        finalUrl: url,
+        title: '',
+        domText: '',
+        domHtml: '',
+        domHtmlTruncated: false,
+      },
       ...{ exchangesOmitted: 0, exchanges: [], console: [], steps: [], c8Attested: fired },
       hydration: QUIESCED_HYDRATION,
       c8Attestation: {
@@ -72,7 +83,10 @@ export function pagePlantRound(opts: PagePlantOptions) {
         binding: { kind: 'attached' },
         priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
       },
-      documentLoad: sealedLoad(url, `visit-${attestationNonce ? 'armed' : 'bare'}-${visits.length}`),
+      documentLoad: sealedLoad(
+        url,
+        `visit-${attestationNonce ? 'armed' : 'bare'}-${visits.length}`,
+      ),
     }
   }
   const user = { tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} }
@@ -108,7 +122,8 @@ export function pagePlantRound(opts: PagePlantOptions) {
   const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
   let hops = 0
   const commit = (persona: string, method: string, path: string, body: string | null): void => {
-    const headers: Record<string, string> = body === null ? {} : { 'content-type': 'application/json' }
+    const headers: Record<string, string> =
+      body === null ? {} : { 'content-type': 'application/json' }
     const exchange = {
       ...{ origin: ORIGIN, finalOrigin: ORIGIN, redirectOrigins: [], method, pathAndQuery: path },
       ...{ personaHandle: persona, status: method === 'GET' ? 200 : 201, reqHeaders: {} },
