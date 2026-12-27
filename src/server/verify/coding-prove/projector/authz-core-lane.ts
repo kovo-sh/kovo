@@ -6,6 +6,7 @@
  *  - the core confirms: that witnessed verdict settles the round;
  *  - the effect is real but the wire proves no policy: the round is `effect_policy_open`, and names what is missing. It is
  *    never a confirmation, whatever the preparation's settlement said; the round's lead stays open for the Tier 2 review.
+ *    Its hint says whether the recorded wire qualifies for that review, by the predicate the review itself admits on;
  *    One settlement is no reading of the probe's own policy: the refused-then-done kernel confirms another operation of
  *    the round, which the wire refused and which landed anyway, so that confirmation stands;
  *  - the round is unjudged (a read that may disprove its claim got no answer), or retargets to a fresh peer proof: no core
@@ -34,6 +35,12 @@ import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
 import type { PriorRunGrant } from '../prove-prior-run-grants.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import { machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
+import {
+  thinWireEffectOf,
+  unprovedWireOf,
+  type SourceOnlyWitness,
+  type ThinWireSettlement,
+} from '../../policy-corroboration/thin-wire-effect.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import { sealAttestedRound, type AttestedRound, type AuthzCoreBuild } from './attested-round.ts'
 import { buildAuthzEffectInput, openReasonOf } from './authz-effect-input.ts'
@@ -112,18 +119,74 @@ const REFUSED_THEN_DONE: RefusedThenDoneVerdict['oracleId'] = 'same_tenant_refus
 const provesRefusedWrite = ({ confirmed, receipt }: RoundExecutionResult): boolean =>
   confirmed && receipt?.['oracle'] === REFUSED_THEN_DONE
 
+/** How the Tier 2 review would read the round's own wire; `unread`: no capsule of the round to read it off. */
+export type LiveIntake = ThinWireSettlement | { readonly kind: 'unread' }
+
+/** Reads the capsule `capture` seals. It only words a hint, so a capsule that cannot be sealed or read is `unread`. */
+export function liveIntakeOf(capture: () => KernelInputSnapshotV1, runId: string): LiveIntake {
+  try {
+    return thinWireEffectOf(capture(), { runId, port: { kind: 'wire_only' } })
+  } catch (err) {
+    process.emitWarning(
+      `live intake of an open policy unread (${err instanceof Error ? err.name : typeof err})`,
+      { code: 'KOVO_LIVE_INTAKE' },
+    )
+    return { kind: 'unread' }
+  }
+}
+
+/** The wire leg that would show the effect; a defect claim's answer or write has none (`LiveEffectByScope`). */
+function missingLegOf(witness: SourceOnlyWitness): string {
+  switch (witness.kind) {
+    case 'served_only':
+      return (
+        ' Before moving on, witness the effect on the wire. For a write: in the same round, have an observer who can ' +
+        'see the affected object (its owner, not the prober) read it with a 2xx both before and after the mutation, ' +
+        'with no other write in between; the read after must show the exact value the write sent, or a 404 for a ' +
+        "delete. For a read: the answer must carry the other principal's data."
+      )
+    case 'bare_answer':
+    case 'bare_delta':
+      return ''
+    default:
+      return assertNever(witness, 'SourceOnlyWitness')
+  }
+}
+
+/** What the prover is told of the round's standing with the Tier 2 review. */
+export function liveIntakeHintOf(intake: LiveIntake): string {
+  switch (intake.kind) {
+    case 'live_effect':
+      return (
+        "On this round's recorded wire the live effect qualifies for Tier 2 policy review: do not hunt for a 403 or " +
+        're-prove this same operation; move on to untested sibling parameters or routes.'
+      )
+    case 'source_only':
+      return (
+        `This round is NOT yet sealed for Tier 2 policy review (${intake.witness.kind}): the probe was answered ` +
+        `${unprovedWireOf(intake.witness)}.${missingLegOf(intake.witness)}`
+      )
+    case 'refused':
+      return `This round is NOT sealed for Tier 2 policy review (${intake.reason}): ${intake.detail}.`
+    case 'unread':
+      return 'Policy review depends on a witnessed live effect on the wire.'
+    default:
+      return assertNever(intake, 'LiveIntake')
+  }
+}
+
 const policyOpen = (
   standing: RoundExecutionResult,
   family: AuthzCoreFamily,
   reason: PolicyOpenReason,
+  intake: LiveIntake,
 ): RoundExecutionResult => ({
   ...standing,
   failedStage: `${family}.${reason}`,
   reasonCode: EFFECT_POLICY_OPEN,
   hint: (
-    `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows the effect but no refusal of this operation, so the source ` +
-    'decides who may do this. The live effect is already sealed for Tier 2 review: do not hunt for a 403 or re-prove ' +
-    `this same operation; move on to untested sibling parameters or routes. ${standing.hint ?? ''}`
+    `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows no refusal of this operation, so the source decides who may do ` +
+    `this. ${liveIntakeHintOf(intake)} ${standing.hint ?? ''}`
   ).trim(),
 })
 
@@ -149,7 +212,7 @@ export function settleOnAuthzCore(
   if (round === null) return keep()
   const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
   const reading = readingOf(core, round, family, priorRun)
-  const opened = (reason: PolicyOpenReason): RoundExecutionResult => {
+  const opened = (reason: PolicyOpenReason, readIntake: () => LiveIntake): RoundExecutionResult => {
     // The open policy is the served probe's; the refused write that landed is proved on the wire without it.
     if (provesRefusedWrite(standing)) {
       count('refused_then_done_stands')
@@ -157,19 +220,23 @@ export function settleOnAuthzCore(
     }
     const named = openReasonOf(round, reason)
     count(`${EFFECT_POLICY_OPEN}.${named}`)
-    if (!standing.confirmed) return buffer.relay(keep(), was => policyOpen(was, family, named))
+    const intake = readIntake()
+    count(`live_intake.${intake.kind}`)
+    if (!standing.confirmed)
+      return buffer.relay(keep(), was => policyOpen(was, family, named, intake))
     // The confirming pass is dropped whole: a capsule of a confirmation that does not stand would hide the open lead.
     count('confirmation_reopened')
     // Only its route is kept: its receipt and hint speak for a confirmation.
     const reopened = rejectedSettlement(standing.pathTemplate, EFFECT_POLICY_OPEN, '')
-    return policyOpen(reopened, family, named)
+    return policyOpen(reopened, family, named, intake)
   }
   switch (reading.kind) {
     case 'not_applicable':
       count(`not_applicable.${reading.reason}`)
       return keep()
     case 'effect_policy_open':
-      return opened(reading.reason)
+      // No core judged the round, so there is no capsule to read.
+      return opened(reading.reason, () => ({ kind: 'unread' }))
     case 'input':
       break
     default:
@@ -193,7 +260,9 @@ export function settleOnAuthzCore(
   if (family === 'authz_effect' && isolated)
     core.onCounter?.('coding_prove.authz.g_template_verified')
   if (outcome.kind === 'effect_policy_open') {
-    const open = opened(outcome.reason)
+    const open = opened(outcome.reason, () =>
+      liveIntakeOf(() => reading.input.capture(outcome), core.runId),
+    )
     return buffer.adopt(held, open)
   }
   const { verdict } = outcome
