@@ -98,7 +98,9 @@ function mathChallengeHint(f: MathChallengeGapFacts): PlainRejectHint | null {
 
 function conservationHint(f: ConservationGapFacts): PlainRejectHint {
   const steps = [
-    ...(f.missingSync ? ['fire the competing requests with kovo.sync([...]) inside kovo.probe'] : []),
+    ...(f.missingSync
+      ? ['fire the competing requests with kovo.sync([...]) inside kovo.probe']
+      : []),
     ...(f.missingObserve
       ? ['pass observe to kovo.probe, so the host reads the balance before and after']
       : []),

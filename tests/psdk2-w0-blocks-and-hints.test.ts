@@ -232,7 +232,8 @@ const PREVIEW = `
     alice.fetch('/fixture-a/preview', { method: 'POST', body: new URLSearchParams({ name, text }) })`
 
 describe('a misused block fails closed', () => {
-  const PROBE_POST = "await kovo.probe(async () => { await open('posts/' + (await save(payload))) })"
+  const PROBE_POST =
+    "await kovo.probe(async () => { await open('posts/' + (await save(payload))) })"
   const RACE = 'await kovo.probe(w => kovo.sync([withdraw(w), withdraw(w)]), { observe })'
   const cases = [
     {
