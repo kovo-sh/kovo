@@ -1,19 +1,10 @@
 /**
- * Rung 1 (real entrypoint, unmocked loopback, <5s): the PRG `siblingSlotValues` veto exempts NO reference at the node's id
- * slot. A character class never separates a route word from a record (a letter-only minted token, a slug), and the path a
- * create was submitted to is attested only as where the canary was sent: a record path accepts POSTs, so a board page
- * listing the canary under a link to the create's own target (`POST /admin/entries/<letters>` -> `302` board) is
- * wire-identical to a change page whose nav links the create route (`POST /admin/entries/add/`). Both reject
- * (`victim_object_binding_missing`); a change page whose nav sits off the id slot still confirms.
- *
- * P38 two-create differential injectivity witness: with a SECOND owner create of the same route (its own host-minted
- * `victimCanary`) landing on a fresh id, and owner reads of both pages after it, a page whose slot references are
- * id-independent chrome (the `/admin/entries/add/` nav, beside a numeric or a letter-only id) binds and confirms, while
- * every board shape (one shared board id, the create-target append) still rejects.
- *
- * The host arms that second create itself (`prove-prg-disjoint-witness.ts`), so the unwitnessed `nav` / `letter-nav`
- * controls run on an app whose create quota admits exactly the script's own creates: the host's is refused `409`, and
- * the kernel judges the round without a witness.
+ * A server-rendered create (`POST -> 302`) whose landing page links other references at the created object's id slot
+ * (real entrypoint, unmocked loopback). Whether that page is a change page with nav or a shared board is not decidable
+ * from the wire, and nothing refused the prober the read, so no shape ever confirms: with or without a second owner
+ * create (its own host-minted `victimCanary`, or an unminted token) beside it, the served read is an open policy at most,
+ * argued by Tier 2 (`AKS-M4-READ-IDOR: a`). The `r305-prg-witness-*-fp` corpus pins replay on the judges that replaced the
+ * tenancy kernel (`helpers/recorded-tenancy-round.ts`).
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -171,18 +162,18 @@ describe('PRG siblingSlotValues: no reference at the id slot is exempt as a rout
     'letter-board',
     'word-board',
   ] as const) {
-    it(`negative control (${twin}): a page linking another reference at the id slot never binds`, async t => {
+    it(`negative control (${twin}): a page linking another reference at the id slot never confirms (an open policy, Tier 2)`, async t => {
       const quota = own(twin) ? 1 : undefined
       const out = await run(t, twin, 'none', quota)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'setup_rejected_non2xx')
+      assert.equal(out.reasonCode, 'effect_policy_open')
     })
   }
 })
 
 describe('PRG two-create differential injectivity witness (P38)', () => {
   for (const twin of ['nav', 'letter-nav'] as const) {
-    it(`confirming TP (${twin}): id-independent nav chrome at the id slot binds with the witness`, async t => {
+    it(`confirming TP (${twin}): id-independent nav chrome at the id slot is an open policy (Tier 2)`, async t => {
       const out = await run(t, twin, 'minted')
       assert.equal(
         out.reasonCode,
