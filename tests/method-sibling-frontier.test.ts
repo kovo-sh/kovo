@@ -80,7 +80,7 @@ function harness(t: TestContext) {
     },
     states: () => adapter.coverage().operations.map(o => `${o.op} ${o.state}`),
     spilled: (): RouteCoverageFacts => {
-      writeRouteCoverage(plane, { ...adapter.coverage(), anchoredDirs: [] })
+      writeRouteCoverage(plane, { ...adapter.coverage(), anchoredDirs: [], unvisitedDirs: [] })
       return JSON.parse(readFileSync(join(plane.hostDir, 'route-coverage.json'), 'utf8'))
     },
     /** The two path counts the Root's wait summary reads (its delivery is asserted on the real engine below). */

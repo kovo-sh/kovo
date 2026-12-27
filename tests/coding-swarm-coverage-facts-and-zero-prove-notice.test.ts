@@ -85,7 +85,7 @@ describe('Root untouched-surface raw facts', () => {
     const footer = root.hostFacts()
     assert.match(
       footer,
-      / anchored_dirs=2\/5 unvisited_dirs=3 route_ledger=9d\/4s unsent_operations=6 live_routes=3 /,
+      / anchored_dirs=2\/5 unvisited_dirs=3 \(\.\/, app\/, db\/\) route_ledger=9d\/4s unsent_operations=6 live_routes=3 /,
     )
   })
 

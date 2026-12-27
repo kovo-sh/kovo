@@ -57,7 +57,11 @@ function harness(t: TestContext) {
     ...emptySurfaceHost(),
     anchoredDirs: () => sink.anchoredDirs(),
     surfaceTally: () => adapter.tally(),
-    routeCoverage: () => ({ ...adapter.coverage(), anchoredDirs: sink.anchoredDirs() }),
+    routeCoverage: () => ({
+      ...adapter.coverage(),
+      anchoredDirs: sink.anchoredDirs(),
+      unvisitedDirs: [],
+    }),
     spendUsd: () => 0,
     elapsedSec: () => 1,
     counter: () => {},

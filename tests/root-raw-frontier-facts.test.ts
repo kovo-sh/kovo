@@ -121,7 +121,7 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
     })
     const expected =
       'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
-      'confirmed=3 (authz=1 non_authz=2) refused_writes=3 anchored_dirs=1/2 unvisited_dirs=1 ' +
+      'confirmed=3 (authz=1 non_authz=2) refused_writes=3 anchored_dirs=1/2 unvisited_dirs=1 (lib/) ' +
       'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) ' +
       'declared_spec_ops=0'
     assert.equal(root.hostFacts(), expected)

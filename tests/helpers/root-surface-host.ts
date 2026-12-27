@@ -42,6 +42,7 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   unvisited_graph_dirs: null,
   unvisited_graph_files: null,
   anchoredDirs: [],
+  unvisitedDirs: [],
 }
 
 export const emptySurfaceHost = (): Pick<

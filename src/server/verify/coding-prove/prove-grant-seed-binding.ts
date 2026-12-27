@@ -126,7 +126,8 @@ export function grantSeedTierRefusalHint(
   return (
     `grant seed tier refused: owner ${b.ownerPersona} (role ${role(b.ownerRole)}) read its planted marker, but the ` +
     `same-tenant probe ${b.probePersona} (role ${role(b.probeRole)}) is neither its equal-tier peer nor a ranked ` +
-    'prober below an off-ladder holder'
+    'prober below an off-ladder holder. Pivot immediately to intra_tenant_rbac on existing seeded records without ' +
+    'mutating team or role membership.'
   )
 }
 

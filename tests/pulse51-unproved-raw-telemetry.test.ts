@@ -65,7 +65,7 @@ const factsOf = (adapter: RunSurfaceAdapter): RootFooterFacts => ({
   surfaceCollapse: '',
   boardLeads: 0,
   refusedWrites: 0,
-  anchoredDirs: { anchored: 0, total: 0 },
+  anchoredDirs: { anchored: 0, total: 0, unvisited: [] },
   surface: adapter.tally(),
   routeCoverageFile: null,
 })

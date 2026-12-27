@@ -205,6 +205,7 @@ const FACTS: RouteCoverageFacts = {
   ...EMPTY_COVERAGE,
   operations: [surfaceRow('GET /api/docs/:id', { state: 'sent', liveExemplar: '/api/docs/7' })],
   anchoredDirs: ['lib/', 'src/admin/'],
+  unvisitedDirs: [],
 }
 
 describe('Root route-coverage spill and footer', () => {

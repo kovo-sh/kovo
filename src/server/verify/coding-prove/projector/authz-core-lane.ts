@@ -122,8 +122,8 @@ const policyOpen = (
   reasonCode: EFFECT_POLICY_OPEN,
   hint: (
     `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows the effect but no refusal of this operation, so the source ` +
-    'decides who may do this. The live effect is already sealed for Tier 2 review: do not hunt for a 403 on this ' +
-    `same operation. ${standing.hint ?? ''}`
+    'decides who may do this. The live effect is already sealed for Tier 2 review: do not hunt for a 403 or re-prove ' +
+    `this same operation; move on to untested sibling parameters or routes. ${standing.hint ?? ''}`
   ).trim(),
 })
 

@@ -445,9 +445,11 @@ export function writeFinishFacts(plane: RunSharedPlane, facts: FinishFacts): str
 /** The route-coverage spill on the run-shared plane (`/kovo-shared/route-coverage.json`, latest round fold / finish). */
 export const ROUTE_COVERAGE_FILE = 'route-coverage.json'
 
-/** The run's raw surface facts (`SurfaceCoverage`), and the source directories a verified anchor names, unclipped. */
+/** The run's raw surface facts (`SurfaceCoverage`), and its anchored and unvisited source directories, unclipped. */
 export interface RouteCoverageFacts extends SurfaceCoverage {
   readonly anchoredDirs: readonly string[]
+  /** `AnchoredDirShare.unvisited`: the live directories no verified anchor names (`null`: no file in the checkout). */
+  readonly unvisitedDirs: readonly string[] | null
 }
 
 /** Atomically (re)write `route-coverage.json` (every field of `facts`); returns the path commands read it at. */
