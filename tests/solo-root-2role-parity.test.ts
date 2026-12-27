@@ -115,7 +115,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
     const lines = input
       .filter(item => item.role === 'user')
       .map(item => JSON.stringify(item.content))
-      .filter(text => text.includes('[host progress]'))
+      .filter(text => text.includes('"text":"[host progress]'))
     if (lines.length > progress.length) progress = lines
     const headers = { 'content-type': 'application/json' }
     const reply = await fetch(new URL(req.url!, upstream), { method: 'POST', headers, body })
