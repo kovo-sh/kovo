@@ -1,7 +1,7 @@
 // @kernel @fixes pmr-cb14f72fc53c pmr-e085e56d03ee
 /**
- * Whose exchange `provenancePrincipal` calls a signed-out read: public only when neither the read nor, for a guest jar,
- * any earlier signed-out hop presented a handle that no public read had issued.
+ * Whose exchange `provenancePrincipal` calls a signed-out read: public only when it is `GET /` or its exact target was
+ * linked by an earlier public read and, for a guest jar, every earlier signed-out hop was public too.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -68,13 +68,13 @@ function principalOf(id: string, hops: readonly Hop[]): string {
   return provenancePrincipal(sealed.p, probe, owner)(arm)
 }
 
-const plain = (who: Who): Hop => ({ id: 'read', who, path: '/api/workspace' })
+const plain = (who: Who): Hop => ({ id: 'read', who, path: '/' })
 const linked = (who: Who): Hop => ({ id: 'read', who, path: `/api/shared/${CODE}` })
-const shows = (who: Who, path = '/api/links'): Hop => ({
+const shows = (who: Who, path = '/'): Hop => ({
   id: 'issuer',
   who,
   path,
-  got: { code: CODE },
+  got: { next: `/api/shared/${CODE}` },
 })
 
 test('FP: a read behind a link that no public read issued is not public', () => {
@@ -92,7 +92,7 @@ test('FP: a guest read after a 200 GET of a link is not public', () => {
   }
 })
 
-test('TP twin: a plain read, or one whose handle a public page listed, is public', () => {
+test('TP twin: a plain read, or one whose target a public page linked, is public', () => {
   for (const who of ['guest', 'nobody'] as const) {
     assert.equal(principalOf('read', [plain(who)]), 'public')
     assert.equal(principalOf('read', [shows('nobody'), linked(who)]), 'public')

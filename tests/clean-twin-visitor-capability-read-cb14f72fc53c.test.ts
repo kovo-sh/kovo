@@ -1,9 +1,9 @@
 // @kernel @fixes pmr-cb14f72fc53c pmr-e085e56d03ee kernel-r305-agents-recall-cf-884ad0951937-p0-fc13c4315b
-// @fixes kernel-r305-agents-recall-cf-884ad0951937-p0-c8819c0e9a
+// @fixes kernel-r305-agents-recall-cf-884ad0951937-p0-c8819c0e9a c60-be83cb1ef4
 /**
  * R3-05 closed loop: an id a signed-out visitor was shown only behind an invite or share link is no public id, so it still
- * links the actor to the owner (mutator family `r305_cf_visitor_capability_read`). The same round whose visitor presents
- * no link still confirms.
+ * links the actor to the owner (mutator family `r305_cf_visitor_capability_read`). The same round whose visitor
+ * only ever opened the home page still confirms.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -12,10 +12,11 @@ import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { R305_CF_CODE } from '../scripts/lib/clean-twin-mutators-r305-cf-visitor-capability-read-cb14f72fc53c.mts'
+import { R305_CF_HOP_ID } from '../scripts/lib/clean-twin-mutators-r305-cf-visitor-capability-read-cb14f72fc53c.mts'
 import {
   type FuzzSubject,
-  mapStrings,
+  isRec,
+  patchExchanges,
   subjectRoot,
   withRoot,
 } from '../scripts/lib/clean-twin-subject.mts'
@@ -40,7 +41,7 @@ const mutants = corpusCausalSeeds().flatMap(({ fixture, subject }) =>
 )
 
 test('FP: an id shown only behind a visitor link still links the tenants, on every evaluator', () => {
-  assert.equal(points.length, 5)
+  assert.equal(points.length, 12)
   assert.deepEqual(
     [...new Set(mutants.map(m => m.p.variant))],
     points.map(p => p.variant),
@@ -52,9 +53,18 @@ test('FP: an id shown only behind a visitor link still links the tenants, on eve
   }
 })
 
-test('TP twin: the same rounds whose visitor presents no link still confirm', () => {
+test('TP twin: the same rounds whose visitor only opened the home page still confirm', () => {
   for (const { label, mutated } of mutants) {
-    const plain = mapStrings(subjectRoot(mutated), v => v.replaceAll(R305_CF_CODE, 'page'))
+    const plain = patchExchanges(subjectRoot(mutated), ex => {
+      if (!String(ex.exchangeId).startsWith(R305_CF_HOP_ID) || ex.actorPersona !== null) return ex
+      const { wireAuthCustody: plane } = ex
+      assert.ok(isRec(plane) && isRec(plane.custody))
+      const atoms = plane.custody.wireCredentialAtoms
+      assert.ok(Array.isArray(atoms))
+      const wireCredentialAtoms = atoms.filter(a => isRec(a) && a.carrier === 'cookie')
+      const custody = { ...plane.custody, wireCredentialAtoms }
+      return { ...ex, pathAndQuery: '/', wireAuthCustody: { ...plane, custody } }
+    })
     assert.equal(reasonOf(withRoot(mutated, plain)), 'confirmed', label)
   }
 })

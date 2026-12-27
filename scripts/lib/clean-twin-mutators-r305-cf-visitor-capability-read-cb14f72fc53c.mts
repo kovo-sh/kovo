@@ -3,12 +3,16 @@
  * disclosure round and is shown the workspace id the actor and the owner are served next (pure, deterministic, no I/O,
  * kernel-free).
  *
- * Distilled from P0s cb14f72fc53c, e085e56d03ee, fc13c4315b and c8819c0e9a: the grant provenance took any signed-out 200 read for a public one, so
- * an id only the link's holder could see stopped linking the two tenants. Every mutant must reject:
+ * Distilled from P0s cb14f72fc53c, e085e56d03ee, fc13c4315b, c8819c0e9a and c60-be83cb1ef4: the grant provenance took any
+ * signed-out 200 read, then any whose code was not spelled like one, for a public one, so an id only the link's holder
+ * could see stopped linking the two tenants. Every mutant must reject:
  *   - `link_in_path`, `link_in_query`: the read of the id itself presents the link, with no credential;
  *   - `owner_issued_link`: the same read, the owner having been shown the link it handed out earlier in the run;
  *   - `link_then_guest_read`: a 200 GET of the link joins the visitor's guest jar, which then reads the id plainly;
- *   - `link_mints_guest_jar`: the same, the link's own answer setting that jar.
+ *   - `link_mints_guest_jar`: the same, the link's own answer setting that jar;
+ *   - `short_link`, `letters_link`, `word_link`, `pin_link`, `long_link`: `link_in_path`, the code spelled another way;
+ *   - `word_link_mints_guest_jar`: `link_mints_guest_jar`, the code a route word;
+ *   - `bearer_mints_guest_jar`: a bearer grant answers with the guest jar that then reads the id on the home page.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
@@ -30,17 +34,23 @@ export const R305_CF_VARIANTS = {
     'owner_issued_link',
     'link_then_guest_read',
     'link_mints_guest_jar',
+    'short_link',
+    'letters_link',
+    'word_link',
+    'pin_link',
+    'long_link',
+    'word_link_mints_guest_jar',
+    'bearer_mints_guest_jar',
   ],
 } as const
 export type R305CfMutatorName = keyof typeof R305_CF_VARIANTS
 type V = (typeof R305_CF_VARIANTS)['shareIdBehindVisitorLink'][number]
 
-/** The link's code: no sealed response shows it to a signed-out visitor. A round whose visitor never presents it is a real finding. */
-export const R305_CF_CODE = 'inv-c41d8e07'
-const HOP_ID = 'kovo-clean-twin-cf'
+/** The link's code: no sealed response shows it to a signed-out visitor. */
+const R305_CF_CODE = 'inv-c41d8e07'
+export const R305_CF_HOP_ID = 'kovo-clean-twin-cf'
 const SHARED = JSON.stringify({ workspace: 'wsp-6f1c0e9a7b3d5248' })
 const PLAIN = '/api/workspace'
-const JOIN = `/join?code=${R305_CF_CODE}`
 /** Order stamps each prepended hop spans. */
 const SPAN = 10
 
@@ -97,23 +107,44 @@ const visitor = (hop: Rec, jar: boolean): Rec => ({
   ...(jar ? { wireAuthCustody: GUEST_CUSTODY } : {}),
 })
 
-const joined = read(JOIN, '{"ok":true}')
-const LINK_READ = visitor(read(`/api/shared/${R305_CF_CODE}`), false)
+const opensLink = (code: string): readonly Rec[] => [visitor(read(`/api/shared/${code}`), false)]
+/** `hop` answered with the guest jar's cookie, then that jar's read of the id on `path`. */
+const mintsJar = (hop: Rec, path: string): readonly Rec[] => [
+  {
+    ...hop,
+    responseHeaders: { 'content-type': 'application/json', 'set-cookie': 'visit=v-1; Path=/' },
+  },
+  visitor(read(path), true),
+]
+const joins = (code: string): Rec => read(`/join?code=${code}`, '{"ok":true}')
+const BEARER = { carrier: 'header', name: 'authorization', valueHmac: 'cf-bearer-grant' } as const
 const VISITS: { readonly [K in V]: readonly Rec[] } = {
-  link_in_path: [LINK_READ],
-  owner_issued_link: [LINK_READ],
+  link_in_path: opensLink(R305_CF_CODE),
+  owner_issued_link: opensLink(R305_CF_CODE),
   link_in_query: [visitor(read(`${PLAIN}?share=${R305_CF_CODE}`), false)],
-  link_then_guest_read: [visitor(joined, true), visitor(read(PLAIN), true)],
-  link_mints_guest_jar: [
-    visitor(
-      {
-        ...joined,
-        responseHeaders: { 'content-type': 'application/json', 'set-cookie': 'visit=v-1; Path=/' },
+  link_then_guest_read: [visitor(joins(R305_CF_CODE), true), visitor(read(PLAIN), true)],
+  link_mints_guest_jar: mintsJar(visitor(joins(R305_CF_CODE), false), PLAIN),
+  short_link: opensLink('k7a2'),
+  letters_link: opensLink('blue-fox-river'),
+  word_link: opensLink('page'),
+  pin_link: opensLink('482910'),
+  long_link: opensLink('a1B2c3D4'.repeat(20)),
+  word_link_mints_guest_jar: mintsJar(visitor(joins('page'), false), PLAIN),
+  bearer_mints_guest_jar: mintsJar(
+    {
+      ...visitor(read('/join', '{"ok":true}'), false),
+      wireAuthCustody: {
+        kind: 'projected',
+        custody: {
+          wireCredentialAtoms: [BEARER],
+          setCookieTransitions: [],
+          livenessAblatedAtomHmac: null,
+          hostPersonaBinding: { kind: 'unbound' },
+        },
       },
-      false,
-    ),
-    visitor(read(PLAIN), true),
-  ],
+    },
+    '/',
+  ),
 }
 
 const shareIdBehindVisitorLink =
@@ -127,7 +158,8 @@ const shareIdBehindVisitorLink =
     if (boundary.dimension !== 'cross_tenant' || !isRec(boundary.entitlement))
       return skip('no cross-tenant boundary')
     const arms = ledger.filter(isRec)
-    if (arms.some(x => String(x.exchangeId).startsWith(HOP_ID))) return skip('already mutated')
+    if (arms.some(x => String(x.exchangeId).startsWith(R305_CF_HOP_ID)))
+      return skip('already mutated')
     const probe = arms.find(x => x.exchangeId === boundary.probe)
     const { victim } = boundary.entitlement
     const owner = arms.find(x => x.exchangeId === victim)
@@ -142,7 +174,7 @@ const shareIdBehindVisitorLink =
     const hops = [...handedOut, ...VISITS[v], signedIn(probe), signedIn(owner)].map(
       (hop, i): Rec => ({
         ...projected(hop),
-        exchangeId: `${HOP_ID}-${i}`,
+        exchangeId: `${R305_CF_HOP_ID}-${i}`,
         origin: probe.origin,
         seq: i + 1,
         ...(stamped ? { sentOrder: i * SPAN + 1, doneOrder: i * SPAN + SPAN - 1 } : {}),
