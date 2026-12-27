@@ -3,7 +3,7 @@
  * `supportDeclarations` text of `SDK_SURFACE_SPEC` (`sdk-surface-spec.ts`). Documentation only.
  */
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
-import { ARRAY_SLOTS } from './prove-explicit-bindings.ts'
+import { ARRAY_SLOTS, PROBE_SLOT } from './prove-explicit-binding-keys.ts'
 import { PROVE_OWN_SLOTS } from './prove-prove-roles.ts'
 import { PROVE_TWIN_KINDS, PROVE_WITNESS_KINDS } from './prove-sealed-round-facts.ts'
 import { AUTH_HANDSHAKE_FAILURE_REASONS, unionOf } from './sdk-surface-types.ts'
@@ -315,10 +315,18 @@ interface KovoProveInput {
   /** \`twins: 'prerequisite'\`: the step the \`control\` (terminal) thunk requires, run before it in the control twin. */
   readonly prerequisite?: (setup: any) => unknown
 }
+/** \`kovo.control\` options. */
+interface KovoControlOptions {
+  /** Owner readback the host runs right before and after the control (one request each; it fills no slot). */
+  readonly observe?: KovoProveInput['observe']
+}
 /** \`kovo.probe\` options: the \`kovo.prove\` keys a block script still passes. */
 interface KovoProbeOptions {
   /** Owner readback the host runs right before and after the probe. */
   readonly observe?: KovoProveInput['observe']
+  /** Owner readback right before / right after the probe alone (never beside \`observe\`). */
+  readonly before?: KovoProveInput['before']
+  readonly after?: KovoProveInput['after']
   readonly witness?: KovoProveInput['witness']
   readonly params?: KovoProveInput['params']
   /** Send every request of the phase as \`KovoHttpOptions.raw429\` does. */
@@ -367,6 +375,8 @@ interface KovoBindParams extends KovoBindParamKeys { [key: string]: unknown }
 
 /** Every single-exchange \`kovo.bind\` slot: each settlement role tag but the control / array / host tags. */
 type KovoBindSlot = Exclude<KovoExchangeRole, ${unionOf(nonSlotRoles)}>
+/** The slot a named \`kovo.control\` fills: any single slot but the probe's own. */
+type KovoControlRole = Exclude<KovoBindSlot, '${PROBE_SLOT}'>
 interface KovoBindSlots extends KovoBindParamKeys, Partial<Record<KovoBindSlot, KovoExchangeRef>> {
   control?: KovoExchangeRef
   /** Preparation write: binds \`victimSetup\` when it planted an owner canary, else stays unbound. */

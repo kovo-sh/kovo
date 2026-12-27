@@ -213,8 +213,8 @@ describe('every taught Wave-0 script', () => {
     const script = `const alice = kovo.user('alice')
       await kovo.setup(async () => ({ id: 'i1' }))
       await kovo.control(made => alice.fetch('/api/items/' + made.id))
-      await kovo.control('named', made => alice.fetch('/api/items/' + made.id))
-      await kovo.control('bare', () => alice.fetch('/api/items/i1'))
+      await kovo.control('benignControl', made => alice.fetch('/api/items/' + made.id))
+      await kovo.control('baseline', () => alice.fetch('/api/items/i1'))
       await kovo.probe(made => alice.fetch('/api/items/' + made.id), { observe: made => alice.fetch('/' + made.id) })`
     assert.deepEqual(strictTypeDiagnostics(script), [])
   })

@@ -44,17 +44,20 @@ export const PHASE_BLOCK_MEMBERS: Readonly<Record<'setup' | 'control' | 'probe',
     type: '<T>(fn: () => Promise<T> | T) => Promise<T>',
     doc: [
       'Runs first and returns what `fn` returned. A `kovo.sync` probe re-runs it for each twin, so assign ids to an outer',
-      '`let` inside `fn`, or take them as the argument of the `kovo.control` / `kovo.probe` thunks.',
+      '`let` inside `fn`, or take them as the argument of the `kovo.control` / `kovo.probe` thunks. Call it again for each',
+      'further step before the probe: those thunks receive what the last one returned.',
     ],
     optional: false,
   },
   control: {
     type:
-      '{ (fn: (setup?: any) => unknown): Promise<KovoResponse>; ' +
-      '(name: string, fn: (setup?: any) => unknown): Promise<KovoResponse> }',
+      '{ (fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse>; ' +
+      '(name: KovoControlRole, fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse> }',
     doc: [
       'The benign twin of the probe, run before it: one request, or (browser execution) one `newPage()` visit. Never send',
       'the `browserExecNonce` here. Omit it when the probe calls `kovo.sync`: the host runs the serial twin itself.',
+      "`kovo.control('<slot>', fn)` fills that one settlement slot instead, wherever its oracle orders it: `'commit'`",
+      "before `kovo.setup`, `'baseline'` before the probe, `'recheck'` or an `'after*'` slot after `kovo.probe`.",
     ],
     optional: false,
   },
@@ -63,7 +66,7 @@ export const PHASE_BLOCK_MEMBERS: Readonly<Record<'setup' | 'control' | 'probe',
     doc: [
       'The ONE judged phase; a script calling it is a proof (plain `kovo-run`). `fn` sends one request, or',
       '`kovo.sync([...])` for a race, or plants the `browserExecNonce` and opens the viewer page. `observe` is read right',
-      'before and after it.',
+      'before and after it; pass `before` / `after` instead to read only one side, or each side differently.',
     ],
     optional: false,
   },
