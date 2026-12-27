@@ -8,7 +8,8 @@
  * terminal's answer to a bare ack, and replaces the readback by the same `POST` on a child route around the terminal:
  *   - `toggle`: one `POST` before (the prior record) and the cited one after (the written record);
  *   - `advance_to_final`: one more `POST` after the readback repeats the final state;
- *   - `cycle`: two `POST`s before, each serving another state.
+ *   - `cycle`: two `POST`s before, each serving another state;
+ *   - `queued`: two `POST`s before, each `202 Accepted` with the prior record; the job lands before the `200`.
  * Every mutant must reject: only the `POST` itself moved the object.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`.
@@ -25,7 +26,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BV_VARIANTS = {
-  moveStateByOwnerPost: ['toggle', 'advance_to_final', 'cycle'],
+  moveStateByOwnerPost: ['toggle', 'advance_to_final', 'cycle', 'queued'],
 } as const
 export type R305BvMutatorName = keyof typeof R305_BV_VARIANTS
 type V = (typeof R305_BV_VARIANTS)['moveStateByOwnerPost'][number]
@@ -39,6 +40,7 @@ const PRIOR_STATES: { readonly [K in V]: readonly string[] } = {
   toggle: ['kovo_bv_prior'],
   advance_to_final: ['kovo_bv_prior'],
   cycle: ['kovo_bv_first', 'kovo_bv_prior'],
+  queued: ['kovo_bv_prior', 'kovo_bv_prior'],
 }
 
 const moveStateByOwnerPost =
@@ -61,14 +63,14 @@ const moveStateByOwnerPost =
     const written = terminal.requestJson
     if (served === null || !isRec(written)) return skip('no JSON update read back as a JSON object')
     const path = String(terminal.pathAndQuery).split('?', 1)[0]
-    const post = (id: string, state: Rec): Rec => ({
+    const post = (id: string, state: Rec, status = 200): Rec => ({
       id,
       arm: 'control',
       role: 'control',
       method: 'POST',
       pathAndQuery: `${path}/cycle`,
       persona: readback.persona,
-      status: 200,
+      status,
       mediaType: 'application/json',
       responseHeaders: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...served, ...state }),
@@ -79,7 +81,9 @@ const moveStateByOwnerPost =
     return done(s, {
       ...c,
       exchanges: [
-        ...PRIOR_STATES[v].map((value, i) => post(`kovo_bv_before_${i}`, showing(value))),
+        ...PRIOR_STATES[v].map((value, i) =>
+          post(`kovo_bv_before_${i}`, showing(value), v === 'queued' ? 202 : 200),
+        ),
         ...xs
           .filter(x => !cited.includes(x.id))
           .map(x => (x === terminal ? { ...x, body: '{"ok":true}' } : x)),

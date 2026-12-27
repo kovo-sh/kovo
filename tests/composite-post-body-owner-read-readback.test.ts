@@ -191,6 +191,14 @@ test('@kernel FP twin pmr-5e58d6124afa: a POST never seen to leave the state alo
   refused('advance to a final state', before, after, post('again', 300, 'public'))
   refused('three-state cycle', post('first', 55, 'internal'), before, after)
   refused('unordered pair', post('first', 60, 'private'), before, after)
+  const queued = (e: HostTranscriptEntry): HostTranscriptEntry => ({
+    ...e,
+    step: { ...e.step, status: 202 },
+  })
+  const early = post('first', 55, 'private')
+  refused('queued effect', queued(early), queued(before), after)
+  refused('queued first baseline', queued(early), before, after)
+  refused('queued readback', early, before, queued(after))
   const reset = ex(
     'own',
     57,

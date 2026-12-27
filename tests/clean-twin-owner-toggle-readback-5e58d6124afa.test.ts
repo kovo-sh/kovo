@@ -35,7 +35,12 @@ test('@kernel clean twin Family BV: every variant applies to the readback TP and
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     v => mutatorCategoryOf(v.name) === 'r305_bv_owner_toggle_readback',
   )
-  assert.deepEqual(points.map(p => p.variant).sort(), ['advance_to_final', 'cycle', 'toggle'])
+  assert.deepEqual(points.map(p => p.variant).sort(), [
+    'advance_to_final',
+    'cycle',
+    'queued',
+    'toggle',
+  ])
   for (const p of points) {
     const r = p.mutate({ kind: 'oracle_input', oracle: 'composite_receipt', input: SEED })
     assert.ok(r.applied && r.mutated.kind === 'oracle_input', p.variant)
