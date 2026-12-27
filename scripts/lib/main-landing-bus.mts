@@ -10,7 +10,9 @@
  *   - dispatchMainLandingSubscribers(): matches an event against the enabled rules in
  *     `<queue dir>/main-landing-hooks.json` (or an injected list), coalesces bursts through a per-subscriber
  *     `cooldownSec` (state file `main-landing-hooks-state.json`, mode 0600) and spawns every match detached
- *     (`stdio: 'ignore'`, `unref()`) with `KOVO_LANDING_SHA` / `KOVO_LANDING_EVENT_JSON` in its env.
+ *     (`stdio: 'ignore'`, `unref()`) with `KOVO_LANDING_SHA` / `KOVO_LANDING_EVENT_JSON` in its env. That event carries
+ *     no `changedFiles`: the kernel refuses one env string over 128 KiB (`spawn E2BIG`), so a 4,000-file landing once
+ *     started no subscriber at all. The log line of that sha has them.
  *   - publishMainLanding(): append + dispatch in one fail-open call for the merge train.
  *
  * Fail-open contract: a landing already happened, so nothing here may throw into or block the producer. Every
@@ -434,6 +436,7 @@ function spawnSubscriber(
   log: (line: string) => void,
 ): Extract<SubscriberOutcome, { readonly kind: 'spawned' | 'spawn_failed' }> {
   const [bin, ...args] = sub.command
+  const { changedFiles: _logged, ...landing } = event
   try {
     const child = spawn(bin as string, args, {
       ...(sub.cwd === undefined ? {} : { cwd: sub.cwd }),
@@ -442,7 +445,7 @@ function spawnSubscriber(
       env: {
         ...process.env,
         KOVO_LANDING_SHA: event.sha,
-        KOVO_LANDING_EVENT_JSON: JSON.stringify(event),
+        KOVO_LANDING_EVENT_JSON: JSON.stringify(landing),
       },
     })
     // A failed exec (ENOENT / EACCES / bad cwd) is emitted asynchronously; without a listener it would crash the
