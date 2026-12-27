@@ -49,6 +49,8 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         '`kovo-run --oracle <id> --dry-run` first (0 requests) and write the script its contract asks for instead of the ' +
         'two-persona one. When it is not AuthZ and names no oracle, keep the shape: control sends the benign input, ' +
         'probe the variant_input. Only after that round answers, chase a complex premise or mint, fixing what each rejection names. ' +
+        "Whenever setup creates the object, the first round included, put a host canary (`kovo.mint('victimCanary')`) or " +
+        "one distinct prose sentence in principal_b's create body, so the proof never rests on a single ordinary word. " +
         'Only an observed live differential rules a lead out; a guard read in source never does. A kernel ' +
         'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
         'Settling a lead on the board is for live scheduling only: the post-run blind review still checks every lead ' +
