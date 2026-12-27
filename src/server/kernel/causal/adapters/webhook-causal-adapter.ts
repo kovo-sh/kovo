@@ -65,6 +65,8 @@ export interface WebhookTranscriptEntry extends HostClockedEntry {
   readonly seq?: number
   readonly carrierText?: string
   readonly wireCredentialProvenance?: SignedUrlMintExchange['wireCredentialProvenance']
+  /** The header the broker's CSRF binder filled on this hop (names only). */
+  readonly csrfWireBinding?: { readonly headerName: string | null }
 }
 
 /** Whether the host drew the inline key one exchange sent (the caller verifies the stamp; an unverified one is unminted). */
@@ -517,16 +519,42 @@ function keySpellings(key: string): KeySpellings {
   }
 }
 
+/** Every host redaction placeholder opens this way, bare (`[redacted]`) or labelled at any length (`[redacted:<label>]`). */
+const holdsPlaceholder = (text: string | undefined): boolean => !!text?.includes('[redacted')
+
+/**
+ * Whether the host redacted a value this request sent before recording it (P0 pmr-6ba85d89791d): a browser or WebSocket
+ * recorder replaces the value of a secret-named field, so a registered key reads as a fixed placeholder. The target, the
+ * body and every header count, except a header the host filled itself: the session cookie, a vault credential, the bound
+ * CSRF token. The carrier repeats these planes, so it is not read on its own.
+ */
+function hidesSentValue({ step, ...entry }: WebhookTranscriptEntry, text: string): boolean {
+  const hostFilled = new Set(
+    [
+      'cookie',
+      ...(entry.wireCredentialProvenance?.vaultHeaderNames ?? []),
+      entry.csrfWireBinding?.headerName ?? '',
+    ].map(name => name.toLowerCase()),
+  )
+  return (
+    [text, step.route, step.pathAndQuery].some(holdsPlaceholder) ||
+    Object.entries(step.requestHeaders ?? {}).some(
+      ([name, value]) => !hostFilled.has(name.toLowerCase()) && holdsPlaceholder(value),
+    )
+  )
+}
+
 /**
  * Whether a recorded request may have sent the key, whatever its method: any run of its {@link keySpellings}, with or
  * without separators, on the target, header or body plane. A run, not the whole key, so a key split over two fields still
- * shows. A lost body, an unrecorded header plane, a request the broker marked as cut, or bytes the host only hashed (in
- * the step or its carrier) may have carried it.
+ * shows. A lost body, an unrecorded header plane, a request the broker marked as cut, a value the host redacted
+ * ({@link hidesSentValue}), or bytes the host only hashed (in the step or its carrier) may have carried it.
  */
 function mayHaveSentKey(entry: WebhookTranscriptEntry, spelled: KeySpellings): boolean {
   const text = SC.stepBodyText(entry.step)
   const { route, pathAndQuery, requestHeaders } = entry.step
   if (text === null || requestHeaders == null || carriesBrokerCutMark(requestHeaders)) return true
+  if (hidesSentValue(entry, text)) return true
   const planes = [entry.carrierText, route, pathAndQuery, JSON.stringify(requestHeaders), text]
   const sent = observedCustodyText(planes.join('\n'))
   if (sent === null) return true
