@@ -27,15 +27,13 @@ const VARIANTS = R305_BS_VARIANTS.resetCaseSibling
 const FAMILY = CLEAN_TWIN_MUTATORS.filter(
   m => mutatorCategoryOf(m.name) === 'r305_bs_case_sibling_write',
 )
-const SEEDS = causal.filter(
-  f => R305_BS_FACTORIES.resetCaseSibling('lower')(f.subject).applied,
-)
+const SEEDS = causal.filter(f => R305_BS_FACTORIES.resetCaseSibling('lower')(f.subject).applied)
 
 /** The unsatisfied obligation of a causal capsule, as `primitive:reason`. */
 function unsatOf(s: FuzzSubject): string | null {
   assert.ok(s.kind === 'kis' && isRec(s.snapshot))
   const verdict = kernel.evaluateCausalProof(s.snapshot.causal as CausalProofRequest)
-  if (verdict.ok || verdict.unsat.kind !== 'primitive') return null
+  if (verdict.ok || !('primitive' in verdict.unsat)) return null
   return `${verdict.unsat.primitive}:${verdict.unsat.reason}`
 }
 
