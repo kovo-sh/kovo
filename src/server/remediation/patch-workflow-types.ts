@@ -65,7 +65,7 @@ export function hostParsedRepoRelPath(path: string): RepoRelPath {
 /** `export_blocked`: the verified diff carries exact credential material, so it can never ship byte-identical. */
 export type PatchStatus = 'draft' | 'approved' | 'rejected' | 'withheld' | 'export_blocked'
 export type CallerCompatibility = 'attacker_only' | 'needs_operator_step' | 'breaks_callers'
-export type DynamicRetestVerdict = 'fixed' | 'reproduced' | 'skipped'
+export type DynamicRetestVerdict = 'fixed' | 'reproduced' | 'inconclusive' | 'skipped'
 
 export interface PatchCodeLocation {
   repo: string

@@ -8,6 +8,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Finding } from '../../domain.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
 import { applyUnifiedDiffToDirectory } from '../lab-runner.ts'
 import {
@@ -26,7 +27,11 @@ import {
   type Gate6BaselineOutcome,
   type Gate6BaselineReasonCode,
 } from './patch-workflow-gate6-baseline.ts'
-import { gate6ProveRetestDeps, loadGate6ProveArtifact } from './patch-workflow-gate6-prove.ts'
+import {
+  gate6ProveRetestDeps,
+  loadGate6ProveArtifact,
+  type Gate6StoredProveArtifact,
+} from './patch-workflow-gate6-prove.ts'
 import {
   buildIdentityDiffForDir,
   restoreWorkspaceSnapshot,
@@ -186,14 +191,9 @@ export async function runGate6LabTrial(
 
     refuseLegacyCompositeReceipt(lr, params.finding)
     const gate6Trust = deriveGate6EnvelopeTrust(lr, params.finding)
-    const proveArtifact = loadGate6ProveArtifact(lr.storage, lr.runId, params.finding.id)
-
-    // Gate 4 baseline: resolved once, replayed on the UNPATCHED lab before any patch is applied.
-    trial.baseline = resolveGate6Baseline(trial)
-    trial.baselineBefore = trial.baseline ? await probeBaseline(trial, trial.baseline) : null
-
-    if (proveArtifact) await runProveScriptGate6Trial(trial, proveArtifact)
-    else await runReplayGate6Trial(trial, gate6Trust)
+    const stored = loadGate6ProveArtifact(lr.storage, lr.runId, params.finding.id)
+    if (stored.kind === 'retired_v1') recordRetiredArtifact(st, stored.reason)
+    else await runStoredProofGate6Trial(trial, stored, gate6Trust)
   } catch (err) {
     trial.decided = null
     st.dynamicRetestVerdict = 'skipped'
@@ -203,6 +203,33 @@ export async function runGate6LabTrial(
     rollbackDesynced = await rollbackGate6Trial(trial)
   }
   return settleGate6TrialOutcome(trial.decided, rollbackDesynced)
+}
+
+/** A retired proof script decides nothing about the patch: withheld as inconclusive before any hop or lab rebuild. */
+function recordRetiredArtifact(st: Gate6State, reason: string): void {
+  st.dynamicRetestVerdict = 'inconclusive'
+  st.finalStatus = 'withheld'
+  st.reasonCode = 'retest_inconclusive'
+  recordGate6(st, false, reason)
+}
+
+/** Replay the benign baseline on the unpatched lab, then the finding's stored proof (prove script or replay spec). */
+async function runStoredProofGate6Trial(
+  trial: Gate6Trial,
+  stored: Exclude<Gate6StoredProveArtifact, { readonly kind: 'retired_v1' }>,
+  gate6Trust: 'host_persisted' | 'untrusted',
+): Promise<void> {
+  // Gate 4 baseline: resolved once, replayed on the UNPATCHED lab before any patch is applied.
+  trial.baseline = resolveGate6Baseline(trial)
+  trial.baselineBefore = trial.baseline ? await probeBaseline(trial, trial.baseline) : null
+  switch (stored.kind) {
+    case 'current':
+      return runProveScriptGate6Trial(trial, stored.artifact)
+    case 'absent':
+      return runReplayGate6Trial(trial, gate6Trust)
+    default:
+      return assertNever(stored, 'Gate6StoredProveArtifact')
+  }
 }
 
 /**

@@ -94,6 +94,7 @@ export const callerCompatibilityLabels: Record<CallerCompatibility, string> = {
 export const dynamicRetestLabels: Record<DynamicRetestVerdict, string> = {
   fixed: 'Dynamic retest: Fixed',
   reproduced: 'Dynamic retest: Reproduced',
+  inconclusive: 'Dynamic retest: Inconclusive',
   skipped: 'Dynamic retest: Skipped',
 }
 

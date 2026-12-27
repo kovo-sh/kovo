@@ -32,8 +32,7 @@ import {
   isKernelRefutation,
 } from '../leads/reject-lattice.ts'
 import {
-  ProveArtifactValidationError,
-  validatePersistedProveArtifact,
+  checkPersistedProveArtifactVersion,
   type PersistedProveArtifact,
   type ProveArtifactQueryEvidence,
 } from './prove-artifact.ts'
@@ -459,13 +458,19 @@ export async function retestProveScript(
     deps.onCounter?.(`retest.prove_script.${result.verdict}`)
     return result
   }
-  let artifact: PersistedProveArtifact
-  try {
-    artifact = validatePersistedProveArtifact(rawArtifact)
-  } catch (err) {
-    if (!(err instanceof ProveArtifactValidationError)) throw err
-    return settle({ verdict: 'inconclusive', reasonCode: err.reasonCode, settled: null })
+  const checked = checkPersistedProveArtifactVersion(rawArtifact)
+  switch (checked.kind) {
+    case 'current':
+      break
+    case 'retired_v1':
+      deps.onCounter?.('retest.prove_script.v1_retired_inconclusive')
+      return settle({ verdict: 'inconclusive', reasonCode: checked.reason, settled: null })
+    case 'invalid':
+      return settle({ verdict: 'inconclusive', reasonCode: checked.reasonCode, settled: null })
+    default:
+      return assertNever(checked, 'ArtifactVersionCheck')
   }
+  const { artifact } = checked
   switch (artifact.replay) {
     case 'sealed':
       break

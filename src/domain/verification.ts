@@ -73,7 +73,7 @@ export const callerCompatibilities = [
 ] as const
 export type CallerCompatibility = (typeof callerCompatibilities)[number]
 
-export const dynamicRetestVerdicts = ['fixed', 'reproduced', 'skipped'] as const
+export const dynamicRetestVerdicts = ['fixed', 'reproduced', 'inconclusive', 'skipped'] as const
 export type DynamicRetestVerdict = (typeof dynamicRetestVerdicts)[number]
 
 export const inlineVerifyFeedbackSchema = z.object({

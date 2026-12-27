@@ -78,7 +78,7 @@ export interface SarifPatchInput {
   diff: string
   codeLocations?: SarifCodeLocation[] | null
   reviewNotes?: string | null
-  dynamicRetestVerdict?: 'fixed' | 'reproduced' | 'skipped'
+  dynamicRetestVerdict?: 'fixed' | 'reproduced' | 'inconclusive' | 'skipped'
 }
 
 export interface SarifCoverageInput {

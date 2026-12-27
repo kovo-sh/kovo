@@ -34,10 +34,11 @@ import {
 } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { Store } from '../../src/server/store.ts'
+import { assertNever } from '../../src/shared/run-status.ts'
 import {
-  ProveArtifactValidationError,
+  checkPersistedProveArtifactVersion,
   proveArtifactStorageRow,
-  validatePersistedProveArtifact,
+  type ArtifactVersionCheck,
 } from '../../src/server/verify/coding-prove/prove-artifact.ts'
 import {
   retestReplaySpec,
@@ -113,8 +114,14 @@ function parseRetestArgs(argv: readonly string[]): RetestCliOptions & { readonly
   }
 }
 
-/** The artifact file rebased onto the retest origin and validated (fail closed with the validator's reason code). */
-function loadRebasedArtifact(path: string, origin: string) {
+/**
+ * The artifact file rebased onto the retest origin: validated, or retired (a script version this CLI no longer replays).
+ * A malformed one fails closed with the validator's reason code.
+ */
+function loadRebasedArtifact(
+  path: string,
+  origin: string,
+): Exclude<ArtifactVersionCheck, { readonly kind: 'invalid' }> {
   let raw: unknown
   try {
     raw = JSON.parse(readFileSync(path, 'utf8'))
@@ -128,12 +135,15 @@ function loadRebasedArtifact(path: string, origin: string) {
       `artifact ${path} is not a JSON object`,
     )
   }
-  try {
-    return validatePersistedProveArtifact({ ...raw, targetOrigin: origin })
-  } catch (err) {
-    if (err instanceof ProveArtifactValidationError)
-      throw new RetestSetupError(err.reasonCode, err.message)
-    throw err
+  const checked = checkPersistedProveArtifactVersion({ ...raw, targetOrigin: origin })
+  switch (checked.kind) {
+    case 'current':
+    case 'retired_v1':
+      return checked
+    case 'invalid':
+      throw new RetestSetupError(checked.reasonCode, checked.message)
+    default:
+      return assertNever(checked, 'ArtifactVersionCheck')
   }
 }
 
@@ -142,7 +152,17 @@ async function retestInScratchStore(
   opts: RetestCliOptions,
   signal: AbortSignal,
 ): Promise<RetestSummary> {
-  const artifact = loadRebasedArtifact(opts.artifactPath, opts.origin)
+  const loaded = loadRebasedArtifact(opts.artifactPath, opts.origin)
+  if (loaded.kind === 'retired_v1') {
+    return {
+      findingId: opts.findingId,
+      oracle: null,
+      status: 'inconclusive',
+      reasonCode: loaded.reason,
+      exchangeCount: 0,
+    }
+  }
+  const { artifact } = loaded
   const parsedPersonas = opts.personasPath
     ? loadPersonaSpecs(`@${opts.personasPath}`, [opts.origin], opts.localLab)
     : []

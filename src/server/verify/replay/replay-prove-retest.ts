@@ -24,7 +24,10 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { declaredGridRoleOf } from '../../core/auth/declared-grid-role.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../coding-prove/persona-aliases.ts'
-import type { PersistedProveArtifact } from '../coding-prove/prove-artifact.ts'
+import {
+  checkPersistedProveArtifactVersion,
+  type PersistedProveArtifact,
+} from '../coding-prove/prove-artifact.ts'
 import { DISPATCH_RECORDED_UNADMITTED_EVENT } from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import type { CodingProvePersonaInfo } from '../coding-prove/prove-host.ts'
 import {
@@ -278,6 +281,12 @@ export async function retestPersistedProveArtifact(
       `Persisted prove artifact is not valid JSON: ${err.message}`,
       {},
     )
+  }
+  // A retired script never replays: refuse it before any persona, fact log or hop exists for it. An invalid artifact
+  // still passes the scope audit below and is refused by `retestProveScript`.
+  const checked = checkPersistedProveArtifactVersion(raw)
+  if (checked.kind === 'retired_v1') {
+    return refusal(checked.reason, checked.reason, { version: checked.version })
   }
   const origin = typeof raw?.targetOrigin === 'string' ? raw.targetOrigin : ''
   if (!origin || !params.grant.canRead(origin)) {
