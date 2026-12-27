@@ -714,7 +714,7 @@ test('exposeFork never joins a proxy admission already bridged, by its name or i
     h.engine.networks.push(network)
     const x = await exposable(t, h, network)
     const ledger: ForkLedger = { runId: 'run-iso', created: [] }
-    const peers = [{ ...peer, aliases: ['kovo-egress'], attestedBy: 'run_relay_role' as const }]
+    const peers = [{ ...peer, aliases: ['kovo-egress'], attestedBy: 'run_egress_sink' as const }]
     await exposeFork(h.io, { ...x.input, peers }, ledger, x.lifetime)
     assert.deepEqual(h.engine.connects, [])
     assert.deepEqual(ledger.created, [], 'the peer endpoint is already in the isolation ledger')

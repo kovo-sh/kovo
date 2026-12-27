@@ -60,8 +60,8 @@ export interface PgForkBridgePeer {
   readonly name: string
   /** Engine-attested names beyond its own name / id (sorted, plain host aliases). */
   readonly aliases: readonly string[]
-  /** What attests it: the relay role the host stamped at launch, or its engine id in the operator's descriptor. */
-  readonly attestedBy: 'run_relay_role' | 'sensors_descriptor'
+  /** What attests it: the role the host stamped on the run's relay, or its engine id in the operator's descriptor. */
+  readonly attestedBy: 'run_egress_sink' | 'run_ext_sidecar' | 'sensors_descriptor'
 }
 
 /** A live peer the fork bridge can never carry, by the name it is reported under. */
@@ -283,15 +283,20 @@ export async function attestPgForkPeers(
     const frontsLive = known.some(n => cloned.has(n)) || served.some(n => cloned.has(n))
     // The absolute invariant: only this run's host-stamped bridge relays ever join a fork bridge, never a live sibling.
     const role = labels[LAB_LABELS.role]
-    const relay = ours && (role === LAB_RELAY_ROLES.proxy || role === LAB_RELAY_ROLES.extSidecar)
+    const egressSink = ours && role === LAB_RELAY_ROLES.proxy
+    const extSidecar = ours && role === LAB_RELAY_ROLES.extSidecar
     // A host-attested external sidecar: only its exact engine id in the descriptor counts, never its labels or name.
     const attested = input.externalBridgePeerIds.has(id)
-    const carried = (relay || attested) && role !== 'db-tap'
+    const carried = (egressSink || extSidecar || attested) && role !== 'db-tap'
     if (!carried || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
       unreachable.push(refused)
       continue
     }
-    const attestedBy = relay ? 'run_relay_role' : 'sensors_descriptor'
+    const attestedBy = egressSink
+      ? 'run_egress_sink'
+      : extSidecar
+        ? 'run_ext_sidecar'
+        : 'sensors_descriptor'
     bridgeable.push({ container: id, name, aliases: served, attestedBy })
   }
   bridgeable.sort((a, b) => a.container.localeCompare(b.container))

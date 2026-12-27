@@ -1,13 +1,15 @@
 /**
  * Which boot serves which round of a lab that `LabRunner.startLabTarget` booted, on a host that clones: the filesystem
- * sentinel is armed, the run's sinkhole answers its bridge, and external services are bound with their `kovo-ext`
- * container beside the app. Nothing of the wiring is injected: the runner probes `~/.kovo` itself.
+ * sentinel is armed, the run's sinkhole answers its bridge, and external services are bound. Nothing of the wiring is
+ * injected: the runner probes `~/.kovo` itself.
  *
  *   - Explore rounds and Round 1 wake clones of one captured template, each with its own host streams of the sinkhole and
  *     the external services;
  *   - Round 2, and a round that needs the sentinel, boot containers of their own;
  *   - no guest holds a mount of the sentinel, nor its secret anywhere in the template's RAM or disk;
- *   - a read-only volume nothing writes is in the clone, `readonly`.
+ *   - a read-only volume nothing writes is in the clone, `readonly`;
+ *   - with the `kovo-ext` container beside the app, no fork is a clone: a request that dials the mail catcher is answered
+ *     as the live app answers it.
  *
  * Gate: runs only with `KOVO_REQUIRE_KVM_TESTS=1`, where a missing `/dev/kvm`, artifact, Docker or image FAILS it (images
  * are never pulled). A fork-runtime diff runs it before landing, on a node that has them:
@@ -16,7 +18,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -59,12 +61,18 @@ const reachDb = () => new Promise((resolve, reject) => {
   const socket = net.connect(${port}, 'db', () => socket.write(Buffer.from('${hello}', 'hex')))
   socket.once('data', () => { resolve(); socket.destroy() }).once('error', reject)
 })
+const mailBanner = () => new Promise((resolve, reject) => {
+  const socket = net.connect(2525, 'mock-smtp')
+  socket.once('data', data => { resolve(String(data)); socket.destroy() }).once('error', reject)
+    .once('close', () => reject(new Error('closed unanswered')))
+})
 http.createServer((req, res) => {
   let body = ''
   const answer = (status, doc) =>
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(doc))
   req.on('data', chunk => (body += chunk)).on('end', async () => {
     if (req.url === '/') return reachDb().then(() => answer(200, {}), e => answer(500, String(e)))
+    if (req.url === '/mail') return mailBanner().then(b => answer(200, b), e => answer(500, String(e)))
     if (!['tok-a', 'tok-b'].includes(req.headers['x-session'])) return answer(401, {})
     if (req.method === 'POST') {
       const id = String(773000001 + items.size), { name = '' } = JSON.parse(body || '{}')
@@ -178,7 +186,11 @@ async function appImage(t: TestContext, dir: string, runtime: string): Promise<s
   return tag
 }
 
-async function bootedLab(t: TestContext, engine: keyof typeof LABS) {
+async function bootedLab(
+  t: TestContext,
+  engine: keyof typeof LABS,
+  ext: 'bound' | 'bound_with_sidecar',
+) {
   const runId = `vmprod-${engine}-${process.pid}-${Date.now().toString(36)}`
   const root = join(homedir(), '.cache', 'kovo', 'tmp')
   mkdirSync(root, { recursive: true })
@@ -194,7 +206,8 @@ async function bootedLab(t: TestContext, engine: keyof typeof LABS) {
   const composeText = JSON.stringify(compose).replaceAll('$', '$$$$')
   writeFileSync(join(repoDir, 'docker-compose.yml'), composeText)
   // The network front of the external services runs as another uid.
-  mkdirSync(extSockets, { mode: 0o711 })
+  mkdirSync(extSockets)
+  chmodSync(extSockets, 0o711) // whatever the umask
   const storage = openPrimedStore(mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-vmprod-')))
   const events: string[] = []
   const record = storage.event.bind(storage)
@@ -235,10 +248,13 @@ async function bootedLab(t: TestContext, engine: keyof typeof LABS) {
     labExtServicesBinding({ host: extHost, endpoints, signal: t.signal, close }),
     ...([{ kind: 'lab' }, t.signal] as const),
   )
-  const removeExt = await startSeedLabExt(supervisor, {
-    ...{ network: handle.networkName, ext: endpoints, runId, signal: t.signal },
-    portability: cachedWorkerPortabilityPlan(env),
-  })
+  const removeExt =
+    ext === 'bound'
+      ? async (): Promise<void> => undefined
+      : await startSeedLabExt(supervisor, {
+          ...{ network: handle.networkName, ext: endpoints, runId, signal: t.signal },
+          portability: cachedWorkerPortabilityPlan(env),
+        })
   const stop = async (): Promise<void> => {
     await runner.disposeBootedForks(runId)
     await removeExt()
@@ -258,7 +274,7 @@ for (const engine of ['postgres', 'mysql', 'sqlite'] as const)
       const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
       const captured = published(t, 'lab.fork.vm_template_captured')
       const served = published(t, 'lab.fork.vm_clone_served')
-      const lab = await bootedLab(t, engine)
+      const lab = await bootedLab(t, engine, 'bound')
       const { runId, stateDir, runner, sentinel, events } = lab
       const port = runner.forkPortFor(runId, { kind: 'lab' })
 
@@ -335,3 +351,28 @@ for (const engine of ['postgres', 'mysql', 'sqlite'] as const)
       )
     },
   )
+
+test(
+  'a booted lab whose app dials the external services beside it keeps them in every fork',
+  { skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set' },
+  async t => {
+    const host = await probeCloningHost(join(homedir(), '.kovo'))
+    assert.equal(host.kind, 'cloning_host', JSON.stringify(host))
+    const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
+    const lab = await bootedLab(t, 'postgres', 'bound_with_sidecar')
+    const signal = AbortSignal.any([t.signal, AbortSignal.timeout(60_000)])
+    const mail = async (origin: string) => (await fetch(`${origin}/mail`, { signal })).text()
+    // The container beside the app was only just started.
+    while (/ECONNREFUSED/.test(await mail(lab.handle.origin)))
+      await new Promise(resolve => setTimeout(resolve, 100))
+    const live = await mail(lab.handle.origin)
+    assert.match(live, /^"220 /)
+    const out = await lab.runner.forkPortFor(lab.runId, { kind: 'lab' }).fork(t.signal, FRESH_STATE)
+    assert.ok(out.kind === 'forked', out.kind)
+    assert.deepEqual(await mail(out.fork.origin), live)
+    assert.equal(out.fork.entropy.kind, 'independent_boot')
+    assert.match(String(cold[0]?.detail), /^bridged_peer: kovo-lab-ext-/)
+    await out.fork.dispose()
+    await lab.stop()
+  },
+)
