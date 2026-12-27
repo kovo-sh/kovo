@@ -66,12 +66,15 @@ function isHostDraw(body: string): boolean {
 /**
  * The kernel token of a host canary plaintext (`db-plant-insert.ts` mint layouts): the 16-byte draw after a `kovo_tc_`
  * prefix (`raw_token` hex, `bounded_text` base64url), the hex draw between a `json_string` canary's own JSON quotes, an
- * `email` canary's hex local part, a bare `slug` hex draw, or a legacy marker's hex tail after its last `_`; `null` when
- * none is a whole draw (the kernel re-judges it, `uniformCanaryBits`). Only a prefixed body may be base64url: an
- * unprefixed plaintext is never read as one draw.
+ * `email` canary's hex local part, a bare `slug` hex draw, or a `<tag>_<hex>` marker's hex tail after its last `_`
+ * (prefixed or not); `null` when none is a whole draw (the kernel re-judges it, `uniformCanaryBits`). Only a prefixed
+ * body may be base64url: an unprefixed plaintext is never read as one draw.
  */
 export function canaryTokenOf(plaintext: string): string | null {
+  const tail = plaintext.slice(plaintext.lastIndexOf('_') + 1)
   if (plaintext.startsWith(CANARY_TOKEN_PREFIX)) {
+    // The hex tail first: `<tag>_<hex>` spells a base64url run too, which would swallow the tag into the draw.
+    if (isHexDraw(tail)) return tail
     const body = plaintext.slice(CANARY_TOKEN_PREFIX.length)
     return isHostDraw(body) ? body : null
   }
@@ -82,7 +85,6 @@ export function canaryTokenOf(plaintext: string): string | null {
   const at = plaintext.lastIndexOf('@')
   const body = at > 0 ? plaintext.slice(0, at) : plaintext
   if (isHexDraw(body)) return body
-  const tail = plaintext.slice(plaintext.lastIndexOf('_') + 1)
   return at < 0 && isHexDraw(tail) ? tail : null
 }
 
