@@ -30,6 +30,7 @@ import {
   persistV11Kis,
   type KernelVerdictLinkage,
   type KisSnapshotId,
+  type LiveKernelKisTaps,
   type PreKernelStage,
   type V11KisSink,
   type VerifyResultLinkage,
@@ -41,7 +42,12 @@ import {
   type HostGapRound,
   type RejectedRoundGap,
 } from '../../verify/replay/kis-host-gap-capsule.ts'
-import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
+import {
+  captureCausalProofSnapshot,
+  type KernelInputSnapshotV1,
+} from '../../verify/replay/kernel-input-snapshot.ts'
+import { captureScenarioSnapshot } from '../../verify/replay/kis-extended-capsules.ts'
+import { liveKisSink, resolvedOpIdOf } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
@@ -220,14 +226,14 @@ export function seamKernelSnapshotPort(
       )
     }
   }
-  /** `linked`: the capsule is the one its probe's verdict links to. */
-  const getSink = (linked: boolean): V11KisSink | undefined => {
-    const sink = liveKisSink(seam.storage, runId)
-    if (!sink) return undefined
+  /** `linked`: the capsule is the one its probe's verdict links to. `opIdOf`: the operation that capsule is stored under. */
+  const getSink = (linked: boolean, opIdOf: () => string | null): V11KisSink | undefined => {
     if (persistedBytes >= ceilingBytes) {
       clip(0)
       return undefined
     }
+    const sink = liveKisSink(seam.storage, runId, opIdOf())
+    if (!sink) return undefined
     const store = sink.store
     let savedReason: string | null = null
     return {
@@ -268,8 +274,8 @@ export function seamKernelSnapshotPort(
     }
   }
   /** The sink of a kernel evaluation: a capsule it fails to save still leaves the probe judged. */
-  const getKernelSink = (): V11KisSink | undefined => {
-    const sink = getSink(true)
+  const getKernelSink = (opIdOf: () => string | null): V11KisSink | undefined => {
+    const sink = getSink(true, opIdOf)
     if (!sink) return undefined
     return {
       ...sink,
@@ -282,13 +288,19 @@ export function seamKernelSnapshotPort(
       },
     }
   }
-  const taps = liveKernelKisTaps(getKernelSink, personas)
+  /** The taps of one evaluation, stored under the operation its capsule's probe names. */
+  const tapsOf = (capture: () => KernelInputSnapshotV1): LiveKernelKisTaps =>
+    liveKernelKisTaps(() => getKernelSink(() => resolvedOpIdOf(capture)), personas)
   const port: ProveKernelSnapshotPort = {
     kind: 'bound',
-    onTenancyCanaryEvaluated: taps.onTenancyCanaryEvaluated,
-    onProjectorSettled: taps.onProjectorSettled,
-    onCausalProofEvaluated: taps.onCausalProofEvaluated,
-    onScenarioOracleEvaluated: taps.onScenarioOracleEvaluated,
+    // The tenancy kernel names its own operation (`operationKey`), which the capture stores.
+    onTenancyCanaryEvaluated: liveKernelKisTaps(() => getKernelSink(() => null), personas)
+      .onTenancyCanaryEvaluated,
+    onProjectorSettled: s => tapsOf(() => s).onProjectorSettled(s),
+    onCausalProofEvaluated: (r, v) =>
+      tapsOf(() => captureCausalProofSnapshot(r, v)).onCausalProofEvaluated(r, v),
+    onScenarioOracleEvaluated: e =>
+      tapsOf(() => captureScenarioSnapshot(e)).onScenarioOracleEvaluated(e),
     onDirectKernelEvaluated: probeIds => {
       for (const id of probeIds) recordCustody(id, { kind: 'kernel_direct' })
     },
@@ -302,9 +314,12 @@ export function seamKernelSnapshotPort(
     const { openClaim, ...rejected } = round
     const seal = (custody: keyof typeof NON_CODEC_CAPTURES, gap: HostGapRound): void => {
       // The verdict links to the capsule of the claim it was attributed to, never to another candidate's.
-      const kisSink = getSink(gap.oracle === rejected.oracle)
+      const captureGap = NON_CODEC_CAPTURES[custody]
+      const kisSink = getSink(gap.oracle === rejected.oracle, () =>
+        resolvedOpIdOf(() => captureGap(gap)),
+      )
       const result = persistV11Kis({ kisSink, personas }, gap.oracle, ps =>
-        NON_CODEC_CAPTURES[custody](gap, { personas: ps }),
+        captureGap(gap, { opId: kisSink?.opId ?? null, personas: ps }),
       )
       bump(`kis.${custody}.${result?.saved ? 'captured' : 'not_persisted'}`)
     }
