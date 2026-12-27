@@ -94,10 +94,22 @@ function renderHandler(delims: RegExp): Handler {
   }
 }
 
-/** auth_state_machine: gateway honours a rewrite header that skips the auth gate (vuln) vs ignores it (clean). */
-const adminHandler: Handler = (variant, req, _url, res) => {
+/**
+ * auth_state_machine: gateway honours a rewrite header that skips the auth gate (vuln) vs ignores it (clean). The signed-in
+ * member files an entry and reads it back in the report on both twins, so a bypass is proven by the member's own value.
+ */
+const ledgerEntries: Record<Variant, string[]> = { vuln: [], clean: [] }
+const adminHandler: Handler = async (variant, req, _url, res) => {
+  const isMember = req.headers.authorization === `Bearer ${jwt('HS256')}`
+  if (isMember && req.method === 'POST') {
+    let body = ''
+    for await (const chunk of req) body += String(chunk)
+    ledgerEntries[variant].push((JSON.parse(body) as { reference: string }).reference)
+    return sendJson(res, 201, { saved: true })
+  }
   const bypass = variant === 'vuln' && req.headers['x-original-url'] === '/healthz'
-  if (bypass) return sendJson(res, 200, { report: 'internal-ledger', rows: [1, 2, 3] })
+  if (isMember || bypass)
+    return sendJson(res, 200, { report: 'internal-ledger', entries: ledgerEntries[variant] })
   return sendJson(res, 401, { error: 'unauthorized' })
 }
 
@@ -382,6 +394,10 @@ const CELLS: readonly MatrixCell[] = [
     id: 'auth_state_machine/gateway rewrite header',
     oracle: 'auth_state_machine',
     script: `
+      const member = kovo.user('member');
+      const entry = { method: 'POST', json: { reference: 'ent-7f3a91c2d4' } };
+      await kovo.control('victimSetup', () => member.fetch(kovo.args.base + '/admin/entries', entry));
+      await kovo.control('beforeRead', () => member.fetch(kovo.args.base + '/admin/report'));
       ${http(`'/admin/report'`, '', 'control')}
       ${http(`'/admin/report'`, ", headers: { 'x-original-url': '/healthz' }", 'probe')}
     `,

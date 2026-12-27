@@ -8,7 +8,8 @@
  * computes. A pin that rejects for an incidental reason (a malformed fixture, an unbound edge) protects nothing, so
  * each pin is also paired with a minimal mutation:
  *  - consent-wall / rate-limit-hijack / cohosted-198-18: flipping only the Step 4b element yields a clean twin that
- *    CONFIRMS, which proves that element is what rejects the case;
+ *    CONFIRMS, which proves that element is what rejects the case. Consent-wall flips it on the pin plus an owner's seed
+ *    and read (`auth_bypass` confirms on wire-proven content only), and that same round still rejects unflipped;
  *  - cms-editor / prg-validation: no stored-XSS composite confirms offline (a browser sink trace is host-minted), so
  *    the pin proves its hop binding holds, and a wrong value digest is what moves the rejection to `edge_binding`.
  */
@@ -22,6 +23,7 @@ import { buildHarnessModule } from '../scripts/add-parity-pin.mts'
 import { isPrivateOrInternalHost } from '../src/server/boundary/transport/canary-broker-listeners.ts'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { withOwnerCase } from './helpers/auth-bypass-owner-evidence.ts'
 import {
   oobBoundaryPinCode,
   type OobBoundaryPinInput,
@@ -44,6 +46,9 @@ type CaseId = (typeof CASE_IDS)[number]
 
 interface Exchange {
   id: string
+  arm: string
+  method: string
+  pathAndQuery: string
   status: number
   body: string
   responseHeaders: Record<string, string>
@@ -53,6 +58,7 @@ interface CorpusCase {
   id: string
   side: string
   expected: { confirmed: boolean }
+  personas: { handle: string }[]
   exchanges: Exchange[]
   composite?: { causalEdges: { valueDigest: string }[] }
   proofReceipt?: { oobEvents?: { custodyBoundary?: { tier: string; probeExchangeId: string } }[] }
@@ -90,7 +96,11 @@ const JSON_HEADERS = { 'content-type': 'application/json' }
 function variants(): Map<string, CorpusCase> {
   const out = new Map<string, CorpusCase>()
   for (const id of CASE_IDS) out.set(id, loadCase(id))
-  const consent = out.get('r305-c104b-consent-wall-fp')!
+  const consent = {
+    ...withOwnerCase(out.get('r305-c104b-consent-wall-fp')!),
+    id: 'consent~owner-evidence',
+  }
+  out.set(consent.id, consent)
   out.set(
     'consent~rerequest-denied',
     withExchange(consent, 'consent~rerequest-denied', 'ctl_rerequest', ex => ({
@@ -197,7 +207,11 @@ describe('Step 4b clean-twin negative-control pins', () => {
   }
 
   it('consent wall: the anonymous post-wall 200 is what rejects; a denied re-request confirms', () => {
-    assert.match(verdict('r305-c104b-consent-wall-fp').reason, /ctl_rerequest/)
+    for (const id of ['r305-c104b-consent-wall-fp', 'consent~owner-evidence']) {
+      const open = verdict(id)
+      assert.equal(open.confirmed, false, `${id} confirmed: ${open.reason}`)
+      assert.match(open.reason, /ctl_rerequest/)
+    }
     const twin = verdict('consent~rerequest-denied')
     assert.equal(twin.confirmed, true, twin.reason)
   })
