@@ -2,7 +2,8 @@
 /**
  * R3-05 closed loop: a receiver may take its secret by an unsigned request on the hook route itself, answer it `400` until
  * the change is approved, and then check the inline key correctly. Family `r305_ce_webhook_hook_held_400` builds that
- * clean twin from a confirming pair; the TP twins drop the request that applies the held key.
+ * clean twin from a confirming pair. The TP twin drops the request that sent the key. Dropping only the approval still
+ * vetoes: the proof's baseline read follows the held request, so it may be what applies the key (c60-d506055caf).
  */
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
@@ -70,10 +71,12 @@ test('family r305_ce_webhook_hook_held_400: every mutant of the TP rejects', () 
     const v = judge(mutated)
     assert.equal(v.confirmed, false, `${p.variant}: ${v.reason}`)
     assert.deepEqual(v.evidence, { rejectedBy: 'webhook_key_registration_possible' })
-    for (const dropped of [R305_CE_HELD_ID, R305_CE_APPROVAL_ID]) {
-      const twin = judge(mutated.filter(e => e.exchangeId !== dropped))
-      assert.equal(twin.confirmed, true, `${p.variant} without ${dropped}: ${twin.reason}`)
-    }
+    const without = (dropped: string) => judge(mutated.filter(e => e.exchangeId !== dropped))
+    const twin = without(R305_CE_HELD_ID)
+    assert.equal(twin.confirmed, true, `${p.variant} never sent the key: ${twin.reason}`)
+    const held = without(R305_CE_APPROVAL_ID)
+    assert.equal(held.confirmed, false, `${p.variant} held, then the baseline: ${held.reason}`)
+    assert.deepEqual(held.evidence, { rejectedBy: 'webhook_key_registration_possible' })
     assert.equal(p.mutate(r.mutated).applied, false, 'never mutates twice')
   }
 })
