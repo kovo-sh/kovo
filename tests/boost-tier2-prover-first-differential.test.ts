@@ -20,6 +20,10 @@ import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts
 
 const STEP_B = AREA_WORKER_LINE.slice(AREA_WORKER_LINE.indexOf('Step B,'))
 const ORIGIN = 'http://127.0.0.1:9'
+const POST_READBACK =
+  'When the readback of a mutation is a REST POST with a body (a search or query endpoint), send that exact request as ' +
+  'the same actor twice before the write, one after the other, and once after it, so the host sees a delta the request ' +
+  'itself neither caused nor sent. '
 
 /** Asserts every phrase occurs in `text`, each one after the previous. */
 function assertInOrder(text: string, phrases: readonly string[]): void {
@@ -56,6 +60,12 @@ test('the brief agrees with the shared script API: same slots, host-sent anonymo
   assert.match(STEP_B, /The host sends the anonymous control itself/)
 })
 
+test('Step B asks for two ordered baselines and one repeat when the readback is a REST POST', () => {
+  // The kernel refuses a single before/after pair (`composite-post-body-owner-read-readback.test.ts`).
+  assert.ok(STEP_B.includes(POST_READBACK))
+  assert.equal(AREA_WORKER_LINE.split(POST_READBACK).length, 2)
+})
+
 test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; only messages[2] differs', () => {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
   board.postLead('w9', 'src/items', 'check skipped', { kind: 'model_authored' })
@@ -87,5 +97,10 @@ test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; o
   assert.equal(guard.telemetry().kvPrefixMutations, 0)
   assert.ok(onLead[2]!.content?.startsWith(`${AREA_WORKER_LINE}\n[lead] #`))
   assert.notEqual(plain[2]!.content, onLead[2]!.content)
+  for (const messages of [plain, onLead])
+    assert.deepEqual(
+      messages.map(m => m.content?.includes(POST_READBACK)),
+      [false, false, true],
+    )
   assert.doesNotMatch(onLead[0]!.content ?? '', /principal_a|principal_b|variant_input/)
 })

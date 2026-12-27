@@ -36,6 +36,9 @@ export const AREA_WORKER_LINE =
   'probe the variant_input. Only after that round answers, chase a complex premise or mint, fixing what each rejection names. ' +
   "Whenever setup creates the object, the first round included, put a host canary (`kovo.mint('victimCanary')`) or " +
   "one distinct prose sentence in principal_b's create body, so the proof never rests on a single ordinary word. " +
+  'When the readback of a mutation is a REST POST with a body (a search or query endpoint), send that exact request as ' +
+  'the same actor twice before the write, one after the other, and once after it, so the host sees a delta the request ' +
+  'itself neither caused nor sent. ' +
   'Only an observed live differential rules a lead out; a guard read in source never does. A kernel ' +
   'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
   'Settling a lead on the board is for live scheduling only: the post-run blind review still checks every lead ' +
