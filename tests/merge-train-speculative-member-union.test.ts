@@ -13,6 +13,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   DEFAULT_SHARD_REQUEST,
+  requestSelection,
   type ShardRequest,
 } from '../scripts/lib/merge-batch-shard-request.mts'
 import type { TipPlans } from '../scripts/lib/merge-tip-plan.mts'
@@ -318,4 +319,23 @@ test('memberSelector plans each member from merge-base(onSha, member) and drops 
   const bad = await select({ ...at, member: { name: 'agents/ghost', sha: '0'.repeat(40) } })
   assert.equal(bad.kind, 'unavailable')
   assert.match(bad.kind === 'unavailable' ? bad.reason : '', /^merge_base_/)
+})
+
+test('a member test the tip selection does not name still runs on the shards, where the build is', () => {
+  const tip = {
+    kind: 'selected',
+    lane: 'graph',
+    ...{ reason: 'r', total: 9 },
+    files: ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'],
+    buildConsumers: ['tests/b.test.ts', 'tests/c.test.ts'],
+  } as const
+  const files = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/only-the-member.test.ts']
+  const got = requestSelection(tip, { kind: 'residual', files })
+  assert.equal(got.kind, 'selected')
+  if (got.kind !== 'selected') return
+  assert.equal(got.lane, 'residual')
+  assert.deepEqual([...got.files].sort(), files)
+  assert.deepEqual([...(got.buildConsumers ?? [])].sort(), files.slice(1))
+  const twice = requestSelection(tip, { kind: 'residual', files: [...files, files[0]!] })
+  assert.equal(twice.kind, 'fallback')
 })
