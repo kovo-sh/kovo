@@ -1,7 +1,54 @@
 /**
  * Reads the continuous loop's records (`loop-timeline.ts`) back as agent rows, chats and atomic steps. Rows are joined by
- * agent, attempt, turn and tool-call ID, never by time.
+ * agent, attempt, turn and tool-call ID, never by time. The shapes it returns are in `loop-timeline-pages.ts`.
  */
+import { redact } from '../redact.ts'
+import type { CallDetail, SavedFile } from './loop-call-facts.ts'
+import { endDetailOf, endRows, type StoredEndStep } from './loop-end-reader.ts'
+import {
+  END_ENDED_EVENT,
+  END_STARTED_EVENT,
+  endEndedSchema,
+  endStartedSchema,
+  type LoopEndDetail,
+} from './loop-end.ts'
+import { phaseSpanOf, spanOf, type AgentRef } from './loop-span.ts'
+import {
+  append,
+  callOf,
+  confirmedIn,
+  cutOffOf,
+  factsOf,
+  jobOf,
+  leadEventsOf,
+  leadsMovedAt,
+  NO_REPLY,
+  refOf,
+  resultOf,
+  rootFirst,
+  savedCall,
+  SHARED_CALL_ID,
+  unstopped,
+  type ReadStep,
+  type StoredStep,
+} from './loop-step-facts.ts'
+import type {
+  AgentLifeDetail,
+  AgentLifeStep,
+  LeadEvent,
+  LeadHistory,
+  LoopAgentRow,
+  LoopEndPage,
+  LoopPhase,
+  LoopStepPage,
+  LoopStepRow,
+  LoopTurnRow,
+  RemainingAgent,
+  SavedPrompt,
+  SavedTranscript,
+  SavedTurn,
+  TurnStepDetail,
+} from './loop-timeline-pages.ts'
 import {
   ENDED_EVENT,
   endedSchema,
@@ -11,239 +58,30 @@ import {
   startedSchema,
   SYSTEM_PROMPT_EVENT,
   systemPromptSchema,
-  type AgentStart,
-  type AgentStop,
-  type EndedRecord,
-  type RestartReason,
   type LoopStep,
-  type ServedModelCall,
   type StartedRecord,
-  type StopReason,
   type TranscriptRef,
 } from './loop-timeline.ts'
-import { redact } from '../redact.ts'
-import type {
-  CallDetail,
-  HeldLead,
-  LeadMove,
-  LoopStepResult,
-  SavedFile,
-} from './loop-call-facts.ts'
-import {
-  endDetailOf,
-  endRows,
-  type LoopEndRow,
-  type LoopEndStepRow,
-  type StoredEndStep,
-} from './loop-end-reader.ts'
-import {
-  END_ENDED_EVENT,
-  END_STARTED_EVENT,
-  endEndedSchema,
-  endStartedSchema,
-  type LoopEndDetail,
-} from './loop-end.ts'
-import { phaseSpanOf, spanOf, type AgentRef, type LoopSpan } from './loop-span.ts'
-import {
-  cleanTexts,
-  type AtomicState,
-  type NotRecorded,
-  type RunTimelineEvent,
-} from './step-record.ts'
+import { cleanTexts, type RunTimelineEvent } from './step-record.ts'
 
-type LoopStepState =
-  | AtomicState
-  | { readonly kind: 'stopped'; readonly durationMs: number; readonly reason: StopReason }
-
-export interface LoopStepRow {
-  readonly stepId: string
-  readonly kind: LoopStep['kind']
-  readonly name: string
-  readonly startedAt: number
-  /** Whether Kovo managed to run it. */
-  readonly state: LoopStepState
-  /** What came out of a tool call; null for every other step, and when it was not recorded. */
-  readonly result: LoopStepResult | null
-}
-
-export interface LoopTurnRow {
-  readonly id: string
-  readonly name: string
-  readonly state: LoopSpan
-}
-
-/** One agent's summary. Its turns, and their steps, are read on their own. */
-interface LoopAgentRow extends AgentRef {
-  readonly state: LoopSpan
-  /** What cut it off; null when it was not. */
-  readonly stop: StopReason | null
-  /** Ended by itself: a sub-worker's last reply, or the Root's accepted `finish_scan`. */
-  readonly finished: boolean
-  /** Confirmations it scored; null when a call's result was not recorded. */
-  readonly confirmed: number | null
-}
-
-export interface LoopPhase {
-  readonly kind: 'loop'
-  readonly key: 'continuous_loop'
-  readonly name: 'Continuous loop'
-  readonly state: LoopSpan | NotRecorded
-  /** The Root, then every sub-worker by start time. */
-  readonly agents: readonly LoopAgentRow[]
-  /** "End the loop", one per attempt that recorded its end. */
-  readonly ends: readonly LoopEndRow[]
-}
-
-type DetailOf<K extends LoopEndDetail['kind']> = Extract<LoopEndDetail, { kind: K }>
-type Proof = DetailOf<'open_proofs_settled'>['proofs'][number]
-/** An agent that was still working when the loop stopped. The rest is null when its start was not recorded. */
-interface RemainingAgent {
-  readonly agentId: string
-  readonly row: LoopAgentRow | null
-  readonly work: Pick<AgentStart, 'role' | 'area' | 'route' | 'lead'> | null
-}
-/** One atomic step of "End the loop". */
-export interface LoopEndPage {
-  readonly phase: 'end_the_loop'
-  readonly row: LoopEndStepRow
-  readonly parent: Pick<LoopEndRow, 'key' | 'name'>
-  /** Null until it ended. */
-  readonly detail:
-    | DetailOf<'stop_reason_recorded'>
-    | {
-        readonly kind: 'remaining_agents_stopped'
-        readonly agents: readonly RemainingAgent[]
-      }
-    | {
-        readonly kind: 'open_proofs_settled'
-        readonly proofs: readonly (Omit<Proof, 'agentId'> & { readonly agent: string })[]
-      }
-    | {
-        readonly kind: 'results_saved'
-        readonly unsettled: readonly HeldLead[] | null
-        readonly untestedCount: number | null
-        /** A later attempt of the run saved its own list over this one's. */
-        readonly replaced: boolean
-      }
-    | null
-}
-
-/** A part of the durable transcript a step points to, or why it cannot be shown. */
-export type SavedTranscript<T> =
-  | { readonly kind: 'saved'; readonly value: T }
-  | { readonly kind: 'unavailable'; readonly reason: string }
-
-export interface SavedToolCall {
-  readonly id: string
-  readonly arguments: string
-  /** Null when the transcript holds no result for the call. */
-  readonly output: string | null
-}
-/** One model turn as the transcript holds it, with secrets removed. */
-export interface SavedTurn {
-  readonly reasoning: string
-  readonly reply: string
-  readonly toolCalls: readonly SavedToolCall[]
-}
-
-/** One thing that happened to a lead, and the step it happened in. */
-interface LeadEvent {
-  readonly kind: LeadMove['kind'] | 'worker_started' | 'left_unsettled'
-  /** When the lead moved, not when the step started. */
-  readonly at: number
-  readonly stepId: string
-  readonly agent: AgentRef
-}
-/** A lead a call moved, and everything recorded about it afterwards. */
-export interface LeadHistory extends LeadMove {
-  readonly later: readonly LeadEvent[]
-}
-/** What the pages of a tool call and of a relayed one share. */
-interface CallPage {
-  /** Null when it was not recorded. */
-  readonly facts: CallDetail | null
-  readonly leads: readonly LeadHistory[]
-}
-
-export type TurnStepDetail =
-  | { readonly kind: 'updates_read'; readonly texts: readonly string[] }
-  | {
-      readonly kind: 'model_asked'
-      /** Null when the call returned no response. */
-      readonly served: ServedModelCall | null
-      readonly saved: SavedTranscript<Pick<SavedTurn, 'reasoning' | 'reply'>>
-    }
-  | {
-      readonly kind: 'context_restarted'
-      readonly reason: RestartReason
-      /** Null when the restart did not succeed. */
-      readonly carriedOver: string | null
-    }
-  | (CallPage & {
-      readonly kind: 'tool_called'
-      readonly toolCallId: string
-      /** The sub-worker this call started, if any. */
-      readonly startedAgent: AgentRef | null
-      readonly saved: SavedTranscript<SavedToolCall>
-      /** The host builtins this shell command called, by start time. */
-      readonly relayed: readonly LoopStepRow[]
-    })
-  | (CallPage & {
-      readonly kind: 'relayed_tool_called'
-      readonly toolName: string
-      readonly argv: readonly string[]
-      /** The shell command it ran in; null when nothing says which one. */
-      readonly parent: Pick<LoopStepRow, 'stepId' | 'name'> | null
-      readonly stdin: SavedFile | null
-      readonly output: SavedFile | null
-    })
-
-/** A sub-worker's step outside its turns. */
-export type AgentLifeDetail =
-  | (Pick<AgentStart, 'role' | 'area' | 'brief'> & {
-      readonly kind: 'agent_started'
-      readonly startedBy: AgentStart['start']['by']
-      readonly lead: {
-        readonly seq: number
-        readonly route: string | null
-        /** `agent` is null when this run recorded no such agent. */
-        readonly postedBy: { readonly workerId: string; readonly agent: AgentRef | null }
-      } | null
-    })
-  /** Null when it did not open. */
-  | { readonly kind: 'workspace_opened'; readonly folder: string | null }
-  | AgentStop
-
-export interface AgentLifeStep {
-  readonly row: LoopStepRow
-  readonly detail: AgentLifeDetail
-}
-
-type SavedPrompt =
-  | { readonly kind: 'saved'; readonly file: SavedFile }
-  | { readonly kind: 'unavailable'; readonly reason: string }
-
-export interface LoopStepPage {
-  readonly row: LoopStepRow
-  readonly agent: AgentRef
-  /** Null for a step outside the agent's turns. */
-  readonly turn: Pick<LoopTurnRow, 'id' | 'name'> | null
-  readonly detail: TurnStepDetail | AgentLifeDetail
-  /** Of a sub-worker's start step, the system prompt it shares with every other one; else null. */
-  readonly systemPrompt: SavedPrompt | null
-}
+export { SHARED_CALL_ID } from './loop-step-facts.ts'
+export type {
+  AgentLifeDetail,
+  AgentLifeStep,
+  LeadHistory,
+  LoopEndPage,
+  LoopPhase,
+  LoopStepPage,
+  LoopStepRow,
+  LoopTurnRow,
+  SavedToolCall,
+  SavedTranscript,
+  SavedTurn,
+  TurnStepDetail,
+} from './loop-timeline-pages.ts'
 
 interface LoopTurn extends LoopTurnRow {
   readonly stepIds: readonly string[]
-}
-
-type StoredStep =
-  | { readonly kind: 'open'; readonly record: StartedRecord }
-  | { readonly kind: 'ended'; readonly record: EndedRecord }
-
-interface ReadStep {
-  readonly stored: StoredStep
-  readonly row: LoopStepRow
 }
 
 interface ReadAgent {
@@ -717,106 +555,3 @@ export class LoopReader {
 
 const turnCallKeyOf = (record: StartedRecord, toolCallId: string): string =>
   JSON.stringify([turnIdOf(record), toolCallId])
-
-function append<T>(lists: Map<string, T[]>, key: string, item: T): void {
-  const list = lists.get(key)
-  if (list) list.push(item)
-  else lists.set(key, [item])
-}
-
-/** What a tool call's record says of it: nothing for any other step, a call still running, or an older record. */
-function callOf(stored: StoredStep) {
-  const none = { result: null, facts: null }
-  if (stored.kind === 'open') return none
-  const { outcome } = stored.record
-  if (outcome.kind === 'failed') return { result: null, facts: outcome.facts }
-  if (outcome.kind === 'stopped') return none
-  const { result } = outcome
-  return result.kind === 'tool_called' || result.kind === 'relayed_tool_called' ? result : none
-}
-
-const factsOf = (stored: StoredStep): CallDetail | null => callOf(stored).facts?.detail ?? null
-
-function leadEventsOf(
-  stored: StoredStep,
-): readonly (Pick<LeadEvent, 'kind'> & Pick<LeadMove, 'seq'>)[] {
-  const { step } = stored.record
-  if (step.kind === 'agent_started')
-    return step.lead ? [{ kind: 'worker_started', seq: step.lead.seq }] : []
-  if (step.kind === 'agent_stopped')
-    return step.unsettled.map(({ seq }) => ({ kind: 'left_unsettled', seq }))
-  const detail = factsOf(stored)
-  return detail?.kind === 'leads_board' || detail?.kind === 'proof' ? detail.leads : []
-}
-
-/** A proof moves leads once it has its verdict, at its end; every other step moves them as it starts. */
-function leadsMovedAt(stored: StoredStep): number {
-  const { startedAt } = stored.record
-  const isProof = stored.kind === 'ended' && factsOf(stored)?.kind === 'proof'
-  return isProof ? startedAt + stored.record.durationMs : startedAt
-}
-
-/** Null when a call that ended says nothing of its result: its record is older than results are. */
-function confirmedIn(steps: readonly ReadStep[]): number | null {
-  const calls = steps.filter(
-    ({ row }) => row.kind === 'tool_called' && row.state.kind === 'succeeded',
-  )
-  if (calls.some(({ row }) => row.result === null)) return null
-  return steps.filter(({ row }) => row.result?.kind === 'confirmed' && row.result.scored).length
-}
-
-const refOf = ({ id, name }: AgentRef): AgentRef => ({ id, name })
-
-const rootFirst = (a: AgentRef, b: AgentRef): number =>
-  Number(b.id === ROOT_AGENT_ID) - Number(a.id === ROOT_AGENT_ID)
-
-/** A sub-worker's job: `worker: <area>` (in older records also `prover: lead #12 <route>`). */
-function jobOf({ role, area, route, lead }: AgentStart): string {
-  return role === 'prover' && lead
-    ? `${role}: lead #${lead.seq} ${route ?? area}`
-    : `${role}: ${area}`
-}
-
-const resultOf = (stored: StoredStep) =>
-  stored.kind === 'ended' && stored.record.outcome.kind === 'succeeded'
-    ? stored.record.outcome.result
-    : null
-
-/** `steps` in start order. A failure on the way does not hide what cut the agent off in the end. */
-function cutOffOf({ outcome }: LoopSpan, steps: readonly ReadStep[]): StopReason | null {
-  const from = outcome === 'stopped' ? steps : outcome === 'failed' ? steps.slice(-1) : []
-  const reasons = from.flatMap(({ row }) =>
-    row.state.kind === 'stopped' ? [row.state.reason] : [],
-  )
-  return reasons.at(-1) ?? null
-}
-
-/** A sub-worker with no recorded stop is still at work, or was lost with its host. */
-function unstopped(span: LoopSpan, live: boolean): LoopSpan {
-  if (live) {
-    const outcome = span.outcome === 'failed' ? 'failed' : 'running'
-    return { ...span, outcome, end: { kind: 'running' } }
-  }
-  const { end } = span
-  const lastSeenAt =
-    end.kind === 'at' ? end.at : 'lastSeenAt' in end ? end.lastSeenAt : span.startedAt
-  return { ...span, outcome: 'failed', end: { kind: 'unknown', lastSeenAt } }
-}
-
-const NO_REPLY = { kind: 'unavailable', reason: 'The model returned no reply.' } as const
-export const SHARED_CALL_ID = {
-  kind: 'unavailable',
-  reason:
-    'The model gave two calls of this turn the same ID, so the transcript cannot tell them apart.',
-} as const
-
-function savedCall(
-  turn: SavedTranscript<SavedTurn>,
-  toolCallId: string,
-): SavedTranscript<SavedToolCall> {
-  if (turn.kind !== 'saved') return turn
-  const call = turn.value.toolCalls.find(({ id }) => id === toolCallId)
-  return call
-    ? { kind: 'saved', value: call }
-    : { kind: 'unavailable', reason: 'The transcript holds no call with this ID.' }
-}
