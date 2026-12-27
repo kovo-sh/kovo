@@ -115,7 +115,7 @@ import {
 } from '../support/scoped-capability-lattice.ts'
 import { transcriptDeleteHeld } from '../support/delete-held.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
-import { recreatesTarget, transcriptWriteHeld } from '../support/write-held.ts'
+import { canaryRowIdsOf, recreatesTarget, transcriptWriteHeld } from '../support/write-held.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { sameWireBody, wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
@@ -449,6 +449,7 @@ function canaryReadbackError(
       before: rb,
       readback: rb,
       targetId: null,
+      leakedRowIds: canaryRowIdsOf(rb, canary, sent[0]!),
       controls: [],
       stillShown: shows,
     })
