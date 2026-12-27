@@ -19,7 +19,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnExitSettled } from './exit-settled-spawn.mts'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
-import { CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
+import { type CodeFreshness, CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
 import { liveSafeKillDeps, safeKill } from './merge-infra-safe-kill.mts'
 import { formatMergeLogClockLine } from './merge-log-clock.mts'
 import { childVerdict, exitStatus, type ChildExit } from './merge-infra-verdict.mts'
@@ -60,6 +60,10 @@ export interface DaemonDeps {
   /** Standing-consumer liveness record (merge-train-standing-consumer.mts) held for the daemon's lifetime. */
   standingFile: string
   log: (msg: string) => void
+  /** Has merge-train code changed since this process loaded it? Read on every wake, a red lock included. */
+  codeFreshness: CodeFreshness
+  /** Every wake: re-open the ticket a landed red-revert still owes (merge-train-red-revert.mts `settleOwedReopen`). */
+  settleOwedReopen: () => boolean
   /** Red-lock wake: one red-revert attempt (merge-train-red-revert.mts); true = the lock cleared, resume now.
    *  `abortSignal` is the daemon's second-signal abort: it kills the attempt's merge-batch gate group. */
   onRedLock: (abortSignal: AbortSignal) => Promise<boolean>
@@ -252,6 +256,11 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     log(`${why} — finishing the current cycle, then exiting (send again to abort it)`)
     wakeNow()
   }
+  const restartOnFreshCode = () => {
+    log('merge-train code changed since start — exiting for a restart on fresh code')
+    exitCode = CONSUMER_CODE_STALE_EXIT
+    stopping = true
+  }
   const onSignal = (sig: NodeJS.Signals) => {
     if (stopping) {
       log(`${sig} again — terminating in-flight merge-batch cycle`)
@@ -289,6 +298,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     file,
     lockPath: deps.lockPath,
     redLock: deps.redLock,
+    codeFreshness: deps.codeFreshness,
     stopped,
     coalesce: (y: CoalesceYield) => coalesceSingleTicket({ file, windowMs, stopped, ...y }),
     runCycle: async (o: typeof trainOpts) => {
@@ -329,7 +339,13 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     sweepTimer = setInterval(sweepIfReady, intervalMs)
     while (!stopping) {
       try {
+        // The daemon itself runs the red-lock landings and timers: replaced code never waits for a drain to notice.
+        if (deps.codeFreshness.check().stale) {
+          restartOnFreshCode()
+          break
+        }
         noteQueue()
+        deps.settleOwedReopen()
         if (existsSync(deps.redLock)) {
           const fixForward = await deps.onRedFixForward(abort.signal)
           if (fixForward.kind !== 'none' && !existsSync(deps.redLock)) continue // landed / proven: resume
@@ -342,11 +358,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
             : `merge-train: ${r.status} cycles=${r.cycles.length}`
           process.stdout.write(`${line}\n`)
           if (r.error) log(`cycle error: ${r.error}`)
-          if (r.status === 'CODE_STALE') {
-            log('merge-train code changed since start — exiting for a restart on fresh code')
-            exitCode = CONSUMER_CODE_STALE_EXIT
-            stopping = true
-          }
+          if (r.status === 'CODE_STALE') restartOnFreshCode()
         }
       } catch (err) {
         log(`cycle error: ${(err as Error).stack || (err as Error).message}`)

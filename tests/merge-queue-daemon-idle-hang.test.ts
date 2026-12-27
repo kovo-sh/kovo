@@ -17,6 +17,10 @@ import {
   runQueuedDaemon,
   spawnGroup,
 } from '../scripts/lib/merge-queue-consumer.mts'
+import {
+  CONSUMER_CODE_STALE_EXIT,
+  mergeTrainCodePaths,
+} from '../scripts/lib/merge-train-code-freshness.mts'
 import { enqueueBranch, queuePath } from '../scripts/lib/merge-train-queue-store.mts'
 import { overlapSpawn } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
 
@@ -119,6 +123,8 @@ test('the daemon loop keeps cycling past stdout holders, and SIGTERM exits after
       redLock: join(state, 'main-red.lock'),
       standingFile: join(state, 'standing.json'),
       log,
+      codeFreshness: { check: () => ({ stale: false }) },
+      settleOwedReopen: () => true,
       onRedLock: async () => false,
       onRedFixForward: async () => ({ kind: 'none', reason: 'no_lock' }) as const,
       runCycle: runCycle as never,
@@ -179,4 +185,36 @@ test('a relayed check child ends on its own exit with every line read, though a 
   assert.equal(lines.at(-1), 'verdict')
   const [holder = 0] = pidsIn(f.pids)
   assert.ok(alive(holder), 'the descendant still holds the pipe')
+})
+
+test('replaced train code restarts the daemon while main is red, and every wake settles an owed re-open', async t => {
+  const state = mkdtempSync(join(tmpdir(), 'mq-daemon-red-stale-'))
+  t.after(() => rmSync(state, { recursive: true, force: true }))
+  const redLock = join(state, 'main-red.lock')
+  writeFileSync(redLock, 'source=manual\n')
+  const events: string[] = []
+  const code = await runQueuedDaemon(
+    {
+      ...{ repo: state, base: 'main', remoteGate: 'local', push: false, json: false },
+      ...{ interval: 0.05, coalesceMs: 0 },
+    },
+    {
+      lockPath: join(state, 'merge-queue.lock'),
+      redLock,
+      standingFile: join(state, 'standing.json'),
+      log: () => {},
+      codeFreshness: {
+        check: () => (events.length ? { stale: true, old: 'old', new: 'new' } : { stale: false }),
+      },
+      settleOwedReopen: () => (events.push('settle'), true),
+      onRedLock: async () => (events.push('revert'), false),
+      onRedFixForward: async () => ({ kind: 'none', reason: 'no_lock' }) as const,
+      runCycle: async () => assert.fail('nothing lands under a red lock'),
+    },
+  )
+  assert.equal(code, CONSUMER_CODE_STALE_EXIT)
+  assert.deepEqual(events, ['settle', 'revert'])
+  const paths = mergeTrainCodePaths()
+  for (const f of ['main-red-lock-proof.mts', 'merge-infra-verdict.mts', 'merge-status.mts'])
+    assert.ok(paths.includes(`scripts/lib/${f}`), f)
 })

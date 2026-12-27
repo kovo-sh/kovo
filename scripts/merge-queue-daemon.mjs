@@ -52,11 +52,12 @@ import { runConsumeCycle, runQueuedDaemon } from './lib/merge-queue-consumer.mts
 import { formatMergeLogClockLine } from './lib/merge-log-clock.mts'
 import { liveStandingConsumer } from './lib/merge-train-standing-consumer.mts'
 import { queueStandingConsumerPath } from './lib/merge-train-dag-train.mts'
+import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
 import { trainPush } from './lib/merge-train-git-facts.mts'
 import { queuePath, readQueue } from './lib/merge-train-queue-store.mts'
 import { runRollingTrain } from './lib/merge-train-queue.mjs'
 import { acquireConsumerFlock, consumerFlockPath, yieldFastLaneLine } from './lib/merge-train-consumer-flock.mts'
-import { attemptRedRevert, defaultRedRevertDeps } from './lib/merge-train-red-revert.mts'
+import { attemptRedRevert, defaultRedRevertDeps, settleOwedReopen } from './lib/merge-train-red-revert.mts'
 import { readRedRevertRecord, redRevertStatusLine } from './lib/merge-train-red-revert-record.mts'
 import { attemptRedFixForward, defaultRedFixForwardDeps, drainRedFixForward, readRedFixForwardRecord,
   redFixForwardStatusLine } from './lib/merge-train-red-fix-forward.mts'
@@ -368,7 +369,8 @@ export async function main(argv) {
   const onRedFixForward = (abortSignal) => attemptRedFixForward(
     defaultRedFixForwardDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal }))
   const daemonDeps = { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log, onRedLock, onRedFixForward,
-    runCycle: runConsumeCycle }
+    codeFreshness: processCodeFreshness, runCycle: runConsumeCycle,
+    settleOwedReopen: () => settleOwedReopen({ stateDir: p.dir, queueFile: queuePath(), log, now: () => new Date().toISOString() }) }
   if (opts.mode === 'daemon') {
     // Every tick re-syncs the gate unit cache consult latch to the current full-sweep state (closes it once a green run covers main).
     const sweep = await import('./lib/merge-queue-full-sweep-overdue.mts')

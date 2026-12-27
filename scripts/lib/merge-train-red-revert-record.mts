@@ -13,11 +13,12 @@
  * one, so a repeated identical answer keeps backing off (bounded) and is retried once the cause clears.
  */
 import { join } from 'node:path'
+import { writeFileAtomic } from './atomic-write.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import type { MergeOutcomeState } from './merge-train-terminal-state.mts'
 
 export const RED_REVERT_RECORD_FILE = 'red-revert.json'
-export const RED_REVERT_RECORD_SCHEMA = 'kovo.merge-train.red-revert/v1'
+export const RED_REVERT_RECORD_SCHEMA = 'kovo.merge-train.red-revert/v2' // v2: `ticket` is a RevertedTicket
 /** First infra-retry backoff; doubles per consecutive infra retry of the same lock. */
 const RED_REVERT_RETRY_BASE_MS = 60_000
 /** The backoff's bound: a long outage is still re-attempted at least this often. */
@@ -82,6 +83,19 @@ interface Failure<R extends RedRevertFailReason> {
   readonly detail: string
   readonly culprit: string | null
 }
+/** What became of the reverted landing's ticket, which still says `landed` when the revert lands. */
+export type RevertedTicket =
+  | { readonly kind: 'reopened'; readonly branch: string }
+  /** It left `landed` after the bisect mapped it (a new head was queued): nothing to re-open. */
+  | { readonly kind: 'moved_on'; readonly branch: string }
+  /** The queue could not be written: re-opened on a later wake (`settleOwedReopen`), before any other red-revert. */
+  | {
+      readonly kind: 'owed'
+      readonly branch: string
+      readonly sha: string
+      readonly reason: string
+    }
+
 export type RedRevertRecord =
   | (RecordBase & {
       readonly outcome: 'REVERTED'
@@ -89,8 +103,7 @@ export type RedRevertRecord =
       readonly revertBranch: string
       readonly revertSha: string
       readonly landedSha: string
-      /** Re-opened ticket's branch (null: the culprit's ticket left `landed` after the bisect mapped it). */
-      readonly ticket: string | null
+      readonly ticket: RevertedTicket
     })
   | (RecordBase & { readonly outcome: 'FAIL_CLOSED' } & Failure<RedRevertFailReason>)
   /** Killed by the stop signal mid-attempt (`reason`: how it surfaced): no verdict, re-attempted on the next wake. */
@@ -108,6 +121,11 @@ export const infraBackoffMs = (attempt: number) =>
 
 const short = (sha: string) => sha.slice(0, 8)
 
+export function writeRedRevertRecord(stateDir: string, rec: RedRevertRecord): void {
+  const file = join(stateDir, RED_REVERT_RECORD_FILE)
+  writeFileAtomic(file, `${JSON.stringify(rec, null, 2)}\n`, 0o644)
+}
+
 /** The last attempted lock's record (null when none / unreadable: --status shows `-`). */
 export function readRedRevertRecord(stateDir: string): RedRevertRecord | null {
   const text = readFileTextOrNull(join(stateDir, RED_REVERT_RECORD_FILE))
@@ -123,7 +141,7 @@ export function redRevertStatusLine(rec: RedRevertRecord | null): string | null 
   switch (rec.outcome) {
     case 'REVERTED':
       return (
-        `  RED_REVERT_REVERTED culprit=${short(rec.culprit)} ticket=${rec.ticket ?? '-'} ` +
+        `  RED_REVERT_REVERTED culprit=${short(rec.culprit)} ticket=${rec.ticket.kind}:${rec.ticket.branch} ` +
         `revert=${rec.revertBranch}@${short(rec.revertSha)} landed=${short(rec.landedSha)} ${lock}`
       )
     case 'FAIL_CLOSED':
