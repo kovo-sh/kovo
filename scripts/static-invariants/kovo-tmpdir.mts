@@ -28,6 +28,7 @@ const LEASE_SCRIPTS = [
   'scripts/lib/kovo-dispatch-retry.mts',
   'scripts/lib/kovo-dispatch-target-landing.mts',
   'scripts/lib/kovo-dispatch-worker-exec.mts',
+  'scripts/lib/merge-batch-preflight.mts',
   'scripts/lib/pool-remote-gate.mts',
   'scripts/lib/pool-remote-job.mts',
   'scripts/pool-scheduler.mjs',

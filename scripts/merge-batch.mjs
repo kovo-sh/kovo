@@ -51,17 +51,16 @@
  */
 import { spawnSync } from 'node:child_process'
 import { TRAIN_KERNEL_REVIEW_CLI, reviewRangeInChild } from './lib/merge-train-kernel-review-child.mts'
-import { buildTipInChild, resolveManifestConflictInChild } from './lib/merge-train-compose-child.mts'
+import { buildTipInChild } from './lib/merge-train-compose-child.mts'
 import { landingReviewDecision } from './lib/merge-batch-kernel-isolation.mts'
 import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, gateResultOutcome, infraFaultLine, reviewOutcome }
   from './lib/merge-infra-verdict.mts'
-import { createRunState } from './lib/merge-batch-run-state.mts'
-import { settlePreflightViolation } from './lib/merge-batch-preflight-review.mts'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createRunState, short } from './lib/merge-batch-run-state.mts'
+import { createPreflight } from './lib/merge-batch-preflight.mts'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRedWaiver, isWaivedRedLock } from './lib/merge-batch-red-waiver.mts'
 import { clearProvenRedLock } from './lib/main-red-lock-proof.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
-import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { loadPoolConfig, probePool, runRemoteJob } from './pool-scheduler.mjs'
@@ -74,7 +73,7 @@ import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
 import { runSpeculativeBatches, speculatePollMsFromEnv } from './lib/merge-train-speculative.mts'
 import { memberSelector } from './lib/merge-train-speculative-member-union.mts'
 import { writeCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
-import { formatPiggybackEjectLine, leadsFirst, splitPiggybacked } from './lib/merge-batch-piggyback.mts'
+import { formatPiggybackEjectLine, splitPiggybacked } from './lib/merge-batch-piggyback.mts'
 import { recordReviewSkipped, startPostMergeReview } from './lib/post-merge-review.mts'
 import { git } from './lib/merge-batch-git.mts'
 import { DEFAULT_GATE_CMD, announceMainLanding, fastForward, identityEnv, runLandingChecks }
@@ -110,12 +109,8 @@ import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, resolveBatchPush, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
-import { batchConflictMessage, composeConflictMessage } from './lib/merge-conflict-message.mts'
-import { preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
+import { composeConflictMessage } from './lib/merge-conflict-message.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
-import { resolvePending } from './lib/merge-batch-pin.mts'
-import { findStaleReverts, formatStaleRevert } from './lib/stale-revert-guard.mts'
-import { findUnlandedUpstreams, formatUnlandedUpstream } from './lib/unlanded-upstream-guard.mts'
 import { blameBranchDefect } from './lib/merge-batch-defect-blame.mts'
 import { defaultBisectHosts, defaultSoloFanoutHosts, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
 export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
@@ -143,7 +138,6 @@ const ancestry = (repo, a, b) => {
 const landingCommitOf = (repo, sha, ref) =>
   git(repo, ['rev-list', '--first-parent', '--ancestry-path', '--reverse', `${sha}..${ref}`], { allowFail: true })
     .out.split('\n').find(Boolean) || sha
-const short = (sha) => (sha ? sha.slice(0, 8) : '-')
 const slug = (s) => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)
 
 /**
@@ -270,73 +264,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   if (refused) return refused
   const startBase = revParse(repo, opts.base)
   if (!startBase) throw new Error(`base ref '${opts.base}' does not resolve to a commit`)
-  // Superseded-content reverts (stale-revert-guard.mts) and code of an unlanded upstream (unlanded-upstream-guard.mts):
-  // blamed before any gate; a git fault never lands nor blames.
-  const contentClear = (find, format) => (target) => (b) => {
-    return foldInfraVerdict(find({ repo, base: opts.base, target, branch: b.name, tip: b.sha }), {
-      inconclusive: (f, detail) => { fault([b], 'gate', f, detail); return false },
-      conclusive: (found) => {
-        if (!found.length) return true
-        const note = found.map(format).join('; ')
-        say(`merge-batch: ${b.name} ${short(b.sha)} blocked: ${note}`)
-        set(b.name, 'GATE_FAILED', b.sha, note)
-        return false
-      },
-    })
-  }
-  const staleRevertClear = contentClear(findStaleReverts, formatStaleRevert)
-  const upstreamsLanded = contentClear(findUnlandedUpstreams, formatUnlandedUpstream)
-  /** Preflight `names` on `base`: the members that may gate, in compose order; every other one gets its row here. */
-  async function preflight(names, base) {
-    const resolved = resolvePending(names, opts.pins, { ref: opts.base, sha: base }, { set, fault, // pins: claimed SHAs
-      revParse: (ref) => revParse(repo, ref), ancestry: (a, b) => ancestry(repo, a, b) })
-    // Lead (critical / drum) members compose first: a conflicting piggybacked ticket is the one deferred (merge-batch-piggyback.mts).
-    const pending = leadsFirst(resolved.filter(staleRevertClear(base)).filter(upstreamsLanded(base)), rawOpts), ready = []
-    if (!pending.length) return ready
-    const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-pre-'))
-    rmSync(wt, { recursive: true, force: true })
-    try {
-      git(repo, ['worktree', 'add', '--quiet', '--detach', wt, base])
-      for (const b of pending) {
-        const pre = git(wt, ['rev-parse', 'HEAD']).out
-        const pm = await preflightMergeStep({ worktree: wt, base: pre, branch: b, depsSource: repo, env: idEnv,
-          resolve: resolveManifestConflictInChild })
-        if (pm.kind === 'fault') { fault([b], 'preflight_merge', pm.fault, `preflight merge faulted: ${pm.detail}`); continue }
-        if (pm.kind === 'conflict') {
-          const onto = pre === base ? `main ${short(base)}` : 'main or an earlier batch branch'
-          set(b.name, 'CONFLICT_DEFERRED', b.sha, batchConflictMessage(onto, pm.reason))
-          continue
-        }
-        const review = reviewOutcome(await timing.timeAsync(timing.shared, 'preflight_review',
-          () => kernelReview({ repo, worktree: wt, base: pre, branch: b.name })))
-        if (review.kind !== 'pass') {
-          git(wt, ['reset', '--hard', '-q', pre])
-          switch (review.kind) {
-            case 'infra_fault': // the checker never ran (timeout / spawn / no verdict): re-queue, never blame
-              fault([b], 'preflight_review', review.fault, `preflight R3-05 review faulted: ${review.detail}`)
-              continue
-            case 'violation': { // terminal only if it reproduces solo on `base` (`pre` carries earlier siblings)
-              const d = await settlePreflightViolation({ repo, worktree: wt, startBase: base, pre, member: b, env: idEnv,
-                note: review.note, kernelReview })
-              switch (d.kind) {
-                case 'requeue': fault([b], 'preflight_review', d.fault, d.note); break
-                case 'sibling_requeue': fault([b], 'preflight_review', 'no_verdict', d.note, { namesHead: false }); break
-                case 'blocked': set(b.name, d.status, b.sha, d.note); break
-                default: assertNever(d)
-              }
-              continue
-            }
-            default: assertNever(review)
-          }
-        }
-        ready.push(b)
-      }
-    } finally {
-      git(repo, ['worktree', 'remove', '--force', wt], { allowFail: true })
-      rmSync(wt, { recursive: true, force: true })
-    }
-    return ready
-  }
+  const preflight = createPreflight({ repo, opts, rawOpts, idEnv, say, set, fault, timing, kernelReview, revParse, ancestry })
   state.candidates = await preflight(state.order, startBase)
   timing.shared.preflight = now() - t0
 

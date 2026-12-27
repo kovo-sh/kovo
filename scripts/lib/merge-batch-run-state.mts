@@ -12,6 +12,7 @@ import { publishLiveness, unpublishableTickets } from './merge-batch-live-ticket
 import type { MainRedFact } from './merge-batch-main-red.mts'
 import type { HookOutcome } from './merge-batch-publish.mts'
 import { type InfraFault, infraFaultLine, type MergeOutcome } from './merge-infra-verdict.mts'
+import type { TrainKernelReview } from './merge-train-kernel-review.mts'
 import { withQueue } from './merge-train-queue-store.mts'
 
 /** One batch member; `carry`: the synthetic `origin/<base>` member (origin's own landings riding first). */
@@ -86,6 +87,16 @@ export type FaultRow = (
     readonly namesHead?: boolean
   },
 ) => void
+
+/** The R3-05 kernel review of one range (an injected reviewer may answer synchronously: every reader awaits it). */
+export type KernelReview = (r: {
+  readonly repo: string
+  readonly worktree: string
+  readonly base: string
+  readonly branch: string
+}) => Promise<TrainKernelReview>
+
+export const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')
 
 export interface RunState {
   /** The base the next group composes and lands on. */
