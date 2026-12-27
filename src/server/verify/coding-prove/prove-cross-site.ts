@@ -426,6 +426,8 @@ export function kovoCrossSiteApi(
         ) {
           throw misuse('waitForRequest matcher must be a string, RegExp, function, or undefined')
         }
+        if (isPlainObject(options) && Object.hasOwn(options, 'timeoutMs'))
+          throw misuse("crossSite.waitForRequest uses Playwright's { timeout } (ms), not timeoutMs")
         const timeout =
           timeoutOf(options, 'crossSite.waitForRequest').timeout ?? PLAYWRIGHT_DEFAULT_TIMEOUT_MS
         return deps.gate(async () => {

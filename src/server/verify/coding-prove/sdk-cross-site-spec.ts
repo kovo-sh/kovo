@@ -27,6 +27,7 @@ type KovoCrossSiteRoute =
 type KovoCrossSiteRoutes = Record<string, KovoCrossSiteRoute>
 /** One request captured by the host virtual cross-site origin server (masked). */
 interface KovoCrossSiteRequest {
+  /** A string property: read \`r.method\`, not \`r.method()\` (only \`KovoPageRequest\` has the Playwright method). */
   readonly method: string
   readonly url: string
   readonly path: string
@@ -44,7 +45,10 @@ interface KovoCrossSiteOrigin {
   readonly origin: string
   /** Isolated Mode 2 Chromium page seeded with \`user\`'s own cookies (or anonymous when omitted / \`anon\`). */
   newPage(user?: KovoUser | KovoPersonaId): Promise<KovoPage>
-  /** Replay-aware wait: returns an already-captured matching request first, else waits for the next one. */
+  /**
+   * Replay-aware wait: returns an already-captured matching request first, else waits for the next one.
+   * \`options\` is \`{ timeout?: number }\` in ms (not \`timeoutMs\`); on the result \`r.method\` is a property.
+   */
   waitForRequest(
     matcher?: KovoCrossSiteRequestMatcher,
     options?: KovoPageTimeout,
