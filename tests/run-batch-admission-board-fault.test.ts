@@ -136,7 +136,6 @@ test('CLI: a blocked board dir parks the job as ledger_error and admits it once 
     KOVO_POOL_EVENTS_PATH: join(dir, 'pool-events.jsonl'),
     KOVO_COMPUTE_POOL: JSON.stringify([{ name: NODE, host: NODE }]),
     KOVO_POOL_OFF: '',
-    CI: '',
     MARK: join(dir, 'started'),
   })
   const args = ['--pool', 'auto', '--pool-poll-sec', '1', '--jobs-file', jobs]

@@ -27,8 +27,7 @@ const TAG = /LOCAL_DISABLED_FORBID_HEAVY/
 /** The train host: `local` parked, not a placed pool node, with the pool-off override that used to re-open it. */
 function hostEnv(pool = PARKED_POOL): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, KOVO_COMPUTE_POOL: pool, KOVO_POOL_OFF: '1' }
-  for (const k of ['NODE_TEST_CONTEXT', 'KOVO_POOL_REMOTE', 'KOVO_ALLOW_LOCAL_HEAVY', 'CI'])
-    delete env[k]
+  for (const k of ['NODE_TEST_CONTEXT', 'KOVO_POOL_REMOTE', 'KOVO_ALLOW_LOCAL_HEAVY']) delete env[k]
   return env
 }
 

@@ -305,9 +305,9 @@ export function validateDispatchInvocation(input: DispatchPreflightInput): Dispa
     }
   }
   if (opts.help) return { ok: true, summary: { kind: 'help' } }
-  // pool `local` (--pool local, KOVO_POOL_OFF=1, CI) against a parked `local`: fail closed before any brief is read.
+  // pool `local` (--pool local, KOVO_POOL_OFF=1) against a parked `local`: fail closed before any brief is read.
   if (opts.pool === 'local' && ports.localPoolLocked()) {
-    const message = localPoolDisabledMessage('pool local (--pool local / KOVO_POOL_OFF=1 / CI)')
+    const message = localPoolDisabledMessage('pool local (--pool local / KOVO_POOL_OFF=1)')
     return {
       ok: false,
       errors: [

@@ -158,7 +158,6 @@ function deliver(
   const env = {
     ...gitEnv,
     KOVO_POOL_OFF: undefined,
-    CI: undefined,
     KOVO_TMPDIR: root,
     KOVO_STATE_DIR: state,
   }

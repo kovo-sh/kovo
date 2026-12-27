@@ -436,7 +436,7 @@ function planForCwd(cwd, env, deps, external = false) {
 function assertLocalPlacementAllowed(plan, o, env, say) {
   const pinned = localOnlyJobs(plan.jobs)
   if (o.pool !== 'local' && pinned.length === 0) return plan
-  const what = o.pool === 'local' ? 'pool local (--pool local / KOVO_POOL_OFF=1 / CI)' : `local-only job(s) ${pinned.join(', ')}`
+  const what = o.pool === 'local' ? 'pool local (--pool local / KOVO_POOL_OFF=1)' : `local-only job(s) ${pinned.join(', ')}`
   const lock = readLocalPoolLock(env)
   if (lock.kind === 'emergency') say(localEmergencyLine(what))
   if (lock.kind !== 'locked') return plan

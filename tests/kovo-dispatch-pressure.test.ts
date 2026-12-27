@@ -418,7 +418,7 @@ function realHost(t: TestContext) {
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
   writeFileSync(join(root, 'brief.md'), 'Map the module graph and report the seams.\n')
-  const env = hermeticHostEnv(join(root, 'host'), { CI: '' })
+  const env = hermeticHostEnv(join(root, 'host'))
   const s = sandbox(t, root, env)
   overTarget(s)
   const args = (...extra: string[]) => [

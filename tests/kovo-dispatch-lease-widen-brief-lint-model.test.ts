@@ -40,8 +40,7 @@ async function dispatch(t: TestContext, c: Case) {
   const root = mkdtempSync(join(tmpdir(), 'lease-widen-lint-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const env: Record<string, string> = {
-    // CI set would default the pool to `local`, where codex is not attested.
-    ...hermeticHostEnv(join(root, 'host'), { CI: '' }),
+    ...hermeticHostEnv(join(root, 'host')),
     KOVO_WORKTREES_DIR: join(root, 'wts'),
   }
   const state = env.KOVO_STATE_DIR!
