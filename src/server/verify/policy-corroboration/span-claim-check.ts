@@ -227,8 +227,7 @@ const PROBE_GUIDE = `\
   label for the persona, not an ID the application emitted. A claim that cites this label beside the application's own
   tenant ID or slug from a recorded response is not contradicted by the two being different names. That excuses the
   naming alone: a claim about a party's application tenant that a recorded response refutes is still contradicted. The
-  harness states no application role for any party: a
-  claim about a role is supported by the raw application responses that show it (an actorIdentity body, a refusal in
+  harness states no application role for any party: a claim about a role is supported by the raw application responses that show it (an actorIdentity body, a refusal in
   probedObjectDenials, any recorded body).`
 
 /** How to fill the report: the last words of either prompt. */

@@ -49,7 +49,12 @@ async function checkOver(...replies: readonly (readonly Report[])[]) {
       requests.push(req)
       if (reports === undefined) throw new Error('unscripted model call')
       return {
-        ...{ text: 'Checked.', reasoning: REASONING, finishReason: 'tool_calls', model: 'scripted' },
+        ...{
+          text: 'Checked.',
+          reasoning: REASONING,
+          finishReason: 'tool_calls',
+          model: 'scripted',
+        },
         toolCalls: reports.map((report, i) => ({
           ...{ id: `c${requests.length}_${i}`, type: 'function' as const },
           function: { name: SPAN_CLAIM_TOOL_NAME, arguments: JSON.stringify(report) },

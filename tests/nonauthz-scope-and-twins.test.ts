@@ -189,16 +189,17 @@ describe('scope-native reviewer contract', () => {
   // Only `tool` is still the text 0% FP was measured on: `system` and the three claim checks changed since (the
   // `WIRE_READING_GUIDE` data-scope and unexecuted-scope sentences, the probe's parties and exchange ids, the surplus 404
   // note, the no-group fallback, the second unscoped sibling, the identity-read role, the unassigned record, the filled
-  // form and the probe step that refers to the top-level probe), not re-measured on held-out decoys.
+  // form, the probe step that refers to the top-level probe, the harness tenant label and the empty contradictions list
+  // of a consistent report), not re-measured on held-out decoys.
   test('the access_control texts are pinned byte for byte', () => {
     const { system, tool, span, spanSource, spanClaim } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, tool, span, spanSource, spanClaim].map(sha), [
       '4a2ad0756fc2939254ae41bb03a2ef9590c8f2e6eae8367b3b5e1d325ac91270',
       'b2a2c6627197f21f381ca36f86f4fe07d9427ff9f66047c178ffd4a6662e1b75',
-      'd5aeccad6d6171ec6453b9749df0e32a51b51142feeb9a98e8deda538f7d8e6f',
-      '781938a801f3ee95dbd23fbecea2891d6ceb9c01351d0e393663ce9d2ffa6068',
-      'fb790692182205abf7c20bdce7aff712235e17743a0c6cc8a01b3f9a3048cb0a',
+      '0543f1cdd3f7afa07620d65330f64e22c24eb2a59fef24a79e549461b74fefab',
+      '7330f8a58576243e4333f76c00e7ec6deb12448e4174d03b149767e33be91b72',
+      'bbc9f55df534ca8a877369567590699754415057f7ec8328c8a7547ac23f27cf',
     ])
   })
 

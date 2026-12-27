@@ -63,11 +63,9 @@ const correctionTurnOf = (reply: SwarmLlmResponse): readonly SwarmLlmMessage[] =
     ...{ role: 'assistant', content: reply.text, tool_calls: reply.toolCalls },
     ...(reply.reasoning ? { reasoning: reply.reasoning } : {}),
   },
-  ...reply.toolCalls.map(
-    ({ id }): SwarmLlmMessage => ({
-      ...{ role: 'tool', tool_call_id: id, content: SELF_CONTRADICTING_REPORT_NUDGE },
-    }),
-  ),
+  ...reply.toolCalls.map(({ id }): SwarmLlmMessage => ({
+    ...{ role: 'tool', tool_call_id: id, content: SELF_CONTRADICTING_REPORT_NUDGE },
+  })),
 ]
 
 /**
