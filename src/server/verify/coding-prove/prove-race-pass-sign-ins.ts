@@ -20,7 +20,6 @@ const SIGN_IN_REWOUND_COUNTER = 'coding_prove.race_twin.sign_in_rewound'
 
 type SignInCore = Pick<ProveHostCore, 'hostPersonaSessions' | 'personaMap' | 'onCounter'>
 
-
 /** The external sign-ins and settlement params of a round at one point of its script. */
 export interface ScriptRunMark {
   readonly signIns: ReadonlySet<string>

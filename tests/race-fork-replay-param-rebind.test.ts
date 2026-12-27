@@ -30,7 +30,9 @@ describe('a param naming a setup-created id is rebound on each race fork', () =>
         if (twin === 'clean')
           assert.equal(out.reasonCode, 'serial_twin_race_parallel_within_limit', dump)
         assert.ok(!logs.flat().some(h => h.endsWith(' 404')), 'no fork is asked for another id')
-        const paid = logs.map(log => new Set(log.filter(h => h.includes('/pay')).map(h => h.split(' ')[1])))
+        const paid = logs.map(
+          log => new Set(log.filter(h => h.includes('/pay')).map(h => h.split(' ')[1])),
+        )
         const raced = paid.filter(p => p.size > 0)
         assert.ok(raced.length >= 2 && raced.every(p => p.size === 1), dump)
         assert.equal(new Set(raced.flatMap(p => [...p])).size, raced.length, 'one own id per fork')

@@ -13,7 +13,12 @@ import { voucherApp, voucherLab } from './helpers/voucher-race-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-async function prove(t: TestContext, twin: Twin, oracle: string, scriptOf: (second: string) => string) {
+async function prove(
+  t: TestContext,
+  twin: Twin,
+  oracle: string,
+  scriptOf: (second: string) => string,
+) {
   const lab = await voucherLab(t, twin)
   const service: string[] = []
   const second = await listen(t, voucherApp(twin, service))
@@ -45,13 +50,18 @@ describe('a race on a second origin of a forkable lab', () => {
         const { out, lab, service, dump } = await prove(t, twin, oracle, s => race(s))
         assert.equal(out.confirmed, twin === 'vulnerable', dump)
         if (twin === 'clean') assert.match(dump, /serial_twin_race_parallel_within_limit/)
-        assert.ok(service.some(h => h.includes('/pay')), dump)
+        assert.ok(
+          service.some(h => h.includes('/pay')),
+          dump,
+        )
         assert.equal(lab.logs.length, 0, 'no fork is checked out')
         assert.deepEqual(lab.live, [], 'the target itself is never reached')
       })
 
   it('an arm aimed at the target itself is refused unsent', async t => {
-    const { out, counters, lab, dump } = await prove(t, 'vulnerable', 'protocol_state', s => race(s, `''`))
+    const { out, counters, lab, dump } = await prove(t, 'vulnerable', 'protocol_state', s =>
+      race(s, `''`),
+    )
     assert.equal(out.confirmed, false, dump)
     assert.equal(out.reasonCode, 'fork_unavailable', dump)
     assert.ok((counters.get('coding_prove.fork.race_twin_live_refused') ?? 0) > 0, dump)

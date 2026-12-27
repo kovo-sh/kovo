@@ -498,7 +498,9 @@ export function openRoundAuthHandshake(
     const persona = externalPersonaOf(nonEmptyString(label, 'label'))
     if (!sameSignInFlow(signInFlows, persona, raw)) {
       release(persona)
-      throw misuse(`user.loginAs: ${persona} re-signed in with other steps: race twins sign in alike`)
+      throw misuse(
+        `user.loginAs: ${persona} re-signed in with other steps: race twins sign in alike`,
+      )
     }
     const flowHeaders = session.flowHeaders.get(result.jarKey) ?? new Map<string, string>()
     const carrier = projectPersonaCarrier({
