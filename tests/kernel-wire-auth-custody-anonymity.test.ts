@@ -31,6 +31,9 @@ const SHARED = 'wsp-6f1c0e9a7b3d5248'
 type Recording = 'header_plane' | 'custody_only'
 const RECORDINGS: readonly Recording[] = ['header_plane', 'custody_only']
 
+/** Nobody signed in, but the request carried a signed-out visitor's host-stamped jar cookie. */
+const GUEST = 'signed-out-visitor'
+
 const custodyOf = (who: string | null): WireAuthCustodyPlane => {
   const valueHmac = `hmac-${who}` as WireBindingHmac
   return {
@@ -40,9 +43,10 @@ const custodyOf = (who: string | null): WireAuthCustodyPlane => {
       setCookieTransitions: [],
       livenessAblatedAtomHmac: null,
       hostPersonaBinding:
-        who === null
+        who === null || who === GUEST
           ? { kind: 'unbound' }
           : { kind: 'persona', personaHandle: who, atomHmacs: [valueHmac] },
+      ...(who === GUEST ? { guestAtomHmacs: [valueHmac] } : {}),
     },
   }
 }
@@ -279,6 +283,12 @@ describe('existing_entity_anon_mutation: credential-free reads both credential p
     assert.equal(reason('header_plane'), 'control_not_anonymous')
     assert.equal(reason('custody_only'), 'anon_read_not_credential_free')
   })
+  // recall-cf7fe12448: a guest jar clears a public read only; anonymous-write credit stays strictly credential-free.
+  test('a guest-bound write or denied read is never credential-free', () => {
+    const reason = (round: AnonRound) => anonMutationReason('custody_only', round)
+    assert.equal(reason({ writer: GUEST }), 'probe_not_credential_free')
+    assert.equal(reason({ anonReader: GUEST }), 'anon_read_not_credential_free')
+  })
   test('an anonymous outsider read is still no signed-in control', () => {
     const reason = anonMutationReason('custody_only', { outsider: null })
     assert.equal(reason, 'control_not_credentialed')
@@ -297,5 +307,6 @@ describe('hasNoCredential', () => {
     assert.equal(hasNoCredential(fact('sid=a', null)), false)
     assert.equal(hasNoCredential(fact('sid=a', custodyOf(null))), false)
     assert.equal(hasNoCredential(fact(null, custodyOf('a'))), false)
+    assert.equal(hasNoCredential(fact(null, custodyOf(GUEST))), false)
   })
 })

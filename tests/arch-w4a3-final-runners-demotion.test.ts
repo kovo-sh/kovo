@@ -177,7 +177,9 @@ test('BLK-P0 clean twin: a benign in-prefix subfolder (reports -> reports/2024) 
   }
   // Vulnerable twin: the server re-signs a path outside the control prefix -> confirms as a parent-prefix escape.
   const escProbe = presignAt('reports%2F..%2Finvoices', 'invoices', 'esc')
-  const vuln = assessSignedUrlMintDifferential({ control: presignControl(), probe: escProbe })
+  // c60-9845a03f6f: the control key proves no fixed root, so the same folder without `..` must land elsewhere.
+  const plain = presignAt('invoices', 'reports/invoices', 'plain')
+  const vuln = assessSignedUrlMintDifferential({ control: presignControl(), probe: escProbe, ablation: plain })
   assert.equal(vuln.confirmed, true, vuln.reason)
   assert.equal(vuln.evidence.escapeKind, 'parent_prefix_escape')
 })
@@ -185,12 +187,14 @@ test('BLK-P0 clean twin: a benign in-prefix subfolder (reports -> reports/2024) 
 test('BLK-P0: a supplied but unusable in-prefix ablation arm fails closed instead of being skipped', () => {
   const control = presignControl()
   const probe = presignAt('reports%2F..%2Finvoices', 'invoices', 'esc')
-  const ok = assessSignedUrlMintDifferential({ control, probe, ablation: presignAt('reports%2F2024', 'reports/2024', 'abl') })
+  const ok = assessSignedUrlMintDifferential({ control, probe, ablation: presignAt('invoices', 'reports/invoices', 'abl') })
   assert.equal(ok.confirmed, true, ok.reason)
   assert.equal(ok.evidence.ablationVerifiedInPrefix, true)
   for (const ablation of [
     presignAt('reports%2F2024', 'reports/2024', 'abl', { status: 500 }),
     presignAt('reports%2F2024', 'reports/2024', 'abl', { responseBody: '{"ok":true}' }),
+    presignAt('invoices', 'reports/invoices', 'abl', { status: 500 }),
+    presignAt('invoices', 'reports/invoices', 'abl', { responseBody: '{"ok":true}' }),
   ]) {
     const res = assessSignedUrlMintDifferential({ control, probe, ablation })
     assert.equal(res.confirmed, false)

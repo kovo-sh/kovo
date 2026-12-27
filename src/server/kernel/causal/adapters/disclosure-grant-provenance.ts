@@ -7,13 +7,15 @@
  * actor (`GET /api/me -> {"id": ...}`), at any point before the probe, vetoes as `prober_identity_in_window_write`;
  * a value the server volunteered to the actor that an owner exchange also carries vetoes as an unattested link.
  *
- * Principals are sealed bindings (as `runWideMiss` reads them): the probe's, else (not contradicted against the cited
- * victim arm) the owner's, else credential-free public, else a third party only when contradicted against the probe too
- * (an unattributed exchange stays the actor's: fail closed). The cited victim arm is the anchor. No fresh-tenant
- * attestation rides a disclosure request, so the round is always unattested (fail closed). It only ever adds a veto.
+ * Principals are sealed bindings ({@link provenancePrincipal}, which `runWideMiss` shares). The cited victim arm is the
+ * anchor. No fresh-tenant attestation rides a disclosure request, so the round is always unattested (fail closed). It
+ * only ever adds a veto.
  */
 import { evaluateObligationTree } from '../../primitives/obligation-core.ts'
-import { hasNoCredential } from '../../support/request-credentials.ts'
+import {
+  unauthenticatedReadCustody,
+  type UnauthenticatedReadCustody,
+} from '../../support/request-credentials.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -22,23 +24,41 @@ import {
 import {
   foldSealedOutcome,
   outcomeIsClientRejection,
+  outcomeIsRedirect,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
+import type { ThirdTenantControl } from '../cross-tenant-control.ts'
 import { disclosureArms, type ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
+import type { BoundaryDimension } from '../neg-control.ts'
 import { OTHER_PRINCIPAL, primitiveMiss, SAME_PRINCIPAL } from './authz-causal-bridge.ts'
 import { bodyText, sealedResponseJson, type Fail } from './authz-causal-bridge-helpers.ts'
-import type { Citation, CitedBoundary } from './intra-tenant-causal-sealer.ts'
 import { offWireHandleHop, withDecoded } from './off-wire-handle-hop.ts'
 
 const premiseMiss = (reason: string): Fail =>
   primitiveMiss('causal_premise_unmet', 'premise_chain', reason)
 
+/**
+ * The sealer's cited boundary and citation, by the members read here (naming the sealer's own types would close an
+ * import cycle: it settles through the cross-tenant bridge, which reads {@link provenancePrincipal}).
+ */
+type CitedRound =
+  | {
+      readonly dimension: 'cross_tenant'
+      readonly probe: string
+      readonly control: ThirdTenantControl<string>
+      readonly entitlement: { readonly victim: string }
+    }
+  | { readonly dimension: Exclude<BoundaryDimension, 'cross_tenant'> }
+interface ArmCitation {
+  readonly arm: (id: string) => CustodyArm
+}
+
 /** Every arm the disclosure proof cites (the boundary's probe, victim and control, the effect's own reads / plant). */
 function citedArms(
-  b: Extract<CitedBoundary, { readonly dimension: 'cross_tenant' }>,
+  b: Extract<CitedRound, { readonly dimension: 'cross_tenant' }>,
   disclosure: ReadDisclosureEffect,
-  cite: Citation,
+  cite: ArmCitation,
 ): readonly CustodyArm[] {
   const control =
     b.control.kind === 'canonical_op_denied'
@@ -50,17 +70,24 @@ function citedArms(
   ]
 }
 
-/** The veto a confirmed cross-tenant disclosure owes its sealed round (`null`: the wire grants the actor nothing). */
-export function disclosureGrantMiss(
-  b: CitedBoundary,
-  disclosure: ReadDisclosureEffect,
+/**
+ * Whose exchange each arm is, for the grant provenance of a round between `probe` (the actor's) and `owner` (the cited
+ * victim arm, or the entity's create). In order: the actor's own credential; the cited owner arm; a served read no
+ * credential rode (`public`: it contradicts no principal, so it is asked before the owner); what the wire does not
+ * contradict against the owner, then the actor (an unattributed exchange is never a third party: fail closed); then
+ * `public` for a signed-out visitor's host-stamped guest jar, which by now shares no credential value with either, else
+ * `outsider`. A write or a refused hop never reads as public (recall-cf7fe12448).
+ *
+ * A jar is a session: a visitor who redeemed an invite in it reads members' data while still signed out. So a guest-jar
+ * read is public only when every hop nobody signed in sent, not surely after it, was refused or a served read (an
+ * unrefused write or a redirect may have redeemed a grant; the join may itself have minted the jar, so no shared cookie
+ * value is asked for). A read with no credential carries no such state.
+ */
+export function provenancePrincipal(
   p: FactEvidenceProjection,
-  ledger: readonly CustodyArm[],
-  cite: Citation,
-): Fail | null {
-  if (b.dimension !== 'cross_tenant') return null
-  const probe = cite.arm(b.probe)
-  const victim = cite.arm(b.entitlement.victim)
+  probe: CustodyArm,
+  owner: CustodyArm,
+): (arm: CustodyArm) => ProvenanceExchange['principal'] {
   const holds = (
     spec: typeof SAME_PRINCIPAL | typeof OTHER_PRINCIPAL,
     x: CustodyArm,
@@ -70,16 +97,51 @@ export function disclosureGrantMiss(
       arms: { x: x.fact.exchangeId, y: y.fact.exchangeId },
       groups: {},
     }).ok
-  const principal = (arm: CustodyArm): ProvenanceExchange['principal'] =>
-    arm === probe || holds(SAME_PRINCIPAL, arm, probe)
-      ? 'prober'
-      : arm === victim || !holds(OTHER_PRINCIPAL, arm, victim)
-        ? 'owner'
-        : hasNoCredential(arm.fact)
-          ? 'public'
-          : holds(OTHER_PRINCIPAL, arm, probe)
-            ? 'outsider'
-            : 'prober'
+  const hasProjectedCustody = p.facts.some(f => f.wireAuthCustody !== null)
+  const answerOf = (arm: CustodyArm): 'refused' | 'served_read' | 'may_act' => {
+    const outcome = foldSealedOutcome(p.view, arm.ref)
+    if (outcome.kind === 'unsealed') return 'may_act'
+    if (outcomeIsClientRejection(outcome.outcome)) return 'refused'
+    const op = p.view.decodedOperation(arm.ref)
+    return op.ok && op.value.isReadOperation && !outcomeIsRedirect(outcome.outcome)
+      ? 'served_read'
+      : 'may_act'
+  }
+  const visitorActs = p.facts
+    .filter(f => f.canonicalActor === null)
+    .map(p.arm)
+    .filter(arm => arm === null || answerOf(arm) === 'may_act')
+  const readCustody = (arm: CustodyArm): UnauthenticatedReadCustody => {
+    if (answerOf(arm) !== 'served_read') return 'credentialed'
+    const custody = unauthenticatedReadCustody(arm.fact, hasProjectedCustody)
+    return custody === 'guest_bound' &&
+      visitorActs.some(act => act === null || p.view.order(arm.ref, act.ref) !== 'before')
+      ? 'credentialed'
+      : custody
+  }
+  return arm => {
+    if (arm === probe || holds(SAME_PRINCIPAL, arm, probe)) return 'prober'
+    if (arm === owner) return 'owner'
+    const anon = readCustody(arm)
+    if (anon === 'credential_free') return 'public'
+    if (!holds(OTHER_PRINCIPAL, arm, owner)) return 'owner'
+    if (!holds(OTHER_PRINCIPAL, arm, probe)) return 'prober'
+    return anon === 'guest_bound' ? 'public' : 'outsider'
+  }
+}
+
+/** The veto a confirmed cross-tenant disclosure owes its sealed round (`null`: the wire grants the actor nothing). */
+export function disclosureGrantMiss(
+  b: CitedRound,
+  disclosure: ReadDisclosureEffect,
+  p: FactEvidenceProjection,
+  ledger: readonly CustodyArm[],
+  cite: ArmCitation,
+): Fail | null {
+  if (b.dimension !== 'cross_tenant') return null
+  const probe = cite.arm(b.probe)
+  const victim = cite.arm(b.entitlement.victim)
+  const principal = provenancePrincipal(p, probe, victim)
   const planes = new Map(ledger.map(arm => [arm, sealedResponseJson(p, arm)] as const))
   // A repeated JSON key folds a leaf away (an actor identity value may hide there): the round is unsealable.
   if ([...planes.values()].some(j => j.kind === 'repeated_key'))

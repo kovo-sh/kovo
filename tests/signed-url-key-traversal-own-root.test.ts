@@ -101,18 +101,39 @@ test('TP twin: a control folder named like the bucket never shortens the root', 
   )
 })
 
-test('TP twin: a control value found twice, or not at all, keeps the whole control folder as the boundary', () => {
-  const sibling = mint('../u-77/docs', 'docs/u-77/docs/file.txt')
-  assertEscape(mint('docs', 'docs/u-41/docs/file.txt'), sibling)
-  const rewritten = mint('../u-77/docs', 'u-77/documents/file.txt')
-  assertEscape(mint('docs', 'u-41/documents/file.txt'), rewritten)
+// c60-9845a03f6f: no fixed root is shown, so spelling alone never confirms; the probe without its `..` decides.
+const assertNeedsPlainArm = (control: Mint, probe: Mint, plain: Mint) => {
+  const alone = assess(control, probe)
+  assert.equal(alone.confirmed, false, `${probe.folder} -> ${probe.keys}: ${alone.reason}`)
+  assert.equal(alone.rejectedBy, 'signed_url_ablation_unusable', probe.folder)
+  const bound = assess(control, probe, plain)
+  assert.equal(bound.confirmed, true, `${probe.folder} -> ${probe.keys}: ${bound.reason}`)
+  assert.equal(bound.evidence.escapeKind, 'parent_prefix_escape', probe.folder)
+}
+
+test('TP twin: a control value found twice, or not at all, confirms once the plain folder lands deeper', () => {
+  assertNeedsPlainArm(
+    mint('docs', 'docs/u-41/docs/file.txt'),
+    mint('../u-77/docs', 'docs/u-77/docs/file.txt'),
+    mint('u-77/docs', 'docs/u-41/u-77/docs/file.txt'),
+  )
+  assertNeedsPlainArm(
+    mint('docs', 'u-41/documents/file.txt'),
+    mint('../u-77/docs', 'u-77/documents/file.txt'),
+    mint('u-77/docs', 'u-41/u-77/documents/file.txt'),
+  )
 })
 
-test('TP twin: a control value at the very start of the key shows no root, so its folder stays the boundary', () => {
-  assertEscape(mint('docs', 'docs/file.txt'), mint('../archive', 'archive/file.txt'))
-  assertEscape(
+test('TP twin: a control value at the very start of the key confirms once the plain folder lands deeper', () => {
+  assertNeedsPlainArm(
+    mint('docs', 'docs/file.txt'),
+    mint('../archive', 'archive/file.txt'),
+    mint('archive', 'docs/archive/file.txt'),
+  )
+  assertNeedsPlainArm(
     mint('u-41/docs', 'u-41/docs/file.txt'),
     mint('u-41/../u-77/docs', 'u-77/docs/file.txt'),
+    mint('u-77/docs', 'u-41/u-77/docs/file.txt'),
   )
 })
 
@@ -132,4 +153,11 @@ test('ablation: only an arm inside the control folder binds the escape', () => {
   const laundered = assess(OWN, probe, mint('u-77/docs', 'u-77/docs/file.txt'))
   assert.equal(laundered.confirmed, false, laundered.reason)
   assert.equal(laundered.rejectedBy, 'signed_url_ablation_escaped')
+})
+
+test('ablation: a fixed root keeps confirming beside the probe request without its `..`', () => {
+  const probe = mint('../u-77/docs', 'u-77/docs/file.txt')
+  // It stays in the caller root `u-41`, although outside the folder `u-41/docs` the control chose.
+  const inRoot = assess(OWN, probe, mint('u-77/docs', 'u-41/u-77/docs/file.txt'))
+  assert.equal(inRoot.confirmed, true, inRoot.reason)
 })

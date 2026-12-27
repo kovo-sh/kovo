@@ -283,7 +283,10 @@ export function latestFsSentinel(state: RoundState): FsSentinelRecord {
   )
 }
 
-/** Attest the sentinel's write-drop directory listing (name + content SHA-256) at the next host seq. */
+/**
+ * Attest the sentinel's write-drop directory listing (name + content SHA-256) at the next host seq. The sentinel's first
+ * listing enters `state.mints` under a handle the script never sees, so the round's `mintKinds` carry the kind.
+ */
 export function snapshotFsSentinel(
   state: RoundState,
   rec: FsSentinelRecord,
@@ -311,6 +314,10 @@ export function snapshotFsSentinel(
   }
   const entries = [...tree.entries]
   const snap: FsDropListing = { seq: ++state.seq, atMs: tree.atMs, entries }
+  if (rec.snapshots.length === 0) {
+    const handle = mintHandle('')
+    state.mints.set(handle, { handle, kind: 'fsSnapshot', plaintext: handle })
+  }
   rec.snapshots.push(snap)
   return Object.freeze({ seq: snap.seq, entries: entries.length })
 }

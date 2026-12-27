@@ -44,6 +44,7 @@ import {
   pathSegmentsOf,
   requestTargetsOf,
 } from './prove-request-targets.ts'
+import { responseShows } from './prove-tenancy-standing.ts'
 
 /** The host mint fields the PRG binding reads: the opaque handle the script sent and its substituted plaintext. */
 interface SeedMint {
@@ -291,10 +292,10 @@ function prgSetupsOf<E extends RecordedProveExchange>(
 }
 
 /**
- * The latest owner PRG setup before `probe` whose planted value `probe`'s own answer shows (never one the probe sent
- * itself), or `undefined`. Whether an owner readback was a flash replay does not matter here: a flash lives in the
- * owner's session, so another persona served the value was served stored state. An anchor for a standing settlement
- * only (`prove-tenancy-standing.ts`), never for a confirmation.
+ * The latest owner PRG setup before `probe` whose planted value `probe`'s own answer shows ({@link responseShows}: its
+ * text or a decoded binary export; never one the probe sent itself), or `undefined`. Whether an owner readback was a
+ * flash replay does not matter here: a flash lives in the owner's session, so another persona served the value was
+ * served stored state. An anchor for a standing settlement only (`prove-tenancy-standing.ts`), never for a confirmation.
  */
 export function redirectSetupShownIn<E extends RecordedProveExchange, M extends SeedMint>(
   exchanges: readonly E[],
@@ -302,7 +303,7 @@ export function redirectSetupShownIn<E extends RecordedProveExchange, M extends 
   probe: E,
 ): { readonly setup: E; readonly mint: M } | undefined {
   return mints
-    .filter(m => !requestCarries(probe, m) && probe.responseBody.includes(m.plaintext))
+    .filter(m => !requestCarries(probe, m) && responseShows(probe, m.plaintext))
     .flatMap(mint => prgSetupsOf(exchanges, mint).map(setup => ({ setup, mint })))
     .filter(({ setup }) => setup.seq < probe.seq && setup.actorPersona !== probe.actorPersona)
     .at(-1)

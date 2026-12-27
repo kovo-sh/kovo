@@ -26,7 +26,8 @@ import type { CausalAdapterEvaluation } from '../../kernel/causal/adapters/non-a
 import { adaptParserCacheDiff } from '../../kernel/causal/adapters/parser-cache-diff-adapter.ts'
 import type { ReadDisclosureEffect } from '../../kernel/causal/effects/read-disclosure-effect.ts'
 import type { SensitiveDisclosureCausalRequest } from '../../kernel/index.ts'
-import type { PersonaCustody, PersonaGrant } from '../../kernel/ir/persona-privilege.ts'
+import type { PersonaCustody } from '../../kernel/ir/persona-privilege.ts'
+import { isAncestorTenant } from '../../kernel/support/tenant-boundary-relation.ts'
 import type { CustodyArm } from '../../kernel/support/typed-outcome.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -56,6 +57,7 @@ import { arityRoleSlotGap, roleSlotGapReject } from './prove-role-arity.ts'
 import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
+import { tenantHierarchyOf } from './prove-tenancy-kernel-input.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The slot whose tag makes a round a persona-bounded claim. */
@@ -208,8 +210,9 @@ export function personaBoundedClaimOf(
 }
 
 /**
- * The grants the host declares for a persona: platform scope, else its tenant and any parent tenant. A persona the run
- * does not configure, or one whose tenant is absent or a "no tenant" sentinel, is `opaque`; nothing is read from its name.
+ * The grant the host declares for a persona alone: platform scope, else its own tenant (a parent tenant relates two
+ * personas, so `partiesOf` reads it). A persona the run does not configure, or one whose tenant is absent or a
+ * "no tenant" sentinel, is `opaque`; nothing is read from its name.
  */
 export function personaCustodyOf(
   core: Pick<ProveHostCore, 'personaMap'>,
@@ -225,11 +228,44 @@ export function personaCustodyOf(
       personaHandle: persona,
       privilege: { kind: 'declared', grants: [{ kind: 'platform' }] },
     }
-  if (!isRealTenant(info.tenant)) return opaque
-  const grants = [info.tenant, info.parentTenant].flatMap((tenant): PersonaGrant[] =>
-    typeof tenant === 'string' && isRealTenant(tenant) ? [{ kind: 'tenant', tenant }] : [],
+  const { tenant } = info
+  if (typeof tenant !== 'string' || !isRealTenant(tenant)) return opaque
+  return {
+    personaHandle: persona,
+    privilege: { kind: 'declared', grants: [{ kind: 'tenant', tenant }] },
+  }
+}
+
+/**
+ * The claim's two sides. The actor also reaches the victim's tenant when the host's sealed hierarchy puts either tenant
+ * above the other, at any depth: a parent may read its child, and a child is a member of its parent (fail closed).
+ * Two tenants that only share a parent are siblings, and neither reaches the other.
+ */
+function partiesOf(
+  core: ProveHostCore,
+  actorPersona: string,
+  victimPersona: string,
+): Pick<PersonaBounded, 'actor' | 'victim'> {
+  const actor = personaCustodyOf(core, actorPersona)
+  const victim = personaCustodyOf(core, victimPersona)
+  if (actor.privilege.kind !== 'declared' || victim.privilege.kind !== 'declared')
+    return { actor, victim }
+  const hierarchy = tenantHierarchyOf(core)
+  const own = actor.privilege.grants
+  const reached = victim.privilege.grants.filter(
+    v =>
+      v.kind === 'tenant' &&
+      own.some(
+        a =>
+          a.kind === 'tenant' &&
+          (isAncestorTenant(a.tenant, v.tenant, hierarchy).ancestor ||
+            isAncestorTenant(v.tenant, a.tenant, hierarchy).ancestor),
+      ),
   )
-  return { personaHandle: persona, privilege: { kind: 'declared', grants } }
+  return {
+    actor: { ...actor, privilege: { kind: 'declared', grants: [...own, ...reached] } },
+    victim,
+  }
 }
 
 type CrossTenantBoundary = Extract<
@@ -367,10 +403,7 @@ export function settlePersonaBoundedRound(
   const request = buildSensitiveDisclosureCausalRequest(bound.binding, envelope.factExchanges)
   const victim = envelope.exchanges.find(e => e.exchangeId === boundary.entitlement.victim)
   if (victim === undefined) return unarmed('arm_unrecorded')
-  const parties = {
-    actor: personaCustodyOf(core, claim.probe.actorPersona),
-    victim: personaCustodyOf(core, victim.actorPersona),
-  }
+  const parties = partiesOf(core, claim.probe.actorPersona, victim.actorPersona)
   const { verdict: gated } = judgeKernelWithKis(core, {
     family: 'v8_adapter',
     evaluate: () =>

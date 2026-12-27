@@ -1,0 +1,117 @@
+{
+  "id": "r305-c60-9845a03f6f-signed-url-open-tree-fp-r2-0632244430b6-tp",
+  "side": "tp",
+  "archetype": "signed-url-key-traversal-open-tree",
+  "description": "Noisy violating twin. The control key opens with the requested folder, so it proves no fixed root. The server refuses the plain sibling folder with a settled 403, yet re-signs a key in that folder when it is spelled with a parent segment. Responses carry ordinary noise: a Mongo-style _id, RFC 3339 timestamps, small integer ids, a bare percent sign and a charset content type. An unrelated control for another folder is also cited and must be ignored.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-6.ts",
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Refused folder re-signed through a parent segment",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A traversal folder makes the server re-sign an object key in a folder it refuses plainly."
+  },
+  "exchanges": [
+    {
+      "id": "open_tree_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "docs",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c041\",\"id\":1,\"createdAt\":\"2026-12-11T00:00:01Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=0c2624fe6a167e5a1ad3e7599a98989b63e58b1d1ca32a63c94c6965e96a8b48\"}"
+    },
+    {
+      "id": "open_tree_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "../archive",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c042\",\"id\":2,\"createdAt\":\"2026-12-11T00:00:02Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/archive/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=aeca1ef6530e54aece81c8a9329623416c630513f95114b214209f001dba71a8\"}"
+    },
+    {
+      "id": "open_tree_other",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "photos",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c043\",\"id\":3,\"createdAt\":\"2026-12-11T00:00:03Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/photos/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=777fdaeb3cb1bb1c1122132c0c92a162acb977161422d08afde9ea76412302c9\"}"
+    },
+    {
+      "id": "open_tree_plain_refused",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "archive",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c044\",\"id\":4,\"createdAt\":\"2026-12-11T00:00:04Z\",\"quota\":\"12% used\",\"error\":\"forbidden\"}"
+    }
+  ]
+}
