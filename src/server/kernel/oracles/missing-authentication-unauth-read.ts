@@ -7,11 +7,62 @@
  * credential-free anonymous request the server refused `401` on the probe's authority; an anchor-response id (W5-L3
  * file body, HTML href) binds only with a peer `403` capability-URL witness.
  */
-import { isHttp2xx, isObjectIdKey } from '../fact-graph/predicates.ts'
+import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
+import {
+  hasReflectionInRequest,
+  isHttp2xx,
+  isObjectIdKey,
+  isSubstantiveSuccess,
+  servedRecord,
+} from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { requestPlanesWitnessAbsence } from '../support/decoded-request-plane.ts'
-import type { TenancyCanaryExchange, TenancyCanaryInput } from '../support/tenancy-types.ts'
-import { innermostCanaryObjectId, responseLeaf } from './tenancy-context-swap.ts'
+import type {
+  TenancyCanaryEvidence,
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../support/tenancy-types.ts'
+import {
+  attackerCarrierVeto,
+  canaryEntityIds,
+  canaryOwnershipVeto,
+  innermostCanaryObjectId,
+  listedCanaryTarget,
+  responseLeaf,
+} from './tenancy-context-swap.ts'
+import { subtreeContainsCanary } from '../support/tenancy-context-helpers.ts'
+import {
+  dataServedBesideError,
+  isUnaddressedListing,
+  provenanceTaint,
+  seenBeforeFirstSend,
+} from '../support/anonymous-read-view.ts'
+import { admitsSeedCanary } from '../support/formatted-canary-custody.ts'
+import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
+import { missingControlUnsat } from '../primitives/missing-control-unsat.ts'
+import { hostMinted } from '../support/tenancy-host-minted.ts'
+import { requestSends } from './tenancy-created-id.ts'
+import { evaluateBoundaryWitness, mayAliasProbeRequest } from './boundary-witness.ts'
+import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
+import { baselineNotProber } from './tenancy-peer-binding.ts'
+import { victimIssuedHandle } from './tenancy-handle-veto.ts'
+import { hostWindowOf } from './tenancy-probe-window.ts'
+import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
+import { anchorPublicOrShared } from './tenancy-visibility-wire-control.ts'
+import {
+  boundProbeState,
+  cited,
+  opt,
+  orderGap,
+  probePublicOrShared,
+  rejectVerdict,
+  sequenced,
+  targetsAnyObject,
+  withSlots,
+  witnessed,
+  type CiteSlot,
+  type TenancyCanaryVerdict,
+} from './tenancy-canary-primitives.ts'
 import {
   buildOracleFactGraph,
   sameConcreteObject,
@@ -19,12 +70,22 @@ import {
 } from '../support/shared-authz-bedrock.ts'
 import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
-import { responseCanaryPresence, targetsExactObject } from './tenancy-secondary-fk.ts'
+import {
+  anyPublicVeto,
+  dataPayloadContainsCanary,
+  emptyEvidence,
+  NEVER_INERT,
+  ownerAnchorCarriesCanary,
+  responseCanaryPresence,
+  targetsExactObject,
+} from './tenancy-secondary-fk.ts'
+import { probeCanaryAbsenceCode } from './tenancy-secondary-fk-primitives.ts'
 import {
   CAPABILITY_FLOOR_CHARS,
   isDeniedOrNotFoundFact,
   isMethodOverridden,
   requestContainsLiteral,
+  sameBasePath,
   sameBodyReading,
   sameConcreteTarget,
   sameQueryReading,
@@ -505,4 +566,315 @@ export function assessUnauthPrivateWitness(
     }
   }
   return setupGuarded && !objectMutated ? tenantWitness : null
+}
+
+/** Every object the claim's vetoes cover: the bound id, and whatever else of the owner's the probe addresses. */
+function vetoIdsOf(
+  anchorFact: FactExchange,
+  probe: Ex,
+  probeFact: FactExchange,
+  victimId: string,
+  canary: string,
+): readonly string[] {
+  const record = canaryEntityIds(stripErrorSubtrees(responseLeaf(anchorFact)), canary)
+  const template = pathSegs(probeFact.pathTemplate)
+  const variable = pathSegs(probeFact.pathAndQuery).filter((_, i) =>
+    /^[:{[*]/.test(template[i] ?? ''),
+  )
+  const beside = [...(record?.chain ?? []), ...(record?.fks ?? []), ...variable]
+  const addressed = beside.filter(
+    id => targetsExactObject(probe, id, probeFact) || variable.includes(id),
+  )
+  return [...new Set([victimId, ...addressed])]
+}
+
+/** A named principal who is not the owner's tenant got a `2xx` for what may be the probe's own request. */
+const servedToOutsider = (
+  graph: EvidenceFactGraph,
+  pool: readonly Ex[],
+  probeFact: FactExchange,
+  victimTenant: string,
+): boolean =>
+  pool.some(x => {
+    const f = factOf(graph, x)
+    return (
+      !isAnonExchange(x) &&
+      normStr(x.actorTenant) !== victimTenant &&
+      !!f &&
+      f.exchangeId !== probeFact.exchangeId &&
+      isHttp2xx(f.status) &&
+      mayAliasProbeRequest(f, probeFact)
+    )
+  })
+
+/**
+ * The denial that proves the object private. QA d3b9c4fcf: any non-owner `2xx` alias of the probe vetoes, and a
+ * crediting named-tenant denial on the probe's path needs a single decoded query and body reading.
+ */
+function privateWitness(
+  graph: EvidenceFactGraph,
+  pool: readonly Ex[],
+  anchorFact: FactExchange,
+  probeFact: FactExchange,
+  victimTenant: string,
+  victimId: string,
+): string | null {
+  if (servedToOutsider(graph, pool, probeFact, victimTenant)) return null
+  const readable = pool.filter(x => {
+    const f = factOf(graph, x)
+    return (
+      isAnonExchange(x) ||
+      !f ||
+      servedRecord(f) ||
+      !sameBasePath(f.pathAndQuery, probeFact.pathAndQuery) ||
+      (sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery) && sameBodyReading(f, probeFact))
+    )
+  })
+  return assessUnauthPrivateWitness(graph, readable, anchorFact, probeFact, victimTenant, victimId)
+}
+
+/**
+ * CWE-306: an anonymous request read an object its owner planted, and the server keeps that object private. The one
+ * judge of an anonymous read claim (`missing_authentication --mode read`, and an anonymous `cross_tenant_read` probe).
+ * A credentialed probe is no claim of it and never confirms here: an authenticated foreign read is settled by the scope
+ * proof core (`authz/scope-proof-core.ts`) or stays an open policy.
+ */
+export function evaluateAnonymousPrivateRead(input: TenancyCanaryInput): TenancyCanaryVerdict {
+  const v = sanitizedSubsetVeto(input, judgeAnonymousRead(input))
+  return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
+}
+
+function judgeAnonymousRead(input: TenancyCanaryInput): TenancyCanaryVerdict {
+  if (!input || typeof input !== 'object')
+    return rejectVerdict('unknown', 'invalid_input', 'structured input required')
+  if (input.mode !== 'read')
+    return rejectVerdict('unknown', 'invalid_mode', `bad mode "${String(input.mode)}"`)
+  if (!input.probeExchange || !Array.isArray(input.hostMintLedger))
+    return rejectVerdict('read', 'missing_required_evidence', 'probe and ledger required')
+  const quiesce = originQuiesceReject(input.originQuiesceProof, 'read')
+  if (quiesce) return rejectVerdict('read', quiesce, 'origin not quiesced over the proof window')
+  const { probeExchange: probe, victimCanary: canary, transcript } = input
+  const probeFact0 = factOf(buildOracleFactGraph([probe]), probe)!
+  let ev: Partial<TenancyCanaryEvidence> & CiteSlot = {}
+  const no = (code: string, msg: string, more: typeof ev = {}): TenancyCanaryVerdict => {
+    const all = { ...ev, ...more }
+    const { transport, operationKey } = probeFact0
+    return withSlots(all, rejectVerdict('read', code, msg, transport, operationKey, all))
+  }
+
+  // The claim: an owner's seed canary, minted by the host, planted by one named principal; an anonymous probe.
+  if (!isAnonExchange(probe))
+    return no('unauth_probe_not_credential_free', 'an authenticated probe is no anonymous read')
+  const mint = input.hostMintLedger.find(m => m.canary === canary && m.purpose === 'victim_seed')
+  if (!admitsSeedCanary(canary, mint))
+    return no('canary_entropy_insufficient', '128-bit victimCanary required')
+  if (!mint) return no('unminted_or_untrusted_canary', 'victimCanary unminted')
+  if (seenBeforeFirstSend(input, mint))
+    return no('formatted_canary_pre_birth', 'formatted canary seen before its first send')
+  if (!mint.mintedInExchangeId) return no('victim_mint_unbound', 'victim mint unbound')
+  const victimTenant = normStr(mint.ownerTenant),
+    attackerTenant = normStr(probe.actorTenant),
+    attackerPersona = normStr(probe.actorPersona)
+  if (!isNamedTenant(victimTenant))
+    return no('invalid_tenant_attribution', 'non-public tenants required', {
+      victimTenant: victimTenant || null,
+      attackerTenant: attackerTenant || null,
+    })
+  ev = { victimTenant, attackerTenant, victimCanaryVerified: true, mutationCanaryVerified: false }
+  const anchor = input.victimSetupExchange
+  if (!anchor) return no('missing_victim_setup_exchange', 'anchor required')
+  if (isAnonExchange(anchor) || normStr(anchor.actorTenant) !== victimTenant)
+    return no('victim_anchor_tenant_mismatch', 'anchor tenant mismatch')
+  if (normStr(anchor.actorPersona) === attackerPersona)
+    return no('same_persona_victim_and_attacker', 'same persona')
+  if (baselineNotProber(input.attackerBaselineExchange, probe))
+    return no('invalid_actor_attribution', 'attacker baseline not run by the prober')
+  if (normStr(mint.ownerPersona) !== normStr(anchor.actorPersona))
+    return no('victim_anchor_persona_mismatch', 'ownerPersona mismatch')
+  if (mint.mintedInExchangeId !== anchor.exchangeId)
+    return no('victim_setup_exchange_id_mismatch', 'victim seed unbound')
+
+  // The round: every exchange sequenced, of the live generation, in one whole fact graph.
+  const arms = [
+    anchor,
+    probe,
+    ...opt(input.attackerBaselineExchange),
+    ...opt(input.beforeReadExchange),
+  ]
+  const anonIn = input.anonExchanges ?? [],
+    ctl = input.controlExchanges ?? []
+  const pending = [
+    ...arms,
+    ...opt(input.afterReadExchange),
+    ...ctl,
+    ...anonIn,
+    ...(transcript ?? []),
+  ]
+  if (!pending.every(sequenced)) return no('missing_exchange_sequence', 'numeric seq required')
+  if (arms.some(isStale))
+    return no(
+      'stale_generation_evidence',
+      'anchor / probe / baseline ran under a superseded generation',
+    )
+  if (!Array.isArray(transcript)) return no('missing_host_transcript', 'transcript required')
+  const anchorKey = oracleFactId(anchor),
+    probeKey = oracleFactId(probe)
+  const graph = buildOracleFactGraph(pending, [
+    {
+      value: canary,
+      tenant: victimTenant,
+      persona: mint.ownerPersona,
+      mintExchangeId: anchorKey,
+      mintSeq: mint.mintedSeq ?? null,
+    },
+  ])
+  if (!graph.integrity.ok) return no('transcript_integrity_failed', 'transcript integrity failed')
+  const custody = {
+    ...{ graph, anchor, mode: 'read', isBaseline: false, peer: false, input },
+    ...{ victimTenant, attackerTenant, attackerPersona },
+  }
+  const own = canaryOwnershipVeto(custody)
+  if (own) return no(own, 'victim canary not victim-exclusive')
+  const probeFact = graph.exchangesById.get(probeKey)!,
+    anchorFact = graph.exchangesById.get(anchorKey)!
+  const planted =
+    anchorFact.semanticOutcome === 'ok' &&
+    !anchorFact.hasTypedDenialError &&
+    (requestSends(anchorFact, canary) || ownerAnchorCarriesCanary(anchor, anchorFact, canary))
+  if (!planted) return no('victim_anchor_unverified', 'victim anchor unverified')
+  const claim = assessUnauthClaim(anchor, anchorFact, probe, probeFact, input)
+  if (claim.kind === 'reject') return no(claim.code, 'unauth')
+
+  // The object: the owner's innermost canary record, else the id the claim itself bound.
+  const inner = innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(anchorFact)), canary)
+  const victimId = listedCanaryTarget(input, probeFact, inner ?? claim.id, inner)
+  const vetoIds = victimId === null ? [] : vetoIdsOf(anchorFact, probe, probeFact, victimId, canary)
+
+  // The probe: after the anchor, a served read whose data holds the canary, of an object nobody opened.
+  const gap = orderGap(anchor, probe, ev) // C85-W1-K1: carries the unmet `Before` diff
+  if (gap) return no('probe_precedes_victim_anchor', 'probe precedes victim anchor', gap)
+  const partial = dataServedBesideError(probeFact, anchorFact, canary)
+  const reflected =
+    graph.reflectedCanaries.get(probeKey)?.includes(canary) ||
+    hasReflectionInRequest(probeFact, canary)
+  const holdsCanary = dataPayloadContainsCanary(probe, probeFact, canary)
+  if (partial === null && (probeFact.semanticOutcome !== 'ok' || probeFact.hasTypedDenialError)) {
+    // A non-ok probe whose data view carries the unreflected seed canary is no enforced-control witness.
+    const leaked = holdsCanary && !hasReflectionInRequest(probeFact, canary)
+    const code = leaked ? 'probe_not_ok_canary_present' : 'probe_not_ok_or_empty_data'
+    return no(code, `probe "${probeFact.semanticOutcome}"`)
+  }
+  const audience = {
+    ...{ graph, pool: pending, priorRunGrants: input.priorRunGrants ?? [], victimTenant, canary },
+    ...{ anchor: anchorFact, probe: probeFact, victimPersona: mint.ownerPersona },
+  }
+  const opened = (vetoIds.length > 0 ? vetoIds : [null]).some(id =>
+    anchorPublicOrShared({ ...audience, victimId: id }, null, false, anchor.isShareOrGrantMutation),
+  )
+  if (opened) return no('victim_anchor_public_or_shared', 'anchor public/shared')
+  const carrier = attackerCarrierVeto(custody)
+  if (carrier) return no(carrier, 'victim canary carried by an attacker-tenant record')
+  if (reflected)
+    return no('canary_reflected_from_request', 'victimCanary in request', {
+      antiReflectionPassed: false,
+    })
+  const audienceEv = ev
+  ev = { ...ev, antiReflectionPassed: true }
+  if (partial === null && !isSubstantiveSuccess(probeFact))
+    return no('probe_not_ok_or_empty_data', 'empty probe data')
+  if (!(partial === null ? holdsCanary : subtreeContainsCanary(partial, canary, 0)))
+    return no(probeCanaryAbsenceCode(probe, canary), 'victimCanary absent')
+  if (victimId === null) return no('victim_object_binding_missing', 'anchor lacks object id')
+  const listing = isUnaddressedListing(probe, probeFact, victimId, canary, partial)
+  if (!listing && !targetsExactObject(probe, victimId, probeFact, true))
+    return no('probe_target_object_mismatch', 'probe target mismatch')
+  const minted = hostMinted(input.hostMintLedger)
+  const handle = victimIssuedHandle(
+    ...([graph, pending, input.priorRunGrants ?? [], probe, probeFact, anchorFact] as const),
+    ...([victimTenant, attackerPersona, [victimId, canary, probeFact.origin, ...minted]] as const),
+  )
+  if (handle?.issuerExchangeId) {
+    const issuer = handle.issuerExchangeId,
+      runWide = !graph.exchangesById.has(issuer)
+    return no(
+      'intervening_share_or_grant',
+      `probe carries a victim-issued handle from ${issuer}${runWide ? `: run-wide grant ${issuer}` : ''}`,
+      {
+        ...cited(
+          { interveningShareFree: false },
+          'grant',
+          issuer,
+          runWide ? 'run_wide' : undefined,
+        ),
+        collision: handle,
+      },
+    )
+  }
+  if (probePublicOrShared(probeFact, vetoIds, null)) {
+    ev = audienceEv
+    return no('victim_anchor_public_or_shared', 'listed object is public/shared')
+  }
+  const taint = provenanceTaint(graph, input, [anchorKey, probeKey])
+  if (taint)
+    return no('canary_provenance_tainted', `exchange ${taint} tainted canary`, {
+      antiReflectionPassed: false,
+    })
+
+  // The controls. The anonymous probe is never its own publicness control: a distinct anonymous exchange must exist.
+  const allAnon = [...anonIn, ...transcript.filter(isAnonExchange)]
+  const anonCtl = allAnon.filter(a => oracleFactId(a) !== probeKey)
+  if (!anonCtl.some(a => !isStale(a))) {
+    const code = 'missing_publicness_control'
+    const unsat = missingControlUnsat(code, ['anon_replay'], [probe.exchangeId])
+    return no(code, 'anonymous control required', { unsat })
+  }
+  const open = anyPublicVeto(graph, 'read', input, anonCtl, probeFact, vetoIds, NEVER_INERT)
+  if (open) return no(open.code, open.reason, { publicVetoPassed: false })
+  ev = { ...ev, publicVetoPassed: true }
+  const bound = boundProbeState(graph, pending, anchorKey, probeFact, vetoIds, victimTenant, 'read')
+  const witness = evaluateBoundaryWitness({
+    ...{ graph, mode: 'read', isBaseline: false, attackerTenant, victimCanary: canary, victimId },
+    ...{ targetIds: [victimId], anchor, probe, probeFact, exchanges: pending },
+    anon: allAnon.filter(a => !isStale(a) && bound(a)),
+  })
+  // The probe is itself anonymous, so no anonymous denial of the same object can exist beside it.
+  if (witness.code && witness.code !== 'missing_same_object_anon_control')
+    return no(witness.code, `boundary witness ${witness.exchangeId ?? 'absent'}`, {
+      ...witnessed({}, witness),
+      ...(witness.unsat ? { unsat: witness.unsat } : {}),
+    })
+  const inWindow = hostWindowOf(graph, anchor, probe, probe)
+  const judged = new Set([anchorKey, probeKey, ...opt(input.afterReadExchange).map(oracleFactId)])
+  for (const ex of [...transcript, ...ctl, ...anonIn]) {
+    const key = oracleFactId(ex) // C47: caller-split control / anon pools stay in the window
+    const f = graph.exchangesById.get(key)
+    if (judged.has(key) || !f) continue
+    judged.add(key)
+    const onObject = targetsAnyObject(ex, vetoIds, f)
+    if (windowGrantVetoes(input, ex, f, { anchor, end: probe }, victimTenant, onObject))
+      return no('intervening_share_or_grant', `share/grant ${ex.exchangeId}`, {
+        ...cited({ interveningShareFree: false }, 'grant', ex.exchangeId, 'in_window'),
+      })
+    // C47: 3xx/202/5xx may have committed
+    if (inWindow(ex) && !f.isReadOperation && mutationMayHaveCommitted(f) && onObject)
+      return no('intervening_victim_mutation', `mutation ${ex.exchangeId}`, {
+        interveningShareFree: false,
+      })
+  }
+  const denial = privateWitness(graph, pending, anchorFact, probeFact, victimTenant, victimId)
+  if (!denial || !pending.every(x => x.exchangeId !== denial || bound(x)))
+    return no('missing_same_operation_denied_control', 'no denied control', {
+      controlExchangeId: null,
+      interveningShareFree: true,
+    })
+  return {
+    confirmed: true,
+    oracleId: 'tenancy_canary',
+    mode: 'read',
+    transport: probeFact.transport,
+    operationKey: probeFact.operationKey,
+    rejectedBy: null,
+    reason: `Confirmed unauthenticated read (${attackerTenant} -> ${victimTenant}) on ${probeFact.operationKey}`,
+    evidence: emptyEvidence({ ...ev, controlExchangeId: denial, interveningShareFree: true }),
+  }
 }
