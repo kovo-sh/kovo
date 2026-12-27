@@ -667,6 +667,14 @@ const plane = (x: FactExchange) => ({
     Object.entries(x.requestHeaders).map(([k, v]) => [k, isSessionCaptureHeader(k) ? '' : v]),
   ),
 })
+/** C-BIND-2D: `m` replays priv's exact request (operation, origin, object, headers) under the bypass principal. */
+const bindMask = (v: EvidenceView | null, priv: FactExchange, low: FactExchange, m: FactExchange) =>
+  bindEvidence([
+    operationRequirement(priv, m),
+    { dimension: 'object', via: 'impact_step', claim: step(v, priv), citation: step(v, m) },
+    maskPrincipal(low, m),
+    { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
+  ])
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
 const reject = (
   stage: FieldScopeRlsRejectCode,
@@ -839,8 +847,8 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   // QA-00A3229A9: an unobservable mask body is missing mask evidence (deferred; never confirms, never hides a refutation).
   const maskUnobserved = [...maskSightings.values()].includes('unobserved')
   const privMedia = sealedMediaType(view, priv)
-  let hiddenMask = false,
-    recordDenied = false
+  const maskKinds = new Map<FactExchange, MaskKind>()
+  let hiddenMask = false
   for (const m of vetoMasks) {
     if (m.tenant !== low.tenant)
       return reject('tenant_mismatch', 'mask replay ran under a different tenant', {
@@ -850,7 +858,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     if (maskSightings.get(m) === 'unobserved') continue
     const kind = classifyMask(view, m, c, objectId, segments, priv, privMedia)
     hiddenMask ||= kind === 'hidden'
-    recordDenied ||= kind === 'record_denied'
+    maskKinds.set(m, kind)
     if (kind !== 'denied' && kind !== 'record_denied' && kind !== 'hidden' && kind !== 'masked') {
       return reject(
         'mask_not_policy',
@@ -878,7 +886,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     after.filter(m => placedBefore(view, m, low)),
     after.filter(m => placedBefore(view, low, m)),
   ]
-  // C-BIND-2D: a bracketing mask replays priv's exact request (operation, origin, object, headers) under the bypass principal.
+  // C-BIND-2D: a bracketing mask binds to priv's exact request under the bypass principal (`bindMask`).
   // An unbracketed side refutes only when every mask on it contradicts; missing evidence on it is unobserved, which
   // rejects only after every later refuting check passed (never confirms, never hides a refutation).
   const unbracketed = sides
@@ -886,17 +894,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       side.length === 0
         ? [{ bound: false as const, kind: 'missing' as const }]
         : side.map(m => {
-            const b = bindEvidence([
-              operationRequirement(priv, m),
-              {
-                dimension: 'object',
-                via: 'impact_step',
-                claim: step(view, priv),
-                citation: step(view, m),
-              },
-              maskPrincipal(low, m),
-              { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
-            ])
+            const b = bindMask(view, priv, low, m)
             // A reshaped replay is missing mask evidence, never proof the bypass closed (no false retest `fixed`).
             return !b.bound && 'dimension' in b && b.dimension === 'requestPlane'
               ? { ...b, kind: 'missing' as const }
@@ -1018,6 +1016,15 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     return reject('witness_session_unobserved', BRACKET_REASON, { ...ctx, masks: after })
   // pmr-bf95459bf7b9: p_low just read `c`, so a same-tenant record denial never confirms, and never refutes either: a patch
   // that only denies the detail route leaves the leak open, and a refuting code would retest it as `fixed`.
+  // recall-7e5c30048e: only a replay of priv's exact request speaks for it, wherever it lies against the bypass; a 401/403
+  // that answers a provably reshaped one (a stale anti-forgery header, say) never outweighs the bound masks on both sides.
+  // A binding the host could not observe (a body kept only pre-parsed, no recorded credential) may still be that exact
+  // request, so it fails closed; `object_not_exact` is observed: two recorded requests that differ.
+  const recordDenied = vetoMasks.some(m => {
+    if (maskKinds.get(m) !== 'record_denied') return false
+    const b = bindMask(view, priv, low, m)
+    return b.bound || (b.kind === 'missing' && b.reason !== 'object_not_exact')
+  })
   if (recordDenied && !crossTenant)
     return reject(
       'mask_record_denied_ambiguous',
