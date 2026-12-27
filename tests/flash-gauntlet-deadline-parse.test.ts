@@ -18,6 +18,8 @@ import { Store } from '../src/server/store.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-gauntlet-deadline-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
+// Stubbed live runs never mark this node busy for the real merge scheduler.
+process.env.KOVO_NODE_LOCKS_DIR = join(dir, 'node-locks')
 
 const DEADLINE = { status: 'stopped', outcome: 'completed', stopReason: 'deadline' }
 const counts = (n: number) => ({ confirmedCount: n, findingsTotal: n, spentUsd: 0.04 })

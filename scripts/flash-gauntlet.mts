@@ -28,6 +28,8 @@
  *   0600 bearer persona files and its own `--output-dir`; verdicts come only from the scan's `summary.json` (the confirmation
  *   kernel). No LLM rubric, no HTTP cassette. Model keys stay in the operator `credentials/` dir (read-only
  *   `KOVO_CREDENTIALS_DIR`); only profile rows are seeded into each scan's store.
+ * node lock: a live run holds `<node-locks>/flash-gauntlet-<pid>.lock/pid` from before its first cell until it ends, so
+ *   the merge scheduler keeps other jobs off this node (`KOVO_NODE_LOCKS_DIR`, default `~/.cache/kovo/node-locks`).
  * tiers: both reports carry each live cell's Tier 1 / 2 / 3 counts; Tiers 2 and 3 are advisory and never gate.
  * misses (`scripts/lib/flash-gauntlet/inspect-misses.mts`): a vulnerable live cell with 0 confirmed findings gets its top
  *   rejected proof attempts and activation counters in both reports; `--inspect-misses` adds the off-route-only and
@@ -41,7 +43,7 @@
  * `scoredBenchmarkEligible: false`: a gauntlet replay is never an unassisted benchmark score.
  */
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -414,6 +416,57 @@ const PROCESS_IO: GauntletIo = {
   stderr: text => void process.stderr.write(text),
 }
 
+const LOCK_SIGNALS = ['SIGINT', 'SIGTERM'] as const
+
+export interface FlashGauntletNodeLock {
+  readonly lockDir: string
+  readonly pidFile: string
+  /** Remove the lock directory and this lock's process listeners; safe to call again. */
+  readonly release: () => void
+}
+
+/**
+ * Mark this node busy for the merge scheduler, which reads live PIDs from `<node-locks>/*.lock/pid`. An existing directory
+ * of this PID is our own or was left by a dead process whose PID was reused, so it is taken over.
+ *
+ * A signal that another, later listener also handles (`interruptGauntlet` drains the scans) keeps the lock: the node is
+ * busy until the caller's `finally`. With no other listener the lock is released and the signal re-raised, so the process
+ * still dies of it.
+ */
+export function acquireFlashGauntletNodeLock(): FlashGauntletNodeLock {
+  const lockRoot =
+    process.env.KOVO_NODE_LOCKS_DIR || join(homedir(), '.cache', 'kovo', 'node-locks')
+  const lockDir = join(lockRoot, `flash-gauntlet-${process.pid}.lock`)
+  const pidFile = join(lockDir, 'pid')
+  const release = (): void => {
+    process.off('exit', release)
+    for (const signal of LOCK_SIGNALS) process.off(signal, onSignal)
+    rmSync(lockDir, { recursive: true, force: true })
+  }
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (process.listenerCount(signal) > 1) return
+    release()
+    process.kill(process.pid, signal)
+  }
+  mkdirSync(lockRoot, { recursive: true })
+  try {
+    mkdirSync(lockDir)
+  } catch (err) {
+    if (!(err instanceof Error && 'code' in err && err.code === 'EEXIST')) throw err
+  }
+  process.once('exit', release)
+  for (const signal of LOCK_SIGNALS) process.on(signal, onSignal)
+  try {
+    const staged = join(lockDir, 'pid.tmp')
+    writeFileSync(staged, `${process.pid}\n`)
+    renameSync(staged, pidFile)
+  } catch (err) {
+    release()
+    throw err
+  }
+  return { lockDir, pidFile, release }
+}
+
 /** Exit code: 0 gate pass (freeze: written / dry run), 1 gate fail (freeze: rejected, nothing written), 2 usage. */
 export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO): Promise<number> {
   const parsed = parseGauntletArgs(argv)
@@ -432,11 +485,18 @@ export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO)
     return outcome.kind === 'rejected' ? 1 : 0
   }
   const opts = parsed.opts
-  process.once('SIGINT', interruptGauntlet)
-  process.once('SIGTERM', interruptGauntlet)
-  const report = await runGauntlet(opts, () =>
-    join(homedir(), '.cache', 'kovo', 'flash-gauntlet', `gauntlet-${randomUUID().slice(0, 8)}`),
-  )
+  // Before the interrupt handlers: the lock's own listener must still see them registered when the signal arrives.
+  const lock = opts.mode === 'live' ? acquireFlashGauntletNodeLock() : null
+  let report: GauntletReport
+  try {
+    process.once('SIGINT', interruptGauntlet)
+    process.once('SIGTERM', interruptGauntlet)
+    report = await runGauntlet(opts, () =>
+      join(homedir(), '.cache', 'kovo', 'flash-gauntlet', `gauntlet-${randomUUID().slice(0, 8)}`),
+    )
+  } finally {
+    lock?.release()
+  }
   const md = formatGauntletMarkdown(report)
   if (report.runDir !== null) writeFileSync(join(report.runDir, 'report.md'), md, { mode: 0o600 })
   if (opts.json) {

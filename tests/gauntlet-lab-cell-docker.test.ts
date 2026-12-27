@@ -43,6 +43,8 @@ const BASE = join(homedir(), '.cache', 'kovo', 'tmp')
 mkdirSync(BASE, { recursive: true })
 const SCRATCH = mkdtempSync(join(BASE, 'gauntlet-lab-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
+// Stubbed live runs never mark this node busy for the real merge scheduler.
+process.env.KOVO_NODE_LOCKS_DIR = join(SCRATCH, 'node-locks')
 
 const gap = await docker('image', 'inspect', LAB_PROXY_IMAGE_DEFAULT).then(
   () => null,

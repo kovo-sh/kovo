@@ -17,6 +17,8 @@ import { Store } from '../src/server/store.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-gauntlet-hold-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
+// Stubbed live runs never mark this node busy for the real merge scheduler.
+process.env.KOVO_NODE_LOCKS_DIR = join(dir, 'node-locks')
 
 const provenance = { runId: 'r', app: 'app-a', findingId: 'f', rejectCode: 'c' }
 const gc: GauntletCase = {
