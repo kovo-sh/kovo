@@ -95,6 +95,7 @@ import {
   beforeReadbackOf,
   hasAfterReadback,
   NO_CONTROL,
+  refOf,
   runControlPhase,
   runProbePhase,
   runSetupPhase,
@@ -443,9 +444,15 @@ export interface DiffResult {
 /** What an already run `kovo.control` block recorded: its one exchange, or its cross-site pages and their readbacks. */
 export type RanControl = Exclude<ControlOutcome, { readonly kind: 'none' }>
 
+/** What the already run `kovo.setup` blocks recorded: every owner-canary write of theirs (their slot is already bound). */
+export interface RanSetup {
+  readonly planted: readonly RecordedProveExchange[]
+}
+
 /** The script callbacks of one host-ordered differential: `setup > control? > before? > probe > after?`. */
 export interface DiffArmCallbacks {
-  readonly setup: ScriptCallback | null
+  /** A thunk to run now, or what earlier `kovo.setup` blocks recorded. */
+  readonly setup: ScriptCallback | RanSetup | null
   /** A thunk to run now, or what an earlier `kovo.control` block recorded (its exchange is already bound). */
   readonly control: ScriptCallback | RanControl | null
   /** The owner readbacks right around the probe (bound `beforeRead` / `afterRead`). */
@@ -547,7 +554,7 @@ export function runDiffArms(
       misuse,
       ledger,
     }
-    if (setup !== null) {
+    if (typeof setup === 'function') {
       const plants = (e: RecordedProveExchange) => e.usedHandles.some(deps.isOwnerCanary)
       setupValue = (await runSetupPhase(spine, setup, plants)).value
     }
@@ -574,6 +581,11 @@ export function runDiffArms(
     }
     const victimSetup = ownerPlantOf(ledger.records.slice(from))
     if (victimSetup !== null) stage({ victimSetup })
+    // Phases that ran as their own blocks join the call record here, their slots already bound by the caller.
+    if (setup !== null && typeof setup !== 'function')
+      ledger.records.push({ phase: 'setup', planted: setup.planted.map(refOf) })
+    if (control !== null && typeof control !== 'function' && control.kind === 'exchange')
+      ledger.records.push({ phase: 'control', exchange: refOf(control.exchange) })
     const probed = await runProbePhase(spine, probe, readbacks, controlled, {
       onBeforeRead: ex => {
         if (controlled.kind !== 'cross_site') stage({ beforeRead: ex.exchangeId })

@@ -39,6 +39,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
+import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
 import { settleChainReceipt } from './prove-chain-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { withSettlementPacing } from './prove-rate-limit-probe.ts'
@@ -316,9 +317,10 @@ async function runIsolatedRound(
     const clock = armSettlementClock({ runtime, timeoutMs, holds, cancel, onCounter })
     // Noted before the chain settles, so a chain transport failure keeps the closed round's facts.
     let hostGap: ClosedRound['hostGap'] = null
-    const close = (result: RoundExecutionResult): RoundExecutionResult => {
+    const close = async (result: RoundExecutionResult): Promise<RoundExecutionResult> => {
       const closed = closeSettledRound(core, state, input, result)
       hostGap = closed.hostGap
+      await recordChainNavigations(state, sandbox.browserCustody, name => core.onCounter?.(name))
       return settleChainReceipt(core, state, closed.result, input.oracle)
     }
     const settled = await runHostSettlementPhase(clock, () =>

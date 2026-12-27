@@ -39,7 +39,7 @@ import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
 import { carriesNonceOf } from './prove-browser-exec-judged-class.ts'
 import {
   executingPageOf,
-  silentUnsettled,
+  silenceUnobserved,
   storedTwinParityDrift,
 } from './prove-browser-exec-twin-controls.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
@@ -421,7 +421,7 @@ function cleanTwinOf(
       navigationSilent(t) &&
       // A page the binding never reached could not have reported an execution: no clean twin.
       t.binding.kind === 'attached' &&
-      !silentUnsettled(t) &&
+      !silenceUnobserved(t) &&
       !carriesNonceOf(t, mint) &&
       executingPageOf(t) !== null &&
       storedTwinParityDrift(nav, t, mint.nonce) === null &&

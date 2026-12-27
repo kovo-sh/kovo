@@ -44,6 +44,7 @@ import {
   inDiffProbePhase,
   type KovoDiffDeps,
   type RanControl,
+  type RanSetup,
   runControlAlone,
   runDiffArms,
   runDiffPhaseAlone,
@@ -335,6 +336,8 @@ interface MarkedProbe {
   readonly fn: ScriptCallback
   readonly opts: Readonly<Record<string, unknown>>
   readonly setup: RecordedProveExchange | null
+  /** What the setup blocks recorded (`null`: none ran). */
+  readonly ranSetup: RanSetup | null
   readonly control: RanControl | null
   readonly registered: RegisteredSetup
   /** The probe turned out to be a race: refuses it beside a control, else marks the pass. */
@@ -376,7 +379,7 @@ async function runMarkedProbe(deps: KovoProveDeps, marked: MarkedProbe): Promise
         }
   const watched = await watchRaceProbe(() =>
     runDiffArms(diff, phases, {
-      setup: null,
+      setup: marked.ranSetup,
       control,
       readbacks: readbacks.thunks,
       probe: marked.fn,
@@ -618,6 +621,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         const control = p.controls.get(DEFAULT_CONTROL) ?? null
         const marked: MarkedProbe = {
           ...{ fn, opts, control, setup: markedSetupOf(p, control), registered: p.registered },
+          ranSetup: p.setups.length === 0 ? null : { planted: p.planted },
           onRace: () => {
             if (p.controls.size > 0) throw misuse('control', BESIDE_RACE)
             p.isRace = true

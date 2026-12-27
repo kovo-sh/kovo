@@ -74,6 +74,13 @@ export function silentUnsettled(rec: BrowserAttestationRecord): boolean {
 }
 
 /**
+ * A silence no settled page backs: an isolated visit that never settled (`silentUnsettled`), or a live page (`hydration:
+ * null`), which closes when its script returns, so a call it would have made after load was never waited for.
+ */
+export const silenceUnobserved = (rec: BrowserAttestationRecord): boolean =>
+  silentUnsettled(rec) || (rec.hydration === null && rec.callbackCount === 0)
+
+/**
  * The page that was executing at attestation time. The host attestor stamps the verified callback's clock, frame
  * origin and frame URL but no per-step clock. Every URL the navigation drove rendering ONE page names it. A single
  * `visit` (no driven steps) that a server 3xx or client-side router moved from its start URL to the host-observed
@@ -186,6 +193,23 @@ export function prewriteTwinForProbe(
     standIns[0] ??
     null
   )
+}
+
+/**
+ * The host's pre-write render of the document a live `control` page loaded, as the same viewer under the same armed
+ * nonce: the page the host itself watched settle, where the script's own page closed unobserved. `null` = none.
+ */
+export function prewriteTwinOfControl(
+  state: RoundState,
+  control: BrowserAttestationRecord,
+  prewrite: RoundPrewriteTwins | null,
+): BrowserAttestationRecord | null {
+  if (prewrite === null || prewrite.nonce !== control.attestationNonce) return null
+  const renders = [...prewrite.twins.of(control.persona).values()]
+  const own = renders.find(t =>
+    sameWireDocument(control, { documentLoad: t.attestation.documentLoad }),
+  )
+  return own === undefined ? null : sweptRecordOf(state, own, CLEAN_TWIN_TAG)
 }
 
 /**

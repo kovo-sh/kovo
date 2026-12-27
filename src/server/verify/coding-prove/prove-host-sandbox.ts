@@ -125,6 +125,7 @@ import {
   recordExchangeHostSpan,
 } from './prove-cross-site-round-records.ts'
 import { recordScopedExchange, type ChoreographyDeps } from './prove-exchange-scope.ts'
+import type { ProveBrowserCustody } from './prove-browser.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { roundLiveEntry } from './prove-live-nav-arms.ts'
 import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
@@ -248,6 +249,8 @@ export function openRoundSandbox(
   readonly cleanupWarnings: readonly ProofCleanupWarning[]
   /** Every completed differential of the round, in call order (explore auto-settlement reads them). */
   readonly diffCalls: readonly DiffCallRecord[]
+  /** The round's browser custody: where its live pages are recorded for a declared chain. */
+  readonly browserCustody: ProveBrowserCustody
 } {
   const roundAbort = new AbortController()
   const openedAtMs = crossSiteHostNow() // `kovo.targetLogs({ since: 'round' })` (same host clock as exchange spans)
@@ -699,5 +702,5 @@ export function openRoundSandbox(
     assertNoSyncCapture('another async kovo.* capability')
     return roundGate(op)
   }
-  return { state, roundAbort, vmContext, scope, cleanupWarnings, diffCalls }
+  return { state, roundAbort, vmContext, scope, cleanupWarnings, diffCalls, browserCustody }
 }

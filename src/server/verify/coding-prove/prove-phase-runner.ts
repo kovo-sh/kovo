@@ -74,7 +74,7 @@ export const withoutBeforeReadback = (r: PhaseReadbacks): PhaseReadbacks => {
   return after === null ? NO_READBACKS : { kind: 'split', before: null, after }
 }
 
-const refOf = ({ exchangeId, actorPersona }: RecordedProveExchange): PhaseExchangeRef => ({
+export const refOf = ({ exchangeId, actorPersona }: RecordedProveExchange): PhaseExchangeRef => ({
   exchangeId,
   actorPersona,
 })

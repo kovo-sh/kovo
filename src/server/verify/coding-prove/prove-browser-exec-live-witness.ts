@@ -39,7 +39,7 @@ import type {
   LiveScriptTaint,
 } from '../../boundary/browser/scoped-browser-live-attest.ts'
 import { assertNever } from '../../run-status.ts'
-import { armedVisitFactsOf } from './prove-browser.ts'
+import { armedVisitFactsOf, type ProveBrowserCustody } from './prove-browser.ts'
 import { plantingWriteOf, XSS_STORED } from './prove-browser-exec-judged-class.ts'
 import { browserExecVulnClassOf } from './prove-causal-browser-exec-producer.ts'
 import { type DiffJarForkRole, diffArmJarForkRole } from './prove-diff.ts'
@@ -67,8 +67,12 @@ interface LiveWitnessPage {
   readonly custody: LiveNavCustody
   readonly startedAtMs: number
   readonly priorExchangeCount: number
+  /** Host clock when that `goto` settled; `null` while it is still in flight. */
+  completedAtMs: number | null
   /** The phase that ran that `goto` (`null`: outside every `control` / `probe` phase). */
   readonly phase: DiffJarForkRole | null
+  /** The page already landed in the round's browser custody ({@link recordLiveNavigations}). */
+  recorded: boolean
 }
 
 const PAGES_OF_ROUND = new WeakMap<RoundState, LiveWitnessPage[]>()
@@ -80,17 +84,24 @@ type LiveEntry = <T>(persona: string, custody: LiveNavCustody, op: () => Promise
  * ledger the moment its FIRST `goto` starts: only exchanges recorded before then completed before the page rendered.
  */
 export function withLiveWitnessEntry(state: RoundState, inner: LiveEntry): LiveEntry {
-  return (persona, custody, op) => {
+  return async (persona, custody, op) => {
     let pages = PAGES_OF_ROUND.get(state)
     if (pages === undefined) PAGES_OF_ROUND.set(state, (pages = []))
-    pages.push({
+    const page: LiveWitnessPage = {
       persona,
       custody,
       startedAtMs: Date.now(),
+      completedAtMs: null,
       priorExchangeCount: state.exchanges.length,
       phase: diffArmJarForkRole(),
-    })
-    return inner(persona, custody, op)
+      recorded: false,
+    }
+    pages.push(page)
+    try {
+      return await inner(persona, custody, op)
+    } finally {
+      page.completedAtMs = Date.now()
+    }
   }
 }
 
@@ -174,6 +185,18 @@ function judgedViewOf(snap: LiveExecWitnessSnapshot): JudgedView | null {
   return root === undefined ? null : { window: root, document: root.documents.at(-1) ?? null }
 }
 
+/**
+ * Host clock when the page's navigation completed: its `goto` settled, moved on by any later document the lease was
+ * answered and any later attested call. Never the seal's own instant, except for a `goto` still in flight at the seal.
+ */
+function navigationEndOf(page: LiveWitnessPage, snap: LiveExecWitnessSnapshot): number {
+  return Math.max(
+    page.completedAtMs ?? Date.now(),
+    ...snap.windows.flatMap(w => w.documents.map(d => d.respondedAtMs)),
+    ...snap.attestation.callbacks.map(c => c.attestedAtMs),
+  )
+}
+
 /** The live lease as a host-attested navigation record of `slot` (its host C-8 facts, never script-supplied). */
 function liveRecordOf(
   state: RoundState,
@@ -219,7 +242,7 @@ function liveRecordOf(
     roleTag: slot,
     attestationNonce: snap.nonce,
     startedAtMs: page.startedAtMs,
-    endedAtMs: Date.now(),
+    endedAtMs: navigationEndOf(page, snap),
     priorExchangeCount: page.priorExchangeCount,
   })
 }
@@ -280,6 +303,61 @@ function liveControlOf(
   )
 }
 
+/** Seal one live page of the round; `null` = it attests nothing (unarmed, another round's nonce, or no known window). */
+async function sealedLeaseOf(
+  state: RoundState,
+  page: LiveWitnessPage,
+  index: number,
+  emitCounter: (name: string) => void,
+): Promise<LiveLease | null> {
+  const witness = page.custody.execWitness()
+  if (witness.kind === 'unarmed') {
+    emitCounter(`coding_prove.browser_live_witness.unarmed.${witness.reason}`)
+    return null
+  }
+  const snap = await witness.seal()
+  const mint = state.browserExecNonces.find(m => m.nonce === snap.nonce)
+  if (mint === undefined) return null
+  const control = page.phase === 'control'
+  if (!control && snap.attestation.callbackCount > 0 && snap.execution === null) {
+    emitCounter('coding_prove.browser_live_witness.unattributed_window')
+    return null
+  }
+  const view = judgedViewOf(snap)
+  if (view === null) return null
+  const slot = control ? 'control' : 'probe'
+  const probe = liveRecordOf(state, page, index, snap, view, slot, emitCounter)
+  return probe === null ? null : { probe, mint, taints: snap.taints }
+}
+
+export interface LiveNavigationSink {
+  readonly recordNavigation: ProveBrowserCustody['recordNavigation']
+  /** The host's own settled pre-write render of a silent `control` page's document (`null`: none captured). */
+  readonly settledTwinOf: (control: BrowserAttestationRecord) => BrowserAttestationRecord | null
+  readonly emitCounter: (name: string) => void
+}
+
+/**
+ * Record every armed live page of the round as a host-attested navigation, once. Any script channel that could have
+ * handed the page the nonce marks it self-delivered. A live page closes with its script, so its own silence stays
+ * unsettled (`hydration: null`): the host's settled render of the same document is recorded beside a silent `control`.
+ */
+export async function recordLiveNavigations(
+  state: RoundState,
+  sink: LiveNavigationSink,
+): Promise<void> {
+  for (const [index, page] of (PAGES_OF_ROUND.get(state) ?? []).entries()) {
+    const lease = await sealedLeaseOf(state, page, index, sink.emitCounter)
+    if (lease === null || page.recorded) continue
+    page.recorded = true
+    const { probe: nav, taints } = lease
+    sink.recordNavigation({ ...nav, stepsCarryNonce: taints.length > 0, subresources: null })
+    const settled =
+      page.phase === 'control' && nav.callbackCount === 0 ? sink.settledTwinOf(nav) : null
+    if (settled !== null) sink.recordNavigation({ ...settled, subresources: null })
+  }
+}
+
 /** Seal every armed live lease of the round and select its judged probe (see the module doc for the order). */
 export async function liveWitnessNavigationsOf(
   state: RoundState,
@@ -291,30 +369,14 @@ export async function liveWitnessNavigationsOf(
   const silent: LiveCandidate[] = []
   let silentProbe: LiveCandidate | null = null
   for (const [index, page] of pages.entries()) {
-    const witness = page.custody.execWitness()
-    if (witness.kind === 'unarmed') {
-      host.emitCounter(`coding_prove.browser_live_witness.unarmed.${witness.reason}`)
-      continue
-    }
-    const snap = await witness.seal()
-    const mint = state.browserExecNonces.find(m => m.nonce === snap.nonce)
-    if (mint === undefined) continue
-    const executed = snap.attestation.callbackCount > 0
-    const control = page.phase === 'control'
-    if (!control && executed && snap.execution === null) {
-      host.emitCounter('coding_prove.browser_live_witness.unattributed_window')
-      continue
-    }
-    const view = judgedViewOf(snap)
-    if (view === null) continue
-    const slot = control ? 'control' : 'probe'
-    const probe = liveRecordOf(state, page, index, snap, view, slot, host.emitCounter)
-    if (probe === null) continue
-    if (control) {
+    const sealed = await sealedLeaseOf(state, page, index, host.emitCounter)
+    if (sealed === null) continue
+    if (page.phase === 'control') {
       host.emitCounter('coding_prove.browser_live_witness.control_page')
-      controls.push({ probe, mint, taints: snap.taints })
+      controls.push(sealed)
       continue
     }
+    const { probe, mint } = sealed
     const planting = plantingWriteOf(state, probe, mint)
     const write = planting.kind === 'resolved' ? planting.write : undefined
     const writer =
@@ -322,8 +384,8 @@ export async function liveWitnessNavigationsOf(
         ? null
         : browserPrincipalOf(write.actorPersona, host.credentialOf, write.credentialFingerprint)
     const unplanted = planting.kind === 'resolved' && write === undefined
-    const lease = { probe, mint, taints: snap.taints, writer, unplanted }
-    if (executed) executing.push(lease)
+    const lease = { ...sealed, writer, unplanted }
+    if (probe.callbackCount > 0) executing.push(lease)
     else {
       silent.push(lease)
       if (page.phase === 'probe') silentProbe ??= lease

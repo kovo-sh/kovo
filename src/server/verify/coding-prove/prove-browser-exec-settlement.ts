@@ -80,7 +80,11 @@ import {
 } from './prove-browser-render-sweep.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
-import { type LiveJudged, liveWitnessNavigationsOf } from './prove-browser-exec-live-witness.ts'
+import {
+  type LiveJudged,
+  liveWitnessNavigationsOf,
+  recordLiveNavigations,
+} from './prove-browser-exec-live-witness.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
   CLEAN_TWIN_TAG,
@@ -90,10 +94,11 @@ import {
   observedLiveRecordOf,
   pageOf,
   prewriteTwinForProbe,
+  prewriteTwinOfControl,
   reflectedInertControlOf,
   samePage,
   sameWireDocument,
-  silentUnsettled,
+  silenceUnobserved,
   storedTwinParityDrift,
   storedTwinParityHint,
   sweptRecordOf,
@@ -365,13 +370,6 @@ interface JudgedNavigations {
   readonly twin: BrowserAttestationRecord | null
 }
 
-/**
- * A silence no settled page backs: an isolated visit that never settled (`silentUnsettled`), or a live page (`hydration:
- * null`), which closes when its script returns, so a call it would have made after load was never waited for.
- */
-const silenceUnobserved = (rec: BrowserAttestationRecord): boolean =>
-  silentUnsettled(rec) || (rec.hydration === null && rec.callbackCount === 0)
-
 /** Arm the judged pair as a causal `browser_exec` request on the round's sealed ledger. */
 function sealBrowserExecNavigations(
   state: RoundState,
@@ -551,6 +549,25 @@ export async function captureRenderSweepTwinsBeforeWrite(
   if (sweep.kind === 'unavailable') return
   const twins = await capturePrewriteTwins(sweepHostOf(state, sweep, mint), hop.persona)
   if (twins !== null) prewriteTwinsByRound.set(state, { nonce: mint.nonce, twins })
+}
+
+/**
+ * Record the live pages of a round that declared a `kovo.chain()` for its browser pivot (`chainBrowserPivotOf`). Runs once
+ * the single-hop settlement ended: that one selects its own live witness, behind the self-taint gate a recorded `probe`
+ * navigation would skip.
+ */
+export async function recordChainNavigations(
+  state: RoundState,
+  custody: Pick<ProveBrowserCustody, 'recordNavigation'>,
+  emitCounter: (name: string) => void,
+): Promise<void> {
+  if (state.chain.kind !== 'declared') return
+  const prewrite = prewriteTwinsByRound.get(state) ?? null
+  await recordLiveNavigations(state, {
+    recordNavigation: custody.recordNavigation,
+    settledTwinOf: control => prewriteTwinOfControl(state, control, prewrite),
+    emitCounter,
+  })
 }
 
 type RenderedCandidate = Extract<RenderSweepCandidate, { kind: 'paired' | 'probe_only' }>
