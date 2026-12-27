@@ -20,7 +20,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-oob-custody-window-fp'
 const ORACLE_FILE = 'src/server/kernel/oracles/oob-custody.ts'
 const TIER_FILE = 'src/server/kernel/causal/adapters/oob-boundary-tier.ts'
-const ASSEMBLY_FILE = 'src/server/verify/coding-prove/oob/causal-assembly.ts'
+const ASSEMBLY_FILES = [
+  'src/server/verify/coding-prove/oob/causal-assembly.ts',
+  'src/server/verify/coding-prove/oob/outbound-canary-assembly.ts',
+  'src/server/verify/coding-prove/oob/relayed-hex-scrub.ts',
+] as const
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
@@ -76,7 +80,7 @@ describe('C60 oob_custody readback responseText: firewall ratchet (@kernel)', ()
   })
 
   it('neither the causal readback tier nor its producer names a responseBody readback field', () => {
-    for (const rel of [TIER_FILE, ASSEMBLY_FILE]) {
+    for (const rel of [TIER_FILE, ...ASSEMBLY_FILES]) {
       const src = readFileSync(join(ROOT, rel), 'utf8')
       assert.equal(/\bresponseBody\s*:/.test(src), false, `${rel}: readback plane is responseText`)
       assert.equal(/\.responseBody\b/.test(src), false, `${rel}: no responseBody read`)

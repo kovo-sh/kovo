@@ -46,7 +46,7 @@ import {
   assembleOutboundCanaryInput,
   egressHitsOf,
   egressTranscriptOf,
-} from '../../oob/causal-assembly.ts'
+} from '../../oob/outbound-canary-assembly.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** The mode whose watched secret is the round's host-planted fs sentinel. */

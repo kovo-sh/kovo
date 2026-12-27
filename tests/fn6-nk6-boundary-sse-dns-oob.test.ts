@@ -31,7 +31,7 @@ import { resolveTransportConfig } from '../src/server/boundary/transport/transpo
 import { STREAM_CAPTURE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { streamHorizonAttestsAbsence } from '../src/server/core/http/stream-horizon.ts'
 import '../src/server/storage/oob-relay.ts'
-import { egressHitsOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { egressHitsOf } from '../src/server/verify/coding-prove/oob/outbound-canary-assembly.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import type { OobTargetScope } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { dnsQueryMessage, startTestLabSinkhole } from './helpers/lab-dns-sinkhole.ts'

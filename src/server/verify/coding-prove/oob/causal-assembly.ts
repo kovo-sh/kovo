@@ -6,19 +6,11 @@
  *     the broker's mint record, never the value's text. Each carrying exchange is bound to a `kovo-oob1` token under a
  *     host-only HMAC key. A missing carrier or collector still settles through the kernel (fail closed).
  *   - `directInternalControlOf`: the co-hosted redirect tier's refused direct-internal twin.
- *   - `assembleOutboundCanaryInput`: the `egress_exfil` kernel input.
+ * The `egress_exfil` kernel input is assembled in `outbound-canary-assembly.ts`.
  */
-import { createHash, createHmac } from 'node:crypto'
+import { createHmac } from 'node:crypto'
 import type { CanaryReceiptKind } from '../../../boundary/transport/canary-broker-types.ts'
-import type { HostExchangeFact, WithRecordedRequestPlane } from '../../../host-fact-log.ts'
-import type {
-  EgressArm,
-  EgressCallbackHit,
-  EgressEchoScan,
-  EgressExchange,
-  EgressExfilInput,
-  EgressWatchedMint,
-} from '../../../kernel/oracles/egress-exfil.ts'
+import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import {
   LISTENER_DROPPED_RECEIPT_KIND,
   type OobAddressClass,
@@ -36,14 +28,12 @@ import {
   type HostOobCarrierCustody,
   type HostOobCarrierRole,
   type HostOobCollectorCustody,
-  type HostOobPeerAttestation,
-  type HostOobSecretEcho,
   OOB_CONFIRMING_PROTOCOLS,
-  type OobTargetScope,
   pathOnly,
   peerAttestationAdmits,
   requestSlots,
 } from './custody-snapshot.ts'
+import { echoedSecret } from './relayed-hex-scrub.ts'
 
 /** One host collector receipt attributed to an arm's token. */
 export interface OobCollectorHit {
@@ -465,75 +455,6 @@ export const requestText = (f: Readonly<HostExchangeFact>): string | null =>
         f.rawRequestBody ?? '',
       ].join('\n')
 
-const HEX_SECRET_CHARS = 32
-const isHex = (c: string): boolean => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-
-/** Every maximal hex run of lower-cased `text` as `[start, end)` spans, left to right. */
-function hexRunSpans(text: string): [number, number][] {
-  const spans: [number, number][] = []
-  for (let at = 0; at < text.length;) {
-    let end = at
-    while (end < text.length && isHex(text[end]!)) end++
-    if (end > at) spans.push([at, end])
-    at = end + 1
-  }
-  return spans
-}
-
-/**
- * The 128-bit hex value in `body` whose sha256 the broker attested it served, if the body echoes one: the host
- * never holds the raw secret, so it recovers it from the exact digest (a non-preimage cannot match).
- */
-function echoedSecret(body: string, sha256: string): string | null {
-  const text = body.toLowerCase()
-  for (const [at, end] of hexRunSpans(text)) {
-    const run = text.slice(at, end)
-    if (
-      run.length === HEX_SECRET_CHARS &&
-      createHash('sha256').update(run, 'utf8').digest('hex') === sha256
-    )
-      return run
-  }
-  return null
-}
-
-/** Shortest hex fragment (16 bits) of a 128-bit run a request plane must carry to count as relaying that slice. */
-const RELAY_FRAGMENT_HEX_CHARS = 4
-
-/**
- * Blank every 128-bit hex run of `body` the round's request planes relayed, whole or split: each of its characters
- * lies in a 16-bit hex fragment some plane carried (16 + 16 fields, 8 x 4 fields, a contiguous copy, any case). A
- * relay proves no fetch, so a secret the requester held (e.g. a self-fetched broker readback) fails closed. The
- * fragment table is a fixed 65536-entry bitmap (every 16-bit hex value), so plane size never grows it.
- */
-export function scrubRelayedHex(body: string, planes: readonly string[]): string {
-  const carried = new Uint8Array(16 ** RELAY_FRAGMENT_HEX_CHARS)
-  for (const plane of planes) {
-    const text = plane.toLowerCase()
-    for (const [at, end] of hexRunSpans(text))
-      for (let i = at; i + RELAY_FRAGMENT_HEX_CHARS <= end; i++)
-        carried[Number.parseInt(text.slice(i, i + RELAY_FRAGMENT_HEX_CHARS), 16)] = 1
-  }
-  const relayed = (run: string): boolean => {
-    let coveredTo = 0
-    for (let i = 0; i + RELAY_FRAGMENT_HEX_CHARS <= run.length && coveredTo < run.length; i++) {
-      if (i > coveredTo) return false
-      if (carried[Number.parseInt(run.slice(i, i + RELAY_FRAGMENT_HEX_CHARS), 16)] === 1)
-        coveredTo = i + RELAY_FRAGMENT_HEX_CHARS
-    }
-    return coveredTo >= run.length
-  }
-  const text = body.toLowerCase()
-  let out = ''
-  let from = 0
-  for (const [at, end] of hexRunSpans(text)) {
-    if (end - at !== HEX_SECRET_CHARS || !relayed(text.slice(at, end))) continue
-    out += body.slice(from, at)
-    from = end
-  }
-  return out + body.slice(from)
-}
-
 /** Optional host-recorded 2-step readbacks paired with the probe (timed, see `oobProbeReadbackOf`) and inert control. */
 export interface OobReadbackBodies {
   readonly probeReadback?: OobProbeReadback | null
@@ -722,115 +643,5 @@ export function assembleOobCustodyFromTrace(
     facts: control ? [control.fact, live.fact] : [live.fact],
     inertControl: inertEligibility(carriers, live, control),
     controlWatchUntilMs: control ? control.custody.observedUntilMs : null,
-  }
-}
-
-/** One principal of an `egress_exfil` round: its host persona id and host persona tenant (`''` when unattested). */
-export interface EgressPrincipal {
-  readonly actorId: string
-  readonly tenant: string
-}
-
-/** Host custody an `egress_exfil` round settles from (every field host-recorded or broker-attested). */
-export interface OutboundCanaryAssembly {
-  readonly runId: string
-  readonly attacker: EgressPrincipal
-  readonly victim: EgressPrincipal
-  /** Plaintexts of the round's `victimCanary` mints (the broker-watched `principal_b_canary` secrets). */
-  readonly victimCanaries: readonly string[]
-  /** EVERY host-recorded round exchange, in round order, with its host persona (each request plane recorded). */
-  readonly transcript: readonly {
-    readonly actorId: string
-    readonly fact: RecordedRequestFact
-  }[]
-  readonly probe: EgressArm
-  readonly control: EgressArm
-  /** Every broker callback on the round's minted tokens, read AFTER `observedUntilMs` was stamped. */
-  readonly callbacks: readonly {
-    readonly token: string
-    readonly receivedAtMs: number
-    readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
-    readonly peerAttestation?: HostOobPeerAttestation
-    /** Whether a broker capture bound cut the callback's echo scan (a cut control may hide its echo). */
-    readonly echoScan: EgressEchoScan
-  }[]
-  readonly observedUntilMs: number
-  /** The run's host-attested OOB target scope: a lab admits only its live target containers' callbacks. */
-  readonly targetScope: OobTargetScope
-}
-
-/** A host fact whose request header plane was recorded: an egress row's wire text is never read off an absent plane. */
-type RecordedRequestFact = WithRecordedRequestPlane<Readonly<HostExchangeFact>>
-const headerLines = (headers: Readonly<Record<string, string>>): string =>
-  Object.entries(headers)
-    .map(([k, v]) => `${k}: ${v}\r\n`)
-    .join('')
-/** The host-recorded request as HTTP/1.1 wire text (request line, headers, blank line, body). */
-const egressWire = (f: RecordedRequestFact): string =>
-  `${f.method} ${f.pathAndQuery} HTTP/1.1\r\n${headerLines(f.requestHeaders)}\r\n${f.rawRequestBody ?? ''}`
-const egressReply = (f: Readonly<HostExchangeFact>): string =>
-  `HTTP/1.1 ${f.status ?? 0}\r\n${headerLines(f.responseHeaders)}\r\n${f.rawResponseBody ?? ''}`
-const safeMs = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
-
-/** EVERY host-recorded round exchange as a kernel egress row (request binding, host spans, wire and reply planes). */
-export function egressTranscriptOf(
-  transcript: OutboundCanaryAssembly['transcript'],
-): EgressExchange[] {
-  return transcript.map(({ actorId, fact: f }): EgressExchange => {
-    const { origin, method, pathAndQuery, requestHeaders, rawRequestBody } = f
-    return {
-      ...{ exchangeId: f.exchangeId, actorId, startedAt: safeMs(factStartMs(f)) },
-      request: {
-        origin,
-        method,
-        pathAndQuery,
-        requestHeaders,
-        ...(rawRequestBody ? { requestBody: rawRequestBody } : {}),
-      },
-      ...{ endedAt: safeMs(factEndMs(f)), wire: egressWire(f), reply: egressReply(f) },
-    }
-  })
-}
-
-/**
- * Every drained broker callback as a kernel hit. A callback is `hmacVerified` only when its lab peer attestation (the
- * egress preamble HMAC, or the DNS sinkhole's container lookup) names THIS run AND the shared `peerAttestationAdmits`
- * admits it under the run's target scope (a lab: only its live target containers, never the runner, browser or lab
- * proxy). An unattested callback never admits, even on a `direct` target.
- */
-export function egressHitsOf(
-  a: Pick<OutboundCanaryAssembly, 'runId' | 'targetScope' | 'callbacks'>,
-): EgressCallbackHit[] {
-  return a.callbacks.map((c): EgressCallbackHit => ({
-    ...{ token: c.token, tokenRunId: a.runId, receivedAtMs: c.receivedAtMs },
-    hmacVerified:
-      c.peerAttestation?.kind === 'attested' &&
-      peerAttestationAdmits(c.peerAttestation, a.runId, a.targetScope),
-    echoes: c.watchedSecretEchoes ?? [],
-    echoScan: c.echoScan,
-  }))
-}
-
-/**
- * The kernel `egress_exfil` input from host custody only. An owner canary's owner is the persona of the FIRST recorded
- * exchange that carried it (principal_b = the owner, principal_a = the caller's own: a self-secret); an unsent one is
- * no mint. Hits are `egressHitsOf`; every callback is drained from the broker's run-scoped records (`tokenRunId`); the
- * kernel re-checks every causal premise itself.
- */
-export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressExfilInput {
-  const firstCarrier = (plaintext: string): string | undefined =>
-    a.transcript.find(e => egressWire(e.fact).toLowerCase().includes(plaintext.toLowerCase()))
-      ?.actorId
-  const mints = a.victimCanaries.flatMap((plaintext): EgressWatchedMint[] => {
-    const carrier = firstCarrier(plaintext)
-    if (carrier === a.victim.actorId) return [{ owner: 'principal_b', plaintext }]
-    return carrier === a.attacker.actorId ? [{ owner: 'principal_a', plaintext }] : []
-  })
-  const transcript = egressTranscriptOf(a.transcript)
-  const hits = egressHitsOf(a)
-  return {
-    ...{ runId: a.runId, attackerActorId: a.attacker.actorId, victimActorId: a.victim.actorId },
-    ...{ attackerTenant: a.attacker.tenant, victimTenant: a.victim.tenant, mints, transcript },
-    ...{ probe: a.probe, control: a.control, hits, observedUntilMs: a.observedUntilMs },
   }
 }

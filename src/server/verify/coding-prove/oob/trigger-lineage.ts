@@ -33,9 +33,9 @@ import {
   type OobProbeReadback,
   type OobReadbackBodies,
   requestText,
-  scrubRelayedHex,
 } from './causal-assembly.ts'
 import { factEndMs, factStartMs, OOB_CONFIRMING_PROTOCOLS } from './custody-snapshot.ts'
+import { scrubRelayedHex } from './relayed-hex-scrub.ts'
 
 /**
  * Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. An unrecorded header plane
