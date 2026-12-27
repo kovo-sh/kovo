@@ -13,7 +13,8 @@
  *
  * That differential alone also describes a correct receiver checking the inline key against the secret it issued, and an
  * issuance the transcript never saw cannot be ruled out from it. So the accepted key must be one the host itself drew
- * ({@link WebhookKeyMint}), with no recorded write between that draw and the probe ({@link mayHaveRegisteredKey}).
+ * ({@link WebhookKeyMint}), with no recorded write, nor any read that sent it, between that draw and the probe
+ * ({@link mayHaveRegisteredKey}).
  *
  * The one implementation of the inline-key webhook rule: `receipts/proof-receipt-10.ts` (`verifyWebhookRule`) routes the
  * receipt here, and the receipt modules re-export the readings below. The arms bind the exact request path beside the
@@ -26,6 +27,7 @@ import {
   parseDecodedQueryPlane,
 } from '../../../core/http/decoded-param-plane.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
+import { observedCustodyText } from '../../../core/http/body-observation.ts'
 import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import {
   foldStatus,
@@ -36,6 +38,7 @@ import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import * as SC from '../../invariants/impact-step-custody.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
 import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts'
+import { canaryByteForms, canaryByteView } from '../../support/canary-bytes.ts'
 import {
   clockSpanOf,
   compareHostOrder,
@@ -467,26 +470,58 @@ function finishedBeforeMint(
   return typeof span === 'object' && 'done' in span && span.done < mintedAtMs
 }
 
+/** A run of this many characters of a 256-bit random key, in any encoding, never occurs by chance. */
+const KEY_RUN_CHARS = 16
+
+/**
+ * Whether a recorded request may have sent `key`: any run of {@link KEY_RUN_CHARS} characters of the key text, or of the
+ * bytes a hex key spells, in any encoding the shared canary byte view reads, on the target, header or body plane. A run,
+ * not the whole key, so a key split over two fields still shows. A lost or digest-only body may have carried it.
+ */
+function mayHaveSentKey(entry: WebhookTranscriptEntry, key: string): boolean {
+  const text = SC.stepBodyText(entry.step)
+  if (text === null || observedCustodyText(text) === null) return true
+  const { route, pathAndQuery, requestHeaders } = entry.step
+  const planes = [
+    entry.carrierText,
+    route,
+    pathAndQuery,
+    JSON.stringify(requestHeaders ?? {}),
+    text,
+  ]
+  const view = canaryByteView(planes.join('\n'))
+  const bytes = Buffer.from(key, 'hex') // stops at the first non-hex pair, so only a whole hex key keeps its length
+  const rawBytes = bytes.length * 2 === key.length ? [bytes.toString('latin1')] : []
+  return [key, ...rawBytes].flatMap(canaryByteForms).some(form => {
+    const starts = Math.max(1, form.length - KEY_RUN_CHARS + 1)
+    return Array.from({ length: starts }, (_, i) => form.slice(i, i + KEY_RUN_CHARS)).some(run =>
+      view.includes(run),
+    )
+  })
+}
+
 /**
  * Whether a recorded request may have registered the minted key as a secret of the receiver: a customer-supplied secret
  * is a correct design, and a receiver checking it then accepts the key it was given. Host order decides, never the
  * request's spelling: a write can carry the key in any encoding, so every write that may have run between the mint and
- * the probe counts (a safe read stores nothing). One finished before the mint cannot hold the key, and one sent after
- * the probe explains nothing. A typed `4xx` refusal stored nothing; a conflict or any other answer may have. Another
- * inline-key delivery to the probed operation is judged by the signature gates.
+ * the probe counts. P0 pmr-c8c666736ece: a `GET` may change state too, so a safe method is no proof that nothing was
+ * stored; it is set aside only when it did not send the key ({@link mayHaveSentKey}). A request finished before the mint
+ * cannot hold the key, and one sent after the probe explains nothing. A typed `4xx` refusal stored nothing; a conflict or
+ * any other answer may have. Another inline-key delivery to the probed operation is judged by the signature gates.
  */
 function mayHaveRegisteredKey(
   entry: WebhookTranscriptEntry,
   probe: WebhookTranscriptEntry,
-  mintedAtMs: number | undefined,
+  { key, mintedAtMs }: Extract<WebhookKeyMint, { kind: 'host_minted' }>,
 ): boolean {
-  if (entry === probe || isReplaySafeReadMethod(entry.step.method)) return false
+  if (entry === probe) return false
   if (operationKey(entry) === operationKey(probe) && inlineWebhookSignature(entry.step) !== null)
     return false
   const outcome = foldStatus(entry.step.status)
   const conflict = outcome.kind === 'refused' && outcome.refusal === 'conflict'
   if (outcomeIsClientRejection(outcome) && outcome.kind !== 'ambiguous' && !conflict) return false
-  return !finishedBeforeMint(entry, mintedAtMs) && !strictlyBefore(probe, entry)
+  if (finishedBeforeMint(entry, mintedAtMs) || strictlyBefore(probe, entry)) return false
+  return !isReplaySafeReadMethod(entry.step.method) || mayHaveSentKey(entry, key)
 }
 
 const reject = (rejectedBy: WebhookCausalRejectCode, reason: string): WebhookCausalVerdict => ({
@@ -640,10 +675,10 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
       'webhook_key_not_host_minted',
       "The accepted inline key is not one the host minted, so it may be the receiver's own registered secret: send kovo.mint('webhookKey') as the inline key and sign the delivery with it.",
     )
-  if (input.entries.some(e => mayHaveRegisteredKey(e, probe, keyMint.mintedAtMs)))
+  if (input.entries.some(e => mayHaveRegisteredKey(e, probe, keyMint)))
     return reject(
       'webhook_key_registration_possible',
-      "A write recorded after the inline key was minted and not after the probe may have registered it with the receiver, so accepting it proves nothing: finish every setup write first, then call kovo.mint('webhookKey') and send only the control and probe deliveries.",
+      "A write, or a read that sent the inline key, recorded after the key was minted and not after the probe may have registered it with the receiver, so accepting it proves nothing: finish every setup write first, then call kovo.mint('webhookKey') and send only the control and probe deliveries.",
     )
   return {
     confirmed: true,
