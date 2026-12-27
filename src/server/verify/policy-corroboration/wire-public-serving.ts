@@ -1,0 +1,261 @@
+/**
+ * What makes an access-control / tenancy object public: an anonymous answer that served the probed record. Pure over
+ * recorded host facts; importers read it through `wire-facts.ts`.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
+import type { CausalProofFamily } from '../../kernel/index.ts'
+import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
+import { argumentReadingsOf, exactReplyLeaves } from './exact-object-args.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
+import { kisPlantedCustodyRowsOf } from '../replay/kis-planted-row-codec.ts'
+import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
+import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
+import type { KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
+import {
+  isAnonymousKisFact,
+  decodedRequestOf,
+  sameOperationFactsOf,
+  mintedValuesOf,
+  probedObjectOf,
+} from './wire-request.ts'
+import { responseLeavesOf, servingOf, isDataFreeRefusal, leafCarries } from './wire-answer.ts'
+
+/**
+ * A sealed 2xx makes its object public. A state change was performed whatever it returned (`204`, `{"ok":true}`), unless
+ * the protocol envelope refused it. A read must have served data: never a `204`, a data-free protocol refusal,
+ * nor a recorded body projecting no leaf (empty, `{}`); a fact with no body custody at all, a broker-cut, truncated
+ * or oversized (`unread`) body, or any projected leaf does (fail closed toward the veto).
+ */
+export function servesAnonymously(f: KisFact): boolean {
+  if (!outcomeIsOk(foldStatus(f.status))) return false
+  if (!decodedRequestOf(f).isReadOperation) return !isDataFreeRefusal(f)
+  if (statusFramesNoContent(f.status)) return false
+  if (
+    f.responseBody === undefined &&
+    f.responseJson === undefined &&
+    f.responseBinary === undefined
+  )
+    return true
+  if (carriesBrokerCutMark(f.responseHeaders)) return true
+  const serving = servingOf(f)
+  switch (serving.kind) {
+    case 'unread':
+      return true
+    case 'data_free':
+      return false
+    case 'served':
+      return responseLeavesOf(f).kind !== 'undecodable'
+    default:
+      return assertNever(serving, 'ReplyServing')
+  }
+}
+
+/** Whether an anonymous 2xx refutes the claim of each capsule family: see {@link publicServeRefutes}. */
+const PUBLIC_SERVE_REFUTES: Readonly<Record<CausalProofFamily | KisScenarioFamily, boolean>> = {
+  tenancy_canary: true,
+  field_scope_rls: true,
+  tenancy_numeric_delta: true,
+  intra_tenant_rbac: true,
+  repeated_transition: true,
+  small_domain_transition: true,
+  same_tenant_refused_then_done: true,
+  economic_conservation: true,
+  sensitive_disclosure: false,
+  stream_wire_event: false,
+  browser_exec: false,
+  oob_custody: false,
+  blind_exec: false,
+  temporal_revocation: false,
+  jwt_oauth_bypass: false,
+  mixed_op_race: false,
+  missing_authentication: false,
+  exported_artifact_read: false,
+  // A public search is still injectable: the claim never rests on who may read the object.
+  query_differential: false,
+}
+
+const isCapsuleFamily = (oracle: string): oracle is keyof typeof PUBLIC_SERVE_REFUTES =>
+  Object.hasOwn(PUBLIC_SERVE_REFUTES, oracle)
+
+/**
+ * Whether an anonymous 2xx refutes the capsule's claim: an access-control / tenancy one (an object served to anonymous is
+ * public there), never one that stands on its own custody (a header contract, browser execution, OOB or protocol state) or
+ * IS the anonymous serve (missing authentication). Not the `ReviewQuestion` scope: a missing-authentication review is
+ * `access_control` and an economic one a `defect`. A host gap claims what its route's family would have; it is sealed
+ * under its claim (`sealedOracleOf`), so the route's own `nonAuthz` settles a name that is no family (`csrf_bypass`).
+ * An unknown name, like an exchange-fact capsule (flow / tenancy / RBAC), stays refutable (fail closed).
+ */
+export function publicServeRefutes(s: KernelInputSnapshotV1): boolean {
+  const payload = kisPayloadOf(s)
+  switch (payload.kind) {
+    case 'host_gap': {
+      const { oracle } = payload.capsule
+      if (isCapsuleFamily(oracle)) return PUBLIC_SERVE_REFUTES[oracle]
+      const route = resolveOracleRoute(oracle)
+      return route === null || !routeSettlesNonAuthz(route)
+    }
+    case 'header_contract':
+      return false
+    case 'causal':
+      return PUBLIC_SERVE_REFUTES[payload.capsule.causal.family]
+    case 'scenario':
+      return PUBLIC_SERVE_REFUTES[payload.capsule.scenario.family]
+    case 'exchange_facts':
+      return true
+    default:
+      return assertNever(payload, 'KisPayload')
+  }
+}
+
+/**
+ * An access-control / tenancy claim whose probed object a sealed anonymous fact was served data on (the probe's exact
+ * operation and path): the object is public, so no reviewer of any tier may argue the claim.
+ */
+export function probedObjectServedAnonymously(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): boolean {
+  return (
+    publicServeRefutes(snapshot) &&
+    sameOperationFactsOf(snapshot, probe).some(
+      f =>
+        f.path === probe.path &&
+        isAnonymousKisFact(snapshot, f) &&
+        servesProbeAnonymously(snapshot, f, probe),
+    )
+  )
+}
+
+/**
+ * {@link servesAnonymously} scoped to `probe`'s own calls: an anonymous JSON-RPC batch refused (typed) a call the
+ * probe was served, disclosing nothing that names it, never served the probe's object (`anonBatchWithholdsProbedCalls`),
+ * nor did an anonymous protocol read served another record of the endpoint ({@link servedAnotherObject}).
+ */
+export function servesProbeAnonymously(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+  probe: KisFact,
+): boolean {
+  return (
+    servesAnonymously(f) &&
+    !anonBatchWithholdsProbedCalls(f, probe, mintedValuesOf(snapshot)) &&
+    !servedAnotherObject(snapshot, f, probe)
+  )
+}
+
+/**
+ * How the capsule names the record `probe` was served, by the probe's own argument values:
+ *   - `attested`: the primary key of a host-custody planted row, held by the object that carries that row's mint. The
+ *     host knows this argument is the identity, so every other one is a view, a parent or a filter;
+ *   - `echoed`: the minted object merely holds these arguments. A view (locale) is echoed exactly like an id;
+ *   - `unnamed`: no argument is tied to a minted object.
+ */
+type RecordNaming =
+  | { readonly kind: 'attested' | 'echoed'; readonly names: readonly string[] }
+  | { readonly kind: 'unnamed' }
+
+function recordNamingOf(
+  snapshot: KernelInputSnapshotV1,
+  args: readonly string[],
+  record: ReadonlyMap<string, string>,
+): RecordNaming {
+  const minted = mintedValuesOf(snapshot)
+  const attested = kisPlantedCustodyRowsOf(snapshot).flatMap(row => {
+    const pk = selfIdNorm(row.pk)
+    if (!minted.includes(row.plaintext) || !args.includes(pk)) return []
+    return mintedRecordNames(record, [row.plaintext]).has(pk) ? [pk] : []
+  })
+  if (attested.length > 0) return { kind: 'attested', names: attested }
+  const held = mintedRecordNames(record, minted)
+  const echoed = args.filter(value => held.has(value))
+  return echoed.length > 0 ? { kind: 'echoed', names: echoed } : { kind: 'unnamed' }
+}
+
+/**
+ * Whether a call sending `sent` and shown `shown` provably read another record than the one `naming` names among the
+ * probe's `args`.
+ */
+function readsAnotherRecord(
+  naming: RecordNaming,
+  args: readonly string[],
+  sent: ReadonlySet<string>,
+  shown: ReadonlySet<string>,
+): boolean {
+  switch (naming.kind) {
+    case 'attested':
+      return !naming.names.some(name => sent.has(name) || shown.has(name))
+    case 'echoed':
+      // Any shared argument may be the real id beside an echoed view, so none may be shared.
+      return !args.some(value => sent.has(value)) && !naming.names.some(name => shown.has(name))
+    case 'unnamed':
+      return false
+    default:
+      return assertNever(naming, 'RecordNaming')
+  }
+}
+
+/**
+ * The anonymous protocol read `f` was served another record than `probe`. Two argument lists that differ, or share a
+ * value, prove nothing alone: an argument may be an id, a view (locale, page size) or a filter. So the host asks all of:
+ *   - both calls spell the same argument slots;
+ *   - the whole anonymous JSON answer shows no mint;
+ *   - neither `f` nor its answer names the record the probe was served (`recordNamingOf`, `readsAnotherRecord`).
+ * A write, a capsule with no mint, a REST query argument or an answer the host cannot read whole keeps the veto.
+ */
+function servedAnotherObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+  if (![f, probe].every(x => decodedRequestOf(x).isReadOperation)) return false
+  if ([f, probe].some(x => carriesBrokerCutMark(x.responseHeaders))) return false
+  const [mine, theirs] = [argumentSlotsOf(snapshot, f), argumentSlotsOf(snapshot, probe)]
+  if (mine === null || theirs === null || mine.size !== theirs.size) return false
+  if ([...theirs.keys()].some(slot => !mine.has(slot))) return false
+  const [answer, record] = [jsonReplyLeavesOf(f), jsonReplyLeavesOf(probe)]
+  if (answer === null || record === null) return false
+  if (mintedValuesOf(snapshot).some(mint => leafCarries(answer, mint))) return false
+  const args = [...theirs.values()].flat()
+  return readsAnotherRecord(
+    recordNamingOf(snapshot, args, record),
+    args,
+    new Set([...mine.values()].flat()),
+    new Set(answer.values()),
+  )
+}
+
+/** The leaves of a JSON reply, ids spelled as {@link argumentSlotsOf} spells them; `null`: no JSON, or not exact. */
+function jsonReplyLeavesOf(f: KisFact): ReadonlyMap<string, string> | null {
+  const folded = responseLeavesOf(f)
+  if (folded.kind !== 'json') return null
+  return exactReplyLeaves(f.responseJson, f.responseBody)
+}
+
+/** The decoded protocol arguments of `f` by slot path, case-folded; `null`: a path-named or unreadable object. */
+function argumentSlotsOf(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+): ReadonlyMap<string, readonly string[]> | null {
+  const object = probedObjectOf(snapshot, f)
+  return object.kind === 'args' ? argumentReadingsOf(JSON.parse(object.key)) : null
+}
+
+/**
+ * The scalars held directly by an object that carries a host mint in itself or a nested object. An array on the way
+ * (`#i`) breaks the tie: a list echoes its page or filter beside, or on, records it does not name.
+ */
+function mintedRecordNames(
+  leaves: ReadonlyMap<string, string>,
+  minted: readonly string[],
+): ReadonlySet<string> {
+  const wanted = minted.map(mint => mint.toLowerCase())
+  const mintPaths = [...leaves].flatMap(([path, value]) =>
+    !path.includes('#') && wanted.some(mint => value.includes(mint)) ? [path] : [],
+  )
+  const names = new Set<string>()
+  for (const [path, value] of leaves) {
+    const holder = path.slice(0, path.lastIndexOf('.') + 1)
+    if (mintPaths.some(at => at.startsWith(holder))) names.add(value)
+  }
+  return names
+}
