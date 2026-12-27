@@ -19,17 +19,22 @@ import type { RefusedThenDoneInput } from '../src/server/kernel/oracles/same-ten
 import { transcriptWriteHeld } from '../src/server/kernel/support/write-held.ts'
 
 const DROPPED = 'readback_marker_not_observed'
-const file = './parity/corpus/r305-write-held-zero-effect-cleanup-bc83dd129acb-fp.json'
-const { refusedThenDonePins: PINS } = JSON.parse(
-  readFileSync(new URL(file, import.meta.url), 'utf8'),
-) as {
-  readonly refusedThenDonePins: readonly {
-    readonly id: string
-    readonly side: 'tp' | 'fp'
-    readonly expectedRejectedBy: string | null
-    readonly input: RefusedThenDoneInput
-  }[]
+interface Pin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly expectedRejectedBy: string | null
+  readonly input: RefusedThenDoneInput
 }
+const PINS = [
+  'r305-write-held-zero-effect-cleanup-bc83dd129acb-fp',
+  'r305-write-held-partial-receipt-echo-a94272f34888-fp',
+].flatMap(id => {
+  const file = new URL(`./parity/corpus/${id}.json`, import.meta.url)
+  const pinned = JSON.parse(readFileSync(file, 'utf8')) as {
+    readonly refusedThenDonePins: readonly Pin[]
+  }
+  return pinned.refusedThenDonePins
+})
 const subjectOf = (input: unknown): FuzzSubject => ({
   kind: 'oracle_input',
   oracle: 'same_tenant_refused_then_done',
@@ -76,6 +81,7 @@ test('@kernel clean twin: a zero receipt vetoes in any shape, beside the row or 
     { data: ROW, count: 0 },
     { ...ROW, removed: false },
     { ...ROW, id: 'n-9' },
+    { id: ROW.id, archived: false },
   ])
     assert.equal(verdictOf(body), DROPPED, JSON.stringify(body))
   assert.equal(verdictOf([ROW], { 'content-range': '*/0' }), DROPPED)
@@ -83,7 +89,7 @@ test('@kernel clean twin: a zero receipt vetoes in any shape, beside the row or 
 })
 
 test('@kernel TP twin: an answer that attests no zero effect still explains the missing row', () => {
-  for (const body of [null, {}, { ok: true }, { deleted: 1 }, { deleted: ['n-2'] }, ROW, [ROW]])
+  for (const body of [null, {}, { ok: true }, { deleted: 1 }, { deleted: ['n-2'] }, ROW, [ROW], { ...ROW, at: 1 }])
     assert.equal(verdictOf(body), null, JSON.stringify(body))
   for (const range of ['*/1', '0-0/1', '0-0/*', '*/*'])
     assert.equal(verdictOf(null, { 'content-range': range }), null, range)

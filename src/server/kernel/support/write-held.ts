@@ -469,8 +469,9 @@ const sameJson = (a: unknown, b: unknown): boolean => {
  * The response body of the accepted write `w` may attest that it touched no row: any reading of it is an empty list, or `w`
  * is a `DELETE` whose answer holds a zero, a `false` or an empty list anywhere, whatever its key (`{"deleted":0}`). Only
  * a member the `readback` shows alike on the record of the same own id is that row's own data (`"archived":false` of a
- * returned representation), never a receipt. A cut body may hold one. An empty or a non-JSON body attests nothing,
- * nor does a `204`, which has no content (RFC 9110 §15.3.5).
+ * returned representation), never a receipt, and only when the answer returns that row whole: `{"id":7,"deleted":false}`
+ * may be the receipt of a row that has a `deleted` column. A cut body may hold one. An empty or a non-JSON body attests
+ * nothing, nor does a `204`, which has no content (RFC 9110 §15.3.5).
  */
 function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
   if (w.status === HTTP_NO_CONTENT) return false
@@ -482,10 +483,16 @@ function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
   return sealed.readings.some(root => {
     const enclosing: Record<string, unknown>[] = []
     let none = false
-    const isRowData = (key: string, value: unknown): boolean =>
-      ownIdsOf(enclosing.at(-1) ?? {}).some(id =>
-        shown.get(id)?.some(row => Object.hasOwn(row, key) && sameJson(row[key], value)),
+    const isRowData = (key: string, value: unknown): boolean => {
+      const answered = enclosing.at(-1) ?? {}
+      const returnsWhole = (row: Record<string, unknown>): boolean =>
+        Object.keys(row).every(k => Object.hasOwn(answered, k))
+      return ownIdsOf(answered).some(id =>
+        shown
+          .get(id)
+          ?.some(row => Object.hasOwn(row, key) && returnsWhole(row) && sameJson(row[key], value)),
       )
+    }
     const walked = walkJsonBounded(
       root,
       leafVisitor(
@@ -603,15 +610,17 @@ function writesReadbackTarget(
   return leafSpellings(w.args, target)?.has(target) === true
 }
 
-const headerCommitsWrite = (headers: Readonly<Record<string, string>>, name: string): boolean =>
-  Object.entries(headers).every(
-    ([k, v]) => k.trim().toLowerCase() !== name || committedWritePreferences(v),
-  )
+const everyHeader = (
+  headers: Readonly<Record<string, string>>,
+  name: string,
+  holds: (value: string) => boolean,
+): boolean => Object.entries(headers).every(([k, v]) => k.trim().toLowerCase() !== name || holds(v))
 
 /**
  * `w` may have put the object a delete `probe` removed back at `readback`'s own address: an accepted `PUT` / `POST` naming
- * it ({@link writesReadbackTarget}) under no preference that may leave it uncommitted ({@link committedWritePreferences}). A
- * `DELETE` never explains a served object, and a partial update of one shows it lived.
+ * it ({@link writesReadbackTarget}) under no preference that may leave it uncommitted ({@link committedWritePreferences}),
+ * whose response counts no zero rows written ({@link countsSomeRow}). A `DELETE` never explains a served object, and a
+ * partial update of one shows it lived.
  */
 export const recreatesTarget = (
   w: FactExchange,
@@ -620,8 +629,9 @@ export const recreatesTarget = (
   before: FactExchange,
 ): boolean =>
   (w.method === 'PUT' || w.method === 'POST') &&
-  headerCommitsWrite(w.requestHeaders, 'prefer') &&
-  headerCommitsWrite(w.responseHeaders, 'preference-applied') &&
+  everyHeader(w.requestHeaders, 'prefer', committedWritePreferences) &&
+  everyHeader(w.responseHeaders, 'preference-applied', committedWritePreferences) &&
+  everyHeader(w.responseHeaders, 'content-range', countsSomeRow) &&
   writesReadbackTarget(w, readback, probe, before, null)
 
 /**

@@ -120,3 +120,15 @@ test('TP twin: a later write that only picks its response form still ends the wi
     assert.equal(deleteHolds(save(asked, applied)), true, `delete: ${asked} / ${applied}`)
   }
 })
+test('a later write whose Content-Range counts zero rows explains neither; one that counts a row does', () => {
+  const counted = (range: string): Raw =>
+    call('owner', 'PUT', OLD, { responseHeaders: { ...JSON_HDR, 'Content-Range': range } })
+  for (const [range, ends] of [
+    ['*/0', false],
+    ['*/1', true],
+    ['0-0/*', true],
+  ] as const) {
+    assert.equal(writeHolds(counted(range)), ends, `write: ${range}`)
+    assert.equal(deleteHolds(counted(range)), ends, `delete: ${range}`)
+  }
+})

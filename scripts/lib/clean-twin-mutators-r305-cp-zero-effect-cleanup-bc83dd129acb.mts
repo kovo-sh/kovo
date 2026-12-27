@@ -10,7 +10,8 @@
  *   - `zero_range_only`: the same count with no body;
  *   - `empty_list`: the empty representation alone;
  *   - `zero_count`: a zero count in a JSON object;
- *   - `false_flag`: a `false` receipt that names the row.
+ *   - `false_flag`: a `false` receipt that names the row;
+ *   - `own_column_flag`: the same receipt under a column the row itself may hold as `false`.
  * The rows were gone before the cleanup, so every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'same_tenant_refused_then_done', input }`.
@@ -34,6 +35,7 @@ export const R305_CP_VARIANTS = {
     'empty_list',
     'zero_count',
     'false_flag',
+    'own_column_flag',
   ],
 } as const
 type Variant = (typeof R305_CP_VARIANTS)['excuseDropByZeroEffectDelete'][number]
@@ -50,6 +52,7 @@ const ANSWERS: { readonly [K in Variant]: DeleteAnswer } = {
   empty_list: { headers: {}, body: () => [] },
   zero_count: { headers: {}, body: () => ({ deleted: 0 }) },
   false_flag: { headers: {}, body: id => ({ id, deleted: false }) },
+  own_column_flag: { headers: {}, body: id => ({ id, archived: false }) },
 }
 
 /** The rows of `list` (a JSON list, or the one list member of an object), and `list` with other rows. */
