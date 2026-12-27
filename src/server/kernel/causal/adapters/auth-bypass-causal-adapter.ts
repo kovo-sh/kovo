@@ -530,20 +530,41 @@ const isBareWord = (v: DataLeaf['value']): boolean =>
 const isToken = (v: DataLeaf['value']): boolean =>
   typeof v === 'boolean' || (typeof v === 'string' && !v.trim().includes(' '))
 
+/**
+ * What an envelope slot other than `data` says about the answer: its text, and every member nested under it (a refusal
+ * re-rendered as `{ message: { title, text } }`). The nested members' own names never make that text data.
+ */
+function isEnvelopeProse(key: string, value: unknown): boolean {
+  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
+  if (slot === undefined || slot === 'data') return false
+  return typeof value === 'string' ? !isToken(value) : typeof value === 'object' && value !== null
+}
+
 interface DataLeaf {
   readonly key: string
   readonly value: string | number | boolean
 }
 
 /**
- * The server's own clock: a whole RFC 3339 instant under any name, or a reading (a number, a digit-led, spaced or
- * colon-spelled text) under a volatile name (`time`, `date`, `uptime`). A word there (`login: "octo-cat"`) is data.
+ * A whole RFC 3339 instant (`T` or a space between date and time) or time of day (`10:20:30`), each with or without an
+ * offset, or a whole RFC 9110 HTTP date.
+ */
+const isClockText = (text: string): boolean =>
+  [text.replace(' ', 'T'), `1970-01-01T${text}`]
+    .flatMap(t => [t, `${t}Z`])
+    .some(t => rfc3339Parts(t).every(part => part.kind === 'rfc3339')) ||
+  new Date(Date.parse(text)).toUTCString() === text
+
+/**
+ * The server's own clock: a whole clock text under any name, or a reading (a number, a digit-led, spaced or
+ * colon-spelled text) under a volatile name (`time`, `date`, `uptime`). A word there (`login: "octo-cat"`) is data, and
+ * so is a lone calendar date under any other name (a birth date).
  */
 function isClockReading({ key, value }: DataLeaf): boolean {
   if (typeof value === 'boolean') return false
   if (typeof value === 'string') {
     const text = value.trim()
-    if (rfc3339Parts(text).every(part => part.kind === 'rfc3339')) return true
+    if (isClockText(text)) return true
     const digitLed = text.charAt(0) >= '0' && text.charAt(0) <= '9'
     if (isToken(text) && !digitLed && !text.includes(':')) return false
   }
@@ -575,27 +596,30 @@ function isCallerEcho(value: DataLeaf['value'], sentValues: readonly string[]): 
 /** The leaf names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
 const isIdentifier = ({ key }: DataLeaf): boolean => isIdentifierKey(key)
 
+interface DataReading {
+  readonly leaves: readonly DataLeaf[]
+  /** The records of a served collection that name themselves by an identifier: an envelope slot name there is a field. */
+  readonly records: ReadonlySet<unknown>
+}
+
 /**
  * Every filled leaf that is data the caller did not send. An envelope slot name (`status`, `title`, `path`, ...) is a
- * field only on a record of a served collection that names itself by an identifier, and only when its value is text of
- * more than one word (a state, type, code or link describes no one). On the root object, or one wrapped object (`{ data: { id, message } }`), it
- * may only acknowledge a job; beside no identifier it is a note, such as a health check's. Volatile metadata, clocks
- * and nested error envelopes (never walked) are no data at any depth.
+ * field only on a record of a served collection that names itself by an identifier, and there only when it holds text of
+ * more than one word (a state, type, code or link describes no one) or nested members. On the root object, or one
+ * wrapped object (`{ data: { id, message } }`), it may only acknowledge a job; beside no identifier it is a note, such as
+ * a health check's, so nothing nested under it is walked. Volatile metadata, clocks and nested error envelopes (never
+ * walked) are no data at any depth.
  */
-function dataLeaves(
-  json: unknown,
-  sentValues: readonly string[],
-): BoundedJsonResult<readonly DataLeaf[]> {
+function dataLeaves(json: unknown, sentValues: readonly string[]): BoundedJsonResult<DataReading> {
   const out: DataLeaf[] = []
+  const records = new Set<unknown>()
   // The objects around the current leaf, and the members that hold one object directly rather than through a list.
-  const open: { readonly listed: boolean; readonly named: boolean }[] = []
+  const open: { readonly listed: boolean; readonly record: boolean }[] = []
   const wrapped = new Set<unknown>([json])
-  const isEnvelopeSlot = ({ key, value }: DataLeaf): boolean => {
-    const owner = open.at(-1)
-    const isText = typeof value === 'string' && !isToken(value)
-    const isRecordField = owner !== undefined && owner.listed && owner.named && isText
-    return ENVELOPE_SLOT_FOLD.has(key.toLowerCase()) && !isRecordField
-  }
+  const inRecord = (): boolean => open.at(-1)?.record === true
+  const isEnvelopeSlot = ({ key, value }: DataLeaf): boolean =>
+    ENVELOPE_SLOT_FOLD.has(key.toLowerCase()) &&
+    !(inRecord() && typeof value === 'string' && !isToken(value))
   const walk = walkJsonBounded(
     json,
     leafVisitor(
@@ -609,39 +633,69 @@ function dataLeaves(
         skipObject: o => {
           if (o !== json && classifyErrorEnvelope(o) !== null) return true
           const listed = open.at(-1)?.listed === true || !wrapped.has(o)
-          open.push({ listed, named: Object.keys(o).some(isIdentifierKey) })
+          const record = listed && Object.keys(o).some(isIdentifierKey)
+          if (record) records.add(o)
+          open.push({ listed, record })
           return false
         },
         onObjectEnd: () => void open.pop(),
         onEntry: (key, v) => {
           if (v === null || typeof v !== 'object') return 'descend'
           if (!Array.isArray(v)) wrapped.add(v)
-          return classifyErrorEnvelope({ [key]: v }) !== null ? 'skip' : 'descend'
+          const prose = isEnvelopeProse(key, v) && !inRecord()
+          return prose || classifyErrorEnvelope({ [key]: v }) !== null ? 'skip' : 'descend'
         },
       },
     ),
   )
-  if (walk.kind === 'complete') return { kind: 'ok', value: out }
+  if (walk.kind === 'complete') return { kind: 'ok', value: { leaves: out, records } }
   // The unread rest may be the job or handle an id list belongs to, so only a leaf that names nothing is conclusive.
   const conclusive = out.filter(l => !isIdentifier(l) && !isToken(l.value))
   return conclusive.length > 0
-    ? { kind: 'ok', value: conclusive }
+    ? { kind: 'ok', value: { leaves: conclusive, records } }
     : { kind: 'exhausted', reason: walk.ceiling }
 }
 
-/** `acknowledges`: the shared job / handle scan reads the body as an acknowledgement, a link or a token. */
-function documentMiss(
+/**
+ * The shared job / handle scan reads the body as an acknowledgement, a link or a token, as served or without what
+ * {@link dataLeaves} sets aside: envelope prose, a sentence under `data` (alone or listed), a clock reading and a sentence
+ * the caller sent. Any of them is substance to the scan, so `{ next: "/login", message: "Please sign in" }` hid its stub.
+ * A field of a served record is data in both readings.
+ */
+function acknowledgesOnly(
+  probe: ArmEntry,
   json: unknown,
-  acknowledges: boolean,
+  records: DataReading['records'],
   sentValues: readonly string[],
-): Miss | null {
-  const leaves = dataLeaves(json, sentValues)
-  if (leaves.kind === 'exhausted')
+): boolean {
+  if (isEntryStub(probe)) return true
+  const isSetAside = (key: string, value: unknown, inRecord: boolean): boolean => {
+    if (typeof value === 'number') return isClockReading({ key, value })
+    if (typeof value !== 'string' || isToken(value)) return !inRecord && isEnvelopeProse(key, value)
+    const isSlot = !inRecord && ENVELOPE_SLOT_FOLD.has(key.toLowerCase())
+    if (isSlot || isVolatileMetadataLeaf(key)) return true
+    return isClockReading({ key, value }) || isCallerEcho(value, sentValues)
+  }
+  const { json: _served, ...step } = probe.step
+  const body = JSON.stringify(json, function (this: unknown, key: string, v: unknown) {
+    const inRecord = records.has(this)
+    if (isSetAside(key, v, inRecord)) return undefined
+    return Array.isArray(v)
+      ? v.filter(x => typeof x === 'object' || !isSetAside(key, x, inRecord))
+      : v
+  })
+  return isEntryStub({ ...probe, step: { ...step, body } })
+}
+
+function documentMiss(probe: ArmEntry, json: unknown): Miss | null {
+  const sentValues = sentByProbe(probe)
+  const reading = dataLeaves(json, sentValues)
+  if (reading.kind === 'exhausted')
     return no(
       'auth_bypass_body_unread',
-      `the served JSON passed the walk ceiling (${leaves.reason})`,
+      `the served JSON passed the walk ceiling (${reading.reason})`,
     )
-  const unsent = leaves.value
+  const { leaves: unsent, records } = reading.value
   if (unsent.every(l => isBareWord(l.value)))
     return no(
       'auth_bypass_no_private_data',
@@ -653,7 +707,9 @@ function documentMiss(
   const described = unsent.filter(l => !isIdentifier(l))
   const [only] = described
   const stateOnly = only !== undefined && described.length === 1 && isBareWord(only.value)
-  return only === undefined || stateOnly || (acknowledges && !described.some(isAddress))
+  return only === undefined ||
+    stateOnly ||
+    (!described.some(isAddress) && acknowledgesOnly(probe, json, records, sentValues))
     ? no(
         'auth_bypass_handle_stub',
         'the served JSON only acknowledges a job or hands out a handle, never the object it names',
@@ -679,7 +735,7 @@ function substanceMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
     case 'unread':
       return unread
     case 'parsed':
-      return documentMiss(reading.value, isEntryStub(probe), sentByProbe(probe))
+      return documentMiss(probe, reading.value)
     case 'absent': {
       const wire = parseWireJsonText(text)
       if (carriesBrokerCutMark(probe.step.responseHeaders)) return unread
