@@ -158,16 +158,26 @@ test('a booted volume SQLite primary is an exact volume clone with the env verba
 test('forkVolumeMountArgs swaps exactly the live data-volume mount and throws when it cannot', () => {
   const others = ['--mount', 'type=volume,source=kovo-lab-data-runforka-app-cache,target=/cache']
   assert.deepEqual(
-    forkVolumeMountArgs(['--mount', LIVE_MOUNT, ...others], VOLUME, CLONE.volumeName),
+    forkVolumeMountArgs(
+      ['--mount', LIVE_MOUNT, ...others],
+      VOLUME,
+      CLONE.volumeName,
+      'volume_root',
+    ),
     ['--mount', CLONE_MOUNT, ...others],
   )
   assert.throws(
-    () => forkVolumeMountArgs(others, VOLUME, CLONE.volumeName),
+    () => forkVolumeMountArgs(others, VOLUME, CLONE.volumeName, 'volume_root'),
     /not mounted exactly once/,
   )
   assert.throws(
     () =>
-      forkVolumeMountArgs(['--mount', LIVE_MOUNT, '--mount', LIVE_MOUNT], VOLUME, CLONE.volumeName),
+      forkVolumeMountArgs(
+        ['--mount', LIVE_MOUNT, '--mount', LIVE_MOUNT],
+        VOLUME,
+        CLONE.volumeName,
+        'volume_root',
+      ),
     /not mounted exactly once/,
   )
 })
@@ -176,7 +186,12 @@ test('forkVolumeMountArgs matches the live volume name component-exactly, never 
   // A sibling volume whose name extends the live one is a different volume: the swap keeps it verbatim.
   const sibling = ['--mount', `type=volume,source=${VOLUME.volumeName}-cache,target=/cache`]
   assert.deepEqual(
-    forkVolumeMountArgs(['--mount', LIVE_MOUNT, ...sibling], VOLUME, CLONE.volumeName),
+    forkVolumeMountArgs(
+      ['--mount', LIVE_MOUNT, ...sibling],
+      VOLUME,
+      CLONE.volumeName,
+      'volume_root',
+    ),
     ['--mount', CLONE_MOUNT, ...sibling],
   )
   // Any other argument naming the live volume itself (a second `-v` mount, a host path into it) still throws.
@@ -185,7 +200,13 @@ test('forkVolumeMountArgs matches the live volume name component-exactly, never 
     ['--mount', `type=bind,source=/var/lib/docker/volumes/${VOLUME.volumeName}/_data,target=/x`],
   ])
     assert.throws(
-      () => forkVolumeMountArgs(['--mount', LIVE_MOUNT, ...residual], VOLUME, CLONE.volumeName),
+      () =>
+        forkVolumeMountArgs(
+          ['--mount', LIVE_MOUNT, ...residual],
+          VOLUME,
+          CLONE.volumeName,
+          'volume_root',
+        ),
       /not mounted exactly once/,
     )
 })

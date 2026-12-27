@@ -321,18 +321,33 @@ const namesMountComponent = (arg: string, name: string): boolean =>
   // @syntactic-regex: wire-grammar OCI engine `--mount` / `-v` argv separators (`,` `=` `:` `/`) — not a semantic classifier.
   arg.split(/[,=:/]/).includes(name)
 
+/** Where a data volume's clone holds the data: at its root, or under {@link LAB_MOUNT_CLONE_SUBPATH} as a mount's does. */
+export type LabDataCloneLayout = 'volume_root' | 'clone_subpath'
+
+function dataCloneMount(volumeName: string, dataDir: string, layout: LabDataCloneLayout): string {
+  switch (layout) {
+    case 'volume_root':
+      return volumeMount(volumeName, dataDir)
+    case 'clone_subpath':
+      return mountCloneValue(volumeName, dataDir)
+    default:
+      return assertNever(layout)
+  }
+}
+
 /** The primary's mount argv with its live data volume swapped for `forkVolume` (throws unless exactly one match). */
 export function forkVolumeMountArgs(
   mountArgs: readonly string[],
   live: LabPrimaryVolume,
   forkVolume: string,
+  layout: LabDataCloneLayout,
 ): string[] {
   const liveMount = volumeMount(live.volumeName, live.dataDir)
   let swapped = 0
   const next = mountArgs.map((arg, at) => {
     if (arg !== liveMount || mountArgs[at - 1] !== '--mount') return arg
     swapped++
-    return volumeMount(forkVolume, live.dataDir)
+    return dataCloneMount(forkVolume, live.dataDir, layout)
   })
   const residual = next.filter(arg => namesMountComponent(arg, live.volumeName))
   if (swapped !== 1 || residual.length > 0)
