@@ -14,7 +14,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const resolvedLeaf = (cliArgs: Record<string, unknown>, bind?: Record<string, unknown>) => {
   const bindings = newProveRoundBindings(cliArgs)

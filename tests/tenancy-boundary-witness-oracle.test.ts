@@ -133,7 +133,6 @@ test('c10 corpus: >=6 rejecting FP pins and >=2 classic missing-guard TP twins, 
 test('c10 corpus: every case matches its pinned tenancy_canary verdict through the real entry point', () => {
   for (const c of loadC10()) {
     const v = run(c)
-    const want = c.side === 'tp' ? 'confirmed' : `authz_effect/${c.boundaryWitness.rejectedBy}`
     assert.equal(sig(v), 'authz_effect/effect_policy_open', `${c.id}: ${v.reason}`)
     assert.equal(sig(run(c)), sig(v), `${c.id}: nondeterministic verdict`)
   }

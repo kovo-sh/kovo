@@ -5,18 +5,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { HostDbRowSnapshotFact } from '../src/server/host-db-snapshot-log.ts'
-import * as frame from '../src/server/kernel/causal/db-row-frame.ts'
 import * as runVetoes from '../src/server/kernel/causal/db-row-diff-run-vetoes.ts'
-import * as custodyView from '../src/server/kernel/evidence-view/custody-view.ts'
+import * as frame from '../src/server/kernel/causal/db-row-frame.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import * as visibility from '../src/server/kernel/support/share-grant-visibility.ts'
-import * as capabilityLattice from '../src/server/kernel/support/capability-lattice.ts'
 import { hostSpanOf } from '../src/server/kernel/support/host-order.ts'
 import * as bedrock from '../src/server/kernel/support/shared-authz-bedrock.ts'
+import * as visibility from '../src/server/kernel/support/share-grant-visibility.ts'
 import * as wirePrimitives from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import type { CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
 
@@ -47,6 +45,15 @@ const post = (exchangeId: string, body: string, contentType = 'application/json'
       requestBody: body,
     }),
   )
+
+test('each former module path hands out the bedrock leaf itself (no second implementation)', () => {
+  assert.equal(visibility.buildOracleFactGraph, bedrock.buildOracleFactGraph)
+  assert.equal(visibility.sameConcreteObject, bedrock.sameConcreteObject)
+  assert.equal(wirePrimitives.sealFactTranscript, bedrock.sealFactTranscript)
+  assert.equal(runVetoes.armPlace, frame.armPlace)
+  assert.equal(runVetoes.before, frame.before)
+  assert.equal(runVetoes.snapPlace, frame.snapPlace)
+})
 
 test('id tokens, small-integer keys and primary ids keep their floors', () => {
   assert.deepEqual(bedrock.idTokens('/items/42?ref=ab-7_c&name=plain&x=-9'), ['42', 'ab-7_c'])

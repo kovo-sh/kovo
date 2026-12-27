@@ -33,7 +33,6 @@ import {
   tapSettlement,
   tappedSettlementKernel,
 } from '../src/server/verify/coding-prove/prove-settlement-tenancy-tap.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SESSION = 'round-1'

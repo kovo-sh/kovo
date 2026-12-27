@@ -17,7 +17,6 @@ import {
 } from '../src/server/boundary/transport/broker-jar-snapshot.ts'
 import type { JarCookieEntry } from '../src/server/boundary/transport/broker-jar-types.ts'
 import { roundReadbackJarSessionKey } from '../src/server/broker-session-isolation.ts'
-import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []

@@ -212,6 +212,5 @@ describe('RSR-W1 #12b real wire: an own-tenant members cap on every round setup'
     assert.equal(grant.ok, true, JSON.stringify(grant))
     const out = await prover.runProofScript(PROOF)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    
   })
 })

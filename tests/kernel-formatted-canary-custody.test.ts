@@ -13,7 +13,17 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { admitsSeedCanary, formattedCanaryFormatOf, formattedDrawRandomBits, formattedPreBirthVeto, type PreBirthReadings, isPrefixedSeedCanary, MINT_DOMAIN, mintRecordDrawOf, type HostCanaryDraw } from '../src/server/kernel/support/formatted-canary-custody.ts'
+import {
+  admitsSeedCanary,
+  formattedCanaryFormatOf,
+  formattedDrawRandomBits,
+  formattedPreBirthVeto,
+  type PreBirthReadings,
+  isPrefixedSeedCanary,
+  MINT_DOMAIN,
+  mintRecordDrawOf,
+  type HostCanaryDraw,
+} from '../src/server/kernel/support/formatted-canary-custody.ts'
 import {
   FORMATTED_CANARY_ENTROPY_BAR_BITS,
   UUID_V4_VICTIM_SEED_RANDOM_BITS,

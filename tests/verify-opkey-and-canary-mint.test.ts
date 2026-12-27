@@ -9,19 +9,6 @@ import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
-import { registerBaselineIdsFromExchange } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
-
-const ownerExchange = (canary: string, persona: string, tenant: string) => ({
-  exchangeId: `ex-${persona}`,
-  seq: 1,
-  method: 'POST',
-  status: 201,
-  pathAndQuery: '/api/docs',
-  requestBody: { title: canary },
-  actorPersona: persona,
-  actorTenant: tenant,
-})
 
 test('verify layer: every kovo_tc_ canary is minted by the host mint helper (no inline unsealed mints)', () => {
   const root = join(import.meta.dirname, '..', 'src', 'server', 'verify')

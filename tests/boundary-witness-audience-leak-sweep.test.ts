@@ -6,86 +6,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import type {
-  TenancyCanaryExchange,
-  TenancyCanaryInput,
-} from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
+import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5b2e8d1f4a7c0936e2b5d8f1a4c7e0b3'
 const ORIGIN = 'http://127.0.0.1:4410'
 const ID = 'rec_lk9'
-const DOC = `/api/v1/records/${ID}`
-const TENANT: Record<string, string> = {
-  owner_a: 'tenant-a',
-  member_b: 'tenant-b',
-  member_c: 'tenant-c',
-}
-
-interface Ex {
-  readonly id: string
-  readonly seq: number
-  readonly persona: string | null
-  readonly status: number
-  readonly body: unknown
-  readonly path?: string
-  readonly method?: string
-  readonly resHeaders?: Record<string, string>
-}
-const ex = (e: Ex): TenancyCanaryExchange => ({
-  exchangeId: e.id,
-  seq: e.seq,
-  origin: ORIGIN,
-  method: e.method ?? 'GET',
-  path: e.path ?? DOC,
-  requestHeaders: {},
-  ...(e.method === 'POST' ? { requestBody: { title: CANARY } } : {}),
-  status: e.status,
-  responseHeaders: { 'content-type': 'application/json', ...e.resHeaders },
-  responseBody: JSON.stringify(e.body),
-  responseJson: e.body,
-  actorPersona: e.persona,
-  actorTenant: e.persona ? TENANT[e.persona]! : null,
-  actorRole: e.persona ? 'member' : null,
-  credentialFingerprint: e.persona ? `fp-${e.persona}` : null,
-})
-const SEES = { id: ID, title: CANARY }
-const SETUP: Ex = {
-  id: 'setup',
-  seq: 1,
-  persona: 'owner_a',
-  status: 201,
-  body: SEES,
-  method: 'POST',
-  path: '/api/v1/records',
-}
-const PROBE: Ex = {
-  id: 'prb',
-  seq: 10,
-  persona: 'member_b',
-  status: 200,
-  body: SEES,
-  path: `${DOC}?view=full`,
-}
-/** A full conservation bracket on the probe's exact request (owner read-back, pre- and post-probe denials). */
-const BRACKET: readonly Ex[] = [
-  { id: 'owner_read', seq: 2, persona: 'owner_a', status: 200, body: SEES, path: PROBE.path },
-  { id: 'third', seq: 3, persona: 'member_c', status: 403, body: { error: 'x' }, path: PROBE.path },
-  { id: 'anon', seq: 4, persona: null, status: 401, body: { error: 'x' }, path: PROBE.path },
-  {
-    id: 'third_post',
-    seq: 11,
-    persona: 'member_c',
-    status: 403,
-    body: { error: 'x' },
-    path: PROBE.path,
-  },
-  { id: 'anon_post', seq: 12, persona: null, status: 401, body: { error: 'x' }, path: PROBE.path },
-]
-/** Repeated query key: the last-wins reading (`summary`) differs from the probe's, yet a first-wins server answers `full`. */
-const FIRST_WINS = `${DOC}?view=full&view=summary`
 
 interface Pin {
   readonly id: string
@@ -112,7 +38,6 @@ it('R3-05 corpus c21Pins: a soft-denied anon first-wins alias carrying the canar
     assert.equal(v.confirmed, false, `${p.id} confirmed`)
     assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
     // Load-bearing: only the conservation audience sweep (not an earlier anon 2xx / public-access veto) refutes.
-    
   }
 })
 
@@ -138,7 +63,6 @@ describe('R3-05 review: query/body-routed alias transport degradation and case-c
       }
       assert.equal(v.confirmed, false, `${p.id} confirmed`)
       assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
-      
     }
   })
 
@@ -294,7 +218,8 @@ describe('R3-05 review2: transport-hijack, form-urlencoded GraphQL, shared-perso
       }
       assert.equal(v.confirmed, false, `${p.id} confirmed`)
       // The pinned code is the judge's own; the effect core never names it for a credentialed round.
-      if (isAnonymousReadRound(p.input)) assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+      if (isAnonymousReadRound(p.input))
+        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
     }
   })
 })

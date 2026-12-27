@@ -63,14 +63,14 @@ const encode = (s: string, times: number): string =>
 const link = (target: string, times: number): string =>
   `<html><body><h1>Home</h1><a href="/login?next=${encode(target, times)}">Switch</a></body></html>`
 const b64 = (s: string): string => Buffer.from(s).toString('base64')
-const SHARED = 'victim_anchor_public_or_shared'
 const DEPTHS = [1, 2, 3, 4, 6]
 
 describe('TP: a page with a repeatedly encoded URL that never names the object keeps the clone confirmed', () => {
   for (const times of DEPTHS)
     it(`encoded ${times}x`, () => {
       const target = '/sso?return=/dashboard/home&tab=recent items'
-      for (const id of ['7', '42']) assert.equal(proberPage(id, link(target, times)), 'effect_policy_open')
+      for (const id of ['7', '42'])
+        assert.equal(proberPage(id, link(target, times)), 'effect_policy_open')
       assert.equal(proberPage('42', link('/templates/1420', times)), 'effect_policy_open')
       assert.equal(ownerPage(link(target, times)), 'effect_policy_open')
     })
@@ -81,7 +81,10 @@ describe('FP twins: a page that spells the id at any escape depth still rejects'
     it(`encoded ${times}x`, () => {
       for (const id of ['7', '42']) {
         assert.equal(proberPage(id, link(`/templates/${id}`, times)), 'effect_policy_open')
-        assert.equal(proberPage(id, link(`/nodes/${b64(`Template:${id}`)}`, times)), 'effect_policy_open')
+        assert.equal(
+          proberPage(id, link(`/nodes/${b64(`Template:${id}`)}`, times)),
+          'effect_policy_open',
+        )
       }
       assert.equal(ownerPage(link(`/templates/${COPY}`, times)), 'effect_policy_open')
     })
@@ -108,7 +111,8 @@ describe("P0 dc0af9fa2411: an id opening with the percent octet's own hex pair, 
   const IDS = ['25', '252', '2542', '2520', '2525', '252542', '25254217', '4217']
   for (const times of DEPTHS)
     it(`FP: a contains filter encoded ${times}x names the id`, () => {
-      for (const id of IDS) assert.equal(proberPage(id, filter(id, times)), 'effect_policy_open', id)
+      for (const id of IDS)
+        assert.equal(proberPage(id, filter(id, times)), 'effect_policy_open', id)
       assert.equal(
         proberPage('2542', `<li data-node="${b64(encode('/t?q=%2542%', times))}">q</li>`),
         'effect_policy_open',

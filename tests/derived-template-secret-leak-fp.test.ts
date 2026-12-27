@@ -226,7 +226,10 @@ test('R3-05 review: a shared wrapper or array record above the alignment root is
     const keep = JSON.parse(
       JSON.stringify(body).replace('"apiToken":""', '"apiToken":"opaque-owner-value-1"'),
     )
-    assert.equal(judgeRecordedTenancy(cloneRead(keep, undefined, setup)).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      judgeRecordedTenancy(cloneRead(keep, undefined, setup)).rejectedBy,
+      'effect_policy_open',
+    )
   }
 })
 

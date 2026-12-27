@@ -235,27 +235,18 @@ describe('derived_copy: whole-token O_b -> O_a twin swap', () => {
   it('negative controls on the recovered TP still reject', () => {
     const served = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 200, { id: SRC, body: CANARY })
     assert.equal(verdictOf(input(restSlots({ direct: served }))), 'effect_policy_open')
-    assert.equal(
-      verdictOf(input(restSlots({ direct: null }))),
-      'effect_policy_open',
-    )
+    assert.equal(verdictOf(input(restSlots({ direct: null }))), 'effect_policy_open')
     const otherRoute = ex('direct', 50, PROBER, 'GET', `/api/v1/archive/${SRC}`, 404, {
       error: 'nf',
     })
-    assert.equal(
-      verdictOf(input(restSlots({ direct: otherRoute }))),
-      'effect_policy_open',
-    )
+    assert.equal(verdictOf(input(restSlots({ direct: otherRoute }))), 'effect_policy_open')
   })
 
   it('a GraphQL twin at `/api/v1/graphql` for id `1` still needs the owner-served same-op read', () => {
     // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
     assert.equal(verdictOf(stampHostOrderBySeq(input(gqlSlots()))), 'effect_policy_open')
     // `1` inside `v1` is no URL-carried O_b: without the owner's read the twin is a possible wrong-kind miss.
-    assert.equal(
-      verdictOf(input(gqlSlots({ ownerRead: null }))),
-      'effect_policy_open',
-    )
+    assert.equal(verdictOf(input(gqlSlots({ ownerRead: null }))), 'effect_policy_open')
   })
 })
 

@@ -354,7 +354,6 @@ const OK_TRUE: Envelope = { ok: true }
 const OK_FALSE: Envelope = { ok: false }
 
 describe('PULSE9 command-envelope write: the legacy canary miss falls through to dbRowDiff()', () => {
-
   it('no bound DB snapshot port: the legacy probe_not_ok_or_empty_data rejection stands (fail closed)', async t => {
     const r = await prove(t, 'vulnerable', false, OK_FALSE)
     assert.equal(r.out.confirmed, false, dump(r))

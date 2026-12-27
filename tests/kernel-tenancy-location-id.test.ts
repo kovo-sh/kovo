@@ -382,11 +382,7 @@ describe('evaluateTenancyCanary: Location-named victim object (read mode)', () =
       { id: LOC_ID, top: { id: 'p_x1', name: CANARY } },
       { id: LOC_ID, posts: [{ name: CANARY }] },
     ])
-      assert.equal(
-        verdict({ probeJson }),
-        'effect_policy_open',
-        JSON.stringify(probeJson),
-      )
+      assert.equal(verdict({ probeJson }), 'effect_policy_open', JSON.stringify(probeJson))
   })
   it('rejects a client-chosen or already-seen Location id as an unbound victim object', () => {
     assert.equal(verdict({ slug: true }), 'effect_policy_open')

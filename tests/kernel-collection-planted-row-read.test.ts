@@ -183,7 +183,6 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('VOBM-2 id-less collection page: a private tenant listing leak confirms', () => {
   it('a form create into the collection, then a cross-tenant read of the same listing, confirms', () => {
@@ -258,7 +257,10 @@ describe('VOBM-2 id-less collection page: public / shared boards and clean twins
       status: 200,
       html: '<html><body><span data-user-id="u7731">me</span></body></html>',
     }
-    assert.equal(verdict({ earlier: [own], create: { form: `to=u7731&title=${CANARY}` } }), 'in_fork_intervening_mutation')
+    assert.equal(
+      verdict({ earlier: [own], create: { form: `to=u7731&title=${CANARY}` } }),
+      'in_fork_intervening_mutation',
+    )
   })
   it('a tenant_ref swap onto the prober own-scope URL never binds (membership-only third-tenant denial)', () => {
     // R3-05 review: tenant-c's 403 on /t/tenant-a/... is org membership; an all-orgs board rendered per org stays unscoped.

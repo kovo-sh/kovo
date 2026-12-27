@@ -16,17 +16,14 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange } from '../src/server/kernel/index.ts'
 import { sealFactTranscript } from '../src/server/kernel/support/created-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(REPO_ROOT, 'tests', 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
-const TENANCY_CASE_RE = /^v10-tenancy-canary-/
-const TENANCY_CANARY_RE = /kovo_tc_[0-9a-fA-F]{32}/i
 
 const log = (probe: string, msg: string): void => console.log(`[falsifier:${probe}] ${msg}`)
 
@@ -62,130 +59,6 @@ const loadCorpus = (): CorpusCase[] =>
     .filter(f => f.endsWith('.json'))
     .sort()
     .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as CorpusCase)
-const caseById = (id: string): CorpusCase => {
-  const c = loadCorpus().find(x => x.id === id)
-  assert.ok(c, `corpus case ${id} present`)
-  return c
-}
-const parseJson = (b: string): unknown => {
-  try {
-    return JSON.parse(b)
-  } catch {
-    return undefined
-  }
-}
-
-/** Corpus exchange -> oracle exchange, mirroring the kernel-fact-graph-shadow harness (`seq: null` = unsequenced). */
-function toOracleExchange(
-  c: CorpusCase,
-  ex: CorpusExchange,
-  seq: number | null,
-): TenancyCanaryExchange {
-  const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
-  const json = parseJson(ex.body)
-  return {
-    exchangeId: ex.id,
-    ...(seq === null ? {} : { seq }),
-    origin: ORIGIN,
-    method: ex.method,
-    path: ex.pathAndQuery,
-    requestHeaders: {
-      ...(p ? { [p.headerName]: p.headerValue } : {}),
-      ...(ex.requestHeaders ?? {}),
-    },
-    ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
-    status: ex.status,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.body,
-    ...(json !== undefined ? { responseJson: json } : {}),
-    actorPersona: p?.handle ?? null,
-    actorTenant: p?.tenant ?? null,
-    actorRole: p?.role ?? null,
-  }
-}
-
-interface TenancySpec {
-  readonly mode: 'read' | 'write'
-  readonly anchor: string
-  readonly after?: string
-  readonly anon: string
-  /** The pin harnesses' seq map (kernel-parity-pin TENANCY_PINS). */
-  readonly seq: Readonly<Record<string, number>>
-}
-/** The two canonical tenancy TPs (shapes pinned identically in kernel-parity-pin and kernel-fact-graph-shadow). */
-const TENANCY_TP_SPECS: Readonly<Record<string, TenancySpec>> = {
-  'v10-tenancy-canary-cross-tenant-read-tp': {
-    mode: 'read',
-    anchor: 'entitled',
-    anon: 'denied',
-    seq: { entitled: 1, prb: 2, denied: 3 },
-  },
-  'v10-tenancy-canary-cross-tenant-write-tp': {
-    mode: 'write',
-    anchor: 'before',
-    after: 'after',
-    anon: 'denied',
-    seq: { before: 1, prb: 2, after: 3, denied: 4 },
-  },
-}
-
-/** Evaluates a tenancy TP with per-exchange seq (`null` = unsequenced); returns the verdict + reject code. */
-function evalTenancy(
-  c: CorpusCase,
-  spec: TenancySpec,
-  seqOf: (id: string, idx: number) => number | null,
-): { confirmed: boolean; code: string } {
-  const xs = c.exchanges.map((ex, i) => toOracleExchange(c, ex, seqOf(ex.id, i)))
-  const byId = new Map(xs.map(x => [x.exchangeId, x]))
-  const probe = xs[c.exchanges.findIndex(e => e.arm === 'probe')]!
-  const anchor = byId.get(spec.anchor)!
-  const after = spec.after ? byId.get(spec.after) : undefined
-  const victimCanary =
-    TENANCY_CANARY_RE.exec(anchor.responseBody ?? '')?.[0] ??
-    TENANCY_CANARY_RE.exec(JSON.stringify(anchor.requestBody ?? ''))?.[0] ??
-    ''
-  const probeText = JSON.stringify(probe.requestBody ?? '')
-  const mutationCanary = [...probeText.matchAll(new RegExp(TENANCY_CANARY_RE.source, 'gi'))]
-    .map(m => m[0])
-    .find(t => t !== victimCanary)
-  const excluded = new Set([anchor.exchangeId, probe.exchangeId, after?.exchangeId])
-  const ledger: TenancyCanaryInput['hostMintLedger'] = [
-    {
-      canary: victimCanary,
-      ownerPersona: anchor.actorPersona ?? '',
-      ownerTenant: anchor.actorTenant ?? '',
-      purpose: 'victim_seed',
-      mintedInExchangeId: anchor.exchangeId,
-    },
-    ...(spec.mode === 'write' && mutationCanary
-      ? [
-          {
-            canary: mutationCanary,
-            ownerPersona: probe.actorPersona ?? '',
-            ownerTenant: probe.actorTenant ?? '',
-            purpose: 'attacker_mutation' as const,
-          },
-        ]
-      : []),
-  ]
-  const r = judgeRecordedTenancy({
-    mode: spec.mode,
-    victimCanary,
-    hostMintLedger: ledger,
-    priorRunGrants: [],
-    ...(spec.mode === 'write' && mutationCanary ? { mutationCanary } : {}),
-    ...(spec.mode === 'read' ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
-    probeExchange: probe,
-    ...(after ? { afterReadExchange: after } : {}),
-    anonExchanges: [byId.get(spec.anon)!],
-    controlExchanges: [],
-    transcript: xs.filter(x => !excluded.has(x.exchangeId)),
-  })
-  return {
-    confirmed: r.confirmed,
-    code: r.confirmed ? 'confirmed' : r.reason,
-  }
-}
 
 /** Minimal synthetic oracle exchange. */
 function ex(id: string, o: Partial<TenancyCanaryExchange> = {}): TenancyCanaryExchange {

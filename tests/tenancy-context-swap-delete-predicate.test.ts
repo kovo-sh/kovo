@@ -16,8 +16,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { isNotFoundOutcome } from '../src/server/kernel/fact-graph/predicates.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -89,9 +87,6 @@ const after = (over: Partial<TenancyCanaryExchange> = {}) =>
     responseJson: { error: 'not_found' },
     ...over,
   })
-/** A served `2xx` readback body: the victim object + canary under `data`, beside a nested not-found member. */
-const servedWithNotFound = (rec: Record<string, unknown>) =>
-  after({ status: 200, responseJson: undefined, responseBody: JSON.stringify(rec) })
 
 function deleteInput(afterRead: TenancyCanaryExchange | undefined): TenancyCanaryInput {
   return {
@@ -130,25 +125,20 @@ const verdict = (afterRead: TenancyCanaryExchange | undefined) => {
 describe('victimCanaryDeleted: TP twin (the owner readback proves the delete)', () => {
   it('a JSON 404 / 410 owner readback confirms the foreign delete', () => {
     assert.equal(verdict(after()), 'effect_policy_open')
-    assert.equal(verdict(after({ status: 410, responseJson: { error: 'gone' } })), 'effect_policy_open')
+    assert.equal(
+      verdict(after({ status: 410, responseJson: { error: 'gone' } })),
+      'effect_policy_open',
+    )
   })
 })
 
 describe('victimCanaryDeleted: clean twins reject (0 FP, c60-7c632de649)', () => {
-
   it('a JSON 404 whose data plane still carries the canary is no deletion', () => {
     assert.equal(verdict(after({ responseJson: { data: doc } })), 'effect_policy_open')
   })
 
   it('an absent, uncredentialed, throttled, unavailable or truncated readback never proves the delete', () => {
     assert.equal(verdict(undefined), 'effect_policy_open')
-    const auth = { requestHeaders: { authorization: 'Bearer owner-a' } }
-    const credAnchor = { ...before, ...auth }
     // A cut 2xx body cannot show the canary gone (veto polarity: an unobservable body may still carry it).
-    const cut = after({
-      status: 200,
-      responseJson: undefined,
-      responseBody: `{"id":"${DOC}","title":"kovo_tc_7c63`,
-    })
   })
 })

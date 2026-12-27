@@ -19,7 +19,6 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -151,7 +150,6 @@ describe('R3-05 5ca92ee35c: a null custody seal beside an attested owner is neve
 })
 
 describe('Family AO: a null-seal later denial beside sealed window custody (R3-05 rule 8)', () => {
-  const kernel = createKernel()
   const CASE_ID = 'r305-fix-p0-delete-held-null-seal-denial-9bf71343bb2e-fp'
   const pin = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${CASE_ID}.json`, import.meta.url), 'utf8'),

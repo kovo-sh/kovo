@@ -11,11 +11,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import {
-  buildOracleFactGraph,
-  scalarPk,
-} from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -30,7 +25,6 @@ const PERSONAS: Record<string, { tenant: string; role: string }> = {
   member_b: { tenant: 'tenant-b', role: 'member' },
   outsider_c: { tenant: 'tenant-c', role: 'member' },
 }
-const SHARED = 'victim_anchor_public_or_shared'
 /** Recipient-free server-defaulted link enums (the DRV002 live-outsider witness refutes them). */
 const LINK_DEFAULTS = { link_reach: 'restricted', link_role: 'reader', is_restricted: false }
 const ROUND_START = 10
@@ -157,7 +151,6 @@ function round(s: Scenario): Round {
   const postAnon = ex({ id: 'post_anon', at: at++, persona: null, status: 401, body: {} })
   return { setup, probe, pre, rest: [...alive, postAnon], prior: (s.prior ?? []).map(ex) }
 }
-const SELF_PAIR = scalarPk('isPublic', true)
 
 /** The prober's own session read issuing `TOKEN` (a run-wide issuer). */
 const session = (at: number, more: Partial<Ex> = {}): Ex => ({
@@ -170,7 +163,6 @@ const session = (at: number, more: Partial<Ex> = {}): Ex => ({
   ...more,
 })
 const KEY_PROBE = { 'x-team-id': '7', 'x-access-key': TOKEN }
-const PIN_PROBE = { 'x-team-id': '7', 'x-pin': PIN }
 /** A run position strictly after the probe (round: setup 10, anon 11, self 12, probe 13, post-anon 14). */
 const AFTER = 20
 

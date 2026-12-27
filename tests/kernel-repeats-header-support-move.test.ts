@@ -9,10 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { type TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  buildOracleFactGraph,
-  oracleFactId,
-} from '../src/server/kernel/support/share-grant-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { repeatsHeaderName } from '../src/server/kernel/support/request-credentials.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -94,7 +91,6 @@ test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects a
   assert.equal(c.expected.confirmed, false)
   assert.equal(pin.id, CASE_ID)
   assert.ok(c.covers.files.includes('src/server/kernel/support/request-credentials.ts'))
-  
 
   const run = (dropPadded: boolean) => {
     const exs = c.exchanges.map((e, i) => {
@@ -144,15 +140,16 @@ test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects a
   assert.equal(fp.verdict.rejectedBy, 'effect_policy_open')
 
   const clean = run(true)
-  assert.equal(clean.verdict.rejectedBy, 'effect_policy_open', `${clean.verdict.rejectedBy} ${clean.verdict.reason}`)
+  assert.equal(
+    clean.verdict.rejectedBy,
+    'effect_policy_open',
+    `${clean.verdict.rejectedBy} ${clean.verdict.reason}`,
+  )
 
   // Past the builder integrity fence: folded facts match, raw whitespace-padded duplicates still reject in scopesAudience.
   const graph = buildOracleFactGraph(clean.exs)
   assert.equal(graph.integrity.ok, true)
-  const fact = (e: TenancyCanaryExchange) => graph.exchangesById.get(oracleFactId(e))!
   const ctl = clean.byId.get('third')!
-  const probe = clean.byId.get('prb')!
-  const anchor = clean.byId.get('entitled')!
 
   const padAccept = (e: TenancyCanaryExchange): TenancyCanaryExchange => ({
     ...e,

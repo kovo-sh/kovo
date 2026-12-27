@@ -23,7 +23,10 @@ import {
   main,
 } from '../scripts/check-kernel-identity-primitives.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import {
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import {
   evaluateTenancyHandleSquat,
   type PreRegistrationInput,
@@ -345,10 +348,7 @@ describe('firstWinsQueryRead static ban (scripts/check-kernel-identity-primitive
       fixture(`${one}export const b = (u: URL) => u.searchParams.get('x')\n`, legacy),
     )
     assert.equal(grown.status, 1)
-    assert.match(
-      grown.stderr,
-      /resource-identity\.ts: 2 firstWinsQueryRead site\(s\) > allowed 1/,
-    )
+    assert.match(grown.stderr, /resource-identity\.ts: 2 firstWinsQueryRead site\(s\) > allowed 1/)
     const stale = await run('--root', fixture('export {}\n', legacy))
     assert.equal(stale.status, 1)
     assert.match(stale.stderr, /legacy pin 1 is stale \(now 0\)/)
@@ -962,10 +962,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
     assert.equal(REVIEW4_PIN.expected.confirmed, false)
     const cleanMp = REVIEW4_PIN.secondaryFkMultipartPin.cleanTwinProbeBody
     staysOpen(judgeRecordedTenancy(secondaryFkMultipartPinInput({ probeBody: cleanMp })))
-    rejects(
-      judgeRecordedTenancy(secondaryFkMultipartPinInput()),
-      'effect_policy_open',
-    )
+    rejects(judgeRecordedTenancy(secondaryFkMultipartPinInput()), 'effect_policy_open')
     const caseMp = cleanMp.replace(
       '"variables":{"team_id":',
       '"variables":{"Team_id":"team_b_11aa22bb","team_id":',

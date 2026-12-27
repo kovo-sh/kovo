@@ -12,11 +12,9 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { mintedLocationSegmentsOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { proofRegistryContractOf } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4000'
-const OWNER = { victimCanary: 'kovo_tc_5f0e1d2c3b4a59687766554433221100', baselineId: null }
 
 function exchange(over: Partial<RecordedProveExchange> & { path: string }): RecordedProveExchange {
   return {
@@ -60,20 +58,6 @@ const createAt = (path: string, location: string): RecordedProveExchange =>
     headerCustody: { locationCount: 1, headerTruncated: false },
   })
 
-const witnessOf = (victimSetup: RecordedProveExchange, probe: RecordedProveExchange) =>
-  tenancyRejectFactsOf(
-    [victimSetup, probe],
-    {
-      rejectedBy: 'victim_object_binding_missing',
-      citations: undefined,
-      victimSetup,
-      probe,
-      victimTenant: 'tenant-a',
-    },
-    'kovo_tc_5f0e1d2c3b4a59687766554433221100',
-    () => null,
-  )
-
 describe('dry-run registry contract', () => {
   test('flagless universal is ready with one factual line', () => {
     const c = proofRegistryContractOf({ oracle: 'universal', script: '' })
@@ -116,10 +100,6 @@ describe('dry-run registry contract', () => {
 })
 
 describe('newly minted Location id', () => {
-  const create = createAt('/lang/123/items', '/lang/123/items/42')
-  const elsewhere = exchange({ path: '/lang/123/other/9' })
-  const onObject = exchange({ path: '/lang/123/items/42' })
-
   test('each request segment accounts for one Location segment', () => {
     const minted = (path: string, location: string) =>
       mintedLocationSegmentsOf(createAt(path, location))

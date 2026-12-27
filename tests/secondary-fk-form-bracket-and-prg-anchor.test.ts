@@ -20,7 +20,6 @@ import type {
 } from '../src/server/kernel/support/tenancy-types.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
@@ -151,9 +150,11 @@ function verdictOf(body: Body, fkField: string): string {
 }
 
 describe('GEN10-W1 bracket FK grammar (kernel)', () => {
-
   it('TP: a form probe carrying the victim FK under a bracket key confirms like the JSON twin', () => {
-    assert.equal(verdictOf({ kind: 'json', json: { team_id: VICTIM } }, 'team_id'), 'effect_policy_open')
+    assert.equal(
+      verdictOf({ kind: 'json', json: { team_id: VICTIM } }, 'team_id'),
+      'effect_policy_open',
+    )
     const bracket = form(['task[team_id]', VICTIM])
     assert.equal(verdictOf(bracket, 'task[team_id]'), 'effect_policy_open')
     assert.equal(verdictOf(bracket, 'task.team_id'), 'effect_policy_open')
@@ -175,11 +176,7 @@ describe('GEN10-W1 bracket FK grammar (kernel)', () => {
     for (const fk of ['task[team_id', 'task[]', 'task[__proto__][team_id]', '__proto__.team_id'])
       assert.equal(verdictOf(form(['task[team_id]', VICTIM]), fk), 'effect_policy_open', fk)
     for (const key of ['task[team_id', 'task[]team_id', 'task[__proto__][team_id]'])
-      assert.equal(
-        verdictOf(form([key, VICTIM]), 'task.team_id'),
-        'effect_policy_open',
-        key,
-      )
+      assert.equal(verdictOf(form([key, VICTIM]), 'task.team_id'), 'effect_policy_open', key)
     assert.equal(
       verdictOf({ kind: 'json', json: { 'task[team_id]': VICTIM } }, 'task[team_id]'),
       'effect_policy_open',
@@ -304,7 +301,7 @@ describe('GEN10-W1 PRG Location victim anchor (host)', () => {
     ]) {
       const r = plan(xs)
       assert.ok('probe' in r, JSON.stringify(r))
-        assert.equal(r.owner.exchangeId, 'create')
+      assert.equal(r.owner.exchangeId, 'create')
     }
   })
 })

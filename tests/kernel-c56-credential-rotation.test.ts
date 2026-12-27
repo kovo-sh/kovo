@@ -11,7 +11,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { evaluateCredentialRotation, evaluateProtocolStateOracle, evaluateStepUpFactorBypass, type CredentialRotationInput } from '../src/server/kernel/oracles/protocol-state.ts'
+import {
+  evaluateCredentialRotation,
+  evaluateProtocolStateOracle,
+  evaluateStepUpFactorBypass,
+  type CredentialRotationInput,
+} from '../src/server/kernel/oracles/protocol-state.ts'
 import { type RotationLoginArm } from '../src/server/kernel/oracles/protocol-state-reauth.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 

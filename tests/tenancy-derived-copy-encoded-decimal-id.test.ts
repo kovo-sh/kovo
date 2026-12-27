@@ -48,7 +48,6 @@ function withBaseline(id: string, body: string): TenancyCanaryInput {
     transcript: (i.transcript ?? []).map(x => (x.exchangeId === page.exchangeId ? page : x)),
   }
 }
-const SHARED = 'victim_anchor_public_or_shared'
 const b64 = (s: string): string => Buffer.from(s).toString('base64')
 
 describe('P0 e313416282: an encoded decimal O_b id on the prober baseline proves O_b team-visible', () => {
@@ -108,7 +107,8 @@ or ask an administrator for access to additional collections.</p><div style="wid
 <button type="submit" class="btn btn-primary">Create template</button></main>
 <footer>&copy; 2027 All rights reserved. Terms of service &middot; Privacy policy</footer></body></html>`
   it('longer numbers, hashes, tokens and prose never name a one-digit or two-digit id', () => {
-    for (const id of ['7', '42']) assert.equal(verdict(withBaseline(id, PAGE)), 'effect_policy_open', id)
+    for (const id of ['7', '42'])
+      assert.equal(verdict(withBaseline(id, PAGE)), 'effect_policy_open', id)
   })
   it('an encoded id of another object never names O_b', () => {
     const others = [

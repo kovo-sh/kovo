@@ -20,7 +20,11 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { mutationMayHaveCommitted, originQuiesceReject, type OriginQuiesceProof } from '../src/server/kernel/support/tenancy-window-soundness.ts'
+import {
+  mutationMayHaveCommitted,
+  originQuiesceReject,
+  type OriginQuiesceProof,
+} from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -166,11 +170,7 @@ test('tenancy window soundness: the corpus pin rejects and its clean twin (no si
 
 test('tenancy window soundness row 1: a partial-commit 5xx sibling mutation stays in the window; a 403 refusal leaves it', () => {
   for (const status of [500, 502, 504])
-    assert.equal(
-      sig(run(patch('sibling_cascade', { status }))),
-      'effect_policy_open',
-      `${status}`,
-    )
+    assert.equal(sig(run(patch('sibling_cascade', { status }))), 'effect_policy_open', `${status}`)
   assert.equal(
     sig(run(patch('sibling_cascade', { status: 403, body: '{"error":"forbidden"}' }))),
     'effect_policy_open',
@@ -211,10 +211,7 @@ test('tenancy window soundness row 3: a supplied origin quiescence proof fails c
     withProof({ kind: 'unquiesced', reason: 'sibling worker held the origin' }),
     'effect_policy_open',
   )
-  assert.equal(
-    withProof({ ...QUIESCED, foreignMutationsInWindow: 1 }),
-    'effect_policy_open',
-  )
+  assert.equal(withProof({ ...QUIESCED, foreignMutationsInWindow: 1 }), 'effect_policy_open')
   assert.equal(withProof({ ...QUIESCED, uncertainEpoch: true }), 'effect_policy_open')
   assert.equal(withProof({ ...QUIESCED, epochEnd: 43 }), 'effect_policy_open')
   assert.equal(
@@ -227,10 +224,7 @@ test('tenancy window soundness row 3: a supplied origin quiescence proof fails c
     withProof({ ...QUIESCED, foreignMutationsInWindow: Number.NaN }),
     'effect_policy_open',
   )
-  assert.equal(
-    withProof({ kind: 'legacy_single_worker_untracked' }),
-    'effect_policy_open',
-  )
+  assert.equal(withProof({ kind: 'legacy_single_worker_untracked' }), 'effect_policy_open')
   assert.equal(withProof(null), 'effect_policy_open')
   assert.equal(withProof(QUIESCED), 'effect_policy_open')
   // The quiescence gate also covers modes that dispatch before the canary core.
@@ -304,16 +298,10 @@ test('tenancy window soundness row 5: HTML 404 / 429 / 503 readbacks of a JSON a
 })
 
 test('tenancy window soundness row 6: stale-generation readback / denied control earn no credit; fresh evidence confirms', () => {
-  assert.equal(
-    sig(run(cleanTwin, { after: 'stale_generation' })),
-    'effect_policy_open',
-  )
+  assert.equal(sig(run(cleanTwin, { after: 'stale_generation' })), 'effect_policy_open')
   assert.equal(sig(run(cleanTwin, { prb: 'stale_generation' })), 'effect_policy_open')
   assert.equal(sig(run(cleanTwin, { before: 'stale_generation' })), 'effect_policy_open')
-  assert.equal(
-    sig(run(cleanTwin, { anon_same_object: 'stale_generation' })),
-    'effect_policy_open',
-  )
+  assert.equal(sig(run(cleanTwin, { anon_same_object: 'stale_generation' })), 'effect_policy_open')
   const offOpAnon: CorpusEx = {
     id: 'anon_list',
     method: 'GET',
@@ -325,10 +313,7 @@ test('tenancy window soundness row 6: stale-generation readback / denied control
   }
   const withOffOp = pipe(cleanTwin, add(offOpAnon))
   assert.equal(sig(run(withOffOp)), 'effect_policy_open')
-  assert.equal(
-    sig(run(withOffOp, { anon_same_object: 'stale_generation' })),
-    'effect_policy_open',
-  )
+  assert.equal(sig(run(withOffOp, { anon_same_object: 'stale_generation' })), 'effect_policy_open')
 })
 
 test('tenancy window soundness row 6b: a stale same-object anon replay earns no boundary-witness credit', () => {

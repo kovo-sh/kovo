@@ -20,7 +20,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import test, { after, type TestContext } from 'node:test'
 import type { HttpMethod, PersonaPlantedRow } from '../src/domain.ts'
-import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   RequestBroker,
@@ -28,10 +27,6 @@ import {
   type Grant,
 } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createKernel, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -42,10 +37,8 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const HTML = 'text/html; charset=utf-8'
-const MISSING = 'tenancy_canary/victim_object_binding_missing'
 
 // ---- ownerRecordHolds: HTML record custody of a host-planted row ----
-const MARK = 'kovo_tc_4c8e2a6f1b9d3e5072a4c6e8f0b2d4a6'
 
 // ---- tenancy_canary replay of a corpus-shaped case (the `kernel-parity-pin.test.ts` tenancy replay subset) ----
 interface CorpusEx {
@@ -150,7 +143,10 @@ test('a 303 PATCH back to the row page with a post-write third-tenant 403 and an
     ex(x, 'setup').pathAndQuery = '/groups/tenant-a/records/5'
   })
   assert.equal(verdict(c), 'authz_effect/effect_policy_open')
-  assert.equal(verdict(edit(c, x => void (ex(x, 'deny').status = 401))), 'authz_effect/effect_policy_open')
+  assert.equal(
+    verdict(edit(c, x => void (ex(x, 'deny').status = 401))),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 // ---- collectionScopedForeignSighting: a sibling collection's short id is no sighting (VOBM-A compound swap) ----
@@ -245,9 +241,15 @@ test('collectionScopedForeignSighting: the prober sighting /events/1 is no sight
   })
   assert.equal(verdict(entries([])), 'authz_effect/effect_policy_open')
   // The prober earlier read its own event 1 (another collection of the same route): entry 1 stays unsighted.
-  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview')])), 'authz_effect/effect_policy_open')
+  assert.equal(
+    verdict(entries([visit('/t/tenant-b/p/9/events/1/overview')])),
+    'authz_effect/effect_policy_open',
+  )
   // Clean twin: the prober earlier read an entry 1 page (the same collection): a foreign sighting vetoes.
-  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/5/entries/1')])), 'authz_effect/in_fork_intervening_mutation')
+  assert.equal(
+    verdict(entries([visit('/t/tenant-b/p/9/events/5/entries/1')])),
+    'authz_effect/in_fork_intervening_mutation',
+  )
   // Clean twin: a listing linking `/entries/1` (the same collection) vetoes too.
   const listed = visit(
     '/t/tenant-b/p/9/events/2',
@@ -255,7 +257,10 @@ test('collectionScopedForeignSighting: the prober sighting /events/1 is no sight
   )
   assert.equal(verdict(entries([listed])), 'authz_effect/effect_policy_open')
   // Clean twin: an id-key plane (`entry_id=1`) is never collection-scoped.
-  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview?entry_id=1')])), 'authz_effect/in_fork_intervening_mutation')
+  assert.equal(
+    verdict(entries([visit('/t/tenant-b/p/9/events/1/overview?entry_id=1')])),
+    'authz_effect/in_fork_intervening_mutation',
+  )
 })
 
 // ---- DJ-WIRE-ANCHOR F3b: the planted GET readback mint through the REAL production chain ----

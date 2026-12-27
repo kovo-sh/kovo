@@ -594,7 +594,11 @@ test('mutating probe: an ambient-differing outsider denial never credits a write
   assert.equal(tp.rejectedBy, 'effect_policy_open', `flag-free write baseline: ${why(tp)}`)
   for (const hdrs of [AMBIENT, {}]) {
     const v = runWrite(OWNER_VIEW, PROBER_VIEW, hdrs)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `write, outsider headers ${Object.keys(hdrs)}: ${why(v)}`)
+    assert.equal(
+      v.rejectedBy,
+      'effect_policy_open',
+      `write, outsider headers ${Object.keys(hdrs)}: ${why(v)}`,
+    )
   }
 })
 

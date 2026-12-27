@@ -13,18 +13,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import {
-  hostTenantHandle,
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-
-const ORIGIN = 'http://127.0.0.1:4600'
-const json = (v: unknown): string | null =>
-  v === undefined || v === null ? null : JSON.stringify(v)
 
 interface Who {
   readonly principal: string
@@ -42,7 +30,6 @@ interface PinArm {
   readonly bodyText?: string
   readonly response?: unknown
 }
-type Arm = Omit<PinArm, 'who'> & { readonly who: Who | null }
 interface GraphPin {
   readonly id: string
   readonly side: 'fp' | 'tp'
@@ -73,12 +60,6 @@ interface GraphCorpusCase {
   readonly objectGraphPins: readonly GraphPin[]
 }
 
-const bodyOf = (a: Arm): string | null => a.bodyText ?? json(a.body)
-const headersOf = (a: Arm): Record<string, string> => ({
-  ...(a.who === null ? {} : { authorization: `Bearer ${a.who.principal}-credential` }),
-  ...(bodyOf(a) === null ? {} : { 'content-type': 'application/json' }),
-})
-
 const CASE_ID = 'r305-c106-write-body-full-value-7757e1926bed-fp'
 const corpus = JSON.parse(
   readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
@@ -91,5 +72,3 @@ test(`R3-05 corpus ${CASE_ID}: a rejecting FP case over the write-control body`,
   assert.ok(corpus.objectGraphPins.some(p => p.side === 'fp'))
   assert.ok(corpus.objectGraphPins.some(p => p.side === 'tp'))
 })
-
-const personas = new Map(corpus.objectGraphPersonas.map(p => [p.principal, p]))

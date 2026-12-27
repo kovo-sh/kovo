@@ -23,7 +23,6 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { patchExchanges, type FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -31,7 +30,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 const CASE_ID = 'r305-sibling-whole-session-context-11f57fe1cb58-fp'
 /** Independent R3-05 review near-miss: shared context atoms, but a prober principal the kernel cannot tell apart. */
 const REVIEW_CASE_ID = 'r305-sibling-prober-shared-context-unbound-principal-de6bed2b06-fp'
-const MISSING = 'missing_peer_isolation_denial_witness'
 interface ArmPin {
   readonly id: string
   readonly side: 'fp' | 'tp'
@@ -54,7 +52,6 @@ const loadCase = (id: string): Case =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Case
 const CASE = loadCase(CASE_ID)
 const ARMS = CASE.siblingAbsenceArms
-const kernel = createKernel()
 
 /** The pinned case's exact parity-harness input (identity-less pre-W1 arms, no sibling mints). */
 function legacyInput(c: Case = CASE): TenancyCanaryInput {
@@ -100,8 +97,6 @@ const signature = (input: TenancyCanaryInput): string => {
   const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
-const want = (p: ArmPin): string =>
-  p.expected.confirmed ? 'confirmed' : `authz_effect/${p.expected.rejectedBy}`
 
 describe('P0 11f57fe1cb58: a prober listing read in another sub-tenant context never witnesses peer isolation', () => {
   it('the corpus case is a rejecting FP pin carrying both fp and tp arm pins', () => {

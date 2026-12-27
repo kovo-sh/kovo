@@ -112,7 +112,7 @@ function persistLive(custody: RunGrantIsolationCustody) {
     new Map<string, ResolvedPersona>(),
   )
   const input = tenancyInput()
-  taps.onTenancyCanaryEvaluated(input, judgeRecordedTenancy(input),custody)
+  taps.onTenancyCanaryEvaluated(input, judgeRecordedTenancy(input), custody)
   assert.equal(rows.length, 1)
   const parsed = parseKernelInputSnapshot(rows[0]!.inline)
   assert.ok(parsed, 'the persisted capsule reads back')

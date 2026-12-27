@@ -10,10 +10,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
-  BindingLedgerEntry,
-  SealedHostBindingLedger,
-} from '../src/server/kernel/support/binding-ledger-types.ts'
-import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
@@ -24,7 +20,6 @@ const CANARY = 'kovo_tc_5d2e8a1c7b3f4096b8d0e2a4c6f81357'
 const JSON_HDR = { 'content-type': 'application/json' }
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer seed-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a', role: 'member', auth: 'Bearer seed-a' }
-const OWNER_KEY = 'principal_b\u0000tenant-b'
 type Actor = typeof OWNER | null
 
 function ex(
@@ -103,16 +98,6 @@ const slots = (): Slots => ({
   anonRead: ex('anonRead', 60, null, 'GET', `${D}/${SRC}`, 401, { error: 'auth' }),
   anonDerive: ex('anonDerive', 70, null, 'POST', `${W}/clone`, 401, { error: 'auth' }, CLONE_BODY),
 })
-
-const edge = (child: string, container: string, containerId: string): BindingLedgerEntry => ({
-  observation: { kind: 'containment_edge', owner: OWNER_KEY, container, containerId, child },
-  anchor: { exchangeId: child, sentOrder: 3, doneOrder: 4 },
-})
-const LEDGER: SealedHostBindingLedger = {
-  entries: [edge('setup', 'folder', PARENT), edge('folder', 'ws', WS)],
-  refusals: [],
-  principals: [],
-}
 
 function input(o: { readonly over?: Partial<Slots>; readonly drop?: readonly string[] } = {}) {
   const s = { ...slots(), ...o.over } as Slots

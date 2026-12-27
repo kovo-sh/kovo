@@ -24,7 +24,6 @@ const HOST = '127.0.0.1:4419'
 const CANARY = 'kovo_tc_9c2e4a7b1d3f48e6a0b5c8d1e4f7a2b3'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'owner' }
 const PEER = { persona: 'principal_a', tenant: 'tenant-a', role: 'owner' }
-const UNBOUND = 'victim_object_binding_missing'
 const POST = '/en/123/records/item/add/'
 const SHOW = '/en/123/records/item/3/change/'
 

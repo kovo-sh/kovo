@@ -129,8 +129,6 @@ const ownerCreate = (create: string, owner = OWNER_KEY): BindingLedgerEntry => (
   observation: { kind: 'owner_create', owner, create },
   anchor: { exchangeId: create, sentOrder: 3, doneOrder: 4 },
 })
-/** An anchor sealed only as principal_b's `owner_create` (no containment edge: P_b's create is not in the round). */
-const LEDGER = ledgerOf([ownerCreate('setup')])
 /** OB R5: principal_b's create mints P_b, its id rides the anchor's target, and the ledger seals the containment. */
 const ATTESTED = ledgerOf([
   ownerCreate('mint'),
@@ -170,7 +168,6 @@ function input(
   const s = { ...slotsOf(o.parent ?? PARENT), ...o.over } as Slots
   for (const k of o.drop ?? []) delete s[k]
   const all = [...Object.values(s), ...(o.extra ?? [])]
-  const ledger = o.ledger === undefined ? LEDGER : o.ledger
   return {
     mode: 'derived_copy',
     victimCanary: CANARY,
@@ -219,7 +216,6 @@ describe('OB R5 containment stays the one parent binding path @kernel', () => {
   it("the same round with P_b sealed as principal_b's container confirms (now an open policy, Tier 2)", () => {
     const v = judgeRecordedTenancy(input({ ledger: ATTESTED }))
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
   })
 
   it('principal_a reading P_b served after the clone rejects (parent control intact)', () => {

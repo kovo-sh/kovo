@@ -16,8 +16,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
@@ -234,32 +232,6 @@ const WHO: Record<Who, { tenant: string; auth: string }> = {
   member_b: { tenant: 'tenant-a', auth: 'Bearer c62-member-b' },
   outsider: { tenant: 'tenant-z', auth: 'Bearer c62-outsider' },
 }
-function hx(
-  id: string,
-  seq: number,
-  who: Who,
-  method: string,
-  path: string,
-  body: string,
-  req?: string,
-): TenancyCanaryExchange {
-  return {
-    exchangeId: id,
-    seq,
-    origin: ORIGIN,
-    method,
-    path,
-    requestHeaders: { authorization: WHO[who].auth },
-    ...(req === undefined ? {} : { requestBody: req }),
-    status: 200,
-    responseHeaders: { 'content-type': 'text/html' },
-    responseBody: body,
-    actorPersona: who,
-    actorTenant: WHO[who].tenant,
-    actorRole: 'member',
-    credentialFingerprint: createHash('sha256').update(WHO[who].auth).digest('hex'),
-  }
-}
 
 // ------------------------------------------------------------------------------------------------
 // R3-05 review (C62 round 1): a peer write proves the mutation on the bound object, never via `made.holds`
@@ -350,7 +322,6 @@ function peerWrite(html: boolean, after: unknown): string {
 }
 
 test('R3-05 review: a peer write whose mutation canary sits only in a team-activity feed never confirms', () => {
-  const NOT_BOUND = 'tenancy_canary/mutation_canary_not_in_bound_object'
   // JSON: MUT only in an array sub-record (`createdRecordHolds` descends arrays; objectBoundCanary does not).
   const feed = { id: 4217, title: VC, team_activity: [{ by: 'member_b', title: MUT }] }
   assert.equal(peerWrite(false, feed), 'authz_effect/effect_policy_open')
@@ -360,7 +331,10 @@ test('R3-05 review: a peer write whose mutation canary sits only in a team-activ
     'authz_effect/effect_policy_open',
   )
   // Clean twin: the write lands on the bound note's own field (non-echoing create bound by its created id).
-  assert.equal(peerWrite(false, { id: 4217, title: MUT, team_activity: [] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerWrite(false, { id: 4217, title: MUT, team_activity: [] }),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 // ------------------------------------------------------------------------------------------------

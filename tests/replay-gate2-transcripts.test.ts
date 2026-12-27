@@ -37,7 +37,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
-
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'replay-gate2-transcripts.mts')
 const CANARY = anonymousItemRead('probe', true).victimCanary
@@ -226,7 +225,7 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
     const input = anonymousItemRead(probe, confirmed)
     const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
-    kis.port.onTenancyCanaryEvaluated(input, verdict,NO_RUN_GRANT_CUSTODY)
+    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
     const settled = {
       confirmed: verdict.confirmed,
       oracle: 'tenancy_canary',
@@ -449,7 +448,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = anonymousItemRead(`probe-${i}`, confirmed)
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      kis.port.onTenancyCanaryEvaluated(input, verdict,NO_RUN_GRANT_CUSTODY)
+      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
       assert.deepEqual(
         judgeRecordedTenancy(input),
@@ -481,11 +480,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     if (sizing.port.kind !== 'bound') return
     const keptInput = anonymousItemRead('kept', false)
     const keptVerdict = judgeRecordedTenancy(keptInput)
-    sizing.port.onTenancyCanaryEvaluated(
-      keptInput,
-      keptVerdict,
-      NO_RUN_GRANT_CUSTODY,
-    )
+    sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_RUN_GRANT_CUSTODY)
     const [keptRow] = sizingRun.rows()
     assert.ok(keptRow)
     const keptBytes = Buffer.byteLength(keptRow.snapshotJson, 'utf8')
@@ -497,7 +492,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = anonymousItemRead(probe, false)
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      clip.port.onTenancyCanaryEvaluated(input, verdict,NO_RUN_GRANT_CUSTODY)
+      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before)
     }
     assert.equal(clippedRun.rows().length, 1)

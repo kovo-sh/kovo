@@ -132,7 +132,6 @@ const withPeerPage = (body: unknown, headers: Record<string, string> = {}): Corp
   peer.responseHeaders = { ...peer.responseHeaders, ...headers }
   return c
 }
-const REJECT = 'tenancy_canary/missing_attacker_baseline_control'
 
 test('clean twin: a complete single peer page (no paging markers) confirms the peer read', () => {
   const v = run(withPeerPage({ items: [OWN_ROW] }))

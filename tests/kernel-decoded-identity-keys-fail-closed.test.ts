@@ -67,7 +67,6 @@ describe('bh-proof-d3b9c4fcf-5: tenancy_canary denial control under a repeated q
       const v = judgeRecordedTenancy(p.input)
       if (p.side === 'tp') {
         assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
-        
       } else {
         assert.equal(v.confirmed, false, `${p.id} confirmed`)
         assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)

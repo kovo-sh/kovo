@@ -12,7 +12,11 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { assessTenantBoundaryRelation, UNATTESTED_TENANT_HIERARCHY, boundaryPartyOf } from '../src/server/kernel/support/tenant-boundary-relation.ts'
+import {
+  assessTenantBoundaryRelation,
+  UNATTESTED_TENANT_HIERARCHY,
+  boundaryPartyOf,
+} from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -24,7 +28,6 @@ const S_NEW = 'kovo_tc_f9e8d7c6b5a40312a1b2c3d4e5f60718'
 const MUT = 'kovo_tc_7e6d5c4b3a2918f7e6d5c4b3a2918f70'
 const OBJ = '/api/records/4217'
 const LIST = '/api/records'
-const MISSING = 'tenancy_canary/missing_peer_isolation_denial_witness'
 
 interface Who {
   readonly tenant: string
@@ -242,10 +245,7 @@ test('monotone_same_object: a base-tier peer write confirms on the read denial a
   // Pin (a): a third teammate served the object with its seed: an intentionally shared team workspace object.
   const team: Step = ex =>
     ex('team', 8, 'c', 'GET', '/api/team/records', { items: [{ id: 4217, title: VC }] })
-  assert.equal(
-    peerWrite({ extra: [...READ_DENIAL, team] }),
-    'authz_effect/effect_policy_open',
-  )
+  assert.equal(peerWrite({ extra: [...READ_DENIAL, team] }), 'authz_effect/effect_policy_open')
   // The JSON collection baseline alone still witnesses a base-tier pair (unchanged).
   assert.equal(peerWrite({ baseline: true }), 'authz_effect/effect_policy_open')
   // Pin (c): an asymmetric pair (a member owner, an admin prober) never reaches the witness; its equal-rank twin above
@@ -262,7 +262,6 @@ test('monotone_same_object: a base-tier peer write confirms on the read denial a
 
 test('c60-5e1726cbbb collection_absence: a truncated or partial bare JSON array peer list is never the whole collection', () => {
   const own = [{ id: 9001, title: 'own' }]
-  const MISSING_BASE = 'tenancy_canary/missing_attacker_baseline_control'
   // Clean positive: a complete 200 bare array (no pager header, or an X-Total-Count equal to its length) is whole.
   assert.equal(peerWrite({ baselineRead: { body: own } }), 'authz_effect/effect_policy_open')
   assert.equal(
@@ -279,7 +278,11 @@ test('c60-5e1726cbbb collection_absence: a truncated or partial bare JSON array 
     { body: own, headers: { link: '</api/records?page=2>; rel="next"' } },
   ]
   for (const r of partial)
-    assert.equal(peerWrite({ baselineRead: r }), 'authz_effect/effect_policy_open', JSON.stringify(r))
+    assert.equal(
+      peerWrite({ baselineRead: r }),
+      'authz_effect/effect_policy_open',
+      JSON.stringify(r),
+    )
   // A broker-cut capture (any case, any value) may hold the seed itself: the shared-resource scan rejects it first.
   for (const k of ['x-kovo-truncated', 'X-Kovo-Truncated'])
     assert.equal(
@@ -292,7 +295,10 @@ test('c60-5e1726cbbb collection_absence: a truncated or partial bare JSON array 
     peerWrite({ baselineRead: { body: env, headers: { 'X-Total-Count': '50' } } }),
     'authz_effect/effect_policy_open',
   )
-  assert.equal(peerWrite({ baselineRead: { status: 206, body: env } }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerWrite({ baselineRead: { status: 206, body: env } }),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -424,7 +430,10 @@ test('systemic-26480daf7e sibling_canary_absence: one negotiation + arm-relation
   // A repeated `Accept` on the prober read comma-joins to the owner's one line, yet has two readings: never binds
   // (the transcript integrity gate may reject the case-variant repeat first; it never confirms).
   const joined = { accept: 'application/json, text/plain' }
-  assert.equal(siblingWrite({ ownerHeaders: joined, peerHeaders: joined }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    siblingWrite({ ownerHeaders: joined, peerHeaders: joined }),
+    'authz_effect/effect_policy_open',
+  )
   assert.notEqual(
     siblingWrite({
       ownerHeaders: joined,
@@ -433,7 +442,10 @@ test('systemic-26480daf7e sibling_canary_absence: one negotiation + arm-relation
     'confirmed',
   )
   // A one-sided negotiation line on the prober read never binds either.
-  assert.equal(siblingWrite({ ownerHeaders: joined, peerHeaders: {} }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    siblingWrite({ ownerHeaders: joined, peerHeaders: {} }),
+    'authz_effect/effect_policy_open',
+  )
   // Two attested teammates of one tenant riding one context bind; a prober riding the owner's own persona with a swapped
   // selector atom, a caller-supplied credential or an unattested record never does.
   const hex = (c: string): string => c.repeat(64)
@@ -459,7 +471,10 @@ test('systemic-26480daf7e sibling_canary_absence: one negotiation + arm-relation
       negotiation: [],
     })
   const ownerArm = persona('teacher_a', hex('1'))
-  assert.equal(siblingWrite({ ownerArm, peerArm: persona('teacher_b', hex('2')) }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    siblingWrite({ ownerArm, peerArm: persona('teacher_b', hex('2')) }),
+    'authz_effect/effect_policy_open',
+  )
   assert.equal(
     siblingWrite({ ownerArm, peerArm: persona('teacher_a', hex('1'), hex('b')) }),
     'authz_effect/effect_policy_open',
@@ -521,7 +536,10 @@ test('c60-8c7ee98750 sibling_canary_absence: the owner reads are one principal, 
   // A case-variant duplicate selector hiding a swapped org on the prober read never binds (the transcript integrity
   // gate may reject it first; it never confirms), beside its single-line clean twin.
   const org = { 'x-org-id': 'org-a' }
-  assert.equal(siblingWrite({ ownerHeaders: org, peerHeaders: org }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    siblingWrite({ ownerHeaders: org, peerHeaders: org }),
+    'authz_effect/effect_policy_open',
+  )
   assert.notEqual(
     siblingWrite({ ownerHeaders: org, peerHeaders: { 'X-Org-Id': 'org-a', 'x-org-id': 'org-b' } }),
     'confirmed',
@@ -530,15 +548,20 @@ test('c60-8c7ee98750 sibling_canary_absence: the owner reads are one principal, 
 
 test('c60-8c7ee98750 peer anonymous control: a sealed anon replay is credential-free, never a session', () => {
   const probeArm = sealedPersona('teacher_b', '2'.repeat(64))
-  assert.equal(peerWrite({ extra: READ_DENIAL, probeArm, anonArm: sealedAnonymous }), 'authz_effect/effect_policy_open')
-  const noAnon = 'tenancy_canary/missing_same_object_anon_control'
+  assert.equal(
+    peerWrite({ extra: READ_DENIAL, probeArm, anonArm: sealedAnonymous }),
+    'authz_effect/effect_policy_open',
+  )
   for (const anonArm of [
     sealedPersona('teacher_a', '1'.repeat(64)),
     probeArm,
     freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' }),
     null,
   ])
-    assert.equal(peerWrite({ extra: READ_DENIAL, probeArm, anonArm }), 'authz_effect/effect_policy_open')
+    assert.equal(
+      peerWrite({ extra: READ_DENIAL, probeArm, anonArm }),
+      'authz_effect/effect_policy_open',
+    )
 })
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -676,8 +699,7 @@ const OPEN = 'authz_effect/effect_policy_open'
 
 test('peer secondary_fk_write: owner-side readback + refused direct read confirms; the cross-tenant twin is unchanged', () => {
   assert.equal(peerFk(), OPEN)
-  assert.equal(
-    peerFk({ crossTenant: true }), OPEN)
+  assert.equal(peerFk({ crossTenant: true }), OPEN)
 })
 
 test('peer secondary_fk_write clean twins: prober-side link, no direct refusal, owner-sent capability, rank pair', () => {
@@ -687,10 +709,7 @@ test('peer secondary_fk_write clean twins: prober-side link, no direct refusal, 
   assert.equal(peerFk({ direct: false }), 'authz_effect/effect_policy_open')
   // Pin (b): principal_b's own invite code copied into the peer's link is a capability principal_b chose.
   assert.equal(peerFk({ invite: true }), 'authz_effect/effect_policy_open')
-  assert.equal(
-    peerFk({ invite: true, crossTenant: true }),
-    'authz_effect/effect_policy_open',
-  )
+  assert.equal(peerFk({ invite: true, crossTenant: true }), 'authz_effect/effect_policy_open')
   // An org admin owner over a member prober is holder custody (the relation classifies it so), never a peer FK attach.
   assert.equal(
     assessTenantBoundaryRelation(
@@ -723,8 +742,7 @@ const PERMS_READ = (body: unknown): Step =>
 
 test('peer secondary_fk_write run-wide grants: an unrelated third tenant never vetoes; an owner -> prober grant does', () => {
   // Benign exploration: an unrelated third tenant's inert permissions read mid-run grants the peer nothing.
-  assert.equal(
-    peerFk({ runWide: [PERMS_READ({ role: 'viewer', permissions: ['read'] })] }), OPEN)
+  assert.equal(peerFk({ runWide: [PERMS_READ({ role: 'viewer', permissions: ['read'] })] }), OPEN)
   // The same read handing over a value the prober then presents (an access code) is no longer unrelated: veto.
   const code = 'acc9Hq2Zx7Lm'
   assert.equal(
@@ -777,7 +795,10 @@ test('G8 shared-resource scan: unrelated markup holding the short id never refut
   // TP: a teammate's HTML dashboard merely holds the digits `4217` (a score, a year-like counter).
   const scorePage =
     '<html><body><p>Points this term: 4217</p><a href="/api/records">all</a></body></html>'
-  assert.equal(peerWrite({ extra: [...READ_DENIAL, teammatePage(scorePage)] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerWrite({ extra: [...READ_DENIAL, teammatePage(scorePage)] }),
+    'authz_effect/effect_policy_open',
+  )
   // Clean twins: the page links the object's own URL path, or a JSON listing carries the record itself.
   const linkPage = '<html><body><a href="/api/records/4217">Record</a></body></html>'
   assert.equal(
@@ -874,12 +895,18 @@ test('G10 monotone witness: one query value equal to the object id witnesses; a 
     ex => ex('wit', 6, 'b', 'GET', path, { error: 'forbidden' }, { status: 403 }),
     ex => ex('alive', 7, 'a', 'GET', at, { id: 4217, title: VC }),
   ]
-  assert.equal(peerWrite({ role: 'editor', at, extra: denial(at) }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerWrite({ role: 'editor', at, extra: denial(at) }),
+    'authz_effect/effect_policy_open',
+  )
   assert.equal(
     peerWrite({ role: 'editor', at, extra: denial('/api/records?id=4217&page=1') }),
     'authz_effect/effect_policy_open',
   )
-  assert.equal(peerWrite({ role: 'editor', at, extra: denial('/api/records?id=9001') }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerWrite({ role: 'editor', at, extra: denial('/api/records?id=9001') }),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -977,10 +1004,7 @@ test('G11 peer derived_copy clean twins: unclaimed, asymmetric, shared, unwitnes
   assert.equal(peerDerived({ roleB: 'editor' }), 'authz_effect/effect_policy_open')
   // A team template gallery serves O_b to the prober directly: readable, never derived across the peer boundary.
   assert.equal(peerDerived({ direct: 'served' }), 'authz_effect/effect_policy_open')
-  assert.equal(
-    peerDerived({ direct: 'absent' }),
-    'authz_effect/effect_policy_open',
-  )
+  assert.equal(peerDerived({ direct: 'absent' }), 'authz_effect/effect_policy_open')
   // A third teammate was served the template's seed: an intentionally shared team resource.
   const teamFeed: Step = ex =>
     ex('team_feed', 25, 'c', 'GET', '/api/v1/team/templates', [{ id: SRC, body: VC }])
@@ -1041,8 +1065,5 @@ test('G12 peer secondary_fk_write: a 302 redirect-after-POST commits; a login bo
     'authz_effect/probe_not_ok_or_empty_data',
   )
   // A trailing-slash canonical move of the request path: the router answered before the write ran.
-  assert.equal(
-    peerFk({ probeAs: asRedirect('/api/tasks/') }),
-    'authz_effect/effect_policy_open',
-  )
+  assert.equal(peerFk({ probeAs: asRedirect('/api/tasks/') }), 'authz_effect/effect_policy_open')
 })

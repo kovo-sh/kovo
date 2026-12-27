@@ -145,8 +145,6 @@ function readVerdict(r: ReadRound): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
-const UNSCOPED = 'collection_audience_unscoped'
 
 // 1: POST /en/123/items -> 302 /en/123/items/9876 (an id-bearing POST prefix is inherited scope).
 const prefixRound = (
@@ -180,10 +178,7 @@ describe('PRG fresh-segment diff against the POST path', () => {
   it('two fresh digit segments, a re-placed POST id or no fresh segment rejects', () => {
     assert.equal(readVerdict(prefixRound('/en/123/items/9876/55')), 'effect_policy_open')
     assert.equal(readVerdict(prefixRound('/c/1/d/9', {}, '/a/1/b')), 'effect_policy_open')
-    assert.equal(
-      readVerdict(prefixRound('/teams/5/', {}, '/teams/5/join')),
-      'effect_policy_open',
-    )
+    assert.equal(readVerdict(prefixRound('/teams/5/', {}, '/teams/5/join')), 'effect_policy_open')
     assert.equal(readVerdict(prefixRound('/en/124/items/9876')), 'effect_policy_open')
   })
 })
@@ -208,7 +203,10 @@ describe('whole-suffix query id token', () => {
   it('a digit-extended token (14, 40, id44) or a baseline already naming the id never binds', () => {
     for (const q of ['14', '40', 'id44', '4id4'])
       assert.equal(readVerdict(listRound(`${add}?q=${q}`, add)), 'effect_policy_open', q)
-    assert.equal(readVerdict(listRound(`${add}?q=id4`, `${add}?q=id4+old`)), 'in_fork_intervening_mutation')
+    assert.equal(
+      readVerdict(listRound(`${add}?q=id4`, `${add}?q=id4+old`)),
+      'in_fork_intervening_mutation',
+    )
   })
 })
 
@@ -279,7 +277,10 @@ describe('cross-surface created id in a query parameter', () => {
       path: '/tenant-a/items/4',
       html: page('m'),
     }
-    assert.equal(readVerdict(listRound(cross, other, { earlier: [seen] })), 'in_fork_intervening_mutation')
+    assert.equal(
+      readVerdict(listRound(cross, other, { earlier: [seen] })),
+      'in_fork_intervening_mutation',
+    )
     assert.equal(
       readVerdict(listRound('/distributions/9/new?request_id=4', '/distributions/9/new')),
       'effect_policy_open',

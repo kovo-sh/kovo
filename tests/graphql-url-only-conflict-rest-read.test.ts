@@ -22,7 +22,6 @@ import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { toRequestView } from '../src/server/protocol/operation-args.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
@@ -30,7 +29,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN_ID = 'r305-p0-2aa44d85ac-rest-search-facet-public-read-96896e80acb1-fp'
 const SEARCH_PLANE = 'query=quarterly&facet=title&facet=owner'
-const kernel = createKernel()
 const enc = encodeURIComponent
 const get = (path: string) => decodeProtocolRequest({ method: 'GET', path })
 

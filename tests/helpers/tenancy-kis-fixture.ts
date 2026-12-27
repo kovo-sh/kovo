@@ -5,7 +5,10 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../../src/server/kernel/index.ts'
+import {
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../../src/server/kernel/index.ts'
 import {
   captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,

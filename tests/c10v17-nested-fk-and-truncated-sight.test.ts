@@ -183,7 +183,11 @@ describe('C10V17-P0-4B listing probe binds the ONE minted FK it path-addresses (
 describe('C10V17-P0-4B prior-run broker-cut response vs a fresh minted FK', () => {
   it('FP: a truncated prior GET before the anchor on a disjoint route still sights the FK (now an open policy, Tier 2)', () => {
     for (const kind of ['record', 'html', 'array'] as const) {
-      assert.equal(verdict({ kind }).rejectedBy, 'effect_policy_open', `${kind}: clean twin confirms`)
+      assert.equal(
+        verdict({ kind }).rejectedBy,
+        'effect_policy_open',
+        `${kind}: clean twin confirms`,
+      )
       const v = verdict({ kind, prior: [cut(STATS)] })
       assert.equal(v.confirmed, false, kind)
       assert.equal(v.rejectedBy, 'effect_policy_open', kind)
@@ -251,7 +255,11 @@ describe('C10V17-P0-4B prior-run broker-cut response vs a fresh minted FK', () =
 
   it('FP: a low-entropy or short minted FK keeps the truncated sighting fail-closed (now an open policy, Tier 2)', () => {
     for (const fk of ['mx7f3a2c', 'ent0000000000000001']) {
-      assert.equal(verdict({ kind: 'record', fk }).rejectedBy, 'effect_policy_open', `${fk}: clean twin confirms`)
+      assert.equal(
+        verdict({ kind: 'record', fk }).rejectedBy,
+        'effect_policy_open',
+        `${fk}: clean twin confirms`,
+      )
       const v = verdict({ kind: 'record', fk, prior: [cut(STATS)] })
       assert.equal(v.confirmed, false, fk)
       assert.equal(v.rejectedBy, 'effect_policy_open', fk)
@@ -426,7 +434,7 @@ describe('C10V17-P0-4B R3-05 review: B10a listing probes keep the conservation a
     const v = judgeRecordedTenancy(corpusInput(c, (_id, p) => p))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    
+
     const twin = judgeRecordedTenancy(corpusInput(c, (_id, p) => p, ['outsider_alias']))
     assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
   })
@@ -490,7 +498,11 @@ describe('C10V17-P0-4B R3-05 review: B10a listing probes keep the conservation a
         ex('anon', 13, null, 'GET', qPath, { status: 401, body: { error: 'unauthorized' } }),
       ],
     }
-    assert.equal(judgeRecordedTenancy(qBase).rejectedBy, 'effect_policy_open', 'query clean twin confirms')
+    assert.equal(
+      judgeRecordedTenancy(qBase).rejectedBy,
+      'effect_policy_open',
+      'query clean twin confirms',
+    )
 
     const fwThird = ex('out_fw', 15, FOURTH, 'GET', `${qPath}&view=summary`, probeWire('html', FK))
     const vFw = judgeRecordedTenancy({

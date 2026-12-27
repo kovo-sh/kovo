@@ -11,7 +11,6 @@
  * A confirmation whose cited control survives the counterfactual unchanged never depended on conservation
  * (`strict-fallback`); a cited control that changes (or a confirmation that disappears) was conservation's credit.
  */
-import { createKernel } from '../../../src/server/kernel/index.ts'
 import type { KernelInputSnapshotRow } from '../../../src/server/store.ts'
 import {
   hydrateTenancyCanaryInput,
@@ -31,10 +30,7 @@ export interface TenancyKisObservation {
   readonly path: ControlPath | null
 }
 
-const kernel = createKernel()
-
-const replay = (s: KernelInputSnapshotV1) =>
-  judgeRecordedTenancy(hydrateTenancyCanaryInput(s))
+const replay = (s: KernelInputSnapshotV1) => judgeRecordedTenancy(hydrateTenancyCanaryInput(s))
 
 /** The capsule with every third-tenant fact's credential fingerprint removed (conservation cannot credit it). */
 function withoutThirdTenantFingerprints(

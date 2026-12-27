@@ -14,13 +14,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import * as locationId from '../src/server/kernel/support/created-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import {
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -30,11 +23,9 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35'
 const ID = '3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63'
-const ID2 = 'c81d4e2a-07b3-4f69-9e15-6a2f0d8b3c47'
 const OWNER = { persona: 'owner_a', tenant: 'tenant-a', role: 'owner' }
 const PEER = { persona: 'member_b', tenant: 'tenant-b', role: 'member' }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 const FORM = 'application/x-www-form-urlencoded'
 
 interface Spec {
@@ -165,40 +156,6 @@ describe('F-18 TP: a minted query id in the PRG `Location` binds the tenant-B qu
 })
 
 describe('F-18 clean twins: no non-identifying, ambiguous, submitted or sighted query value binds (0 FP)', () => {
-  const refusedAtSite: readonly (readonly [string, Round, string])[] = [
-    ['page counter', { post: '/resource/create', location: '/resource/list?page=2' }, '2'],
-    ['boolean flag', { post: '/resource/create', location: '/resource/list?saved=1' }, '1'],
-    ['locale word', { post: '/resource/create', location: '/resource/list?language=en' }, 'en'],
-    ['short integer', { post: '/resource/create', location: '/resource/feed?tab=42' }, '42'],
-    [
-      'repeated key',
-      { post: '/resource/create', location: `/resource/view?id=${ID}&id=${ID2}` },
-      ID,
-    ],
-    [
-      'two candidates',
-      { post: '/resource/create', location: `/resource/view?id=${ID}&ref=${ID2}` },
-      ID,
-    ],
-    [
-      'escaped value',
-      { post: '/resource/create', location: `/resource/view?id=${ID.replace('-', '%2D')}` },
-      ID,
-    ],
-    ['empty fragment', { post: '/resource/create', location: `/resource/view?id=${ID}#` }, ID],
-    ['create-submitted value', { ...TP, body: `title=${CANARY}&ref=${ID}` }, ID],
-    [
-      'return to the submitting collection',
-      { post: '/resource/new', location: `/resource?notice=${ID}` },
-      ID,
-    ],
-    [
-      'self-redirect to the posted route',
-      { post: '/resource/view', location: `/resource/view?id=${ID}` },
-      ID,
-    ],
-  ]
-
   it('pre-create sighting: the site reads, but `freshPrgMint` refuses a value served before the create', () => {
     const seen: Spec = {
       id: 'seen',

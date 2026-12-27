@@ -16,21 +16,10 @@
  * nothing (pinned `r305-ob-r7-bracket-credit-assignee-6acdda181ccf-fp`).
  */
 import assert from 'node:assert/strict'
-import { unloggedRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  newRoundExecLedgers,
-  type RoundState,
-} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ID = 'r305-ob-r7-bracket-credit-fp'
@@ -68,7 +57,6 @@ interface CorpusCase {
 const read = <T>(dir: string, id = ID): T =>
   JSON.parse(readFileSync(new URL(`./parity/${dir}/${id}.json`, import.meta.url), 'utf8')) as T
 const CORPUS = read<CorpusCase>('corpus')
-const SIGNATURE = read<{ readonly signature: string }>('pin-signatures').signature
 
 const row = (href: string, text: string) => `<li><a href="${href}">${text}</a></li>`
 const listPage = (...rows: readonly string[]) =>
@@ -100,18 +88,6 @@ function variant(edit: {
 }
 /** The clean silent create: `L1` shows exactly one new row, the canary's own. */
 const TP = variant({ l1: listPage(OLD, NEW) })
-
-const personaOf = (c: CorpusCase, id: string): CodingProvePersonaInfo => {
-  const p = c.personas.find(x => x.handle === id)!
-  return {
-    id,
-    tenant: p.tenant,
-    role: p.role,
-    authenticated: true,
-    routingHeaders: {},
-    seedRows: [],
-  }
-}
 
 function verdictOf(
   c: CorpusCase,
@@ -165,42 +141,9 @@ function verdictOf(
   })
   return res.confirmed ? 'confirmed' : `authz_effect/${res.rejectedBy}`
 }
-const MISSING = 'tenancy_canary/victim_object_binding_missing'
 
 describe('OB R7-3: the sealed creation bracket credits a silent create (list_bracket_created credit polarity)', () => {
-
   it('TP is non-vacuous: without the sealed bracket the silent create binds no node', () => {
     assert.equal(verdictOf(TP, null), 'authz_effect/effect_policy_open')
   })
 })
-
-const ASSIGNEE_ID = 'r305-ob-r7-bracket-credit-assignee-6acdda181ccf-fp'
-/** A list page whose nav also links the owner's own profile and folder, so `users` / `folders` are no new values. */
-const navPage = (...rows: readonly string[]) =>
-  listPage(`<a href="/users/12">me</a><a href="/folders/3">inbox</a>`, ...rows)
-/** The silent create's new row holds the canary and links ONLY `href` (no member link of its own). */
-const linksOnly = (href: string) => `<li>${CANARY} <a href="${href}">linked</a></li>`
-
-const COINCIDENT_ID = 'r305-ob-r9-bracket-credit-coincident-collection-fp'
-
-const MEMBER_B = { persona: 'member_b', tenant: 'tenant-b', role: 'member' }
-/** A prior-run read of `path` (an earlier run's tenant-b or credential-free exchange) serving a page naming 4821. */
-function priorRead(actor: typeof MEMBER_B | null, path: string): TenancyCanaryExchange {
-  return {
-    exchangeId: `prior-${actor?.persona ?? 'anon'}`,
-    seq: 0,
-    origin: ORIGIN,
-    method: 'GET',
-    path,
-    query: {},
-    requestHeaders: actor ? { authorization: 'Bearer parity-obr6-member-b' } : {},
-    status: 200,
-    responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
-    responseBody: path.endsWith('/4821')
-      ? '<html><body><h1>note 4821</h1></body></html>'
-      : '<html></html>',
-    actorPersona: actor?.persona ?? null,
-    actorTenant: actor?.tenant ?? null,
-    actorRole: actor?.role ?? null,
-  }
-}

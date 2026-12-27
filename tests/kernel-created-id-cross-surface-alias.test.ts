@@ -129,7 +129,6 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 const listing = (actor: typeof PROBER, href: string): Spec => ({
   id: `listing-${actor.persona}`,
   seq: 15,
@@ -145,7 +144,10 @@ describe('PRG cross-surface alias: true positives', () => {
   })
   it('binds a bare alias show path and an added static prefix', () => {
     assert.equal(verdict({ probe: { path: '/requests/42' } }), 'effect_policy_open')
-    assert.equal(verdict({ probe: { path: '/portal/partners/requests/42/edit' } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ probe: { path: '/portal/partners/requests/42/edit' } }),
+      'effect_policy_open',
+    )
   })
   it('the owner itself mentioning the id later is not a foreign sighting', () => {
     const own: Spec = { ...listing(OWNER, '/requests/42/'), fp: 'fp-b2' }
@@ -163,19 +165,31 @@ describe('PRG cross-surface alias: clean-twin rejections (0 FP)', () => {
     assert.equal(verdict({ probe: { path: '/requests/partners/42' } }), 'effect_policy_open')
   })
   it('an alias prefix spelling an attested tenant is a tenant-scoped route (J-N1 owns that swap)', () => {
-    assert.equal(verdict({ probe: { path: '/tenant-a/requests/42/cancelation/new' } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ probe: { path: '/tenant-a/requests/42/cancelation/new' } }),
+      'effect_policy_open',
+    )
     const third: Spec = {
       ...listing(THIRD, '/requests/'),
       html: '<html><body>Requests</body></html>',
     }
     assert.equal(verdict({ later: [third] }), 'effect_policy_open')
-    assert.equal(verdict({ later: [third], probe: { path: '/tenant-c/requests/42' } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ later: [third], probe: { path: '/tenant-c/requests/42' } }),
+      'effect_policy_open',
+    )
   })
   it('digit-bearing prefix or tail segments, a different id, or an escaped target never bind', () => {
-    assert.equal(verdict({ probe: { path: '/v2/requests/42/cancelation/new' } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ probe: { path: '/v2/requests/42/cancelation/new' } }),
+      'effect_policy_open',
+    )
     assert.equal(verdict({ probe: { path: '/requests/42/7' } }), 'effect_policy_open')
     assert.equal(verdict({ probe: { path: '/requests/43/cancelation/new' } }), 'effect_policy_open')
-    assert.equal(verdict({ probe: { path: '/requests/%34%32/cancelation/new' } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ probe: { path: '/requests/%34%32/cancelation/new' } }),
+      'effect_policy_open',
+    )
   })
   it('R3-05 review: a verb segment before the id never stands in for the collection (cross-resource collision)', () => {
     const verb = { create: '/items', owner: '/items/edit/42' }

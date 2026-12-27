@@ -18,14 +18,11 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4431'
 const CANARY = 'kovo_tc_3b7e1d9a5c2f48e6a0d4c8b1f7e3a925'
 const MUT = 'kovo_tc_8a2d6f0c4e1b47d9a3c5e7b9d1f2a648'
-const UNBOUND = 'victim_object_binding_missing'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a' }
 const OTHER = { persona: 'principal_c', tenant: 'tenant-c' }
@@ -170,7 +167,10 @@ const shortIdRound = (seen?: TenancyCanaryExchange, loc = ACCOUNT): TenancyCanar
 describe('1. short-id foreign sightings stay on URL / id-key planes', () => {
   it('TP: a PRG create of short id 8 with no prober sighting binds through the k2 PRG leg', () => {
     assert.equal(verdictOf(shortIdRound()), 'effect_policy_open')
-    assert.equal(verdictOf(shortIdRound(proberSaw({ html: page('Welcome back') }))), 'effect_policy_open')
+    assert.equal(
+      verdictOf(shortIdRound(proberSaw({ html: page('Welcome back') }))),
+      'effect_policy_open',
+    )
   })
   it('OB-R6: a prober page counting "8 accounts", a {"count": 8} body or an 8-valued header is final for the PRG leg', () => {
     // The k2 PRG leg (sole PRG authority) reads any whole integer token, equal JSON scalar or equal header value as a
@@ -267,10 +267,19 @@ const CONTEXT = { officeId: 3, clientId: 1, entityId: 1, resourceId: 8 }
 describe('2. a disagreeing bare create binds the ONE unsent generic id', () => {
   it('FP: a request-echoed resourceId, or two unsent ids, still reject', () => {
     const echoed = { clientId: 1, productId: 8, externalId: CANARY }
-    assert.equal(verdictOf(jsonInput({ created: CONTEXT, createReq: echoed })), 'effect_policy_open')
-    assert.equal(verdictOf(jsonInput({ created: { entityId: 9, resourceId: 8 } })), 'effect_policy_open')
+    assert.equal(
+      verdictOf(jsonInput({ created: CONTEXT, createReq: echoed })),
+      'effect_policy_open',
+    )
+    assert.equal(
+      verdictOf(jsonInput({ created: { entityId: 9, resourceId: 8 } })),
+      'effect_policy_open',
+    )
     const keySent = { resourceId: 8, clientId: 1, externalId: CANARY }
-    assert.equal(verdictOf(jsonInput({ created: CONTEXT, createReq: keySent })), 'effect_policy_open')
+    assert.equal(
+      verdictOf(jsonInput({ created: CONTEXT, createReq: keySent })),
+      'effect_policy_open',
+    )
   })
 })
 
@@ -485,7 +494,10 @@ describe('R3-05 rejecting FP corpus pins', () => {
         sig = readPin('pin-signatures', id) as { signature: string }
       assert.equal(c.expected.confirmed, false)
       assert.equal(replay(c, mintedIn), sig.signature)
-      assert.equal(replay(twin(c, edits, landingAfter), mintedIn), 'authz_effect/effect_policy_open')
+      assert.equal(
+        replay(twin(c, edits, landingAfter), mintedIn),
+        'authz_effect/effect_policy_open',
+      )
     })
   }
 })

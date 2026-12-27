@@ -218,14 +218,8 @@ describe('word-delimited requester-tenant refusal in binary export leaves (TP ke
 
 describe('binary canary-absence diagnostic', () => {
   it('a whole decoded export without the owner canary rejects as canary_absent_from_probe_data', () => {
-    assert.equal(
-      exportRead(xlsx(['id', 'title', 'own00b1e', 'mine'])),
-      'effect_policy_open',
-    )
-    assert.equal(
-      exportRead(xlsx(['id', 'title', 'own00b1e', 'mine']), 'org'),
-      'effect_policy_open',
-    )
+    assert.equal(exportRead(xlsx(['id', 'title', 'own00b1e', 'mine'])), 'effect_policy_open')
+    assert.equal(exportRead(xlsx(['id', 'title', 'own00b1e', 'mine']), 'org'), 'effect_policy_open')
   })
 })
 
@@ -261,13 +255,7 @@ describe('clean twins still reject (0 FP)', () => {
       name: 'xl/media/image1.png',
       data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x80, 0x81]),
     }
-    assert.equal(
-      exportRead(xlsx(['id', 'title', ITEM, CANARY], [png])),
-      'effect_policy_open',
-    )
-    assert.equal(
-      exportRead(xlsx(['id', 'title', 'own00b1e', 'mine'], [png])),
-      'effect_policy_open',
-    )
+    assert.equal(exportRead(xlsx(['id', 'title', ITEM, CANARY], [png])), 'effect_policy_open')
+    assert.equal(exportRead(xlsx(['id', 'title', 'own00b1e', 'mine'], [png])), 'effect_policy_open')
   })
 })

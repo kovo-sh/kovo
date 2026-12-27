@@ -15,42 +15,9 @@ import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
-// ---- Part 1: the compound boundary-denial control over a toy fact world ----
-interface Fact {
-  readonly origin: string
-  readonly pathAndQuery: string
-  readonly isReadOperation: boolean
-  readonly method: string
-  readonly who: readonly [string, string] | null
-  readonly status: number
-  readonly seq: number
-  readonly namesPk: boolean
-}
-const hasDigit = (s: string): boolean => [...s].some(ch => ch >= '0' && ch <= '9')
-const isLetters = (s: string): boolean =>
-  s !== '' && [...s].every(ch => (ch >= 'a' && ch <= 'z') || ch === '-' || ch === '_')
-const refusal = (f: Fact): boolean => f.status === 403 || f.status === 404
-const ok = (f: Fact): boolean => f.status >= 200 && f.status < 300
-const OWNER = ['owner_a', 'ta'] as const
-const PROBER = ['member_b', 'tb'] as const
-const THIRD = ['member_c', 'tc'] as const
-const fact = (seq: number, path: string, who: Fact['who'], status = 200, method = 'GET'): Fact => ({
-  origin: 'http://127.0.0.1:4480',
-  pathAndQuery: path,
-  isReadOperation: method === 'GET',
-  method,
-  who,
-  status,
-  seq,
-  namesPk: false,
-})
-const OWN = '/ta/projects/77/notes/42/view'
-const PRB = '/tb/projects/55/notes/42/view'
-
 // ---- Part 2: end to end on a server-rendered PRG create (the k2 PRG leg's `pathSwap`) ----
 const ORIGIN = 'http://127.0.0.1:4481'
 const MARKER = 'kovo_tc_5d2f8a1c3e7b9d0f4a6c8e2b1d3f5a7c'
-const UNBOUND = 'victim_object_binding_missing'
 interface Who {
   readonly persona: string
   readonly tenant: string

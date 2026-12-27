@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { returnToRedirectResidue } from '../src/server/kernel/support/typed-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'

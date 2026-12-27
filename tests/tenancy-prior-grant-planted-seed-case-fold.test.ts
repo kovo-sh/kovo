@@ -30,11 +30,11 @@ test('case-variant planted grant_seed spelling vetoes; in-run-only victim_seed c
   assert.ok(CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'))
   for (const p of CORPUS.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
-    if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    if (p.side === 'tp')
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
     else {
       assert.equal(v.confirmed, false, `${p.id}: ${v.reason}`)
       assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
-      
     }
   }
 })

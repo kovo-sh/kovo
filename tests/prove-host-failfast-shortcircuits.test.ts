@@ -126,7 +126,9 @@ type TenancyInput = Parameters<BoundKernel['evaluateAnonymousPrivateRead']>[0]
 type TenancyVerdict = ReturnType<BoundKernel['evaluateAnonymousPrivateRead']>
 
 const real = createKernel()
-const BASE_VERDICT: TenancyVerdict = real.evaluateAnonymousPrivateRead({ mode: 'read' } as TenancyInput)
+const BASE_VERDICT: TenancyVerdict = real.evaluateAnonymousPrivateRead({
+  mode: 'read',
+} as TenancyInput)
 
 function windowKernel(wouldConfirm: boolean) {
   const judged: TenancyInput[] = []

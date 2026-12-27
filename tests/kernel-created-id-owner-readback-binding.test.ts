@@ -137,7 +137,6 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('bare-id create bound by the owner readback: true positives', () => {
   it('fixture sanity: a collection-named created id binds without any readback (existing W10 path)', () => {
@@ -224,7 +223,10 @@ describe('bare-id create bound by the owner readback: clean-twin rejections (0 F
   it('R3-05 review: a declared created id of any value type or depth still disables generic keys', () => {
     for (const declared of [9007199254740993, null, 5.5, true, { value: 5 }])
       assert.equal(verdict({ created: { id: declared, resourceId: 3 } }), 'effect_policy_open')
-    assert.equal(verdict({ created: { loanProduct: { id: 5 }, resourceId: 3 } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ created: { loanProduct: { id: 5 }, resourceId: 3 } }),
+      'effect_policy_open',
+    )
     assert.equal(verdict({ created: { data: { id: 5 }, resourceId: 3 } }), 'effect_policy_open')
   })
   it('R3-05 review: disagreeing generic ids name no single created object', () => {

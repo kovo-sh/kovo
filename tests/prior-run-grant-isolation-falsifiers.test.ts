@@ -29,7 +29,10 @@ import {
   pinRunGrantCustody,
   type OwnFkWitnessPin,
 } from './helpers/parity-tenancy-pin.ts'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import {
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 

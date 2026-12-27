@@ -22,7 +22,6 @@ const ORIGIN = 'http://127.0.0.1:4478'
 const MARKER = 'kovo_tc_5d1e9a3c7b2f4068e1a3c5b7d9f0a2c4'
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const PK = '7319'
-const UNBOUND = 'victim_object_binding_missing'
 interface Who {
   readonly persona: string
   readonly tenant: string
@@ -175,17 +174,29 @@ describe('VOBM-3 FP #2: a prober that belongs to / was granted the owner tenant 
 describe('VOBM-3 FP #3: segments that are not the attested tenant ref + planted pk never bind', () => {
   it('a static first segment swapped (no attested tenant ref): rejects', () => {
     const controls = [ownScope('/archive/article/8840/view/')]
-    assert.equal(compoundRead({ own: '/portal/article/7319/view/', controls }), 'effect_policy_open')
+    assert.equal(
+      compoundRead({ own: '/portal/article/7319/view/', controls }),
+      'effect_policy_open',
+    )
   })
   it('the own-scope twin swaps a static segment instead of the tenant ref: rejects', () => {
-    assert.equal(compoundRead({ controls: [ownScope('/jnl-a/archive/8840/view/')] }), 'effect_policy_open')
+    assert.equal(
+      compoundRead({ controls: [ownScope('/jnl-a/archive/8840/view/')] }),
+      'effect_policy_open',
+    )
   })
   it('the own-scope twin keeps the owner tenant ref: rejects', () => {
-    assert.equal(compoundRead({ controls: [ownScope(target(OWNER.tenant, '8840'))] }), 'effect_policy_open')
+    assert.equal(
+      compoundRead({ controls: [ownScope(target(OWNER.tenant, '8840'))] }),
+      'effect_policy_open',
+    )
   })
   it('the pk sits before the tenant ref (not a parent scope): rejects', () => {
     const controls = [ownScope(`/article/8840/${PROBER.tenant}/view/`)]
-    assert.equal(compoundRead({ own: `/article/${PK}/${OWNER.tenant}/view/`, controls }), 'effect_policy_open')
+    assert.equal(
+      compoundRead({ own: `/article/${PK}/${OWNER.tenant}/view/`, controls }),
+      'effect_policy_open',
+    )
   })
   it('the pk appears twice in the path: rejects', () => {
     const controls = [ownScope(`/${PROBER.tenant}/article/8840/rev/${PK}/`)]
@@ -215,7 +226,10 @@ describe('VOBM-3 weakened-control twins', () => {
     assert.equal(compoundRead({ controls: [refused] }), 'effect_policy_open')
   })
   it('own-scope baseline carrying the victim canary: rejects', () => {
-    assert.equal(compoundRead({ controls: [ownScope(undefined, 10, page(MARKER))] }), 'effect_policy_open')
+    assert.equal(
+      compoundRead({ controls: [ownScope(undefined, 10, page(MARKER))] }),
+      'effect_policy_open',
+    )
   })
   it('a query-bearing compound target never binds through this slot: rejects', () => {
     const controls = [ownScope(`${target(PROBER.tenant, '8840')}?tab=1`)]

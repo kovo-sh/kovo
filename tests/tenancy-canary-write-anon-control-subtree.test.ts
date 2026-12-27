@@ -186,7 +186,7 @@ test('tenancy write twin: array child records never bind, even id-less, odd-keye
 test('tenancy write clean twins: direct overwrites bind on the object itself and still confirm (now an open policy, Tier 2)', () => {
   const anonOnly = judgeRecordedTenancy(input())
   assert.equal(anonOnly.rejectedBy, 'effect_policy_open', anonOnly.reason)
-  
+
   const other = judgeRecordedTenancy(input({ otherControl: true }))
   assert.equal(other.rejectedBy, 'effect_policy_open', other.reason)
   // Id-less containers and a same-id wrapper are the object itself, not an embedded child record.

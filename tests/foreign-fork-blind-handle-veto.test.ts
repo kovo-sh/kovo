@@ -16,8 +16,12 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
-import { pinnedCase, pinnedLiveSignature,
-  pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import {
+  pinnedCase,
+  pinnedLiveSignature,
+  pinnedVerdict,
+  pinSignature,
+} from './helpers/pinned-case-variant.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp

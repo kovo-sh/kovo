@@ -14,7 +14,6 @@ import {
   type ProveCanaryMint,
   proveOperationKeyOf,
 } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import { bindOwnerCanary } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 
 const seed = (): ProveCanaryMint => ({
   handle: 'h-seed',

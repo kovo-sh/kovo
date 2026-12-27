@@ -145,7 +145,10 @@ const plain = (text: string) => ({ text, type: 'text/plain' })
 describe('p2: CSV / plain-text exports share the requester-tenant refusal (6142e24a3a94 parity)', () => {
   it('a CSV row marked with the requester tenant never credits (any case); the clean twin confirms', () => {
     assert.equal(exportRead(csv('id,title', `${ITEM},${CANARY}`)), 'effect_policy_open')
-    assert.equal(exportRead(csv('id,tenant_id,title', `${ITEM},tenant-a,${CANARY}`)), 'effect_policy_open')
+    assert.equal(
+      exportRead(csv('id,tenant_id,title', `${ITEM},tenant-a,${CANARY}`)),
+      'effect_policy_open',
+    )
     for (const t of ['tenant-b', 'TENANT-B', ' Tenant-B '])
       assert.notEqual(
         exportRead(csv('id,tenant_id,title', `${ITEM},${t},${CANARY}`)),

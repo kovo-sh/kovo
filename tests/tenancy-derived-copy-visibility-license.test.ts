@@ -127,7 +127,7 @@ describe('derived_copy same-tenant boundary (pmr-d099f6aa2460) @kernel', () => {
   it('a claimed equal-teammate clone of a private template confirms as a peer; the unclaimed pair never does (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(input())
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
+
     assert.equal(verdictOf(input({}, { peerIsolation: false })), 'effect_policy_open')
   })
 
@@ -136,7 +136,6 @@ describe('derived_copy same-tenant boundary (pmr-d099f6aa2460) @kernel', () => {
     const twin = Object.fromEntries(Object.entries(s).map(([k, x]) => [k, crossTenant(x)]))
     const v = judgeRecordedTenancy(input(twin, { peerIsolation: false }))
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
   })
 
   it('cross-tenant: a broker-cut derivation or copy read (x-kovo-truncated) -> REJECT', () => {

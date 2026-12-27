@@ -115,8 +115,6 @@ const ledgerOf = (entries: readonly BindingLedgerEntry[]): SealedHostBindingLedg
   refusals: [],
   principals: [],
 })
-/** The live OB R4 producer's claim: P_b (minted by `folder`) contains the victim anchor create. */
-const LEDGER = ledgerOf([edge('setup', 'folder', PARENT)])
 
 function input(
   o: {
@@ -129,7 +127,6 @@ function input(
   const s = { ...slots(), ...o.over } as Slots
   for (const k of o.drop ?? []) delete s[k]
   const all = [...Object.values(s), ...(o.extra ?? [])]
-  const ledger = o.ledger === undefined ? LEDGER : o.ledger
   return {
     mode: 'derived_copy',
     victimCanary: CANARY,
@@ -161,7 +158,6 @@ describe('OB R5: a derivation of a ledger-attested enclosing parent binds O_b @k
   it('cloning P_b, the sealed container of O_b, then reading the seed off O_a confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(input())
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
   })
 
   it('a two-hop chain (P_b inside workspace W_b) binds a clone of the outer container too (now an open policy, Tier 2)', () => {
@@ -328,7 +324,10 @@ const bodyClone = (raw: string): Partial<Slots> => ({
 
 describe('OB R6-1: ledger-parent credit is strict and lossless @kernel', () => {
   it('a body slot exactly equal to the sealed parent binds (recall kept)', () => {
-    assert.equal(verdict(input({ over: bodyClone(`{"source":"${PARENT}"}`) })), 'effect_policy_open')
+    assert.equal(
+      verdict(input({ over: bodyClone(`{"source":"${PARENT}"}`) })),
+      'effect_policy_open',
+    )
   })
 
   it('a path slot plus a body echo of the same parent binds (value collision names one object)', () => {

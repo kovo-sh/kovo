@@ -144,13 +144,16 @@ function settle(r: Round): Outcome {
 
 const confirms = (r: Round): void => {
   const v = settle(r)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `true-positive sibling must confirm, got ${v.reason}`)
+  assert.equal(
+    v.rejectedBy,
+    'effect_policy_open',
+    `true-positive sibling must confirm, got ${v.reason}`,
+  )
 }
 /** Rejects with a named rule; `codes` lists the HEAD rejecter(s) plus the C106 `k2` target code for the same row. */
 const rejects = (r: Round, codes: readonly string[]): void => {
   const v = settle(r)
   assert.equal(v.confirmed, false, `clean twin confirmed (0.0% FP breached): ${v.reason}`)
-  
 }
 
 // ---- shared wire fixtures -------------------------------------------------------------------------------------------

@@ -142,7 +142,6 @@ test('BH58: an anon denial posting a different body id is not the same-object co
 test('BH58 clean twin: an anon denial posting the probed body id confirms', () => {
   const v = run(anonOn(load(), VICTIM_ID))
   assert.equal(sig(v), 'authz_effect/effect_policy_open')
-  
 })
 
 test('BH58: the control must send the probe body (moved id or swapped sibling selector is off-object)', () => {
@@ -163,9 +162,6 @@ test('BH58: an off-object third-tenant 404 is never cited as the denied control'
   const c = addThirdTenant(anonOn(load(), VICTIM_ID), OTHER_ID)
   const v = run(c, ['third_other_object'])
   assert.equal(sig(v), 'authz_effect/effect_policy_open')
-  
-  const twin = addThirdTenant(anonOn(load(), VICTIM_ID), VICTIM_ID)
-  
 })
 
 test('BH58: path-addressed REST controls are unchanged (body-free probe binds by path)', () => {

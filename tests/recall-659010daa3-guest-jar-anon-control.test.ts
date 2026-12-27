@@ -29,7 +29,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-recall-659010daa3-guest-control-caller-cred-fp'
 const ORIGIN = 'http://127.0.0.1:4410'
-const NO_ANON = 'missing_same_object_anon_control'
 
 interface CorpusExchange {
   readonly id: string
@@ -228,7 +227,11 @@ describe('recall-659010daa3 peer anon control riding a broker-minted guest jar',
       )
     for (const pin of pins.cases) {
       assert.equal(pin.expected.confirmed, false, pin.id)
-      assert.equal(verdict({ ...GUEST, anonArm: pin.anonArmIdentity }), 'effect_policy_open', pin.id)
+      assert.equal(
+        verdict({ ...GUEST, anonArm: pin.anonArmIdentity }),
+        'effect_policy_open',
+        pin.id,
+      )
     }
   })
 
@@ -238,6 +241,9 @@ describe('recall-659010daa3 peer anon control riding a broker-minted guest jar',
   })
 
   it('0 FP: a guest control refused 403 is no auth-shaped refusal', () => {
-    assert.equal(verdict({ ...GUEST, anonArm: guestOnlyArm(), anonStatus: 403 }), 'effect_policy_open')
+    assert.equal(
+      verdict({ ...GUEST, anonArm: guestOnlyArm(), anonStatus: 403 }),
+      'effect_policy_open',
+    )
   })
 })

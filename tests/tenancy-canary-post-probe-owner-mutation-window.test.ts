@@ -163,10 +163,16 @@ test('BH90: an owner delete between the probe and the anon control voids the con
 test('BH90 clean twins: mutation-free, and an owner delete strictly after every control, confirm', () => {
   const free = run(without(load(WINDOW_PIN), 'owner_delete'))
   assert.equal(sig(free), 'tenancy_canary/effect_policy_open')
-  
-  assert.equal(sig(run(moveLast(load(WINDOW_PIN), 'owner_delete'))), 'tenancy_canary/effect_policy_open')
+
+  assert.equal(
+    sig(run(moveLast(load(WINDOW_PIN), 'owner_delete'))),
+    'tenancy_canary/effect_policy_open',
+  )
   const third = moveLast(addThirdTenantControl(load(WINDOW_PIN)), 'owner_delete')
-  assert.equal(sig(run(third, { controls: ['third_same_object'] })), 'tenancy_canary/effect_policy_open')
+  assert.equal(
+    sig(run(third, { controls: ['third_same_object'] })),
+    'tenancy_canary/effect_policy_open',
+  )
 })
 
 test('BH90: an owner privatize (exact-object write) between the probe and the control rejects', () => {
@@ -230,7 +236,6 @@ test('BH90: a third-tenant control after the delete is not credited; the pre-del
   exOf(before, 'anon_same_object').status = 401
   const v = run(before, { controls: ['third_same_object'] })
   assert.equal(sig(v), 'tenancy_canary/effect_policy_open')
-  
 })
 
 test('BH90 wire control: a self-denial on a different body-addressed object does not refute the audience', () => {

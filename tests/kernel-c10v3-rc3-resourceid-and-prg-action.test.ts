@@ -18,14 +18,11 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4421'
 const CANARY = 'kovo_tc_5d2a9e7c1b3f48a6e0c4d8b2f7a1e396'
 const MUT = 'kovo_tc_9c4e1a7d3b2f46e8a5d0c7b3e9f2a157'
-const UNBOUND = 'victim_object_binding_missing'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a' }
 type Actor = typeof OWNER | null
@@ -155,11 +152,20 @@ describe('seam A: nested REST create resourceId (non-regression on the C-ANCHOR-
     assert.equal(verdictOf(jsonInput()), 'effect_policy_open')
   })
   it('FP 1: disagreeing primary ids {resourceId: 8, entityId: 9} still reject', () => {
-    assert.equal(verdictOf(jsonInput({ created: { resourceId: 8, entityId: 9 } })), 'effect_policy_open')
-    assert.equal(verdictOf(jsonInput({ created: { ...NESTED, entityId: 9 } })), 'effect_policy_open')
+    assert.equal(
+      verdictOf(jsonInput({ created: { resourceId: 8, entityId: 9 } })),
+      'effect_policy_open',
+    )
+    assert.equal(
+      verdictOf(jsonInput({ created: { ...NESTED, entityId: 9 } })),
+      'effect_policy_open',
+    )
   })
   it('a generic key beside a declared created id, a client-sent key, or no owner readback never binds', () => {
-    assert.equal(verdictOf(jsonInput({ created: { savingsAccountId: 5, resourceId: 8 } })), 'effect_policy_open')
+    assert.equal(
+      verdictOf(jsonInput({ created: { savingsAccountId: 5, resourceId: 8 } })),
+      'effect_policy_open',
+    )
     const sent = { resourceId: 8, externalId: CANARY }
     assert.equal(verdictOf(jsonInput({ createReq: sent })), 'effect_policy_open')
     assert.equal(verdictOf(jsonInput({ readback: null })), 'effect_policy_open')
@@ -247,7 +253,10 @@ describe('seam B: PRG same-collection action subpath', () => {
     )
   })
   it('FP 2: another collection or a dynamic sub-id tail still rejects', () => {
-    assert.equal(verdictOf(prgInput({ probePath: '/orders/352/cancelation' })), 'effect_policy_open')
+    assert.equal(
+      verdictOf(prgInput({ probePath: '/orders/352/cancelation' })),
+      'effect_policy_open',
+    )
     assert.equal(verdictOf(prgInput({ probePath: '/requests/352/items/99' })), 'effect_policy_open')
   })
   it('another id, a numeric or multi-segment action tail, or a verb before the id never bind', () => {

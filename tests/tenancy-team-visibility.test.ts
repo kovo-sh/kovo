@@ -14,9 +14,6 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_9e4c1a7b3d6f0e2a5c8b1d4f7a0c3e6b'
@@ -197,7 +194,11 @@ test('c60-578ba1d0ca (I3): anon 401/403 + third-tenant denial never strips a ser
   // Clean twin: the same transcript whose record carries no audience confirms.
   for (const anonStatus of [401, 403]) {
     const twin = run({ anonStatus, resExtra: { visibility: null } })
-    assert.equal(twin.rejectedBy, 'effect_policy_open', `no-audience twin anon ${anonStatus}: ${why(twin)}`)
+    assert.equal(
+      twin.rejectedBy,
+      'effect_policy_open',
+      `no-audience twin anon ${anonStatus}: ${why(twin)}`,
+    )
   }
 })
 
@@ -876,7 +877,11 @@ test('conservation pin: the link_role reader default (C26 :619) stays vetoed eve
     assert.equal(v.confirmed, false, `${JSON.stringify(setupRes)}: ${why(v)}`)
     assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
-  assert.equal(consRun({ controls: BRACKET }).rejectedBy, 'effect_policy_open', 'the veto-free twin is conserved')
+  assert.equal(
+    consRun({ controls: BRACKET }).rejectedBy,
+    'effect_policy_open',
+    'the veto-free twin is conserved',
+  )
 })
 
 test('conservation FP stressor: link_reach authenticated (a third tenant reads the canary) refutes, even beside a denied anon', () => {
@@ -915,7 +920,6 @@ test('conservation FP stressor: a reflected (encoded) echo of the canary in the 
     const path = `${CONS_DOC}?ref=${enc}`
     const v = consRun({ probePath: path, controls: bracketOn(path) })
     assert.equal(v.confirmed, false, why(v))
-    
   }
 })
 
@@ -942,7 +946,10 @@ test('conservation: a non-ok probe carrying the unreflected canary keeps the obl
   assert.equal(v.rejectedBy, 'probe_not_ok_or_empty_data', why(v))
   const clean = consRun({ probeStatus: 403, probeBody: { error: 'forbidden' }, controls: [] })
   assert.equal(clean.rejectedBy, 'probe_not_ok_or_empty_data', why(clean))
-  assert.equal(classifyProveOutcome({ confirmed: false, reasonCode: v.rejectedBy! }), 'enforced_control')
+  assert.equal(
+    classifyProveOutcome({ confirmed: false, reasonCode: v.rejectedBy! }),
+    'enforced_control',
+  )
   assert.equal(
     classifyProveOutcome({ confirmed: false, reasonCode: clean.rejectedBy! }),
     'enforced_control',
@@ -967,5 +974,4 @@ test('conservation binds its anon half: E1 must deny the very anon replay conser
   // Twin: the same credited anon replay also in the anon pool is E1's witness, and conservation stays the cited control.
   const twin = consRun({ controls: [...controls, ctlAnon] })
   assert.equal(twin.rejectedBy, 'effect_policy_open', why(twin))
-  
 })

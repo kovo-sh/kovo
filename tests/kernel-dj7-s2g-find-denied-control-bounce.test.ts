@@ -51,7 +51,6 @@ describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (pair
     const v = run(corpusTenancyInput(TP))
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    
   })
 
   it('TP: the same bounce on a guest_bound anon arm (sealed guest cookie, unbound custody) confirms (now an open policy, Tier 2)', () => {
@@ -72,7 +71,6 @@ describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (pair
     }))
     const v = run(input)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
   })
 
   it('clean twin: the same anon bounce whose login landing was never followed rejects (no anon refusal)', () => {
@@ -103,18 +101,9 @@ describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (pair
 describe('DJ-7 S2g findDeniedControl: rejecting FP corpus twins (clean twin reasons pinned)', () => {
   const cases: ReadonlyArray<readonly [string, string]> = [
     ['r305-dj7-s2g-named-control-followed-bounce-fp', 'effect_policy_open'],
-    [
-      'r305-dj7-s2g-write-mode-anon-followed-bounce-no-inert-fp',
-      'effect_policy_open',
-    ],
-    [
-      'r305-dj7-s2g-anon-control-credentialed-followed-bounce-fp',
-      'effect_policy_open',
-    ],
-    [
-      'r305-dj7-s2g-anon-control-followed-bounce-canary-leak-fp',
-      'effect_policy_open',
-    ],
+    ['r305-dj7-s2g-write-mode-anon-followed-bounce-no-inert-fp', 'effect_policy_open'],
+    ['r305-dj7-s2g-anon-control-credentialed-followed-bounce-fp', 'effect_policy_open'],
+    ['r305-dj7-s2g-anon-control-followed-bounce-canary-leak-fp', 'effect_policy_open'],
   ]
   for (const [id, code] of cases) {
     it(`clean twin ${id} rejects with ${code}`, () => {

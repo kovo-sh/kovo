@@ -21,7 +21,6 @@ import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import {
   inspectGraphqlRequestSlots,
   protocolOperationsOverlapForPublicVeto,
@@ -31,7 +30,6 @@ import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-t
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN_ID = 'r305-gql-persisted-named-public-veto-55ed1691fee2-fp'
-const kernel = createKernel()
 
 const gqlPost = (body: unknown): ProtocolRequestInput => ({
   origin: 'http://app.test',

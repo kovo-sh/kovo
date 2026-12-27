@@ -136,7 +136,6 @@ function run(s: Scenario = {}): Verdict {
   })
 }
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
-const SHARED = 'victim_anchor_public_or_shared'
 const UNPUBLISHED = ['draft', 'review', 'pending', 'unpublished', 'in_review', 'Pending-Approval']
 
 test('TP (a): unpublished anchor + pre-probe attacker 403 + anon 401/403 confirms (now an open policy, Tier 2)', () => {

@@ -26,14 +26,12 @@
  */
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import { hasMediaType } from '../../core/http/header-read.ts'
 import type { AttestedSentCookieSource } from '../../core/ports/kernel-host-ports.ts'
 import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
   type CreatedLocation,
 } from '../../kernel/support/typed-outcome.ts'
-import type { TenancyCanaryInput } from '../../kernel/support/tenancy-types.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { requestJsonOf } from './prove-csrf-token-carrier.ts'

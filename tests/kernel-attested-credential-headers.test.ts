@@ -25,7 +25,6 @@ import {
 
 const ORIGIN = 'http://127.0.0.1'
 const TOKEN_HDR = 'api_access_token'
-const SMUGGLED = ['x-tenant-id', 'x-role', 'next-action', 'accept'] as const
 
 function facts(...raws: Array<Omit<RawFactExchangeInput, 'seq' | 'method' | 'origin'>>) {
   const graph = buildEvidenceFactGraph({

@@ -74,7 +74,7 @@ describe('a value a foreign-fork read displayed reaches the owner side of the ro
     const v = pinnedVerdict(pinnedCase(PIN))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-      assert.equal(pinnedLiveSignature(pinnedCase(PIN)), pinSignature(PIN).signature)
+    assert.equal(pinnedLiveSignature(pinnedCase(PIN)), pinSignature(PIN).signature)
   })
   it('FP: an owner write naming a reference shown inside a longer string leaf, or as a whole one, vetoes', () => {
     vetoes({})
@@ -112,7 +112,7 @@ describe('a value a foreign-fork read displayed reaches the owner side of the ro
     const v = pinnedVerdict(pinnedCase(SLUG_PIN))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-      assert.equal(pinnedLiveSignature(pinnedCase(SLUG_PIN)), pinSignature(SLUG_PIN).signature)
+    assert.equal(pinnedLiveSignature(pinnedCase(SLUG_PIN)), pinSignature(SLUG_PIN).signature)
     const stamped = judgeRecordedGrants(input({}, [], SLUG_PIN))
     assert.equal(stamped.confirmed, false)
     assert.equal(stamped.rejectedBy, 'intervening_share_or_grant')

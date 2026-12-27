@@ -75,8 +75,7 @@ describe('an id used as a JSON member name', () => {
     vetoes(verdict(`{"${USER}":{}}`, { slots: { [USER]: 'primary' } }, {}, { assignee: USER }))
   })
   it('FP: an id both sides show only as a member name vetoes (P0 pmr-c9d4e12b723d)', () => {
-    for (const pin of [KEY_ONLY_PIN, LETTERS_PIN])
-      {
+    for (const pin of [KEY_ONLY_PIN, LETTERS_PIN]) {
       assert.equal(pinnedVerdict(pinnedCase(pin)).rejectedBy, 'intervening_share_or_grant')
       assert.equal(pinnedLiveSignature(pinnedCase(pin)), pinSignature(pin).signature)
     }

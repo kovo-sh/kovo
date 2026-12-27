@@ -97,12 +97,7 @@ function rejectLiteralsOf(
       !throwHelpers.has(n.expression.text)
     ) {
       const arg = n.arguments[REJECT_CALLEES[n.expression.text]!]
-      if (
-        arg &&
-        ts.isStringLiteralLike(arg) &&
-        CODE_RE.test(arg.text) &&
-        arg.text !== 'confirmed'
-      )
+      if (arg && ts.isStringLiteralLike(arg) && CODE_RE.test(arg.text) && arg.text !== 'confirmed')
         out.set(arg.text, file)
     }
     if (

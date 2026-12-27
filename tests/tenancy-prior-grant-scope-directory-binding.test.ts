@@ -75,9 +75,9 @@ describe('a foreign-fork read that names principal_a', () => {
   it('the pins reject with their signed signature, unstamped and across forks', () => {
     for (const pin of [ROW_PIN, KEYED_PIN, NAME_KEYED_PIN]) {
       {
-      assert.equal(pinnedVerdict(pinnedCase(pin)).rejectedBy, 'intervening_share_or_grant')
-      assert.equal(pinnedLiveSignature(pinnedCase(pin)), pinSignature(pin).signature)
-    }
+        assert.equal(pinnedVerdict(pinnedCase(pin)).rejectedBy, 'intervening_share_or_grant')
+        assert.equal(pinnedLiveSignature(pinnedCase(pin)), pinSignature(pin).signature)
+      }
       vetoes(verdict(pin))
     }
   })

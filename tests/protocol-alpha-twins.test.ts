@@ -364,8 +364,6 @@ test('alpha twins: every vulnerable protocol family confirms through the unchang
   for (const family of FAMILIES) {
     const { verdict } = await runTwin(family, 'vulnerable')
     assert.equal(verdict.rejectedBy, 'effect_policy_open', `${family}: ${verdict.reason}`)
-    
-    
   }
 })
 

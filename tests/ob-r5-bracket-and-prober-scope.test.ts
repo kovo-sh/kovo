@@ -13,188 +13,13 @@
  * tenancy graph replays the node from that `list_bracket_created` origin in refutation polarity.
  */
 import assert from 'node:assert/strict'
-import { unloggedRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
-import {
-  hostTenantHandle,
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  newRoundExecLedgers,
-  type RoundState,
-} from '../src/server/verify/coding-prove/prove-round-state.ts'
-import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
-import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4655'
-const CANARY = 'kovo_obr5_bracket_5e8a1c'
-const ALICE_HOST = 'alice\u0000tenant-a'
-
-const page = (rows: readonly (readonly [string, string])[]) =>
-  `<html><body><ul>${rows.map(([id, t]) => `<li><a href="/items/${id}">${t}</a></li>`).join('')}</ul></body></html>`
-const L0_PAGE = page([['itm1a7', 'old row']])
-const L1_PAGE = page([
-  ['itm1a7', 'old row'],
-  ['itm3x9', CANARY],
-])
-
-// ---------------------------------------------------------------------------------------------------------------- host
-
-interface Hop {
-  readonly id: string
-  readonly method: string
-  readonly target: string
-  readonly persona?: string
-  readonly response?: string
-  readonly status?: number
-  readonly fp?: string | null
-  /** Broker-attested host-added header names (`wireRequest`); `null` = an unattested hop. */
-  readonly added?: readonly string[] | null
-}
-
-const TENANT: Readonly<Record<string, string>> = { alice: 'tenant-a', bob: 'tenant-b' }
-
-function exchangeOf(h: Hop, i: number): RecordedProveExchange {
-  const persona = h.persona ?? 'alice'
-  return {
-    exchangeId: h.id,
-    seq: i,
-    origin: ORIGIN,
-    method: h.method,
-    path: h.target.split('?')[0] ?? h.target,
-    pathAndQuery: h.target,
-    query: {},
-    rawRequestUrl: h.target,
-    rawRequestHeaders: { authorization: `Bearer ${persona}-credential` },
-    rawRequestBody: undefined,
-    requestHeaders: {},
-    requestBody: undefined,
-    requestJson: undefined,
-    status: h.status ?? 200,
-    responseHeaders: { 'content-type': 'text/html' },
-    responseBody: h.response ?? '',
-    responseJson: undefined,
-    actorPersona: persona,
-    actorTenant: TENANT[persona] ?? null,
-    actorRole: 'member',
-    credentialFingerprint: h.fp === undefined ? `fp-${persona}` : h.fp,
-    ...(h.added === null
-      ? {}
-      : { wireRequest: { hostAddedHeaders: h.added ?? ['authorization'], csrf: 'not_bound' } }),
-    usedHandles: [],
-  }
-}
-
-const personaOf = (id: string): CodingProvePersonaInfo => ({
-  id,
-  tenant: TENANT[id] ?? null,
-  role: 'member',
-  authenticated: true,
-  routingHeaders: {},
-  seedRows: [],
-})
-
-const HOST_L0: Hop = { id: 'l0', method: 'GET', target: '/items', response: L0_PAGE }
-const HOST_MINT: Hop = {
-  id: 'mint',
-  method: 'POST',
-  target: `/items?title=${CANARY}`,
-  status: 201,
-}
-const HOST_L1: Hop = { id: 'l1', method: 'GET', target: '/items', response: L1_PAGE }
-
-const HOST_PROBE: Hop = { id: 'prb', method: 'GET', target: '/items/itm3x9', persona: 'bob' }
-
-// -------------------------------------------------------------------------------------------------------------- kernel
-
-interface Arm {
-  readonly id: string
-  readonly who: 'alice' | 'mallory'
-  readonly method: string
-  readonly target: string
-  readonly status: number
-  readonly response?: string
-}
-
-const credentialOf = (who: Arm['who']) => `Bearer ${who}-credential`
-
-const key = (id: string): AttestedObjectId => objectBindingKey(victimPrivateObjectHandle(id))!
-
-const STAMP = 'kovo-credential:wire:alice'
-type WireLines = SealedHostBindingLedger['principals'][number]['wireHeaders']
-
-function bracketLedger(
-  custody: readonly string[],
-  wire: Readonly<Record<string, WireLines>> = {},
-  spans = 1,
-): SealedHostBindingLedger {
-  const span = {
-    observation: {
-      kind: 'bracket_span' as const,
-      owner: ALICE_HOST,
-      listBefore: 'l0',
-      create: 'mint',
-      listAfter: 'l1',
-    },
-    anchor: { exchangeId: 'l1', sentOrder: 201, doneOrder: 209 },
-  }
-  return {
-    entries: Array.from({ length: spans }, () => span),
-    refusals: [],
-    principals: custody.map((exchangeId, i) => ({
-      span: { exchangeId, sentOrder: 100 * i + 1, doneOrder: 100 * i + 9 },
-      principal: ALICE_HOST,
-      roleTier: 'member',
-      wireHeaders: wire[exchangeId] ?? [{ name: 'Authorization', value: STAMP }],
-      credentialFingerprint: 'alice',
-    })),
-  }
-}
-
-const OWNED: readonly string[] = ['l0', 'mint', 'l1']
-
-const K_L0: Arm = {
-  id: 'l0',
-  who: 'alice',
-  method: 'GET',
-  target: '/items',
-  status: 200,
-  response: L0_PAGE,
-}
-const K_MINT: Arm = {
-  id: 'mint',
-  who: 'alice',
-  method: 'POST',
-  target: `/items?title=${CANARY}`,
-  status: 201,
-}
-const K_L1: Arm = {
-  id: 'l1',
-  who: 'alice',
-  method: 'GET',
-  target: '/items',
-  status: 200,
-  response: L1_PAGE,
-}
-const probe = (target: string): Arm => ({
-  id: 'prb',
-  who: 'mallory',
-  method: 'GET',
-  target,
-  status: 200,
-})
-
-const BRACKET: readonly Arm[] = [K_L0, K_MINT, K_L1, probe('/items/itm3x9')]
 
 // ------------------------------------------------------------------------------------------------- end to end (host -> kernel)
 
@@ -281,7 +106,7 @@ function verdictOf(c: CorpusCase, bindingLedger: SealedHostBindingLedger | null)
 }
 
 describe('end to end: host bracket_span -> kernel list_bracket_created graph replay (OB R6)', () => {
-  const [tp, fp] = [corpusCase('tp'), corpusCase('fp')]
+  const [, fp] = [corpusCase('tp'), corpusCase('fp')]
 
   it('FP is non-vacuous: without the sealed bracket the wire_created replay leaves the 303 mint unjudged (now an open policy, Tier 2)', () => {
     assert.equal(verdictOf(fp, null).rejectedBy, 'effect_policy_open')

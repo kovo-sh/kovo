@@ -8,7 +8,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript-v6'
-import { createKernel } from '../src/server/kernel/index.ts'
 import * as diagnostics from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureTenancyCanarySnapshot,
@@ -55,7 +54,6 @@ interface CorpusFile {
 
 /** One capsule of each stratum: a confirmed and a refused role round, the first confirmed and rejected tenancy case. */
 function recordedCapsules(): Map<string, KernelInputSnapshotV1> {
-  const kernel = createKernel()
   const out = new Map<string, KernelInputSnapshotV1>([
     ['rbac:confirmed', roleCapsule(OWNER_FP, 'GET /api/reports/{id}')],
     ['rbac:rejected', roleCapsule(MEMBER_FP, 'GET /api/reports/{id}')],

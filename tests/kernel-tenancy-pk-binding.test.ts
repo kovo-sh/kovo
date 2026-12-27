@@ -29,7 +29,6 @@ const MEMBER = {
   auth: 'Bearer pk-member-b',
 }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 
 function ex(
   id: string,

@@ -322,6 +322,5 @@ describe('RSR-W1 #12b real wire: two proof rounds in one shared workspace', () =
     assert.equal(grant.ok, true, JSON.stringify(grant))
     const out = await prover.runProofScript(proof(true))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    
   })
 })

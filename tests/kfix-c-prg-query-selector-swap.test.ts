@@ -147,10 +147,18 @@ describe('W5-3 PRG query selector swap', () => {
     for (const [spelling, at] of SPELLINGS) {
       // An id-terminal PRG landing page is the node's read itself.
       const terminal = { name: spelling, at, denied: READ, swap: EMPTY, landing: READ }
-      assert.equal(verdict(capsule(terminal)), 'in_fork_intervening_mutation', `${spelling} id-terminal landing`)
+      assert.equal(
+        verdict(capsule(terminal)),
+        'in_fork_intervening_mutation',
+        `${spelling} id-terminal landing`,
+      )
       // A management landing page binds only beside the owner-served, prober-refused id-terminal read.
       const managed = { name: spelling, at, denied: READ, swap: EMPTY, ownerRead: READ }
-      assert.equal(verdict(capsule(managed)), 'in_fork_intervening_mutation', `${spelling} management landing`)
+      assert.equal(
+        verdict(capsule(managed)),
+        'in_fork_intervening_mutation',
+        `${spelling} management landing`,
+      )
       // A clean 404 swap refusal is a negative control too.
       const refused = capsule({ ...managed, swap: DENIED })
       const notFound = {
@@ -200,13 +208,21 @@ describe('W5-3 PRG query selector swap', () => {
 
   it('FP pin 3: an ignored parameter (the swap serves the canary too) never binds', () => {
     for (const [spelling, at] of SPELLINGS)
-      assert.equal(verdict(capsule({ name: 'x', at, denied: PAGE, swap: HIT })), 'in_fork_intervening_mutation', spelling)
+      assert.equal(
+        verdict(capsule({ name: 'x', at, denied: PAGE, swap: HIT })),
+        'in_fork_intervening_mutation',
+        spelling,
+      )
     assert.equal(verdict(pinned('ignored-param')), 'in_fork_intervening_mutation')
   })
 
   it('clean twin: the refused show page alone (no exact-slot swap control) never binds', () => {
     for (const [spelling, at] of SPELLINGS)
-      assert.equal(verdict(capsule({ name: 'x', at, denied: PAGE, swap: null })), 'effect_policy_open', spelling)
+      assert.equal(
+        verdict(capsule({ name: 'x', at, denied: PAGE, swap: null })),
+        'effect_policy_open',
+        spelling,
+      )
   })
 
   it('the pinned corpus capsules are the builder rounds (no drift between test and corpus)', () => {

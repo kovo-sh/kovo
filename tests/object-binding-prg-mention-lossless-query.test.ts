@@ -23,7 +23,6 @@ const HOST = '127.0.0.1:4417'
 const CANARY = 'kovo_tc_9a1c5e7b3d2f40a8b6c4e1d9f7a3b5c2'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'owner' }
 const PEER = { persona: 'principal_a', tenant: 'tenant-a', role: 'owner' }
-const UNBOUND = 'victim_object_binding_missing'
 
 interface Spec {
   readonly id: string
@@ -135,7 +134,11 @@ describe('OB R8 P0: a `Location` query is read losslessly by the PRG reissue vet
         `/en/123/login/?${id}`,
         `/en/123/login/?${id}=x`,
       ])
-        assert.equal(verdict(show, [relogin('/en/123/other/', location)]), 'effect_policy_open', location)
+        assert.equal(
+          verdict(show, [relogin('/en/123/other/', location)]),
+          'effect_policy_open',
+          location,
+        )
     })
   }
   it('TP: a verbatim echo of the request`s own `%2B`-spelled `next` confirms', () => {

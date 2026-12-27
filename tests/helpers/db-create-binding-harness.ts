@@ -32,11 +32,7 @@ import { createBrowserVisitRecorder } from '../../src/server/engine/live-browser
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
 import { LiveRoleDenialLedger } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import { sealLiveEvidenceView } from '../../src/server/kernel/evidence-view/seal.ts'
-import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../../src/server/kernel/support/share-grant-visibility.ts'
-import { projectFactEvidence } from '../../src/server/kernel/support/typed-outcome.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
@@ -636,4 +632,3 @@ export const dump = (r: Proved): string =>
     r.tapped.map(x => x.verdict.rejectedBy),
     [...r.counters].filter(([k]) => k.includes('db_create_span') || k.includes('rejected')),
   ])
-

@@ -10,10 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type {
-  BindingLedgerEntry,
-  SealedHostBindingLedger,
-} from '../src/server/kernel/support/binding-ledger-types.ts'
+import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -25,7 +22,6 @@ const CANARY = 'kovo_tc_3b9d1f7a5c2e4086a4c6e8f0b2d41357'
 const JSON_HDR = { 'content-type': 'application/json' }
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer seed-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a', role: 'member', auth: 'Bearer seed-a' }
-const OWNER_KEY = 'principal_b\u0000tenant-b'
 type Actor = typeof OWNER | null
 
 function ex(
@@ -106,18 +102,6 @@ const slots = (): Slots => ({
   ),
 })
 
-const edge = (child: string, container: string, containerId: string): BindingLedgerEntry => ({
-  observation: { kind: 'containment_edge', owner: OWNER_KEY, container, containerId, child },
-  anchor: { exchangeId: child, sentOrder: 3, doneOrder: 4 },
-})
-const ledgerOf = (entries: readonly BindingLedgerEntry[]): SealedHostBindingLedger => ({
-  entries,
-  refusals: [],
-  principals: [],
-})
-/** The live OB R4 producer's claim: P_b (minted by `folder`) contains the victim anchor create. */
-const LEDGER = ledgerOf([edge('setup', 'folder', PARENT)])
-
 function input(
   o: {
     readonly over?: Partial<Slots>
@@ -129,7 +113,6 @@ function input(
   const s = { ...slots(), ...o.over } as Slots
   for (const k of o.drop ?? []) delete s[k]
   const all = [...Object.values(s), ...(o.extra ?? [])]
-  const ledger = o.ledger === undefined ? LEDGER : o.ledger
   return {
     mode: 'derived_copy',
     victimCanary: CANARY,

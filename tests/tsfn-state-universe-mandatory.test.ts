@@ -22,8 +22,12 @@ import {
   captureTenancyCanarySnapshot,
   hydrateTenancyCanaryInput,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { pinnedCase, pinnedLiveSignature,
-  pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import {
+  pinnedCase,
+  pinnedLiveSignature,
+  pinnedVerdict,
+  pinSignature,
+} from './helpers/pinned-case-variant.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Universe = HostUniverseStamp['stateUniverse']
@@ -228,7 +232,7 @@ describe('TSFN-3A corpus pins', () => {
     const v = pinnedVerdict(pinnedCase(id))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-      assert.equal(pinnedLiveSignature(pinnedCase(id)), pinSignature(id).signature)
+    assert.equal(pinnedLiveSignature(pinnedCase(id)), pinSignature(id).signature)
   })
   it('its twin, an unattested listing nobody redeemed, confirms', () => {
     const v = pinnedVerdict(pinnedCase('r305-tsfn3a-unattested-unredeemed-listing-tp'))

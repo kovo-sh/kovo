@@ -20,7 +20,6 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import { planDerivedCopySettlement } from '../src/server/verify/coding-prove/prove-derived-copy-plan.ts'
-import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
@@ -30,7 +29,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 import { stampHostOrderBySeq } from './helpers/ep-corpus-tenancy-input.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -254,7 +252,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
     const v = judgeRecordedTenancy(derived())
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.equal(v.mode, 'unknown')
-    
+
     // A 403 direct refusal and an import into the prober's existing O_a (204, O_a addressed by the request) confirm too.
     const forbidden = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 403, { error: 'forbidden' })
     assert.equal(verdictOf(derived({ direct: forbidden })), 'effect_policy_open')
@@ -481,18 +479,12 @@ describe('derived_copy (template / clone / fork / import)', () => {
     // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
     const v = judgeRecordedTenancy(stampHostOrderBySeq(graphqlDerived()))
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
-    assert.equal(
-      verdictOf(graphqlDerived({ direct: gqlAdminDirect() })),
-      'effect_policy_open',
-    )
+
+    assert.equal(verdictOf(graphqlDerived({ direct: gqlAdminDirect() })), 'effect_policy_open')
     // R3-05 round 4: a body-operation twin is not kind-bound by the URL. Without principal_b's served read of O_b under
     // the same operation it never credits; a wrong-kind `project(id: <template id>)` miss (gallery template -> project)
     // is pinned by r305-c56-review4-derived-copy-graphql-wrong-kind-twin-fp.
-    assert.equal(
-      verdictOf(graphqlDerived({ ownerRead: null })),
-      'effect_policy_open',
-    )
+    assert.equal(verdictOf(graphqlDerived({ ownerRead: null })), 'effect_policy_open')
     const ownerMiss = ex(
       'ownerRead',
       55,
@@ -503,10 +495,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
       gqlDenied('template', 'NOT_FOUND'),
       gql(gqlRead, { id: SRC }),
     )
-    assert.equal(
-      verdictOf(graphqlDerived({ ownerRead: ownerMiss })),
-      'effect_policy_open',
-    )
+    assert.equal(verdictOf(graphqlDerived({ ownerRead: ownerMiss })), 'effect_policy_open')
   })
 
   it('shares, grants and intervening victim writes in the window reject', () => {
@@ -761,7 +750,7 @@ describe('derived_copy settlement plan (role tags -> bound hops)', () => {
     const none = planDerivedCopySettlement({
       exchanges,
       canaries: [],
-      })
+    })
     assert.equal(code(none), 'missing_victim_canary')
   })
 })

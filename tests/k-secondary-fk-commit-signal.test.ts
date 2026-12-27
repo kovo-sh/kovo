@@ -45,10 +45,7 @@ describe('FN-R3-20 committedWrite: clean twins never confirm', () => {
     ['r305-r3k1-sfk-302-canonical-move-fp', 'authz_effect/effect_policy_open'],
     ['r305-r3k1-sfk-207-multi-status-fp', 'authz_effect/effect_policy_open'],
     ['r305-r3k1-sfk-403-typed-denial-fp', 'authz_effect/probe_not_ok_or_empty_data'],
-    [
-      'r305-r3k1-sfk-204-after-omits-canary-fp',
-      'authz_effect/effect_policy_open',
-    ],
+    ['r305-r3k1-sfk-204-after-omits-canary-fp', 'authz_effect/effect_policy_open'],
     ['r305-r3k1-sfk-204-after-omits-fk-fp', 'authz_effect/effect_policy_open'],
   ]
   for (const [id, want] of cases)

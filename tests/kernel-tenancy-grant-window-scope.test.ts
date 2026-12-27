@@ -282,7 +282,10 @@ test('W4-01 review: a pre-anchor victim setup keeps linking the proof object to 
   assert.equal(write([]), 'effect_policy_open')
   // The setup response names the container 77: a pre-anchor grant on it reaches the proof object.
   assert.equal(write([parentGrant]), 'effect_policy_open')
-  assert.equal(write([{ ...parentGrant, path: '/api/notes/3999/permissions' }]), 'effect_policy_open')
+  assert.equal(
+    write([{ ...parentGrant, path: '/api/notes/3999/permissions' }]),
+    'effect_policy_open',
+  )
 })
 
 test('QA-658c20706 n5: body-bound sibling scope needs a non-vacuous parent and a non-prober mailbox', () => {

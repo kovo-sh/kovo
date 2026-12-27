@@ -160,7 +160,6 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('COHORT-B-N3 peer HTML object binding: owner-exclusive denial witness admits', () => {
   it('a peer 403 on the canonical owner page plus a secondary-surface canary read confirms', () => {
@@ -242,7 +241,10 @@ describe('COHORT-B-N3 peer HTML object binding: clean-twin rejections (0 FP)', (
   it('a witness recorded after the probe or a denial page echoing the record stays rejected', () => {
     assert.equal(verdict({ witness: { seq: 22 } }), 'effect_policy_open')
     assert.equal(verdict({ witness: { html: `<p>403</p>${page(CANARY)}` } }), 'effect_policy_open')
-    assert.equal(verdict({ witness: { html: '<p>403: request 42 is private</p>' } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ witness: { html: '<p>403: request 42 is private</p>' } }),
+      'effect_policy_open',
+    )
   })
   it('a peer probe of the canonical page itself, or a collection-route probe, never binds via the witness', () => {
     assert.notEqual(verdict({ probe: { path: CANON } }), 'confirmed')

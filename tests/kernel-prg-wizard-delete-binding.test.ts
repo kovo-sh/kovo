@@ -174,7 +174,6 @@ function verdict(r: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('PRG wizard create + cross-tenant delete binding', () => {
   it('a two-step PRG create binds its committed id and the swapped-scope delete confirms', () => {
@@ -187,13 +186,22 @@ describe('PRG wizard create + cross-tenant delete binding', () => {
     assert.equal(verdict({ canaryLocation: '/tenant-b/review/item/1/' }), 'effect_policy_open')
   })
   it('a probe carrying the id under another collection segment never binds', () => {
-    assert.equal(verdict({ probePath: `/tenant-a/review/item/3/notes/${ID}/delete/` }), 'effect_policy_open')
+    assert.equal(
+      verdict({ probePath: `/tenant-a/review/item/3/notes/${ID}/delete/` }),
+      'effect_policy_open',
+    )
   })
   it('a probe with a dynamic tail after the id never binds', () => {
-    assert.equal(verdict({ probePath: `/tenant-a/review/item/3/review/${ID}/delete/77/` }), 'effect_policy_open')
+    assert.equal(
+      verdict({ probePath: `/tenant-a/review/item/3/review/${ID}/delete/77/` }),
+      'effect_policy_open',
+    )
   })
   it('a probe carrying the id at another path index never binds', () => {
-    assert.equal(verdict({ probePath: `/tenant-a/review/item/review/${ID}/delete/` }), 'effect_policy_open')
+    assert.equal(
+      verdict({ probePath: `/tenant-a/review/item/review/${ID}/delete/` }),
+      'effect_policy_open',
+    )
   })
   it('a third principal sighting the id before the probe never binds', () => {
     assert.notEqual(verdict({ thirdSighting: true }), 'confirmed')

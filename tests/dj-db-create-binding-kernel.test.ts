@@ -27,27 +27,16 @@ import type {
   DbOwnerCreateSpan,
   DbRowDiffOriginQuiesce,
 } from '../src/server/kernel/causal/db-row-diff-types.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
-import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4655'
 const DRAW = '5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a'
 const CANARY = `kovo_tc_${DRAW}`
-const MUT_DRAW = '9e7c5a3b1d0f2e4c6a8b0d1e3f5a7c9b'
-const MUT = `kovo_tc_${MUT_DRAW}`
 const DIGEST = 'a1b2c3d4'.repeat(8)
-const KERNEL = createKernel()
 
 interface Who {
   readonly persona: string
@@ -56,9 +45,7 @@ interface Who {
 }
 const OWNER: Who = { persona: 'owner_a', tenant: 'tenant-a', role: 'member' }
 const MEMBER_B: Who = { persona: 'member_b', tenant: 'tenant-b', role: 'member' }
-const PEER_A: Who = { persona: 'peer_a', tenant: 'tenant-a', role: 'member' }
 const STRANGER: Who = { persona: 'stranger_d', tenant: 'tenant-d', role: 'member' }
-const WHO = [OWNER, MEMBER_B, PEER_A, STRANGER]
 
 /** One round exchange: its sender (`null`: credential-free), wire and host-counter span. */
 interface Ex {
@@ -321,7 +308,6 @@ function verdict(r: Round, span: DbOwnerCreateSpan | null = spanOf(r)): string {
   const res = judgeRecordedTenancy(canaryInput(r, span))
   return res.confirmed ? 'confirmed' : `authz_effect/${res.rejectedBy}`
 }
-const MISSING = 'tenancy_canary/victim_object_binding_missing'
 
 const edit = (r: Round, patch: Partial<Round>): Round => ({ ...r, ...patch })
 const withEx = (r: Round, id: string, patch: Partial<Ex>): Round =>
@@ -359,7 +345,6 @@ describe('DB-BINDING S1 clean twin (b): freshness, concurrency, intrusion and qu
     const revived = row('notes', '4821', owned(OWNER), { title: 'old', deleted_at: '2026-01-01' })
     const r = edit(TP1, { pre: [OLD, revived] })
     assert.equal(verdict(r), 'authz_effect/effect_policy_open')
-    const missing = edit(TP1, { pre: [OLD] })
   })
 
   it('a second concurrent insert into the table names no ONE created row', () => {
@@ -374,7 +359,6 @@ describe('DB-BINDING S1 clean twin (b): freshness, concurrency, intrusion and qu
 })
 
 describe('DB-BINDING S1 clean twin (c): the canary and the row owner', () => {
-
   it('a fourth persona owning the located row is not the create sender', () => {
     const theirs = row('notes', '4821', owned(STRANGER), NOTE())
     const r = edit(TP1, { post: [OLD, theirs], preProbe: [OLD, theirs] })
@@ -434,7 +418,6 @@ describe('DB-BINDING S1 clean twin (d): a side-table row sharing the key', () =>
   })
 
   it('a standing same-key row, even one the sender owns, is a collision (bracket row or frontier)', () => {
-    const standing = edit(withCompanion(TP1, AUDIT), { pre: [...TP1.pre, AUDIT] })
     const linked = edit(TP1, { links: [AUDIT] })
     assert.equal(verdict(linked), 'authz_effect/effect_policy_open')
   })
@@ -552,47 +535,3 @@ describe('DB-BINDING S1 TP-2: a short id behind a tenant-prefixed redirect', () 
     assert.equal(verdict(TP2, null), 'authz_effect/effect_policy_open')
   })
 })
-
-/** TP-3: a same-tenant peer's form-body write (`id=4821`) answered `200 {"success":true}`, read back as HTML. */
-const TP3: Round = {
-  ...TP1,
-  mode: 'write',
-  exchanges: [
-    {
-      id: 'setup',
-      who: OWNER,
-      method: 'POST',
-      path: '/notes',
-      status: 302,
-      order: [5, 6],
-      body: `title=${CANARY}`,
-      contentType: FORM,
-      location: '/notes',
-      response: '',
-    },
-    {
-      id: 'prb',
-      who: PEER_A,
-      method: 'POST',
-      path: '/notes/update',
-      status: 200,
-      order: [17, 18],
-      body: `id=4821&title=${MUT}`,
-      contentType: FORM,
-      response: '{"success":true}',
-    },
-    {
-      id: 'after',
-      who: OWNER,
-      method: 'GET',
-      path: '/notes/4821',
-      status: 200,
-      order: [23, 24],
-      response: html(`<h1>${MUT}</h1>`),
-    },
-  ],
-  pre: [OLD, row('notes', '4821', 'absent')],
-  post: [OLD, row('notes', '4821', owned(OWNER), { title: CANARY })],
-  preProbe: [OLD, row('notes', '4821', owned(OWNER), { title: CANARY })],
-  postProbe: [OLD, row('notes', '4821', owned(OWNER), { title: MUT })],
-}

@@ -94,7 +94,6 @@ function verdict(transcript: readonly TenancyCanaryExchange[]) {
 const vetoes = (label: string, t: readonly TenancyCanaryExchange[]) => {
   const v = verdict(t)
   assert.equal(v.confirmed, false, `${label}: confirmed (${v.rejectedBy ?? 'none'})`)
-  
 }
 
 const DUP = `{"exportRef":"${SHARE}","exportRef":"revoked"}`

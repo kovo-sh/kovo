@@ -138,7 +138,10 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
   test('proof 2: a scoped seed lane with nothing to replay throws, naming its lane', () => {
     const corpus = loadAllCorpusSeeds()
     assert.throws(() => fuzzScopedSeeds({ ...corpus, lifecycle: [] }), /VACUOUS lifecycle fuzz/)
-    assert.throws(() => fuzzScopedSeeds({ ...corpus, anonymousRead: [] }), /VACUOUS anonymous-read fuzz/)
+    assert.throws(
+      () => fuzzScopedSeeds({ ...corpus, anonymousRead: [] }),
+      /VACUOUS anonymous-read fuzz/,
+    )
   })
 
   test('proof 2: a lane is retired only once the kernel method that judges it is gone and it has no seed', () => {

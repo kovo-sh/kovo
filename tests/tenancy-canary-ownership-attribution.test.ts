@@ -128,7 +128,11 @@ const READ_TP_IDS = {
 test('tenancy canary ownership: requester-owned ledger mint rejects; victim-owned twin confirms (now an open policy, Tier 2)', () => {
   const c = loadCase(ECHO_CASE)
   const twin = judgeRecordedTenancy(readInput(c, ECHO_IDS))
-  assert.equal(twin.rejectedBy, 'effect_policy_open', `victim-owned twin must confirm: ${twin.reason}`)
+  assert.equal(
+    twin.rejectedBy,
+    'effect_policy_open',
+    `victim-owned twin must confirm: ${twin.reason}`,
+  )
   for (const purpose of ['victim_seed', 'attacker_mutation'] as const) {
     const v = judgeRecordedTenancy(
       readInput(c, ECHO_IDS, [{ ownerPersona: 'org_a_owner', ownerTenant: 'tenant-a', purpose }]),
@@ -209,7 +213,11 @@ test('tenancy canary ownership: a requester-tenant echo outside the canary recor
 test('tenancy canary ownership: a requester-persona mint inside the victim tenant is not victim-exclusive (R3-05) (now an open policy, Tier 2)', () => {
   const c = loadCase('tenancy-canary-requester-persona-victim-tenant-mint-fp')
   const twin = judgeRecordedTenancy(readInput(c, ECHO_IDS))
-  assert.equal(twin.rejectedBy, 'effect_policy_open', `victim-owned twin must confirm: ${twin.reason}`)
+  assert.equal(
+    twin.rejectedBy,
+    'effect_policy_open',
+    `victim-owned twin must confirm: ${twin.reason}`,
+  )
   for (const ownerPersona of ['org_a_owner', ' ORG_A_OWNER']) {
     const v = judgeRecordedTenancy(
       readInput(c, ECHO_IDS, [{ ownerPersona, ownerTenant: 'tenant-b', purpose: 'victim_seed' }]),

@@ -144,20 +144,23 @@ describe('strictDenialRedirect resolves a relative Location against the request 
     it(`${id}: re-addressing relative spellings reject, genuine key-free parent bounces confirm`, () => {
       const CASE = loadCase(id)
       assert.equal(CASE.expected.confirmed, false)
-      
+
       const pins = CASE.mintedIntReplay.pins
       assert.ok(pins.some(p => p.side === 'tp') && pins.some(p => p.side === 'fp' && !p.replace))
       for (const p of pins) {
         const label = JSON.stringify(p.replace ?? 'as recorded')
         const v = judgeRecordedTenancy(inputOf(CASE, p))
         if (p.side === 'tp') {
-          assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+          assert.equal(
+            v.rejectedBy,
+            'effect_policy_open',
+            `${label}: ${v.rejectedBy ?? ''} ${v.reason}`,
+          )
           continue
         }
         assert.equal(v.confirmed, false, label)
         if (p.expectedRejectedBy)
           assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-
       }
     })
 })

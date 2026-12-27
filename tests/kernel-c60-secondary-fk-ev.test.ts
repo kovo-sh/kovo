@@ -181,10 +181,7 @@ test('C60-SFK: an attacker baseline overlapping the victim anchor never credits'
 })
 
 test('C60-SFK: an anon control in flight across the probe never credits', () => {
-  assert.equal(
-    verdictOf(PIN, TEAMS, { ...SEQUENTIAL, anon: [85, 130] }),
-    'effect_policy_open',
-  )
+  assert.equal(verdictOf(PIN, TEAMS, { ...SEQUENTIAL, anon: [85, 130] }), 'effect_policy_open')
 })
 
 test('C60-SFK: an afterRead sent before the probe completed rejects', () => {

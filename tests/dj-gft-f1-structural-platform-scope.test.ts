@@ -168,7 +168,12 @@ function relationOf(personas: readonly CodingProvePersonaInfo[], owner: string, 
     return { actorPersona: p.id, actorTenant: p.tenant ?? null, actorRole: p.role ?? null }
   }
   const claim = { sameTenantPeer: 'not_claimed' } as const
-  return assessTenantBoundaryRelation(actor(owner), actor(reader), claim, UNATTESTED_TENANT_HIERARCHY)
+  return assessTenantBoundaryRelation(
+    actor(owner),
+    actor(reader),
+    claim,
+    UNATTESTED_TENANT_HIERARCHY,
+  )
 }
 const rejects = (r: TenantBoundaryRelation, code: TenantBoundaryRejectCode): void =>
   assert.equal(r.kind === 'rejected' ? r.code : r.kind, code)

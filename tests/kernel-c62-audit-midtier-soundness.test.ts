@@ -18,7 +18,6 @@ const ORIGIN = 'http://127.0.0.1:4400'
 const VC = 'kovo_tc_3a5c7e9b1d2f4068a0b2c4d6e8f1a3c5'
 const MUT = 'kovo_tc_c9e7a5b3d1f2084c6e8a0b2d4f6a8c0e'
 const OBJ = '/api/records/5531'
-const MISSING = 'tenancy_canary/missing_peer_isolation_denial_witness'
 const STALE = { evidenceInvalid: 'stale_generation' } as const
 const LOGIN_SHELL =
   '<html><body><form action="/login" method="post"><input type="password" name="pw"></form></body></html>'
@@ -142,10 +141,22 @@ const contrast = (body: unknown, o: Opts = {}) =>
   ex('own_put', 2, 'a', 'PUT', OBJ, body, { req: '{"title":"y"}', ...o })
 
 test('owner alive: a 200 REST denial envelope or markup login shell is no readback; the served row confirms', () => {
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive()] }), 'authz_effect/effect_policy_open')
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive(DENIAL_ENVELOPE)] }), 'authz_effect/effect_policy_open')
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive(LOGIN_SHELL)] }), 'authz_effect/effect_policy_open')
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive({})] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive()] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive(DENIAL_ENVELOPE)] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive(LOGIN_SHELL)] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive({})] }),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 test('owner contrast: a 200 envelope or login-shell write is no same-operation success; JSON / bodiless writes stay', () => {
@@ -153,17 +164,29 @@ test('owner contrast: a 200 envelope or login-shell write is no same-operation s
     verdict({ probe: 'DELETE', extra: [c, writeWit(), alive()] })
   assert.equal(run(contrast({ id: 5531, title: 'y' })), 'authz_effect/effect_policy_open')
   assert.equal(run(contrast('', { status: 204 })), 'authz_effect/effect_policy_open')
-  assert.equal(run(contrast({ error: 'forbidden', message: 'not allowed' })), 'authz_effect/effect_policy_open')
+  assert.equal(
+    run(contrast({ error: 'forbidden', message: 'not allowed' })),
+    'authz_effect/effect_policy_open',
+  )
   assert.equal(run(contrast(LOGIN_SHELL)), 'authz_effect/effect_policy_open')
   assert.equal(run(contrast('')), 'authz_effect/effect_policy_open')
 })
 
 test('stale generation: a tagged witness, contrast or alive read never confirms', () => {
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit({ extra: STALE }), alive()] }), 'authz_effect/effect_policy_open')
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive(ROW, { extra: STALE })] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit({ extra: STALE }), alive()] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive(ROW, { extra: STALE })] }),
+    'authz_effect/effect_policy_open',
+  )
   const del = (c: TenancyCanaryExchange): string =>
     verdict({ probe: 'DELETE', extra: [c, writeWit(), alive()] })
-  assert.equal(del(contrast({ id: 5531, title: 'y' }, { extra: STALE })), 'authz_effect/effect_policy_open')
+  assert.equal(
+    del(contrast({ id: 5531, title: 'y' }, { extra: STALE })),
+    'authz_effect/effect_policy_open',
+  )
   assert.equal(
     verdict({
       probe: 'DELETE',

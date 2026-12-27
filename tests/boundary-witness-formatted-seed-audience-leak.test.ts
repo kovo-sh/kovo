@@ -61,7 +61,6 @@ describe('formatted victim seeds stay under the conservation audience leak sweep
     const v = judgeRecordedTenancy(PREFIXED)
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
   })
 
   for (const [format, secret] of DRAWS) {
@@ -69,7 +68,6 @@ describe('formatted victim seeds stay under the conservation audience leak sweep
       const v = judgeRecordedTenancy(formatted(PREFIXED, format, secret))
       assert.equal(v.confirmed, false, `${format} draw confirmed`)
       assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-      
     })
     it(`the denied ${format} clean twin still confirms`, () => {
       const v = judgeRecordedTenancy(formatted(denied(PREFIXED), format, secret))
@@ -87,7 +85,6 @@ describe('formatted victim seeds stay under the conservation audience leak sweep
       assert.equal(ALIAS_CASE.side, 'fp')
       const v = judgeRecordedTenancy(ALIAS)
       assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-      
     })
     for (const [format, secret] of DRAWS) {
       it(`a ${format} draw rejects through the sweep; its denied clean twin confirms`, () => {

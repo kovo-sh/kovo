@@ -131,7 +131,6 @@ function verdict(c: CorpusCase): string {
   return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
-const MISSING = 'tenancy_canary/victim_object_binding_missing'
 const expectCase = (id: string, want: string): CorpusCase => {
   const c = load(id)
   assert.equal(c.side, 'fp', id)
@@ -141,7 +140,10 @@ const expectCase = (id: string, want: string): CorpusCase => {
 }
 
 test('(1) owner page key: a shared mount prefix is inherited scope; two ids past it still name no one object', () => {
-  const tp = expectCase('r305-vobm-a-mount-prefix-anchor-read-tp', 'authz_effect/effect_policy_open')
+  const tp = expectCase(
+    'r305-vobm-a-mount-prefix-anchor-read-tp',
+    'authz_effect/effect_policy_open',
+  )
   expectCase('r305-vobm-a-mount-prefix-two-id-object-fp', 'authz_effect/effect_policy_open')
   // A competing show page of another id below the same mount (a sidebar echoing the canary) keeps the key ambiguous.
   const side = structuredClone(tp)
@@ -158,7 +160,10 @@ test('(1) owner page key: a shared mount prefix is inherited scope; two ids past
 test('(2) in-place seed read: non-flash readback + boundary denial + zero foreign sighting, all at once', () => {
   expectCase('r305-vobm-a-inplace-seed-read-exact-tp', 'authz_effect/effect_policy_open')
   expectCase('r305-vobm-a-inplace-seed-read-compound-swap-tp', 'authz_effect/effect_policy_open')
-  const flash = expectCase('r305-vobm-a-inplace-prg-flash-only-read-fp', 'authz_effect/effect_policy_open')
+  const flash = expectCase(
+    'r305-vobm-a-inplace-prg-flash-only-read-fp',
+    'authz_effect/effect_policy_open',
+  )
   // Clean twin of the flash pin: the same page rendered twice leaves no flash pending, so the second read anchors.
   const twice = structuredClone(flash)
   const read1 = twice.exchanges.find(e => e.id === 'read1')!
@@ -169,10 +174,19 @@ test('(2) in-place seed read: non-flash readback + boundary denial + zero foreig
   expectCase('r305-vobm-a-inplace-seed-read-foreign-sighting-fp', 'authz_effect/effect_policy_open')
   // R3-05 P0 69e2cb470250: the pre-existing object's sighting key is the bare id, so a prober sighting off the owner
   // path (a query value or another route) still vetoes; an exact-owner-path key would let both confirm.
-  expectCase('r305-vobm-a-inplace-seed-read-offpath-sighting-query-69e2cb470250-fp', 'authz_effect/in_fork_intervening_mutation')
-  expectCase('r305-vobm-a-inplace-seed-read-offpath-sighting-route-69e2cb470250-fp', 'authz_effect/in_fork_intervening_mutation')
+  expectCase(
+    'r305-vobm-a-inplace-seed-read-offpath-sighting-query-69e2cb470250-fp',
+    'authz_effect/in_fork_intervening_mutation',
+  )
+  expectCase(
+    'r305-vobm-a-inplace-seed-read-offpath-sighting-route-69e2cb470250-fp',
+    'authz_effect/in_fork_intervening_mutation',
+  )
   // R3-05 review d8c47031fc28: a prober page on an unrelated route offering the id as a form option value also vetoes.
-  expectCase('r305-vobm-a-inplace-seed-read-form-value-sighting-d8c47031fc28-fp', 'authz_effect/in_fork_intervening_mutation')
+  expectCase(
+    'r305-vobm-a-inplace-seed-read-form-value-sighting-d8c47031fc28-fp',
+    'authz_effect/in_fork_intervening_mutation',
+  )
   // The denial must post-date the in-place write: a refusal before it never speaks for the written object.
   const early = load('r305-vobm-a-inplace-seed-read-exact-tp')
   const deny = early.exchanges.splice(
@@ -200,7 +214,10 @@ test('(3) a same-tenant peer write through a query-carried id without an owner-e
 })
 
 test('(4) a PRG (302) mint never strips the mount prefix: a canary-free landing + one read binds nothing', () => {
-  const flash = expectCase('r305-vobm-prg-mount-flash-landing-fp', 'authz_effect/effect_policy_open')
+  const flash = expectCase(
+    'r305-vobm-prg-mount-flash-landing-fp',
+    'authz_effect/effect_policy_open',
+  )
   // Clean twin: the show page rendered twice leaves no flash pending; the PRG binder (collection `Location`) binds it.
   const twice = structuredClone(flash)
   const read = twice.exchanges.find(e => e.id === 'read2')!

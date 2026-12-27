@@ -17,7 +17,14 @@ import {
   evaluateBrowserSso,
   type BrowserSsoInput,
 } from '../src/server/kernel/oracles/browser-sso.ts'
-import { evaluateCsrfBypass, evaluateMixedOpRace, type CsrfBypassInput, type MixedOpRaceInput, type ProtocolExchange, type ProtocolStateVerdict } from '../src/server/kernel/oracles/protocol-state.ts'
+import {
+  evaluateCsrfBypass,
+  evaluateMixedOpRace,
+  type CsrfBypassInput,
+  type MixedOpRaceInput,
+  type ProtocolExchange,
+  type ProtocolStateVerdict,
+} from '../src/server/kernel/oracles/protocol-state.ts'
 import { type MixedRaceRun } from '../src/server/kernel/oracles/protocol-state-mixed-race.ts'
 import { canaryReadbackDelta } from '../src/server/kernel/oracles/protocol-state-readback.ts'
 

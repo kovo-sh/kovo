@@ -29,7 +29,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
-
 /** The confirming anonymous read under a quiesced broker window, every hop carrying its host stamps. */
 function quiescedRead(edits: AnonymousReadEdits = {}): TenancyCanaryInput {
   const hops = ['setup', 'anon_setup', 'tenant_b_read', 'prb'] as const
@@ -70,7 +69,7 @@ function persistLive(input: TenancyCanaryInput) {
     new Map<string, ResolvedPersona>(),
   )
   const verdict = judgeRecordedTenancy(input)
-  taps.onTenancyCanaryEvaluated(input, verdict,NO_RUN_GRANT_CUSTODY)
+  taps.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
   assert.equal(rows.length, 1, 'every tenancy evaluation persists exactly one capsule')
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')

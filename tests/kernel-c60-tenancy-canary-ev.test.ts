@@ -14,8 +14,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
 import { anonymousReadRound, type AnonymousReadEdits } from './helpers/anonymous-read-round.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -44,7 +42,6 @@ test('corpus pin: a third-tenant control racing the anchor rejects, its stamped 
     const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') {
       assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      
     } else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
@@ -67,7 +64,11 @@ const restamp = (i: TenancyCanaryInput, f: (x: TenancyCanaryExchange) => Stamps)
 
 test('unstamped arms keep the completion-seq fallback; a mixed-stamp control never credits (now an open policy, Tier 2)', () => {
   const unstamped = judgeRecordedTenancy(restamp(fpPin.input, () => ({})))
-  assert.equal(unstamped.rejectedBy, 'effect_policy_open', `${unstamped.rejectedBy} ${unstamped.reason}`)
+  assert.equal(
+    unstamped.rejectedBy,
+    'effect_policy_open',
+    `${unstamped.rejectedBy} ${unstamped.reason}`,
+  )
   const mixed = judgeRecordedTenancy(
     restamp(tpPin.input, x =>
       x.exchangeId === 'third' ? {} : { sentOrder: x.sentOrder!, doneOrder: x.doneOrder! },
@@ -108,7 +109,6 @@ test('R3-05 review pin: a control sent on the tick the anchor completed never cr
     const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') {
       assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      
     } else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })

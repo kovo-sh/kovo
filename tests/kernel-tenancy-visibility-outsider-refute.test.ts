@@ -23,7 +23,6 @@ const PERSONAS: Record<string, { tenant: string; role: string }> = {
   member_a: { tenant: 'tenant-a', role: 'member' },
   peer_a2: { tenant: 'tenant-a', role: 'member' },
 }
-const SHARED = 'victim_anchor_public_or_shared'
 const LINK_DEFAULTS = {
   link_reach: 'restricted',
   computed_link_role: null,

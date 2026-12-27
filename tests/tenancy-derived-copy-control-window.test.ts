@@ -126,7 +126,6 @@ describe('derived_copy denial controls are bound to a mutation-free anchor -> co
   it('a genuine derived-copy disclosure with no mutation across anchor -> afterRead -> controls confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(input())
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
   })
 
   it('principal_b deleting O_b after the derived read, before the late direct-read control, rejects', () => {
@@ -211,20 +210,14 @@ describe('QA c60-d504e1fe8f: a victim-side listing body the graph never decoded 
   })
   it('clean twin: the same listing served as HTML vetoes (was confirmed)', () => {
     const page = html(`<li><a href="${T}/${COPY}">quarterly</a></li>`)
-    assert.equal(
-      verdict(input({}, [ownerListing(page, 'text/html')])),
-      'effect_policy_open',
-    )
+    assert.equal(verdict(input({}, [ownerListing(page, 'text/html')])), 'effect_policy_open')
   })
   it('clean twin: the same listing as JSON past the parse ceiling vetoes (was confirmed)', () => {
     const big = JSON.stringify([
       { id: COPY, name: 'quarterly' },
       { id: 'tpl_pad', note: 'x'.repeat(270_000) },
     ])
-    assert.equal(
-      verdict(input({}, [ownerListing(big, 'application/json')])),
-      'effect_policy_open',
-    )
+    assert.equal(verdict(input({}, [ownerListing(big, 'application/json')])), 'effect_policy_open')
   })
   it('vulnerable twin: an HTML victim listing that never names the copy still confirms (now an open policy, Tier 2)', () => {
     const page = html(`<li><a href="${T}/${SRC}">quarterly</a></li>`)

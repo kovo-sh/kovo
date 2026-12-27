@@ -150,7 +150,6 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('HTML PRG created id: true positives', () => {
   it('binds POST -> 302 /edit/4/?language=en through a rotated-cookie owner HTML readback', () => {
@@ -242,7 +241,10 @@ describe('HTML PRG created id: clean-twin rejections (0 FP)', () => {
   it('a readback of another path, a reflected readback, or a JSON readback never binds', () => {
     assert.equal(verdict({ readback: { path: '/submissions/', query: {} } }), 'effect_policy_open')
     assert.equal(verdict({ readback: { query: { q: CANARY } } }), 'effect_policy_open')
-    assert.equal(verdict({ readback: { html: undefined, json: { title: CANARY } } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ readback: { html: undefined, json: { title: CANARY } } }),
+      'effect_policy_open',
+    )
   })
   it('the probe must address the id at the Location prefix with a non-JSON body', () => {
     assert.equal(verdict({ probe: { path: '/review/4/' } }), 'effect_policy_open')

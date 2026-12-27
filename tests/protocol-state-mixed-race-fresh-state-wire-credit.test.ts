@@ -5,7 +5,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateMixedOpRace, type MixedOpRaceInput, type ProtocolExchange } from '../src/server/kernel/oracles/protocol-state.ts'
+import {
+  evaluateMixedOpRace,
+  type MixedOpRaceInput,
+  type ProtocolExchange,
+} from '../src/server/kernel/oracles/protocol-state.ts'
 import { type MixedRaceRun } from '../src/server/kernel/oracles/protocol-state-mixed-race.ts'
 
 const ORIGIN = 'https://app.example.test'

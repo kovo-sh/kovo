@@ -11,8 +11,12 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
-import { pinnedCase, pinnedLiveSignature,
-  pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import {
+  pinnedCase,
+  pinnedLiveSignature,
+  pinnedVerdict,
+  pinSignature,
+} from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 

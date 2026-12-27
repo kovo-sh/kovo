@@ -19,7 +19,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import {
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { pinRunGrantCustody } from './helpers/parity-tenancy-pin.ts'

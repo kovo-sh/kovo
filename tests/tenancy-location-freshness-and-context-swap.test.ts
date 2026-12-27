@@ -26,7 +26,6 @@ const MUTATION = 'kovo_tc_2f7a9c1e4b8d43a6c0e5f1b9d3a7c824'
 const OWNER = { persona: 'owner_a', tenant: 'tenant-a', role: 'owner' }
 const PEER = { persona: 'member_b', tenant: 'tenant-b', role: 'member' }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 
 interface Spec {
   readonly id: string
@@ -161,7 +160,10 @@ describe('P0 PRG freshness: true positives', () => {
     )
   })
   it('a create directly below the POST path ignores earlier option values, CSS and header noise', () => {
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [before(FORM_NOISE)] }), 'effect_policy_open')
+    assert.equal(
+      prgVerdict({ loc: '/items/100/', earlier: [before(FORM_NOISE)] }),
+      'effect_policy_open',
+    )
     assert.equal(
       prgVerdict({ loc: '/items/100/edit/', earlier: [before(FORM_NOISE)] }),
       'effect_policy_open',
@@ -215,10 +217,16 @@ describe('P0 PRG freshness: clean-twin rejections (0 FP)', () => {
       earlier: [before(FORM_NOISE)],
     })
     assert.equal(v, 'effect_policy_open')
-    assert.equal(prgVerdict({ postPath: '/submit/start/', loc: '/items/100/' }), 'effect_policy_open')
+    assert.equal(
+      prgVerdict({ postPath: '/submit/start/', loc: '/items/100/' }),
+      'effect_policy_open',
+    )
   })
   it('redirect-to-parent: POST /items/100/comments/ -> 302 /items/100/ never binds', () => {
-    assert.equal(prgVerdict({ postPath: '/items/100/comments/', loc: '/items/100/' }), 'effect_policy_open')
+    assert.equal(
+      prgVerdict({ postPath: '/items/100/comments/', loc: '/items/100/' }),
+      'effect_policy_open',
+    )
   })
 })
 
@@ -337,7 +345,10 @@ describe('P1 J-N1 tenant_ref segment equivalence in JSON anchors', () => {
   it('structural anchor: the prober swaps the owner tenant ref for its own and reads the created pk (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(echoedRead('/api/t/tenant-b/accounts/42/'))
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    assert.equal(judgeRecordedTenancy(echoedRead('/api/t/tenant-a/accounts/42/')).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      judgeRecordedTenancy(echoedRead('/api/t/tenant-a/accounts/42/')).rejectedBy,
+      'effect_policy_open',
+    )
   })
   it('structural anchor: a third tenant prefix or any other differing segment rejects', () => {
     for (const p of [

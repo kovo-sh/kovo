@@ -12,7 +12,6 @@ import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { decodeProtocolResponse } from '../src/server/protocol/operation-ir.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
@@ -21,8 +20,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 const TP = 'r305-cprot-dup-key-anon-refusals-only-0a7da37c6004-tp'
 const FP = 'r305-cprot-dup-key-anon-served-reading-0a7da37c6004-fp'
 const GQL_FP = 'r305-gql-persisted-named-public-veto-55ed1691fee2-fp'
-const VETO = 'public_route_or_anon_canary_leak'
-const kernel = createKernel()
 
 const load = (id: string): PinnedCorpusCase =>
   JSON.parse(

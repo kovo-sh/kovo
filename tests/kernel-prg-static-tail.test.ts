@@ -139,7 +139,6 @@ function verdict(r: Round): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 // A slug id keeps a literal route template, so the J-N2 templated-segment binding never applies: only J-N1b PRG can bind.
 const EDIT = '/tenant-b/items/p_4119/edit'
 const editRound = (o: Partial<Round> = {}): Round => ({
@@ -171,7 +170,10 @@ describe('J-N1b PRG write binding: static Location tail', () => {
   it('a before-read longer than the Location never binds', () => {
     const loc = '/tenant-b/items/p_4119'
     const reads = [ownRead('flash', 11, loc), ownRead('show_again', 12, loc)]
-    assert.equal(verdict(editRound({ location: loc, reads, beforePath: EDIT })), 'effect_policy_open')
+    assert.equal(
+      verdict(editRound({ location: loc, reads, beforePath: EDIT })),
+      'effect_policy_open',
+    )
   })
   it('the after-read must read the before-read path, not the Location', () => {
     assert.notEqual(verdict(editRound({ afterPath: EDIT })), 'confirmed')

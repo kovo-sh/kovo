@@ -91,7 +91,10 @@ describe('an anonymous read of a private object: the object is private', () => {
   })
   it('FP: the owner published the object, or the served record says so', () => {
     const open = served({ ...NOTE, visibility: 'public' })
-    rejects('victim_anchor_public_or_shared', anonymousReadRound({ setup: { ...open, status: 201 } }))
+    rejects(
+      'victim_anchor_public_or_shared',
+      anonymousReadRound({ setup: { ...open, status: 201 } }),
+    )
     rejects('victim_anchor_public_or_shared', anonymousReadRound({ prb: open }))
   })
   it('FP: an owner share inside the round or earlier in the run explains the read', () => {
@@ -130,5 +133,14 @@ describe('an anonymous read of a private object: host order', () => {
   })
   it('FP: an unsequenced probe fails closed', () => {
     rejects('missing_exchange_sequence', anonymousReadRound({ prb: { seq: undefined } }))
+  })
+  it('FP: a refused create or a tenant denial from a stale generation earns no credit', () => {
+    const stale = { evidenceInvalid: 'stale_generation' } as const
+    for (const hop of ['anon_setup', 'tenant_b_read'] as const)
+      assert.equal(
+        evaluateAnonymousPrivateRead(anonymousReadRound({ [hop]: stale })).confirmed,
+        false,
+        hop,
+      )
   })
 })

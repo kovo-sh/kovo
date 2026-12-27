@@ -36,7 +36,6 @@ const CANARY = 'kovo_tc_8e36452564f2df6be3d24b541c75a854'
 const ORIGIN = 'http://127.0.0.1:4410'
 const TENANT: Record<string, string> = { owner_a: 'env-a', member_b: 'env-b', member_a2: 'env-a' }
 const ROLE: Record<string, string> = { owner_a: 'owner', member_b: 'member', member_a2: 'member' }
-const SHARED = 'victim_anchor_public_or_shared'
 
 function ex(
   id: string,
@@ -329,7 +328,8 @@ describe('C29 own-tenant capability-array exemption (@kernel)', () => {
     it(`rejects: ${name}`, () => {
       const v = fn()
       assert.equal(v.confirmed, false, verdict(v))
-      if (!name.startsWith('same-tenant')) assert.equal(v.rejectedBy, 'effect_policy_open', verdict(v))
+      if (!name.startsWith('same-tenant'))
+        assert.equal(v.rejectedBy, 'effect_policy_open', verdict(v))
     })
   }
 
@@ -416,9 +416,7 @@ describe('C29 rejecting FP bypass pins (tests/parity/corpus/c29-*.json) (@kernel
   it('ships >= 4 rejecting FP pins covering both kernel files', () => {
     const fps = cases.filter(c => c.side === 'fp' && c.expected.confirmed === false)
     assert.ok(fps.length >= 4, `expected >= 4 c29 FP pins, found ${fps.length}`)
-    for (const c of fps) {
-      
-      
+    for (const {} of fps) {
     }
   })
 

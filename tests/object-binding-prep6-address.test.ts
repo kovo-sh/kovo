@@ -10,15 +10,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
-import {
   decodeAddressPlanes,
   foldRequestHeaders,
 } from '../src/server/kernel/support/object-address-planes.ts'
 import type { AddressRequest } from '../src/server/kernel/support/object-address-planes.ts'
-import type { AttestedObjectId } from '../src/shared/brands.ts'
 
 const req = (
   method: string,
@@ -32,7 +27,6 @@ const req = (
   attestedAuthHeaders: [],
   body,
 })
-const key = (id: string): AttestedObjectId => objectBindingKey(victimPrivateObjectHandle(id))!
 const gapOf = (r: AddressRequest): string => {
   const d = decodeAddressPlanes(r, () => true)
   return d.kind === 'undecidable' ? d.gap : 'decoded'

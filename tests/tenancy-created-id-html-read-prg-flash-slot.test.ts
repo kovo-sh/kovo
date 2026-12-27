@@ -244,10 +244,7 @@ describe('PRG commit landing (flash slot) never binds a wizard id nor anchors a 
   it('a canary-free owner read before the landing never moves the landing out of its flash slot', () => {
     assert.equal(verdict('durable_before', 'canary_free'), 'effect_policy_open')
     assert.equal(verdict('landing_only', 'canary_free'), 'effect_policy_open')
-    assert.equal(
-      verdict('landing_before_object_survives', 'canary_free'),
-      'effect_policy_open',
-    )
+    assert.equal(verdict('landing_before_object_survives', 'canary_free'), 'effect_policy_open')
   })
   for (const gap of CARRIERS) {
     it(`a canary-carrying ${gap} owner read never consumes the flash slot (not the landing)`, () => {

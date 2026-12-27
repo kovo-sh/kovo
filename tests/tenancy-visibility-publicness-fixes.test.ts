@@ -195,11 +195,7 @@ test('end to end read: isPublic:true or uppercase PUBLIC each veto; published_at
   const boolOnly = readVerdict(b => b.replace('"visibility":"PUBLIC"', '"visibility":"PRIVATE"'))
   assert.equal(boolOnly.rejectedBy, 'effect_policy_open', 'isPublic:true alone vetoes')
   const enumOnly = readVerdict(b => b.replace('"isPublic":true', '"isPublic":false'))
-  assert.equal(
-    enumOnly.rejectedBy,
-    'effect_policy_open',
-    'uppercase PUBLIC alone vetoes',
-  )
+  assert.equal(enumOnly.rejectedBy, 'effect_policy_open', 'uppercase PUBLIC alone vetoes')
   const tp = readVerdict(b =>
     b
       .replace('"visibility":"PUBLIC"', '"visibility":"PRIVATE"')

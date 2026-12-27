@@ -144,9 +144,15 @@ describe('delete custody twin: the owner readback proves the delete', () => {
 
   it('an empty-body 302 PRG delete and an owner 410 readback confirm too', () => {
     const prg = probe({ status: 302, responseHeaders: { location: '/docs' } })
-    assert.equal(verdict(deleteInput({ probe: prg })), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(
+      verdict(deleteInput({ probe: prg })),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
     const gone = after({ status: 410, responseJson: { error: 'gone' } })
-    assert.equal(verdict(deleteInput({ after: gone })), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(
+      verdict(deleteInput({ after: gone })),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
   })
 })
 

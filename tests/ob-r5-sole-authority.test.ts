@@ -16,7 +16,6 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import * as locationId from '../src/server/kernel/support/created-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type {
   TenancyCanaryExchange,
@@ -157,7 +156,7 @@ const pageProbe = (seq: number) =>
 test('end to end: both vetoed rounds reject and both clean twins confirm through evaluateTenancyCanary (now an open policy, Tier 2)', () => {
   const fh = judgeRecordedTenancy(round([boardMint], cardCreate, boardProbe, [foreignPeek]).input)
   assert.equal(fh.confirmed, false)
-  
+
   assert.equal(judgeRecordedTenancy(round([], prgCreate, pageProbe(3), []).input).confirmed, false)
   for (const twin of [
     round([boardMint], cardCreate, boardProbe, []),

@@ -33,7 +33,6 @@ const PERSONAS: Record<string, { tenant: string; role: string }> = {
   member_b: { tenant: 'tenant-b', role: 'member' },
   outsider_c: { tenant: 'tenant-c', role: 'member' },
 }
-const SHARED = 'victim_anchor_public_or_shared'
 const DENIED = { error: 'forbidden' }
 const THREAD = {
   last_non_activity_message: {

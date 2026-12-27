@@ -184,7 +184,11 @@ describe('PRG two-create differential injectivity witness (P38)', () => {
   for (const twin of ['nav', 'letter-nav'] as const) {
     it(`confirming TP (${twin}): id-independent nav chrome at the id slot binds with the witness`, async t => {
       const out = await run(t, twin, 'minted')
-      assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${String(out.hint ?? '')}`)
+      assert.equal(
+        out.reasonCode,
+        'effect_policy_open',
+        `${out.reasonCode}: ${String(out.hint ?? '')}`,
+      )
     })
     it(`negative control (${twin}): a second create carrying an unminted token never witnesses`, async t => {
       const out = await run(t, twin, 'unminted', 2)

@@ -154,7 +154,6 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('C10V2 HTML anchor: a tenant_ref path prefix binds the owner page id', () => {
   it('a cross-tenant read under the owner prefix (/<owner_ref>/submissions/42/) confirms', () => {
@@ -173,7 +172,10 @@ describe('C10V2 HTML anchor: a tenant_ref path prefix binds the owner page id', 
 
 describe('C10V2 HTML anchor tenant prefix: clean-twin rejections (0 FP)', () => {
   it('a static non-tenant prefix never swaps for the prober tenant_ref', () => {
-    assert.equal(verdict({ prefix: '/admin', probe: '/tenant-a/submissions/42/' }), 'effect_policy_open')
+    assert.equal(
+      verdict({ prefix: '/admin', probe: '/tenant-a/submissions/42/' }),
+      'effect_policy_open',
+    )
   })
   it('a third tenant prefix, or a non-tenant probe prefix, never matches the owner page', () => {
     assert.equal(verdict({ probe: '/tenant-c/submissions/42/' }), 'effect_policy_open')
@@ -194,7 +196,10 @@ describe('C10V2 HTML anchor tenant prefix: clean-twin rejections (0 FP)', () => 
     const owner = { persona: 'principal_b', tenant: '7' },
       prober = { persona: 'principal_a', tenant: '8' }
     assert.equal(verdict({ owner, prober, prefix: '/9' }), 'effect_policy_open')
-    assert.equal(verdict({ owner, prober, prefix: '/9', probe: '/8/submissions/42/' }), 'effect_policy_open')
+    assert.equal(
+      verdict({ owner, prober, prefix: '/9', probe: '/8/submissions/42/' }),
+      'effect_policy_open',
+    )
   })
   it('a same-tenant peer under the shared prefix never binds via the owner page', () => {
     assert.notEqual(verdict({ prober: PEER }), 'confirmed')

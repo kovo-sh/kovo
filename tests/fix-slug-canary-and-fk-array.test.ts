@@ -28,7 +28,6 @@ import {
   hostMintLedgerOf,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const SLUG = '3f9a1c7e5b2d4086a1e9c3b75d20f4e8'
 const PRIOR_ID = 'doc_7f3a9c2e1b44'

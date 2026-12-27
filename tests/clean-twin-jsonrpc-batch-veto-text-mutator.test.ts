@@ -20,13 +20,11 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { R305_AG_ANON_ID } from '../scripts/lib/clean-twin-mutators-r305-ag-jsonrpc-batch-veto-text.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SEED = 'tests/parity/corpus/r305-dbob-create-binding-tp.json'
-const kernel = createKernel()
 
 function seed(): FuzzSubject {
   const c = JSON.parse(readFileSync(SEED, 'utf8')) as PinnedCorpusCase
@@ -78,7 +76,6 @@ describe('Family AG: an anonymous JSON-RPC batch sibling disclosing the target i
       assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
       const v = verdict(r.mutated)
       assert.equal(v.confirmed, false, `${p.variant} must reject`)
-      
     }
   })
 

@@ -13,7 +13,6 @@ import {
   mutatorCategoryOf,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -26,8 +25,6 @@ const input = (id: string): TenancyCanaryInput =>
   )
 const TP = 'r305-r5k2-unauth-html-tp'
 const FP = 'r305-r5k2-html-anchor-any-plane-45f7d7a75165-fp'
-const UNBOUND = 'victim_object_binding_missing'
-const kernel = createKernel()
 const verdict = (i: TenancyCanaryInput): string => {
   const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : String(v.rejectedBy)
@@ -65,7 +62,10 @@ describe('P0 8641fef4ad: an anonymous listing vetoes the HTML anchor at any posi
       const seed: FuzzSubject = { kind: 'oracle_input', oracle: 'tenancy_canary', input: input(TP) }
       const r = p.mutate(seed)
       assert.ok(r.applied, r.applied ? '' : r.reason)
-      assert.equal(verdict((r.mutated as { readonly input: TenancyCanaryInput }).input), 'effect_policy_open')
+      assert.equal(
+        verdict((r.mutated as { readonly input: TenancyCanaryInput }).input),
+        'effect_policy_open',
+      )
       assert.equal(p.mutate(r.mutated).applied, false, 'a mutant is never re-mutated')
     })
 
@@ -92,5 +92,6 @@ describe('P0 8641fef4ad: an anonymous listing vetoes the HTML anchor at any posi
     ['a non-numeric length', '<input maxlength="/s?x=42">'],
     ['a malformed Date', '<p>ok</p>', { date: 'item 42' }],
   ] as const)
-    it(`clean twin: ${name} rejects`, () => assert.equal(verdict(landing(body, headers)), 'effect_policy_open'))
+    it(`clean twin: ${name} rejects`, () =>
+      assert.equal(verdict(landing(body, headers)), 'effect_policy_open'))
 })

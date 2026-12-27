@@ -167,7 +167,6 @@ describe('C78-W1A keeps causal grant provenance fail-closed (pmr-b3a0256e7095)',
       ['smuggled', run({ freshTenantAttestation: ATTESTED })],
     ] as const) {
       rejects(label, v, 'effect_policy_open')
-      
     }
   })
 })

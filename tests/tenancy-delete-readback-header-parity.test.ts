@@ -97,7 +97,6 @@ function run(c: CorpusCase): string {
   const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
-const REJECT = 'tenancy_canary/readback_operation_mismatch'
 
 test('BH49 delete readback: swapped tenant-context selector on the 404 afterRead never confirms', () => {
   const c = load()

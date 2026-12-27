@@ -27,7 +27,6 @@ import { readPersonaPlantedRowsFile } from '../src/server/boundary/custody/perso
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,

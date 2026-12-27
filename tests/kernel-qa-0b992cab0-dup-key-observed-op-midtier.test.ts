@@ -235,7 +235,6 @@ function peerWrite(
 }
 const MISSING = 'tenancy_canary/missing_peer_isolation_denial_witness'
 // FIX-QA-6BADE8AAD-BUILDER-LOWER-HEADERS: a header name repeated once case-folded now fails fact-graph integrity first.
-const REPEATED_HEADER = 'tenancy_canary/transcript_integrity_failed'
 
 test('midtier: a witness repeating a case-variant Authorization header never binds the probe principal', () => {
   assert.equal(peerWrite(), 'authz_effect/effect_policy_open', 'clean twin: one authorization line')
@@ -259,7 +258,10 @@ test('midtier: a probe repeating a header name never confirms through the witnes
     peerWrite({ probeHeaders: { authorization: AUTH_C, Authorization: AUTH_B } }),
     'confirmed',
   )
-  assert.equal(peerWrite({ probeHeaders: { authorization: AUTH_B } }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerWrite({ probeHeaders: { authorization: AUTH_B } }),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 test('QA-0B992CAB0 parity pins exist with their reviewed rejection signatures', () => {

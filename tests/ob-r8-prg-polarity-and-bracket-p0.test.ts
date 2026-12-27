@@ -28,7 +28,6 @@ const HOST = '127.0.0.1:4417'
 const CANARY = 'kovo_tc_3e8b1d6f0a2c47e9b5d1f8a3c6e0b2d4'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'owner' }
 const PEER = { persona: 'principal_a', tenant: 'tenant-a', role: 'owner' }
-const UNBOUND = 'victim_object_binding_missing'
 const FORM = 'application/x-www-form-urlencoded'
 const BOUNDARY = 'formBoundaryR8x2Qp'
 
@@ -199,7 +198,10 @@ describe('OB R8: a body token is never a decoded mention (it vetoes, it never ex
     assert.equal(verdict({ ...book, later: [] }), 'effect_policy_open')
   })
   it('FP twin: a later URL-encoded create `msg=I have 2 cats` answered `/guestbook/2/` never binds', () => {
-    assert.equal(verdict({ ...book, later: [sign('msg=I+have+2+cats', FORM)] }), 'effect_policy_open')
+    assert.equal(
+      verdict({ ...book, later: [sign('msg=I+have+2+cats', FORM)] }),
+      'effect_policy_open',
+    )
   })
   it('FP twin: a later multipart create `msg=I have 2 cats` answered `/guestbook/2/` never binds', () => {
     const body = multipart({ msg: 'I have 2 cats' })
@@ -359,6 +361,7 @@ describe('OB R8 parity pins: each rejecting pin replays to its signature; its tw
       assert.equal(pin.expected.confirmed, false)
       assert.equal(signature, 'authz_effect/effect_policy_open')
       assert.equal(pinVerdict(pin), signature)
-      if (veto !== null) assert.equal(pinVerdict(pin, veto), 'authz_effect/effect_policy_open', 'the twin confirms')
+      if (veto !== null)
+        assert.equal(pinVerdict(pin, veto), 'authz_effect/effect_policy_open', 'the twin confirms')
     })
 })

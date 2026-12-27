@@ -21,7 +21,10 @@ import {
   type ResourceRestrictionPremise,
   type ResourceScopedRbacInput,
 } from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import {
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -410,13 +413,18 @@ function sfkVerdict(anon: {
   const v = judgeRecordedTenancy(withOwnFkWitness(input))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
-const NO_ANON = 'missing_same_operation_anon_control'
 
 describe('secondary-FK write: typed anonymous denial control', () => {
   test('anon 401 baseline and an anon 302 / 303 login bounce both control', () => {
-    assert.equal(sfkVerdict({ status: 401, body: '{"error":"unauthenticated"}' }), 'effect_policy_open')
+    assert.equal(
+      sfkVerdict({ status: 401, body: '{"error":"unauthenticated"}' }),
+      'effect_policy_open',
+    )
     assert.equal(sfkVerdict({ status: 302, headers: { location: '/login' } }), 'effect_policy_open')
-    assert.equal(sfkVerdict({ status: 303, headers: { location: '/users/sign_in' } }), 'effect_policy_open')
+    assert.equal(
+      sfkVerdict({ status: 303, headers: { location: '/users/sign_in' } }),
+      'effect_policy_open',
+    )
   })
 
   test('anon 404, a non-auth redirect, a 301 bounce, 400/422 and 5xx never control (0% FP)', () => {

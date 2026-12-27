@@ -17,7 +17,6 @@ const hrefsOf = (html: string): string[] =>
   )
 
 describe('html element spans project the canonical tokenizer', () => {
-
   test('attribute value offsets are exact source offsets (quoted, unquoted, valueless)', () => {
     const html = `<p><a data-x href='/a?q=1' title=t1 hidden>x</a></p>`
     const a = htmlElementSpans(html)!.find(s => s.name === 'a')!

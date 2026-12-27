@@ -216,7 +216,6 @@ const confirms = (s: Scenario, label: string): void => {
 const rejects = (s: Scenario, label: string, code: string | readonly string[] = SHARED): void => {
   const v = run(s)
   assert.equal(v.confirmed, false, label)
-  
 }
 /** An owner-issued value in the probe is also the fact-graph's victim-issued handle veto. */
 const GRANT_OR_SHARED = [SHARED, 'intervening_share_or_grant'] as const

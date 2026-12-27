@@ -4,28 +4,17 @@
  * third-tenant denial control brokering), its replays sent for real (127.0.0.1 app <- real broker <- prove host core).
  */
 import assert from 'node:assert/strict'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type {
-  RoundExecutionResult,
-  RoundState,
-} from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { isReplayableReadProbe, withHostSendFailure } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
-  loopbackBrokerSend,
-  loopbackPersonaInfos,
-  startJsonFixture,
-  type LoopbackPersona,
-} from './helpers/universal-prove-loopback.ts'
+  isReplayableReadProbe,
+  withHostSendFailure,
+} from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
+import { type LoopbackPersona } from './helpers/universal-prove-loopback.ts'
 
 // The loopback grant's lab opt-in: the broker admits the armer's replays to its 127.0.0.1 app.
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -87,11 +76,6 @@ const roundState = (exchanges: RecordedProveExchange[], seq: number): RoundState
     seq,
     bindings: newProveRoundBindings({ k: 'v' }),
   }) as unknown as RoundState
-
-const result = (confirmed: boolean, reasonCode: string): RoundExecutionResult => ({
-  confirmed,
-  reasonCode,
-})
 
 const CREATE = exchange('ex-create', 1, 'owner', 201, { method: 'POST', requestBody: '{}' })
 const PROBE = exchange('ex-probe', 3, 'attacker', 200)

@@ -35,18 +35,11 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { unissuedCapabilityGap } from '../src/server/kernel/oracles/missing-authentication-unauth-tokens.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import {
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
-import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -228,26 +221,6 @@ describe('K1: small-int FK whole-token response plane (@kernel)', () => {
       assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     })
 })
-
-// -------------------------------------------------------------------------------------------- K2 creation bracket
-const B_ORIGIN = 'http://127.0.0.1:4655'
-const B_CANARY = 'kovo_k2_bracket_7d41c9'
-/** One list row: its member id, its text, and the extra links the row carries. */
-type Row = readonly [id: string, text: string, links: readonly string[]]
-const page = (rows: readonly Row[]): string =>
-  `<html><body><ul>${rows
-    .map(
-      ([id, t, links]) =>
-        `<li><a href="/items/${id}">${t}</a>${links.map(h => `<a href="${h}">go</a>`).join('')}</li>`,
-    )
-    .join('')}</ul></body></html>`
-
-interface K2Pin {
-  readonly id: string
-  readonly l0: readonly Row[]
-  readonly l1: readonly Row[]
-  readonly expected: { readonly confirmed: false; readonly freshId: null }
-}
 
 // --------------------------------------------------------------------------------------------- K4 empty 204 plant
 const HEX = '0123456789abcdef'

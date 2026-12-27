@@ -12,7 +12,10 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import { servedBesideRefusal } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import { stripErrorSubtrees } from '../src/server/kernel/support/tenancy-response-leaf-primitives.ts'
-import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import type {
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import type { TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
 import { dataBesideError } from '../src/server/protocol/operation-ir.ts'
 import { writeAccepted } from '../src/server/protocol/wire-outcome.ts'
@@ -188,7 +191,11 @@ test('@kernel wcc05: nested owner fields beside an error count only when every c
   ]) {
     assert.equal(read(refusal, undefined, owned).confirmed, false, JSON.stringify(refusal))
     const whole = read(owned, undefined, owned)
-    assert.equal(whole.rejectedBy, 'effect_policy_open', `${JSON.stringify(owned)}: ${whole.reason}`)
+    assert.equal(
+      whole.rejectedBy,
+      'effect_policy_open',
+      `${JSON.stringify(owned)}: ${whole.reason}`,
+    )
   }
 })
 

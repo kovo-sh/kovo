@@ -40,23 +40,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createKernel } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryInput } from '../src/server/kernel/index.ts'
-import {
-  captureTenancyCanarySnapshot,
-  hydrateTenancyCanaryInput,
-  readKernelInputSnapshot,
-  saveKernelInputSnapshot,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import type { KisStoreLike } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import {
-  KIS_INLINE_ONLY,
-  kisInsertExchangeResolver,
-} from '../src/server/verify/replay/kis-v3-store-codec.ts'
-import type { KernelInputSnapshotInsert } from '../src/server/store.ts'
-import { dump, NOTE_API_TOKEN, prove, type Proved, type Tapped, type Twin } from './helpers/db-create-binding-harness.ts'
-import { replayAdmitsLive } from './helpers/kis-interim-arm-identity.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { dump, prove, type Proved, type Twin } from './helpers/db-create-binding-harness.ts'
 
 /**
  * bob reads the site's public high-water id of `base`, alice submits her silent form create (302 to her list, no id)
@@ -100,16 +84,6 @@ const PEER_SAVE_WRITE = `
   await kovo.diff({ probe: () => kovo.http('principal_d', { method: 'POST', url: '/api/notes/save', form: { id: String(id), title: kovo.mint('mutationCanary') } }) });
   await kovo.http('principal_a', { method: 'GET', url: '/notes' });`
 
-/** alice's tenant-prefixed item create (short id in the redirect), read by bob under his own tenant prefix. */
-const TENANT_ITEM_READ = `
-  const c = kovo.mint('victimCanary', { format: 'slug' });
-  const created = await kovo.http('principal_a', { method: 'POST', url: '/t-a/items/new', form: { title: c } });
-  const at = created.headers['location'];
-  await kovo.http('principal_a', { method: 'GET', url: at });
-  await kovo.http('principal_a', { method: 'GET', url: at });
-  const id = at.split('/edit/')[1].split('/')[0];
-  await kovo.diff({ probe: () => kovo.http('principal_b', { method: 'GET', url: '/t-b/items/edit/' + id + '/' }) });`
-
 /** alice's item create (its log row filed beside it), the PRG readback, then bob's copy view of the minted id. */
 const ITEM_LOG_COPY_READ = `
   const c = kovo.mint('victimCanary', { format: 'slug' });
@@ -133,7 +107,6 @@ const itemLogSeed = (collide: boolean): string => `
   INSERT INTO audit_log (id, actor_id, body) VALUES (6, 103, 'seeded');`
 
 describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (true positives)', () => {
-
   it('TP-1 is non-vacuous: with no lab DB the same write binds no victim object', async t => {
     const script = silentCreate('write')
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script, labDb: false })
@@ -144,7 +117,6 @@ describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (t
 })
 
 describe('DB-BINDING S2 same-tenant peer write (TP-3) and its clean twin', () => {
-
   it('TP-3 is non-vacuous: with no lab DB the same peer save binds no victim object', async t => {
     const r = await prove(t, {
       mode: 'write',

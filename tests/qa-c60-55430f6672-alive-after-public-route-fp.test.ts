@@ -11,16 +11,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import {
-  hostTenantHandle,
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 
-const ORIGIN = 'http://127.0.0.1:4700'
 const CORPUS_ID = 'r305-qa-c60-55430f6672-alive-after-fp'
 
 interface Who {
@@ -69,28 +60,6 @@ interface CorpusCase {
 const corpus = JSON.parse(
   readFileSync(new URL(`./parity/corpus/${CORPUS_ID}.json`, import.meta.url), 'utf8'),
 ) as CorpusCase
-
-const json = (v: unknown): string | null =>
-  v === undefined || v === null ? null : typeof v === 'string' ? v : JSON.stringify(v)
-const headersOf = (a: Arm): Record<string, string> => ({
-  ...(a.headers ?? {}),
-  ...(a.who === null ? {} : { authorization: `Bearer ${a.who.principal}-token` }),
-  ...(a.body === undefined ? {} : { 'content-type': 'application/json' }),
-})
-
-const who = new Map(corpus.objectGraphPersonas.map(p => [p.principal, p]))
-const armsOf = (pin: GraphPin): Arm[] =>
-  pin.arms.map(a => {
-    const w = a.who === null ? null : who.get(a.who)
-    assert.ok(w !== undefined, `${pin.id}: persona ${a.who}`)
-    return { ...a, who: w }
-  })
-
-const pin = (id: string): GraphPin => corpus.objectGraphPins.find(p => p.id === id)!
-const PUBLIC = pin('expired-403-then-public-health-200-only')
-const GATED = pin('live-403-then-auth-gated-me-200')
-const REJECTED = PUBLIC.expected
-const BOUND = GATED.expected
 
 test('corpus r305-qa-c60-55430f6672: a rejecting FP case with a binding clean twin', () => {
   assert.equal(corpus.id, CORPUS_ID)

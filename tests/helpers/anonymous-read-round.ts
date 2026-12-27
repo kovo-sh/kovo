@@ -37,8 +37,17 @@ type Span = readonly [sent: number, done: number]
 export function stampedAnonymousRound(
   spans: Partial<Record<AnonymousReadHop, Span | null>> = {},
 ): TenancyCanaryInput {
-  const order = { setup: [1, 2], anon_setup: [3, 4], tenant_b_read: [5, 6], prb: [7, 8], ...spans } as const
-  const edits = Object.entries(order).map(([id, s]) => [id, s ? { sentOrder: s[0], doneOrder: s[1] } : {}])
+  const order = {
+    setup: [1, 2],
+    anon_setup: [3, 4],
+    tenant_b_read: [5, 6],
+    prb: [7, 8],
+    ...spans,
+  } as const
+  const edits = Object.entries(order).map(([id, s]) => [
+    id,
+    s ? { sentOrder: s[0], doneOrder: s[1] } : {},
+  ])
   return anonymousReadRound(Object.fromEntries(edits) as AnonymousReadEdits)
 }
 

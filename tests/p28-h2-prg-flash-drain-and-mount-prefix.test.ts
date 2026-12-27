@@ -14,7 +14,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
@@ -192,7 +191,6 @@ const prgSetup = ex({
 const HTML = { 'content-type': 'text/html' }
 const echo = (seq: number, over: Partial<RecordedProveExchange> = {}) =>
   ex({ seq, responseHeaders: HTML, responseBody: `<h1>${CANARY}</h1>`, ...over })
-const DRAIN = { persona: 'org_a', url: 'http://o/items/abc123' }
 
 describe('missingOwnerCanaryDiagnostic: a proven PRG create is never setup_rejected_non2xx', () => {
   const seed = [

@@ -13,7 +13,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import {
   signHostDbRowSnapshotFact,
   type DbOmittedTable,
@@ -22,21 +21,11 @@ import {
 } from '../src/server/host-db-snapshot-log.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
 import { evaluateDbRowDiffStage } from '../src/server/kernel/causal/db-row-diff-stage.ts'
-import type { DbOwnerCreateSpan } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import { indexSnapshot } from '../src/server/kernel/causal/db-row-ownership.ts'
 import {
   evaluateDbRowReadStage,
   isDbRowReadBracket,
 } from '../src/server/kernel/causal/db-row-read-stage.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import type {
-  TenancyCanaryExchange,
-  TenancyCanaryInput,
-} from '../src/server/kernel/support/tenancy-types.ts'
-import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
 import {
   KEY,
   bracketScenario,
@@ -146,7 +135,6 @@ describe('pmr-d6581f3c532d: the write stage (evaluateDbRowDiffStage) keeps rejec
       assert.equal(reasonOf(settle(twin)), TRUNCATED)
     })
 })
-
 
 describe('pmr-d6581f3c532d: the create-binding corpus pin replays to a rejection with a truncated span', () => {
   const PIN = 'r305-pmr-d6581f3c532d-create-binding-omitted-table-fp'

@@ -14,8 +14,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { hasQueryConflict, responseLeaf } from '../src/server/kernel/support/canary-object-custody.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
+import { hasQueryConflict } from '../src/server/kernel/support/canary-object-custody.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
@@ -39,7 +38,8 @@ test('corpus pin: straddled swapped baseline rejects, its stamped clean twin con
   assert.ok(CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'))
   for (const p of CORPUS.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
-    if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    if (p.side === 'tp')
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
     else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
@@ -71,17 +71,28 @@ test('swapped baseline: unstamped seq fallback and strictly stamped order confir
 })
 
 test('swapped baseline: anchor / probe straddle and mixed stamps fail closed before any credit', () => {
-  const swap = 'tenant_context_operation_mismatch'
   const cases: readonly [string, TenancyCanaryInput, string][] = [
-    ['baseline overlaps anchor', swapInput(o(10, 30), o(20, 40), o(50, 60), o(70, 80)), 'effect_policy_open'],
-    ['baseline overlaps probe', swapInput(o(10, 20), o(30, 55), o(50, 60), o(70, 80)), 'effect_policy_open'],
+    [
+      'baseline overlaps anchor',
+      swapInput(o(10, 30), o(20, 40), o(50, 60), o(70, 80)),
+      'effect_policy_open',
+    ],
+    [
+      'baseline overlaps probe',
+      swapInput(o(10, 20), o(30, 55), o(50, 60), o(70, 80)),
+      'effect_policy_open',
+    ],
     // C78-W1A (F3): an unstamped anchor beside a stamped probe is unordered; the `Before` gate rejects it first.
     [
       'unstamped anchor beside stamped arms',
       swapInput({}, o(30, 40), o(50, 60), o(70, 80)),
       'effect_policy_open',
     ],
-    ['baseline after probe', swapInput(o(10, 20), o(61, 65), o(50, 60), o(70, 80)), 'effect_policy_open'],
+    [
+      'baseline after probe',
+      swapInput(o(10, 20), o(61, 65), o(50, 60), o(70, 80)),
+      'effect_policy_open',
+    ],
   ]
   for (const [name, input, code] of cases) {
     const v = judgeRecordedTenancy(input)
@@ -90,13 +101,6 @@ test('swapped baseline: anchor / probe straddle and mixed stamps fail closed bef
   }
 })
 
-const CANARY = 'kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d'
-const SURVEY = 'clsvya7k2m9q4x8r1t6w3p0z'
-const RESP = 'clrspa4t7w1y3z6b8d0f2h5j'
-const ENV = 'clenvb1d3f5h7j9l2n4p6r8t'
-const victimP = { actorPersona: 'org-a:owner', actorTenant: 'org-a' } as const
-const attackerP = { actorPersona: 'org-b:owner', actorTenant: 'org-b' } as const
-const rec = { id: RESP, surveyId: SURVEY, data: { q1: CANARY } }
 const tex = (
   over: Partial<TenancyCanaryExchange> &
     Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,

@@ -22,8 +22,10 @@ import {
 } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { planRedirectBenignTwin } from '../src/server/verify/coding-prove/prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { isSmallIntFkId, mapFkLeaves } from '../src/server/verify/coding-prove/prove-secondary-fk-leaves.ts'
+import {
+  isSmallIntFkId,
+  mapFkLeaves,
+} from '../src/server/verify/coding-prove/prove-secondary-fk-leaves.ts'
 
 function exchange(over: Partial<RecordedProveExchange> = {}): RecordedProveExchange {
   return {
@@ -61,8 +63,6 @@ const anonReadProbe = exchange({
 })
 
 type Sent = { readonly kind: string; readonly persona: string; readonly detail: string }
-
-const OWN_UNARMED = { kind: 'unarmed', reason: 'no_after_read' } as const
 
 /** Recording ports: each send resolves only after a macrotask, so an unawaited next arm would interleave. */
 function recordingPorts(): { readonly ports: NegControlPorts; readonly log: string[] } {
@@ -177,7 +177,6 @@ describe('planNegControls', () => {
 })
 
 describe('armNegControls', () => {
-
   test('an empty plan sends nothing and is counted, never silent', async () => {
     const { ports, log } = recordingPorts()
     await armNegControls(ports, 'tenancy_canary', [])
@@ -219,12 +218,6 @@ describe('secondary-FK small-int premise (non-kernel int-control module)', () =>
     assert.deepEqual(out, { team_id: 9001, title: 'x', items: [{ team_id: 9001 }, { team_id: 7 }] })
   })
 })
-
-/** A round state carrying only the host mints the int-control blanks (`mutation` plaintext). */
-const mintState = (plaintexts: readonly string[]): RoundState =>
-  ({
-    mints: new Map(plaintexts.map((p, i) => [`h${i}`, { kind: 'mutationCanary', plaintext: p }])),
-  }) as unknown as RoundState
 
 describe("HTTP open-redirect benign '/' twin (pure plan)", () => {
   const canary = 'https://c1.canary.test'

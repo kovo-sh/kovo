@@ -23,7 +23,15 @@ import {
   hasShareOrGrantInput,
 } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { buildEvidenceFactGraph, evaluateIdentityBindingOracle, type IdentityBindingClaim, type MintedCanaryInput, type RawFactExchangeInput, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import {
+  buildEvidenceFactGraph,
+  evaluateIdentityBindingOracle,
+  type IdentityBindingClaim,
+  type MintedCanaryInput,
+  type RawFactExchangeInput,
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/index.ts'
 import {
   qdiffPinInput,
   settleQueryDiffFixture,

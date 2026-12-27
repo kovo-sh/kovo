@@ -25,7 +25,6 @@ import {
 } from '../src/server/boundary/transport/broker.ts'
 import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createKernel, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
@@ -436,13 +435,6 @@ async function liveRound(
     script: hops.join('\n'),
   })
   return { confirmed: out.confirmed, reasonCode: out.confirmed ? null : out.reasonCode }
-}
-/** The verdict of `i` and of its JSON-sealed replay (the KIS capsule round trip), asserted identical. */
-const replayed = (i: TenancyCanaryInput) => {
-  const v = judgeRecordedGrants(i)
-  const r = judgeRecordedGrants(JSON.parse(JSON.stringify(i)) as TenancyCanaryInput)
-  assert.deepEqual([r.confirmed, r.rejectedBy], [v.confirmed, v.rejectedBy], 'replay parity')
-  return v
 }
 const OWNER_READ = `const v = kovo.mint('victimCanary')
 kovo.bind({ victimSetup: await kovo.http('principal_b', { method: 'POST', url: '/api/loans', json: { title: v } }) })`

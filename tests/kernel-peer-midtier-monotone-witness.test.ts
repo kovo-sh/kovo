@@ -20,7 +20,6 @@ const ORIGIN = 'http://127.0.0.1:4400'
 const VC = 'kovo_tc_1a2b3c4d5e6f708192a3b4c5d6e7f809'
 const MUT = 'kovo_tc_9f8e7d6c5b4a39281706f5e4d3c2b1a0'
 const OBJ = '/api/records/4217'
-const MISSING = 'tenancy_canary/missing_peer_isolation_denial_witness'
 
 interface Who {
   readonly tenant: string
@@ -215,7 +214,10 @@ test('shared wiki FP: an archive / delete denial never licenses an allowed edit 
   ]
   assert.equal(peerWrite({ extra: sibling }), 'authz_effect/effect_policy_open')
   // Clean twin: the prober denied reading the edited object itself.
-  assert.equal(peerWrite({ extra: [sibling[0]!, ...READ_WITNESS] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerWrite({ extra: [sibling[0]!, ...READ_WITNESS] }),
+    'authz_effect/effect_policy_open',
+  )
   // Same object, but the denial (DELETE, rank 2) is stronger than the allowed edit (PUT, rank 1).
   const stronger: readonly Step[] = [
     ex => ex('wit', 6, 'b', 'DELETE', OBJ, { error: 'forbidden' }, { status: 403 }),
@@ -311,11 +313,11 @@ test('witness soundness: each missing leg rejects', () => {
 test('markup peer baseline: never whole; a member write confirms only with the denial witness', () => {
   const html: Step = ex => ex('peer_list', 5, 'b', 'GET', '/api/records', '<ul><li>own</li></ul>')
   const roles = people('member')
+  assert.equal(peerWrite({ roles, baseline: html }), 'authz_effect/effect_policy_open')
   assert.equal(
-    peerWrite({ roles, baseline: html }),
+    peerWrite({ roles, baseline: html, extra: READ_WITNESS }),
     'authz_effect/effect_policy_open',
   )
-  assert.equal(peerWrite({ roles, baseline: html, extra: READ_WITNESS }), 'authz_effect/effect_policy_open')
   assert.equal(peerWrite({ baseline: html }), 'authz_effect/effect_policy_open')
 })
 
@@ -429,7 +431,10 @@ test('R3-05 review pin: a trailing-slash route denial is no exact-path witness; 
   assert.equal(c.tenancyCanary.rejectedBy, 'missing_peer_isolation_denial_witness')
   const exact = (e: CorpusEx): CorpusEx =>
     e.id === 'slash_denied' ? { ...e, pathAndQuery: e.pathAndQuery.replace(/\/+$/, '') } : e
-  assert.equal(runCorpus({ ...c, exchanges: c.exchanges.map(exact) }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    runCorpus({ ...c, exchanges: c.exchanges.map(exact) }),
+    'authz_effect/effect_policy_open',
+  )
   // Folded variants (double slash, owner readback on the slash path) stay rejected.
   const slash: readonly Step[] = [
     ex => ex('wit', 6, 'b', 'GET', `${OBJ}//`, { error: 'forbidden' }, { status: 403 }),

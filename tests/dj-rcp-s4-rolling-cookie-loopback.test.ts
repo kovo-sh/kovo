@@ -30,13 +30,10 @@ import { after, before, describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { sealFactTranscript } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import {
   credentialCustodySnapshotOf,
   factCredentialCustodyOf,
@@ -441,17 +438,6 @@ const TP_STEPS: readonly Step[] = [
   },
 ]
 
-const insertBefore =
-  (id: string, ...rows: Step[]) =>
-  (steps: readonly Step[]): Step[] => {
-    const at = steps.findIndex(s => s.id === id)
-    return [...steps.slice(0, at), ...rows, ...steps.slice(at)]
-  }
-const withHeaders =
-  (headers: Record<string, string>, ids: readonly string[]) =>
-  (steps: readonly Step[]): Step[] =>
-    steps.map(s => (ids.includes(s.id) ? { ...s, headers: { ...s.headers, ...headers } } : s))
-
 const ROLE_IDS = [
   'victim_tasks',
   'prober_tasks_before',
@@ -548,27 +534,6 @@ function assertRollingWire(hops: readonly Hop[], probeStatus: number): void {
   )
 }
 
-const SWITCH_ORG: Step = {
-  id: 'prober_switch_org',
-  who: 'member_a',
-  method: 'POST',
-  path: '/api/orgs/switch',
-  json: { organization_id: 'tenant-b' },
-}
-const REDIRECT_SWITCH: Step = {
-  id: 'prober_switch_redirect',
-  who: 'member_a',
-  method: 'GET',
-  path: '/api/switch-org?org=tenant-b',
-}
-const RELOGIN: Step = {
-  id: 'prober_relogin',
-  who: 'member_a',
-  method: 'POST',
-  path: '/api/login',
-  json: { organization_id: 'tenant-b' },
-}
-
 describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact log -> kernel)', () => {
   test('TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm (now an open policy, Tier 2)', async () => {
     const hops = await drive('tp', TP_STEPS)
@@ -587,7 +552,11 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
       const l = attestedOf(hopOf(hops, id))
       return `${id}: epoch ${l.principalEpochAtSend}->${l.principalEpochAtSettle} inc ${l.incarnationAtSend}->${l.incarnationAtSettle}`
     })
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
+    assert.equal(
+      v.rejectedBy,
+      'effect_policy_open',
+      `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`,
+    )
   })
 
   test('wire facts: every member_a hop rolls sid + XSRF-TOKEN and rides an attested in-run-jar lineage', async () => {

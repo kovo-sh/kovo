@@ -559,11 +559,7 @@ test('R3-05 BH4-02 review: GET action routes, method overrides and GraphQL parti
     '/api/teams/1041/permissions?visibility=public',
     '/api/teams/1041/members?_method=POST',
   ]) {
-    assert.equal(
-      G(ex('g', 5, VICTIM, 'GET', path, 200, { ok: true })),
-      'effect_policy_open',
-      path,
-    )
+    assert.equal(G(ex('g', 5, VICTIM, 'GET', path, 200, { ok: true })), 'effect_policy_open', path)
   }
   const override = ex('g', 5, VICTIM, 'GET', '/api/teams/1041/members', 200, { ok: true })
   const hdrs = { ...override.requestHeaders, 'x-http-method-override': 'POST' }

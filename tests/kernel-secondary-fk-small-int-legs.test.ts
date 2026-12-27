@@ -173,13 +173,16 @@ describe('secondary FK small-int 401 live-session / 5xx no-persist legs (corpus 
         const label = `${c.id} ${JSON.stringify({ d: p.drop, m: p.moveAfter, r: p.replace && 1 })}`
         const v = judgeRecordedTenancy(inputOf(c, p))
         if (p.side === 'tp') {
-          assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+          assert.equal(
+            v.rejectedBy,
+            'effect_policy_open',
+            `${label}: ${v.rejectedBy ?? ''} ${v.reason}`,
+          )
           continue
         }
         assert.equal(v.confirmed, false, label)
         if (p.expectedRejectedBy)
           assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-
       }
     })
   }
@@ -189,7 +192,6 @@ describe('secondary FK small-int 401 live-session / 5xx no-persist legs (corpus 
   const unproven = (c: PinCase, v: Variant, label: string): void => {
     const r = judgeRecordedTenancy(inputOf(c, v))
     assert.equal(r.confirmed, false, label)
-    
   }
 
   it('401 bypasses: an own read on another template, or of an id the prober never minted, never proves liveness', () => {

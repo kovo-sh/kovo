@@ -11,14 +11,26 @@
 import assert from 'node:assert/strict'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../../src/server/kernel/index.ts'
 import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { canaryEntityIds, innermostCanaryObjectId, responseLeaf } from '../../src/server/kernel/support/canary-object-custody.ts'
+import {
+  canaryEntityIds,
+  innermostCanaryObjectId,
+  responseLeaf,
+} from '../../src/server/kernel/support/canary-object-custody.ts'
 import { isObjectIdKey } from '../../src/server/kernel/fact-graph/predicates.ts'
 import { buildOracleFactGraph } from '../../src/server/kernel/support/shared-authz-bedrock.ts'
 import { victimIssuedHandle } from '../../src/server/kernel/support/tenancy-handle-veto.ts'
 import { hostMinted } from '../../src/server/kernel/support/tenancy-host-minted.ts'
-import { priorRunGrantVeto, windowGrantVetoes } from '../../src/server/kernel/support/tenancy-prior-grant-scope.ts'
+import {
+  priorRunGrantVeto,
+  windowGrantVetoes,
+} from '../../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import { stripErrorSubtrees } from '../../src/server/kernel/support/tenancy-response-leaf-primitives.ts'
-import { cited, rejectVerdict, targetsAnyObject, withSlots } from '../../src/server/kernel/support/tenancy-verdict.ts'
+import {
+  cited,
+  rejectVerdict,
+  targetsAnyObject,
+  withSlots,
+} from '../../src/server/kernel/support/tenancy-verdict.ts'
 import { normStr } from '../../src/server/kernel/support/tenant-identity.ts'
 import { isAnonymousReadRound, judgeRecordedTenancy } from './recorded-tenancy-round.ts'
 
@@ -42,7 +54,9 @@ function vetoOf(input: TenancyCanaryInput): TenancyCanaryVerdict {
     ...(input.controlExchanges ?? []),
     ...(input.anonExchanges ?? []),
   ]
-  const arms = [input.attackerBaselineExchange, input.beforeReadExchange, after].flatMap(x => x ?? [])
+  const arms = [input.attackerBaselineExchange, input.beforeReadExchange, after].flatMap(
+    x => x ?? [],
+  )
   const pending = [anchor, probe, ...arms, ...pool]
   const graph = buildOracleFactGraph(pending)
   const factOf = (x: (typeof pending)[number]) => graph.exchangesById.get(oracleFactId(x))!
@@ -61,23 +75,46 @@ function vetoOf(input: TenancyCanaryInput): TenancyCanaryVerdict {
     const bound = [...ids, canary, factOf(probe).origin, ...hostMinted(input.hostMintLedger)]
     const prior = input.priorRunGrants ?? []
     const who = normStr(probe.actorPersona)
-    const hit = victimIssuedHandle(graph, pending, prior, x, factOf(x), anchorFact, owner, who, bound)
+    const hit = victimIssuedHandle(
+      graph,
+      pending,
+      prior,
+      x,
+      factOf(x),
+      anchorFact,
+      owner,
+      who,
+      bound,
+    )
     if (!hit?.issuerExchangeId) continue
     const issuer = hit.issuerExchangeId
     const runWide = !graph.exchangesById.has(issuer)
-    const cite = cited({ interveningShareFree: false }, 'grant', issuer, runWide ? 'run_wide' : undefined)
+    const cite = cited(
+      { interveningShareFree: false },
+      'grant',
+      issuer,
+      runWide ? 'run_wide' : undefined,
+    )
     const suffix = runWide ? `: run-wide grant ${issuer}` : ''
-    return reject(`probe carries a victim-issued handle from ${issuer}${suffix}`, { ...cite, collision: hit })
+    return reject(`probe carries a victim-issued handle from ${issuer}${suffix}`, {
+      ...cite,
+      collision: hit,
+    })
   }
   const window = { anchor, end: mode === 'read' ? probe : (after ?? probe) }
   const armIds = new Set([anchor, probe, ...arms].map(oracleFactId))
   for (const x of pool.filter(p => !armIds.has(oracleFactId(p)))) {
     const f = factOf(x)
     if (windowGrantVetoes(input, x, f, window, owner, targetsAnyObject(x, ids, f)))
-      return reject(`share/grant ${x.exchangeId}`, cited({ interveningShareFree: false }, 'grant', x.exchangeId, 'in_window'))
+      return reject(
+        `share/grant ${x.exchangeId}`,
+        cited({ interveningShareFree: false }, 'grant', x.exchangeId, 'in_window'),
+      )
   }
   const clear: TenancyCanaryVerdict = {
-    ...rejectVerdict(verdictMode, 'clear', 'no grant explains the read', undefined, null, { victimTenant: owner }),
+    ...rejectVerdict(verdictMode, 'clear', 'no grant explains the read', undefined, null, {
+      victimTenant: owner,
+    }),
     mode,
     confirmed: true,
     rejectedBy: null,
@@ -89,6 +126,7 @@ function vetoOf(input: TenancyCanaryInput): TenancyCanaryVerdict {
 export function judgeRecordedGrants(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (isAnonymousReadRound(input)) return judgeRecordedTenancy(input)
   const v = vetoOf(input)
-  if (!v.confirmed) assert.equal(judgeRecordedTenancy(input).confirmed, false, 'a vetoed round never confirms')
+  if (!v.confirmed)
+    assert.equal(judgeRecordedTenancy(input).confirmed, false, 'a vetoed round never confirms')
   return v
 }

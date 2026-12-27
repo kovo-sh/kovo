@@ -13,8 +13,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4414'
@@ -164,14 +162,33 @@ test('S14 non-echoing: a collection-specific query key or a body field on the co
 })
 
 test('S14 non-echoing: duplicate or case-colliding keys and multi-field id planes reject fail closed', () => {
-  const unbound = 'victim_object_binding_missing'
-  rejects({ ...RECORDS, probePath: '/api/export?record_id=9&record_id=8' }, 'dup query', 'effect_policy_open')
-  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&record_id=8' }, 'same dup', 'effect_policy_open')
-  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&Record_Id=9' }, 'case dup', 'effect_policy_open')
-  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&recordId=9' }, 'two id keys', 'effect_policy_open')
+  rejects(
+    { ...RECORDS, probePath: '/api/export?record_id=9&record_id=8' },
+    'dup query',
+    'effect_policy_open',
+  )
+  rejects(
+    { ...RECORDS, probePath: '/api/export?record_id=8&record_id=8' },
+    'same dup',
+    'effect_policy_open',
+  )
+  rejects(
+    { ...RECORDS, probePath: '/api/export?record_id=8&Record_Id=9' },
+    'case dup',
+    'effect_policy_open',
+  )
+  rejects(
+    { ...RECORDS, probePath: '/api/export?record_id=8&recordId=9' },
+    'two id keys',
+    'effect_policy_open',
+  )
   rejects({ ...RECORDS, probePath: '/api/export?record_id=8&x=%ZZ' }, 'malformed escape')
   const dupJson = { raw: '{"id":9,"id":8}' }
-  rejects({ ...ITEMS, probePath: '/api/items/fetch', probeBody: dupJson }, 'dup JSON key', 'effect_policy_open')
+  rejects(
+    { ...ITEMS, probePath: '/api/items/fetch', probeBody: dupJson },
+    'dup JSON key',
+    'effect_policy_open',
+  )
   rejects({ ...ITEMS, probePath: '/api/items/fetch', probeBody: { form: 'id=9&id=8' } }, 'dup form')
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch?id=9', probeBody: { json: { id: 8 } } },
@@ -195,11 +212,22 @@ test('S14 non-echoing: duplicate or case-colliding keys and multi-field id plane
 })
 
 test('S14 non-echoing: a generic id key off the created collection route, or a foreign collection key, never binds', () => {
-  const unbound = 'victim_object_binding_missing'
   rejects({ ...ITEMS, probePath: '/api/projects/fetch', probeBody: { json: { id: 8 } } }, 'foreign')
-  rejects({ ...ITEMS, probePath: '/api/export?id=8' }, 'generic key off route', 'effect_policy_open')
-  rejects({ ...RECORDS, probePath: '/api/export?project_id=8' }, 'foreign collection key', 'effect_policy_open')
-  rejects({ ...RECORDS, probePath: '/api/projects/3/export?record_id=8' }, 'dynamic path', 'effect_policy_open')
+  rejects(
+    { ...ITEMS, probePath: '/api/export?id=8' },
+    'generic key off route',
+    'effect_policy_open',
+  )
+  rejects(
+    { ...RECORDS, probePath: '/api/export?project_id=8' },
+    'foreign collection key',
+    'effect_policy_open',
+  )
+  rejects(
+    { ...RECORDS, probePath: '/api/projects/3/export?record_id=8' },
+    'dynamic path',
+    'effect_policy_open',
+  )
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { json: { item: 8 } } },
     'non-id key',
@@ -334,7 +362,6 @@ test('ORACLE-SHAPE-14 corpus pin rejects through the real entry point; its one-f
 })
 
 test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-key, cross-origin, dynamic-tail and JSON-RPC bypasses reject (now an open policy, Tier 2)', () => {
-  const unbound = 'victim_object_binding_missing'
   rejects(
     { ...RECORDS, probePath: '/api/export?record_id=8&x=1;record_id=9' },
     'semicolon query smuggle',
@@ -457,7 +484,6 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
     result: { name: CANARY },
   })
   const rpcAnon = ex('anon', 11, null, 'GET', '/api/notes?id=42', 401, { error: 'unauthorized' })
-  const rpcGraph = buildOracleFactGraph([rpcSetup, rpcProbe, rpcAnon], [])
   const rpcVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
@@ -480,23 +506,6 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
   assert.equal(rpcVerdict.rejectedBy, 'effect_policy_open')
 
   // Clean twin: empty-string sibling field on echoed create root still binds via query id.
-  const emptyFieldSetup = ex(
-    'setup',
-    1,
-    OWNER,
-    'POST',
-    '/api/notes',
-    201,
-    { id: 42, note: '', name: CANARY },
-    { json: { name: CANARY } },
-  )
-  const emptyFieldProbe = ex('prb', 10, PROBER, 'GET', '/api/notes?id=42', 200, {
-    id: 42,
-    note: '',
-    tenant_id: 'tenant-b',
-    name: CANARY,
-  })
-  const emptyFieldGraph = buildOracleFactGraph([emptyFieldSetup, emptyFieldProbe], [])
 
   // R3-05 review corpus pin rejects through judgeRecordedTenancy; its one-field clean twin confirms.
   const REVIEW_PIN_ID = 'r305-oracle-shape-14-review-semicolon-query-smuggle-fp'
@@ -557,5 +566,9 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
   assert.equal(pinned.confirmed, false)
   assert.equal(pinned.rejectedBy, 'effect_policy_open', pinned.reason)
   const cleanTwin = runPin('/api/export?record_id=8')
-  assert.equal(cleanTwin.rejectedBy, 'effect_policy_open', `${cleanTwin.rejectedBy} ${cleanTwin.reason}`)
+  assert.equal(
+    cleanTwin.rejectedBy,
+    'effect_policy_open',
+    `${cleanTwin.rejectedBy} ${cleanTwin.reason}`,
+  )
 })

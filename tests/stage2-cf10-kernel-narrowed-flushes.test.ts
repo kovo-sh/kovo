@@ -25,7 +25,11 @@ import type {
   WireCredentialAtom,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { createKernel, type CausalProofRequest, type CausalRejectCode } from '../src/server/kernel/index.ts'
+import {
+  createKernel,
+  type CausalProofRequest,
+  type CausalRejectCode,
+} from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'

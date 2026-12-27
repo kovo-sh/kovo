@@ -11,7 +11,6 @@ import {
   type SecondaryFkBindingRejection,
   type SecondaryFkSettlementPlan,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   exchangeId: 'x',
@@ -122,10 +121,7 @@ describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
   it('resolves flat and verbatim bracketed url-encoded keys', () => {
     const body = 'organization_id=org_9f2c41a7&request%5Bstorage_location_id%5D=loc_7b3e95d2&note=x'
     assert.equal(outcomeOf(form(body), ['organization_id']), 'plan:org_9f2c41a7')
-    assert.equal(
-      outcomeOf(form(body), ['request[storage_location_id]']),
-      'plan:loc_7b3e95d2',
-    )
+    assert.equal(outcomeOf(form(body), ['request[storage_location_id]']), 'plan:loc_7b3e95d2')
     // Keys are never split on brackets: a host-invented nesting resolves nothing.
     assert.equal(
       outcomeOf(form(body), ['request', 'storage_location_id']),
@@ -167,10 +163,6 @@ describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
       { requestHeaders: {}, requestBody: 'contact_id=19' },
     ]
     for (const c of cases)
-      assert.equal(
-        outcomeOf(c, ['contact_id']),
-        'fk_leaf_path_unresolved',
-        String(c.requestBody),
-      )
+      assert.equal(outcomeOf(c, ['contact_id']), 'fk_leaf_path_unresolved', String(c.requestBody))
   })
 })

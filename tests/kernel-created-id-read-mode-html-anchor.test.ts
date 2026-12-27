@@ -174,7 +174,6 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('CANARY10 read-mode HTML anchor: the owner show page binds the fresh path id', () => {
   it('a Django-style form create + owner show-page readback + cross-tenant canary read confirms', () => {
@@ -269,7 +268,10 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
   })
   it('an owner path with two templated ids is ambiguous and never anchors', () => {
     const path = '/groups/9/submissions/42/'
-    assert.equal(verdict({ readback: { path }, probe: { path }, anon: { path } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ readback: { path }, probe: { path }, anon: { path } }),
+      'effect_policy_open',
+    )
   })
   it('a same-tenant peer probe never binds via the owner page (C62: team-visible views)', () => {
     assert.notEqual(verdict({ prober: PEER }), 'confirmed')
@@ -301,7 +303,10 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
     // The create's PRG `Location` declares object 43; the owner page and the probe read 42 (a pre-existing view that
     // renders the new title). The k2 PRG leg refuses (42 is not the created node), and that refusal is final: the legacy
     // owner-readback anchor never re-binds 42 (before the fix it did, and this clean twin confirmed).
-    assert.equal(verdict({ create: { headers: { location: '/submissions/43/' } } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ create: { headers: { location: '/submissions/43/' } } }),
+      'effect_policy_open',
+    )
   })
   it('another mutation redirected to the id without naming it (a re-issued container) rejects', () => {
     const again: Spec = {

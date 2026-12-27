@@ -322,8 +322,14 @@ const rejectedWith = (verdict: string, code: string): void =>
   assert.ok(verdict.startsWith(`${code}:`), `expected ${code}, got ${verdict}`)
 
 test('query-token-selector-bola: `?q=ID <pk>` and `?copy_record=<pk>` confirm; the clean twin rejects', async () => {
-  assert.equal(await queryTokenSelector('vulnerable', 'q'), 'in_fork_intervening_mutation: in_fork_intervening_mutation')
-  assert.equal(await queryTokenSelector('vulnerable', 'copy'), 'effect_policy_open: effect_policy_open: effect_controls_incomplete')
+  assert.equal(
+    await queryTokenSelector('vulnerable', 'q'),
+    'in_fork_intervening_mutation: in_fork_intervening_mutation',
+  )
+  assert.equal(
+    await queryTokenSelector('vulnerable', 'copy'),
+    'effect_policy_open: effect_policy_open: effect_controls_incomplete',
+  )
   // The tenant-scoped search answers an empty result list; the foreign `copy_record` answers 403.
   assert.equal(
     await queryTokenSelector('clean_twin', 'q'),
@@ -333,7 +339,10 @@ test('query-token-selector-bola: `?q=ID <pk>` and `?copy_record=<pk>` confirm; t
 })
 
 test('html-container-swap-planted-pk: the swapped pk under the prober prefix confirms; the clean twin rejects', async () => {
-  assert.equal(await htmlContainerSwap('vulnerable'), 'effect_policy_open: effect_policy_open: effect_controls_incomplete')
+  assert.equal(
+    await htmlContainerSwap('vulnerable'),
+    'effect_policy_open: effect_policy_open: effect_controls_incomplete',
+  )
   rejectedWith(await htmlContainerSwap('clean_twin'), 'probe_not_ok_or_empty_data')
 })
 
@@ -347,7 +356,10 @@ test(
     todo: 'binding gap: a peer write credits no id from a `POST /kit/save-item -> 303 /kit/item/<pk>` PRG create',
   },
   async () => {
-    assert.equal(await peerMonotoneWrite('vulnerable'), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(
+      await peerMonotoneWrite('vulnerable'),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
   },
 )
 
@@ -356,5 +368,8 @@ test('same-tenant-peer-derived-copy-fk: the clean twin rejects', async () => {
 })
 
 test('same-tenant-peer-derived-copy-fk: the vulnerable peer derived copy confirms', async () => {
-  assert.equal(await peerDerivedCopy('vulnerable'), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+  assert.equal(
+    await peerDerivedCopy('vulnerable'),
+    'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+  )
 })

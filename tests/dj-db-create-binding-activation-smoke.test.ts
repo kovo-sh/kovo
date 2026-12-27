@@ -40,29 +40,11 @@ const boundCreate = (mode: 'read' | 'write'): string => {
   kovo.bind({ afterRead: await kovo.http('principal_a', { method: 'GET', url: '/notes' }) });`
 }
 
-/**
- * alice edits her standing note in place (no row is created) and re-reads it (a hop between the create's post read and
- * the probe's pre read, so the run axis orders the two), then bob's bound read of it and alice's bound readback.
- */
-const IN_PLACE_PATCH = `
-  const c = kovo.mint('victimCanary', { format: 'slug' });
-  kovo.bind({ victimSetup: await kovo.http('principal_a', { method: 'PATCH', url: '/notes/42', form: { title: c } }) });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes/42' });
-  kovo.bind({ probe: await kovo.http('principal_b', { method: 'GET', url: '/notes/42' }) });
-  kovo.bind({ afterRead: await kovo.http('principal_a', { method: 'GET', url: '/notes' }) });`
-
-/** A side table of 5,000 rows (keys the pre-create read scans; the post-create read only looks the row's key up). */
-const LARGE_SIDE_TABLE = `
-  CREATE TABLE side_rows (id INTEGER PRIMARY KEY, label TEXT NOT NULL);
-  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
-  INSERT INTO side_rows (id, label) SELECT i, 'row ' || i FROM n;`
-
 const counter = (r: Proved, name: string): number => r.counters.get(name) ?? 0
 const countersWith = (r: Proved, part: string): string[] =>
   [...r.counters.keys()].filter(k => k.includes(part))
 
 describe('DB-BINDING S2 activation: kovo.bind({ probe }) seals the owner-create span (no kovo.diff)', () => {
-
   it('S1 is non-vacuous: with no lab DB the same bound write binds no victim object', async t => {
     const script = boundCreate('write')
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script, labDb: false })
@@ -76,13 +58,6 @@ describe('DB-BINDING S2 activation: kovo.bind({ probe }) seals the owner-create 
 const EVENTS_DB = `
   CREATE TABLE events (id INTEGER PRIMARY KEY, label TEXT NOT NULL);
   INSERT INTO events (id, label) VALUES (1, 'boot'), (43, 'login');`
-
-/** A sibling sharing the app's table names, its own rows under other keys. */
-const SAME_NAMES_DB = `
-  CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, email TEXT NOT NULL);
-  CREATE TABLE notes (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL);
-  INSERT INTO users (id, username, email) VALUES (1, 'erin', 'erin@tenant-e.test');
-  INSERT INTO notes (id, owner_id, title) VALUES (43, 1, 'erin todo');`
 
 /** A table whose key scan fails closed (`row_unkeyed`): SQLite admits a NULL in a TEXT primary key. */
 const UNKEYED_TABLE = `
@@ -99,7 +74,6 @@ function assertVoided(r: Proved, reason: string): void {
 }
 
 describe('DB-BINDING S2 activation over several lab databases', () => {
-
   it('S6: the canary in two sibling databases voids the span as ambiguous: never confirms', async t => {
     const r = await prove(t, {
       mode: 'write',

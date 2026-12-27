@@ -13,7 +13,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import * as locationId from '../src/server/kernel/support/created-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type {
   TenancyCanaryExchange,
@@ -114,15 +113,6 @@ function round(r: Round) {
       dbCreate: { kind: 'unattested' as const },
     },
   }
-}
-
-/** The prober's own earlier create whose response first shows the victim id (the prober's own mint). */
-const proberMint = ex('mine', 1, MEMBER, 'POST', '/api/drafts', 201, { record_code: REC }, {})
-const REFUTING: Readonly<Record<string, Round>> = {
-  // The only sighting before the probe is the prober's own create response (`observer_owns_mint`).
-  prober_minted_id: { earlier: proberMint, createEchoesId: false, prober: MEMBER },
-  // The prober's custody principal is the owner's own persona, under another tenant header.
-  prober_is_owner: { ...CLEAN, prober: { ...OWNER, tenant: MEMBER.tenant } },
 }
 
 test('end to end: the legacy cross-tenant read still confirms through the cut-over binding (now an open policy, Tier 2)', () => {

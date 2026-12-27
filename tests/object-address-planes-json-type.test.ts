@@ -7,25 +7,12 @@
  * The R3-05 corpus case `r305-c106-json-type-control-a6698c9a2ea0-fp` is replayed pin by pin.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import test from 'node:test'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import {
-  hostTenantHandle,
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
 import {
   decodeAddressPlanes,
   foldRequestHeaders,
 } from '../src/server/kernel/support/object-address-planes.ts'
 import type { AddressSlot } from '../src/server/kernel/support/object-address-planes.ts'
-
-const ORIGIN = 'http://127.0.0.1:4600'
-const json = (v: unknown): string | null =>
-  v === undefined || v === null ? null : JSON.stringify(v)
 
 function bodySlots(body: string): readonly AddressSlot[] {
   const planes = decodeAddressPlanes(
@@ -211,71 +198,3 @@ test('every JSON body terminal is a typed slot: booleans, null and empty contain
   )
   assert.deepEqual(planes, { kind: 'undecidable', gap: 'unreadable_plane' })
 })
-
-interface Who {
-  readonly principal: string
-  readonly tenant: string
-  readonly tier: string
-}
-interface PinArm {
-  readonly id: string
-  readonly who: string | null
-  readonly method: string
-  readonly target: string
-  readonly status: number
-  readonly body?: unknown
-  /** The request body text verbatim (a numeral spelling `body` cannot carry through `JSON.stringify`). */
-  readonly bodyText?: string
-  readonly response?: unknown
-}
-type Arm = Omit<PinArm, 'who'> & { readonly who: Who | null }
-interface GraphPin {
-  readonly id: string
-  readonly side: 'fp' | 'tp'
-  readonly arms: readonly PinArm[]
-  readonly probe: string
-  readonly origin: {
-    readonly kind: 'wire_created'
-    readonly mint: string
-    readonly mintedId: string
-  }
-  readonly anchors: readonly { readonly kind: 'parent_scope'; readonly value: string }[]
-  readonly effect: {
-    readonly kind: 'write'
-    readonly mutationCanary: string
-    readonly ownerAfter: string
-  }
-  readonly expected:
-    | { readonly kind: 'bound'; readonly effect: string }
-    | { readonly kind: 'rejected'; readonly code: string }
-}
-interface GraphCorpusCase {
-  readonly id: string
-  readonly side: string
-  readonly expected: { readonly confirmed: boolean }
-  readonly covers: { readonly files: readonly string[] }
-  readonly objectGraphPersonas: readonly Who[]
-  readonly objectGraphCanary: string
-  readonly objectGraphPins: readonly GraphPin[]
-}
-
-const bodyOf = (a: Arm): string | null => a.bodyText ?? json(a.body)
-const headersOf = (a: Arm): Record<string, string> => ({
-  ...(a.who === null ? {} : { authorization: `Bearer ${a.who.principal}-credential` }),
-  ...(bodyOf(a) === null ? {} : { 'content-type': 'application/json' }),
-})
-
-/**
- * `a6698c9a2ea0`: a control varying a non-canary field's JSON type. `13a66b20e780` (post-merge P0
- * `kernel-r305-fix-p0-kernel-r3-3e348b139fa3-p0-6af9855f4f`): a worker-claimed mutation canary spanning a string leaf's
- * quotes or a whole numeral, so a control of the other JSON type filled the canary span. `9760b0cabdaa` (post-merge P0
- * `kernel-r305-fix-p0-kernel-r3-2ddee2ac2742-p0-7bbe7d6f60`): a control spelling a non-canary number differently.
- * `1cbb91b660a1` (post-merge P0 `kernel-r305-fix-p0-kernel-r3-60c1301648fd-p0-fd3c92b855`): a control varying only a
- * boolean, `null` or empty-container leaf.
- */
-const CASE_IDS = [
-  'r305-c106-json-type-control-a6698c9a2ea0-fp',
-  'r305-c106-canary-type-marker-13a66b20e780-fp',
-  'r305-c106-numeral-spelling-9760b0cabdaa-fp',
-  'r305-c106-json-literal-1cbb91b660a1-fp',
-] as const

@@ -421,7 +421,11 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       responseBody: JSON.stringify(datalessBody),
       responseJson: datalessBody,
     })
-    assert.equal(dataless.rejectedBy, 'effect_policy_open', `${dataless.rejectedBy ?? ''} ${dataless.reason}`)
+    assert.equal(
+      dataless.rejectedBy,
+      'effect_policy_open',
+      `${dataless.rejectedBy ?? ''} ${dataless.reason}`,
+    )
   })
   it('R3-05 review FP + clean twin: REST 200 carrying object data beside error/errors keeps the veto; clean REST twin confirms (now an open policy, Tier 2)', () => {
     const canary = 'kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a'
@@ -539,7 +543,11 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       })
     }
     const clean = runRest(null)
-    assert.equal(clean.rejectedBy, 'effect_policy_open', `${clean.rejectedBy ?? ''} ${clean.reason}`)
+    assert.equal(
+      clean.rejectedBy,
+      'effect_policy_open',
+      `${clean.rejectedBy ?? ''} ${clean.reason}`,
+    )
     for (const midBody of [
       {
         data: { id: 'thr_k4v1', title: 'Q3 plan', summary: 'served' },
@@ -747,7 +755,11 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       })
     }
     const cleanTrpc = runTrpcMid({ error: { code: -32003, message: 'FORBIDDEN' } })
-    assert.equal(cleanTrpc.rejectedBy, 'effect_policy_open', `${cleanTrpc.rejectedBy ?? ''} ${cleanTrpc.reason}`)
+    assert.equal(
+      cleanTrpc.rejectedBy,
+      'effect_policy_open',
+      `${cleanTrpc.rejectedBy ?? ''} ${cleanTrpc.reason}`,
+    )
     for (const badTrpc of [
       {
         error: { code: -32003, message: 'FORBIDDEN' },

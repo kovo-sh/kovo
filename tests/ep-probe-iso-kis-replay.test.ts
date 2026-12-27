@@ -58,7 +58,9 @@ const corpus = pinned.filter(c => c.id !== ID_COLLISION)
 const replayed = (await replayCorpusOnWorkers(corpus)).map((r, i) => ({ c: corpus[i]!, r }))
 /** The recorded vulnerable twins no grant explains: the anonymous reads confirm, every other one is an open policy. */
 const grantFree = corpus.filter(
-  c => /(^|-)tp(-|$)/.test(c.id) && judgeRecordedGrants(spreadHostOrder(corpusTenancyInput(c))).confirmed,
+  c =>
+    /(^|-)tp(-|$)/.test(c.id) &&
+    judgeRecordedGrants(spreadHostOrder(corpusTenancyInput(c))).confirmed,
 )
 const attributed = grantFree.filter(c => corpusTenancyInput(c).probeExchange.actorPersona !== null)
 const anonymousProber = grantFree.filter(c => !attributed.includes(c))
@@ -77,7 +79,10 @@ describe('EP-PROBE-ISO KIS replay: zero clean-twin regressions on pinned corpus 
     ])
       assert.ok(ids.has(id), `missing pinned capsule ${id}`)
     assert.ok(attributed.length >= 20, `grant-free capsules: ${attributed.length}`)
-    assert.ok(anonymousProber.every(c => c.expected.confirmed), 'an anonymous private read confirms')
+    assert.ok(
+      anonymousProber.every(c => c.expected.confirmed),
+      'an anonymous private read confirms',
+    )
   })
   it('every pinned capsule keeps its pinned verdict live (no FP flip, no TP loss)', () => {
     const drift = replayed
@@ -262,9 +267,7 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
     }
   })
   it('boundary (fail closed): a third persona carrying an id the prober carried is related, so the M5 read vetoes', () => {
-    const c = grantFree.find(
-      x => x.id === 'r305-ep-p01a-nested-create-sibling-parent-mint-slot-tp',
-    )
+    const c = grantFree.find(x => x.id === 'r305-ep-p01a-nested-create-sibling-parent-mint-slot-tp')
     assert.ok(c, 'the corpus pins the P0-1a nested mint-slot clean twin (prior-round object id 4)')
     const carried = hop('ep_short_pk', {
       path: '/api/notes/4',
@@ -276,8 +279,7 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
       assert.deepEqual(v, { confirmed: false, reasonCode: GRANT_VETO })
   })
   it('precondition: respacing host order alone changes no confirmed verdict', () => {
-    for (const c of grantFree)
-      assert.equal(judgeRecordedGrants(spreadOf(c)).confirmed, true, c.id)
+    for (const c of grantFree) assert.equal(judgeRecordedGrants(spreadOf(c)).confirmed, true, c.id)
   })
   it('a genuine causal grant in the same slot vetoes every confirmed capsule, live and replayed', () => {
     const missed: string[] = []

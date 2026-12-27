@@ -21,15 +21,11 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { AttestedObjectId } from '../src/shared/brands.ts'
 import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { sealFactTranscript } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -337,8 +333,6 @@ function rejectsAtMintedInt(v: Variant, label: string, detail: RegExp): void {
   const r = verdict(v)
   assert.equal(r.confirmed, false, label)
   assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.reason}`)
-  
-  
 }
 
 const NO_PAIR = /lacks prober-denied \/ victim-served exact read pair/
@@ -769,13 +763,16 @@ describe('DJ-RCP S1 R3-05 lineage-seal bypass pins (corpus + sealed-lineage repl
         const label = `${c.id} ${JSON.stringify(p)}`
         const r = judgeRecordedTenancy(pinInput(c, p))
         if (p.side === 'tp') {
-          assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
+          assert.equal(
+            r.rejectedBy,
+            'effect_policy_open',
+            `${label}: ${r.rejectedBy ?? ''} ${r.reason}`,
+          )
           continue
         }
         assert.equal(r.confirmed, false, label)
         if (p.expectedRejectedBy)
           assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.reason}`)
-
       }
     })
   }

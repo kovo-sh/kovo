@@ -142,7 +142,10 @@ const verdict = (input: TenancyCanaryInput) => {
 const code = (input: TenancyCanaryInput) => judgeRecordedTenancy(input).rejectedBy
 
 test('baseline: the plain cross-tenant delete confirms; the clean twins reject', () => {
-  assert.equal(verdict(deleteInput()), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+  assert.equal(
+    verdict(deleteInput()),
+    'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+  )
   assert.equal(
     code(deleteInput({ probe: probe({ status: 403, responseJson: { error: 'forbidden' } }) })),
     'probe_not_ok_or_empty_data',
@@ -174,7 +177,10 @@ describe('grant-seed skip set', () => {
       probe: carrying(GRANT_SEED),
       extra: [profile],
     })
-    assert.equal(verdict(seeded), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(
+      verdict(seeded),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
   })
 
   it('a principal_b-issued share code outside the seed ledger still vetoes (0 FP)', () => {
@@ -189,7 +195,10 @@ describe('grant-seed skip set', () => {
 
 describe('collateral own-object delete', () => {
   it('the attacker deleting its own other object in the window no longer vetoes the confirmed delete', () => {
-    assert.equal(verdict(deleteInput({ extra: [collateral()] })), 'effect_policy_open: effect_policy_open: no_write_readback_or_db_bracket')
+    assert.equal(
+      verdict(deleteInput({ extra: [collateral()] })),
+      'effect_policy_open: effect_policy_open: no_write_readback_or_db_bracket',
+    )
   })
 
   it('fail closed: victim-referenced id, body, query, victim-side, other route / method, dot / multi segment', () => {
@@ -231,10 +240,7 @@ describe('collateral own-object delete', () => {
     })
     assert.equal(code(deleteInput({ extra: [list, collateral()] })), 'effect_policy_open')
     const echoed = probe({ responseJson: { deleted: true, parentId: NOTE_B } })
-    assert.equal(
-      code(deleteInput({ probe: echoed, extra: [collateral()] })),
-      'effect_policy_open',
-    )
+    assert.equal(code(deleteInput({ probe: echoed, extra: [collateral()] })), 'effect_policy_open')
   })
 
   it('clean twins with the collateral delete still reject (0 FP)', () => {

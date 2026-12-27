@@ -67,7 +67,6 @@ function ex(s: Spec): TenancyCanaryExchange {
 const page = (title: string): string =>
   `<html><body><h1>Project</h1><p class="title">${title}</p></body></html>`
 const DENIED = '<html><body><h1>403 Forbidden</h1></body></html>'
-const UNBOUND = 'victim_object_binding_missing'
 
 interface Round {
   /** The create: path, status and headers (default: a PRG `POST /projects/new -> 302 /projects/42`). */
@@ -182,7 +181,10 @@ describe('PRG-CREATE-SUBPATH: a create sub-path attests the alias collection', (
     }
     assert.equal(verdict({ create, probe: { path: '/team/expenses/42' } }), 'effect_policy_open')
     assert.equal(verdict({ create, probe: { path: '/expenses/page/42' } }), 'effect_policy_open')
-    assert.equal(verdict({ create, probe: { path: '/team/expenses/page/42' } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ create, probe: { path: '/team/expenses/page/42' } }),
+      'effect_policy_open',
+    )
   })
   it('a two-segment, digit-bearing or foreign-collection create path attests no collection', () => {
     assert.equal(verdict({ create: { path: '/projects/new/form' } }), 'effect_policy_open')
@@ -225,7 +227,10 @@ describe('peer PRG alias: the exact-page owner-exclusive witness plus a create s
       status: 200,
       html: page('x'),
     }
-    assert.equal(verdict({ peer: true, extra: [peerDenied('/projects/42'), mate] }), 'effect_policy_open')
+    assert.equal(
+      verdict({ peer: true, extra: [peerDenied('/projects/42'), mate] }),
+      'effect_policy_open',
+    )
   })
   it('the peer pagination collision /team/expenses/page/42 never binds', () => {
     const create = {
@@ -247,8 +252,14 @@ describe('HTML anchor (no server-declared id) stays closed to peers (0 FP)', () 
     verdict({ peer: true, create: htmlCreate, owned, probe: { path: probe }, extra })
   it('no owner page is server-declared canonical: a denial on another owner view never admits a read', () => {
     const owned = ['/projects/42', '/manage/projects/42']
-    assert.equal(anchor(owned, '/projects/42', [peerDenied('/manage/projects/42')]), 'effect_policy_open')
-    assert.equal(anchor(owned, '/manage/projects/42', [peerDenied('/projects/42')]), 'effect_policy_open')
+    assert.equal(
+      anchor(owned, '/projects/42', [peerDenied('/manage/projects/42')]),
+      'effect_policy_open',
+    )
+    assert.equal(
+      anchor(owned, '/manage/projects/42', [peerDenied('/projects/42')]),
+      'effect_policy_open',
+    )
     assert.equal(
       anchor(['/projects/42'], '/projects/42', [peerDenied('/projects/42/edit')]),
       'effect_policy_open',
@@ -275,7 +286,10 @@ describe('R3-05 rejecting pins: a denial on another view never proves the record
       fp: 'fp-a2',
     }
     assert.equal(verdict({ peer: true, probe: peerRead, extra: [del] }), 'effect_policy_open')
-    assert.equal(verdict({ peer: true, probe: peerRead, extra: [post, ownerDel] }), 'effect_policy_open')
+    assert.equal(
+      verdict({ peer: true, probe: peerRead, extra: [post, ownerDel] }),
+      'effect_policy_open',
+    )
   })
   it('team-visible HTML board: the peer is also served /projects/42/edit, or denied only the edit form', () => {
     const served: Spec = {
@@ -293,6 +307,9 @@ describe('R3-05 rejecting pins: a denial on another view never proves the record
     }
     const denied = peerDenied('/projects/42/edit')
     for (const path of ['/projects/42', '/projects/42/print', '/team/projects/42'])
-      assert.equal(verdict({ peer: true, create, probe: { path }, extra: [denied] }), 'effect_policy_open')
+      assert.equal(
+        verdict({ peer: true, create, probe: { path }, extra: [denied] }),
+        'effect_policy_open',
+      )
   })
 })

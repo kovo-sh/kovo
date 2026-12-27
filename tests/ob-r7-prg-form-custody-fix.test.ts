@@ -18,13 +18,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import * as locationId from '../src/server/kernel/support/created-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import {
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -37,7 +30,6 @@ const CANARY = 'kovo_tc_7d2a9c4e1b8f43a6d0c5e9b2f1a7d3c8'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'owner' }
 const PEER = { persona: 'principal_a', tenant: 'tenant-a', role: 'owner' }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 const BOUNDARY = 'formBoundaryQx7Lm2'
 
 interface Spec {

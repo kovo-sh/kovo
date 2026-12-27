@@ -227,7 +227,11 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
     const rebased = judgeRecordedTenancy(
       replayInput([], xs => xs.map(x => ({ ...x, origin: ORIGIN })), CROSS_ORIGIN),
     )
-    assert.equal(rebased.rejectedBy, 'effect_policy_open', `${rebased.rejectedBy ?? ''} ${rebased.reason}`)
+    assert.equal(
+      rebased.rejectedBy,
+      'effect_policy_open',
+      `${rebased.rejectedBy ?? ''} ${rebased.reason}`,
+    )
   })
 
   it('unminted / guessed 42: no create, client-chosen id, or id seen before the create -> rejects', () => {
@@ -304,10 +308,7 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
   })
 
   it('missing / weak prober denial witness -> rejects', () => {
-    rejects(
-      replayInput([...CLEAN, 'attacker_team_denied']),
-      'no denied read',
-    )
+    rejects(replayInput([...CLEAN, 'attacker_team_denied']), 'no denied read')
     rejects(replayInput([...CLEAN, 'victim_team_read']), 'no victim read')
     for (const [label, edit] of [
       ['401 is not a denial', patch('attacker_team_denied', x => ({ ...x, status: 401 }))],

@@ -13,14 +13,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import {
-  hostTenantHandle,
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 
 interface Who {
   readonly principal: string
@@ -46,55 +38,6 @@ interface Scenario {
   readonly canary: string
   readonly anchors: readonly { readonly kind: 'parent_scope'; readonly value: string }[]
 }
-
-const ORIGIN = 'http://127.0.0.1:4500'
-const json = (v: unknown): string | null =>
-  v === undefined || v === null ? null : JSON.stringify(v)
-const headersOf = (a: Arm): Record<string, string> => ({
-  ...a.headers,
-  ...(a.who === null ? {} : { authorization: `Bearer ${a.who.principal}-credential` }),
-  ...(json(a.body) === null ? {} : { 'content-type': 'application/json' }),
-})
-
-const CANARY = 'kovo_gw_5c81e2a9d0f4b376'
-const NOTE = 'nt_4qv8m2xr'
-const PROJECT = 'prj_8w2d5k'
-const NOTE_PATH = `/api/projects/${PROJECT}/notes/${NOTE}`
-const TOKEN = 'inv_7d2b9e4a1c'
-const OWNER: Who = { principal: 'owner', tenant: 'tenant-v', tier: 'member' }
-const PROBER: Who = { principal: 'prober', tenant: 'tenant-p', tier: 'member' }
-const PEER: Who = { principal: 'peer', tenant: 'tenant-p', tier: 'member' }
-const THIRD: Who = { principal: 'third', tenant: 'tenant-x', tier: 'member' }
-
-const arm = (
-  id: string,
-  who: Who | null,
-  method: string,
-  target: string,
-  status: number,
-  extra: Partial<Arm> = {},
-): Arm => ({ id, who, method, target, status, ...extra })
-const note = { id: NOTE, text: CANARY }
-const invite = arm('invite', OWNER, 'POST', '/api/invitations', 201, {
-  body: { to: 'prober' },
-  response: { token: TOKEN },
-})
-const mintProject = arm('mint-p', OWNER, 'POST', '/api/projects', 201, {
-  body: { name: 'q2' },
-  response: { id: PROJECT },
-})
-const mint = arm('mint', OWNER, 'POST', `/api/projects/${PROJECT}/notes`, 201, {
-  body: { text: CANARY },
-  response: note,
-})
-const denial = arm('ctl', PEER, 'GET', NOTE_PATH, 404, { response: { error: 'not found' } })
-const alive = arm('alive', PEER, 'GET', '/api/me', 200, { response: { ok: true } })
-const redeem = (who: Who, status = 200): Arm =>
-  arm('redeem', who, 'POST', '/api/invitations/accept', status, {
-    body: { token: TOKEN },
-    response: status < 400 ? { ok: true } : { error: 'denied' },
-  })
-const probe = arm('prb', PROBER, 'GET', NOTE_PATH, 200, { response: note })
 
 interface PinArm extends Omit<Arm, 'who'> {
   readonly who: string | null
@@ -136,5 +79,3 @@ test(`R3-05 corpus ${CASE_ID}: a rejecting FP case over cleanGrantWindow`, () =>
   assert.ok(corpus.objectGraphPins.some(p => p.side === 'fp'))
   assert.ok(corpus.objectGraphPins.some(p => p.side === 'tp'))
 })
-
-const personas = new Map(corpus.objectGraphPersonas.map(p => [p.principal, p]))

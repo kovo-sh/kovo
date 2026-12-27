@@ -303,10 +303,7 @@ describe('R5B-11 derived_copy: a Post-Redirect-Get clone binds O_a through its c
   it('clean twin: a login bounce never derives; an error page or a non-member path never binds O_a', () => {
     assert.equal(derived(prgSlots('/login?next=/templates')), 'probe_not_ok_or_empty_data')
     assert.equal(derived(prgSlots('/templates?error=forbidden')), 'effect_policy_open')
-    assert.equal(
-      derived(prgSlots(`/templates/${COPY}/edit?error=forbidden`)),
-      'effect_policy_open',
-    )
+    assert.equal(derived(prgSlots(`/templates/${COPY}/edit?error=forbidden`)), 'effect_policy_open')
     // A root-level id or an id followed by a non-static segment never binds the copy.
     for (const location of [`/${COPY}/edit`, `/templates/${COPY}/v2`])
       assert.equal(derived(prgSlots(location)), 'effect_policy_open', location)
@@ -323,7 +320,10 @@ describe('R5B-12 derived_copy: a decimal copy id on a victim-side text body read
       derived({}, [ownerPage('<footer><p>© 2029</p><b style="width:19px">x</b></footer>')]),
       'effect_policy_open',
     )
-    assert.equal(derived({}, [ownerPage(`<a href="${DERIVED_ORIGIN}/help">help</a>`)]), 'effect_policy_open')
+    assert.equal(
+      derived({}, [ownerPage(`<a href="${DERIVED_ORIGIN}/help">help</a>`)]),
+      'effect_policy_open',
+    )
   })
   it('clean twin: a victim-side link, attribute, cell or undecoded listing naming `9` vetoes', () => {
     for (const html of [

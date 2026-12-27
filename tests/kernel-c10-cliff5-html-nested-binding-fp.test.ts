@@ -24,7 +24,6 @@ const JSON_HDR = { 'content-type': 'application/json' }
 const OWNER = { persona: 'owner_a', tenant: 'tenant-a', role: 'owner', auth: 'Bearer listed-a' }
 const PROBER = { persona: 'member_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer listed-b' }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 
 function jsonEx(
   id: string,
@@ -105,7 +104,10 @@ describe('listed JSON probe: the single element carrying the target id AND the c
   })
   it('a canary in the target record own scalar list, or in a child listed under the target element, still binds', () => {
     assert.equal(listedRead({ id: ITEM, tags: [CANARY] }), 'effect_policy_open')
-    assert.equal(listedRead([{ id: ITEM, kids: [{ id: 'k1c0ffee', v: CANARY }] }]), 'effect_policy_open')
+    assert.equal(
+      listedRead([{ id: ITEM, kids: [{ id: 'k1c0ffee', v: CANARY }] }]),
+      'effect_policy_open',
+    )
   })
 })
 
@@ -129,7 +131,10 @@ describe('listed JSON probe: the canary on another record never binds the target
     assert.equal(listedRead({ items: body }), 'effect_policy_open')
   })
   it('an id-less canary element beside the target id on another element rejects', () => {
-    assert.equal(listedRead([{ id: ITEM, title: 'Untitled' }, { title: CANARY }]), 'effect_policy_open')
+    assert.equal(
+      listedRead([{ id: ITEM, title: 'Untitled' }, { title: CANARY }]),
+      'effect_policy_open',
+    )
   })
   it('a probe of a prober-owned object listing the canary never binds the victim object', () => {
     const own = jsonEx('att_own', 1, PROBER, 'POST', '/api/items', 201, { id: 'own55d1e' }, {})

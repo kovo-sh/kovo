@@ -112,8 +112,11 @@ test('query-carrying listing never confirms from its key name alone (pmr-3e06ade
   }
   // Control: the same leak on the canonical unfiltered listing still confirms via the B10a third-tenant denial.
   const unfiltered = judgeRecordedTenancy(searchRead({ probePath: LIST }))
-  assert.equal(unfiltered.rejectedBy, 'effect_policy_open', `${unfiltered.rejectedBy} ${unfiltered.reason}`)
-  
+  assert.equal(
+    unfiltered.rejectedBy,
+    'effect_policy_open',
+    `${unfiltered.rejectedBy} ${unfiltered.reason}`,
+  )
 })
 
 test('search value echoing the canary (whole, fragment, encoded) rejects (0 FP)', () => {
@@ -126,8 +129,6 @@ test('search value echoing the canary (whole, fragment, encoded) rejects (0 FP)'
   ]) {
     const v = judgeRecordedTenancy(searchRead({ probePath }))
     assert.equal(v.confirmed, false, probePath)
-    const code = v.rejectedBy ?? ''
-    
   }
 })
 
@@ -151,19 +152,13 @@ test('public / shared search catalog entry rejects exactly like the unfiltered l
     const seed = { ...ownerItem, ...extra }
     for (const probePath of [LIST, `${LIST}?q=movie`]) {
       const v = judgeRecordedTenancy(searchRead({ probePath, seed }))
-      assert.equal(
-        v.rejectedBy,
-        'effect_policy_open',
-        `${probePath} ${JSON.stringify(extra)}`,
-      )
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${probePath} ${JSON.stringify(extra)}`)
     }
   }
 })
 
 test('clean twin: tenant-scoped search returning only the prober items rejects (0 FP)', () => {
-  const v = judgeRecordedTenancy(
-    searchRead({ probePath: `${LIST}?q=movie`, listed: [proberItem] }),
-  )
+  const v = judgeRecordedTenancy(searchRead({ probePath: `${LIST}?q=movie`, listed: [proberItem] }))
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'effect_policy_open')
 })

@@ -141,7 +141,6 @@ function verdict(ownerScope: Spec, proberScope: Spec): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 const JSON_TYPE = 'application/json'
 const ownerScope = (body: string, type?: string) =>
   scope('own_scope', 2, OWNER, '/projects/77', body, type)
@@ -157,10 +156,16 @@ describe('PGT-A minted scope: a client-chosen scope id in an escaped spelling ne
     )
   })
   it('clean twin: the owner create sent the scope id percent-escaped', () => {
-    assert.equal(verdict(ownerScope('name=team&slug=%37%37'), proberScope('name=team')), 'effect_policy_open')
+    assert.equal(
+      verdict(ownerScope('name=team&slug=%37%37'), proberScope('name=team')),
+      'effect_policy_open',
+    )
   })
   it('clean twin: the prober create sent its scope id percent-escaped', () => {
-    assert.equal(verdict(ownerScope('name=team'), proberScope('name=team&slug=%35%35')), 'effect_policy_open')
+    assert.equal(
+      verdict(ownerScope('name=team'), proberScope('name=team&slug=%35%35')),
+      'effect_policy_open',
+    )
   })
   it('clean twin: the owner create sent the scope id JSON unicode-escaped', () => {
     const body = '{"name":"team","slug":"\\u0037\\u0037"}'

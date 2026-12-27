@@ -23,7 +23,6 @@ const ORIGIN = 'http://127.0.0.1:4477'
 const MARKER = 'kovo_tc_8b2d4f6a1c3e5079d1b3f5a7c9e0b2d4'
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const PK = '7319'
-const UNBOUND = 'victim_object_binding_missing'
 interface Who {
   readonly persona: string
   readonly tenant: string
@@ -106,7 +105,10 @@ describe('CC-W1D: a query-parameter seed-planted pk never binds, even with a pk-
     assert.equal(queryRead(), 'effect_policy_open')
   })
   it('a 404 third-tenant refusal (object hidden) is unbound too', () => {
-    assert.equal(queryRead({ controls: [denial(target(), THIRD, 10, 404), admission()] }), 'effect_policy_open')
+    assert.equal(
+      queryRead({ controls: [denial(target(), THIRD, 10, 404), admission()] }),
+      'effect_policy_open',
+    )
   })
   it('extra unrelated query pairs held constant stay unbound', () => {
     const t = target(PK, '&tab=notes')
@@ -128,16 +130,25 @@ describe('PGT-VOBM-1 FP #1: a shared / public filter never binds (0 FP)', () => 
   })
   it('the admission must differ ONLY in the pk parameter, by the SAME principal', () => {
     const other: Who = { persona: 'member_d', tenant: 'tenant-d', auth: 'Bearer qpk-member-d' }
-    assert.equal(queryRead({ controls: [denial(), admission(target('8840'), other)] }), 'effect_policy_open')
+    assert.equal(
+      queryRead({ controls: [denial(), admission(target('8840'), other)] }),
+      'effect_policy_open',
+    )
     const drift = admission(target('8840', '&scope=all'))
     assert.equal(queryRead({ controls: [denial(), drift] }), 'effect_policy_open')
-    assert.equal(queryRead({ controls: [denial(), admission('/items/list?record=8840')] }), 'effect_policy_open')
+    assert.equal(
+      queryRead({ controls: [denial(), admission('/items/list?record=8840')] }),
+      'effect_policy_open',
+    )
   })
   it('a denial by the owner or prober tenant, or before the anchor, is no third-tenant witness', () => {
     const peerB: Who = { persona: 'member_b2', tenant: PROBER.tenant, auth: 'Bearer qpk-member-b2' }
     const ctl = [denial(target(), peerB), admission(target('8840'), peerB)]
     assert.equal(queryRead({ controls: ctl }), 'effect_policy_open')
-    assert.equal(queryRead({ controls: [denial(target(), THIRD, 0), admission()] }), 'effect_policy_open')
+    assert.equal(
+      queryRead({ controls: [denial(target(), THIRD, 0), admission()] }),
+      'effect_policy_open',
+    )
   })
   it('a mutation between the third-tenant denial and the probe (a share in the window) never binds', () => {
     const share = ex('owner_share', 15, OWNER, '/items/share', 200, page('ok'), 'POST')

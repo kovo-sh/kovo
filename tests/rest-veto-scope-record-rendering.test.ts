@@ -10,13 +10,13 @@ import {
   softReplyBeside,
   withAbsentTrio,
 } from '../scripts/lib/clean-twin-mutators-r305-be-anon-record-rendering.mts'
-import {
-  hasPublicAccessVeto,
-  publicVetoCode,
-} from '../src/server/kernel/fact-graph/predicates.ts'
+import { hasPublicAccessVeto, publicVetoCode } from '../src/server/kernel/fact-graph/predicates.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/shared-authz-bedrock.ts'
-import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import type {
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { stampHostOrderBySeq } from './helpers/tenancy-exchange-map.ts'
 
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'

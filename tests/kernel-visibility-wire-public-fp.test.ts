@@ -15,7 +15,6 @@ const CANARY = 'kovo_tc_9a4e2c7f1b8d3e6a0c5f2b9d4e1a7c38'
 const ORIGIN = 'http://127.0.0.1:4471'
 const OBJ = 'fd_q7w2'
 const TARGET = `/api/v1/folders/${OBJ}`
-const SHARED = 'victim_anchor_public_or_shared'
 const TENANT: Record<string, string> = {
   owner_a: 'tenant-a',
   member_a: 'tenant-a',
@@ -131,7 +130,11 @@ test('DRV-002 TP: restricted folder option menu refutes under anon 401 + live ou
   const v = evaluate({ record: RESTRICTED })
   assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
   const notFound = evaluate({ record: RESTRICTED, outsider: { status: 404 } })
-  assert.equal(notFound.rejectedBy, 'effect_policy_open', `${notFound.rejectedBy ?? ''} ${notFound.reason}`)
+  assert.equal(
+    notFound.rejectedBy,
+    'effect_policy_open',
+    `${notFound.rejectedBy ?? ''} ${notFound.reason}`,
+  )
 })
 
 test('clean twin: a truly public / link-shared object keeps the public veto', () => {

@@ -243,20 +243,13 @@ describe('write / delete: empty-body 201 + Location victim mint', () => {
     assert.equal(mutation('delete'), 'effect_policy_open')
   })
   it('clean twins: unpersisted mutation, surviving object, or an owner readback without the canary reject', () => {
-    assert.equal(
-      mutation('write', { after: { id: LOC_ID, name: CANARY } }),
-      'effect_policy_open',
-    )
+    assert.equal(mutation('write', { after: { id: LOC_ID, name: CANARY } }), 'effect_policy_open')
     assert.equal(
       mutation('delete', { afterStatus: 200, after: { id: LOC_ID, name: CANARY } }),
       'effect_policy_open',
     )
     for (const m of ['write', 'delete'] as const)
-      assert.equal(
-        mutation(m, { before: { id: LOC_ID, name: 'other' } }),
-        'effect_policy_open',
-        m,
-      )
+      assert.equal(mutation(m, { before: { id: LOC_ID, name: 'other' } }), 'effect_policy_open', m)
   })
 })
 
@@ -383,11 +376,7 @@ describe('secondary_fk_write: empty-body 201 + Location probe', () => {
       ['client-chosen id (Slug header)', { probeReqHeaders: { slug: 'my-slug-2' } }],
     ] as const satisfies readonly (readonly [string, SfkOver])[]) {
       assert.equal(sfk(over), 'effect_policy_open', label)
-      assert.equal(
-        sfk({ ...over, afterTeam: TEAM_B }),
-        'effect_policy_open',
-        `${label}: re-homed`,
-      )
+      assert.equal(sfk({ ...over, afterTeam: TEAM_B }), 'effect_policy_open', `${label}: re-homed`)
     }
   })
   it('a per-item 207 or a typed 403 never commits', () => {

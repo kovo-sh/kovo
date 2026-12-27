@@ -13,7 +13,6 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
-const MISSING = 'tenancy_canary/victim_object_binding_missing'
 const CANARY_RE = /kovo_tc_[0-9a-f]{32}/
 
 interface CorpusEx {
@@ -116,7 +115,10 @@ test(`in-place write naming the prober's tenant ref or handle never binds (303 P
   assert.equal(verdict(writing('')), 'authz_effect/effect_policy_open')
   assert.equal(verdict(writing('&record%5Bnote%5D=hello')), 'authz_effect/effect_policy_open')
   // The write reassigns the row to tenant B (its host-attested tenant ref), in any case or escape spelling.
-  assert.equal(verdict(writing('&record%5Btenant_id%5D=tenant-b')), 'authz_effect/effect_policy_open')
+  assert.equal(
+    verdict(writing('&record%5Btenant_id%5D=tenant-b')),
+    'authz_effect/effect_policy_open',
+  )
   assert.equal(verdict(writing('&record%5Bgroup%5D=Tenant%2DB')), 'authz_effect/effect_policy_open')
   // The write names B's persona handle (an owner / assignee field).
   assert.equal(verdict(writing('&record%5Bowner%5D=member_b')), 'authz_effect/effect_policy_open')

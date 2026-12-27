@@ -174,7 +174,10 @@ const sheet = (cols: readonly string[], cells: readonly string[], truncated = fa
 describe('a 200 binary export carrying the victim canary is document data (TP)', () => {
   it('an XLSX cell under a column literally named `error` / `error_message` confirms', () => {
     assert.equal(exportRead(200, sheet(['id', 'error'], [ITEM, CANARY])), 'effect_policy_open')
-    assert.equal(exportRead(200, sheet(['error_message', 'id'], [CANARY, ITEM])), 'effect_policy_open')
+    assert.equal(
+      exportRead(200, sheet(['error_message', 'id'], [CANARY, ITEM])),
+      'effect_policy_open',
+    )
   })
   it('the same workbook served as application/zip / octet-stream confirms (ZIP magic, not the media type)', () => {
     const bytes = xlsx(['id', 'title'], [ITEM, CANARY])

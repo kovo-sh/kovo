@@ -13,7 +13,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 const ORIGIN = 'http://127.0.0.1:4466'
 const VC = 'kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579'
 const TPL = '/api/v1/templates'
-const SHARED = 'tenancy_canary/victim_anchor_public_or_shared'
 type Who = 'a' | 'b' | 'c'
 
 function ex(
@@ -111,8 +110,14 @@ test('bc21b7e9cb9f review: a markup-embedded or joined-list O_b id in a JSON str
   assert.equal(peerDerived({ baseline: html }), 'authz_effect/effect_policy_open')
   const option = [{ id: 1 }, { html: '<option value="7">quarterly</option>' }]
   assert.equal(peerDerived({ src: '7', baseline: option }), 'authz_effect/effect_policy_open')
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1,7,9' }] }), 'authz_effect/effect_policy_open')
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1 7 9' }] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerDerived({ src: '7', baseline: [{ id: 1, team: '1,7,9' }] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    peerDerived({ src: '7', baseline: [{ id: 1, team: '1 7 9' }] }),
+    'authz_effect/effect_policy_open',
+  )
   const cell = ex('cell', 45, 'b', 'GET', '/api/v1/team/board', {
     rows: "<td data-id='tpl_b7q2'>q</td>",
   })

@@ -249,7 +249,8 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
   ]) {
     const vSide = tex({ ...gqlVictimList, requestBody: vBody })
     const aSide = tex({ ...gqlAttList, requestBody: aBody, responseJson: { data: { projects: [] } } })
-    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: vSide, attackerBaselineExchange: aSide, transcript: [aSide] })).rejectedBy,
+    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: vSide, attackerBaselineExchange: aSide,
+      transcript: [aSide] })).rejectedBy,
       'effect_policy_open')
   }
   // FP 2b3 (R3-BYPASS-E/F/G + GET+body + directive-with-args in op var header): single-source GraphQL envelope + balanced parseOpVars.
@@ -268,7 +269,8 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
   ] as const) {
     const vSide = tex({ ...gqlVictimList, requestBody: vBody })
     const aSide = tex({ ...gqlAttList, method: aMethod, path: aPath, requestBody: aBody, responseJson: { data: { projects: [] } } })
-    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: vSide, attackerBaselineExchange: aSide, transcript: [aSide] })).rejectedBy,
+    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: vSide, attackerBaselineExchange: aSide,
+      transcript: [aSide] })).rejectedBy,
       'effect_policy_open')
   }
 
@@ -324,7 +326,8 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     tex({ ...gqlAttList, method: 'GET', path: `/graphql?query=${enc(multiGql)}&operationName=F&operationName=L`, requestBody: undefined, responseJson: { data: { projects: [] } } }),
     tex({ ...gqlAttList, method: 'GET', path: `/graphql?query=${enc(filtGql)}`, query: { query: plainGql }, requestBody: undefined, responseJson: { data: { projects: [] } } }),
   ]) {
-    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: gqlGetV, attackerBaselineExchange: badGet, transcript: [badGet] })).rejectedBy,
+    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: gqlGetV, attackerBaselineExchange: badGet,
+      transcript: [badGet] })).rejectedBy,
       'effect_policy_open')
   }
   // FP 2c4 (R6-BYPASS-1/2/3/3B): block-string `\"""` escape, CR `\r` comment + strict `operationName`, op directives, tRPC batch array & extra keys.

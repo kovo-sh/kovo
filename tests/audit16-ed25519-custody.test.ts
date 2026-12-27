@@ -13,17 +13,8 @@ import {
   type OrderEpochId,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { constructHostEvidence, isHostEvidence } from '../src/server/evidence-provenance.ts'
-import {
-  computeDbSnapshotDigest,
-  signHostDbRowSnapshotFact,
-  type DbRowObservation,
-  type DbOmittedTable,
-  type DbSnapshotPhase,
-  type HostDbRowSnapshotFact,
-} from '../src/server/host-db-snapshot-log.ts'
 import { mintWireEventSigningKey } from '../src/server/host-fact-hmac.ts'
 import { HostWireEventLog, type WireEvent } from '../src/server/host-wire-event-log.ts'
-import type { DbOwnerCreateSpan } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import {
   createHostVerifiedExchangeWitness,
   isHostVerifiedExchangeWitness,
@@ -76,51 +67,6 @@ describe('F4 / F5: private-field custody brands', () => {
     assert.equal(isHostEvidence(clone), false)
     assert.equal(isHostEvidence({ ...genuine }), false)
   })
-})
-
-const row = (spelling: string): DbRowObservation => ({
-  table: 'notes',
-  pk: '1',
-  presence: 'present',
-  owner: { kind: 'owned', principal: 'alice', tenant: 't-a' },
-  cells: [{ column: 'body', valueClass: 'text', value: { kind: 'text', spelling } }],
-})
-
-const signedRead = (
-  phase: DbSnapshotPhase,
-  rows: readonly DbRowObservation[],
-  omitted: { readonly omittedTables?: readonly DbOmittedTable[] } = {},
-) =>
-  signHostDbRowSnapshotFact(
-    {
-      snapshotId: `epoch-1:${phase}`,
-      epochId: 'epoch-1',
-      phase,
-      ownershipDigest: 'a'.repeat(64),
-      span: { startOrder: 1, endOrder: 2 },
-      catalogDigest: 'b'.repeat(64),
-      tables: ['notes'],
-      capture: {
-        kind: 'complete',
-        rows,
-        ...omitted,
-        rowCount: rows.length,
-        digest: computeDbSnapshotDigest(rows),
-      },
-    },
-    ROUND_KEY,
-  )
-
-const createSpan = (sPreProbe: HostDbRowSnapshotFact): DbOwnerCreateSpan => ({
-  kind: 'db_owner_create',
-  canary: 'c'.repeat(32),
-  createExchangeId: 'ex-create',
-  probeExchangeId: 'ex-probe',
-  sCreatePre: signedRead('sCreatePre', []),
-  sCreatePost: signedRead('sCreatePost', [row('owner note')]),
-  sPreProbe,
-  sPostProbe: { kind: 'read', fact: signedRead('sPostProbe', [row('owner note')]) },
-  originQuiesce: { kind: 'unquiesced' },
 })
 
 describe('F12: MACs decode only in canonical spelling', () => {

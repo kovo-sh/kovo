@@ -10,9 +10,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { hostWindowOf } from '../src/server/kernel/support/tenancy-probe-window.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
@@ -33,7 +33,8 @@ test('corpus pin: a stamped privatize beside an unstamped window rejects, its un
   assert.ok(CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'))
   for (const p of CORPUS.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
-    if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    if (p.side === 'tp')
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
     else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
@@ -75,7 +76,8 @@ test('R3-05 review pin: a mutation between two baselines stays in the window whi
   assert.ok(REVIEW.c21Pins.some(p => p.side === 'fp') && REVIEW.c21Pins.some(p => p.side === 'tp'))
   for (const p of REVIEW.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
-    if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    if (p.side === 'tp')
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
     else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
@@ -94,9 +96,33 @@ const x = (id: string, seq: number | undefined, o: Partial<TenancyCanaryExchange
     requestHeaders: {}, // an observed (empty) header plane: an unrecorded one never binds a readback
     ...o,
   }) as TenancyCanaryExchange
-const graphOf = (es: readonly TenancyCanaryExchange[]) => {
-  const g = buildOracleFactGraph(es)
-  const f = (e: TenancyCanaryExchange) =>
-    g.exchangesById.get(typeof e.seq === 'number' ? `${e.exchangeId}#${e.seq}` : e.exchangeId)!
-  return { g, f }
-}
+
+test('hostWindowOf: only an arm placed outside every cited arm leaves the window', () => {
+  const anchor = x('anchor', 1, { sentOrder: 2, doneOrder: 3 }),
+    probe = x('probe', 5, { sentOrder: 9, doneOrder: 10 }),
+    early = x('early', 0, { sentOrder: 0, doneOrder: 1 }),
+    inside = x('inside', 3, { sentOrder: 4, doneOrder: 5 }),
+    late = x('late', 9, { sentOrder: 11, doneOrder: 12 }),
+    straddle = x('straddle', 7, { sentOrder: 8, doneOrder: 11 }),
+    unstamped = x('unstamped', 8),
+    seqless = x('seqless', undefined, { sentOrder: 13, doneOrder: 14 }),
+    statusless = x('statusless', 10, { status: undefined, sentOrder: 15, doneOrder: 16 })
+  const all = [anchor, probe, early, inside, late, straddle, unstamped, seqless, statusless]
+  const g = buildOracleFactGraph(all)
+  const inWin = hostWindowOf(g, anchor, probe, probe)
+  const verdicts = Object.fromEntries(
+    [early, inside, late, straddle, unstamped, seqless, statusless].map(e => [
+      e.exchangeId,
+      inWin(e),
+    ]),
+  )
+  assert.deepEqual(verdicts, {
+    early: false,
+    inside: true,
+    late: false,
+    straddle: true, // completion seq lists it after the probe, but it was sent before the probe completed
+    unstamped: true, // mixed stamps: unplaced (fail closed)
+    seqless: true,
+    statusless: false, // the order view seals a statusless fact (status 0): placed after the probe
+  })
+})

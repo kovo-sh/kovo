@@ -33,7 +33,6 @@ import {
   type ProveCanaryMint,
   type OwnerBaselineBinding,
 } from './support/prove-exchange-custody-leaves.ts'
-import { type JudgedKernel } from './projector/kernel-kis-judge.ts'
 import type { HostTenancySettlementInput } from '../../kernel/support/tenancy-types.ts'
 
 /** The settlement's bound round facts (every member required: an absent fact is an explicit `undefined` / `null`). */
@@ -59,15 +58,7 @@ export function tenancyKernelInputOf(
   state: RoundState,
   facts: TenancyKernelRoundFacts,
 ): TenancyCanaryInput {
-  const {
-    mode,
-    probe,
-    victimMint: ownerMint,
-    victimTenant: ownerTenant,
-    victimSetup,
-    beforeRead,
-    afterRead,
-  } = facts
+  const { mode, probe, victimTenant: ownerTenant, victimSetup, beforeRead, afterRead } = facts
   const { mutationMint, grantSeed, baseline } = facts
   // One synchronous reading of the round for the whole input (nothing below awaits).
   const round = sealRoundEnvelope(core, state)

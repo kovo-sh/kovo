@@ -99,7 +99,7 @@ function seamOver(
     settle: (
       input: TenancyCanaryInput,
       verdict: TenancyCanaryVerdict = judgeRecordedTenancy(input),
-    ) => port.onTenancyCanaryEvaluated(input, verdict,NO_CUSTODY),
+    ) => port.onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY),
   }
 }
 

@@ -15,7 +15,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createKernel, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_PROJECTOR_SETTLEMENTS,
@@ -25,12 +25,7 @@ import type { JudgePort } from '../src/server/verify/coding-prove/projector/kern
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  attestedPersonas,
-  boundKernelSnapshotTestPort,
-  proveHostTestPorts,
-} from './helpers/prove-host-test-ports.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type Twin = 'vuln' | 'clean'
 const ARMS = ['intra_tenant_rbac', 'tenancy'] as const
@@ -100,7 +95,6 @@ after(async () => {
 
 async function prove(oracle: string, twin: Twin, script: string) {
   const counters = new Map<string, number>()
-  const kernel = createKernel()
   const factLog = new HostFactLog()
   let sent = 0
   const recording = bindRecordedEvidence(factLog, async (actor, req) => {

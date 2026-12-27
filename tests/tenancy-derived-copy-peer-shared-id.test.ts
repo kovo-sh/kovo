@@ -13,7 +13,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 const ORIGIN = 'http://127.0.0.1:4466'
 const VC = 'kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579'
 const TPL = '/api/v1/templates'
-const SHARED = 'tenancy_canary/victim_anchor_public_or_shared'
 type Who = 'a' | 'b' | 'c'
 
 function ex(
@@ -121,7 +120,10 @@ test('bc21b7e9cb9f: a canary-free in-tenant 2xx serving O_b id rejects the peer 
   ]
   assert.equal(peerDerived({ baseline: listed }), 'authz_effect/effect_policy_open')
   // A short numeric id listed as a record id.
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 7, name: 'quarterly' }] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerDerived({ src: '7', baseline: [{ id: 7, name: 'quarterly' }] }),
+    'authz_effect/effect_policy_open',
+  )
   // An href to O_b and an id-keyed map, on the prober's own feed after the clone.
   const href = ex('href', 45, 'b', 'GET', '/api/v1/team/feed', [{ link: `${TPL}/tpl_b7q2` }])
   assert.equal(peerDerived({ extra: [href] }), 'authz_effect/effect_policy_open')
@@ -130,5 +132,8 @@ test('bc21b7e9cb9f: a canary-free in-tenant 2xx serving O_b id rejects the peer 
   // A third teammate served the id only (no seed), in this round or run-wide.
   const teammate = ex('team', 25, 'c', 'GET', '/api/v1/team/templates', [{ id: 'tpl_b7q2' }])
   assert.equal(peerDerived({ extra: [teammate] }), 'authz_effect/effect_policy_open')
-  assert.equal(peerDerived({ prior: [{ ...teammate, exchangeId: 'prior-team' }] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerDerived({ prior: [{ ...teammate, exchangeId: 'prior-team' }] }),
+    'authz_effect/effect_policy_open',
+  )
 })

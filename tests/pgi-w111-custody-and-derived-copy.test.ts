@@ -13,7 +13,11 @@ import { describe, it } from 'node:test'
 import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { hostMinted as legacyHostMinted } from '../src/server/kernel/support/tenancy-handle-veto.ts'
 import { hostMinted } from '../src/server/kernel/support/tenancy-host-minted.ts'
-import type { HostTenancySettlementInput, TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import type {
+  HostTenancySettlementInput,
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
 import {
   judgeAnonymousPrivateRead,
@@ -21,7 +25,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
 import type { JudgePort } from '../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RunGrantIsolationCustody } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { KIS_CUSTODY_UNRECORDED } from '../src/server/verify/replay/kernel-input-custody-codec.ts'
 import {
@@ -179,7 +182,6 @@ describe('PGI W1.11-C1 (b): derived_copy never confirms, invite code or not @ker
   it('a cross-tenant clone of principal_b private template confirms (recall kept) (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(vulnerableTwin()))
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
   })
 
   it('the same clone presenting the invite code principal_b served rejects (0 FP)', () => {

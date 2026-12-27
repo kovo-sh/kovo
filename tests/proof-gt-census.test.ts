@@ -193,7 +193,10 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
     // A capsule that never recorded a ledger.
     const bound = by['prg-bound']
     assert.equal(bound.rejectReason, 'effect_policy_open')
-    assert.equal(bound.kernelReason, 'an authenticated foreign round is judged by the authz_effect core')
+    assert.equal(
+      bound.kernelReason,
+      'an authenticated foreign round is judged by the authz_effect core',
+    )
     assert.deepEqual(bound.bracket_span, { state: 'no_ledger' })
 
     const rbac = by['rbac-refused']
@@ -222,7 +225,10 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
       r.stdout,
       /autopsy \(informational\): unprovable=3 credited=1 creditedStaticPremise=0/,
     )
-    assert.match(r.stdout, /AUTOPSY prg-refused .* planted_row_custody=refused:unstamped_host_order /)
+    assert.match(
+      r.stdout,
+      /AUTOPSY prg-refused .* planted_row_custody=refused:unstamped_host_order /,
+    )
     // Telemetry never carries a recorded canary.
     assert.doesNotMatch(r.stdout + JSON.stringify(a), new RegExp(`${CANARY}|${WITNESS}`))
   })

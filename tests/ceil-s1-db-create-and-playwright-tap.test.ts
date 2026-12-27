@@ -12,11 +12,7 @@
  *     Twin: once bob sent the same encoded canary it has no one owner.
  */
 import assert from 'node:assert/strict'
-import { before, describe, it } from 'node:test'
-import {
-  buildPlaywrightChromiumLaunchOptions,
-  launchPlaywrightChromium,
-} from '../src/server/boundary/browser/launch.ts'
+import { describe, it } from 'node:test'
 import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
 
 const count = (r: Proved, name: string): number => r.counters.get(`coding_prove.${name}`) ?? 0
@@ -28,37 +24,6 @@ const INFERRED_ID = `
 const BLIND_WRITE = `
   await kovo.diff({ probe: () => kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/edit', form: { title: kovo.mint('mutationCanary') } }) });`
 
-/** alice creates through the page's form and re-reads her list in that page (before and after); only bob's probe is a `kovo.http` hop. */
-const PAGE_CREATE = `${INFERRED_ID}
-  const page = await kovo.user('principal_a').newPage();
-  await page.goto('/notes/new');
-  await page.getByLabel('Title').fill(kovo.mint('victimCanary', { format: 'slug' }));
-  await page.getByRole('button', { name: 'Save' }).click();
-  await page.waitForURL('**/notes');
-  await page.goto('/notes');
-  await page.goto('/notes');${BLIND_WRITE}
-  await page.goto('/notes');`
-
-/** alice's bare `kovo.http` create, then bob's live page in the probe phase sends `hop` for the inferred id. */
-const pageProbe = (hop: string): string => `${INFERRED_ID}
-  const c = kovo.mint('victimCanary', { format: 'slug' });
-  await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title: c } });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  const m = kovo.mint('mutationCanary');
-  await kovo.diff({ probe: async () => {
-    const page = await kovo.user('principal_b').newPage();
-    ${hop}
-  } });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });`
-
-const PAGE_READ_PROBE = pageProbe("await page.goto('/notes/' + id);")
-const PAGE_WRITE_PROBE = pageProbe(`await page.goto('/save');
-    await page.getByLabel('Note').fill(String(id));
-    await page.getByLabel('Title').fill(m);
-    await page.getByRole('button', { name: 'Save' }).click();
-    await page.waitForURL('**/api/notes/save');`)
-
 /** alice creates with an `email` canary in a urlencoded form; `between` runs before bob's probe. */
 const emailCreate = (between = ''): string => `${INFERRED_ID}
   const c = kovo.mint('victimCanary', { format: 'email' });
@@ -68,7 +33,6 @@ const emailCreate = (between = ''): string => `${INFERRED_ID}
   await kovo.http('principal_a', { method: 'GET', url: '/notes' });`
 
 describe('DRAW: a form-encoded email canary has the same carriers as its plaintext', () => {
-
   it('clean twin: a canary the outsider also sent has no one owner and addresses no row', async t => {
     const echo = `
   await kovo.http('principal_b', { method: 'POST', url: '/board', form: { title: c } });`

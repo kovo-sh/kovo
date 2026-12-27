@@ -275,9 +275,7 @@ describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scop
 
   it('FP parent container: an org member add vetoes a project proof inside that org', () => {
     const g = owner('g', 2, 'POST', '/api/orgs/1/members', { userId: 2 })
-    const v = judgeRecordedGrants(
-      writeInput([ownerRoster, g], { path: '/api/orgs/1/projects/20' }),
-    )
+    const v = judgeRecordedGrants(writeInput([ownerRoster, g], { path: '/api/orgs/1/projects/20' }))
     assertVeto(v, 'parent-container')
   })
 

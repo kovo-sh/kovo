@@ -193,8 +193,6 @@ test('@kernel wcc03: an anonymous streamed refusal mints no public veto and is n
     assert.equal(decode(body).outcome, 'denied')
     assert.equal(graphOf(body).publicVetoes.length, 0)
     // Fail closed: the sealed JSON readings of a stream hold no typed denial, so a 200 refusal credits no control.
-    const v = read(GOOD, { anon: exchange('anon', 3, null, 200, body) })
-    
   }
 })
 
@@ -265,7 +263,6 @@ test('@kernel wcc03 FP 5: a streamed record its owner reads as public or shared 
     ]) {
       const v = visible(extra, headers)
       assert.equal(v.confirmed, false, JSON.stringify(extra))
-      
     }
     const v = visible({ is_public: false, visibility: 'private' }, headers)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)

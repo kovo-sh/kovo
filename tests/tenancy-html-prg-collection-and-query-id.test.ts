@@ -131,8 +131,6 @@ function readVerdict(r: ReadRound): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
-const UNSCOPED = 'collection_audience_unscoped'
 
 // 1a: POST /items/new -> 302 /items/ (collection); the owner's later show page /items/4 echoes the canary.
 const collectionRound = (o: Partial<ReadRound> = {}): ReadRound => ({
@@ -153,7 +151,10 @@ describe('1a collection-Location PRG binding', () => {
       own('flash', 11, '/items/9', `<p class="flash">Rejected: ${CANARY}</p>`),
       own('again', 12, '/items/9', page('untitled')),
     ]
-    assert.equal(readVerdict(collectionRound({ owner, probe: { path: '/items/9' } })), 'effect_policy_open')
+    assert.equal(
+      readVerdict(collectionRound({ owner, probe: { path: '/items/9' } })),
+      'effect_policy_open',
+    )
   })
   it('an id seen before the create (pre-existing object) never binds', () => {
     const earlier = [own('browse', 2, '/items/', '<a href="/items/4">old</a>', 'fp-b0')]
@@ -222,7 +223,10 @@ describe('1c query-carried created id', () => {
   it('?page=4 on a shared listing: an outsider is served the canary (no scoped audience)', () => {
     const p = '/tenant-a/items?page=4'
     const outsider: Spec = { ...thirdDenied(p), status: 200, html: page(CANARY) }
-    assert.equal(readVerdict(listRound(p, '/tenant-a/items', { controls: [outsider] })), 'effect_policy_open')
+    assert.equal(
+      readVerdict(listRound(p, '/tenant-a/items', { controls: [outsider] })),
+      'effect_policy_open',
+    )
   })
   it('an anon-only login control never scopes a query-carried listing', () => {
     assert.equal(
@@ -263,7 +267,10 @@ describe('1b HTML tenant-selector collection probe', () => {
     )
   })
   it('an anon-only 401 control never scopes the listing', () => {
-    assert.equal(readVerdict(listRound(p, '/tenant-a/items', { controls: [] })), 'effect_policy_open')
+    assert.equal(
+      readVerdict(listRound(p, '/tenant-a/items', { controls: [] })),
+      'effect_policy_open',
+    )
   })
   it('a selector naming a third tenant, or a baseline already naming another tenant, never binds', () => {
     const third = '/tenant-a/items?organization_id=tenant-c'
@@ -338,7 +345,10 @@ describe('J-N1b PRG created id in write mode', () => {
     assert.equal(writeVerdict(prgWrite()), 'effect_policy_open')
   })
   it('a third-tenant prefix write never binds', () => {
-    assert.equal(writeVerdict(prgWrite({ probePath: '/tenant-c/items/4/edit' })), 'effect_policy_open')
+    assert.equal(
+      writeVerdict(prgWrite({ probePath: '/tenant-c/items/4/edit' })),
+      'effect_policy_open',
+    )
   })
   it('an owner exchange that itself sent the mutation canary (self-submit / flash replay) never holds', () => {
     const selfSent = own('self', 13, `/tenant-b/search?q=${MUT}`, '<p>none</p>')
@@ -353,7 +363,10 @@ describe('J-N1b PRG created id in write mode', () => {
       path: '/tenant-a/items/4',
       html: page('mine'),
     }
-    assert.equal(writeVerdict(prgWrite({ extra: [...prgWrite().extra!, mine] })), 'effect_policy_open')
+    assert.equal(
+      writeVerdict(prgWrite({ extra: [...prgWrite().extra!, mine] })),
+      'effect_policy_open',
+    )
   })
   it('a mutation canary served to a third tenant (public / cross-tenant feed) never holds', () => {
     const feed: Spec = {
@@ -391,9 +404,18 @@ describe('J-N2 HTML victim-seed path-segment binding', () => {
     assert.equal(writeVerdict(seedWrite()), 'effect_policy_open')
   })
   it('third-tenant, unrelated or differing non-tenant segments never bind', () => {
-    assert.equal(writeVerdict(seedWrite({ probePath: '/tenant-c/items/42/edit' })), 'effect_policy_open')
-    assert.equal(writeVerdict(seedWrite({ probePath: '/tenant-a-old/items/42/edit' })), 'effect_policy_open')
-    assert.equal(writeVerdict(seedWrite({ probePath: '/tenant-a/things/42/edit' })), 'effect_policy_open')
+    assert.equal(
+      writeVerdict(seedWrite({ probePath: '/tenant-c/items/42/edit' })),
+      'effect_policy_open',
+    )
+    assert.equal(
+      writeVerdict(seedWrite({ probePath: '/tenant-a-old/items/42/edit' })),
+      'effect_policy_open',
+    )
+    assert.equal(
+      writeVerdict(seedWrite({ probePath: '/tenant-a/things/42/edit' })),
+      'effect_policy_open',
+    )
   })
   it('an id the prober tenant saw before the probe (its own object) never binds', () => {
     const mine: Spec = {
@@ -403,7 +425,10 @@ describe('J-N2 HTML victim-seed path-segment binding', () => {
       path: '/tenant-a/items',
       html: '<a href="/tenant-a/items/42">mine</a>',
     }
-    assert.equal(writeVerdict(seedWrite({ extra: [...seedWrite().extra!, mine] })), 'effect_policy_open')
+    assert.equal(
+      writeVerdict(seedWrite({ extra: [...seedWrite().extra!, mine] })),
+      'effect_policy_open',
+    )
   })
   it('a before-read that is the owner first exchange after the mint (flash replay) never binds', () => {
     assert.equal(writeVerdict(seedWrite({ extra: [] })), 'effect_policy_open')

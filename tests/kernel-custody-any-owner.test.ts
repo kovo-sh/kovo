@@ -158,7 +158,6 @@ const sig = (input: TenancyCanaryInput): string => {
 const round = (xs: readonly CorpusEx[], opts?: RoundOpts): string => sig(inputOf(xs, opts))
 const swap = (xs: readonly CorpusEx[], id: string, next: CorpusEx): CorpusEx[] =>
   xs.map(x => (x.id === id ? next : x))
-const SAME_TENANT = 'same_tenant_not_cross_tenant'
 
 test('TP: an admin-held planted secret the server withholds from a member leaks on another member route', () => {
   assert.equal(round(heldRound()), 'effect_policy_open')
@@ -366,10 +365,7 @@ test('R3-05 FP: a value another non-holder is served on any operation is shared,
   assert.equal(round([setup!, peerExport, view!, prb!, anon!]), 'effect_policy_open')
   assert.equal(round([setup!, view!, prb!, anon!, peerExport]), 'effect_policy_open')
   // Clean twin: the same round without the third member's sighting confirms.
-  assert.equal(
-    round(pin.exchanges.filter(x => x.persona !== 'member_c')),
-    'effect_policy_open',
-  )
+  assert.equal(round(pin.exchanges.filter(x => x.persona !== 'member_c')), 'effect_policy_open')
 })
 
 test('R3-05 FP: a later holder 2xx on the confining operation that withholds the value is no tier confinement', () => {

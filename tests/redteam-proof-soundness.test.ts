@@ -22,7 +22,6 @@ import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import test from 'node:test'
 import {
-  createKernel,
   type HostCanaryMintRecord,
   type IntraTenantRbacExchange,
   type TenancyCanaryExchange,
@@ -68,7 +67,6 @@ import {
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
-const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4400'
 const VICTIM_CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const MUT_CANARY = 'kovo_tc_2b9e4d7a1c6f3e8b5a0d9c2f7e4b1a6d'

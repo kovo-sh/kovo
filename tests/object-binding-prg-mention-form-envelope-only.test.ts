@@ -27,7 +27,6 @@ const HOST = '127.0.0.1:4417'
 const CANARY = 'kovo_tc_9a1c5e7b3d2f40a8b6c4e1d9f7a3b5c2'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'owner' }
 const PEER = { persona: 'principal_a', tenant: 'tenant-a', role: 'owner' }
-const UNBOUND = 'victim_object_binding_missing'
 const SHOW = '/en/123/notes/77/'
 
 type Actor = typeof OWNER

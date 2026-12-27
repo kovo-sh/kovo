@@ -13,7 +13,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { dataPayloadContainsCanary, dataPayloadMayContainCanary, hasEmptyQuery, hasEmptyReqBody, rawResponseContainsCanary, responseCanaryPresence, targetsExactObject } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
+import {
+  dataPayloadContainsCanary,
+  dataPayloadMayContainCanary,
+  hasEmptyQuery,
+  hasEmptyReqBody,
+  rawResponseContainsCanary,
+  responseCanaryPresence,
+  targetsExactObject,
+} from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 

@@ -173,13 +173,16 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
       const label = JSON.stringify({ d: p.drop, m: p.moveAfter, r: p.replace })
       const v = verdictOf(p)
       if (p.side === 'tp') {
-        assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+        assert.equal(
+          v.rejectedBy,
+          'effect_policy_open',
+          `${label}: ${v.rejectedBy ?? ''} ${v.reason}`,
+        )
         continue
       }
       assert.equal(v.confirmed, false, label)
       if (p.expectedRejectedBy)
         assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-
     }
   })
 
@@ -194,7 +197,11 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
       ['prefix bounce', bounce],
     ] as const) {
       const r = verdictOf({ ...v, side: 'tp' })
-      assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
+      assert.equal(
+        r.rejectedBy,
+        'effect_policy_open',
+        `${label}: ${r.rejectedBy ?? ''} ${r.reason}`,
+      )
     }
     // Absent owner 2xx on the exact URL: no pair at all.
     const noOwner = verdictOf({ ...sink, drop: ['victim_team_read'] })
@@ -241,7 +248,6 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
     for (const drop of [[], ['attacker_own_team_read'], ['attacker_team_create']]) {
       const r = verdictOf({ side: 'fp', drop })
       assert.equal(r.confirmed, false, JSON.stringify(drop))
-      
     }
   })
 
@@ -282,7 +288,11 @@ describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie nam
   it('positive: flash / state cookie + post-denial live own read + no later prober 2xx leak confirms (now an open policy, Tier 2)', () => {
     for (const cookie of ['flash_msg=denied; Path=/', 'state_cookie=abc', 'a=1; HttpOnly']) {
       const r = verdictOf({ ...bounce(cookie), side: 'tp' })
-      assert.equal(r.rejectedBy, 'effect_policy_open', `${cookie}: ${r.rejectedBy ?? ''} ${r.reason}`)
+      assert.equal(
+        r.rejectedBy,
+        'effect_policy_open',
+        `${cookie}: ${r.rejectedBy ?? ''} ${r.reason}`,
+      )
     }
   })
 
@@ -290,7 +300,6 @@ describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie nam
     for (const cookie of ['sid=; Max-Age=0', 'flash_msg=denied; Path=/']) {
       const r = verdictOf({ ...bounce(cookie), moveAfter: undefined })
       assert.equal(r.confirmed, false, cookie)
-      
     }
   })
 
@@ -317,7 +326,11 @@ describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie nam
         attacker_teams_follow: { pathAndQuery: '/api/teams/42', body: '{"name":"Platform"}' },
       },
     })
-    assert.equal(noCookie.rejectedBy, 'effect_policy_open', `${noCookie.rejectedBy ?? ''} ${noCookie.reason}`)
+    assert.equal(
+      noCookie.rejectedBy,
+      'effect_policy_open',
+      `${noCookie.rejectedBy ?? ''} ${noCookie.reason}`,
+    )
   })
 
   it('FP pin 3: an auth-sink 302 with Set-Cookie rejects even beside a post-denial own read', () => {

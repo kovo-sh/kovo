@@ -64,7 +64,8 @@ describe('R3-05 review 4: unauth 200 alias veto, structural query aliases, and w
       } else {
         assert.equal(v.confirmed, false, `${p.id} confirmed`)
         // The pinned code is the judge's own; the effect core never names it for a credentialed round.
-        if (isAnonymousReadRound(p.input)) assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+        if (isAnonymousReadRound(p.input))
+          assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
       }
     }
   })

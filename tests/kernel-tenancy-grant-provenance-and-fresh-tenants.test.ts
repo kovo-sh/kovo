@@ -1153,7 +1153,6 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
   })
   assert.equal(preMeVerdict.confirmed, false)
   assert.equal(preMeVerdict.rejectedBy, 'effect_policy_open')
-  
 
   // Unit: anchor committed write before `me` must still veto `prober_identity_in_anchor` even when attested.
   assert.deepEqual(veto([setup({ reviewer: PROBER_ID }), me, probe], { attestation: ATTESTED }), {
@@ -1222,7 +1221,6 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
   })
   assert.equal(filterVerdict.confirmed, false)
   assert.equal(filterVerdict.rejectedBy, 'effect_policy_open')
-  
 
   // 3. I2: in-window owner write on DOC minting TOKEN must still veto when probe itself also carries `?pass=TOKEN`
   //    (both directly at the provenance unit layer and end-to-end when the write sits in `priorRunGrants` alongside a
@@ -1300,7 +1298,6 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
   })
   assert.equal(passVerdict.confirmed, false)
   assert.equal(passVerdict.rejectedBy, 'effect_policy_open')
-  
 
   // 4. Write mode with BOTH victimSetupExchange and beforeReadExchange aligns anchor with beforeReadExchange
   //    (prober identity in beforeReadExchange vetoes as `prober_identity_in_anchor`), and percent-encoded request headers decode.
@@ -1372,7 +1369,6 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
   })
   assert.equal(writeBothVerdict.confirmed, false)
   assert.equal(writeBothVerdict.rejectedBy, 'effect_policy_open')
-  
 
   const colonId = 'usr:Bq7Xk2Lm9Pz4'
   const hdrAnchor: TenancyCanaryExchange = {
@@ -1408,7 +1404,6 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
   })
   assert.equal(hdrVerdict.confirmed, false)
   assert.equal(hdrVerdict.rejectedBy, 'effect_policy_open')
-  
 })
 
 test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, write-mode pre-anchor I2, opaque probe I2, and run-scope proof-bound H2 fail closed', () => {

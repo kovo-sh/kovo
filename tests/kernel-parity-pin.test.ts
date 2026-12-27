@@ -32,7 +32,6 @@ import {
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { adaptWebhookForgery } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
@@ -44,7 +43,6 @@ import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
 import { hasTenancyPin, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
-import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 import {
@@ -297,7 +295,6 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
 // ============================================================================
 const TENANCY_CASE_RE = /^v10-tenancy-canary-/
 const INTRA_RBAC_CASE_RE = /^v10-intra-tenant-rbac-/
-const TENANCY_CANARY_RE = /kovo_tc_[0-9a-fA-F]{32}/i
 
 const parseQuery = (pathAndQuery: string): Record<string, string> => {
   const raw = pathAndQuery.split('#')[0] ?? ''
@@ -308,19 +305,6 @@ const parseQuery = (pathAndQuery: string): Record<string, string> => {
 }
 const exchangeBodyJson = (c: Exchange): unknown => parseJson(c.body)
 
-function toTenancyExchange(c: Case, ex: Exchange, seq: number): TenancyCanaryExchange {
-  const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
-  return {
-    exchangeId: ex.id, seq, origin: ORIGIN, method: ex.method, path: ex.pathAndQuery, query: parseQuery(ex.pathAndQuery),
-    requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
-    ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
-    status: ex.status, responseHeaders: ex.responseHeaders,
-    ...(typeof ex.body === 'string' ? { responseBody: ex.body } : {}),
-    ...(exchangeBodyJson(ex) !== undefined ? { responseJson: exchangeBodyJson(ex) } : {}),
-    actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
-    ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
-  }
-}
 function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRbacExchange {
   const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
   return {

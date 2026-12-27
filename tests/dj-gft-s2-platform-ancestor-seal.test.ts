@@ -127,7 +127,9 @@ function relationOf(personas: readonly CodingProvePersonaInfo[], owner: string, 
     const p = personas.find(x => x.id === id)!
     return { actorPersona: p.id, actorTenant: p.tenant ?? null, actorRole: p.role ?? null }
   }
-  const edges = personas.flatMap(p => (p.tenant ? [{ tenant: p.tenant, parentTenant: p.parentTenant }] : []))
+  const edges = personas.flatMap(p =>
+    p.tenant ? [{ tenant: p.tenant, parentTenant: p.parentTenant }] : [],
+  )
   const hierarchy = buildTenantHierarchyAttestation(edges)
   const claim = { sameTenantPeer: 'not_claimed' } as const
   const relation = assessTenantBoundaryRelation(actor(owner), actor(reader), claim, hierarchy)
@@ -214,7 +216,12 @@ const adminIn = (tenantRef: string, parentTenantRef?: string): Declared => ({
 
 describe('DJ-GFT S3 tenant-scoped TPs stay confirmed', () => {
   it('a tenant-scoped admin of a sibling tenant reads the owner note: confirmed (now an open policy, Tier 2)', async t => {
-    const { out, relation, hierarchy } = await proveRead(t, [OWNER_B, ADMIN_A], 'owner_b', 'admin_a')
+    const { out, relation, hierarchy } = await proveRead(
+      t,
+      [OWNER_B, ADMIN_A],
+      'owner_b',
+      'admin_a',
+    )
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(relation.kind, 'cross_tenant')
     assert.deepEqual(hierarchy, UNATTESTED_TENANT_HIERARCHY, 'no parent edge declared')
@@ -309,7 +316,10 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_tenant_ancestor', () => 
     const { out, relation, hierarchy } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     rejects(relation, 'prober_tenant_ancestor')
-    assert.deepEqual(hierarchy.kind === 'sealed' && hierarchy.parentsOf.get('branch-b'), ['hq-a', 'hq-z'])
+    assert.deepEqual(hierarchy.kind === 'sealed' && hierarchy.parentsOf.get('branch-b'), [
+      'hq-a',
+      'hq-z',
+    ])
   })
 
   it('raw Acme_Corp / HQ_Org labels normalize: an hq_org prober rejects', async t => {

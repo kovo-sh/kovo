@@ -14,12 +14,17 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type AddressInfo, type Socket } from 'node:net'
 import { test } from 'node:test'
+import { parseGraphqlDocument } from '../src/server/protocol/codecs/graphql.ts'
+import { isReadOnlyGraphqlPost } from '../src/server/protocol/graphql-document-ops.ts'
 import { defaultWsTransport } from '../src/server/boundary/transport/broker-ws.ts'
 import { runGraphqlWsExchange } from '../src/server/boundary/transport/ws-broker.ts'
 import { classifyNextActionResponse } from '../src/server/core/http/next-flight.ts'
-import { parseGraphqlDocument } from '../src/server/protocol/codecs/graphql.ts'
-import { isReadOnlyGraphqlPost } from '../src/server/protocol/graphql-document-ops.ts'
-import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta, type ProtocolRequestInput } from '../src/server/protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  decodeRequestArgsMeta,
+  type ProtocolRequestInput,
+} from '../src/server/protocol/operation-ir.ts'
 import { planProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -486,4 +491,28 @@ test('batch answers: under-arity and JSON-RPC id mismatch fail closed; complete 
   const arr = `/api/trpc/a.get,b.get?batch=1&input=${encodeURIComponent('[{"id":"1"},{"id":"2"}]')}`
   const arrReq: ProtocolRequestInput = { origin: ORIGIN, method: 'GET', path: arr }
   assert.equal(decodeRequestArgsMeta(arrReq, decodeProtocolRequest(arrReq)).decodeSucceeded, false)
+})
+
+test('graphql: operation / fragment-definition directives parse; the arg view still fails closed', () => {
+  const live = 'query L @live { projects { id name } }'
+  const cached = 'query Q { ...F } fragment F on Query @cached(ttl: 5) { projects { id } }'
+  assert.ok(parseGraphqlDocument(live))
+  assert.ok(parseGraphqlDocument(cached))
+  const post = (query: string) =>
+    isReadOnlyGraphqlPost({ path: '/graphql', body: JSON.stringify({ query }) })
+  assert.equal(post(live), true)
+  assert.equal(post('mutation M @live { del { id } }'), false)
+  const req = (query: string): ProtocolRequestInput => ({
+    origin: ORIGIN,
+    method: 'POST',
+    path: '/graphql',
+    body: { query },
+  })
+  // R6-BYPASS-3: opaque definition directives may filter invisibly -> args are never vouched for.
+  for (const q of [live, cached]) {
+    assert.equal(
+      decodeRequestArgsMeta(req(q), decodeProtocolRequest(req(q))).decodeSucceeded,
+      false,
+    )
+  }
 })

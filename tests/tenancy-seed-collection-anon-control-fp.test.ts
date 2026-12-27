@@ -115,7 +115,6 @@ test('cross-tenant listing leak with a named third-tenant 403 / 404 on the same 
     const third = ex('third', 5, THIRD, 'GET', status, { error: 'denied' })
     const v = judgeRecordedTenancy(listingRead({ controls: [third] }))
     assert.equal(v.rejectedBy, 'effect_policy_open', `${status}: ${v.reason}`)
-    
   }
 })
 
@@ -145,7 +144,10 @@ test('R3-05 review: another outsider served the listing with the canary vetoes a
   }
   // An outsider served the listing WITHOUT the victim canary is consistent with a scoped audience (0 FN).
   const scoped = ex('fourth', 6, FOURTH, 'GET', 200, [])
-  assert.equal(judgeRecordedTenancy(listingRead({ controls: [third, scoped] })).rejectedBy, 'effect_policy_open')
+  assert.equal(
+    judgeRecordedTenancy(listingRead({ controls: [third, scoped] })).rejectedBy,
+    'effect_policy_open',
+  )
 })
 
 test('R3-05 review: login-gate, credential-less, context-drifted, or prober-borrowed third controls never scope the audience', () => {

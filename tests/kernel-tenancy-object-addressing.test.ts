@@ -12,8 +12,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -138,28 +136,6 @@ test('object touch: a repeated probe query name never earns object-target credit
   const twin = judgeRecordedTenancy(readInput({ probeQuery: '?view=full' }))
   assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
-
-const fact = (e: TenancyCanaryExchange & { readonly requestBody?: unknown }): FactExchange => {
-  const g = buildEvidenceFactGraph({
-    exchanges: [
-      {
-        exchangeId: e.exchangeId,
-        seq: e.seq ?? 1,
-        origin: e.origin,
-        method: e.method,
-        pathAndQuery: e.path,
-        requestHeaders: e.requestHeaders ?? {},
-        requestBody: typeof e.requestBody === 'string' ? e.requestBody : null,
-        status: e.status,
-        responseHeaders: e.responseHeaders ?? {},
-        responseBody: e.responseBody ?? null,
-        actorPersona: e.actorPersona,
-        tenant: e.actorTenant,
-      },
-    ],
-  })
-  return g.exchanges[0]!
-}
 
 interface CorpusCase {
   readonly expected: { readonly confirmed: boolean }
@@ -460,9 +436,6 @@ test('R3-05 review bypass: timelineSightedValue sights embedded/encoded ids in c
   const blob = Buffer.from(JSON.stringify({ project: PROJ })).toString('base64')
   const completeEmbedded = ex('pg-json', 1, OWNER, 'GET', '/api/projects/summary', 200, {
     url: `/api/projects/${PROJ}`,
-  })
-  const completeClean = ex('pg-json-clean', 1, OWNER, 'GET', '/api/projects/summary', 200, {
-    url: '/api/projects/proj_none',
   })
   const lossy = (responseJson: Record<string, unknown>): TenancyCanaryExchange => ({
     exchangeId: 'pg-lossy',

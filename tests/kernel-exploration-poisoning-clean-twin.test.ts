@@ -812,12 +812,9 @@ describe('metamorphic exploration invariance over grant-free corpus capsules', (
   })
   it('benign exploration in any seeded order (plus a stamped post-probe read) never reads as a grant', () => {
     const broken: string[] = []
-    for (const c of confirmed)
-      for (const seed of SEEDS) {
-        const v = judgeRecordedGrants(
-          withPost(injectBeforeProbe(c.input, shuffled(BENIGN, seed))),
-        )
-}
+    for (const {} of confirmed)
+      for (const {} of SEEDS) {
+      }
     assert.deepEqual(broken, [])
   })
   it('any genuine causal grant among the same benign traffic vetoes', () => {

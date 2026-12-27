@@ -26,8 +26,12 @@ import {
   captureTenancyCanarySnapshot,
   hydrateTenancyCanaryInput,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { pinnedCase, pinnedLiveSignature,
-  pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import {
+  pinnedCase,
+  pinnedLiveSignature,
+  pinnedVerdict,
+  pinSignature,
+} from './helpers/pinned-case-variant.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const FP = 'r305-p46-cross-fork-seeded-invite-redeemed-fp'
@@ -121,7 +125,7 @@ describe('P46 corpus pins', () => {
     const v = pinnedVerdict(pinnedCase(FP))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-      assert.equal(pinnedLiveSignature(pinnedCase(FP)), pinSignature(FP).signature)
+    assert.equal(pinnedLiveSignature(pinnedCase(FP)), pinSignature(FP).signature)
   })
   it('the inert catalog read of pre-held words confirms', () => {
     const v = pinnedVerdict(pinnedCase(TP))

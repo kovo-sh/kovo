@@ -13,8 +13,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -373,11 +371,7 @@ test('created id write/delete clean twins: a caller-scoped handler never confirm
   const foreignRecord = judgeRecordedTenancy(
     mutationInput({ after: { uid: 'Zr81kqP0', title: MUTATION } }),
   )
-  assert.equal(
-    foreignRecord.rejectedBy,
-    'effect_policy_open',
-    foreignRecord.reason,
-  )
+  assert.equal(foreignRecord.rejectedBy, 'effect_policy_open', foreignRecord.reason)
   const del = judgeRecordedTenancy(
     mutationInput({ mode: 'delete', afterStatus: 200, after: { uid: CREATED_UID, title: CANARY } }),
   )

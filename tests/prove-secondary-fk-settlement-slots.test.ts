@@ -13,7 +13,6 @@ import {
   type SecondaryFkBindingRejection,
   type SecondaryFkSettlementPlan,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   exchangeId: 'x',
@@ -122,7 +121,7 @@ describe('secondary_fk_write settlement slot binding', () => {
 
   it('rejects a missing victim setup', () => {
     const r = planSecondaryFkSettlement({
-        exchanges: [denial, probe],
+      exchanges: [denial, probe],
       adopted: [],
       fkLeafPath: ['view_id'],
     })

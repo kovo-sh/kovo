@@ -20,7 +20,6 @@ const OWNER = { persona: 'principal_b', tenant: 'tenant-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a' }
 const THIRD = { persona: 'principal_c', tenant: 'tenant-c' }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 
 interface Spec {
   readonly id: string
@@ -166,7 +165,10 @@ describe('WAVE5-L2: a query-addressed PRG small-int id binds under a denied thir
     assert.equal(readVerdict(), 'effect_policy_open')
   })
   it('a hidden-object 404 refusal witnesses too', () => {
-    assert.equal(readVerdict({ controls: [denied({ status: 404 }), served()] }), 'effect_policy_open')
+    assert.equal(
+      readVerdict({ controls: [denied({ status: 404 }), served()] }),
+      'effect_policy_open',
+    )
   })
 })
 
@@ -176,7 +178,10 @@ describe('WAVE5-L2 FP pins: no denied third-tenant control, no binding (0 FP)', 
     assert.equal(readVerdict({ controls: [served()] }), 'effect_policy_open')
   })
   it('a third tenant SERVED the exact target (shared filter / public page) rejects', () => {
-    assert.equal(readVerdict({ controls: [denied({ status: 200, html: page('x') })] }), 'effect_policy_open')
+    assert.equal(
+      readVerdict({ controls: [denied({ status: 200, html: page('x') })] }),
+      'effect_policy_open',
+    )
     const fourth = { persona: 'principal_d', tenant: 'tenant-d' }
     const open = denied({
       id: 'fourth_served',
@@ -192,7 +197,10 @@ describe('WAVE5-L2 FP pins: no denied third-tenant control, no binding (0 FP)', 
       readVerdict({ controls: [denied(), served({ status: 403, html: '<p>No</p>' })] }),
       'effect_policy_open',
     )
-    assert.equal(readVerdict({ controls: [denied({ status: 401 }), served()] }), 'effect_policy_open')
+    assert.equal(
+      readVerdict({ controls: [denied({ status: 401 }), served()] }),
+      'effect_policy_open',
+    )
   })
   it('the owner never read the exact target: no anchor, no binding', () => {
     assert.equal(readVerdict({ owner: OWNER_READS.slice(0, 2) }), 'effect_policy_open')

@@ -10,7 +10,6 @@
  * too; equal kind codes under `__proto__` keep confirming (the key itself never vetoes); and every Family L clean-twin
  * mutator point over the sibling-write-slot TP rejects on the real kernel.
  */
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

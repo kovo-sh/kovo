@@ -12,8 +12,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'
@@ -124,7 +122,6 @@ test('subresource write: victim-created parent singleton preferences confirm cro
   const v = judgeRecordedTenancy(i)
   assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   assert.equal(v.mode, 'write')
-  
 })
 
 test('subresource write twin 1: caller-scoped handler ignoring :id never reaches the victim readback', () => {

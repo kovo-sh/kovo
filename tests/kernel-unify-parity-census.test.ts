@@ -13,7 +13,10 @@ import {
   readPath,
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
-import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import type {
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { isReadOnlyGraphqlRequest } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
@@ -409,7 +412,6 @@ test('collection tenancy confirmation cites the recorded third-tenant denial (no
     thirdTenant: 'third',
   })
   assert.equal(result.rejectedBy, 'effect_policy_open', fixture.id)
-  
 })
 
 test('tenancy share and visibility clean twins veto every confirmation (now an open policy, Tier 2)', () => {
@@ -420,7 +422,11 @@ test('tenancy share and visibility clean twins veto every confirmation (now an o
     anonymous: 'denied',
   }
   const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', false)
-  assert.equal(replayTenancyRead(privateRead, connection).rejectedBy, 'effect_policy_open', privateRead.id)
+  assert.equal(
+    replayTenancyRead(privateRead, connection).rejectedBy,
+    'effect_policy_open',
+    privateRead.id,
+  )
 
   const cleanTwins = [
     ['r305-tenancy-bare-access-grant-value-fp', connection, 'intervening_share_or_grant'],

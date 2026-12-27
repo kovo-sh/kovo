@@ -16,7 +16,10 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { assessUnauthClaim, assessUnauthPrivateWitness } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
+import {
+  assessUnauthClaim,
+  assessUnauthPrivateWitness,
+} from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -119,7 +122,6 @@ const sig = (input: TenancyCanaryInput): string => {
   const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
-const BASELINE_REJECT = 'tenancy_canary/missing_attacker_baseline_control'
 const peer = (stamps: Stamps): string => sig(inputOf(load(PIN), stamps, true))
 
 test('C60 peer baseline: a list sent before the victim create completed never confirms (pinned)', () => {
@@ -139,7 +141,10 @@ test('C60 peer baseline: straddling the probe or a mixed-stamp window never cred
     'tenancy_canary/effect_policy_open',
   )
   // Every other arm stamped, the baseline unstamped: the legacy seq fallback never mixes with stamps.
-  assert.equal(peer({ setup: [1, 2], prb: [5, 6], anon_same_object: [7, 8] }), 'tenancy_canary/effect_policy_open')
+  assert.equal(
+    peer({ setup: [1, 2], prb: [5, 6], anon_same_object: [7, 8] }),
+    'tenancy_canary/effect_policy_open',
+  )
   // Only the baseline stamped.
   assert.equal(peer({ peer_list: [3, 4] }), 'tenancy_canary/effect_policy_open')
 })
@@ -259,7 +264,10 @@ test('R3-05 review: delete readback rejects case-colliding, plus-vs-percent, and
     run('/api/notes/note_a49?a=1%3Bb%3D2', '/api/notes/note_a49?a=1;b=2'),
     'tenancy_canary/effect_policy_open',
   )
-  assert.equal(run('/api/notes/note_a49?view=valid', '/api/notes/note_a49?view=valid'), 'tenancy_canary/effect_policy_open')
+  assert.equal(
+    run('/api/notes/note_a49?view=valid', '/api/notes/note_a49?view=valid'),
+    'tenancy_canary/effect_policy_open',
+  )
 })
 
 /** R3-05 review: CWE-306 credit arms reject method-override, stale-generation, repeated-query, and dup-JSON denials. */

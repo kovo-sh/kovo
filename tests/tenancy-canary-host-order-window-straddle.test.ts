@@ -218,7 +218,6 @@ test('tenancy host order (delete): a victim self-delete sent after the afterRead
 
 test('tenancy host order (delete): a victim self-delete sent before the afterRead and completing after it vetoes', () => {
   // Sent at 9 (before afterRead sent at 11), completed at 14 (after afterRead done at 12): it can explain the 404.
-  
 })
 
 // ---- baseline mode (R3-05 review): attacker-baseline windows in host order -------------------------------------

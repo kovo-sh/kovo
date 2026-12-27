@@ -25,7 +25,6 @@ const MEMBER = {
   role: 'member',
   auth: 'Bearer fp-member-b',
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 function ex(
   id: string,

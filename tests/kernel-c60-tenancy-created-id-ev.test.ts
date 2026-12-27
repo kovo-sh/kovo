@@ -13,8 +13,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,

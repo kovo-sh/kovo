@@ -222,8 +222,6 @@ const assertVetoed = (out: {
   hint?: string | undefined
 }) => {
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  
-  
 }
 
 describe('R305-GRANT-01: prove host threads run-wide sibling grants into priorRunGrants', () => {
@@ -508,7 +506,6 @@ describe('R305-GRANT-02: priorRunGrantVeto is scoped to the prober and the proof
       const v = judgeRecordedTenancy(kInput(base, grants))
       assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
       assert.equal(v.rejectedBy, 'effect_policy_open')
-      
     })
   }
 
@@ -652,7 +649,11 @@ describe('R305-GRANT-04: a bare `access` connection mode is not a share/grant', 
       const run = judgeRecordedTenancy(
         kInput(GRAPHAPP, [owner('g', 5, 'POST', '/api/datasources', body)]),
       )
-      assert.equal(run.rejectedBy, 'effect_policy_open', `run-wide: ${run.rejectedBy}: ${run.reason}`)
+      assert.equal(
+        run.rejectedBy,
+        'effect_policy_open',
+        `run-wide: ${run.rejectedBy}: ${run.reason}`,
+      )
     })
   }
 })

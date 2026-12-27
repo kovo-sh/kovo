@@ -29,7 +29,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 const CANARY = 'kovo_tc_3c9e1a7f5b2d8e4c6a0f9d1b7e3c5a8f'
 const ORIGIN = 'http://127.0.0.1:4420'
 const TARGET = '/api/v1/boards/brd_s6b1'
-const SHARED = 'victim_anchor_public_or_shared'
 const PERSONAS: Record<string, { tenant: string; role: string }> = {
   owner_a: { tenant: 'tenant-a', role: 'member' },
   member_b: { tenant: 'tenant-b', role: 'member' },

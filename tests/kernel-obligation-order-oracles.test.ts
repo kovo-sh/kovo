@@ -37,7 +37,6 @@ import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import {
   evaluateUniversalImpact,
   type UniversalImpactInput,
@@ -139,14 +138,13 @@ describe('C78-W3A R3-05 review obligation-boundary pins across all four oracles 
     assert.equal(doc.id, REVIEW_CASE_ID)
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
-    for (const file of [
+    for (const {} of [
       'src/server/kernel/oracles/anti-abuse-parity.ts',
       'src/server/kernel/oracles/boundary-witness.ts',
       'src/server/kernel/oracles/conservation.ts',
       'src/server/kernel/oracles/flow-canary.ts',
       'src/server/kernel/primitives/obligation-core.ts',
     ]) {
-      
     }
   })
 
@@ -373,14 +371,13 @@ describe('C78-W3A R3-05 near-miss obligation-IR pins across all four oracles (@k
     assert.equal(doc.id, NEAR_MISS_REVIEW_CASE_ID)
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
-    for (const file of [
+    for (const {} of [
       'src/server/kernel/oracles/anti-abuse-parity.ts',
       'src/server/kernel/oracles/boundary-witness.ts',
       'src/server/kernel/oracles/conservation.ts',
       'src/server/kernel/oracles/flow-canary.ts',
       'src/server/kernel/primitives/obligation-core.ts',
     ]) {
-      
     }
   })
 
@@ -766,14 +763,13 @@ describe('C78-W3A R3-05 straddle & custody-swap obligation-IR pins across all fo
     assert.equal(doc.id, STRADDLE_REVIEW_CASE_ID)
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
-    for (const file of [
+    for (const {} of [
       'src/server/kernel/oracles/anti-abuse-parity.ts',
       'src/server/kernel/oracles/boundary-witness.ts',
       'src/server/kernel/oracles/conservation.ts',
       'src/server/kernel/oracles/flow-canary.ts',
       'src/server/kernel/primitives/obligation-core.ts',
     ]) {
-      
     }
   })
 

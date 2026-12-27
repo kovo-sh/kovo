@@ -34,7 +34,6 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../../src/server/verify/coding-prove/prove-round-state.ts'
-import { tenancyRejectFactsOf } from '../../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import {
   runTier2JudgedPass,
   type AttorneyInvocation,
@@ -225,7 +224,6 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
 
 const MOUNT_SAVE = '/en/123/analytics/save-snapshot/?next=/en/123/analytics/'
 const MOUNT_VIEW = '/en/123/analytics/view-snapshot/5/'
-const CANARY = 'kovo_tc_5f0e1d2c3b4a59687766554433221100'
 
 function recorded(over: Partial<RecordedProveExchange>): RecordedProveExchange {
   const pathAndQuery = over.pathAndQuery ?? '/'
@@ -269,7 +267,6 @@ const prgCreate = (location: string) =>
     responseHeaders: { location },
     headerCustody: { locationCount: 1, headerTruncated: false },
   })
-
 
 describe('pulse replay b: PRG next= redirect + leaf small-int id under a numeric mount prefix', () => {
   it('the created Location names the leaf object 5, never the mount prefix 123', () => {

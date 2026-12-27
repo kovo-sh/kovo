@@ -19,7 +19,6 @@ const REST_PIN = 'tests/parity/corpus/r305-p0-owner-sent-multipart-filename-6d8a
 const load = (p: string): PinnedCorpusCase =>
   JSON.parse(readFileSync(p, 'utf8')) as PinnedCorpusCase
 const KEY = 'ck_9Zp3Wq7Lm2Xv'
-const CANARY = 'kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468'
 const pinBodies = (c: PinnedCorpusCase): Record<string, string> =>
   (c.tenancyPin as { rawRequestBodies: Record<string, string> }).rawRequestBodies
 const withSetupBody = (c: PinnedCorpusCase, setup: string): PinnedCorpusCase => ({
@@ -43,7 +42,10 @@ describe('owner-sent capability veto: a GraphQL multipart part name is a princip
 
   it('recall: the keyless clone and a conventional part name (`0`) both still confirm (now an open policy, Tier 2)', () => {
     const c = load(PIN)
-    assert.equal(judgeRecordedTenancy(corpusTenancyInput(keyless(c))).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      judgeRecordedTenancy(corpusTenancyInput(keyless(c))).rejectedBy,
+      'effect_policy_open',
+    )
     const numbered = withSetupBody(c, pinBodies(c).setup!.replaceAll(KEY, '0'))
     const v = judgeRecordedTenancy(corpusTenancyInput(numbered))
     assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
@@ -54,7 +56,10 @@ describe('owner-sent capability veto: a GraphQL multipart part name is a princip
     const v = judgeRecordedTenancy(corpusTenancyInput(c))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    assert.equal(judgeRecordedTenancy(corpusTenancyInput(keyless(c))).rejectedBy, 'effect_policy_open')
+    assert.equal(
+      judgeRecordedTenancy(corpusTenancyInput(keyless(c))).rejectedBy,
+      'effect_policy_open',
+    )
   })
 
   it('rejects: a run-wide principal_b GraphQL upload naming its file part with the key (anchor carries no key)', () => {

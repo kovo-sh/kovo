@@ -12,10 +12,10 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
-import { decodeAddressPlanes, foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
+import {
+  decodeAddressPlanes,
+  foldRequestHeaders,
+} from '../src/server/kernel/support/object-address-planes.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -23,43 +23,6 @@ const ORIGIN = 'http://127.0.0.1:4611'
 const CANARY = 'kovo_tc_5d2a9e4c7b1f38a6e0c3d8b2f1a7e940'
 const HTML = 'text/html; charset=utf-8'
 const JSON_CT = 'application/json'
-const KEY = '7' as AttestedObjectId
-
-interface Arm {
-  readonly who: string | null
-  readonly tenant: string
-  readonly method: string
-  readonly target: string
-  readonly status: number
-  readonly text: string
-  readonly contentType: string
-  readonly body?: { readonly contentType: string; readonly text: string }
-}
-
-const read = (who: string, tenant: string, target: string, status: number, text: string): Arm => ({
-  who,
-  tenant,
-  method: 'GET',
-  target,
-  status,
-  text,
-  contentType: JSON_CT,
-})
-const MINT: Arm = {
-  who: 'owner',
-  tenant: 'tenant-a',
-  method: 'POST',
-  target: '/api/memos',
-  status: 201,
-  text: '{"memoId":7}',
-  contentType: JSON_CT,
-  body: { contentType: JSON_CT, text: `{"title":"${CANARY}"}` },
-}
-const HIT = `{"results":[{"memoId":7,"title":"${CANARY}"}]}`
-const EMPTY = '{"results":[]}'
-
-const html = (inner: string): string =>
-  `<!doctype html><html><head><title>t</title></head><body>${inner}</body></html>`
 
 const planesOf = (target: string, contentType: string, body: string) =>
   decodeAddressPlanes(
@@ -195,16 +158,13 @@ function formWrite(form: string, after: unknown, extra: readonly TenancyCanaryEx
 }
 
 test('G1 form write: a cross-tenant `id=<pk>` form body landing on the owner record confirms; clean twins reject', () => {
-  assert.equal(formWrite(`id=${MEMO}&title=${MUT}`, { memoId: MEMO, title: MUT }), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+  assert.equal(
+    formWrite(`id=${MEMO}&title=${MUT}`, { memoId: MEMO, title: MUT }),
+    'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+  )
   // Clean twin (W3): the after-read record never carries M.
-  
+
   // Clean twin (W3): M sits on ANOTHER record of the after-read only (two records, one key): never held.
-  const bleed = {
-    memoId: MEMO,
-    title: CANARY,
-    children: [{ memoId: 'm-other', parent: MEMO, title: MUT }],
-  }
-  
+
   // Clean twin (W1): the form names the key in two fields (no ONE selector slot), so nothing binds.
-  
 })

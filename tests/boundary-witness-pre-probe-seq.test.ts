@@ -269,7 +269,7 @@ test('corpus pins: pre- and post-probe canary entitlement each reject; the twin 
   assert.equal(c.expected.confirmed, false)
   const v = runPin(c)
   assert.equal(v.sig, 'authz_effect/effect_policy_open', v.reason)
-  
+
   // Review pin: the same transcript without the pre-probe list. The post-probe list alone still rejects.
   const post = loadPin('r305-boundary-witness-post-probe-inplace-write-fp')
   assert.equal(post.expected.confirmed, false)
@@ -279,7 +279,7 @@ test('corpus pins: pre- and post-probe canary entitlement each reject; the twin 
   )
   const p = runPin(post)
   assert.equal(p.sig, 'authz_effect/effect_policy_open', p.reason)
-  
+
   // Clean twin: both attacker sightings removed.
   const twin = structuredClone(post)
   twin.exchanges = twin.exchanges.filter(e => e.id !== 'attacker_readback')
@@ -308,7 +308,7 @@ test('review pin 2: a delete-mode post-probe trash list naming the victim note r
   )
   const v = runPin(c)
   assert.equal(v.sig, 'authz_effect/effect_policy_open', v.reason)
-  
+
   const twin = structuredClone(c)
   twin.exchanges = twin.exchanges.filter(e => e.id !== 'attacker_trash')
   const t = runPin(twin)

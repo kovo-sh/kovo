@@ -48,7 +48,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
-
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_5e2a9c7d1b4f8e3a6c0d9b2f7a1e4c86'
 const DOC_ID = 'doc_9Hq4tN2w'
@@ -139,12 +138,9 @@ function input(
   }
 }
 type Verdict = ReturnType<typeof judgeRecordedTenancy>
-const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: Verdict, from: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-  
 }
 const H2 = 'causal grant provenance unattested_cross_tenant_link list'
 
@@ -281,7 +277,6 @@ describe('live settlement: no host env flag waives the H2 pre-run link veto', ()
     it(`pre-run cross-tenant link vetoes H2 with the retracted env ${JSON.stringify(envValue)}`, async () => {
       const out = await settleWithHostEnv(true, envValue)
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      
     })
   }
   it('the lab provisioner exports no fresh-tenant producer', async () => {
@@ -330,7 +325,6 @@ describe('C10V14-P0-2 kernel: the I2 / I3 / I8 wire-grant vetoes hold on an unat
     const v = judgeRecordedTenancy(input({ transcript }))
     assert.equal(v.confirmed, false, v.reason)
     // The in-window owner write is refused before provenance runs (window mutation or causal grant), never confirmed.
-    
   })
 
   it('I8: a real run-wide invite POST still vetoes', () => {
@@ -396,7 +390,6 @@ describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
     })
     const v = judgeRecordedTenancy(input({ transcript: [dir, me(3), watch] }))
     assert.equal(v.confirmed, false, v.reason)
-    
   })
   it('owner directory read then a pre-anchor org-binding write naming the prober id vetoes', () => {
     const seat = ex('owner_seat', 0, 'owner_b', {
@@ -676,7 +669,7 @@ function persistLive(i: TenancyCanaryInput) {
     new Map<string, ResolvedPersona>(),
   )
   const verdict = judgeRecordedTenancy(i)
-  taps.onTenancyCanaryEvaluated(i, verdict,NO_RUN_GRANT_CUSTODY)
+  taps.onTenancyCanaryEvaluated(i, verdict, NO_RUN_GRANT_CUSTODY)
   assert.equal(rows.length, 1)
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')
@@ -700,6 +693,5 @@ describe('C10V14-P0-2 KIS: the host attestation never persists, so $0 replay nev
     assert.equal(isHostFreshTenantAttestation(hydrated.freshTenantAttestation), false)
     const replay = evaluateSnapshot(legacy)
     assert.equal(replay?.confirmed, false)
-    
   })
 })

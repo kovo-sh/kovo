@@ -9,8 +9,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -47,7 +45,6 @@ describe('secondary_fk_write: the prober cleans its attached row up', () => {
   const rejects = (...later: readonly TenancyCanaryExchange[]): void => {
     const v = verdict(...later)
     assert.equal(v.confirmed, false)
-    
   }
 
   test('TP twin: a list read after the created row was deleted keeps the finding (now an open policy, Tier 2)', () => {

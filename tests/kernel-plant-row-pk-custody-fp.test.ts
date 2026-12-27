@@ -64,7 +64,6 @@ const PROBER = {
 type Actor = typeof OWNER | null
 const PK = '4127'
 const OTHER_PK = '4128'
-const UNBOUND = 'victim_object_binding_missing'
 
 const page = (title: string): string =>
   `<!doctype html><html><body><main><h1>Article</h1><p>${title}</p></main></body></html>`
@@ -169,7 +168,10 @@ describe('CC-W1D: a seed-planted pk never binds an id-less HTML detail page', ()
 
 describe('planted-row pk never binds an unaddressed or foreign object (0 FP)', () => {
   it('the owner list page (pk never a path segment) still rejects victim_object_binding_missing', () => {
-    assert.equal(plantedRead({ ownerPath: '/articles/', probePath: '/articles/' }), 'effect_policy_open')
+    assert.equal(
+      plantedRead({ ownerPath: '/articles/', probePath: '/articles/' }),
+      'effect_policy_open',
+    )
     assert.equal(
       plantedRead({ ownerPath: `/articles/?page=${PK}`, probePath: `/articles/?page=${PK}` }),
       'effect_policy_open',
@@ -200,7 +202,10 @@ describe('planted-row pk never binds an unaddressed or foreign object (0 FP)', (
   it('R3-05 review: a probe on another route whose id equals the pk, or a different query, never binds', () => {
     assert.equal(plantedRead({ probePath: `/orgs/${PK}/feed/` }), 'effect_policy_open')
     assert.equal(plantedRead({ probePath: `/articles/${PK}/comments/` }), 'effect_policy_open')
-    assert.equal(plantedRead({ probePath: `/articles/${PK}/?view=${OTHER_PK}` }), 'effect_policy_open')
+    assert.equal(
+      plantedRead({ probePath: `/articles/${PK}/?view=${OTHER_PK}` }),
+      'effect_policy_open',
+    )
   })
   it('R3-05 review: a collection under a parent id equal to the pk never binds', () => {
     for (const path of [`/orgs/${PK}/articles/`, `/articles/${PK}/comments/`])
@@ -227,18 +232,27 @@ describe('C99 M1: a cross-table pk is settled by wire facts, never by the shared
   })
   it('invariant 3: another table canary on an exchange of the route template binds none', () => {
     const mate = htmlEx('owner_mate', 5, OWNER, '/articles/77/', 200, page(COMMENT_MARKER))
-    assert.equal(plantedRead({ extraLedger: [commentRow], extraExchanges: [mate] }), 'effect_policy_open')
+    assert.equal(
+      plantedRead({ extraLedger: [commentRow], extraExchanges: [mate] }),
+      'effect_policy_open',
+    )
   })
 })
 
 describe('C99 M1: composite pages, sibling pks and foreign sightings never bind (0 FP)', () => {
   it('invariant 2: the probe page also carrying another ledger canary (planted or wire-minted) binds none', () => {
     const both = page(`${MARKER} ${WIRE_MARKER}`)
-    assert.equal(plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], probeBody: both }), 'effect_policy_open')
+    assert.equal(
+      plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], probeBody: both }),
+      'effect_policy_open',
+    )
   })
   it('invariant 2: the owner anchor page also carrying another ledger canary binds none', () => {
     const both = page(`${MARKER} ${WIRE_MARKER}`)
-    assert.equal(plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], ownerBody: both }), 'effect_policy_open')
+    assert.equal(
+      plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], ownerBody: both }),
+      'effect_policy_open',
+    )
   })
   it('invariant 2: a truncated probe body (declared length mismatch) never binds', () => {
     assert.notEqual(plantedRead({ probeHeaders: { 'content-length': '65536' } }), 'confirmed')

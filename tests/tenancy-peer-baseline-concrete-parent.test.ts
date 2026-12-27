@@ -87,7 +87,6 @@ function run(c: CorpusCase): string {
   })
   return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
-const REJECT = 'tenancy_canary/missing_attacker_baseline_control'
 
 test('BH49 peer baseline: a template-equal sibling parent collection never confirms a peer IDOR', () => {
   const c = load()

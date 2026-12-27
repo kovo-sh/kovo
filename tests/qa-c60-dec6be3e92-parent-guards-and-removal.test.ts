@@ -18,80 +18,19 @@ import { describe, test } from 'node:test'
 
 import type { CitedSmallDomainTransition } from '../src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   createKernel,
   type CausalProofFacadeResult,
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
-import {
-  hostTenantHandle,
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 
 // ------------------------------------------------------------------ 1. nested audience on a served parent record
-const BIND_ORIGIN = 'http://127.0.0.1:4611'
-const CANARY = 'kovo_qa_dec6be3e92_7c1d9e'
-const LIST = 'lst3f1a9e2'
 
-interface Arm {
-  readonly id: string
-  readonly who: 'alice' | 'mallory'
-  readonly method: string
-  readonly target: string
-  readonly status: number
-  readonly request?: object
-  readonly response?: object | string
-}
-
-const SHARING = { visibility: 'private', members: ['alice'] }
-/** The owner's parent create: it sends `name` (and, when `sent`, the nested `sharing` it is then served back). */
-const parent = (sent: boolean): Arm => {
-  const request = sent ? { name: 'weekend', sharing: SHARING } : { name: 'weekend' }
-  return {
-    id: 'parent',
-    who: 'alice',
-    method: 'POST',
-    target: '/lists',
-    status: 201,
-    request,
-    response: { id: LIST, ...request },
-  }
-}
-const child: Arm = {
-  id: 'mint',
-  who: 'alice',
-  method: 'POST',
-  target: `/lists/${LIST}/items`,
-  status: 201,
-  response: { id: 'crd4m7q', list_id: LIST, text: CANARY },
-}
-const probe = (response?: object | string): Arm => ({
-  id: 'prb',
-  who: 'mallory',
-  method: 'GET',
-  target: `/lists/${LIST}`,
-  status: 200,
-  ...(response === undefined ? {} : { response }),
-})
-const readback = (response: object, status = 200): Arm => ({
-  id: 'readback',
-  who: 'alice',
-  method: 'GET',
-  target: `/lists/${LIST}`,
-  status,
-  response,
-})
 /** `leaf` nested `depth` objects deep. */
 const nest = (depth: number, leaf: object): object =>
   depth === 0 ? leaf : { layer: nest(depth - 1, leaf) }
-const MINTED = `parent_mint:${LIST}`
-const VETOED = 'vetoed:not_addressed'
 
 // ------------------------------------------------------------------ 2. uncited served prober listing on a removal
 const ORIGIN = 'https://app-a.example.test'

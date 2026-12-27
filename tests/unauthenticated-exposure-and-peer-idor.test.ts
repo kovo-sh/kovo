@@ -216,7 +216,11 @@ test('R3-05 corpus pins reject for the named witness, and each anonymous twin co
     assert.equal(sig(v), `tenancy_canary/${code}`, `${id}: ${v.reason}`)
     assert.equal(sig(run(load(id))), sig(v), `${id}: nondeterministic verdict`)
     const t = run(twin())
-    assert.equal(sig(t), isPeer ? 'tenancy_canary/effect_policy_open' : 'confirmed', `${id} twin: ${t.reason}`)
+    assert.equal(
+      sig(t),
+      isPeer ? 'tenancy_canary/effect_policy_open' : 'confirmed',
+      `${id} twin: ${t.reason}`,
+    )
   }
 })
 
@@ -360,8 +364,6 @@ test('CWE-306 FP: an anonymous probe carrying the victim credential, a write pro
 test('peer TP: equal-tier peer reads a fresh private object absent from its own list, anon denied 401 (now an open policy, Tier 2)', () => {
   const v = run(peerTp())
   assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-  
-  
 })
 
 test('peer FP: shared org resources, elevated or unequal tiers, and an absent peerIsolation claim never confirm', () => {
@@ -518,7 +520,11 @@ test('R3-05 review pins: truncated peer baseline and pre-creation tenant 404 rej
     const code = isPeer ? 'effect_policy_open' : c.tenancyCanary.rejectedBy
     assert.equal(sig(v), `tenancy_canary/${code}`, `${id}: ${v.reason}`)
     const t = run(twin())
-    assert.equal(sig(t), isPeer ? 'tenancy_canary/effect_policy_open' : 'confirmed', `${id} twin: ${t.reason}`)
+    assert.equal(
+      sig(t),
+      isPeer ? 'tenancy_canary/effect_policy_open' : 'confirmed',
+      `${id} twin: ${t.reason}`,
+    )
   }
 })
 

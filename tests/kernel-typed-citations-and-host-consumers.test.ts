@@ -154,7 +154,7 @@ describe('kernel producers: additive typed citations beside the byte-identical r
     })
     const runWide = judgeRecordedGrants(derived({}, [share('grant-9', 2)]))
     assert.equal(runWide.confirmed, false)
-    
+
     assert.deepEqual(runWide.citations, {
       exchangeIds: ['grant-9'],
       scope: 'run_wide',
@@ -212,8 +212,7 @@ describe('kernel producers: additive typed citations beside the byte-identical r
     const v = judgeRecordedTenancy(input(anonBefore))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    
-    
+
     assert.equal(v.citations, undefined)
   })
 })

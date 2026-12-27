@@ -20,7 +20,10 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { decodeBase64Ascii } from '../src/server/kernel/fact-graph/text-codecs.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { isCanonicalUnfilteredReadSingle, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import {
+  isCanonicalUnfilteredReadSingle,
+  type TenancyCanaryVerdict,
+} from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -226,28 +229,27 @@ test('peer isolation: depth-3 Relay pageInfo.hasNextPage baseline is truncated (
   const relay = (pageInfo: unknown) => ({
     data: { folders: { edges: [{ node: OWN_FOLDER }], pageInfo } },
   })
-  const reject = 'tenancy_canary/missing_attacker_baseline_control'
   assert.equal(
     sig(runCase(peerWithBaseline(relay({ hasNextPage: true, endCursor: 'Y3Vyc29yOjE=' })))),
     'authz_effect/effect_policy_open',
   )
   // BH91: a flag's polarity and an end cursor need their key names, so the last-page flag fails closed too.
-  assert.equal(sig(runCase(peerWithBaseline(relay({ hasNextPage: false })))), 'authz_effect/effect_policy_open')
-  assert.equal(sig(runCase(peerWithBaseline(relay({ endCursor: null })))), 'authz_effect/effect_policy_open')
+  assert.equal(
+    sig(runCase(peerWithBaseline(relay({ hasNextPage: false })))),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    sig(runCase(peerWithBaseline(relay({ endCursor: null })))),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 test('peer isolation (R3-05 review): a deep auxiliary array never out-counts a total; sibling-edge totalCount twin confirms', () => {
   const owners = Array.from({ length: 41 }, (_, i) => `user_${i}`)
   const masked = (total: number) => ({ total, items: [OWN_FOLDER], meta: { facets: { owners } } })
-  assert.equal(
-    sig(runCase(peerWithBaseline(masked(40)))),
-    'authz_effect/effect_policy_open',
-  )
+  assert.equal(sig(runCase(peerWithBaseline(masked(40)))), 'authz_effect/effect_policy_open')
   // BH91: a second array may itself be the collection or carry the next link, so even total = rows fails closed.
-  assert.equal(
-    sig(runCase(peerWithBaseline(masked(1)))),
-    'authz_effect/effect_policy_open',
-  )
+  assert.equal(sig(runCase(peerWithBaseline(masked(1)))), 'authz_effect/effect_policy_open')
   assert.equal(
     sig(runCase(peerWithBaseline({ items: [OWN_FOLDER], meta: { facets: {} } }))),
     'authz_effect/effect_policy_open',
@@ -257,25 +259,27 @@ test('peer isolation (R3-05 review): a deep auxiliary array never out-counts a t
       folders: { totalCount, edges: [{ node: OWN_FOLDER }], pageInfo: { hasNextPage: false } },
     },
   })
-  assert.equal(
-    sig(runCase(peerWithBaseline(relay(1)))),
-    'authz_effect/effect_policy_open',
-  )
-  assert.equal(
-    sig(runCase(peerWithBaseline(relay(5)))),
-    'authz_effect/effect_policy_open',
-  )
+  assert.equal(sig(runCase(peerWithBaseline(relay(1)))), 'authz_effect/effect_policy_open')
+  assert.equal(sig(runCase(peerWithBaseline(relay(5)))), 'authz_effect/effect_policy_open')
 })
 
 test('peer isolation: depth-3 REST meta.pagination.has_more baseline is truncated (reject); the last-page twin confirms', () => {
   const rest = (pagination: unknown) => ({
     data: { items: [OWN_FOLDER], meta: { pagination } },
   })
-  const reject = 'tenancy_canary/missing_attacker_baseline_control'
-  assert.equal(sig(runCase(peerWithBaseline(rest({ has_more: true, page: 1 })))), 'authz_effect/effect_policy_open')
+  assert.equal(
+    sig(runCase(peerWithBaseline(rest({ has_more: true, page: 1 })))),
+    'authz_effect/effect_policy_open',
+  )
   // BH91: `has_more: false` / `page: 1` read alike to `last: false` / `next_page: 1` without key names.
-  assert.equal(sig(runCase(peerWithBaseline(rest({ has_more: false, page: 1 })))), 'authz_effect/effect_policy_open')
-  assert.equal(sig(runCase(peerWithBaseline(rest({ next: null, cursor: '' })))), 'authz_effect/effect_policy_open')
+  assert.equal(
+    sig(runCase(peerWithBaseline(rest({ has_more: false, page: 1 })))),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    sig(runCase(peerWithBaseline(rest({ next: null, cursor: '' })))),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 test('peer isolation: a has-next-page marker past the registered JSON-walk depth ceiling is truncated (fail closed)', () => {
@@ -287,14 +291,25 @@ test('peer isolation: a has-next-page marker past the registered JSON-walk depth
     for (let d = markerDepth - 1; d >= 2; d -= 1) o = { [`l${d}`]: o }
     return { items: [OWN_FOLDER], meta: o }
   }
-  const reject = 'tenancy_canary/missing_attacker_baseline_control'
   const inBound = KERNEL_JSON_WALK_MAX_DEPTH - 1
-  assert.equal(sig(runCase(peerWithBaseline(deep(inBound, true)))), 'authz_effect/effect_policy_open')
+  assert.equal(
+    sig(runCase(peerWithBaseline(deep(inBound, true)))),
+    'authz_effect/effect_policy_open',
+  )
   // BH91: a null marker is the structural clean twin (a flag of either polarity needs its key name).
-  assert.equal(sig(runCase(peerWithBaseline(deep(inBound, null)))), 'authz_effect/effect_policy_open')
+  assert.equal(
+    sig(runCase(peerWithBaseline(deep(inBound, null)))),
+    'authz_effect/effect_policy_open',
+  )
   // Past the ceiling the marker is unseen: the page is never treated as complete, whatever the hidden value.
-  assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, true)))), 'authz_effect/effect_policy_open')
-  assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, null)))), 'authz_effect/effect_policy_open')
+  assert.equal(
+    sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, true)))),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, null)))),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 // ------------------------------------------------------------------------------------------------

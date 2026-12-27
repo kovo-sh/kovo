@@ -247,7 +247,6 @@ const isRecordOf = (v: unknown, each: (x: unknown) => boolean): boolean =>
 
 const hasExactKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean =>
   Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k))
-const isOrderStamp = (n: unknown): boolean => typeof n === 'number' && Number.isSafeInteger(n)
 
 function fieldMatches(kind: FieldKind, v: unknown): boolean {
   switch (kind) {

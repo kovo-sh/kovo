@@ -867,7 +867,6 @@ const DELETE = `await kovo.http('anonymous', { method: 'POST', url: '/notes/' + 
   kovo.bind({ probe: await kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/delete' }) });`
 
 describe('M1h: every owner create of a round opens its own span (`CreateSpanLedger`)', () => {
-
   it('clean twin: an app that denies the write of the second create never confirms', async t => {
     const script = silentCreate(EDIT, BOARD_POST)
     const r = await prove(t, { mode: 'write', twin: 'owner_only_write', script })
@@ -877,7 +876,6 @@ describe('M1h: every owner create of a round opens its own span (`CreateSpanLedg
 })
 
 describe('M1h: a delete probe reads `sPostProbe`', () => {
-
   it('clean twin: a delete that left the row standing cites the read and never confirms', async t => {
     const script = silentCreate(DELETE)
     const r = await prove(t, { mode: 'delete', twin: 'owner_only_write', script })
@@ -885,26 +883,6 @@ describe('M1h: a delete probe reads `sPostProbe`', () => {
     assert.ok(spanCount(r, 'post_probe.delete.cited') >= 1, dump(r))
   })
 })
-
-/**
- * A child row every note gets with its insert, gone with it by its FK's cascade. It names the note's key in a whole
- * cell, as an access row opening the note to an audience would, so no sealed fact tells the two apart.
- */
-const CASCADE_CHILD = `CREATE TABLE note_revisions (id TEXT PRIMARY KEY,
-    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE);
-  CREATE TRIGGER note_revised AFTER INSERT ON notes BEGIN
-    INSERT INTO note_revisions (id, note_id) VALUES ('rev-' || NEW.id, NEW.id); END;`
-
-/**
- * An `audit_log` row beside each of alice's notes, filed for `user`: under the note's own key it is a companion the
- * probe may address instead, under another (`key`) it is not. It outlives its note, whose key is never handed out again
- * (dave's filler note takes the next one, as a sequence would).
- */
-const companionOf = (user: number, key = 'NEW.id'): string => `
-  CREATE TRIGGER note_audited AFTER INSERT ON notes WHEN NEW.owner_id = 101 BEGIN
-    INSERT INTO audit_log (id, actor_id, body) VALUES (${key}, ${user}, 'note created'); END;
-  CREATE TRIGGER key_retired AFTER DELETE ON notes BEGIN
-    INSERT INTO notes (id, owner_id, title) VALUES (OLD.id + 1, 104, 'filler'); END;`
 
 /** A bare round over one real lab database, its owner about to send `role`'s create carrying a fresh canary. */
 async function openerRound(role: string | undefined) {

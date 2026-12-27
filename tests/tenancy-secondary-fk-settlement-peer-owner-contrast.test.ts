@@ -149,8 +149,5 @@ test('peer FK: the refused direct read credits beside the owner success on the s
 })
 
 test('peer FK: a prober success on the same read contradicts its refusal', () => {
-  assert.equal(
-    verdict({ ownerDirect: 200, proberServed: true }),
-    'authz_effect/effect_policy_open',
-  )
+  assert.equal(verdict({ ownerDirect: 200, proberServed: true }), 'authz_effect/effect_policy_open')
 })

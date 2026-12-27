@@ -145,7 +145,8 @@ describe('W0C tenancy: missing controls and the lifted E1 window UNSAT', () => {
     for (const c of loadInlineTenancyCorpus()) {
       const v = tenancy(c)
       if (c.side === 'fp') assert.equal(v.confirmed, false, `${c.id} confirmed`)
-      if (v.confirmed) assert.equal(v.obligationUnsat, undefined, `${c.id}: a confirmed verdict carries an UNSAT`)
+      if (v.confirmed)
+        assert.equal(v.obligationUnsat, undefined, `${c.id}: a confirmed verdict carries an UNSAT`)
     }
   })
 })

@@ -15,7 +15,10 @@ import {
   type AuthorityTwinMassAssignInput,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import {
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -115,7 +118,11 @@ describe('tenancy_canary tenant-context swapped collection baseline (@kernel)', 
     }
     i.anonExchanges = [{ ...i.anonExchanges[0], ...gql('tenant-v') }]
     const v = judgeRecordedTenancy(i)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `graphql arg swap: ${v.rejectedBy}: ${v.reason}`)
+    assert.equal(
+      v.rejectedBy,
+      'effect_policy_open',
+      `graphql arg swap: ${v.rejectedBy}: ${v.reason}`,
+    )
     // Arg swap plus any other variable drift is not a pure tenant-context swap.
     i.probeExchange.requestBody = {
       ...i.probeExchange.requestBody,

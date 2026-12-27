@@ -16,7 +16,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
 import {
   crossTenantGrantWindow,
@@ -24,14 +23,11 @@ import {
 } from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
 import type { GrantWindowRejectCode } from '../src/server/kernel/causal/grant-window.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import {
   canAllowCredentiallessRootWithoutAuthHop,
   KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
 } from '../src/server/kernel/invariants/credential-provenance.ts'
 import { evaluateStateDeltaAndConservation } from '../src/server/kernel/oracles/family-3.ts'
-import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import type { HostSignedRecord } from '../src/server/kernel/oracles/family-1.ts'
 
 /** A 20-digit numeral and the distinct numeral its IEEE-754 double prints as. */

@@ -9,8 +9,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -50,7 +48,6 @@ describe('tenancy_canary write: a trailing read of the written object', () => {
   const rejects = (x: TenancyCanaryExchange): void => {
     const v = verdict(x)
     assert.equal(v.confirmed, false)
-    
   }
 
   test('TP twin: an anonymous 404 after the readback keeps the finding (now an open policy, Tier 2)', () => {
@@ -80,11 +77,4 @@ describe('tenancy_canary write: a trailing read of the written object', () => {
   })
 })
 
-type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
-type Custody = RawFactExchangeInput['wireAuthCustody']
-const [OLD, NEW] = ['old', 'new-value']
-const JSON_HDR = { 'content-type': 'application/json' }
-const plane = (who: string | null) => ({
-  accept: 'application/json',
-  ...(who === null ? {} : { cookie: `sid=${who}` }),
-})
+const [] = ['old', 'new-value']

@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
@@ -118,11 +117,9 @@ describe('query-addressed small-int owner id: the host unissued-id control', () 
           assert.equal(out.confirmed, false, JSON.stringify(out))
         })
     }
-
 })
 
 const ORIGIN = 'http://127.0.0.1:4000'
-const CANARY = 'kovo_tc_5f0e1d2c3b4a59687766554433221100'
 const PEER = { actorPersona: 'peer', actorTenant: 'tenant-b', credentialFingerprint: 'fp-peer' }
 
 function exchange(

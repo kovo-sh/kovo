@@ -146,7 +146,11 @@ describe('secondary FK baseline ids: high-entropy snowflake digits admitted, num
       ['839201746351928374', '928374615203948571'],
     ] as const) {
       const v = judgeRecordedTenancy(childFkRefInput(victim, attacker))
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${victim}: ${v.rejectedBy ?? ''} ${v.reason}`)
+      assert.equal(
+        v.rejectedBy,
+        'effect_policy_open',
+        `${victim}: ${v.rejectedBy ?? ''} ${v.reason}`,
+      )
     }
   })
 
@@ -193,7 +197,8 @@ describe('secondary FK baseline ids: high-entropy snowflake digits admitted, num
     assert.ok(PINS.some(p => p.side === 'fp') && PINS.some(p => p.side === 'tp'))
     for (const p of PINS) {
       const v = judgeRecordedTenancy(childFkRefInput(p.victimFkId, p.attackerFkId))
-      if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.victimFkId}: ${v.reason}`)
+      if (p.side === 'tp')
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${p.victimFkId}: ${v.reason}`)
       else {
         assert.equal(v.confirmed, false, p.victimFkId)
         assert.equal(v.rejectedBy, 'effect_policy_open', p.victimFkId)

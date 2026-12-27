@@ -10,8 +10,17 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { evaluateMixedOpRace, evaluateProtocolStateOracle, type MixedOpRaceInput, type ProtocolExchange, type ProtocolStateVerdict } from '../src/server/kernel/oracles/protocol-state.ts'
-import { type MixedRaceArm, type MixedRaceRun } from '../src/server/kernel/oracles/protocol-state-mixed-race.ts'
+import {
+  evaluateMixedOpRace,
+  evaluateProtocolStateOracle,
+  type MixedOpRaceInput,
+  type ProtocolExchange,
+  type ProtocolStateVerdict,
+} from '../src/server/kernel/oracles/protocol-state.ts'
+import {
+  type MixedRaceArm,
+  type MixedRaceRun,
+} from '../src/server/kernel/oracles/protocol-state-mixed-race.ts'
 
 const ORIGIN = 'https://app.example.test'
 type Ex = { -readonly [K in keyof ProtocolExchange]: ProtocolExchange[K] }

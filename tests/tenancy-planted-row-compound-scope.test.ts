@@ -23,7 +23,6 @@ import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 const ORIGIN = 'http://127.0.0.1:4471'
 const MARKER = 'kovo_tc_3c8e1a5f7b9d2e4a6c0f8b1d3e5a7c9e'
 const MUT = 'kovo_tm_8b2d4f6a0c1e3a5c7e9b1d3f5a7c9e0b'
-const UNBOUND = 'victim_object_binding_missing'
 interface Who {
   readonly persona: string
   readonly tenant: string
@@ -254,7 +253,10 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
     const echo = deny(paths.own, 404, page(`<a href="${paths.prb}">yours</a>`))
     assert.equal(plantedRead({ ...paths, pk, controls: [echo], extra: [] }), 'effect_policy_open')
     // a short pk: `="1"` chrome on the refusal page names the pk on its value plane, so it fails closed too
-    assert.equal(plantedRead({ controls: [deny(OWN, 404, page('Not found'))] }), 'effect_policy_open')
+    assert.equal(
+      plantedRead({ controls: [deny(OWN, 404, page('Not found'))] }),
+      'effect_policy_open',
+    )
     // an owner refusal (never a foreign sighting) still witnesses the same boundary
     const own404: Spec = { ...echo, id: 'owner_denied', who: OWNER, path: paths.prb }
     assert.equal(plantedRead({ ...paths, pk, controls: [own404], extra: [] }), 'effect_policy_open')
@@ -329,12 +331,18 @@ const ownRead = (id: string, seq: number, path: string): Spec => ({
 
 describe('PRG create: idAddressedPage static-tail readback + compound swap', () => {
   it('landing render, then a /view static-tail readback, then a compound-swap probe: confirms', () => {
-    assert.equal(prgRead([ownRead('landing', 2, LOC), ownRead('view', 3, VIEW)]), 'effect_policy_open')
+    assert.equal(
+      prgRead([ownRead('landing', 2, LOC), ownRead('view', 3, VIEW)]),
+      'effect_policy_open',
+    )
   })
   it('pin 7: a single flash-slot static-tail readback (no landing render) rejects', () => {
     assert.equal(prgRead([ownRead('view', 3, VIEW)]), 'effect_policy_open')
   })
   it('no boundary denial on the PRG compound swap rejects', () => {
-    assert.equal(prgRead([ownRead('landing', 2, LOC), ownRead('view', 3, VIEW)], []), 'effect_policy_open')
+    assert.equal(
+      prgRead([ownRead('landing', 2, LOC), ownRead('view', 3, VIEW)], []),
+      'effect_policy_open',
+    )
   })
 })
