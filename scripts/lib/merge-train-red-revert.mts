@@ -701,9 +701,7 @@ export async function defaultRedRevertDeps(
     readonly abortSignal: AbortSignal
   },
 ): Promise<RedRevertDeps> {
-  const { resolvePaths } = (await import(sibling('../ci-auto-heal.mjs'))) as {
-    resolvePaths(env: Env): { stateDir: string; stateFile: string }
-  }
+  const { resolvePaths } = await import('./ci-heal-args.mts')
   const greenBound = () => {
     const last = loadState(resolvePaths(io.env)).lastGreen as { sha?: unknown } | null
     return typeof last?.sha === 'string' && SHA_RE.test(last.sha) ? last.sha : null

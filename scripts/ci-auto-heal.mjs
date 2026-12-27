@@ -84,37 +84,34 @@
  * (lib/kovo-state-dir.mts `resolveKovoStatePath('gate')`), exactly where merge-stream.sh / merge-batch write it.
  * Prompt files go to `KOVO_CI_HEAL_PROMPT_DIR` (default `/tmp`). Every side effect flows through the injectable
  * `exec` hook, so tests are hermetic (no real gh / git / SSH).
+ *
+ * This file lists the runs, judges the red and walks rungs a..a'''. Its siblings hold the rest: lib/ci-heal-args.mts (flags,
+ * exit codes, state paths), lib/ci-heal-dossier.mts (run classification, failure dossier), lib/ci-heal-attempts.mts (rungs
+ * b and c) and lib/ci-heal-job.mts (one heal job: dispatch, kernel review, landing).
  */
 
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { hostname } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { AGGREGATOR_STEP_RE, FAILED_CONCLUSIONS, TEST_STEP_RE, splitLogLine, verifyLocalFiles } from './lib/ci-heal-local-verify.mts'
-import { ciLockVerdict, execVerdict, healVerifyPlacement, reusableWorkerVerdict, verifyCiOnlyFailure } from './lib/ci-heal-local-verify.mts'
-import { INFRA_FAULT_EXIT, closeExit, inconclusive, verdictExits } from './lib/merge-infra-verdict.mts'
-import { readRedLock, retireCiRedLock } from './lib/main-red-lock-ownership.mts'
-import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT,
-  HEAL_STOPPED_RED_LOCK_EVENT } from './lib/ci-red-status.mts'
-import { healLockGate, mergeBlockedRedMain } from './lib/ci-heal-red-lock-gate.mts'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { EXIT, USAGE, UsageError, parseArgs, resolvePaths } from './lib/ci-heal-args.mts'
+import { runHealAttempts } from './lib/ci-heal-attempts.mts'
+import { MAX_FAILING_TESTS, MAX_SUSPECT_COMMITS, buildDossier, classifyRuns, clip, extractTimedOutTestFiles,
+  isPureTimeoutFlake } from './lib/ci-heal-dossier.mts'
+import { AGGREGATOR_STEP_RE, verifyLocalFiles } from './lib/ci-heal-local-verify.mts'
+import { ciLockVerdict, healVerifyPlacement, reusableWorkerVerdict, verifyCiOnlyFailure } from './lib/ci-heal-local-verify.mts'
+import { closeExit } from './lib/merge-infra-verdict.mts'
+import { retireCiRedLock } from './lib/main-red-lock-ownership.mts'
+import { CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT } from './lib/ci-red-status.mts'
 import { classifyFailedLogRead, keepsRunnerLost, readJobsJson } from './lib/ci-log-readability.mts'
 import { settleSweepsFromGithub } from './lib/ci-heal-sweep-settle.mts'
 import { refreshTimingsSeedFromGithub } from './lib/ci-heal-timings-refresh.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
-import { currentOwner, ownerAlive } from './lib/boot-safe-lock.mts'
 import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
-import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
-import { VERDICT_FLIP_RE, logMentionsVerdictFlip, mergeBaseIntoHealBranch } from './lib/ci-heal-land.mts'
-import { enqueueArgv, enqueueHealBranch, healLandingFor } from './lib/ci-heal-enqueue.mts'
+import { commitHealState, loadState, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
+import { VERDICT_FLIP_RE } from './lib/ci-heal-land.mts'
 import { failingFilesOf, handFixedFiles, healHandoffFate, uncoveredJobs } from './lib/ci-heal-train-fate.mts'
-import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
-import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
-import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
-import { changedPathsArgv, changedPathsOf } from './lib/git-branch-cas.mts'
-import { generatedBriefRawTerms, rawTermsArgv } from './lib/generated-brief-raw-terms.mts'
-import { buildHealPrompt, buildKernelReviewPrompt } from './lib/ci-heal-prompt.mts'
-import { redact, writeGeneratedBrief } from './lib/log-redact.mts'
+import { redact } from './lib/log-redact.mts'
 
 export { LOCAL_CASE_TIMEOUT_MS, LOCAL_FILE_TIMEOUT_MS } from './lib/ci-heal-local-verify.mts'
 // Heal / R3-05 review briefs live in lib/ci-heal-prompt.mts (re-exported for existing importers).
@@ -125,113 +122,12 @@ export { loadState, saveState, writeFileAtomic }
 export { redact }
 export { VERDICT_FLIP_RE }
 
-export const SELF = fileURLToPath(import.meta.url)
-export const REPO_ROOT = resolve(dirname(SELF), '..')
-// FAULT: a GitHub read (gh run list / run view) gave no answer: no verdict on main, nothing recorded, the next tick retries.
-export const EXIT = Object.freeze({ OK: 0, RED: 1, ESCALATE: 2, BLOCKED: 3, FAULT: INFRA_FAULT_EXIT, USAGE: 64 })
-export const MAX_SNIPPET_LINES = 40
-export const MAX_LINE_CHARS = 300
-export const MAX_FAILING_TESTS = 25
-export const MAX_SUSPECT_COMMITS = 20
 export const MAX_LOG_BYTES = 16 * 1024 * 1024
-const DISPATCH_USAGE_EXIT_CODE = 2
-// Dispatch never ran a heal (quota-gated / no pool node / remote unreachable): defer, never burn an attempt.
-const DISPATCH_INFRA_EXIT_CODES = new Set([WAIT_EXIT_CODE, POOL_UNAVAILABLE_EXIT_CODE, REMOTE_UNREACHABLE_EXIT_CODE])
-/** kovo-dispatch.mjs's job verdict exits: 0 ok, 1 failed, 2 usage refusal, 42 handoff; any other exit names none. */
-const DISPATCH_EXITS = verdictExits({ 0: 0, 1: 1, 2: 2, 42: 42 })
-/** merge-stream.sh's verdict exits: 0 landed, 1 rejected (conflict / red main / gate FAIL), 2 FAIL / usage, 3 precheck
- *  conflict (merge-train-land.mts); 75 GATE_UNAVAILABLE and every crash / kill exit name none. */
-const MERGE_STREAM_EXITS = verdictExits({ 0: 0, 1: 1, 2: 2, 3: 3 })
-const MAX_DISPATCH_STDERR_TAIL_CHARS = 16 * 1024 // kovo-cap: render:lane=stderr-diagnostic
-const DISPATCH_EXEC_OPTIONS = { reportStderr: true, maxBuffer: 64 * 1024 * 1024 }
 // Every origin / GitHub round-trip (`git fetch|push`, `gh`) is bounded by the registered landing-git budget: a
 // stalled remote (half-open TCP, credential prompt) must never pin ci-heal.pid forever.
 export const REMOTE_EXEC_TIMEOUT_MS = LANDING_GIT_TIMEOUT_MS
 export const MAX_LOCAL_VERIFY_FILES = 8
-const IGNORED_CONCLUSIONS = new Set(['cancelled', 'skipped'])
-const RUNNER_LOST_RE = /lost communication with the server|hosted runner encountered an error|runner has received a shutdown signal|The operation was canceled\.?$|job was not acquired by Runner/i
-const INFRA_RE = /\b(?:502 Bad Gateway|503 Service Unavailable|504 Gateway|ETIMEDOUT|ECONNRESET|EAI_AGAIN|Could not resolve host|socket hang up|API rate limit exceeded)\b/i
-const REGISTRY_5XX_RE = /\b(?:500 Internal Server Error|429 Too Many Requests|unexpected HTTP status: (?:5\d\d|429))\b/i
-const SETUP_STEP_RE = /^(?:set up job|run actions\/checkout|run actions\/setup-node|run actions\/cache|post |run npm ci|npm ci|run npm run worker:install|initialize containers|set up docker buildx|.*install playwright)/i
-const ERROR_LINE_RE = /\b(?:error|failed|failure|not ok|assert(?:ion)?|exception|ERR_[A-Z_]+|exit code [1-9])\b|✖|^\s*FAIL\b/i
-// ACCEL-V2: node:test per-case timeout (`--test-timeout=25000`) or run-fast-tests file-level kill.
-const TIMEOUT_SIGNAL_RE = /\btest timed out after \d+\s*ms\b|\bTIMEOUT \(>\s*\d+/i
-// Any of these means a real (assertion / compile / lint / crash) failure: never a pure timeout flake.
-const NON_TIMEOUT_FAILURE_RE =
-  /AssertionError|ERR_ASSERTION|!==|Expected values to be|\berror TS\d{3,5}\b|\btsc\b|\boxfmt\b|\blint\b|fmt:check|SyntaxError|TypeError|ReferenceError|RangeError|ERR_MODULE_NOT_FOUND|Cannot find module|unhandledRejection|uncaughtException|heap out of memory|SIGSEGV|<process-error>/i
-// run-fast-tests failing-file line: `FAIL tests/x.test.ts (1 unlisted / 4 cases, 120ms) — <reason>`.
-const FAIL_FILE_REASON_RE = /^\s*FAIL (?:\[[^\]]*\] )?tests\/\S+ \([^)]*\) — (.*)$/
-const TEST_FILE_PATH_RE = /\btests\/[\w./-]+?\.test\.tsx?(?![\w.])/g
-
 const CI_WORKFLOW = 'verify.yml'
-export const USAGE = `Usage: node scripts/ci-auto-heal.mjs [--check | --heal] [options]
-
-  --check               Inspect only (default): classify the latest non-cancelled run, record state.
-  --heal                Also run the healing ladder (rerun transient once / Opus fix / escalate).
-  --repo <owner/name>   GitHub repo (default: kovo-sh/kovo)
-  --branch <name>       Branch to watch (default: main)
-  --max-attempts <n>    Consecutive Opus heal attempts before COORDINATOR_ESCALATE (default: 2)
-  --root <dir>          Repository root (default: this checkout)
-  --dry-run             Plan only: no dispatch, rerun, merge, push, lock, or state writes.
-  --json                Emit one structured JSON object on stdout.
-  -h, --help            Show this help.
-
-Exit: 0 green/no-op/healed/rerun/deferred; 1 red (--check) or error; 2 COORDINATOR_ESCALATE;
-      3 HEAL_BLOCKED_OPERATOR_LOCK (an operator freeze a heal never waives);
-      75 FAULT (a gh read gave no answer: nothing recorded, the next tick retries); 64 usage.
-Env: KOVO_CI_HEAL_STATE_DIR, KOVO_STATE_DIR (state dirs: scripts/lib/kovo-state-dir.mts), KOVO_CI_HEAL_PROMPT_DIR, KOVO_GH_BIN.
-`
-
-export class UsageError extends Error {}
-
-export function parseArgs(argv) {
-  const o = { mode: 'check', repo: 'kovo-sh/kovo', branch: 'main', maxAttempts: 2, root: REPO_ROOT }
-  Object.assign(o, { dryRun: false, json: false, help: false })
-  for (let i = 0; i < argv.length; i += 1) {
-    let flag = argv[i]
-    let inline
-    if (flag.startsWith('--') && flag.includes('=')) [flag, inline] = [flag.slice(0, flag.indexOf('=')), flag.slice(flag.indexOf('=') + 1)]
-    const val = () => {
-      const v = inline ?? argv[++i]
-      if (v === undefined || v === '') throw new UsageError(`${flag} requires a value`)
-      return v
-    }
-    switch (flag) {
-      case '-h': case '--help': o.help = true; break
-      case '--check': o.mode = 'check'; break
-      case '--heal': o.mode = 'heal'; break
-      case '--dry-run': o.dryRun = true; break
-      case '--json': o.json = true; break
-      case '--repo': o.repo = val(); break
-      case '--branch': o.branch = val(); break
-      case '--root': o.root = resolve(val()); break
-      case '--max-attempts': {
-        const n = Number(val())
-        if (!Number.isInteger(n) || n < 1 || n > 5) throw new UsageError('--max-attempts must be an integer in [1, 5]')
-        o.maxAttempts = n
-        break
-      }
-      default: throw new UsageError(`unknown argument '${argv[i]}'`)
-    }
-  }
-  if (!/^[\w.-]+\/[\w.-]+$/.test(o.repo)) throw new UsageError(`invalid --repo '${o.repo}'`)
-  if (!/^[\w./-]+$/.test(o.branch) || o.branch.startsWith('-')) throw new UsageError(`invalid --branch '${o.branch}'`)
-  return o
-}
-
-/** The callers' one resolver (kovo-state-dir.mts): `ciHeal` for own files, `gate` for main-red.lock (QA 36471066e). */
-export function resolvePaths(env = process.env) {
-  const stateDir = resolveKovoStatePath('ciHeal', env)
-  const lockDir = resolveKovoStatePath('gate', env)
-  return {
-    stateDir,
-    stateFile: join(stateDir, 'ci-heal-state.json'),
-    logFile: join(stateDir, CI_HEAL_LOG_FILE),
-    pidFile: join(stateDir, 'ci-heal.pid'),
-    lockFile: join(lockDir, 'main-red.lock'),
-    promptDir: env.KOVO_CI_HEAL_PROMPT_DIR || '/tmp',
-  }
-}
 
 export function defaultExec(cmd, args, opts = {}) {
   const stdio = ['ignore', 'pipe', 'pipe']
@@ -260,153 +156,6 @@ function killProcessGroup(pid) {
   }
 }
 
-/** Pick the newest non-cancelled run and classify it. Pure. */
-export function classifyRuns(runs) {
-  const live = (Array.isArray(runs) ? runs : []).filter((r) => r && !IGNORED_CONCLUSIONS.has(r.conclusion))
-  live.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
-  const run = live[0]
-  if (!run) return { state: 'NO_RUNS', run: null, lastGreen: null }
-  const lastGreen = live.find((r) => r.status === 'completed' && r.conclusion === 'success') ?? null
-  if (run.status !== 'completed') {
-    // Landings every few minutes keep the newest run in progress, so a red main behind it is judged from the newest
-    // COMPLETED run: a failure acts (newer pushes have no verdict yet); green/unknown/no verdict keeps the NOOP.
-    const done = live.find((r) => r.status === 'completed')
-    // A green newest verdict (`settledGreen`) still resets the heal streak while the newer run is in flight.
-    const settledGreen = done?.conclusion === 'success' ? done : null
-    if (!done || !FAILED_CONCLUSIONS.has(done.conclusion)) return { state: 'IN_PROGRESS', run, lastGreen, settledGreen }
-    return { state: 'FAILED', run: done, lastGreen, newerSkipped: [], newerInProgress: run }
-  }
-  if (run.conclusion === 'success') return { state: 'GREEN', run, lastGreen }
-  if (FAILED_CONCLUSIONS.has(run.conclusion)) {
-    // Newer pushes whose runs were cancelled/skipped: candidates that supersede this failure's commit.
-    const newerSkipped = runs.filter((r) => r && IGNORED_CONCLUSIONS.has(r.conclusion) && r.headSha && r.headSha !== run.headSha
-      && String(r.createdAt ?? '') > String(run.createdAt ?? ''))
-    return { state: 'FAILED', run, lastGreen, newerSkipped }
-  }
-  return { state: 'UNKNOWN', run, lastGreen }
-}
-
-/** Outcomes that hand a heal off (landed / on the train); `healHandoffFate` reads back whether it actually landed. */
-const HANDED_OFF = new Set(['merged', 'enqueued'])
-
-const clip = (s, n = MAX_LINE_CHARS) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
-
-/** The first MAX_FAILING_TESTS failing tests in log messages; exactly that many = there may be more. Pure. */
-export function extractFailingTests(messages) {
-  const out = new Set()
-  const refined = new Set() // files with a listed case: `file :: case` replaces the bare file line
-  let file = ''
-  for (const raw of messages) {
-    const m = redact(raw)
-    let hit
-    if ((hit = /^\s*FAIL (tests\/\S+\.test\.tsx?)\b/.exec(m))) { file = hit[1]; out.add(file) }
-    else if ((hit = /^\s*- \[unlisted\] (.+?)(?: \([^()]*\))?$/.exec(m))) {
-      out.add(file ? `${file} :: ${hit[1]}` : hit[1])
-      refined.add(file)
-    }
-    else if ((hit = /^\s*not ok \d+ - (.+?)(?:\s+#.*)?$/.exec(m))) out.add(hit[1])
-    else if ((hit = /^\s*✖ (.+?)(?: \([\d.]+m?s\))?$/.exec(m))) out.add(hit[1])
-  }
-  // Cap last: dropping a refined bare file after the cap made a truncated list look complete.
-  return [...out].filter((t) => !refined.has(t)).map((t) => clip(t.trim(), 200)).filter(Boolean).slice(0, MAX_FAILING_TESTS)
-}
-
-/** Pick <= maxLines error-signal lines (with one line of context after each). Pure. */
-export function extractErrorSnippet(messages, maxLines = MAX_SNIPPET_LINES) {
-  const out = []
-  for (let i = 0; i < messages.length && out.length < maxLines; i += 1) {
-    if (!ERROR_LINE_RE.test(messages[i])) continue
-    for (const line of [messages[i], messages[i + 1]]) {
-      if (line === undefined || out.length >= maxLines) continue
-      const c = clip(redact(line).trimEnd())
-      if (c.trim() && out[out.length - 1] !== c) out.push(c)
-    }
-    i += 1
-  }
-  return out
-}
-
-/** Build the structured failure dossier from `gh run view --json jobs` + filtered `--log-failed`. Pure. */
-export function buildDossier({ run, jobsJson, logText, suspectCommits = [] }) {
-  const jobs = Array.isArray(jobsJson?.jobs) ? jobsJson.jobs : []
-  const failed = jobs.filter((j) => FAILED_CONCLUSIONS.has(j.conclusion))
-  const byJob = new Map()
-  for (const line of String(logText ?? '').split('\n')) {
-    if (!line.trim()) continue
-    const { job, step, msg } = splitLogLine(line)
-    if (!byJob.has(job)) byJob.set(job, { msgs: [], steps: new Set() })
-    byJob.get(job).msgs.push(msg)
-    if (step) byJob.get(job).steps.add(step)
-  }
-  let budget = MAX_SNIPPET_LINES
-  const failedJobs = failed.slice(0, 8).map((j) => {
-    const logs = byJob.get(j.name) ?? { msgs: [], steps: new Set() }
-    const failedSteps = (j.steps ?? []).filter((s) => FAILED_CONCLUSIONS.has(s.conclusion)).map((s) => clip(String(s.name), 160))
-    const errorSnippet = extractErrorSnippet(logs.msgs, budget)
-    budget -= errorSnippet.length
-    return { jobName: clip(String(j.name), 160), failedSteps, failingTests: extractFailingTests(logs.msgs), errorSnippet }
-  })
-  const failingTests = [...new Set(failedJobs.flatMap((j) => j.failingTests))].slice(0, MAX_FAILING_TESTS)
-  const allMsgs = [...byJob.values()].flatMap((v) => v.msgs)
-  const allSteps = failedJobs.flatMap((j) => j.failedSteps)
-  const setupSteps = allSteps.filter((s) => !AGGREGATOR_STEP_RE.test(s))
-  let transientReason = null
-  if (failingTests.length === 0) {
-    if (allMsgs.some((m) => RUNNER_LOST_RE.test(m)) || (failed.length > 0 && allSteps.length === 0 && allMsgs.length === 0)) transientReason = 'runner_lost'
-    else if (
-      setupSteps.length > 0 &&
-      setupSteps.every((s) => SETUP_STEP_RE.test(s)) &&
-      allMsgs.some((m) => INFRA_RE.test(m) || REGISTRY_5XX_RE.test(m))
-    )
-      transientReason = 'infra_setup_flake'
-  }
-  return {
-    runId: String(run.databaseId),
-    headSha: String(run.headSha ?? ''),
-    url: String(run.url ?? ''),
-    failedJobs,
-    failingTests,
-    suspectCommits: suspectCommits.slice(0, MAX_SUSPECT_COMMITS),
-    transient: transientReason !== null,
-    transientReason,
-  }
-}
-
-/**
- * True iff every failure signal in a failed run is a pure `node:test` timeout (`test timed out after
- * 25000ms` / run-fast-tests `TIMEOUT (>55s)`) with ZERO assertion / compile / lint / crash evidence.
- * Accepts raw `--log-failed` text, an array of lines, or `{ log, failedSteps }`. Fail-safe: anything
- * ambiguous returns false so the run is treated as a real red (heal); no readable failed step
- * (absent, empty or unparsed jobs JSON) is ambiguous, never a vacuous every-step pass. Pure.
- */
-export function isPureTimeoutFlake(failureSummary) {
-  const isObj = failureSummary && typeof failureSummary === 'object' && !Array.isArray(failureSummary)
-  const input = isObj ? failureSummary : { log: failureSummary }
-  const raw = Array.isArray(input.log) ? input.log.join('\n') : String(input.log ?? '')
-  const msgs = raw.split('\n').filter((l) => l.trim()).map((l) => splitLogLine(redact(l)).msg)
-  if (!msgs.some((m) => TIMEOUT_SIGNAL_RE.test(m))) return false
-  if (msgs.some((m) => NON_TIMEOUT_FAILURE_RE.test(m))) return false
-  for (const m of msgs) {
-    const hit = FAIL_FILE_REASON_RE.exec(m)
-    if (hit && !TIMEOUT_SIGNAL_RE.test(hit[1])) return false
-  }
-  const steps = Array.isArray(input.failedSteps) ? input.failedSteps : []
-  return steps.length > 0 && steps.every((st) => TEST_STEP_RE.test(String(st)) && !NON_TIMEOUT_FAILURE_RE.test(String(st)))
-}
-
-/**
- * Timed-out test files (`tests/**\/*.test.ts[x]`) named in a pure-timeout failure log. Accepts the
- * same input shapes as `isPureTimeoutFlake`. Sorted, de-duplicated, traversal-free. Pure.
- */
-export function extractTimedOutTestFiles(failureSummary) {
-  const isObj = failureSummary && typeof failureSummary === 'object' && !Array.isArray(failureSummary)
-  const log = isObj ? failureSummary.log : failureSummary
-  const raw = redact(Array.isArray(log) ? log.join('\n') : String(log ?? ''))
-  const files = new Set()
-  for (const m of raw.matchAll(TEST_FILE_PATH_RE)) if (!m[0].split('/').includes('..')) files.add(m[0])
-  return [...files].sort()
-}
-
 export function verifyTimedOutFilesLocally(input) {
   return verifyLocalFiles({ ...input, maxFiles: MAX_LOCAL_VERIFY_FILES })
 }
@@ -427,41 +176,6 @@ function appendEvent(paths, now, event) {
   appendFileSync(paths.logFile, `${JSON.stringify({ at: now(), ...event })}\n`, { mode: 0o600 })
 }
 
-/**
- * kovo-dispatch argv for a heal (or its R3-05 review) worker. `--allow-kernel` opts into the dispatch
- * kernel-manifest guard: a heal may legitimately touch the kernel, and this script gates such branches
- * itself (detectKernelFiles -> fresh Opus R3-05 review dispatch -> merge-stream check-kernel-review).
- * `--hold`: this script lands the branch itself, so the dispatcher's auto-merge default must not.
- * The review brief has no log excerpts, so it never takes `--allow-raw-security-terms`.
- */
-function healDispatchArgv(stream, promptFile, { review = false, priority }) {
-  // The shared raw-terms rule (generated-brief-raw-terms.mts): flag only for a verbatim span that still trips the lint.
-  const rawTerms = review ? [] : rawTermsArgv(generatedBriefRawTerms(readFileSync(promptFile, 'utf8'), { stream }))
-  return [
-    'scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile,
-    '--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--allow-kernel', '--hold',
-    // GitHub red never locks main: a bounded heal attempt rides the normal lane; the owned fix (escalation) is critical.
-    '--merge-priority', priority,
-    ...rawTerms,
-  ]
-}
-
-function dispatchFailure({ code, stderr }) {
-  if (code !== DISPATCH_USAGE_EXIT_CODE) return { exit: code }
-  const reason = redact(stderr ?? '').trim().slice(-MAX_DISPATCH_STDERR_TAIL_CHARS).trimStart()
-  return { exit: code, reason: reason || 'dispatcher exited 2 without stderr' }
-}
-
-/** Files a branch touches that are in the confirmation-kernel manifest. */
-export function detectKernelFiles({ exec, root, base, head }) {
-  let manifest
-  try { manifest = JSON.parse(readFileSync(join(root, 'scripts', 'kernel-manifest.json'), 'utf8')) } catch { return { ok: false, files: [], reason: 'kernel_manifest_unreadable' } }
-  const kernel = new Set(Array.isArray(manifest.files) ? manifest.files : [])
-  const r = exec('git', ['-C', root, ...changedPathsArgv(`${base}...${head}`)])
-  if (r.code !== 0) return { ok: false, files: [], reason: 'branch_diff_failed' }
-  return { ok: true, files: changedPathsOf(r.stdout).filter((f) => kernel.has(f)) }
-}
-
 function gitLines(exec, root, args) {
   const r = exec('git', ['-C', root, ...args])
   return r.code === 0 ? r.stdout.split('\n').filter(Boolean) : []
@@ -474,12 +188,6 @@ function collectSuspects(exec, root, headSha, lastGreenSha) {
     const [sha, ...s] = l.split('\t')
     return { sha, subject: clip(redact(s.join('\t')), 120) }
   })
-}
-
-/** merge-stream.sh `--json` result (its last stdout line); `{}` when it printed none, so the reason falls back to the exit. */
-function mergeStreamJson(stdout) {
-  const last = String(stdout ?? '').trim().split('\n').pop() || '{}'
-  try { return JSON.parse(last) ?? {} } catch { return { reason: `unparsed merge-stream output: ${clip(redact(last), 120)}` } }
 }
 
 /**
@@ -855,203 +563,9 @@ export function runCiAutoHeal(opts, deps = {}) {
   try {
     const stale = dry ? null : reloadHealInputs()
     if (stale) return stale
-    // The red-lock gate runs before EVERY dispatch (each attempt and the owned fix): a lock written mid-run stops the
-    // loop before the next one. Only a heal-waivable lock is waived, by the token observed before that dispatch; a lock
-    // replaced meanwhile blocks merge-stream's landing (`--clear-red-lock-if`), stays, and stops the loop too.
-    let waiveLock = 'none'
-    const stopOnRedLock = (status, attempt, stage, lockToken, extra = {}) => {
-      const out = { status, ...base, attempt, stage, lockToken, ...extra, dryRun: dry }
-      const src = extra.lockSource ? ` source=${extra.lockSource}` : ''
-      const line = `${status} run=${runId} attempt=${attempt} stage=${stage}${src} lock=${lockToken}\n`
-      ;(deps.stderr ?? ((t) => process.stderr.write(t)))(line)
-      persist()
-      event({ type: HEAL_STOPPED_RED_LOCK_EVENT, ...out })
-      return { code: EXIT.BLOCKED, result: out }
-    }
-    const lockGateStop = (attempt) => {
-      const gate = healLockGate(paths.lockFile)
-      if (gate.kind === 'open') { waiveLock = gate.waiveLock; return null }
-      return stopOnRedLock('HEAL_BLOCKED_OPERATOR_LOCK', attempt, 'lock_gate', gate.lockToken, { lockSource: gate.lockSource })
-    }
-    const stream = `ci-heal-${runId}`
-    const priority = 'normal' // GitHub red never locks main: the bounded heal attempts land at normal merge priority
-    const mergeArgvFor = (branch) =>
-      ['scripts/merge-stream.sh', branch, '--base', opts.branch, '--clear-red-lock-if', waiveLock, '--remote-gate', 'auto', '--json']
-    const pushArgv = ['-C', root, 'push', 'origin', opts.branch]
-    const dispatchOpts = { ...DISPATCH_EXEC_OPTIONS, cwd: root }
-    const dispatch = (r, label) => DISPATCH_INFRA_EXIT_CODES.has(r.code)
-      ? inconclusive('setup', `${label}: exit ${r.code} (dispatch unavailable)`)
-      : execVerdict(r, label, DISPATCH_EXITS)
-    // KOVO_DEFER_RED_LOCK_CLEAR: merge-stream skips the waived main-red.lock but leaves it in place: a
-    // merge_batch_main_red lock is retired by our own gates, never by a GitHub-run heal.
-    const mergeEnv = { ...process.env, ...env, KOVO_DEFER_RED_LOCK_CLEAR: '1' }
-    // One heal job (a bounded attempt or the owned fix): dispatch -> R3-05 kernel review -> land -> push. Returns the
-    // tick's result, or null once the job failed (settled through `job.finish`).
-    const runHealJob = (job) => {
-      const healBranch = `agents/${job.stream}`
-      const d = exec('node', healDispatchArgv(job.stream, job.promptFile, { priority: job.priority }), dispatchOpts)
-      const dv = dispatch(d, 'heal dispatch')
-      if (dv.kind === 'inconclusive') {
-        const reason = DISPATCH_INFRA_EXIT_CODES.has(d.code) ? `dispatch_infra_exit_${d.code}` : dv.detail
-        return job.defer('dispatch', d, dv, reason)
-      }
-      if (dv.value !== 0) return job.finish('dispatch_failed', dispatchFailure(d))
-      const kernel = detectKernelFiles({ exec, root, base: opts.branch, head: healBranch })
-      if (!kernel.ok) return job.finish('kernel_check_failed', { reason: kernel.reason })
-      if (kernel.files.length > 0) {
-        const reviewFile = job.promptFile.replace(/\.prompt\.md$/, '-kernel-review.prompt.md')
-        writeFileSync(reviewFile, buildKernelReviewPrompt({ dossier, stream: job.stream, kernelFiles: kernel.files, branch: opts.branch }))
-        const rv = exec('node', healDispatchArgv(job.stream, reviewFile, { review: true, priority: job.priority }), dispatchOpts)
-        const review = dispatch(rv, 'kernel review')
-        if (review.kind === 'inconclusive') return job.defer('kernel_review', rv, review)
-        if (review.value !== 0) return job.finish('kernel_review_failed', { ...dispatchFailure(rv), kernelFiles: kernel.files })
-      }
-      // Green main (no lock to waive): the merge train lands and pushes it; never wait on its merge-queue.lock.
-      if (healLandingFor(waiveLock).kind === 'enqueue') {
-        const q = enqueueHealBranch({ exec, root, branch: healBranch, priority: job.priority, placementLane: 'critical' })
-        if (q.kind === 'failed') {
-          const reason = redact(q.output).slice(-MAX_DISPATCH_STDERR_TAIL_CHARS)
-          return job.finish('enqueue_failed', { step: q.step, exitCode: q.code, reason })
-        }
-        job.finish('enqueued', { sha: q.sha, ticket: q.ticket, kernelFiles: kernel.files })
-        const say = deps.stderr ?? ((t) => process.stderr.write(t))
-        say(`HEAL_ENQUEUED run=${runId} branch=${healBranch} sha=${q.sha}\n`)
-        const kernelReviewed = kernel.files.length > 0
-        const result = { status: 'HEAL_ENQUEUED', ...base, attempt: job.attempt, branch: healBranch, sha: q.sha, kernelReviewed }
-        return { code: EXIT.OK, result }
-      }
-      const land = () => exec('bash', mergeArgvFor(healBranch), { cwd: root, maxBuffer: 8 * 1024 * 1024, env: mergeEnv })
-      let m = land()
-      // CONFLICT: main moved while the heal ran. Merge main into the heal branch and land once more in the same attempt
-      // (never a new one); a conflict with the heal's own change stays a rejection.
-      if (m.code !== 0 && mergeStreamJson(m.stdout).status === 'CONFLICT') {
-        const sync = mergeBaseIntoHealBranch({ exec, root, base: opts.branch, branch: healBranch })
-        event({ type: 'heal_landing_conflict_sync', ...base, attempt: job.attempt, sync })
-        if (sync.kind === 'merged') m = land()
-      }
-      const merged = execVerdict(m, 'heal merge', MERGE_STREAM_EXITS)
-      if (merged.kind === 'inconclusive') return job.defer('merge', m, merged)
-      if (merged.value !== 0) {
-        const mj = mergeStreamJson(m.stdout)
-        const reason = clip(redact(String(mj.reason ?? mj.status ?? `exit ${m.code}`)), 200)
-        if (mergeBlockedRedMain(mj.status)) { // main locked red while the gate ran: an operator freeze, not a rejection
-          job.stopRedMain({ mergeStatus: mj.status, reason })
-          const lockToken = readRedLock(paths.lockFile)?.token ?? null
-          return stopOnRedLock('HEAL_STOPPED_RED_MAIN', job.attempt, 'merge_blocked_red_main', lockToken, { reason })
-        }
-        job.finish('merge_rejected', { mergeStatus: mj.status ?? null, reason })
-        return VERDICT_FLIP_RE.test(reason) || logMentionsVerdictFlip(mj.log) ? escalate('merge_rejected_verdict_flip') : null
-      }
-      const p = remote('git', pushArgv, { cwd: root })
-      if (p.code !== 0) {
-        job.finish('push_failed', { timedOut: Boolean(p.timedOut), reason: clip(redact(p.stderr.trim().split('\n').pop() ?? ''), 200) })
-        return escalate(p.timedOut ? 'push_timed_out_after_local_merge' : 'push_failed_after_local_merge')
-      }
-      job.finish('merged', { kernelFiles: kernel.files })
-      const kernelReviewed = kernel.files.length > 0
-      return { code: EXIT.OK, result: { status: 'HEALED', ...base, attempt: job.attempt, branch: healBranch, kernelReviewed } }
-    }
-    while (state.consecutive < opts.maxAttempts) {
-      const attempt = state.consecutive + 1
-      const blocked = lockGateStop(attempt)
-      if (blocked) return blocked
-      const promptFile = join(paths.promptDir, `ci-heal-${runId}-attempt${attempt}.prompt.md`)
-      mkdirSync(paths.promptDir, { recursive: true })
-      writeGeneratedBrief(
-        promptFile,
-        buildHealPrompt({ dossier, attempt, maxAttempts: opts.maxAttempts, branch: opts.branch, stream, ciOnly }),
-      )
-      if (dry) {
-        const healBranch = `agents/${stream}`
-        const branchExists = exec('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `refs/heads/${healBranch}`]).code === 0
-        const kernel = branchExists ? detectKernelFiles({ exec, root, base: opts.branch, head: healBranch }) : null
-        const dispatchArgv = healDispatchArgv(stream, promptFile, { priority })
-        const plan = {
-          dispatch: ['node', ...dispatchArgv],
-          kernelReview: kernel ? kernel.files.length > 0 : 'after_dispatch',
-          kernelFiles: kernel?.files ?? [],
-          ...(healLandingFor(waiveLock).kind === 'enqueue'
-            ? { enqueue: ['node', ...enqueueArgv(healBranch, '<head sha>', priority)] }
-            : { merge: ['bash', ...mergeArgvFor(healBranch)], push: ['git', ...pushArgv] }),
-        }
-        const result = { status: 'HEAL_OPUS', ...base, dryRun: true, attempt, maxAttempts: opts.maxAttempts, promptFile, plan }
-        return { code: EXIT.OK, result: { ...result, ...summary(dossier) } }
-      }
-      state.consecutive = attempt
-      const rec = { n: attempt, at: now(), stream, outcome: 'dispatching' }
-      rs.attempts.push(rec)
-      persist()
-      event({ type: 'heal_dispatch', ...base, attempt, promptFile })
-      const finish = (outcome, extra = {}) => {
-        rec.outcome = outcome
-        Object.assign(rec, extra)
-        persist()
-        event({ type: 'heal_attempt', ...base, attempt, outcome, ...extra })
-        return null
-      }
-      // An infra deferral refunds the attempt ONCE per (run, attempt) ledger record; a repeat consumes it (-> escalate).
-      const refunded = rs.attempts.some((a) => a !== rec && a.n === attempt && String(a.outcome).endsWith('_deferred'))
-      const defer = (stage, r, verdict, reason = verdict.detail) => {
-        if (!refunded) state.consecutive = Math.max(0, state.consecutive - 1)
-        finish(`${stage}_deferred`, { ...dispatchFailure(r), fault: verdict.fault, detail: verdict.detail })
-        return { code: EXIT.OK, result: { status: 'HEAL_DEFERRED', ...base, attempt, fault: verdict.fault, reason } }
-      }
-      const stopRedMain = (extra) => finish('merge_blocked_red_main', extra)
-      const done = runHealJob({ stream, attempt, promptFile, priority, finish, defer, stopRedMain })
-      if (done) return done
-    }
-    return ownedFixOrEscalate()
-
-    // (c) attempts exhausted: ONE owned fix job per run (critical, same dispatch path), its owner recorded in
-    // ci-heal-state. Escalate only once that job failed or its owner died; never while the owner is alive.
-    function ownedFixOrEscalate() {
-      const blocked = lockGateStop('owned')
-      if (blocked) return blocked
-      const exhausted = `max_attempts_exhausted(${opts.maxAttempts})`
-      const prior = rs.ownedFix
-      if (prior?.status === 'running' && ownedFixOwnerAlive(prior, { host: hostname(), isAlive: ownerAlive }))
-        return { code: EXIT.OK, result: { status: 'OWNED_FIX_IN_PROGRESS', ...base, owner: prior } }
-      if (prior && prior.status !== 'deferred') {
-        const fate = prior.status === 'running' ? 'owner_died' : `${prior.status}:${prior.detail}`
-        return escalate(`${exhausted};owned_fix=${prior.stream}:${fate}`)
-      }
-      const ownedStream = `${stream}-owned`
-      const promptFile = join(paths.promptDir, `${ownedStream}.prompt.md`)
-      mkdirSync(paths.promptDir, { recursive: true })
-      const owned = { maxAttempts: opts.maxAttempts, attempts: rs.attempts }
-      writeGeneratedBrief(
-        promptFile,
-        buildHealPrompt({ dossier, attempt: 'owned', branch: opts.branch, stream: ownedStream, ciOnly, owned }),
-      )
-      if (dry) {
-        const plan = { dispatch: ['node', ...healDispatchArgv(ownedStream, promptFile, { priority: 'critical' })] }
-        return { code: EXIT.OK, result: { status: 'OWNED_FIX', ...base, dryRun: true, promptFile, plan } }
-      }
-      const owner = { stream: ownedStream, host: hostname(), pid: process.pid, owner: currentOwner(), startedAt: now() }
-      rs.ownedFix = { ...owner, status: 'running' }
-      persist()
-      event({ type: 'owned_fix_start', ...base, owner, promptFile })
-      const settle = (status, outcome, extra) => {
-        const detail = [outcome, extra.reason].filter(Boolean).join(': ')
-        const sha = status === 'enqueued' ? { sha: extra.sha } : {} // healHandoffFate reads the train ticket back
-        rs.ownedFix = { ...owner, status, endedAt: now(), detail: clip(String(detail), 200), ...sha }
-        persist()
-        event({ type: 'owned_fix', ...base, status, outcome, ...extra })
-        return null
-      }
-      const finish = (outcome, extra = {}) => settle(HANDED_OFF.has(outcome) ? outcome : 'failed', outcome, extra)
-      // A dispatch-infra deferral restarts the owned job next tick ONCE; a repeat settles it failed (-> escalate).
-      const defer = (stage, r, verdict, reason = verdict.detail) => {
-        const extra = { ...dispatchFailure(r), fault: verdict.fault, reason }
-        if (prior?.status === 'deferred') return settle('failed', `${stage}_deferred_twice`, extra)
-        settle('deferred', `${stage}_deferred`, extra)
-        return { code: EXIT.OK, result: { status: 'HEAL_DEFERRED', ...base, attempt: 'owned', fault: verdict.fault, reason } }
-      }
-      const stopRedMain = (extra) => settle('deferred', 'merge_blocked_red_main', extra) // re-run once the freeze lifts
-      const ownedJob = { stream: ownedStream, attempt: 'owned', promptFile, priority: 'critical', finish, defer, stopRedMain }
-      const done = runHealJob(ownedJob)
-      return done ?? escalate(`${exhausted};owned_fix=${ownedStream}:failed:${rs.ownedFix.detail}`)
-    }
+    const stderr = deps.stderr ?? ((t) => process.stderr.write(t))
+    return runHealAttempts({ opts, exec, remote, env, now, stderr, paths, root, dry, event, base, runId, state, rs, persist,
+      dossier, ciOnly, summary, escalate })
   } finally {
     if (!dry) releasePidLock(paths)
   }
