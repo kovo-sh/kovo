@@ -121,7 +121,9 @@ describe('inverted RBAC pair', () => {
     const { prove } = await harness(t)
     const out = await prove(
       `for (const [who, role] of [['member_p', 'privilegedControl'], ['admin_p', 'probe']])
-         kovo.bind({ [role]: await kovo.user(who).fetch('/api/admin/flags', { method: 'POST', json: { v: kovo.mint('mutationCanary') } }) })`,
+         kovo.bind({ [role]: await kovo.user(who).fetch('/api/admin/flags', {
+           method: 'POST', json: { v: kovo.mint('mutationCanary') },
+         }) })`,
       'intra_tenant_rbac',
       'bfla',
     )

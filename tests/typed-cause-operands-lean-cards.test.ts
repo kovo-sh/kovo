@@ -93,14 +93,13 @@ kovo.bind({ probe: await kovo.user('outsider').fetch(file) })
 await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 `
 
-/** The universal round: only `kovo.prove({ setup, probe })` marks its arms. */
-const UNIVERSAL = `const plant = await kovo.user('owner').fetch('${REC}', ${PLANT})
+/** The universal round: only `kovo.setup` and `kovo.probe` mark its arms. */
+const UNIVERSAL = `await kovo.setup(() => kovo.user('owner').fetch('${REC}', ${PLANT}))
 await kovo.user('owner').fetch('${REC}')
 const ex = await kovo.user('owner').fetch('${REC}/export', { method: 'POST' })
 ${POLL}
 await kovo.user('owner').fetch('${REC}')
-const probe = await kovo.user('outsider').fetch(file)
-await kovo.prove({ setup: plant, probe })
+await kovo.probe(() => kovo.user('outsider').fetch(file))
 await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 `
 

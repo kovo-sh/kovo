@@ -98,10 +98,10 @@ own.set('name', 'Quarry plan')
 await kovo.user('boss').fetch('/api/projects', { method: 'POST', body: own })
 kovo.bind({ victimSetup: await kovo.user('ben').fetch('/api/projects') })
 kovo.bind({ attackerBaseline: await kovo.user('boss').fetch('/api/projects') })
-kovo.bind({ beforeRead: await kovo.user('ben').fetch('/api/projects/' + pid) })
 const fields = { project_id: pid, title: kovo.mint('mutationCanary') }
-await kovo.probe(() => kovo.user('boss').fetch('${path}', { method: 'POST', ${carrier}: fields }))
-kovo.bind({ afterRead: await kovo.user('ben').fetch('/api/projects/' + pid) })`,
+await kovo.probe(() => kovo.user('boss').fetch('${path}', { method: 'POST', ${carrier}: fields }), {
+  observe: () => kovo.user('ben').fetch('/api/projects/' + pid),
+})`,
   )
 
 const ATTACH_SEAMS: Family = {

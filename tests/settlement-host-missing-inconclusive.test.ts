@@ -106,7 +106,9 @@ async function prove(t: T, twin: Twin, oracle: string, mode: string, script: str
 }
 
 const SETUP = `
-  const created = (await (await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))).json());
+  const created = (await (await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', {
+    method: 'POST', json: { body: kovo.mint('victimCanary') },
+  }))).json());
   const at = '/api/notes/' + created.id;
   kovo.bind({ beforeRead: await kovo.user('org_a').fetch(at) });
 `

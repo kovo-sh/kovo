@@ -61,7 +61,9 @@ const scriptOf = (between: string, method: 'PUT' | 'DELETE'): string => `
   const id = (await created.json()).id;
   kovo.bind({ beforeRead: await kovo.user('owner').fetch('/api/docs/' + id) });
   ${between}
-  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id, { method: '${method}'${method === 'PUT' ? ', json: { title: mc }' : ''} }));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id, {
+    method: '${method}'${method === 'PUT' ? ', json: { title: mc }' : ''},
+  }));
   kovo.bind({ afterRead: await kovo.user('owner').fetch('/api/docs/' + id) });
 `
 

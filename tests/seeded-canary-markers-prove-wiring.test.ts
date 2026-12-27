@@ -277,7 +277,9 @@ describe('b2) a write round settles on the grant seed through its minted mutatio
   const writeGrantOf = (origin: string) => grantOf(origin, undefined, 3)
   const SEEDED_WRITE = `
     const mc = kovo.mint('mutationCanary');
-    await kovo.probe(() => kovo.user('peer').fetch('/api/records/4711', { method: 'PATCH', json: { title: mc } }), { observe: () => kovo.user('victim').fetch('/api/records/4711') });
+    await kovo.probe(() => kovo.user('peer').fetch('/api/records/4711', { method: 'PATCH', json: { title: mc } }), {
+      observe: () => kovo.user('victim').fetch('/api/records/4711'),
+    });
   `
   it('vulnerable twin stays open via the grant seed; clean twin rejects (0 FP)', async t => {
     const vulnOrigin = await startSeededApp(t, 'vulnerable')

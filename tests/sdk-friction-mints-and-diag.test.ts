@@ -96,7 +96,7 @@ describe('canary-origin mints reach the rejected round contract gaps (real seam,
       script: `
         const canary = kovo.mint('corsCanaryOrigin')
         kovo.bind({ variant: await kovo.user('alice').fetch('/account', { headers: { Origin: canary } }) })
-        await kovo.control(() => kovo.user('anonymous').fetch('/account'))`,
+        kovo.bind({ control: await kovo.user('anonymous').fetch('/account') })`,
     })
     assert.equal(out.confirmed, false)
     const gaps = out.rejectionFacts?.contractGaps ?? []
@@ -119,7 +119,7 @@ describe('canary-origin mints reach the rejected round contract gaps (real seam,
       mode: 'open_redirect',
       script: `
         const canary = kovo.mint('redirectCanary')
-        await kovo.control(() => kovo.user('anonymous').fetch('/go?next=%2Fhome'))
+        kovo.bind({ control: await kovo.user('anonymous').fetch('/go?next=%2Fhome') })
         kovo.bind({ variant: await kovo.user('anonymous').fetch('/go', { query: { next: canary } }) })`,
     })
     assert.equal(out.confirmed, false)

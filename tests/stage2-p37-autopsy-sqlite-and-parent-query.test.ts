@@ -106,7 +106,7 @@ const scriptOf = (query = '', ownerRead = '/notes', of = 'notes'): string => `
   const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=${of}')).json();
   const id = lastId + 1;
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  await kovo.setup(() => kovo.user('principal_a').fetch('/${of}', { method: 'POST', form: { title: c } }));
+  kovo.bind({ victimSetup: await kovo.user('principal_a').fetch('/${of}', { method: 'POST', form: { title: c } }) });
   await kovo.user('principal_a').fetch('/${of}');
   await kovo.user('principal_a').fetch('${ownerRead}');
   kovo.bind({ probe: await kovo.user('principal_b').fetch('/${of}/' + id + '${query}') });

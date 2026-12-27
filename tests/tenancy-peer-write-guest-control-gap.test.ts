@@ -30,7 +30,9 @@ const PEER_WRITE = `
   const created = await kovo.setup(() => kovo.user('owner').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const url = '/api/docs/' + (await created.json()).id;
   await kovo.user('peer').fetch(url);
-  await kovo.probe(() => kovo.user('peer').fetch(url, { method: 'POST', json: { title: mc } }), { observe: () => kovo.user('owner').fetch(url) });
+  await kovo.probe(() => kovo.user('peer').fetch(url, { method: 'POST', json: { title: mc } }), {
+    observe: () => kovo.user('owner').fetch(url),
+  });
 `
 
 async function provePeerWrite(t: TestContext, app: App) {

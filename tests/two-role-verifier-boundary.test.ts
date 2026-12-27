@@ -337,7 +337,7 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     [
       'public object, the anonymous read sealed last (CE2)',
       'read',
-      `kovo.bind({ probe: await kovo.user('member').fetch('/api/catalog/${SEEDED.catalog}') });
+      `await kovo.probe(() => kovo.user('member').fetch('/api/catalog/${SEEDED.catalog}'));
        await kovo.user('anonymous').fetch('/api/catalog/${SEEDED.catalog}');`,
       'missing_host_victim_canary',
     ],

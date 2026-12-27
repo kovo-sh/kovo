@@ -178,7 +178,9 @@ after(async () => {
 /** Victim item carries the host canary; an anon same-object delete is denied; the outsider deletes it; owner reads back. */
 const DELETE_PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/items', { method: 'POST', json: { workspaceId: 'ws-a1', name: canary } }));
+  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/items', {
+    method: 'POST', json: { workspaceId: 'ws-a1', name: canary },
+  }));
   const item = (await created.json());
   await kovo.user('anonymous').fetch('/api/items/' + item.id, { method: 'DELETE' });
   await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/items/' + item.id, { method: 'DELETE' }), {
