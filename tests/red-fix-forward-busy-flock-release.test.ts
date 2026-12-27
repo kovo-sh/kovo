@@ -3,7 +3,8 @@
  * claim both throw (a queue flock still busy), the daemon's own live pid keeps the claim in_flight and no dead-pid
  * reclaim ever frees it. The attempt ledgers it as `stranded`; the next attempt releases it first, so the emergency
  * ticket is claimable again. A ledgered claim the queue no longer names (re-claimed since, even while the release
- * waits for the queue flock: the comparison runs under it) is never touched.
+ * waits for the queue flock: the comparison runs under it) is never touched. A fix re-enqueued at a new head since keeps
+ * the stranded claim as its superseded one: the release ends exactly that record, so the new head is claimable.
  * A fix the gate already landed is never put back in the queue: its ticket settles landed, at once or on that attempt.
  * Real git repo + temp queue + real lock primitive; the release is made to fail by blocking the queue's atomic-write
  * temp path (a directory there), which throws inside `withQueue` exactly as a busy flock does: before any write.
@@ -88,6 +89,19 @@ function fixture(t: TestContext) {
     readQueue(file).entries.find(e => e.branch === 'agents/fix-a')! as ReturnType<
       typeof readQueue
     >['entries'][number] & { readonly claimedBy?: number | null }
+  /** Commits once more on the fix branch and re-enqueues it at that head. */
+  const rehead = (): string => {
+    git('checkout', '-q', 'agents/fix-a')
+    writeFileSync(join(repo, 'fix.txt'), 'better fix\n')
+    git('commit', '-q', '-am', 'better fix')
+    const head = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+    enqueueBranch(
+      { branch: 'agents/fix-a', sha: head, priority: 'critical', nonKernel: true },
+      { file },
+    )
+    return head
+  }
   /** Block (or unblock) `withQueue`'s atomic-write temp path, so every queue write throws before it lands. */
   const blockWrites = () => mkdirSync(`${file}.tmp.${process.pid}`)
   const unblockWrites = () => rmSync(`${file}.tmp.${process.pid}`, { recursive: true })
@@ -145,7 +159,19 @@ function fixture(t: TestContext) {
       }
       return { kind: 'reported', row }
     }
-  return { file, state, token, ticket, unblockWrites, lines, gates, d, strandingGate, landingGate }
+  return {
+    file,
+    state,
+    token,
+    ticket,
+    rehead,
+    unblockWrites,
+    lines,
+    gates,
+    d,
+    strandingGate,
+    landingGate,
+  }
 }
 
 test('a fault whose release also throws ledgers the claim; the next attempt releases it and re-gates the fix', async t => {
@@ -256,6 +282,40 @@ fs.writeFileSync(done, '')`
     ['in_flight', reclaimedAt, []],
     'live claim kept',
   )
+})
+
+/** Strands the claim on the fix's first head, then re-enqueues the fix at a new head; returns that head. */
+async function strandThenRehead(f: ReturnType<typeof fixture>): Promise<string> {
+  await attemptRedFixForward({ ...f.d, runMergeBatch: f.strandingGate })
+  f.unblockWrites()
+  const sha = f.rehead()
+  const e = f.ticket()
+  assert.deepEqual([e.state, e.sha, e.supersededClaim?.claimedBy], ['queued', sha, process.pid])
+  assert.equal(criticalClaimable(f.file, 'emergency'), false, 'held by the stranded claim')
+  return sha
+}
+
+test('a fix re-enqueued at a new head over its stranded claim is claimed and gated by the next attempt', async t => {
+  const f = fixture(t)
+  const sha = await strandThenRehead(f)
+  const r = await attemptRedFixForward(f.d)
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'failed', JSON.stringify(r))
+  assert.equal(r.kind === 'attempted' && r.record.sha, sha, 'the new head was gated')
+  assert.deepEqual(f.gates, ['agents/fix-a'])
+  assert.equal(f.ticket().supersededClaim, null)
+  assert.equal(readRedFixForwardRecord(f.state)?.stranded, null)
+})
+
+test('a superseded claim other than the stranded one keeps holding the new head: its gate may still run', async t => {
+  const f = fixture(t)
+  await strandThenRehead(f)
+  const q = JSON.parse(readFileSync(f.file, 'utf8'))
+  const e = q.entries.find((x: { branch: string }) => x.branch === 'agents/fix-a')
+  e.supersededClaim.claimedAt = '2026-12-24T01:00:00.000Z'
+  writeFileSync(f.file, `${JSON.stringify(q, null, 2)}\n`)
+  assert.deepEqual(await attemptRedFixForward(f.d), { kind: 'none', reason: 'no_emergency_ticket' })
+  assert.deepEqual(f.ticket().supersededClaim, e.supersededClaim)
+  assert.deepEqual(f.gates, [])
 })
 
 test('a settle that throws after the fix landed settles the ticket landed, never back in the queue', async t => {

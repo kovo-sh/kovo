@@ -446,7 +446,8 @@ const writeRecord = (d: RedFixForwardDeps, rec: RedFixForwardRecord) =>
  * Settle the claim the last attempt ledgered as stranded: landed when `<base>` contains its head, else released, only
  * while the queue still names that exact claim
  * (state, sha, claimant pid and claim time, compared under the queue flock by `releaseOwnedClaim`: a re-claim or
- * settlement since, even one landing while this release waits for the flock, is never touched). False: the release
+ * settlement since, even one landing while this release waits for the flock, is never touched), or ended as the claim a
+ * re-enqueued head waits on. False: the release
  * threw again, so the ledger stays for the next attempt.
  */
 function releaseStranded(
@@ -454,21 +455,24 @@ function releaseStranded(
   rec: RedFixForwardRecord,
   s: StrandedClaim,
 ): boolean {
-  let owned: boolean
+  let release: ReturnType<typeof releaseOwnedClaim>
   try {
     if (settleIfLanded(d, s, 'its settle threw in an earlier attempt')?.outcome === 'landed') {
       d.log(`RED_FIX_FORWARD_STRANDED_LANDED branch=${s.branch} sha=${short(s.sha)}`)
       writeRecord(d, { ...rec, stranded: null })
       return true
     }
-    owned = releaseOwnedClaim(s, { file: d.queueFile }) === 'released'
+    release = releaseOwnedClaim(s, { file: d.queueFile })
   } catch (err) {
     d.log(
       `RED_FIX_FORWARD_STRANDED_RELEASE_FAILED branch=${s.branch} sha=${short(s.sha)} ${errText(err)}`,
     )
     return false
   }
-  d.log(`RED_FIX_FORWARD_STRANDED_RELEASED branch=${s.branch} sha=${short(s.sha)} owned=${owned}`)
+  d.log(
+    `RED_FIX_FORWARD_STRANDED_RELEASED branch=${s.branch} sha=${short(s.sha)} ` +
+      `owned=${release !== 'not_owned'} release=${release}`,
+  )
   writeRecord(d, { ...rec, stranded: null })
   return true
 }
