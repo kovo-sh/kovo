@@ -21,22 +21,25 @@ export const spec: RouteRow = {
     "the victim's byte-identical `victimAfter` replay 401/403, then the bystander's `controlAfter` replay " +
     '2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`). ' +
     'The bystander read must need a session: the same request sent as anonymous (`anonControl`) answers 401/403. ' +
-    'The host sends it for a GET/HEAD read; for a POST GraphQL read send it yourself after `controlAfter`.',
+    'The host sends it for a GET/HEAD read; for a POST GraphQL read send it yourself after `controlAfter`. ' +
+    'Name the bystander read `controlAliveBefore`: the host then repeats a GET/HEAD read at once ' +
+    '(`controlAliveBeforeSecond`), so a value that moves on every read (a clock, a request id) is not read as an ended session.',
   modes: [
     {
       spec:
         'forced_session_invalidation_isolated_generation_target isolated_generation_target | +witness | ' +
-        'controlAliveBefore > victimAliveBefore > probe > victimAfter > controlAfter ? actorBaselineDenied anonControl',
+        'controlAliveBefore > victimAliveBefore > probe > victimAfter > controlAfter ? ' +
+        'controlAliveBeforeSecond actorBaselineDenied anonControl',
       // Unnamed blocks: `kovo.control` = the bystander's alive read, `observe` = the victim's reads around the probe.
       aliases: {
         controlAliveBefore: ['control'],
         victimAliveBefore: ['beforeRead'],
         victimAfter: ['afterRead'],
       },
-      hostRoles: ['controlAfter', 'anonControl'],
+      hostRoles: ['controlAliveBeforeSecond', 'controlAfter', 'anonControl'],
       ex: `const c = kovo.personas.find(p => p.authenticated && p.id !== a.id && p.id !== b.id)
 const bystander = () => c.fetch('/fixture-a/me')
-await kovo.control(bystander)
+await kovo.control('controlAliveBefore', bystander)
 await kovo.control('actorBaselineDenied', () => b.fetch('/fixture-a/logout'))
 // The observe reads are the victim's: alive right before the probe, refused right after it.
 await kovo.probe(() => b.fetch('/fixture-a/logout', { query: { hint: 'r-7c1a9e2' } }), {

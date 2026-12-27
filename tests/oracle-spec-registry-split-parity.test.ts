@@ -82,6 +82,8 @@
  * rest of each spec byte-identical.
  * The host's anonymous replay of the bystander read (optional host role `anonControl` and its note) re-pinned
  * forced_session_invalidation.
+ * The host's repeat of the bystander read before the probe (optional host role `controlAliveBeforeSecond`, its note and the
+ * example naming that read) re-pinned forced_session_invalidation.
  * The step_up_bypass `effect` summary listing the 7 session_elevation arms and the kovo.jar() custody rules re-pinned
  * protocol_state.
  * The role note naming the refusals the wire role core confirms on (`AKS-M5-PLAIN-RBAC: a`) re-pinned intra_tenant_rbac.
@@ -134,7 +136,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '6e35ff53407aeefe'],
   ['route:protocol_state', '610eec5188e19fc5'],
-  ['route:forced_session_invalidation', '4a04bd4f106c6200'],
+  ['route:forced_session_invalidation', '416a048afa8bfb2c'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', 'bb128085fbe78ff8'],
@@ -153,7 +155,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '1cf30cbdddcd12807bd58461f41008735295275fbd995741a8cdb6197fc8b2d2'
+const PRE_SPLIT_REGISTRY_SHA256 = '1610b087d2288b823ecddfbd29205b2532164d20b71893caac46a7f868f1442c'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

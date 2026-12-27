@@ -557,7 +557,8 @@ export function openRoundSandbox(
     view,
     isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
     record: c => diffCalls.push(c),
-    afterControl: control => protocolStateDiffAfterControl(sendCore, state, input, control),
+    afterControl: (control, slot) =>
+      protocolStateDiffAfterControl(sendCore, state, input, control, slot),
     observesBeforeProbe: () => observesBeforeProbe(state),
     afterProbe: probe => armPostProbeReadControl(sendCore, state, probe),
     crossSite: {

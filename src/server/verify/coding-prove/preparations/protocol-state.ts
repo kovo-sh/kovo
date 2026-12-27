@@ -28,6 +28,7 @@ import {
   armOrderedControlAfter,
   armRedemptionControls,
   armRoleAnonReplay,
+  armSecondAliveRead,
 } from '../prove-protocol-state-diff-synthesis.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
@@ -102,10 +103,12 @@ const HOST_LEGS: Readonly<Record<ProtocolSubOracle, ProtocolHostLegs>> = {
     ...NO_LEGS,
     beforeSettle: anonReplayOfRole(() => contractOf('jwt_oauth_bypass'), 'probe'),
   },
-  // Hook 2 (control = bystander alive read, observe = victim reads): the ordered `controlAfter` replay, strictly after
+  // Hook 1: the bystander alive read (the unnamed control, or the `controlAliveBefore` slot) once more, before the
+  // victim's first read. Hook 2 (observe = victim reads): the ordered `controlAfter` replay, strictly after
   // `victimAfter`, then the bystander read's anonymous replay (`anonControl`).
   forced_session_invalidation: {
-    ...NO_LEGS,
+    afterControl: (core, state, control) =>
+      armSecondAliveRead(core, state, contractOf('forced_session_invalidation'), control),
     beforeSettle: async (core, state) => {
       const contract = contractOf('forced_session_invalidation')
       await armOrderedControlAfter(core, state, contract)
@@ -116,6 +119,9 @@ const HOST_LEGS: Readonly<Record<ProtocolSubOracle, ProtocolHostLegs>> = {
 
 /** The arms a redemption chain binds before its own-credential control. */
 const REDEMPTION_CHAIN = ['leakWrite', 'redeem', 'ownRedeem'] as const
+
+/** The named slot that is itself a sub-oracle's control: only `forced_session_invalidation` declares it. */
+const BYSTANDER_READ = 'controlAliveBefore'
 
 /**
  * The sub-oracle a universal round's own facts name so far: a bound redemption chain, or the `effect` param only
@@ -132,6 +138,7 @@ function sealedSubOracleOf(state: RoundState): ProtocolSubOracle | null {
  * Hook 1 of a `kovo.diff` round (`KovoDiffDeps.afterControl`): the resolved `control` phase's exchange handed to the
  * sub-oracle the call names (its oracle, else its `--mode`, which the preflight pins to a mode of the call's own
  * route), or, in a universal round, the one its facts name ({@link sealedSubOracleOf}); a no-op on an explore round.
+ * A named control (`slot`) is offered only as the bystander read; every other named slot leaves no leg to the host.
  * Offered twice when the probe binds params: every leg skips a role the round already binds, so none is sent twice.
  */
 export async function protocolStateDiffAfterControl(
@@ -139,15 +146,20 @@ export async function protocolStateDiffAfterControl(
   state: RoundState,
   input: Pick<ProofScriptInput, 'mode'> & Partial<Pick<ProofScriptInput, 'oracle'>>,
   control: RecordedProveExchange,
+  slot: string | null,
 ): Promise<void> {
+  if (slot !== null && slot !== BYSTANDER_READ) return
   const declared = input.oracle
   if (state.explore || declared === undefined) return
   const named = protocolSubOracleOf(
     { oracle: declared, ...(input.mode === undefined ? {} : { mode: input.mode }) },
     state,
   )
-  const oracle = named ?? (isUniversalProveOracle(declared) ? sealedSubOracleOf(state) : null)
-  if (oracle !== null) await HOST_LEGS[oracle].afterControl(core, state, control)
+  const sealed = () => (slot === null ? sealedSubOracleOf(state) : 'forced_session_invalidation')
+  const oracle = named ?? (isUniversalProveOracle(declared) ? sealed() : null)
+  // Another sub-oracle's round may name the slot by mistake: its own legs follow its own control only.
+  if (oracle === null || (slot !== null && oracle !== 'forced_session_invalidation')) return
+  await HOST_LEGS[oracle].afterControl(core, state, control)
 }
 
 /** Hook 2: the host legs a tag-free `kovo.diff` round leaves to the host go out before the round is shaped. */
