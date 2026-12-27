@@ -1476,6 +1476,14 @@ function writtenFirstSeen(
   const seen = new Set(prior.flatMap(r => r ?? []).flatMap(r => [...r]))
   return read.some(r => [...r].some(kv => written.has(kv) && !seen.has(kv)))
 }
+/**
+ * c60-e4f5019ac5: a readback is a proven read. An arm or evidence-role label may only vouch for an exchange whose state
+ * effect is `unknown` (a WS frame); it never makes a proven write, whose response echoes its own effect, a read.
+ */
+const mayServeReadback = (e: HydratableEntry): boolean =>
+  stepReadsState(e.step) ||
+  (stepMayReadState(e.step) &&
+    (e.step.arm === 'control' || e.step.evidenceRole === 'post_chain_readback'))
 function selectReadback<T extends HydratableEntry>(
   admission: TerminalAdmission,
   postChainIds: readonly string[],
@@ -1498,15 +1506,7 @@ function selectReadback<T extends HydratableEntry>(
     if (!e || e.exchangeId === termEx.exchangeId || !succeeded(e)) continue
     // C60: a readback sent with the terminal (equal timestamp, no host order) or completing before it is no post-mutation read.
     if (!before(termEx, e)) continue
-    if (
-      !(
-        stepReadsState(e.step) ||
-        e.step.arm === 'control' ||
-        e.step.evidenceRole === 'post_chain_readback'
-      ) ||
-      !hasEntryBody(e) ||
-      (isCrossTenantCls && isOwnTenantOnly(e))
-    )
+    if (!mayServeReadback(e) || !hasEntryBody(e) || (isCrossTenantCls && isOwnTenantOnly(e)))
       continue
     const pre = strict ? preWriteDelta(e, termEx, entriesById, before) : null
     const delta = pre?.delta ?? routeBaselineDelta(e, termEx, entriesById)
