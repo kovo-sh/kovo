@@ -5,6 +5,7 @@
   "description": "Rejecting pin: an SSO login answers 303 and issues the access token inside a nested, twice percent-encoded continue URL (a Location query parameter holding an absolute URL whose fragment carries the token). The probe replays the decoded token in a query parameter. The target issued it, so this is ordinary authentication, not an auth bypass.",
   "covers": {
     "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
       "src/server/proof-kernel/control-legitimacy.ts"
     ],
     "classes": [
