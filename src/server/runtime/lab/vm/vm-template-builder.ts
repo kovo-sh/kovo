@@ -1,0 +1,185 @@
+/**
+ * Capture a run's healthy `S_0` as a VM template, once per run (`layer: runtime`, Seam Edge `E4`): boot the guest image
+ * offline, load the run's images, let the caller bring its stack up and digest it, then stop the machine and write its
+ * whole state with the one `migrate` a session has.
+ *
+ * The capture maps its RAM file shared, so the guest's RAM is that file; clones map the template's copy of it private.
+ * The capture's own file is in memory (`VM_RAM_STAGE`) until QEMU has exited, and nothing is sealed before that. Whatever fails leaves no file, process or claim, and the run forks by cold Docker.
+ *
+ * Each step that waits on the target (machine start, guest boot, healthy `S_0`, snapshot) gets the target's own
+ * `healthTimeoutMs`, and a QMP reply its own timeout. Staging images is the host's work and says nothing about the
+ * target's health: like everything else it ends with the caller's signal.
+ */
+import { randomUUID } from 'node:crypto'
+import { channel } from 'node:diagnostics_channel'
+import { mkdirSync, rmSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
+import { RunScope } from '../../../core/fx/run-scope.ts'
+import { vmFileMigrationUri } from '../sandbox-rule-vm.ts'
+import { readVmGuestClock } from './vm-guest-agent.ts'
+import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
+import {
+  awaitVmExit,
+  claimVm,
+  createOverlayDisk,
+  errorText,
+  labVmDir,
+  launchVm,
+  openGuestEngine,
+  qmpValue,
+} from './vm-guest-engine.ts'
+import type {
+  ColdDockerFallback,
+  VmGuestContract,
+  VmGuestEngine,
+  VmHostPorts,
+} from './vm-guest-engine.ts'
+import { assertGuestImageIntact, stageImagesIntoGuest } from './vm-image-stage.ts'
+import {
+  VM_RAM_STAGE,
+  createCaptureRam,
+  keepCapturedRam,
+  prepareTemplateDir,
+  sealTemplate,
+  templateFiles,
+} from './vm-template-store.ts'
+import type { VmTemplate } from './vm-template-store.ts'
+
+const captured = channel('lab.fork.vm_template_captured')
+
+export interface CaptureTemplateInput {
+  readonly ports: VmHostPorts
+  readonly guest: VmGuestContract
+  readonly s0Epoch: string
+  readonly target: { readonly healthTimeoutMs: number }
+  /** Images of the stack, present in the host's engine. */
+  readonly images: readonly string[]
+  /**
+   * Start the stack on the guest's engine and resolve once it is healthy, with the digest of its databases. Nothing may
+   * write to them afterwards: the machine stops as soon as this resolves.
+   */
+  readonly bringUpS0: (
+    engine: VmGuestEngine,
+    signal: AbortSignal,
+  ) => Promise<{ readonly frozenDbDigest: string }>
+  readonly signal: AbortSignal
+}
+
+export type CapturedTemplate = {
+  readonly kind: 'captured'
+  readonly template: VmTemplate
+  /** Remove the template; every clone of it must be gone. */
+  readonly dispose: () => Promise<void>
+}
+
+/** Wait for the guest's agent; a booting guest drops connections, so each attempt ends with the QMP reply timeout. */
+async function awaitGuestAgent(agent: VmGuestAgentTarget, signal: AbortSignal): Promise<void> {
+  let last = 'no attempt ended'
+  for (;;) {
+    if (signal.aborted) throw new Error(`the guest agent never answered: ${last}`)
+    try {
+      const attempt = AbortSignal.any([signal, AbortSignal.timeout(QMP_REPLY_TIMEOUT_MS)])
+      return void (await readVmGuestClock(agent, attempt))
+    } catch (err) {
+      if (!signal.aborted) last = errorText(err)
+    }
+    await delay(AGENT_RETRY_PAUSE_MS)
+  }
+}
+/** Pause between two dials of a booting guest. */
+const AGENT_RETRY_PAUSE_MS = 100
+
+/** Claim a directory of the run's template under `base` and create it; `scope` removes it, then drops the claim. */
+function claimTemplateDir(scope: RunScope, ports: VmHostPorts, base: string): string {
+  const templateDir = labVmDir(base, randomUUID())
+  const claim = { kind: 'vm_template', templateDir, scope: 'base' } as const
+  ports.custody.claimArtifact(ports.runId, claim)
+  scope.defer(() => {
+    rmSync(templateDir, { recursive: true, force: true })
+    ports.custody.releaseArtifact(ports.runId, claim, 'removed')
+  })
+  mkdirSync(templateDir, { mode: 0o700 })
+  return templateDir
+}
+
+async function capture(input: CaptureTemplateInput, templateDir: string): Promise<VmTemplate> {
+  const { ports, guest, s0Epoch } = input
+  const { host } = ports
+  const startedAt = performance.now()
+  const templateId = `vm-template-${randomUUID()}`
+  const templateGenId = randomUUID()
+  const files = templateFiles(templateDir)
+  const healthy = (): AbortSignal =>
+    AbortSignal.any([input.signal, AbortSignal.timeout(input.target.healthTimeoutMs)])
+  const { memoryMiB } = guest.shape
+  const storage = await prepareTemplateDir(templateDir, ports.env, input.signal)
+  await using ramScope = new RunScope()
+  const ramFile = await createCaptureRam(claimTemplateDir(ramScope, ports, VM_RAM_STAGE), memoryMiB)
+  await assertGuestImageIntact(host.guestImage, input.signal)
+  const backing = host.guestImage.path
+  await createOverlayDisk(host.qemuImg, { path: files.disk, backing }, input.signal)
+
+  const machineScope = new RunScope(input.signal)
+  let facts: { readonly frozenDbDigest: string; readonly topologyDigest: string }
+  try {
+    const vm = claimVm(machineScope, ports, 'base')
+    const { overlayDir, socketDir: socketBaseDir } = vm
+    const relays = await ports.openRelays({ forkId: templateId, socketBaseDir, overlayDir })
+    machineScope.defer(() => relays.close())
+    const { qmp, agent, appHostPort, topologyDigest } = await launchVm(machineScope, {
+      ...{ host, vm, guest, relays, signal: healthy() },
+      machine: {
+        ...{ mode: 'capture', ramFile, ramWrites: 'to_file' },
+        ...{ overlayDisk: files.disk, backingDisk: backing, generationId: templateGenId },
+      },
+    })
+    await awaitGuestAgent(agent, healthy())
+    // The engine's streams end before the machine stops: none may be frozen into the snapshot.
+    const { frozenDbDigest } = await RunScope.run(async engineScope => {
+      const engine = await openGuestEngine(engineScope, {
+        ...{ cloneId: templateId, agent, appHostPort },
+        ...{ socketDir: relays.socketDir, env: ports.env },
+      })
+      const { images } = input
+      const [hostEnv, scratchDir, { signal }] = [ports.env, overlayDir, input]
+      await stageImagesIntoGuest({ images, guest: engine, hostEnv, scratchDir, signal })
+      return input.bringUpS0(engine, healthy())
+    }, input.signal)
+    qmpValue('stop', await qmp.execute('stop', {}))
+    const snapshotting = healthy()
+    const migrated = await qmp.migrateOnce(vmFileMigrationUri(files.vmstate), snapshotting)
+    if (migrated.kind === 'error') throw new Error(`QMP migrate: ${migrated.reason}`)
+    qmpValue('quit', await migrated.session.quit())
+    await awaitVmExit(vm, snapshotting)
+    facts = { frozenDbDigest, topologyDigest }
+  } finally {
+    await machineScope.dispose()
+  }
+  await keepCapturedRam(ramFile, templateDir, ports.env, input.signal)
+  const identity = { templateId, templateGenId, s0Epoch, ...facts }
+  const template = await sealTemplate(templateDir, identity, guest, input.signal)
+  captured.publish({
+    ...{ by: 1, runId: ports.runId, templateId, storage, ramBytes: template.ramBytes },
+    captureMs: performance.now() - startedAt,
+  })
+  return template
+}
+
+/** Capture the run's template. Rejects only when the caller aborted or the leftovers could not be removed. */
+export async function captureTemplate(
+  input: CaptureTemplateInput,
+): Promise<CapturedTemplate | ColdDockerFallback> {
+  const { ports, signal } = input
+  signal.throwIfAborted()
+  const files = new RunScope()
+  try {
+    const templateDir = claimTemplateDir(files, ports, ports.scratchBaseDir)
+    const template = await capture(input, templateDir)
+    return { kind: 'captured', template, dispose: () => files.dispose() }
+  } catch (err) {
+    await files.dispose()
+    signal.throwIfAborted()
+    return { kind: 'cold_docker_only', detail: `VM template capture: ${errorText(err)}` }
+  }
+}

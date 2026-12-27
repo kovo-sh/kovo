@@ -561,8 +561,6 @@ export class CodingProveHost {
     try {
       const ran = await out
       if (opened === undefined) return ran
-      if (ran.ok && !ran.cleanupWarnings?.length)
-        this.core.warmExploreForks.noteSettledClean(opened.fork)
       // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
       const round = { ok: ran.ok, cleanupWarnings: ran.cleanupWarnings?.length ?? 0 }
       const autoSettle = autoSettleOfExploreRound(this.core, opened, round, diffCalls)
@@ -570,15 +568,10 @@ export class CodingProveHost {
     } finally {
       if (opened !== undefined) {
         this.core.wire.endSession(opened.session)
-        // DJBLH S1: the round drained (cleanups included): give up its explore fork (kept warm only if read-only).
+        // DJBLH S1: the round drained (cleanups included): give up its explore fork.
         await releaseRoundFork(opened, this.core)
       }
     }
-  }
-
-  /** Run close, after every round settled: dispose each worker's idle explore fork. */
-  closeExploreForks(): Promise<void> {
-    return this.core.warmExploreForks.close()
   }
 
   /**

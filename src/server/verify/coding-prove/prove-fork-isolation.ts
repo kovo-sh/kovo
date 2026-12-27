@@ -6,6 +6,7 @@
  * Sealed after the round settled, so the host's own controls and readbacks count too. Any fact that is missing, or names
  * another universe, refuses: a round is attested whole or not at all.
  */
+import { isDecisiveEntropy } from '../../core/ports/fork-entropy.ts'
 import type { ForkHopSession, ForkSessionGap } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
@@ -15,8 +16,8 @@ import type { HostOrderFields } from './prove-host-order.ts'
 export type ForkIsolationRefusal =
   /** The round's wire is not committed to one proof fork (it ran live, on twins, or its fork is spent). */
   | 'not_on_proof_fork'
-  /** The fork's app process served a round before. */
-  | 'heap_not_clean'
+  /** The fork shares its userspace seeds with sibling clones, so a session minted on it may equal one of theirs. */
+  | 'template_clone_entropy'
   /** The `S_0` the fork was cloned from is unattested. */
   | 's0_epoch_unread'
   /** An exchange dialed the live target or another fork, or its dial was recorded twice. */
@@ -87,7 +88,7 @@ export function sealForkIsolationAttestation(round: ForkIsolationFacts): ForkIso
     return refused('not_on_proof_fork')
   const { fork, dial, installedAt } = universe
   const { forkId } = fork
-  if (fork.heap.kind !== 'clean_s0_heap') return refused('heap_not_clean')
+  if (!isDecisiveEntropy(fork.entropy)) return refused('template_clone_entropy')
   if (dial.fork.s0Epoch === null) return refused('s0_epoch_unread')
   const ids = new Set(round.exchanges.map(e => e.exchangeId))
   const stray = scopes.find(s => s.forkId !== forkId || !ids.has(s.exchangeId))

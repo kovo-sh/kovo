@@ -39,6 +39,7 @@ import {
 } from './helpers/universal-prove-loopback.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -335,7 +336,10 @@ async function checkout(...answers: Answer[]) {
       targetOrigin: 'http://127.0.0.1:4201',
       onCounter: name => void counters.push(name),
     },
-    { explore: false, signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
+    {
+      ...{ explore: false, round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
+      ...{ signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
+    },
   )
   const out = await checkedOut.catch((err: unknown) => {
     if (err instanceof ContractViolationError) return { kind: 'breached', id: err.violation.id }

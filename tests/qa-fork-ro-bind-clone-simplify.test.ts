@@ -34,6 +34,7 @@ import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.
 import type { PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { hostForkIo, forkVolumeIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 
 const RUN = 'run-ro-clone'
 const NETWORK = 'app-a_default'
@@ -70,11 +71,11 @@ function harness(t: TestContext, mountArgs: readonly string[]) {
     stateDir: scratch(t),
     ownerPid: process.pid,
   })
-  const io = {
+  const io = hostForkIo({
     docker,
     exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
     supervisor,
-  }
+  })
   const input = {
     ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
     primaryMounts: readableMountsOfArgs(mountArgs),
@@ -104,7 +105,7 @@ test('a read-only bind is cloned into a per-fork volume; a writer-free read-only
   const clones: AttachForkVolumeClone[] = []
   const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
   const own = await cloneForkAppMounts(
-    h.io,
+    forkVolumeIo(h.io),
     { ...app, mounts: h.input.primaryMounts, mountCache: h.input.mountCache },
     clones,
     signal(),
@@ -132,7 +133,12 @@ test('an engine-socket bind is the typed clone refusal: no helper ever mounts it
   const mounts = [{ kind: 'bind', source: sock, target: sock, readOnly: true }] as const
   const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
   await assert.rejects(
-    cloneForkAppMounts(h.io, { ...app, mounts, mountCache: h.input.mountCache }, [], signal()),
+    cloneForkAppMounts(
+      forkVolumeIo(h.io),
+      { ...app, mounts, mountCache: h.input.mountCache },
+      [],
+      signal(),
+    ),
     (err: unknown) =>
       err instanceof LabVolumeCloneError && /container-engine socket/.test(err.message),
   )

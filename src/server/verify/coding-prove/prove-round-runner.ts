@@ -54,7 +54,14 @@ import {
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
+import {
+  entropyServes,
+  type CheckedOutForkEntropy,
+  type ForkNeed,
+} from '../../core/ports/fork-entropy.ts'
 import { pinCanonicalRound } from './prove-auto-fork.ts'
+import { FORK_COUNTER } from './prove-fork-checkout.ts'
+import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 import { countForkIsolation } from './prove-fork-isolation.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
@@ -139,6 +146,10 @@ export interface ProveRoundOut {
   cleanupWarnings: readonly ProofCleanupWarning[]
   /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
   canonicalDemanded: boolean
+  /** The entropy of every fork the round was served ({@link RoundForkLedger.served}). */
+  served: readonly CheckedOutForkEntropy[]
+  /** What the round had come to need of its forks when it ended. */
+  forkNeed: ForkNeed
   /** A race met on the round's own fork needs the whole-round replay on two fresh forks (`prove-twin-race.ts`). */
   raceTwinsDemanded: boolean
   /** Every finished attempt of the proof through this one, oldest first (what its next round may have re-run). */
@@ -172,6 +183,8 @@ const pendingRoundOut = (): ProveRoundOut => ({
   quietWindowRace: 'none',
   cleanupWarnings: [],
   canonicalDemanded: false,
+  served: [],
+  forkNeed: { kind: 'fresh_state' },
   raceTwinsDemanded: false,
   attempts: [],
   probeAdjudication: null,
@@ -196,13 +209,17 @@ export const roundRecordOf = (
 })
 
 /**
- * Where a proof round's HTTP hops run: its own fork wherever one can be checked out, pinned to the live target, or its
- * whole script once per race twin, each on that twin's own fresh fork.
+ * Where a proof round's HTTP hops run (`hops`): its own fork wherever one can be checked out, pinned to the live target,
+ * or its whole script once per race twin, each on that twin's own fresh fork. `boot`: which forks may serve it.
  */
-type RoundUniversePlan = 'auto_fork' | 'canonical' | 'race_twins'
+interface RoundUniversePlan {
+  readonly hops: 'auto_fork' | 'canonical' | 'race_twins'
+  readonly boot: RoundState['fork']['boot']
+}
 
-function applyUniversePlan(plan: RoundUniversePlan, fork: RoundState['fork']): void {
-  switch (plan) {
+function applyUniversePlan({ hops, boot }: RoundUniversePlan, fork: RoundState['fork']): void {
+  fork.boot = boot
+  switch (hops) {
     case 'auto_fork':
       return
     case 'canonical':
@@ -211,9 +228,22 @@ function applyUniversePlan(plan: RoundUniversePlan, fork: RoundState['fork']): v
       fork.raceTwins = { kind: 'replaying', pass: null, runs: [] }
       return
     default:
-      return assertNever(plan, 'RoundUniversePlan')
+      return assertNever(hops, 'RoundUniversePlan')
   }
 }
+
+/**
+ * The plan of the replay of `out`'s round. It keeps what that round came to need of its forks: a replay checks them out
+ * before its script mints again, and a race replay before its script runs at all.
+ */
+const replayPlanOf = (hops: RoundUniversePlan['hops'], out: ProveRoundOut): RoundUniversePlan => ({
+  hops,
+  boot: out.forkNeed.kind === 'independent_boot' ? 'independent_only' : 'by_need',
+})
+
+/** Whether the round came to need an independent boot after it was served a template clone. */
+const outgrewClone = ({ served, forkNeed }: ProveRoundOut): boolean =>
+  served.some(entropy => !entropyServes(entropy, forkNeed))
 
 /** How a round opens on its pre-probe `observe`: free to send it, or without it for the rest of the proof. */
 type RoundObservePlan = Exclude<PreProbeObserve, 'sent'>
@@ -320,6 +350,8 @@ async function runIsolatedRound(
     await closeAndDrainScope(core.runtime, scope, timeoutMs, core.onCounter)
     await releaseRoundFork(state, core)
     roundOut.canonicalDemanded = state.fork.canonicalDemanded
+    roundOut.served = state.fork.served
+    roundOut.forkNeed = forkNeedOf(state)
     roundOut.raceTwinsDemanded = state.fork.raceTwins.kind === 'demanded'
     if (releaseQuietWindow(core, state.session))
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
@@ -391,7 +423,8 @@ export async function runRoundInQuietWindow(
 
 /**
  * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on the live target when the
- * auto-forked round needed a plane no fork serves (its writes went with the fork), one on two fresh forks (burst twin,
+ * auto-forked round needed a plane no fork serves (its writes went with the fork), one on an independent boot when its
+ * mints need a host-bound sensor that never reached the template clone it ran on, one on two fresh forks (burst twin,
  * serial twin) when it met a race on its own fork, and one quiet-window replay.
  */
 async function quietWindowAttempt(
@@ -405,7 +438,7 @@ async function quietWindowAttempt(
   earlier: readonly EarlierRound[],
 ): Promise<ProveRoundAttempt> {
   const { core } = runner
-  let universe: RoundUniversePlan = 'auto_fork'
+  let universe: RoundUniversePlan = { hops: 'auto_fork', boot: 'by_need' }
   const attempt = async (before: readonly EarlierRound[]): Promise<ProveRoundAttempt> => {
     const notes = new Map<string, ProveScriptNote>()
     const out = pendingRoundOut()
@@ -425,14 +458,19 @@ async function quietWindowAttempt(
     return { ...closed, notes, exchanges: out.transcript, out }
   }
   let first = await attempt(earlier)
+  if (!first.result.confirmed && outgrewClone(first.out) && !cancel?.aborted) {
+    core.onCounter?.('coding_prove.fork.independent_boot_replay')
+    universe = replayPlanOf('auto_fork', first.out)
+    first = supersedeAttempt(first, await attempt(first.out.attempts))
+  }
   if (!first.result.confirmed && first.out.canonicalDemanded && !cancel?.aborted) {
     core.onCounter?.('coding_prove.fork.prove_auto_canonical_replay')
-    universe = 'canonical'
+    universe = replayPlanOf('canonical', first.out)
     first = supersedeAttempt(first, await attempt(first.out.attempts))
   }
   if (!first.result.confirmed && first.out.raceTwinsDemanded && !cancel?.aborted) {
     core.onCounter?.('coding_prove.fork.race_twin_replay')
-    universe = 'race_twins'
+    universe = replayPlanOf('race_twins', first.out)
     first = supersedeAttempt(first, await attempt(first.out.attempts))
   }
   const race = first.out.quietWindowRace
@@ -522,6 +560,8 @@ function pairWithRound1(
   r1: ProveRoundAttempt,
   attempt: ProveRoundAttempt,
 ): ProveRoundAttempt {
+  if (r1.result.confirmed && lineageDiverged(r1, attempt))
+    core.onCounter?.(`${FORK_COUNTER}.clone_lineage_diverged`)
   const [s1, s2] = [r1.out.firstSight, attempt.out.firstSight]
   if (!r1.result.confirmed || !s1 || !s2) return attempt
   const check = checkRoundPair(
@@ -531,4 +571,17 @@ function pairWithRound1(
   )
   if (check.diff !== null) core.onCounter?.(`coding_prove.round_diff.${check.diff.divergenceKind}`)
   return { ...attempt, result: withRoundPairCheck(attempt.result, check) }
+}
+
+/**
+ * Whether a proof that confirmed on a template clone was then judged and rejected on an independent boot: what Round 1
+ * saw may have been the clones' shared seeds. A Round 2 that timed out was never judged, so it says nothing of the kind.
+ */
+function lineageDiverged(r1: ProveRoundAttempt, r2: ProveRoundAttempt): boolean {
+  return (
+    !r2.result.confirmed &&
+    round2TransientTimeoutOf(r2.result) === null &&
+    r1.out.served.some(e => e.kind === 'template_clone') &&
+    r2.out.served.some(e => e.kind === 'independent_boot')
+  )
 }

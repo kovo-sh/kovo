@@ -33,12 +33,10 @@ import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import {
   admitIsolatedFork,
   readableMountsOfArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
-import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from '../src/server/runtime/lab/lab-proxy-spec.ts'
@@ -61,8 +59,10 @@ import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-leak56'
 const NETWORK = 'kovo-lab-runleak-0011aabb'
@@ -208,7 +208,7 @@ async function booted(
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = bootedLabForks({
+  const router = hostBootedForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -223,8 +223,8 @@ async function booted(
   })
   t.after(() => router.disposeAll())
   const port = router.portFor(RUN)
-  const fork = (): Promise<LabForkOutcome> => port.fork(signal())
-  return { router, engine, calls, io: { docker, exec, supervisor }, port, fork }
+  const fork = (): Promise<LabForkOutcome> => port.fork(signal(), FRESH_STATE)
+  return { router, engine, calls, io: hostForkIo({ docker, exec, supervisor }), port, fork }
 }
 
 /** The booted run as the supervisor tracks it: the primary service the data volume clone is named after. */
@@ -336,7 +336,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
   const { docker } = ingress
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const conn = opts.mysql ? LIVE_MYSQL : LIVE_SQLITE
-  const router = new AttachLabForks({
+  const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -350,7 +350,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
   })
   t.after(() => router.disposeAll())
   const port = router.portFor(RUN, ATTACH_ORIGIN)
-  const fork = (): Promise<LabForkOutcome> => port.fork(signal())
+  const fork = (): Promise<LabForkOutcome> => port.fork(signal(), FRESH_STATE)
   return { router, engine, calls, ingress, port, fork }
 }
 

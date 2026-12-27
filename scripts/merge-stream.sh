@@ -1285,11 +1285,11 @@ DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/d
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
 DOCKER_FIDELITY_PATHS_RE+='|src/server/orchestration/judged-attorney-(sandbox|shell)\.ts|src/server/engine/worker-shell-pool\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
-# The real-database warm-reset suites are the ones whose header carries this tag with every image they start. A suite
+# The real-database fork suites are the ones whose header carries this tag with every image they start. A suite
 # never pulls: a pool node without one of its images gives no verdict instead of a failure.
 WARM_FORK_SUITE_TAG=' * @landing-docker-images '
-WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/lab-fork-(warm-pod|warm-reset|write-surface|shared-mounts'
-WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|pg-warm-reset|mysql-server)\.ts$'
+WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/lab-fork-(shared-mounts'
+WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|mysql-server)\.ts$'
 # Container reuse: a wipe that refuses every container only shows up in a real one.
 CONTAINER_POOL_TEST="tests/attorney-sandbox-wipe-docker.test.ts"
 CONTAINER_POOL_PATHS_RE='^(src/server/orchestration/judged-attorney-sandbox\.ts|src/server/engine/worker-shell-pool\.ts'

@@ -1,37 +1,23 @@
 /**
- * P40 S1 (`<5s`, `$0`, zero LLM): the warm explore fork's DB read-back is a host-only digest of EVERY verified lab
- * database (`DbSnapshotPort.digestScope`), never the sealed one-database capture, so neither a database past the
- * 512-row capsule ceiling nor a multi-database stack sends a read-only round's fork cold (`db_unattested`), and a
- * database the host cannot read whole names its typed reason (`explore_spent.db_unattested.<reason>`).
+ * P40 S1 (`<5s`, `$0`, zero LLM): a fork's DB read-back is a host-only digest of EVERY verified lab database
+ * (`DbSnapshotPort.digestScope`), never the sealed one-database capture, so neither a database past the 512-row capsule
+ * ceiling nor a multi-database stack is unattested, and a database the host cannot read whole names its typed reason.
  *
- * Real seams: `createCodingProveHost` over a loopback target per universe, each holding its own SQLite databases that
- * the fork's real snapshot port (`bindLabDbSnapshotPort`) reads (the fork pool and the in-container `sqlite3` CLI are
- * the fakes: the container boundary).
+ * Real seams: the fork's snapshot port (`bindLabDbSnapshotPort`) over its own SQLite files; the in-container `sqlite3`
+ * CLI is the fake (the container boundary).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { after, describe, it, type TestContext } from 'node:test'
-import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { after, describe, it } from 'node:test'
 import type { DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { loneScopeOf } from './helpers/db-scope-read.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
-const ORIGIN = 'http://127.0.0.1:4021'
-const PERSONAS = attestedPersonas([
-  { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
-])
 const WIDE_ROWS = 600
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-p40-s1-db-'))
@@ -67,32 +53,6 @@ function seedStack(stack: Stack): { readonly app: string; readonly all: readonly
   return { app, all: [app, audit, junk] }
 }
 
-/** One forked copy of the target: `GET /notes/touch` writes the app DB, `GET /audit/touch` the sibling one. */
-async function serveUniverse(t: TestContext, stack: Stack) {
-  const dbs = seedStack(stack)
-  const server = createServer((req, res) => {
-    const write = (file: string, sql: string) => {
-      const db = new DatabaseSync(file)
-      try {
-        db.exec(sql)
-      } finally {
-        db.close()
-      }
-    }
-    if (req.url === '/notes/touch') write(dbs.app, "INSERT INTO notes (body) VALUES ('written')")
-    if (req.url === '/audit/touch')
-      write(dbs.all[1]!, "INSERT INTO audit_log (what) VALUES ('read')")
-    res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({ ok: true }))
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, files: dbs.all }
-}
-
 /** The snapshot port over one fork's OWN database files (never the live lab's). */
 const forkDbPortOf = (files: readonly string[]) =>
   bindLabDbSnapshotPort({
@@ -119,130 +79,60 @@ function boundPort(port: DbSnapshotPort | undefined): Extract<DbSnapshotPort, { 
   return port as Extract<DbSnapshotPort, { kind: 'bound' }>
 }
 
-function lab(t: TestContext, stack: Stack) {
-  const forks = { checkedOut: [] as string[], disposed: [] as string[] }
-  const counters: string[] = []
-  const ports: ReturnType<typeof forkDbPortOf>[] = []
-  const forkUniverse: ProveForkUniversePort = {
-    kind: 'bound',
-    port: {
-      forkability: forkableAtS0,
-      fork: async () => {
-        const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
-        forks.checkedOut.push(forkId)
-        const { origin, files } = await serveUniverse(t, stack)
-        const dispose = async () => void forks.disposed.push(forkId)
-        const dbSnapshots = forkDbPortOf(files)
-        ports.push(dbSnapshots)
-        return {
-          kind: 'forked',
-          fork: {
-            forkId,
-            origin,
-            fsSentinel: { kind: 'not_armed' },
-            ...FRESH_FORK_POD,
-            ...FORK_IDLE,
-            dbSnapshots,
-            dispose,
-          },
-        }
-      },
-    },
+const live = (): AbortSignal => AbortSignal.timeout(10_000)
+
+function forkDb(stack: Stack) {
+  const { app, all } = seedStack(stack)
+  const port = boundPort(forkDbPortOf(all))
+  const digest = async () => {
+    const read = await port.digestScope(live())
+    return read.kind === 'attested' ? read.digest : assert.fail(JSON.stringify(read))
   }
-  const host = createCodingProveHost({
-    ...proveHostTestPorts(),
-    forkUniverse,
-    runId: `p40-s1-${stack}`,
-    targetOrigin: ORIGIN,
-    allowedOrigins: [ORIGIN],
-    personas: PERSONAS,
-    onCounter: name => void counters.push(name),
-    send: async (_persona, req, signal) => {
-      const url = new URL(req.url)
-      const dial = `${req.forkDial?.loopbackOrigin ?? url.origin}${url.pathname}`
-      const res = await fetch(dial, { method: req.method, signal })
-      return {
-        status: res.status,
-        headers: Object.fromEntries(res.headers),
-        body: await res.text(),
-      }
-    },
-  })
-  const stop = new AbortController()
-  const caller: RuntimeRoundCaller = {
-    kind: 'swarm_worker',
-    workerId: 'w1',
-    signal: stop.signal,
-    sessionEnd: new AbortController().signal,
-    refusedWrites: { refusedWrite: () => {} },
+  const write = (file: string, sql: string) => {
+    const db = new DatabaseSync(file)
+    try {
+      db.exec(sql)
+    } finally {
+      db.close()
+    }
   }
-  const explore = async (script: string) => {
-    const out = await host.runExploreScript({ script, timeoutMs: 4_000, caller }, caller.signal)
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    return out
-  }
-  const count = (name: string) => counters.filter(c => c === `coding_prove.fork.${name}`).length
-  return { host, forks, counters, ports, explore, count }
+  return { app, all, port, digest, write }
 }
 
-const READ = `return (await kovo.http('alice', '/notes')).status`
-const touch = (path: string) => `return (await kovo.http('alice', '${path}')).status`
-
-describe('P40 S1: a read-only round keeps its warm fork past the sealed-capture bounds', () => {
+describe('P40 S1: a fork DB past the sealed-capture bounds is still attested whole', () => {
   for (const stack of ['wide', 'multi'] as const)
-    it(`${stack}: GET-only rounds attest the fork DB unchanged and reuse one fork`, async t => {
-      const l = lab(t, stack)
-      for (let i = 0; i < 3; i++) await l.explore(READ)
-      assert.equal(l.count('explore_db_attested_unchanged'), 3, String(l.counters))
-      assert.equal(l.count('explore_reused'), 2)
-      assert.equal(l.forks.checkedOut.length, 1)
-      assert.deepEqual(l.forks.disposed, [])
-      assert.ok(!l.counters.some(c => c.includes('db_unattested')), String(l.counters))
+    it(`${stack}: unchanged databases read back as the same digest`, async () => {
+      const { port, digest } = forkDb(stack)
+      assert.equal(await digest(), await digest())
       // The whole-scope read covers every tabled database, each its own read.
-      const sealed = await boundPort(l.ports[0]).captureScope(new AbortController().signal)
+      const sealed = await port.captureScope(live())
       if (stack === 'wide') {
         const { capture } = loneScopeOf(sealed)
         assert.ok(capture.kind === 'complete' && capture.rows.length >= WIDE_ROWS)
       } else assert.equal(sealed.kind === 'complete' && sealed.byPlant.size, 2)
-      await l.host.closeExploreForks()
-      assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
     })
-})
 
-describe('P40 S1: a round that writes any verified database still spends its fork', () => {
-  for (const [stack, path] of [
-    ['wide', '/notes/touch'],
-    ['multi', '/notes/touch'],
-    ['multi', '/audit/touch'],
+  for (const [stack, at, sql] of [
+    ['wide', 0, "INSERT INTO notes (body) VALUES ('written')"],
+    ['multi', 0, "INSERT INTO notes (body) VALUES ('written')"],
+    ['multi', 1, "INSERT INTO audit_log (what) VALUES ('read')"],
   ] as const)
-    it(`${stack}: a GET ${path} that writes marks db_rows_changed and goes cold`, async t => {
-      const l = lab(t, stack)
-      await l.explore(READ)
-      await l.explore(touch(path))
-      assert.equal(l.count('explore_spent.db_rows_changed'), 1, String(l.counters))
-      assert.deepEqual(l.forks.disposed, l.forks.checkedOut, 'disposed when the round drained')
-      await l.explore(READ)
-      assert.equal(l.forks.checkedOut.length, 2, 'the dirty fork serves no later round')
+    it(`${stack}: a write to database ${at} moves the digest`, async () => {
+      const { all, digest, write } = forkDb(stack)
+      const before = await digest()
+      write(all[at] ?? assert.fail('no such database'), sql)
+      assert.notEqual(await digest(), before)
     })
 })
 
 describe('P40 S1: a database the host cannot read whole names its typed reason', () => {
-  it('an unverified candidate attests nothing: db_unattested.database_unverified', async t => {
-    const l = lab(t, 'unverified')
-    await l.explore(READ)
-    assert.equal(l.count('explore_spent.db_unattested'), 1, String(l.counters))
-    assert.equal(l.count('explore_spent.db_unattested.database_unverified'), 1)
-    assert.equal(l.count('explore_db_attested_unchanged'), 0)
-    assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
-    const digest = await boundPort(l.ports[0]).digestScope(new AbortController().signal)
+  it('an unverified candidate attests nothing: database_unverified', async () => {
+    const digest = await forkDb('unverified').port.digestScope(live())
     assert.equal(digest.kind === 'unattested' && digest.reason, 'database_unverified')
   })
 
-  it('an aborted read is read_aborted, never an attested digest', async t => {
-    const l = lab(t, 'wide')
-    await l.explore(READ)
-    const aborted = AbortSignal.abort(new Error('round over'))
-    const digest = await boundPort(l.ports[0]).digestScope(aborted)
+  it('an aborted read is read_aborted, never an attested digest', async () => {
+    const digest = await forkDb('wide').port.digestScope(AbortSignal.abort(new Error('round over')))
     assert.equal(digest.kind === 'unattested' && digest.reason, 'read_aborted')
   })
 })

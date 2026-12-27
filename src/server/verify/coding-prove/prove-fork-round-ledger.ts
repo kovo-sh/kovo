@@ -15,6 +15,7 @@
  * A round once on a fork never dials the live target again (`fork_spent` is terminal for its wire).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { templateIdOf, type CheckedOutForkEntropy } from '../../core/ports/fork-entropy.ts'
 import type { ForkHopSession, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
@@ -52,7 +53,7 @@ export const CANONICAL_DIAL: HopDial = Object.freeze({ kind: 'canonical' })
 /** The dial of `fork` as `role`: its loopback forwarder, serving the canonical target origin. */
 export const forkHopDialOf = (
   role: ForkScopeRole,
-  fork: Pick<ProveForkUniverse, 'forkId' | 'origin'>,
+  fork: Pick<ProveForkUniverse, 'forkId' | 'origin' | 'entropy'>,
   targetOrigin: string,
   s0Epoch: RuntimeForkDial['s0Epoch'],
 ): ForkHopDial => ({
@@ -63,6 +64,7 @@ export const forkHopDialOf = (
     loopbackOrigin: fork.origin,
     canonicalOrigin: new URL(targetOrigin).origin,
     s0Epoch,
+    templateId: templateIdOf(fork.entropy),
   },
 })
 
@@ -85,7 +87,7 @@ export type ExploreForkState =
   | CanonicalForkPlan
   | {
       readonly kind: 'fork_on_first_hop'
-      readonly checkout: Promise<ForkCheckout<ProveForkUniverse>> | null
+      readonly checkout: Promise<ForkCheckout> | null
     }
   | { readonly kind: 'fork_released' }
 
@@ -176,6 +178,10 @@ export interface RoundForkLedger {
   explore: ExploreForkState
   /** A plane only the live target serves was refused because the host auto-forked this proof round. */
   canonicalDemanded: boolean
+  /** `independent_only`: this attempt replays one whose host-bound sensor could not reach the clone it ran on. */
+  boot: 'by_need' | 'independent_only'
+  /** The entropy of every fork the lab served this round, in checkout order. */
+  readonly served: CheckedOutForkEntropy[]
   /** The round's whole-round race replay ({@link RaceTwinReplay}). */
   raceTwins: RaceTwinReplay
   /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
@@ -188,6 +194,8 @@ export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger =
   scopes: [],
   explore,
   canonicalDemanded: false,
+  boot: 'by_need',
+  served: [],
   raceTwins: { kind: 'none' },
   sentinels: newForkSentinelLedger(),
 })

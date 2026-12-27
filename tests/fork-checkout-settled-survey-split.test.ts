@@ -30,10 +30,16 @@ import type {
   StartedUniverse,
 } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { boundForkUniverse, pooledLaunch, testForkSizing } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  FRESH_STATE,
+  pooledLaunch,
+  testForkSizing,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 
 const RUN = 'run-survey-split'
 const NETWORK = 'app-a_default'
@@ -61,14 +67,14 @@ function engineOf(t: TestContext) {
     assert.equal(argv[0], 'inspect', argv.join(' '))
     return JSON.stringify(argv.includes('--format') ? doc : [doc])
   }
-  const io = {
+  const io = hostForkIo({
     docker,
     exec: {
       run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
       readSession: HERMETIC_READS,
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-  }
+  })
   const mountCache = new LabForkMountCache()
   const inputOf = (signal: AbortSignal): IsolatedForkInput => ({
     ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY },
@@ -99,7 +105,7 @@ function lab(t: TestContext, surveys = 1) {
   const checkout = (
     purpose: 'prove' | 'explore',
     signal: AbortSignal = AbortSignal.timeout(4_000),
-  ) => port.fork(signal, purpose)
+  ) => port.fork(signal, purpose, { kind: 'fresh_state' })
   return { state, settled, checkout }
 }
 
@@ -203,11 +209,12 @@ function pooled(t: TestContext) {
     label: 'lab fork',
     now: () => performance.now(),
     start: async () => ({ kind: 'ready' }),
-    exec: io.exec,
+    exec: io.live.exec,
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: 'template-a' }),
+    gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),
-    launch: async (_runId, _started, _key, signal) => {
+    launch: async (_runId, _started, _key, _grade, signal) => {
       const forkId = `f${(launches += 1)}`
       assert.equal((await admitIsolatedFork(io, inputOf(signal))).kind, 'admitted')
       assert.equal((await readmitIsolatedFork(io, inputOf(signal), [])).kind, 'admitted')
@@ -236,7 +243,7 @@ function pooled(t: TestContext) {
   const universe = meter.metered(
     boundForkUniverse({
       forkability: forkableAtS0,
-      fork: signal => pool.fork(RUN, signal),
+      fork: (signal, need) => pool.fork(RUN, signal, need),
       prewarm: signal => pool.prewarm(RUN, signal),
     }),
   )
@@ -259,7 +266,7 @@ test('a ready checkout counts its own re-admission, never the surveys of the rep
   subscribe('lab.fork.survey_settled', onSurvey)
   t.after(() => void unsubscribe('lab.fork.survey_settled', onSurvey))
   h.gate.vitality = () => replaced.promise
-  await h.port.fork(AbortSignal.timeout(4_000), 'prove')
+  await h.port.fork(AbortSignal.timeout(4_000), 'prove', FRESH_STATE)
 
   assert.equal(servedFromOf(h.settled[0]), 'ready_standby')
   const replacements = h.surveys.filter(s => s.ask === 'launch')
@@ -278,7 +285,7 @@ test('a ready checkout counts its own re-admission, never the surveys of the rep
 test('a cold checkout counts every survey of the launch it waited for, and its hand-over', async t => {
   const h = pooled(t)
   h.state.hold = () => pause(HOLD_MS)
-  await h.port.fork(AbortSignal.timeout(4_000), 'prove')
+  await h.port.fork(AbortSignal.timeout(4_000), 'prove', FRESH_STATE)
   assert.equal(servedFromOf(h.settled[0]), 'cold_launch')
   assert.deepEqual(
     h.surveys.map(s => s.ask),
@@ -296,9 +303,9 @@ test('checkouts that overlap each other and the stock never report more survey t
   const signal = AbortSignal.timeout(4_000)
   // One takes the standby; the others launch beside the stock.
   await Promise.all([
-    h.port.fork(signal, 'explore'),
-    h.port.fork(signal, 'prove'),
-    h.port.fork(signal, 'prove'),
+    h.port.fork(signal, 'explore', FRESH_STATE),
+    h.port.fork(signal, 'prove', FRESH_STATE),
+    h.port.fork(signal, 'prove', FRESH_STATE),
   ])
   assert.equal(h.settled.length, 3)
   // A queued checkout may be handed its fork in another one's context: it then reports no split.

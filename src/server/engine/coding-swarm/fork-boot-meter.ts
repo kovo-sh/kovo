@@ -1,11 +1,13 @@
 /**
  * The host's one clock over the run's fork checkouts (`layer: engine`). Every checkout attempt is reported once as it
  * settles ({@link ForkCheckoutSettled}), and the latest delivered one's wait is the fork boot latency the stop gate sizes
- * its settle grace by (`runSettleGraceMs`). A checkout served by a warm standby waits next to nothing, so a run whose
- * standbys keep up keeps the fixed grace.
+ * its settle grace by (`runSettleGraceMs`). Waits are kept per entropy grade: a clone resumed in a fraction of a second
+ * says nothing of the full boot Round 2 still has to wait for. A checkout served by a warm standby waits next to nothing,
+ * so a run whose standbys keep up keeps the fixed grace.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
+import type { CheckedOutForkEntropy, ForkNeed } from '../../core/ports/fork-entropy.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { ForkSurveySettled } from '../../runtime/lab/lab-fork-pg-route.ts'
@@ -74,7 +76,7 @@ function surveySplitOf(
 export class ForkBootMeter {
   readonly #runtime: Pick<HostRuntime, 'monotonicNow'>
   readonly #onSettled: (checkout: ForkCheckoutSettled) => void
-  #latestMs: number | null = null
+  readonly #latestMs = new Map<CheckedOutForkEntropy['kind'], number>()
 
   /** `onSettled` must not throw: it runs before the checkout's caller is answered. */
   constructor(
@@ -85,9 +87,9 @@ export class ForkBootMeter {
     this.#onSettled = onSettled
   }
 
-  /** The latest delivered checkout's wait (`null`: no fork was delivered yet). */
+  /** The slowest grade's latest delivered checkout's wait (`null`: no fork was delivered yet). */
   latestMs(): number | null {
-    return this.#latestMs
+    return this.#latestMs.size === 0 ? null : Math.max(...this.#latestMs.values())
   }
 
   /** `universe` with every checkout timed and reported; a refused or thrown one measures no boot. */
@@ -98,7 +100,11 @@ export class ForkBootMeter {
       kind: 'bound',
       port: {
         forkability: signal => port.forkability(signal),
-        fork: async (signal, purpose) => {
+        fork: async <N extends ForkNeed>(
+          signal: AbortSignal,
+          purpose: ForkCheckoutPurpose,
+          need: N,
+        ) => {
           const startedAt = this.#runtime.monotonicNow()
           const surveys: CheckoutSurveys = { settled: [] }
           const waited = (servedFrom: ForkServedFrom | null) => {
@@ -107,17 +113,17 @@ export class ForkBootMeter {
             surveys.settled = null // the launches it set off may outlive it
             return { purpose, waitMs, ...split }
           }
-          let out: Awaited<ReturnType<typeof port.fork>>
+          let out: Awaited<ReturnType<typeof port.fork<N>>>
           try {
-            out = await checkoutSurveys.run(surveys, () => port.fork(signal, purpose))
+            out = await checkoutSurveys.run(surveys, () => port.fork(signal, purpose, need))
           } catch (error) {
             this.#onSettled({ ...waited(null), outcome: signal.aborted ? 'aborted' : 'failed' })
             throw error
           }
           const wait = waited(out.kind === 'forked' ? out.fork.servedFrom : null)
           if (out.kind === 'forked') {
-            this.#latestMs = wait.waitMs
-            const { forkId, servedFrom } = out.fork
+            const { forkId, servedFrom, entropy } = out.fork
+            this.#latestMs.set(entropy.kind, wait.waitMs)
             this.#onSettled({ ...wait, outcome: 'delivered', forkId, servedFrom })
           } else this.#onSettled({ ...wait, outcome: 'refused', reason: out.reason })
           return out

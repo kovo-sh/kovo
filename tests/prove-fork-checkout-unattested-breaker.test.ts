@@ -28,6 +28,7 @@ import {
   startJsonFixture,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -56,6 +57,7 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
     originOf: () => origin,
     primaryIdOf: () => 'primary-a',
     keyOf: () => ({ id: 'template-a' }),
+    gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),
     survey: async () => engine.survey,
     start: async () => ({ kind: 'ready' }),
@@ -81,9 +83,9 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
   let asked = 0
   const bound = boundForkUniverse({
     forkability: signal => pool.forkability(RUN, signal),
-    fork: signal => {
+    fork: (signal, need) => {
       asked += 1
-      return pool.fork(RUN, signal)
+      return pool.fork(RUN, signal, need)
     },
     prewarm: signal => pool.prewarm(RUN, signal),
   })
@@ -104,6 +106,7 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
         signal: t.signal,
         clock: new ProveRoundClock(liveHostRuntime),
         explore: false,
+        ...{ round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
       }),
   }
 }

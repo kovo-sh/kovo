@@ -12,7 +12,6 @@ import {
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CsrfFormFieldToken } from '../../core/http/csrf-extract.ts'
-import { forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_SESSION_JAR_CUSTODY_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
@@ -790,7 +789,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     this.isolatedSessions.evictPersona(runKey, input.personaHandle)
     this.forkSessions.evictPersona(runKey, input.personaHandle)
     if (owners) {
-      forgetPersonaCookieJars(owners, input.personaHandle)
+      owners.forget(input.personaHandle)
       if (owners.size === 0) this.personaSessionOwnersByRun.delete(runKey)
     }
     if (!this.reauthHandler) return { invalidatedJars, reminted: false }

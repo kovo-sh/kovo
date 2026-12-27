@@ -20,6 +20,7 @@ import type { ClonedServerS0 } from '../src/server/runtime/lab/lab-fork-cloned-s
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 
@@ -337,7 +338,7 @@ async function admit(input: {
     ownerPid: process.pid,
   })
   const admission = await admitIsolatedFork(
-    { docker: answer, exec: { run: answer, readSession: HERMETIC_READS }, supervisor },
+    hostForkIo({ docker: answer, exec: { run: answer, readSession: HERMETIC_READS }, supervisor }),
     {
       runId: 'run-a',
       networkName: 'app-a_default',

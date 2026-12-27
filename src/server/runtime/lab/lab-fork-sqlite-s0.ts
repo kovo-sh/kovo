@@ -6,7 +6,7 @@
  *   - Freeze ({@link SqliteS0Store.freeze}): `VACUUM INTO` a sibling of the live file (one consistent transactional copy,
  *     WAL rows included, the source opened read-only), then that snapshot goes to where forks copy it from, and leaves
  *     the live dir again. A volume-backed database keeps it in the run's own `S_0` volume: the live data volume as it
- *     was then, `S_0` installed over the live file and kept beside it (what a warm reset goes back to). Any other one is
+ *     was then, `S_0` installed over the live file and left beside it, read by nothing. Any other one is
  *     streamed out into a private host file (`lab-attach-sqlite-stage.ts`).
  *   - A fork clones the `S_0` volume, or copies the host file: nothing writes either one after the freeze.
  *   - Everything is recorded before it is made and stays held until its removal succeeded: {@link SqliteS0Store.drop}

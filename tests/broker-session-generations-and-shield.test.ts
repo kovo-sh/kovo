@@ -21,6 +21,7 @@ import {
   resolveIsolatedSessionKey,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, loginIn } from '../src/server/broker-session-isolation.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const values = (headers: Record<string, string>): string[] =>
@@ -84,7 +85,7 @@ describe('frozen per-login generations', () => {
       origin: 'https://a.test',
     }
     const label = async (): Promise<string> => {
-      const outcome = await cache.getOrMint(key, mint)
+      const outcome = await cache.getOrMint(key, loginIn(mint, CANONICAL_LOGIN))
       assert.equal(outcome.kind, 'session')
       return outcome.kind === 'session' ? outcome.lookup.generation.label : ''
     }

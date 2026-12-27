@@ -15,14 +15,11 @@ import { spawnSync } from 'node:child_process'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { PassThrough } from 'node:stream'
 import { after, describe, it, type TestContext } from 'node:test'
-import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { labForkDbSnapshots } from '../src/server/orchestration/run-fork-prewarm.ts'
 import {
   createLabDbExecutor,
@@ -37,14 +34,10 @@ import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
-import type { WarmPodResetPort } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
-import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import type { ForkLifetimeScope } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
+import type { LabUniverseMembers } from '../src/server/runtime/lab/lab-runner-types.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-wire-pin-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -313,7 +306,17 @@ function useEnv(t: TestContext, env: Readonly<Record<string, string>>): void {
   }
 }
 
-describe('read sessions are gone before their database is reset or removed', () => {
+/** The snapshot port of a fork whose databases run on the engine `PATH` and the env name. */
+const forkDbSnapshots = (connections: LabUniverseMembers, lifetime: ForkLifetimeScope) =>
+  labForkDbSnapshots({
+    ...{ connections, lifetime },
+    dbExecutor: {
+      ...createLabDbExecutor(process.env, lifetime.signal),
+      endpoint: { kind: 'host' },
+    },
+  })
+
+describe('read sessions are gone before their database is removed', () => {
   it('a fork removal waits for its clients to exit on their own', async t => {
     const shim = engineShim('node')
     useEnv(t, shim.env)
@@ -324,7 +327,7 @@ describe('read sessions are gone before their database is reset or removed', () 
       return { kind: 'gone', faults: [] }
     })
     const conn = { engine: 'sqlite', container: 'fork-db', file: seeded() } as const
-    const port = labForkDbSnapshots([conn], lifetime)
+    const port = forkDbSnapshots([conn], lifetime)
     assert.ok(port.kind === 'bound')
     assert.equal((await port.digestScope(live())).kind, 'attested')
     const probes = shim.exits().length
@@ -335,97 +338,6 @@ describe('read sessions are gone before their database is reset or removed', () 
     assert.deepEqual(await lifetime.close(), { kind: 'gone', faults: [] })
     assert.equal(drained.length, 2, 'the teardown drained before it reaped')
     assert.ok(atReap.length >= probes + 2)
-  })
-
-  it('a drifted explore round is reset only once its clients exited', async t => {
-    const shim = engineShim('node')
-    useEnv(t, shim.env)
-    const drained = published(t, 'drained_before_reset')
-    const file = seeded()
-    const server = createServer((_req, res) => {
-      write(file, 'INSERT INTO t VALUES (9, 9)')
-      res.end('{}')
-    })
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    t.after(() => {
-      server.closeAllConnections()
-      server.close()
-    })
-    const drainsAtReset: number[] = []
-    const client = ['mariadb']
-    const warmReset: WarmPodResetPort = {
-      kind: 'bound',
-      run: async () =>
-        `2026-12-24 10:00:00.000001\t1\tQuery\t${Buffer.from('SELECT 1').toString('hex')}\n`,
-      sidecars: [
-        {
-          kind: 'cloned_db',
-          engine: 'mariadb',
-          restore: {
-            kind: 'frozen_s0',
-            resetToTemplate: async () => {
-              drainsAtReset.push(drained.length)
-              write(file, 'DELETE FROM t WHERE id = 9')
-            },
-          },
-          journal: {
-            kind: 'journal_attested',
-            journal: { engine: 'mariadb', container: 'fork-db', client },
-          },
-        },
-      ],
-    }
-    const forkId = 'kovo_fork_0000000000000001'
-    const lifetime = openForkLifetime(forkId, async () => ({ kind: 'gone', faults: [] }))
-    const conn = { engine: 'sqlite', container: 'fork-db', file } as const
-    const forkUniverse: ProveForkUniversePort = {
-      kind: 'bound',
-      port: {
-        forkability: forkableAtS0,
-        fork: async () => ({
-          kind: 'forked',
-          fork: {
-            forkId,
-            origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-            fsSentinel: { kind: 'not_armed' },
-            dbSnapshots: labForkDbSnapshots([conn], lifetime),
-            ...{ ...FRESH_FORK_POD, warmReset },
-            ...FORK_IDLE,
-            dispose: async () => void (await lifetime.close()),
-          },
-        }),
-      },
-    }
-    const counters: string[] = []
-    const origin = 'http://127.0.0.1:4021'
-    const host = createCodingProveHost({
-      ...proveHostTestPorts(),
-      forkUniverse,
-      runId: 'wire-pin',
-      targetOrigin: origin,
-      allowedOrigins: [origin],
-      personas: attestedPersonas([
-        { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
-      ]),
-      onCounter: name => void counters.push(name),
-      send: async (_persona, req, signal) => {
-        const url = new URL(req.url)
-        const dial = `${req.forkDial?.loopbackOrigin ?? url.origin}${url.pathname}`
-        const res = await fetch(dial, { method: req.method, signal })
-        return { status: res.status, headers: {}, body: await res.text() }
-      },
-    })
-    const caller: RuntimeRoundCaller = {
-      ...{ kind: 'swarm_worker', workerId: 'w1', refusedWrites: { refusedWrite: () => {} } },
-      signal: live(),
-      sessionEnd: live(),
-    }
-    const script = "return (await kovo.http('alice', { method: 'GET', url: '/me' })).status"
-    const out = await host.runExploreScript({ script, timeoutMs: 4_000, caller }, caller.signal)
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    await host.closeExploreForks()
-    assert.deepEqual(drainsAtReset, [1], String(counters))
-    assert.ok(counters.includes('coding_prove.fork.explore_pod_reset'), String(counters))
   })
 })
 
@@ -477,7 +389,7 @@ describe("a fork's MySQL-family clone attests no root password", () => {
   const forkPort = (t: TestContext, engine: 'mysql' | 'mariadb') => {
     const lifetime = openForkLifetime('fork-1', async () => ({ kind: 'gone', faults: [] }))
     t.after(() => lifetime.close())
-    const port = labForkDbSnapshots([{ ...MYSQL, engine, container: 'fork-db' }], lifetime)
+    const port = forkDbSnapshots([{ ...MYSQL, engine, container: 'fork-db' }], lifetime)
     return port.kind === 'bound' ? port : assert.fail('unbound')
   }
 

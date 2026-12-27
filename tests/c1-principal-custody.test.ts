@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { inspect } from 'node:util'
 import { IsolatedSessionCache } from '../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, loginIn } from '../src/server/broker-session-isolation.ts'
 import type { PersonaSessionClone } from '../src/server/boundary/auth/persona-auth.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
@@ -134,7 +135,7 @@ test('C1: WeakMap non-serialization, rotation scrubbing (isolated + cloned sessi
   const isoCache = new IsolatedSessionCache()
   await isoCache.getOrMint(
     { runId, sessionKey: 'control:a1:default', personaHandle: 'member_rot', origin: 'https://app.example.test' },
-    async () => mintedLogin({ headers: { Authorization: `Bearer ${isoSecret}` } }),
+    loginIn(async () => mintedLogin({ headers: { Authorization: `Bearer ${isoSecret}` } }), CANONICAL_LOGIN),
   )
 
   // Register cloned worker persona & rotate cookie via clone.applySetCookie

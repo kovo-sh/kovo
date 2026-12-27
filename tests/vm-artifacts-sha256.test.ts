@@ -364,6 +364,7 @@ describe('real processes against an empty node home', () => {
     assert.match(r.stdout, /^pool-join: SNAPSHOT_HOST status=cold_docker_only reason=\w+$/m)
     assert.match(r.stdout, /^pool-join: {3}GAP bundle_missing \S+\/vm\/snapshot-host\//m)
     assert.match(r.stdout, /^pool-join: {3}GAP guest_image_missing /m)
+    assert.match(r.stdout, /^pool-join: {3}GAP guest_image_not_provisioned /m)
     assert.deepEqual(readdirSync(r.home), [])
   })
 

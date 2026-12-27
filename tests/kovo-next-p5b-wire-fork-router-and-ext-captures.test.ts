@@ -39,10 +39,7 @@ import {
   readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/lab-runner.ts'
-import {
-  bootedLabForks,
-  buildLabForkRunArgs,
-} from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import { buildLabForkRunArgs } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
@@ -78,6 +75,7 @@ import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -407,7 +405,7 @@ async function routerHarness(
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = bootedLabForks({
+  const router = hostBootedForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -442,7 +440,7 @@ test('a fork of an https primary is probed over TLS and keeps the live scheme an
   const tls = { liveOrigin: 'https://localhost:9443', port }
   const env = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }
   const h = await routerHarness(t, env, [], [], undefined, { tls })
-  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked')
   if (outcome.kind === 'forked') assert.match(outcome.fork.origin, /^https:\/\/localhost:\d+$/)
 })
@@ -450,13 +448,13 @@ test('a fork of an https primary is probed over TLS and keeps the live scheme an
 test('bootedLabForks launches an isolated fork behind fork.sock and tears every piece down', async t => {
   const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' })
   assert.deepEqual(
-    bareRefusal(await h.router.portFor('run-other').fork(AbortSignal.timeout(2_000))),
+    bareRefusal(await h.router.portFor('run-other').fork(AbortSignal.timeout(2_000), FRESH_STATE)),
     {
       kind: 'unavailable',
       reason: 'template_retargeting',
     },
   )
-  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked')
   if (outcome.kind !== 'forked') return
   const { fork } = outcome
@@ -547,7 +545,9 @@ test('bootedLabForks refuses a primary sharing a PostgreSQL socket dir or mount 
     const mountArgs = ['--mount', mount]
     const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, mountArgs)
     assert.deepEqual(
-      bareRefusal(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000))),
+      bareRefusal(
+        await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000), FRESH_STATE),
+      ),
       {
         kind: 'unavailable',
         reason,
@@ -601,7 +601,7 @@ test('bootedLabForks forks a sinkhole-armed booted Postgres lab: own sinkhole, b
   const h = await routerHarness(t, FORK_ENV, [], [...bridged, ...exempt], RUN_SINKHOLE, {
     forkResolver,
   })
-  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   assert.equal(outcome.fork.backend, 'cloned_server')
@@ -668,7 +668,9 @@ test('bootedLabForks forks a sinkhole-armed booted Postgres lab: own sinkhole, b
 test('bootedLabForks still refuses a fork whose bridge can never carry a peer or the live sinkhole', async t => {
   const check = async (label: string, h: Awaited<ReturnType<typeof routerHarness>>) => {
     assert.deepEqual(
-      bareRefusal(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000))),
+      bareRefusal(
+        await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000), FRESH_STATE),
+      ),
       { kind: 'unavailable', reason: 'fork_peers_unattested' },
       label,
     )
@@ -840,7 +842,9 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
   assert.equal(runner.extPlaneCapturesFor('run-ext-planes').kind, 'unbound')
   assert.deepEqual(
     bareRefusal(
-      await runner.forkPortFor('run-ext-planes', { kind: 'lab' }).fork(AbortSignal.timeout(1_000)),
+      await runner
+        .forkPortFor('run-ext-planes', { kind: 'lab' })
+        .fork(AbortSignal.timeout(1_000), FRESH_STATE),
     ),
     {
       kind: 'unavailable',

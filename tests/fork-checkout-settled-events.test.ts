@@ -60,7 +60,7 @@ async function lab(t: TestContext, store: 'ok' | 'dead') {
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         v9ForkUniverse: boundForkUniverse({
           forkability: forkableAtS0,
-          fork: signal => h.pool.fork(POOL_RUN, signal),
+          fork: (signal, need) => h.pool.fork(POOL_RUN, signal, need),
           prewarm: signal => h.pool.prewarm(POOL_RUN, signal),
         }),
       },

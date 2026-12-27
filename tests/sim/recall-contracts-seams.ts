@@ -28,6 +28,7 @@ import { PRG_ORIGIN, PRG_VIEW, prgRound, SECRET_A } from '../helpers/prg-stored-
 import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
+import { newSharedRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 /** Drives one seam under the caller's contract scope; returns what the kernel confirmed. */
 type SeamCell = (twin: TwinMode) => Promise<readonly string[]>
@@ -88,7 +89,10 @@ const attachNoLabDb: SeamCell = async () => {
   const core = { forkUniverse, targetOrigin: ORIGIN, onCounter: () => {} }
   for (let round = 0; round < 3; round += 1) {
     const clock = new ProveRoundClock(liveHostRuntime)
-    const { kind } = await checkoutFork(core, { signal, clock, explore: false })
+    const { kind } = await checkoutFork(core, {
+      ...{ signal, clock, explore: false },
+      ...{ round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
+    })
     assert.equal(kind, 'failed', 'a refused checkout never opens the live target')
   }
   assert.equal(stack.state.discoveries, 1, 'one survey settles it')

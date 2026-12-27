@@ -132,8 +132,8 @@ export type ForkabilityReading =
 
 /**
  * What a checkout's fork came from: a standby that had booted when the checkout asked, one still booting then, or a
- * launch started after it asked.
+ * launch started after it asked, or a VM clone resumed from the run's template snapshot.
  */
-export type ForkServedFrom = 'ready_standby' | 'booting_standby' | 'cold_launch'
+export type ForkServedFrom = 'ready_standby' | 'booting_standby' | 'cold_launch' | 'snapshot_clone'
 
 export type ForkabilityResolver = (signal: AbortSignal) => Promise<ForkabilityReading>

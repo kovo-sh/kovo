@@ -30,11 +30,13 @@ import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelop
 import { replayExchange } from './prove-control-replay.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { FsSentinelRecord } from './prove-host-mints-nonauthz.ts'
+import { isDecisiveEntropy } from '../../core/ports/fork-entropy.ts'
 import { roundHostNsSpan, type HostOrderFields } from './prove-host-order.ts'
 import { openOobDrainWindow } from './oob/custody-session.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { sensorReachesClone } from './prove-sensor-clone-reach.ts'
 
 /** One re-sent arm and its span on the process host order clock (ns), the axis the sensor records ride. */
 export interface VfsReadArm {
@@ -100,6 +102,9 @@ export async function runVfsReadArms(
 ): Promise<VfsReadOutcome> {
   const captures = core.planeCaptures
   if (captures.kind !== 'bound') return notRun('sensor_unbound')
+  const { universe } = state.fork
+  const onClone = universe.kind === 'fork_settling' && !isDecisiveEntropy(universe.fork.entropy)
+  if (onClone && !sensorReachesClone('vfs_access')) return notRun('sensor_blind_to_clone')
   const mounted = mountedSentinelFile(core, state, rec)
   if (mounted === null) return notRun('sentinel_not_mounted')
   const inode = inodeOf(mounted.path)

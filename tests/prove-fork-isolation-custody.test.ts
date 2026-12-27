@@ -29,7 +29,7 @@ import {
   type RoundUniverseState,
 } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import type { FreshForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { ProveForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import { NO_ROLE_DENIAL_WITNESSES } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -117,6 +117,7 @@ async function openRun(t: Pick<TestContext, 'after'>) {
   }
   const dialOf = (forkId: string): RuntimeForkDial => ({
     ...{ forkId, loopbackOrigin: fork.origin, canonicalOrigin: live.origin, s0Epoch: 's0-a' },
+    templateId: null,
   })
   const send = (
     persona: Handle | null,
@@ -245,11 +246,11 @@ const login = (forkId = FORK): ForkHopSession => ({
 })
 const anonymous: ForkHopSession = { kind: 'anonymous', forkId: FORK }
 
-const freshFork: FreshForkUniverse = {
+const freshFork = {
   ...{ forkId: FORK, origin: 'http://127.0.0.1:4101', dbSnapshots: NO_FORK_DB },
   ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } },
   dispose: async () => undefined,
-}
+} satisfies ProveForkUniverse
 
 const onFork = (s0Epoch: string | null = 's0-a', installedAt = 0): RoundUniverseState => ({
   ...{ kind: 'fork_settling', entry: 'auto', fork: freshFork, installedAt },
@@ -360,11 +361,6 @@ describe('sealForkIsolationAttestation', () => {
     ] as const)
       assert.deepEqual(refusalOf(roundOf([vault()], universe)), ['not_on_proof_fork', null])
     assert.deepEqual(refusalOf(roundOf([vault()], onFork(null))), ['s0_epoch_unread', null])
-    const base = onFork()
-    assert.ok(base.kind === 'fork_settling')
-    const heap = { kind: 'db_reset_dirty_heap', heapEpoch: 1 } as const
-    const dirty = { ...base, fork: { ...base.fork, heap } }
-    assert.deepEqual(refusalOf(roundOf([vault()], dirty)), ['heap_not_clean', null])
   })
 })
 

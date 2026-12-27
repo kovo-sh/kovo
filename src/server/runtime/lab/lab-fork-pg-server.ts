@@ -15,7 +15,6 @@
  *     none, so no password method admits it). The clone's `initdb` runs as the live bootstrap role (its grants restore
  *     as live), local `trust` only offline.
  *   - Each clone serves `postgres <live settings> -D <data_directory> -p <port> -c listen_addresses=*`, ready once `pg_isready` says so.
- *   - `warmReset`: each database's rows as the healthy app left them, captured and replayed for explore rounds (`lab-fork-pg-warm-reset.ts`).
  *   - A fork whose primary shares a socket dir or mount source with a live server is refused by the caller
  *     (`lab-fork-pg-mounts.ts`).
  */
@@ -37,7 +36,6 @@ import {
 } from './lab-fork-pg-flags.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { PACKAGED_PG_SOCKET_DIRS } from './lab-fork-pg-mounts.ts'
-import { capturePgBaseline, replayPgBaseline } from './lab-fork-pg-warm-reset.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerAdapter,
@@ -227,7 +225,7 @@ async function stagePgS0(
     ...['--no-password', `--username=${live.user}`, `--database=${live.database}`],
   ]
   assertSandboxRuleArgv(argv, 'lab')
-  const dump = await io.exec.run(argv, input.signal)
+  const dump = await io.live.exec.run(argv, input.signal)
   const dumpFile = assertPlainPath(join(stagingDir, 'dump.sql'), 'S_0 dump file')
   const hbaFile = assertPlainPath(join(stagingDir, 'pg_hba.conf'), 'S_0 hba file')
   // Readable by the init container's non-root uid whatever the host umask (its `0700` staging dir stays private).
@@ -277,10 +275,4 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   readinessProbe: (container, spec) => [
     ...['exec', container, 'pg_isready', '--host=127.0.0.1', `--port=${spec.port}`, '--quiet'],
   ],
-  // The replay's own superuser session leaves the clone's `csvlog` journal unattested: only the digest judges it.
-  warmReset: {
-    captureBaseline: capturePgBaseline,
-    replayBaseline: replayPgBaseline,
-    journalOf: () => ({ kind: 'explore_digest_only' }),
-  },
 }

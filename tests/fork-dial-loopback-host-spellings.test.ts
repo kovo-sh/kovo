@@ -107,6 +107,7 @@ describe('the other planes dial the same forks', () => {
         loopbackOrigin: fork.origin,
         canonicalOrigin: live.origin,
         s0Epoch: null,
+        templateId: null,
       }
       const login = forkLoginEgress(defaultEgressBoundary, wire)
       const minted = await login.fetch(`${live.origin}/coupons`, { method: 'POST' })

@@ -19,7 +19,7 @@
  * refusal, and a `database_unverified` location names its cause (`detail`). D3's key-scoped locate and grant scan span
  * every verified database holding a table (`everyPlant`), so a multi-database lab answers them; a skipped candidate
  * refuses both, since the second addressed row, or the grant, may sit there.
- * P40: the warm explore fork's read-back (`digestScope`) digests every verified database host-side only (never
+ * P40: a VM template's frozen `S_0` digest (`digestScope`) covers every verified database host-side only (never
  * sealed, so neither the row ceiling nor the ONE-database rule applies; `db-row-digest-stream.ts`).
  *
  * `prewarmSignal` (the run's lifetime) starts that discovery eagerly, so it overlaps the prove script instead of

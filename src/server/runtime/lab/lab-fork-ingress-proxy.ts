@@ -67,7 +67,7 @@ const ingressAttached = channel('lab.fork.ingress_proxy_attached')
  * into `ledger` before it connects; the forwarder and the target file go as `lifetime` ends, before any container does.
  */
 export async function exposeFork(
-  io: Pick<ForkIo, 'docker'>,
+  io: Pick<ForkIo, 'pod'>,
   input: {
     readonly runId: string
     readonly forkId: string
@@ -86,7 +86,7 @@ export async function exposeFork(
   const { runId, forkId, container, forkNetwork, binding, port, originBase, signal } = input
   const { proxyContainer, proxyDir } = binding
   const format = '{{json .NetworkSettings.Networks}}'
-  const raw = await io.docker(
+  const raw = await io.pod.docker(
     ['inspect', '--type', 'container', '--format', format, container],
     signal,
   )
@@ -98,7 +98,7 @@ export async function exposeFork(
     const connect = ['network', 'connect', forkNetwork, proxyContainer]
     assertSandboxRuleArgv(connect, 'lab')
     ledger.created.push({ kind: 'attachment', network: forkNetwork, container: proxyContainer })
-    await io.docker(connect, signal)
+    await io.pod.docker(connect, signal)
   }
   lifetime.onBeforeTeardown(() => removeLabForkTarget(proxyDir, forkId))
   writeLabForkTarget(proxyDir, forkId, address, port)
@@ -146,7 +146,7 @@ export class AttachRunIngress {
     const run = this.#runs.get(runId) ?? this.#enter(runId)
     const opened = run.open
     const binding = await opened(signal)
-    const vitality = await readForkVitality(this.#io.docker, [binding.proxyContainer], signal)
+    const vitality = await readForkVitality(this.#io.pod.docker, [binding.proxyContainer], signal)
     if (vitality.kind === 'alive') return binding
     console.warn(`[lab] attach proxy ${vitality.container} died: ${vitality.detail}; replacing it`)
     if (run.open === opened) run.open = this.#starter(runId, run)
@@ -211,7 +211,8 @@ export class AttachRunIngress {
     run: AttachProxyHoldings,
     signal: AbortSignal,
   ): Promise<AttachProxyBinding> {
-    const { docker, supervisor } = this.#io
+    const { pod, supervisor } = this.#io
+    const { docker } = pod
     const { created } = run.ledger
     const id = randomBytes(6).toString('hex')
     const user = resolveLabContainerUser(this.#env)

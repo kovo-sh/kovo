@@ -64,6 +64,7 @@ const DIAL = {
   loopbackOrigin: 'http://127.0.0.1:4201',
   canonicalOrigin: 'http://127.0.0.1:4100',
   s0Epoch: 's0-a',
+  templateId: null,
 }
 const jarKeyOf = (forkDial?: typeof DIAL): string =>
   resolveJarKey({

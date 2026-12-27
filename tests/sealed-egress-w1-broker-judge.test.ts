@@ -195,6 +195,7 @@ async function openRun(t: TestContext, forkability: ForkabilityResolver) {
     loopbackOrigin: fork.origin,
     canonicalOrigin: live.origin,
     s0Epoch: null,
+    templateId: null,
   }
   return { live, fork, alias, broker, bind, grant, http, ws, attest, dial }
 }

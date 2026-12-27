@@ -40,7 +40,6 @@ import {
 import { newRoundNamespace } from './prove-round-session-plan.ts'
 import { RunLedger } from './choreography/run-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { WarmExploreForks } from './prove-explore-fork-warm.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
 import type {
   CodingProveRejection,
@@ -280,8 +279,6 @@ export interface ProveHostCore {
   readonly planeCaptures: ProvePlaneCapturePort
   readonly forkUniverse: ProveForkUniversePort
   readonly statementJournal: ProveStatementJournalPort
-  /** The run's idle explore forks, shared by its workers (at most one left per live worker, emptied at run close). */
-  readonly warmExploreForks: WarmExploreForks
   /**
    * Council 2 M6: seals the run's host-signed probe row deltas (one per bracketed probe) under a run-scoped host key.
    */
@@ -363,7 +360,6 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     planeCaptures: opts.planeCaptures,
     forkUniverse: opts.forkUniverse,
     statementJournal: opts.statementJournal,
-    warmExploreForks: new WarmExploreForks(opts.onCounter),
     dbMutationWitnesses: openDbMutationWitnessLedger(),
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,

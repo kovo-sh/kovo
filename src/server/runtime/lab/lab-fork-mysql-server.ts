@@ -21,10 +21,6 @@
  *   - The `S_0` init container initialises a fresh data dir offline (`--network none`, `--skip-networking`, a `/tmp`
  *     socket), writable whatever the live server is (`S0_WRITABLE_ARGS`), restores the three files in order and stops the server with `SIGTERM` (a clean InnoDB shutdown,
  *     exit 0 required; no SQL `SHUTDOWN` privilege involved).
- *   - A warm reset replays the same kind of dump, taken once of the running clone when its app is healthy, into the clone's
- *     own data directory (`RESET_SQL`; `S_0` never holds one). It drops and recreates every table, view, routine, trigger
- *     and event it holds, rows and `AUTO_INCREMENT` included, and never a database (an attested app login may not create
- *     one). A table a round created stays, and the caller's re-read digest then discards the fork.
  *   - Each clone is as read-only as the live server runs (its init file, `RUNNING_SQL`), but a member of no
  *     replication group (`STANDALONE_ARGS`). It serves `<server> --no-defaults <live flags> --init-file
  *     --datadir --port --bind-address=* --socket`, ready once the image's own admin tool answers `ping` over TCP.
@@ -64,8 +60,6 @@ import type {
   MysqlLiveConnection,
   Run,
 } from './lab-fork-mysql-auth.ts'
-import type { WarmPodJournalPolicy } from './lab-fork-warm-pod.ts'
-import type { ClonedServerResetInput } from './lab-fork-warm-reset.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export type { MysqlLiveConnection } from './lab-fork-mysql-auth.ts'
@@ -97,9 +91,6 @@ const DUMP_TARGET = '/kovo-my-dump.sql'
 const POST_GRANTS_TARGET = '/kovo-my-post-grants.sql'
 /** The clone's `--init-file`, in the `S_0` data dir: run after its plugins load and before it admits any client. */
 const RUNNING_SQL = 'kovo-running.sql'
-/** The post-boot dump a warm reset replays, in the clone's data dir (a plain file there is no database to the server). */
-const RESET_SQL = 'kovo-post-boot-reset.sql'
-
 /**
  * The init container's script (binaries, paths, flags ride `--env`, never spliced into the script; the live flags as
  * `KOVO_MYARG_<i>`): initialise the data dir offline, serve it on a `/tmp` socket only, restore the three files in
@@ -499,75 +490,6 @@ const mysqlDumpArgs = (
 ]
 
 /**
- * The replay session: kept out of the statement journal (it is the host's, not the app's), and refused after the
- * shortest wait every flavor accepts when an app transaction still holds a table, instead of queueing behind it.
- */
-const REPLAY_SESSION = 'SET SESSION sql_log_off=1, SESSION lock_wait_timeout=1'
-
-/**
- * Writes the dump (`$@`) to the baseline (`$0`), which gets that name only once the dump ended well and holds
- * something: a capture cut short leaves nothing to replay, and a second one is refused.
- */
-const CAPTURE_SCRIPT = [
-  'set -eu',
-  'umask 077',
-  '[ ! -e "$0" ] || { echo "a post-boot baseline is already there" >&2; exit 65; }',
-  '"$@" > "$0.part"',
-  '[ -s "$0.part" ] || { echo "the post-boot dump is empty" >&2; exit 65; }',
-  'mv "$0.part" "$0"',
-].join('\n')
-
-/**
- * Feeds the captured dump (`$0`) to the client (`$@`): nothing is spliced into the script. The replay of an empty one
- * would restore nothing and still succeed: refused.
- */
-const REPLAY_SCRIPT =
-  '[ -s "$0" ] || { echo "no post-boot baseline to replay" >&2; exit 65; }; exec "$@" < "$0"'
-
-type MysqlResetInput = ClonedServerResetInput<MysqlLiveConnection, MysqlEngineFacts>
-
-/**
- * Dump every user database the running clone `container` holds now (one the app created while booting included) into its
- * own data directory, through the admin login. The dump runs before the round's first hop: its statements are in the
- * clone's journal ahead of every cursor a round reads from.
- */
-async function captureMysqlBaseline(input: MysqlResetInput): Promise<void> {
-  const { exec, spec, container, signal } = input
-  const databases = await userDatabases(exec, [{ ...spec.login, container }], signal)
-  const argv = [
-    ...['exec', ...passwordEnv(spec.login.auth, 'MYSQL_PWD'), container],
-    ...['sh', '-c', CAPTURE_SCRIPT, `${spec.dataDirectory}/${RESET_SQL}`],
-    ...mysqlDumpArgs(spec, databases),
-  ]
-  assertSandboxRuleArgv(argv, 'lab')
-  await exec.run(argv, signal)
-}
-
-/** Replay the captured dump into the running clone `container` through the admin login. */
-async function replayMysqlBaseline(input: MysqlResetInput): Promise<void> {
-  const { exec, spec, container, signal } = input
-  const argv = [
-    ...['exec', ...passwordEnv(spec.login.auth, 'MYSQL_PWD'), container],
-    ...['sh', '-c', REPLAY_SCRIPT, `${spec.dataDirectory}/${RESET_SQL}`],
-    ...[spec.clientBin, `--user=${spec.login.user}`, '--batch'],
-    `--init-command=${REPLAY_SESSION}`,
-  ]
-  assertSandboxRuleArgv(argv, 'lab')
-  await exec.run(argv, signal)
-}
-
-/** The clone's `general_log` table, read through its admin login. */
-function mysqlJournalOf(
-  { login, clientBin }: Pick<MysqlEngineFacts, 'login' | 'clientBin'>,
-  container: string,
-): WarmPodJournalPolicy {
-  // `ForkStatementSource.client` runs after the container name, so the password rides the in-container environment.
-  const env = passwordEnv(login.auth, 'MYSQL_PWD').filter(arg => arg !== '--env')
-  const client = [...(env.length > 0 ? ['env', ...env] : []), clientBin, `--user=${login.user}`]
-  return { kind: 'journal_attested', journal: { engine: login.engine, container, client } }
-}
-
-/**
  * Stage the user databases' dump between the accounts and their grants (module doc); every identity must be on the
  * spec's server. The files are `0644` for the init uid (the `0700` staging dir stays private).
  */
@@ -586,9 +508,9 @@ async function stageMysqlS0(
       throw new Error(`lab fork mysql: identity ${identity.user} is not on ${spec.live.container}`)
   const run: Run = argv => {
     assertSandboxRuleArgv(argv, 'lab')
-    return io.exec.run(argv, signal)
+    return io.live.exec.run(argv, signal)
   }
-  const databases = await userDatabases(io.exec, [spec.live, ...identities], signal)
+  const databases = await userDatabases(io.live.exec, [spec.live, ...identities], signal)
   const { login } = spec
   const dumpArgv = [
     ...['exec', ...passwordEnv(login.auth, 'MYSQL_PWD'), login.container],
@@ -671,11 +593,6 @@ function mysqlFamilyAdapter(
       ...['exec', container, spec.adminBin, 'ping', '--protocol=TCP'],
       ...['-h127.0.0.1', `-P${spec.port}`],
     ],
-    warmReset: {
-      captureBaseline: captureMysqlBaseline,
-      replayBaseline: replayMysqlBaseline,
-      journalOf: mysqlJournalOf,
-    },
   }
 }
 

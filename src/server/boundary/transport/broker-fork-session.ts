@@ -9,7 +9,7 @@
  * learns it as before.
  */
 import type { SessionExpirySignal } from '../auth/session-liveness.ts'
-import { lostInClone, noteForkLogin } from '../auth/fork-session-contracts.ts'
+import { lostInClone, noteForkLogin, type CloneLineage } from '../auth/fork-session-contracts.ts'
 import type { PersonaRecoveryOutcome } from './broker-reauth-recovery.ts'
 import { personaLoginKey } from './broker-session-generations.ts'
 import type { PersonaSessionSentinel } from './persona-session-sentinel.ts'
@@ -22,6 +22,7 @@ import type {
   RuntimeForkDial,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
+import type { BrokerOptions } from './broker.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 /** Storage event: a fork's own re-login failed; the exchange is no evidence and the live session is untouched. */
@@ -29,6 +30,30 @@ const FORK_RELOGIN_FAILED_EVENT = 'broker.fork_session.relogin_failed'
 
 /** Storage event and counter: the run's other forks of this `S_0` sign the persona in before its first hop. */
 export const FORK_LOGIN_LATCHED_EVENT = 'broker.persona_auth.fork_epoch_login_latched'
+
+/** Storage event and counter: two clones of one VM template drew the same session id for two personas. */
+const SIBLING_COLLISION_EVENT = 'broker.fork_sessions.same_template_collision_exempted'
+
+export function noteSiblingCloneCollision(storage: BrokerOptions['storage'], runId: string): void {
+  storage?.event(
+    runId === 'default' ? null : runId,
+    SIBLING_COLLISION_EVENT,
+    'Two clones of one VM template drew the same session credential: each login keeps its own.',
+    {},
+  )
+}
+
+/**
+ * The VM clone a fork hop's credential was drawn on. `null`: the fork booted on its own, or the hop rides a credential
+ * no login of that clone drew, which its siblings' shared seed cannot explain.
+ */
+export const cloneDrawnOn = (
+  { forkDial }: Pick<BrokerHttpRequest, 'forkDial'>,
+  { credentialSource }: Pick<ExchangeHopState['effectivePersona'], 'credentialSource'>,
+): CloneLineage | null =>
+  forkDial !== undefined && forkDial.templateId !== null && credentialSource === 'fork_local_login'
+    ? forkDial
+    : null
 
 /** Recover an expired fork login (single-flighted per fork, persona and origin); `null` when no refresh applies. */
 export async function runForkSessionSentinel(

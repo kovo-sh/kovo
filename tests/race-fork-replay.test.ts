@@ -8,7 +8,17 @@
  *     is sent: a target proven forkable never runs race twins live.
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import type { ForkNeed } from '../src/server/core/ports/fork-entropy.ts'
+import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import {
+  labFsSentinelPortOf,
+  type ProveForkUniverse,
+  type ProveForkUniversePort,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { LabTapStatementLog } from '../src/server/runtime/lab/lab-tap-statement-log.ts'
 import { couponApp, couponForkPort, listen, MEMBER, type Twin } from './helpers/coupon-fork-lab.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
@@ -61,6 +71,59 @@ describe('a coupon race met mid-round replays on two fresh forks', () => {
         assert.ok(!lab.live.some(h => h.startsWith('POST')), 'the live target sees no write')
         assert.deepEqual(lab.ledger.disposed.toSorted(), lab.ledger.checkouts.toSorted())
       })
+})
+
+/** `bound`, answering a clone of one VM template wherever a clone may serve; `needs`: what each checkout asked for. */
+function clonesWhereAllowed(bound: ReturnType<typeof boundForkUniverse>, sentinelRoot: string) {
+  const needs: ForkNeed['kind'][] = []
+  const fork: typeof bound.port.fork = async (signal, purpose, need) => {
+    needs.push(need.kind)
+    const out = await bound.port.fork(signal, purpose, need)
+    if (out.kind !== 'forked') return out
+    if (need.kind === 'independent_boot') {
+      const hostDir = mkdtempSync(join(sentinelRoot, 'fork-'))
+      return { ...out, fork: { ...out.fork, fsSentinel: { kind: 'private_write_dir', hostDir } } }
+    }
+    const { forkId } = out.fork
+    const entropy = {
+      ...{ kind: 'template_clone', templateId: 'template-a', cloneId: forkId },
+      vmgenidUuid: `vmgenid-${forkId}`,
+    } as const
+    return { ...out, fork: { ...out.fork, entropy } as typeof out.fork }
+  }
+  return { needs, forkUniverse: { ...bound, port: { ...bound.port, fork } } }
+}
+
+describe('a race met mid-round on a clone of a VM template', () => {
+  const CLONE = 'fresh_state'
+  const BOOT = 'independent_boot'
+  // Round 2 checks out its own fork and its two race twins, and never runs on a clone.
+  const ROUND_2 = [BOOT, BOOT, BOOT]
+  for (const [name, mint, round1] of [
+    ['replays Round 1 on clones when fresh state is enough', '', [CLONE, CLONE, CLONE]],
+    [
+      // The clone cannot carry the mint: the round is run again on a boot, and its race twins boot too.
+      'replays on independent boots once the round minted for a host-bound sensor',
+      "kovo.mint('fsSentinel', { webRoot: '/app/public' })",
+      [CLONE, BOOT, BOOT, BOOT],
+    ],
+  ] as const)
+    it(name, async t => {
+      const lab = await couponLab(t, 'vulnerable')
+      const mount = mintLabFsSentinel({ baseDir: tmpdir() })
+      t.after(() => removeLabFsSentinel(mount))
+      const { needs, forkUniverse } = clonesWhereAllowed(lab.forkUniverse, mount.hostDir)
+      const rt = await createSeamScanRuntime({
+        ...{ target: lab.origin, personas: MEMBER, forkUniverse },
+        fsSentinel: { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'unused') },
+      })
+      t.after(() => rt.dispose())
+      const script = MET_RACE.replace('await create()\n', `await create()\n  ${mint}\n`)
+      const out = await rt.kernel.runProofScript({ oracle: 'universal', script })
+      const dump = JSON.stringify({ needs, out })
+      assert.equal(out.confirmed, true, dump)
+      assert.deepEqual(needs, [...round1, ...ROUND_2], dump)
+    })
 })
 
 describe('a round pinned to the live target of a forkable lab', () => {

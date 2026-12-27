@@ -34,6 +34,7 @@ import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
 import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
@@ -210,13 +211,9 @@ async function cloneCommand(
     ...{ live, networkName: 'app-a_default', fronts: () => [], signal },
   })
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  await freezeServerS0(
-    adapter,
-    { docker, exec, supervisor },
-    {
-      ...{ runId: 'run-c2w1', spec, identities: [live], signal },
-    },
-  )
+  await freezeServerS0(adapter, hostForkIo({ docker, exec, supervisor }), {
+    ...{ runId: 'run-c2w1', spec, identities: [live], signal },
+  })
   return adapter.serverCommand(spec).args
 }
 

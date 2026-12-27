@@ -71,6 +71,7 @@ import {
   pgJournalRoleFenceSql,
   pgStatementJournalArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   PG_FORK_ENGINE_DATA_DIR,
   PG_FORK_ENGINE_DUMP,
@@ -155,7 +156,7 @@ function harness(
     readSession: HERMETIC_READS,
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  return { io: { docker, exec, supervisor }, engine, calls, stateDir }
+  return { io: hostForkIo({ docker, exec, supervisor }), engine, calls, stateDir }
 }
 
 const fronts = (names: readonly string[]): readonly string[] =>
@@ -163,7 +164,7 @@ const fronts = (names: readonly string[]): readonly string[] =>
 
 test('inspectPgServerSpec attests the live server and folds its fronts into the aliases', async t => {
   const h = harness(t)
-  const spec = await inspectPgServerSpec(h.io.exec, {
+  const spec = await inspectPgServerSpec(h.io.live.exec, {
     live: LIVE,
     networkName: LIVE_NET,
     fronts,
@@ -190,7 +191,7 @@ test('inspectPgServerSpec attests the live server and folds its fronts into the 
       { Type: 'volume', Name: 'v-pg', Destination: '/var/lib/postgresql', RW: true },
     ],
   })
-  const nestedSpec = await inspectPgServerSpec(nested.io.exec, {
+  const nestedSpec = await inspectPgServerSpec(nested.io.live.exec, {
     live: LIVE,
     networkName: LIVE_NET,
     fronts: () => [],
@@ -210,7 +211,7 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
   await assert.rejects(inspectPgServerSpec(rootExec, input), /non-root/)
   const h = harness(t)
   await assert.rejects(
-    inspectPgServerSpec(h.io.exec, { ...input, networkName: 'other_net' }),
+    inspectPgServerSpec(h.io.live.exec, { ...input, networkName: 'other_net' }),
     /0 endpoints on other_net/,
   )
   const bad = pgForkEngine({
@@ -225,7 +226,7 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
 })
 
 async function specOf(h: ReturnType<typeof harness>) {
-  return inspectPgServerSpec(h.io.exec, {
+  return inspectPgServerSpec(h.io.live.exec, {
     live: LIVE,
     networkName: LIVE_NET,
     fronts,
@@ -301,7 +302,11 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
   assert.match(script, /cp \/kovo-pg-hba\.conf "\$KOVO_PGDATA\/pg_hba\.conf"/)
   assert.ok(script.indexOf('cp /kovo-pg-hba.conf') < script.indexOf('--mode=fast stop'))
   assert.match(script, /--set=ON_ERROR_STOP=1/)
-  assert.doesNotMatch(script, /reset/i, "S_0 stages no warm reset: a baseline is the clone's own")
+  assert.doesNotMatch(
+    script,
+    /reset/i,
+    'S_0 stages no reset script: every fork is a clone of its own',
+  )
   // The live pg_hba.conf verbatim; the dump keeps its own hashes (no attested password) minus the one roles-section
   // `CREATE ROLE postgres;` the clone's initdb already made (a same-text line past `\connect` is data: kept).
   assert.ok(staged)
@@ -656,7 +661,7 @@ async function exposable(t: TestContext, h: ReturnType<typeof harness>, forkNetw
   t.after(() => rmSync(proxyDir, { recursive: true, force: true }))
   const socket = await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const container = 'kovo-lab-fork-0011aabbccdd'
-  await h.io.docker(['run', '-d', '--name', container, '--network', forkNetwork], signal())
+  await h.io.pod.docker(['run', '-d', '--name', container, '--network', forkNetwork], signal())
   const lifetime = openForkLifetime('kovo_fork_a', async () => ({ kind: 'gone', faults: [] }))
   t.after(() => lifetime.close())
   const proxyContainer = 'kovo-lab-proxy-0011aabb'

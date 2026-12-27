@@ -13,7 +13,7 @@ import { after, before } from 'node:test'
 import type { SealedKisRow } from '../../src/server/verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
-import { boundForkUniverse, pooledFork } from './fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks } from './fork-db-ports.ts'
 import { forkableAtS0, remoteForkUniverse } from './forkable-at-s0.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -151,7 +151,7 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       forks += 1
       const copy = await serve()
       const forkId = `kovo_fork_${String(forks).padStart(16, '0')}`
@@ -162,7 +162,7 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
         fsSentinel: { kind: 'not_armed' as const },
       }
       return { kind: 'forked', fork: pooledFork(launched, copy.close) }
-    },
+    }),
   }
   const persona = (who: Who, role: string) => ({
     headers: { authorization: `Bearer ${tokenOf(who)}` },

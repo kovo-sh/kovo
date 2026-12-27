@@ -63,11 +63,13 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   assert.doesNotMatch(dts, /raceFork/)
   const fork = newRoundExecLedgers().fork
   assert.deepEqual(Object.keys(fork).sort(), [
+    'boot',
     'canonicalDemanded',
     'explore',
     'raceTwins',
     'scopes',
     'sentinels',
+    'served',
     'universe',
   ])
   assert.deepEqual(fork.universe, { kind: 'uncommitted' })

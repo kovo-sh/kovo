@@ -7,24 +7,25 @@
  * the target can be forked at all (`LabForkPort.forkability`), reported once as `lab.fork.s0_forkability_attested`
  * (an unsettled reading as `lab.fork.s0_forkability_unsettled`: the next checkout asks again). Session teardown disposes attach + booted forks.
  */
+import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../shared/run-status.ts'
-import { runtimeConfigEnv } from '../core/config/index.ts'
+import type { ForkNeed, ForkServing } from '../core/ports/fork-entropy.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-fork-adapter-attach.ts'
-import type { DbConnection } from '../runtime/lab/db-plant.ts'
-import { createLabDbExecutor } from '../runtime/lab/db-plant-read-session.ts'
+import type { DbPlantExecutor } from '../runtime/lab/db-plant.ts'
 import { bindForkDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
 import type {
+  ForkDbExecutor,
   LabForkOutcome,
   LabForkPort,
   LabForkUniverse,
 } from '../runtime/lab/lab-fork-coordinator.ts'
 import { forkBoundExecutor } from '../runtime/lab/lab-fork-lifetime.ts'
-import type { ForkLifetime } from '../runtime/lab/lab-fork-pool-types.ts'
 import { noLabForkPort } from '../runtime/lab/lab-no-lab-fork-port.ts'
 import type {
+  ForkCheckoutPurpose,
   ProveDbSnapshotPort,
   ProveForkUniversePort,
 } from '../verify/coding-prove/prove-host-ports.ts'
@@ -37,17 +38,52 @@ type RunForkUniverse =
 
 /** Binds the snapshot port over one fork's own databases, for as long as the fork lives. */
 export type ForkDbSnapshotBinder = (
-  connections: readonly DbConnection[],
-  lifetime: ForkLifetime,
+  fork: Pick<LabForkUniverse, 'connections' | 'lifetime' | 'dbExecutor'>,
 ) => ProveDbSnapshotPort
+
+/** One message per DB client started on a guest VM's engine: `{ by, cloneId, client }`. */
+const vmGuestDbQueries = channel('lab.fork.vm_guest_db_queries')
+
+/** `exec`, with every client it starts on a guest's engine reported. */
+function guestQueriesReported(exec: ForkDbExecutor): DbPlantExecutor {
+  const { endpoint, readSession } = exec
+  switch (endpoint.kind) {
+    case 'host':
+      return exec
+    case 'guest': {
+      const { cloneId } = endpoint
+      const report = (client: 'one_shot' | 'read_session'): void =>
+        vmGuestDbQueries.publish({ by: 1, cloneId, client })
+      return {
+        run: (argv, signal) => {
+          report('one_shot')
+          return exec.run(argv, signal)
+        },
+        readSession:
+          'spawn' in readSession
+            ? {
+                ...readSession,
+                spawn: (...args) => {
+                  report('read_session')
+                  return readSession.spawn(...args)
+                },
+              }
+            : readSession,
+      }
+    }
+    default:
+      return assertNever(endpoint)
+  }
+}
 
 /**
  * CF-01: each checked-out fork's snapshot port reads that fork's OWN clones (index-aligned with the live DBs they
- * redirect), never the live lab's; its read sessions and one-shot calls end with the fork, whose removal waits for them
+ * redirect) on the engine that runs them, never the live lab's; its read sessions and one-shot calls end with the fork, whose removal waits for them
  * (whoever ends it: the drain is a teardown hook of the fork's own lifetime).
  */
-export const labForkDbSnapshots: ForkDbSnapshotBinder = (conns, lifetime) => {
-  const exec = forkBoundExecutor(createLabDbExecutor(runtimeConfigEnv(), lifetime.signal), lifetime)
+export const labForkDbSnapshots: ForkDbSnapshotBinder = fork => {
+  const { connections: conns, lifetime } = fork
+  const exec = forkBoundExecutor(guestQueriesReported(fork.dbExecutor), lifetime)
   const port = bindForkDbSnapshotPort({ exec, conns })
   if (port.kind === 'bound') lifetime.onBeforeTeardown(() => port.drainSessions('all'))
   return port
@@ -58,10 +94,12 @@ type DbBoundFork = LabForkUniverse & { readonly dbSnapshots: ProveDbSnapshotPort
 
 /** The lab's fork port whose every checkout carries its fork-bound snapshot port (CF-01: never the live DB's). */
 type DbBoundForkPort = Omit<LabForkPort, 'fork'> & {
-  fork(
+  fork<N extends ForkNeed>(
     signal: AbortSignal,
+    purpose: ForkCheckoutPurpose,
+    need: N,
   ): Promise<
-    | { readonly kind: 'forked'; readonly fork: DbBoundFork }
+    | { readonly kind: 'forked'; readonly fork: ForkServing<N, DbBoundFork> }
     | Exclude<LabForkOutcome, { readonly kind: 'forked' }>
   >
 }
@@ -71,11 +109,11 @@ function forkDbBound(port: LabForkPort, bind: ForkDbSnapshotBinder): DbBoundFork
   return {
     forkability: signal => port.forkability(signal),
     prewarm: signal => port.prewarm(signal),
-    fork: async signal => {
-      const out = await port.fork(signal)
+    fork: async (signal, _purpose, need) => {
+      const out = await port.fork(signal, need)
       if (out.kind !== 'forked') return out
       const { fork } = out
-      const dbSnapshots = bind(fork.connections, fork.lifetime)
+      const dbSnapshots = bind(fork)
       return { kind: 'forked', fork: { ...fork, dbSnapshots } }
     },
   }

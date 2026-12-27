@@ -11,8 +11,7 @@
  *   2. A pooled read-only shell and a promoted workspace's shell are each SIGKILLed under a running command: both
  *      commands succeed in a fresh container and the run finishes.
  *   3. An app past the sealed-capture row ceiling, with unrelated writes and an unrelated authority flip before the
- *      lead: every explore round keeps its warm fork (its cloned data mount put back after each, its DB after the writing one),
- *      the lead is argued on its live effect, and the missing guard is a Tier 2 finding. The guarded twin, scanned the same way and argued too, has no finding on any tier.
+ *      lead: every explore round gets a fork of its own, which no later round is served again, and the lead is argued on its live effect, and the missing guard is a Tier 2 finding. The guarded twin, scanned the same way and argued too, has no finding on any tier.
  *
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
  * one script.
@@ -630,18 +629,12 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.match(proof!, /^REJECTED \[kernel_open\] effect_policy_open /m, s.report)
       assert.match(proof!, new RegExp(` probePersona=${reader} probeServed=true `), s.report)
 
-      // (a) Each read-only explore round attests the fork's whole database unchanged; the write round is caught by the same
-      // read and put back to `S_0`. The one fork is kept (explore-only: the lead is still proven on a clean heap), its
-      // clone of the app's data dir put back after every explore round.
+      // (a) Without a VM template each explore round boots a fork of its own: the noise round's writes reach no other
+      // round, because no round is handed a heap an earlier one dialed.
       const fork = (name: string): number => s.counter(`coding_prove.fork.${name}`)
-      assert.equal(fork('explore_db_attested_unchanged'), 2, s.report)
-      assert.equal(fork('explore_pod_reset.sqlite'), 1, 'the attestation sees a real write')
-      assert.equal(fork('explore_pod_reset.cloned_mounts'), 3, s.report)
-      assert.equal(fork('explore_reused'), 2, s.report)
-      assert.equal(fork('explore_spent.db_rows_changed'), 0, s.report)
-      assert.equal(fork('explore_spent.writable_mounts'), 0, s.report)
-      assert.equal(fork('explore_reset_unverified'), 0, s.report)
-      assert.equal(fork('explore_spent.db_unattested'), 0, s.report)
+      assert.equal(fork('explore_checked_out'), 3, s.report)
+      assert.equal(fork('explore_reused'), 0, s.report)
+      assert.equal(fork('explore_unavailable'), 0, s.report)
       assert.doesNotMatch(s.stderr, /DB unattested|row_ceiling|explore fork unavailable/)
 
       // (b) The noise never taints the lead: it is argued on its live effect, not refused and not demoted to source.
