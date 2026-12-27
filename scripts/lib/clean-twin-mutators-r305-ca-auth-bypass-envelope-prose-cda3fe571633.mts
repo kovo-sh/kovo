@@ -83,7 +83,7 @@ const answerProbeWithEnvelopeProse =
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 101,
+  order: 100,
   variants: R305_CA_VARIANTS,
   factories: { answerProbeWithEnvelopeProse },
   families: { answerProbeWithEnvelopeProse: 'r305_ca_auth_bypass_envelope_prose' },
