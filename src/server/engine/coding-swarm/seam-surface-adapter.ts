@@ -12,8 +12,8 @@
  * Each wire anomaly (`WireAnomalyKind`: those differentials, a full-body foreign canary, a `3xx` to the minted redirect
  * canary, a browser template no round sent) must rest on host fact-log exchange ids (browser: the capture's
  * `visit#L<line>` ref) or it fails closed (`wire_lead.unbound`). Each bound anomaly no settled verdict retired is handed
- * ONCE to `onAnomaly` (a count by kind, never a board post). Settlements come solely from `proveDispositionOf`, keyed by origin,
- * operation AND oracle, and retire an anomaly only as its kind's `ANOMALY_RETIREMENT` row allows.
+ * ONCE to `onAnomaly` (a count and an acquittal guard, never a board post). Settlements come solely from
+ * `proveDispositionOf`, keyed by origin, operation AND oracle, and retire an anomaly only as its kind's `ANOMALY_RETIREMENT` row allows.
  */
 import { join } from 'node:path'
 import type {

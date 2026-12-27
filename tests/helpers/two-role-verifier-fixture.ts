@@ -687,7 +687,7 @@ export async function openTwoRoleRun(
         target: fx.live.origin,
         counter: () => {},
         personas: Object.keys(TWO_ROLE_PERSONAS).map(id => ({ id, authenticated: true })),
-        onAnomaly: () => {},
+        onAnomaly: a => board.leads.observeAnomaly(a),
       })
       sources.bind({
         repoRoot: repoDir,

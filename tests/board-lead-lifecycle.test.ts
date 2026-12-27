@@ -89,7 +89,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
       { id: 'p1', authenticated: true },
       { id: 'p2', authenticated: true },
     ],
-    onAnomaly: () => {},
+    onAnomaly: a => board.leads.observeAnomaly(a),
   })
   sourceRoutes.bind({ repoRoot: root, plane: hostPlane, routeLedger, spillRouteCoverage: () => {} })
   const emitters = new Map<string, SourceLeadEmitter>()
@@ -331,7 +331,7 @@ describe('acquit on source', () => {
 })
 
 describe('a route the wire answered anomalously', () => {
-  it('posts no lead of its own; a wire basis still needs a later round of the holder on that route', t => {
+  it('is never ruled out from source, only by a later round of the holder on that route', t => {
     const h = harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.explore(
@@ -340,8 +340,12 @@ describe('a route the wire answered anomalously', () => {
       ['p1', 'DELETE /api/projects/7', 204],
       ['p2', 'DELETE /api/projects/7', 204],
     )
-    assert.equal(h.board.leads.rows().length, 1)
+    h.ok('w1', ...lead('csrf', 'no token'))
+    assert.equal(h.board.leads.rows().length, 2, 'the anomaly posts no lead of its own')
     assert.match(h.ok('w2', 'claim', '1'), /observed_wire=p1 204 w1:r1, p2 204 w1:r1/)
+    h.ok('w2', 'claim', '2')
+    for (const seq of ['1', '2'])
+      h.refused('w2', /anomalously on .* \(multi_persona_write exchanges=/, 'acquit', seq, ...GUARD)
 
     const wire = (round: string) => ['--basis', 'wire', '--round', round, 'both rows are shared']
     h.explore('w3', 'r1', ['p2', 'DELETE /api/projects/7', 204])
@@ -352,7 +356,10 @@ describe('a route the wire answered anomalously', () => {
 
     h.explore('w2', 'r5', ['p2', 'DELETE /api/projects/8', 204])
     h.ok('w2', 'acquit', '1', ...wire('r5'))
-    assert.equal(h.acquittals().length, 1)
+    // One hypothesis the wire refuted says nothing about its sibling: that one needs its own wire basis.
+    h.refused('w2', /anomalously on/, 'acquit', '2', ...GUARD)
+    h.ok('w2', 'acquit', '2', ...wire('r5'))
+    assert.equal(h.acquittals().length, 2)
   })
 
   it('a round the target never decided rules nothing out; one decided answer in it does', t => {

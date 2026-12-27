@@ -576,14 +576,17 @@ async function runCodingSwarmCoordinator(
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
   // C98 M1a + Flash W1: every hop and explore round of the run lands in the run's ONE surface ledger; each bound,
-  // unretired anomaly is counted once by kind and never posted to the board.
+  // unretired anomaly is counted once by kind and bars a source-only acquittal on its route. None is posted to the board.
   const sources = ledger.sourceRoutes
   const routeLedger = new RunSurfaceAdapter({
     target: cfg.target,
     ledger: srt.surfaceLedger,
     counter,
     personas: srt.personas ?? [],
-    onAnomaly: a => counter(`wire_anomaly.${a.kind}`),
+    onAnomaly: a => {
+      counter(`wire_anomaly.${a.kind}`)
+      board.leads.observeAnomaly(a)
+    },
   })
   const untapHops = srt.hopTap.subscribe(hop => routeLedger.recordHop(hop))
   const failures: unknown[] = []
