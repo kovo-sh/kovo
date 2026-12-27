@@ -71,9 +71,20 @@ async function finishedSetup(t) {
 const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid
 
 const RESTORES = [
-  { what: 'the lab', step: 'lab_boot', down: { lab: 'down' }, live: { kind: 'lab_down' }, result: FRESH },
   {
-    ...{ what: 'Kovo itself', step: 'start', down: { kovo: false, lab: 'down' }, live: { kind: 'down' } },
+    what: 'the lab',
+    step: 'lab_boot',
+    down: { lab: 'down' },
+    live: { kind: 'lab_down' },
+    result: FRESH,
+  },
+  {
+    ...{
+      what: 'Kovo itself',
+      step: 'start',
+      down: { kovo: false, lab: 'down' },
+      live: { kind: 'down' },
+    },
     result: { kind: 'ready', origin: 'http://127.0.0.1:8000' },
   },
 ]
