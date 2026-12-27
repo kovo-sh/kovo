@@ -242,8 +242,7 @@ describe('2. a grant pollutes what the witness rests on', () => {
 
   test('TP: a rank read on an unchanged universe still credits the peer denial', () => {
     const unchanged: readonly Universe[] = [A, LIVE, C]
-    for (const rank of unchanged)
-      assert.deepEqual(read(DENIED, rank, B), CLEAR, rank.kind)
+    for (const rank of unchanged) assert.deepEqual(read(DENIED, rank, B), CLEAR, rank.kind)
   })
 
   test('CLEAN: a witness that rests on the changed rank is polluted', () => {
@@ -253,8 +252,7 @@ describe('2. a grant pollutes what the witness rests on', () => {
   test('CLEAN: a role change on the same fork, the live target or no attested universe pollutes', () => {
     const reaching: readonly Universe[] = [A, LIVE, UNATTESTED]
     for (const round of [MINTED, DELTA, DENIED])
-      for (const grant of reaching)
-        assert.deepEqual(read(round, B, grant), POLLUTED, grant.kind)
+      for (const grant of reaching) assert.deepEqual(read(round, B, grant), POLLUTED, grant.kind)
   })
 
   test('CLEAN: a rank of no attested universe may be of the changed fork', () => {
