@@ -69,7 +69,11 @@ async function prove(t: TestContext, twin: Twin, script: string, mode = 'read') 
         const teaser = twin === 'teaser' && note !== undefined ? { words: 7 } : {}
         return send(200, { error: 'Please sign in', login_url: '/login', ...teaser })
       }
-      if (req.method === 'PATCH' && note !== undefined && (twin !== 'owner_enforced' || note.owner === who))
+      if (
+        req.method === 'PATCH' &&
+        note !== undefined &&
+        (twin !== 'owner_enforced' || note.owner === who)
+      )
         note.body = (JSON.parse(raw) as { body: string }).body
       if (note === undefined || (twin === 'owner_enforced' && note.owner !== who))
         return send(404, { error: 'not_found' })
