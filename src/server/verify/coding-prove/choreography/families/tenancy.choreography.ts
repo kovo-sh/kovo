@@ -24,7 +24,7 @@ import {
   tenancyRejectFactsOf,
   tenancySettledResult,
 } from '../../prove-tenancy-reject-facts.ts'
-import { withRejectFacts } from '../../prove-reject-facts-types.ts'
+import { type MintFreeWriteMissFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { privateReadCustodyGapOf } from '../../prove-custody-gap-facts.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { planSecondaryFkSettlement } from '../../prove-secondary-fk-settlement.ts'
@@ -75,6 +75,7 @@ import { completeTenancyCausalArms } from '../refuters.ts'
 import { settleBracketedDbRowRead, settleOpenDbRowRead } from '../../prove-db-read-bracket.ts'
 import {
   dispatchCanarylessRound,
+  mintFreeWriteMissOf,
   settleBracketedDbRowDiff,
   type CanarylessWriteSettlement,
 } from '../../prove-canaryless-write-settlement.ts'
@@ -343,6 +344,8 @@ async function settleBoundTenancy(
   // and its owner readback would land behind the peer's own-row run.
   const canarylessWrite = !mutationMint && (mode === 'write' || mode === 'delete')
   let db: CanarylessWriteSettlement | null | undefined
+  // Why the mint-free lane that judged a canary-less probe missed it: it words the standing below, never decides it.
+  let mintFreeMiss: MintFreeWriteMissFacts | null = null
   if (
     canarylessWrite ||
     ((mode === 'write' || mode === 'delete') && probeMovedCreditableCell(state))
@@ -350,10 +353,12 @@ async function settleBoundTenancy(
     db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled' && (db.result.confirmed || state.bracketPeer === 'required'))
       return db.result
+    if (canarylessWrite && db?.kind === 'settled')
+      mintFreeMiss = mintFreeWriteMissOf('db_row_diff', db.result, state.exchanges, probe)
   }
   // A canary-less write on a bound owner mint (an enum / state-transition command) is a causal claim on that owner's
   // setup. With no bracket (`null`: a judged one is never judged twice) the causal kernel judges it; only a confirm
-  // returns, so a miss keeps the standing `missing_mutation_canary`.
+  // returns, so a miss keeps the standing `missing_mutation_canary`, which names it.
   if (ownerMint && !grantSeed && !mutationMint && mode === 'write' && db === null) {
     const causal = await dispatchCanarylessRound(
       buffer,
@@ -364,7 +369,11 @@ async function settleBoundTenancy(
       selected,
       pathTemplate,
     )
-    if (causal.kind === 'settled' && causal.result.confirmed) return causal.result
+    if (causal.kind === 'settled') {
+      if (causal.result.confirmed) return causal.result
+      const { result } = causal
+      mintFreeMiss = mintFreeWriteMissOf('causal_transition', result, state.exchanges, probe)
+    }
   }
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
   await armPlannedNegControls(core, state, {
@@ -428,8 +437,10 @@ async function settleBoundTenancy(
   if (mode === 'read' && isProtocolReadOverWriteMethod(probe))
     core.onCounter?.('coding_prove.tenancy.protocol_read_round')
   core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
+  // A standing with a typed witness of its own (a same-tenant pair, a public object) is not about the mint-free miss.
   const facts = standingRejectFactsOf(state.exchanges, probe, code, victimCanary)
-  return withRejectFacts(standingTenancyResult(code, pathTemplate, probe), facts)
+  const miss = facts === null ? mintFreeMiss : null
+  return withRejectFacts(standingTenancyResult(code, pathTemplate, probe, miss), facts ?? miss)
 }
 
 /**
@@ -459,7 +470,7 @@ async function settleShownRedirectOwner(
   })
   core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
   const facts = standingRejectFactsOf(state.exchanges, probe, code, victimCanary)
-  return withRejectFacts(standingTenancyResult(code, pathTemplate, probe), facts)
+  return withRejectFacts(standingTenancyResult(code, pathTemplate, probe, null), facts)
 }
 
 /**
@@ -549,5 +560,5 @@ async function settleSecondaryFk(
     exchanges: state.exchanges,
   })
   core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
-  return standingTenancyResult(code, pathTemplate, probe)
+  return standingTenancyResult(code, pathTemplate, probe, null)
 }

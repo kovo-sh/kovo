@@ -243,6 +243,22 @@ interface CausalTransitionGapFacts {
 }
 
 /**
+ * A write or delete whose probe carried no mutation canary, judged on a mint-free lane that missed: the lane, the miss's
+ * own machine code (a producer miss by its host token) and its settlement hint. No host goal reads it
+ * (`choreography/spine.ts` `goalOfFacts`), so it words a standing rejection and never reopens the round, unlike a
+ * `causal_transition_gap`.
+ */
+export interface MintFreeWriteMissFacts {
+  readonly kind: 'mint_free_write_miss'
+  /** `db_row_diff`: the lab DB's signed row bracket; `causal_transition`: the owner's reads around the probe. */
+  readonly lane: 'db_row_diff' | 'causal_transition'
+  readonly reason: string
+  readonly detail: string
+  /** 1-based step of the round's `role: 'probe'` write. */
+  readonly probeStep: number
+}
+
+/**
  * A canary-less read whose causal disclosure the host could not arm (the read sibling of `causal_transition_gap`): the
  * named producer miss (a host token such as `viewer_baseline_missing`, never target text) and the 1-based host steps of
  * the probe, the other-persona plants carrying a host string mint, and the viewer's pre-plant baseline. Never a mint value.
@@ -428,6 +444,7 @@ export type RoundRejectFacts =
   | TenancyTopologyGapFacts
   | FieldScopeClaimGapFacts
   | CausalTransitionGapFacts
+  | MintFreeWriteMissFacts
   | CausalReadUnarmedFacts
   | PrivateReadCustodyGapFacts
   | PublicVetoFacts
@@ -535,6 +552,8 @@ export function rejectFactsWithLeaves(
       return { ...facts, controlUrl: leaf(facts.controlUrl) }
     case 'conservation_gap':
       return { ...facts, detail: leaf(facts.detail) }
+    case 'mint_free_write_miss':
+      return { ...facts, reason: leaf(facts.reason), detail: leaf(facts.detail) }
     case 'math_challenge_gap':
     case 'tenancy_topology_gap':
     case 'grant_veto':

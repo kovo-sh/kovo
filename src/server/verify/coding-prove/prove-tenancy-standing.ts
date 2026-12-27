@@ -19,6 +19,7 @@ import { binaryExportPresence } from '../../kernel/support/response-leaves.ts'
 import { isAnonExchange } from '../../kernel/support/tenant-identity.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import type { MintFreeWriteMissFacts } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
@@ -167,14 +168,22 @@ const HOST_CODES: ReadonlySet<TenancyStandingCode> = new Set<TenancyStandingCode
   'missing_after_readback',
 ])
 
-/** `code` as the round's settlement (never a confirmation). A missing readback names the read the host can still send. */
+/**
+ * `code` as the round's settlement (never a confirmation). A missing readback names the read the host can still send; a
+ * mint-free lane that judged the canary-less probe and missed (`miss`; `null`: none did) names its miss first.
+ */
 export function standingTenancyResult(
   code: TenancyStandingCode,
   pathTemplate: string | undefined,
   probe: RecordedProveExchange,
+  miss: MintFreeWriteMissFacts | null,
 ): RoundExecutionResult {
   const reason = HOST_CODES.has(code) ? code : machineCode('tenancy_canary_rejected', code)
-  const result = rejectedSettlement(pathTemplate, reason, `${code}: ${EVIDENCE_LINE}`)
+  const missed =
+    miss === null
+      ? ''
+      : `judged with no mint on ${miss.lane}, missed ${miss.reason}: ${miss.detail}; `
+  const result = rejectedSettlement(pathTemplate, reason, `${code}: ${missed}${EVIDENCE_LINE}`)
   if (code !== 'missing_after_readback') return result
   const unsat = missingControlUnsat(code, ['persistence_readback'], [probe.exchangeId])
   return withObligationUnsat(result, unsat)

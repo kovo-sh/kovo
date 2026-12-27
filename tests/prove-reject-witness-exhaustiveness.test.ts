@@ -32,6 +32,7 @@ const KINDS = {
   tenancy_topology_gap: true,
   field_scope_claim_gap: true,
   causal_transition_gap: true,
+  mint_free_write_miss: true,
   causal_read_unarmed: true,
   private_read_custody_gap: true,
   public_veto: true,
@@ -110,6 +111,8 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
       }
     case 'causal_transition_gap':
       return { kind, reason: 'owner_readback_missing', probeStep: 3, ownerReadSteps: [2] }
+    case 'mint_free_write_miss':
+      return { kind, lane: 'db_row_diff', reason: 'T-reason', detail: 'T-detail', probeStep: 3 }
     case 'causal_read_unarmed':
       return {
         kind,
@@ -202,8 +205,8 @@ const roleGap: RolePremiseGapFacts = {
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
 
 describe('RoundRejectFacts: closed, exhaustive', () => {
-  it('the closed union has exactly 23 arms, each sampled by an exhaustive switch', () => {
-    assert.equal(ALL_ROUND_REJECT_KINDS.length, 23)
+  it('the closed union has exactly 24 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 24)
     for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
   })
 

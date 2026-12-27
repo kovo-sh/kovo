@@ -68,7 +68,7 @@ import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { type MintFreeWriteMissFacts, withRejectFacts } from './prove-reject-facts-types.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { JudgeBuffer } from './projector/judge-buffer.ts'
@@ -258,6 +258,23 @@ function unarmedSettlement(
   const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
   const facts = causalTransitionGapOf(state.exchanges, probe, reason)
   return { kind: 'settled', result: withRejectFacts(rejected, facts) }
+}
+
+/** Why the mint-free `lane` missed a canary-less probe, from its own rejection `miss` (its reason, never its open goals). */
+export function mintFreeWriteMissOf(
+  lane: MintFreeWriteMissFacts['lane'],
+  miss: RoundExecutionResult,
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+): MintFreeWriteMissFacts {
+  const reason = miss.facts?.kind === 'causal_transition_gap' ? miss.facts.reason : miss.reasonCode
+  return {
+    kind: 'mint_free_write_miss',
+    lane,
+    reason,
+    detail: miss.hint ?? reason,
+    probeStep: exchanges.indexOf(probe) + 1,
+  }
 }
 
 /**
