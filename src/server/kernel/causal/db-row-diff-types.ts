@@ -10,6 +10,9 @@ import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 /** The host snapshot facts the bracket carries (re-exported so the snapshot log stays a kernel-manifest member). */
 export type {
   DbCellObservation,
+  DbLinkCatalogFact,
+  DbLinkCatalogFk,
+  DbLinkCatalogTable,
   DbRowObservation,
   DbRowValueClass,
   DbSnapshotCapture,
@@ -146,6 +149,49 @@ export interface DbOwnerCreateSpan {
   readonly originQuiesce: DbRowDiffOriginQuiesce
 }
 
+/**
+ * What a cell's value can refer to, by catalog declaration only: `none` (it names no row), `declared` (a declared key;
+ * `keyDomain` is the key it resolves to), `engine_generated_pk` (`table`'s own engine-filled primary key) or `open` (the
+ * catalog does not say, so the value may link to any row: fail closed).
+ */
+export type CellReference =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'declared'; readonly keyDomain: string }
+  | { readonly kind: 'engine_generated_pk'; readonly table: string }
+  | { readonly kind: 'open' }
+
+/**
+ * One end or hop of an actor link. For a `composite_fk`, `column` is the tuple's first declared column and `value` the
+ * canonical `compositeRowPk` encoding of the whole tuple (`core/ids/custody-ids.ts`).
+ */
+export interface ActorLinkCell {
+  readonly table: string
+  readonly column: string
+  readonly value: string
+}
+
+/** The colliding cells that link the judged row to the actor, and the rows between them (absent: a direct link). */
+export interface ActorLinkWitness {
+  readonly kind: 'declared_fk' | 'shared_value' | 'composite_fk' | 'same_pk'
+  readonly target: ActorLinkCell
+  readonly actor: ActorLinkCell
+  readonly path?: readonly ActorLinkCell[]
+}
+
+/** Whether any catalog-possible link joins the judged row to the actor; `linked` always names its witness. */
+export type ActorLinkVerdict =
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'linked'; readonly witness: ActorLinkWitness }
+
+/**
+ * The bracket's ownership frame across its reads: `stable`, `moved` (two reads disagree) or `unread` (a read never
+ * walked the grant frontier: a capture defect, which says nothing about the app's state).
+ */
+export type FrameVerdict =
+  | { readonly kind: 'stable' }
+  | { readonly kind: 'moved'; readonly detail?: string }
+  | { readonly kind: 'unread' }
+
 /** Every closed reject the stage emits (registered in `verify/leads/reject-codes/db-row-diff.ts`). */
 export type DbRowDiffRejectCode =
   | 'db_row_diff_snapshot_truncated'
@@ -164,6 +210,7 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_target_ambiguous'
   | 'db_row_diff_target_not_preexisting'
   | 'db_row_diff_row_owner_unattested'
+  | 'db_row_diff_actor_linked'
   | 'db_row_diff_row_owned_by_actor'
   | 'db_row_diff_control_not_denied'
   | 'db_row_diff_victim_wire_write'
@@ -180,6 +227,7 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_ownership_digest_mismatch'
   | 'db_row_diff_party_identity_unresolved'
   | 'db_row_diff_grant_frontier_moved'
+  | 'db_row_diff_grant_frontier_unread'
   | 'db_row_diff_canary_unlocated'
   | 'db_row_diff_read_not_revealed'
   | 'db_row_diff_probe_echoes_canary'
