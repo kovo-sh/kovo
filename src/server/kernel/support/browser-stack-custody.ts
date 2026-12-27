@@ -99,10 +99,19 @@ export type WsFrameLog =
   | { readonly kind: 'lossless'; readonly frames: readonly SealedWsFrame[] }
   | { readonly kind: 'truncated'; readonly omitted: number }
 
-/** Chromium's own handshake outcome: an RFC 6455 upgrade, a refused handshake, or a socket the browser blocked itself. */
+/** The `Location` a redirect handshake answer carried (`unproven`: repeated, malformed, partial or contradicted). */
+export type WsRedirectLocation =
+  | { readonly kind: 'single'; readonly uri: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unproven' }
+
+/**
+ * Chromium's own handshake outcome: an RFC 6455 upgrade, a refused handshake, or a socket the browser blocked itself.
+ * Only a redirect refusal carries `location`; one recorded without it proves no redirect target.
+ */
 export type WsHandshakeOutcome =
   | { readonly kind: 'upgraded'; readonly status: 101; readonly acceptVerified: boolean }
-  | { readonly kind: 'refused'; readonly status: number }
+  | { readonly kind: 'refused'; readonly status: number; readonly location?: WsRedirectLocation }
   | { readonly kind: 'blocked_by_browser' }
 
 /** Sealed CDP record of one browser WebSocket session (`Network.webSocket*`). */
