@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
 import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { forkUniverseOf, json, listen, MEMBER, type Twin } from './coupon-fork-lab.ts'
-import { boundForkUniverse } from './fork-db-ports.ts'
+import { boundForkUniverse, independentForks } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 import { createSeamScanRuntime } from './seam-scan-runtime.ts'
 
@@ -66,13 +66,13 @@ export async function voucherLab(t: Pick<TestContext, 'after'>, twin: Twin) {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const log: string[] = []
       logs.push(log)
       const server = await listen(t, voucherApp(twin, log))
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       return { kind: 'forked', fork: forkUniverseOf(forkId, server.origin, server.close) }
-    },
+    }),
   }
   return { origin, live, logs, forkUniverse: boundForkUniverse(port) }
 }
