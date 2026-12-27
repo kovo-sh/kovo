@@ -21,14 +21,8 @@ export interface WorkerRunDeps {
   readonly spawnImpl: unknown
   readonly onWorkerStart: (info: object) => void
 }
-export declare const RESEARCH_HANDOFF_DIRNAME: string
-export declare function buildClaudeInvocation(o: {
-  readonly mode: string
-  readonly worktree: string
-  readonly prompt: string
-  readonly baseEnv: Env
-}): { readonly args: string[] }
-export declare function claudeWorkerLoadsHooks(mode: string): boolean
+export { buildClaudeInvocation, claudeWorkerLoadsHooks } from './lib/dispatch-worker-invocation.mts'
+export { RESEARCH_HANDOFF_DIRNAME } from './lib/dispatch-worker-options.mts'
 export declare function registerWorkerStart(info: object): WorkerHandle
 export declare function registerWorkerExit(
   handle: WorkerHandle,

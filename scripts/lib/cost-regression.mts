@@ -43,6 +43,10 @@ export const COST_SUSPECT_PATHS: ReadonlySet<string> = new Set([
   'scripts/lib/kovo-dispatch-usage.mts',
   'scripts/lib/kovo-dispatch-worker-exec.mts',
   'scripts/dispatch-worker.mjs',
+  'scripts/lib/dispatch-worker-handoff.mts',
+  'scripts/lib/dispatch-worker-invocation.mts',
+  'scripts/lib/dispatch-worker-options.mts',
+  'scripts/lib/dispatch-worker-summary.mts',
   'scripts/run-fast-tests.sh',
   'scripts/run-fast-tests.mjs',
 ])
