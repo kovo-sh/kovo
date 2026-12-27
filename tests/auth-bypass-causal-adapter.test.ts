@@ -252,6 +252,21 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
     rejects('auth_bypass_handle_stub', control(), probe(ack('qa@app-a.example')))
     confirms('header', control(), probe(ack('owner@tenant-a.example')))
   })
+  test("an empty page repeating the caller's own search text rejects; an unsent name or a record confirms", () => {
+    const search = { pathAndQuery: `${ROUTE}?q=quarterly-ledger` }
+    const page = (responseBody: string) => probe({ ...search, responseBody })
+    rejects(
+      'auth_bypass_no_private_data',
+      control(search),
+      page('{"items":[],"query":"quarterly-ledger","viewer":"qa-reviewer","total":0}'),
+    )
+    confirms('header', control(search), page('{"items":[],"owner":"Dana Reyes","total":0}'))
+    confirms(
+      'header',
+      control(search),
+      page('{"items":[{"owner":"Dana Reyes"}],"query":"quarterly-ledger","total":1}'),
+    )
+  })
   const cases: ReadonlyArray<
     readonly [name: string, code: AuthBypassCausalReject, body: string, type?: string]
   > = [

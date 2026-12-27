@@ -539,12 +539,11 @@ const isAddress = ({ value }: DataLeaf, sent: string): boolean =>
   !value.includes('/') &&
   !sent.includes(value.trim().toLowerCase())
 
-/** Every header, query and body value the probe sent, as one folded text. */
-const sentByProbe = (probe: ArmEntry): string =>
-  [...Object.values(probe.arm.fact.requestHeaders), ...requestValues(probe).values]
-    .join('\n')
-    .toLowerCase()
-    .replaceAll('%40', '@')
+/** Every header, query and body value the probe sent. */
+const sentByProbe = (probe: ArmEntry): readonly string[] => [
+  ...Object.values(probe.arm.fact.requestHeaders),
+  ...requestValues(probe).values,
+]
 
 /** The leaf names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
 const isIdentifier = ({ key }: DataLeaf): boolean => isIdentifierKey(key)
@@ -577,7 +576,11 @@ function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
 }
 
 /** `acknowledges`: the shared job / handle scan reads the body as an acknowledgement, a link or a token. */
-function documentMiss(json: unknown, acknowledges: boolean, sent: string): Miss | null {
+function documentMiss(
+  json: unknown,
+  acknowledges: boolean,
+  sentValues: readonly string[],
+): Miss | null {
   const leaves = dataLeaves(json)
   if (leaves.kind === 'exhausted')
     return no(
@@ -590,11 +593,14 @@ function documentMiss(json: unknown, acknowledges: boolean, sent: string): Miss 
       'auth_bypass_no_private_data',
       'the served JSON holds only envelope, clock and status members',
     )
-  if (isEmptyPage(json, data))
+  // An empty page that repeats a value the probe sent (its search text, its own name) still describes no record.
+  const unsent = data.filter(l => !sentValues.includes(String(l.value)))
+  if (isEmptyPage(json, unsent))
     return no('auth_bypass_no_private_data', 'the served JSON is an empty page and its counters')
   // Beside a handle, one bare word is the state of the object it names (`{ job_id, state: "created" }`).
   const described = data.filter(l => !isIdentifier(l))
   const [only] = described
+  const sent = sentValues.join('\n').toLowerCase().replaceAll('%40', '@')
   const stateOnly = only !== undefined && described.length === 1 && isBareWord(only.value)
   return only === undefined ||
     stateOnly ||
