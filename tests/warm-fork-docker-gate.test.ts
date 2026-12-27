@@ -49,6 +49,9 @@ const WARM_FILES = [
   'src/server/lab-runner.ts',
   'packages/cli/src/runtime/qmp.mjs',
   'packages/cli/src/runtime/vm-artifacts.mjs',
+  'packages/cli/src/runtime/vm-manifests.mjs',
+  'packages/cli/src/runtime/vm-download.mjs',
+  'packages/cli/src/runtime/vm-archive.mjs',
   'tests/helpers/fork-real-db-lab.ts',
   'tests/helpers/vm-host-artifacts.ts',
 ]
