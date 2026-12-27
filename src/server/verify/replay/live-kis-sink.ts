@@ -7,6 +7,10 @@
  * run in `kis_exchanges`, c111 W0-B) and counted as `kis.generic_record.written`.
  */
 import type { V11KisPersistResult, V11KisSink } from '../adjudicator/v11-claim-adjudicator.ts'
+import { operationKeyOf } from '../policy-corroboration/wire-facts.ts'
+import { sanitizeKernelInputSnapshot, type KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
+import { kisArmIdentitySchemaOf } from './kis-arm-identity.ts'
+import { capsuleFactViewOf } from './kis-extended-capsules.ts'
 import type { KisReadBackStore } from './kis-live-parity.ts'
 
 /** Run-event kind + counter for each capsule persisted through the generic `KernelCallRecorder`. */
@@ -23,6 +27,29 @@ const hasKisStore = (store: unknown): store is KisReadBackStore & Partial<LiveKi
   store !== null &&
   typeof (store as Partial<KisReadBackStore>).insertKernelInputSnapshot === 'function' &&
   typeof (store as Partial<KisReadBackStore>).readKisExchange === 'function'
+
+/**
+ * The operation of a capsule's decisive probe (`GET /api/reports/:id`, `POST /graphql#gql:query:report`): the one its
+ * kernel named, else the one the probe's recorded request decodes to. It is read off the sanitized probe, so a share
+ * token that is a path segment is already a fingerprint there and folds to `:id`: the key never spells a credential.
+ * `null`: the capsule names no recorded probe, or it cannot be captured (warned here; persisting it reports the loss).
+ */
+export function resolvedOpIdOf(capture: () => KernelInputSnapshotV1): string | null {
+  try {
+    const live = capture()
+    if (live.opId !== null) return live.opId
+    const clean = sanitizeKernelInputSnapshot(live)
+    const facts = capsuleFactViewOf(clean, kisArmIdentitySchemaOf(clean)) ?? clean.facts
+    const probe = facts.find(f => f.exchangeId === clean.claims.probe)
+    return probe === undefined ? null : operationKeyOf(probe, null)
+  } catch (err) {
+    process.emitWarning(
+      `KIS operation id unresolved (${err instanceof Error ? err.name : typeof err})`,
+      { code: 'KOVO_KIS_PERSIST' },
+    )
+    return null
+  }
+}
 
 /** KIS sink for one live adjudication attempt; `undefined` when the run store cannot persist and read back snapshots. */
 export function liveKisSink(
