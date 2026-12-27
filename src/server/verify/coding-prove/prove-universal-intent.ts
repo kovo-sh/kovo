@@ -10,7 +10,9 @@
  *    authenticated actor). A foreign or unattributed tenant, or an equal-rank same-tenant peer (the kernel's own
  *    `peerTierOf`), is a tenancy claim; any other same-tenant pair is an `intra_tenant_rbac` claim.
  *
- * A round whose mints name a non-AuthZ claim alone (`NON_AUTHZ_PREMISE_MINTS`, no owner canary) demands no AuthZ arm.
+ * A round whose mints name a non-AuthZ claim alone (`NON_AUTHZ_PREMISE_MINTS`, no owner canary) demands no AuthZ arm, and
+ * neither does one whose probe makes an egress claim (`egressExfilClaimForProbe`, the rule its settlement reads): a peer
+ * control sent for it would bind a second `control` and void that claim.
  *
  * It only picks which arms the host sends. Settlement still judges every admitted candidate through the untouched kernel.
  */
@@ -28,6 +30,7 @@ import { decodedRequestOf } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import {
+  egressExfilClaimForProbe,
   exclusiveNonAuthzMintOf,
   operationModeOf,
   roundMintKindsOf,
@@ -47,14 +50,24 @@ interface Prober {
 }
 
 function resolveUniversal(
-  state: Pick<RoundState, 'canaries'> & RoundMintSource,
+  state: Pick<RoundState, 'canaries' | 'proveCalls'> & RoundMintSource,
   before: readonly RecordedProveExchange[],
   prober: Prober,
+  probeUsedHandles: Iterable<string>,
   mode: () => TenancyHopMode,
 ): HopSettlementIntent {
   if (!prober.authenticated) return { kind: 'none', reason: 'unauthenticated_probe' }
-  if (exclusiveNonAuthzMintOf(roundMintKindsOf(state), NON_AUTHZ_PREMISE_MINTS))
+  const mintKinds = roundMintKindsOf(state)
+  if (exclusiveNonAuthzMintOf(mintKinds, NON_AUTHZ_PREMISE_MINTS))
     return { kind: 'none', reason: 'non_authz_mint' }
+  const egressClaim = egressExfilClaimForProbe({
+    mintKinds,
+    mints: state.mints,
+    exchanges: before,
+    probeUsedHandles,
+    unwitnessed: state.proveCalls.every(c => c.witness.kind !== 'declared'),
+  })
+  if (egressClaim !== null) return { kind: 'none', reason: 'non_tenancy_oracle' }
   const victimHandles = new Set(
     state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.handle),
   )
@@ -96,12 +109,13 @@ export function hopSettlementIntentOf(
         body: hop.resolvedBody,
       }).isReadOperation,
     )
-  return resolveUniversal(state, state.exchanges, prober, mode)
+  return resolveUniversal(state, state.exchanges, prober, hop.usedHandles, mode)
 }
 
 /** The settlement intent of a recorded `probe`, read off its own host-stamped actor. */
 export function recordedProbeIntentOf(
-  state: Pick<RoundState, 'settlementIntent' | 'canaries' | 'exchanges'> & RoundMintSource,
+  state: Pick<RoundState, 'settlementIntent' | 'canaries' | 'exchanges' | 'proveCalls'> &
+    RoundMintSource,
   probe: RecordedProveExchange,
 ): HopSettlementIntent {
   const intent = state.settlementIntent
@@ -113,5 +127,7 @@ export function recordedProbeIntentOf(
     actorRole: probe.actorRole,
   }
   const before = state.exchanges.filter(e => e.seq < probe.seq)
-  return resolveUniversal(state, before, prober, () => recordedProbeModeOf(probe))
+  return resolveUniversal(state, before, prober, probe.usedHandles, () =>
+    recordedProbeModeOf(probe),
+  )
 }

@@ -115,7 +115,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
       exchanges: [],
       mintKinds: new Set(),
       exclusiveNonAuthzMint: false,
-      oobCanaryCarriedIn: new Set(),
+      mints: new Map(),
       proveCalls: 1,
       witnesses: new Set(v.kind === 'none' ? [] : [v.of]),
       boundSlots: new Set(['probe', 'control', 'setup']),
