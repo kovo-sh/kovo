@@ -24,6 +24,7 @@ const caseOf = (id: string): PinnedCorpusCase =>
   JSON.parse(readFileSync(`tests/parity/corpus/${id}.json`, 'utf8')) as PinnedCorpusCase
 const PINS = {
   'r305-sse-malformed-event-quoted-leaf-8a74d66a94b7-fp': /prober_identity_in_anchor/,
+  'r305-sse-review-escaped-mailbox-per-line-8a74d66a94b7-fp': /prober_identity_in_anchor/,
   'r305-sse-structured-text-handle-seated-8a74d66a94b7-fp': /prober_identity_in_window_write/,
   'r305-sse-greeting-handle-seated-8a74d66a94b7-fp': /prober_identity_in_window_write/,
 }

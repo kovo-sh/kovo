@@ -157,6 +157,29 @@ describe('the response leaf plane of an event stream', () => {
       )
   })
 
+  const escaped = '{"workspace":"ann\\u002Bops\\u0040acme.io"}'
+  const escapedStreams = [
+    escaped,
+    `{"seen":true}\ndata: ${escaped}`,
+    `{"seen":true}${escaped}`,
+    `update ${escaped}`,
+    escaped.slice(0, -1),
+  ].map(data => `data: ${data}\n\n`)
+
+  it('FP pin: a mailbox spelled with JSON escapes in event data that is no single document vetoes', () => {
+    for (const stream of escapedStreams)
+      assert.deepEqual(
+        seated(stream, 'ann+ops@acme.io'),
+        { kind: 'prober_identity_in_window_write', exchangeId: 'seat' },
+        stream,
+      )
+  })
+
+  it('TP twin: the owner seating another mailbox than the escaped one a stream named raises no veto', () => {
+    for (const stream of escapedStreams)
+      assert.equal(seated(stream, 'bob+ops@acme.io'), null, stream)
+  })
+
   it('TP twin: the owner seating a handle no stream named raises no veto', () => {
     for (const data of ['Connected to notifications', 'workspace=teamworkspace'])
       assert.equal(seated(`data: ${data}\n\n`, 'headquarters'), null, data)

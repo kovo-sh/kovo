@@ -317,12 +317,21 @@ const idRuns = (text: string): readonly string[] => [
   ...text.split(/[^A-Za-z0-9_.:-]+|[.:](?![A-Za-z0-9_-])|(?<![A-Za-z0-9_-])[.:]/),
   ...extractMailboxes(text),
 ]
+/** `text` with each JSON `\uXXXX` escape decoded: a cut or framed document spells `@` or `+` that way as a whole one does. */
+const unescaped = (text: string): string =>
+  text
+    .split('\\u')
+    .map((part, i) => {
+      const unit = i === 0 ? NaN : Number(`0x${part.slice(0, 4)}`)
+      return Number.isNaN(unit) ? part : String.fromCharCode(unit) + part.slice(4)
+    })
+    .join('')
 /**
  * P0 c0dd4fba83 (WCC-03): the leaf plane of one response, as {@link wireLeaves} walks it. A decoded body is its own plane.
  * An event stream has no decoded body, so every event is read, a push beside the reply included, and so is an event the
  * bytes end inside: an unread event would hide a minted value (fail closed). Event data is its JSON document (every copy of
- * a repeated key), else its bare id runs and mailboxes. The closing empty `data` event reads the id of a last event that
- * carried no data. Any other text holds no event and adds no leaf.
+ * a repeated key), else its bare id runs and mailboxes, as written and with JSON escapes decoded. The closing empty `data`
+ * event reads the id of a last event that carried no data. Any other text holds no event and adds no leaf.
  */
 function leafPlane(x: ProvenanceExchange): unknown {
   if (x.responseJson !== undefined || x.responseText === null) return x.responseJson
@@ -335,7 +344,7 @@ function leafPlane(x: ProvenanceExchange): unknown {
           ? doc.value
           : doc.kind === 'duplicate_key'
             ? orderedJsonReading(doc)
-            : idRuns(data)
+            : [idRuns(data), data.includes('\\u') ? idRuns(unescaped(data)) : []]
       return [lastEventId, read]
     })
 }
