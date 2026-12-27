@@ -6,17 +6,21 @@
  * Sealed after the round settled, so the host's own controls and readbacks count too. Any fact that is missing, or names
  * another universe, refuses: a round is attested whole or not at all.
  */
-import { isDecisiveEntropy } from '../../core/ports/fork-entropy.ts'
+import { entropyServes } from '../../core/ports/fork-entropy.ts'
 import type { ForkHopSession, ForkSessionGap } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
+import { forkNeedOf, type ForkNeedRound } from './prove-sensor-clone-reach.ts'
 
 export type ForkIsolationRefusal =
   /** The round's wire is not committed to one proof fork (it ran live, on twins, or its fork is spent). */
   | 'not_on_proof_fork'
-  /** The fork shares its userspace seeds with sibling clones, so a session minted on it may equal one of theirs. */
+  /**
+   * The round needs an independent boot ({@link forkNeedOf}) and its fork is a clone, which shares its userspace seeds
+   * with its siblings. A Round 1 that needs fresh state alone is attested on a clone: only Round 2 decides.
+   */
   | 'template_clone_entropy'
   /** The `S_0` the fork was cloned from is unattested. */
   | 's0_epoch_unread'
@@ -49,8 +53,8 @@ export type ForkIsolationAttestation =
     }
 
 /** The round facts the seal reads. */
-export interface ForkIsolationFacts {
-  readonly fork: Pick<RoundForkLedger, 'universe' | 'scopes'>
+export interface ForkIsolationFacts extends ForkNeedRound {
+  readonly fork: Pick<RoundForkLedger, 'universe' | 'scopes' | 'boot'>
   readonly exchanges: readonly { readonly exchangeId: string }[]
   readonly hostClock: { readonly byId: ReadonlyMap<string, HostOrderFields> }
 }
@@ -88,7 +92,7 @@ export function sealForkIsolationAttestation(round: ForkIsolationFacts): ForkIso
     return refused('not_on_proof_fork')
   const { fork, dial, installedAt } = universe
   const { forkId } = fork
-  if (!isDecisiveEntropy(fork.entropy)) return refused('template_clone_entropy')
+  if (!entropyServes(fork.entropy, forkNeedOf(round))) return refused('template_clone_entropy')
   if (dial.fork.s0Epoch === null) return refused('s0_epoch_unread')
   const ids = new Set(round.exchanges.map(e => e.exchangeId))
   const stray = scopes.find(s => s.forkId !== forkId || !ids.has(s.exchangeId))

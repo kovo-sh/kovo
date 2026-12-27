@@ -115,6 +115,49 @@ describe('effect and scope cores on an attested fork', () => {
   })
 })
 
+describe('Round 1 on a template clone, Round 2 on an independent boot', () => {
+  const universe = 'clones' as const
+  const CLONED = 'coding_prove.fork.r1_snapshot_clone'
+  const rbac = { oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE, universe }
+  const foreign = { oracle: 'cross_tenant_read', tenants: TWO_WORKSPACES, universe }
+  const claims = [
+    [
+      'a refused member read in another spelling',
+      { ...rbac, script: readScript(true) },
+      'raw_path',
+    ],
+    ['a role a member raised on their own account', { ...rbac, script: ROLE_SCRIPT }, 'none'],
+    [
+      'a refused foreign read in another spelling',
+      { ...foreign, script: crossScript(true) },
+      'raw_path',
+    ],
+  ] as const
+
+  for (const [name, round, guard] of claims) {
+    test(`TP twin: ${name} confirms`, async () => {
+      const { out, counters, why } = await prove({ ...round, guard })
+      assert.equal(out.confirmed, true, why)
+      assert.equal(counters[CLONED], 1, why)
+      assert.equal(counters['coding_prove.fork.r2_independent_boot'], 1, why)
+      // The cores read both rounds, the cloned one included.
+      assert.equal(counters['coding_prove.authz.hermetic_universe_sealed'], 2, why)
+    })
+
+    test(`clean twin: ${name} is refused by a guard on the decoded path`, async () => {
+      const { out, counters, why } = await prove({ ...round, guard: 'decoded_path' })
+      assert.equal(out.confirmed, false, why)
+      assert.ok((counters[CLONED] ?? 0) > 0, why)
+    })
+  }
+
+  test('clean twin: a read no member was ever refused stays an open policy', async () => {
+    const { out, why } = await prove({ ...rbac, script: readScript(false), guard: 'none' })
+    assert.equal(out.confirmed, false, why)
+    assert.equal(out.reasonCode, 'effect_policy_open', why)
+  })
+})
+
 /**
  * Mia edits Olga's report (or files a comment under it) in the spelling the guard misses. Her own report takes the same
  * two requests first, the plain spelling is refused on both sides, and Olga reads the object around the write. The
