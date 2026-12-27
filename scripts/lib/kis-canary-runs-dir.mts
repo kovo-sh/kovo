@@ -8,7 +8,12 @@
 import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { SQLITE_NAME } from '../bench-trajectory-digest.mts'
+
+export const hasTable = (db: DatabaseSync, table: string): boolean =>
+  db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) !==
+  undefined
 
 /** Every `kovo.sqlite` below `root` (symlinks are not followed). */
 export function* runSqliteFiles(root: string): Generator<string> {
