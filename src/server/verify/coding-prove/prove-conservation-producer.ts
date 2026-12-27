@@ -8,21 +8,25 @@
  *     barrier width), its `after` readback and its settled tail re-read (`afterConfirm`, Trap A1: a lagging replica or
  *     an unsettled write never reads as a lost update);
  *   - `serialTwin`: the serial twin's readbacks around the same arms awaited one by one;
+ *   - `binding`: each twin's own fresh object when its setup's server minted a distinct id ({@link twinBindingsOf});
  *   - `transcript`: every exchange of the round, sealed (Trap A2: an uncited write inside a twin window refuses);
  *   - `leafPath`: the ONE numeric body leaf the serial arms moved between the serial twin's `before` readback and its
  *     settled tail re-read, read through the kernel's own wire-leaf extraction; none or several fail closed as
  *     `ambiguous_conservation_leaf` (the host never picks among candidates, and a stale `after` never hides the leaf);
- *   - `zeroInterveningMutations`: each twin dialed its own host-checked-out fork of `S_0`, so no other client's write
+ *   - `zeroInterveningMutations`: the twins' fork custody. Each twin dialed its own host-checked-out fork of `S_0`, so no other client's write
  *     reached either window (live fresh-state twins share the target with every other client: never attested, and the
  *     rejection names the recorded reason the twins had no forks, {@link forkLossOf}).
  * Every field is host custody; only the kernel decides the verdict.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { attestedTwinForkIds } from '../../core/ids/state-plane.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type {
-  ConservationTwin,
-  LiveEconomicConservationInput,
-} from '../../kernel/oracles/conservation.ts'
+import type { LiveEconomicConservationInput } from '../../kernel/oracles/conservation.ts'
+import {
+  mintFreshStatePairs,
+  type RaceIsolationCustody,
+  type TwinStateBinding,
+} from '../../kernel/support/twin-state-binding.ts'
 import {
   responseWireLeaves,
   wireLeafNumberAt,
@@ -30,6 +34,7 @@ import {
 } from '../../kernel/wire-leaves.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { requestTargetsOf } from './prove-request-targets.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -68,7 +73,7 @@ export type ConservationShape =
 /** Why the twins could not attest `zeroInterveningMutations` (`none`: no twin ran on the live target). */
 type ForkLoss = { readonly kind: 'none' } | { readonly kind: 'live_twins'; readonly detail: string }
 
-type SettledTwin = ConservationTwin & { readonly afterConfirm: WitnessedWireExchange }
+type SettledTwin = LiveEconomicConservationInput['serialTwin']
 
 /** The round's twins as the kernel's live conservation input (see the module doc). */
 export function liveConservationInputOf(core: ProveHostCore, state: RoundState): ConservationShape {
@@ -86,7 +91,8 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const exOf = (id: string): RecordedProveExchange => byId.get(id)!
   const seal = (id: string) => sealRoundExchange(core, state, exOf(id))
-  const twinOf = (run: ProveTwinRun): SettledTwin | null =>
+  const bindings = twinBindingsOf(serial, burst, exOf, seal)
+  const twinOf = (run: ProveTwinRun, binding: TwinStateBinding): SettledTwin | null =>
     run.afterConfirm === null
       ? null
       : {
@@ -94,8 +100,9 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
           mutations: run.arms.map(seal),
           after: seal(run.after),
           afterConfirm: seal(run.afterConfirm),
+          binding,
         }
-  const [b, s] = [twinOf(burst), twinOf(serial)]
+  const [b, s] = [twinOf(burst, bindings.burst), twinOf(serial, bindings.serial)]
   if (b === null || s === null)
     return missing('a twin has no settled tail re-read of its after readback')
   const leaves = movedNumericLeavesOf(s.before, s.afterConfirm)
@@ -108,7 +115,7 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
     }
   const input: LiveEconomicConservationInput = {
     leafPath: leaves[0]!,
-    zeroInterveningMutations: ownForks(burst, serial),
+    zeroInterveningMutations: isolationOf(burst, serial),
     serialTwin: s,
     concurrentBurst: { ...b, concurrency: burst.arms.length },
     transcript: state.exchanges.map(e => sealRoundExchange(core, state, e)),
@@ -123,28 +130,53 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
   }
 }
 
-/** Whether two twins each dialed their own fork (a live fresh-state twin attests no isolation from other clients). */
-function ownForks(a: ProveTwinRun, b: ProveTwinRun): boolean {
-  const [x, y] = [a.universe, b.universe]
-  return x.kind === 'fork' && y.kind === 'fork' && x.forkId !== y.forkId
+/** The twins' fork custody (a live fresh-state twin attests no isolation from other clients). */
+function isolationOf(burst: ProveTwinRun, serial: ProveTwinRun): RaceIsolationCustody {
+  const [b, s] = [burst.universe, serial.universe]
+  if (b.kind === 'fork' && s.kind === 'fork')
+    return { kind: 'own_forks', ...attestedTwinForkIds(b, s) }
+  const live = [b, s].flatMap(u => (u.kind === 'live_fresh_state' ? [u.forkUnavailable] : []))
+  return { kind: 'unisolated', reason: [...new Set(live)].join(', ') }
 }
 
 /**
- * The host-recorded reason the twins ran on the live target instead of their own forks, and what would change it. A race
- * the host met mid-round ran in place, serial twin first ({@link serialFirstLiveRace}): the script can win its forks
- * back. Any other live twins ran on a target attested as never forkable: no script change can.
+ * The state each twin's requests address: its own object when the setups' servers minted exactly one id pair that every
+ * arm of its own twin sends, else one shared surface (the same id on every fork of `S_0`; the kernel compares bytes).
+ */
+function twinBindingsOf(
+  serial: ProveTwinRun,
+  burst: ProveTwinRun,
+  exOf: (id: string) => RecordedProveExchange,
+  seal: (id: string) => WitnessedWireExchange,
+): { readonly serial: TwinStateBinding; readonly burst: TwinStateBinding } {
+  const [setupS, setupB] = [seal(serial.fresh), seal(burst.fresh)]
+  const sends = (run: ProveTwinRun, token: string): boolean =>
+    run.arms.every(id => requestTargetsOf(exOf(id)).includes(token))
+  const [pair, ...others] = mintFreshStatePairs(setupS, setupB).filter(
+    p => sends(serial, p.serial) && sends(burst, p.burst),
+  )
+  if (pair === undefined || others.length > 0)
+    return { serial: { kind: 'shared_surface' }, burst: { kind: 'shared_surface' } }
+  return {
+    serial: { kind: 'own_object', setup: setupS, token: pair.serial },
+    burst: { kind: 'own_object', setup: setupB, token: pair.burst },
+  }
+}
+
+/**
+ * The host-recorded reason the twins ran on the live target instead of their own forks. Twins that are no race the host
+ * met mid-round ({@link serialFirstLiveRace}) ran on a target attested as never forkable: no script change helps.
  */
 function forkLossOf(twins: Extract<ProveCallTwins, { kind: 'twins' }>): ForkLoss {
   const live = twins.runs.flatMap(r => (r.universe.kind === 'live_fresh_state' ? [r.universe] : []))
   if (live.length === 0) return { kind: 'none' }
   const reasons = [...new Set(live.map(u => u.forkUnavailable))].join(', ')
-  const next = serialFirstLiveRace(twins)
-    ? "issue zero HTTP requests before the race and pass twins: 'race' explicitly, so each twin gets its own fork: " +
-      TWINS_FIX
-    : 'this target cannot be forked, so no script change gives the twins their own forks'
+  const standing = serialFirstLiveRace(twins)
+    ? ''
+    : '; this target cannot be forked, so no script change gives the twins their own forks'
   return {
     kind: 'live_twins',
-    detail: `the twins ran on the live target, not on their own forks (${reasons}); ${next}`,
+    detail: `the twins ran on the live target, not on their own forks (${reasons})${standing}`,
   }
 }
 
@@ -189,6 +221,8 @@ export function settleEconomicConservation(
     oracle: 'economic_conservation',
     input: shaped.input,
   })
+  if (shaped.input.concurrentBurst.binding.kind === 'own_object')
+    core.onCounter?.('coding_prove.conservation.own_object_twins')
   const kis = core.kernelSnapshots
   if (kis.kind === 'bound')
     kis.onScenarioOracleEvaluated({ family: 'economic_conservation', input: shaped.input, verdict })

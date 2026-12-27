@@ -1,8 +1,8 @@
 /**
  * BL-NONAUTHZ-PASS2 S3 (<5s, unmocked loopback): `economic_conservation` race twins that ran without their own forks
  * reject naming the host-recorded reason (`ProveTwinUniverse.forkUnavailable`) and what changes it.
- *   - A race the host met mid-round (`in_place`) names the earlier requests and the explicit `twins: 'race'` fix; the
- *     same lossy wallet confirms once the script applies it.
+ *   - A race the host met mid-round (`in_place`) names the earlier requests as a raw fact, never coaching on how many
+ *     requests to send; the same lossy wallet confirms as an explicit `twins: 'race'` call.
  *   - Twins on a never-forkable target name that standing reason, and are never told a script change helps.
  *   - Forked twins keep the kernel's verdict and message verbatim.
  */
@@ -107,7 +107,7 @@ async function prove(t: TestContext, kind: Wallet, lab: 'forks' | 'none', script
 }
 
 const PRIOR_REQUEST = /the round already sent requests before its race/
-const ZERO_REQUESTS = /issue zero HTTP requests before the race and pass twins: 'race'/
+const ZERO_REQUESTS = /zero HTTP requests/
 
 describe('economic_conservation race twins without their own forks', () => {
   for (const kind of ['lost_update', 'atomic'] as const)
@@ -117,7 +117,8 @@ describe('economic_conservation race twins without their own forks', () => {
       assert.equal(out.reasonCode, 'intervening_mutations_not_excluded', dump)
       assert.match(hint, /the host could not exclude intervening mutations/, dump)
       assert.match(hint, PRIOR_REQUEST, dump)
-      assert.match(hint, ZERO_REQUESTS, dump)
+      assert.doesNotMatch(hint, ZERO_REQUESTS, dump)
+      assert.doesNotMatch(hint, /cannot be forked/, dump)
     })
 
   it('a never-forkable target names its standing reason and promises no script fix', async t => {
