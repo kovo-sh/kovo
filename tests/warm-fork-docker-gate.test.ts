@@ -704,5 +704,11 @@ test('every gated path exists, and the real isolation suites carry the tag with 
     const [header = ''] = readFileSync(join(root, 'tests', suite), 'utf8').split('\n */\n', 1)
     if (/^ \* @landing-docker-images /m.test(header) && header.includes('KOVO_REQUIRE_KVM_TESTS'))
       assert.match(header, /^ \* @landing-requires-kvm$/m, suite)
+    // One whose header says it runs on the host's own rootless Podman needs a node that has it.
+    if (
+      /^ \* @landing-docker-images /m.test(header) &&
+      header.includes("host's own rootless Podman")
+    )
+      assert.match(header, /^ \* @landing-requires-podman$/m, suite)
   }
 })
