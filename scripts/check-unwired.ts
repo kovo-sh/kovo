@@ -42,6 +42,10 @@
  *      - Fails on any NEW unreachable active-zone module not in the shrink-only `ACTIVE_ENGINE_UNREACHABLE_BASELINE`;
  *        baseline entries that became reachable (or were deleted) print a prune NOTE.
  *
+ * This file keeps the scan, `--prod-only`, the monotone baseline writer and the CLI. Siblings in `scripts/lib/`:
+ * `unwired-model.ts` (types, entrypoint lists), `unwired-import-cycles.ts`, `unwired-reachability.ts`, and
+ * `unwired-ratchet.ts` (baseline loading and comparison).
+ *
  * Usage:
  *   node scripts/check-unwired.ts                   # enforce ratchet (exit 0 PASS / exit 1 FAIL)
  *   node scripts/check-unwired.ts --json            # print machine-readable JSON summary
@@ -53,127 +57,75 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
-  EMPTY_MOVE_LEDGER,
   expandKeyAliases,
   expandPathAliases,
   isKovoRepoRoot,
   isPureReexportShim,
   loadLiveShimPooling,
   loadRepoMoveLedger,
-  resolveCanonicalPath,
 } from './lib/path-aliases.ts'
-import type { LiveShimPooling, PathMoveLedger } from './lib/path-aliases.ts'
+import type { PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
-import { allowedUnwiredTickets, unauthorizedKeepUnwiredAdditions, unauthorizedTicketedAdditions } from './lib/unwired-ticket-gate.mts'
-import { createUnwiredParser, type ParsedFileInfo, toRelPosix } from './lib/unwired-parse-cache.ts'
-import { computeLiveProdUsed } from './lib/unwired-prod-use.ts'
-import { shrinkOnlyAllowedCycles } from './lib/unwired-cycle-baseline.ts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
+import { shrinkOnlyAllowedCycles } from './lib/unwired-cycle-baseline.ts'
+import { canonicalizeCycle, cycleNodes, findRuntimeImportCycles } from './lib/unwired-import-cycles.ts'
+import {
+  aliasSetOf,
+  DEFAULT_KEEP_UNWIRED,
+  hasAliasedKey,
+  isProductionEntrypoint,
+  PRODUCTION_ENTRYPOINT_FILES,
+  PROOF_KERNEL_CYCLE_PIN,
+  TEST_FILE_RE,
+  type StaleKeepUnwiredEntry,
+  type TicketedBaselineAddition,
+  type UnwiredBaseline,
+  type UnwiredCheckResult,
+} from './lib/unwired-model.ts'
+import { createUnwiredParser, type ParsedFileInfo, toRelPosix } from './lib/unwired-parse-cache.ts'
+import {
+  buildBaselineFromResult,
+  findDuplicateBaselineEntries,
+  isValidIsoDate,
+  loadUnwiredBaseline,
+  type NewTicketGate,
+  parseUnwiredBaseline,
+  raisedUnwiredBaseline,
+  todayIsoDate,
+} from './lib/unwired-ratchet.ts'
+import { analyzeActiveEngineReachability, analyzeProductionReachability, analyzeUnwiredExports } from './lib/unwired-reachability.ts'
+import { allowedUnwiredTickets } from './lib/unwired-ticket-gate.mts'
 
-export interface KeepUnwiredEntry {
-  key: string
-  disposition: 'keep-unwired'
-  ticket: string
-  reason: string
-}
-
-export interface TicketedBaselineAddition {
-  key: string
-  owner: string
-  ticket: string
-  expires: string
-}
-
-export interface StaleKeepUnwiredEntry {
-  key: string
-  status: 'wired_externally' | 'wired_internally' | 'deleted'
-}
-
-export interface UnwiredBaseline {
-  version: 1
-  allowedCycles: string[]
-  keepUnwired: KeepUnwiredEntry[]
-  baselinedExports: string[]
-  ticketedAdditions?: TicketedBaselineAddition[]
-}
-
-export interface UnwiredExportFinding {
-  key: string
-  file: string
-  symbol: string
-  kind: 'test_only' | 'unreferenced'
-  usedInternallyInModule: boolean
-  testImporters: string[]
-}
-
-export interface ReachabilitySummary {
-  /** Number of declared production entrypoint files seeded for the reachability walk. */
-  entrypoints: number
-  /** Server value exports reachable via value references from declared production entrypoints. */
-  reachable: number
-  /** Server value exports unreachable from production entrypoints, imported only by tests. */
-  testOnly: number
-  /** Server value exports unreachable from both production entrypoints and tests. */
-  unreachable: number
-  /** Sorted keys (`<file>::<symbol>`) classified as test-only by the reachability walk. */
-  testOnlyKeys: string[]
-  /** Sorted keys (`<file>::<symbol>`) classified as unreachable by the reachability walk. */
-  unreachableKeys: string[]
-}
-
-export interface UnwiredCheckResult {
-  ok: boolean
-  rootDir: string
-  filesScanned: number
-  cycles: string[]
-  newCycles: string[]
-  fixedCycles: string[]
-  proofKernelCyclePresent: boolean
-  /** Proof-kernel cycle-pin files with no ledger alias present in the scanned tree (silent-pin guard). */
-  missingCyclePins: string[]
-  /** Ledger-recorded pure re-export shim files (excluded from unwired-export findings). */
-  ledgerShims: string[]
-  totalServerValueExports: number
-  wiredExportCount: number
-  ownModuleOnlyExportCount: number
-  unwiredExports: UnwiredExportFinding[]
-  newUnwiredExports: UnwiredExportFinding[]
-  resolvedBaselineExports: string[]
-  invalidKeepUnwired: string[]
-  staleKeepUnwired: StaleKeepUnwiredEntry[]
-  invalidTicketedAdditions: string[]
-  /** Repeated baseline entries (a set-merged generated JSON refuses them on every structural merge). */
-  duplicateBaselineEntries: string[]
-  /** Production-entrypoint value-reference reachability walk summary (R3-09; warn-only during rollout). */
-  reachability: ReachabilitySummary
-  /** T2 active-engine module reachability (new unreachable active-zone modules fail; stale baseline entries NOTE). */
-  activeEngine: ActiveEngineReachabilitySummary
-  durationMs: number
-}
+export { canonicalizeCycle, findRuntimeImportCycles } from './lib/unwired-import-cycles.ts'
+export {
+  ACTIVE_ENGINE_PRODUCT_SCRIPTS,
+  ACTIVE_ENGINE_UNREACHABLE_BASELINE,
+  ACTIVE_ENGINE_ZONES,
+  DEFAULT_KEEP_UNWIRED,
+  LEGACY_ENGINE_MODULES,
+  PRODUCTION_ENTRYPOINT_FILES,
+  PROOF_KERNEL_CYCLE_PIN,
+  REACHABILITY_ENTRYPOINT_FILES,
+  REACHABILITY_ROOT_SYMBOLS,
+} from './lib/unwired-model.ts'
+export type {
+  ActiveEngineReachabilitySummary,
+  ActiveEngineUnreachableModule,
+  ActiveEngineUnreachableReason,
+  KeepUnwiredEntry,
+  ReachabilitySummary,
+  StaleKeepUnwiredEntry,
+  TicketedBaselineAddition,
+  UnwiredBaseline,
+  UnwiredCheckResult,
+  UnwiredExportFinding,
+} from './lib/unwired-model.ts'
+export { buildBaselineFromResult, loadUnwiredBaseline, raisedUnwiredBaseline } from './lib/unwired-ratchet.ts'
+export type { NewTicketGate } from './lib/unwired-ratchet.ts'
+export { analyzeActiveEngineReachability, analyzeProductionReachability } from './lib/unwired-reachability.ts'
 
 const EXCLUDED_DIRS = new Set(['node_modules', '.git', 'dist', '.output', '.nitro', '.vinxi', '.tanstack', 'coverage'])
-const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__)\/|(?:\.test|\.spec)\.[^./\\]+$/i
 const TS_EXT_RE = /\.(?:ts|tsx|mts|cts)$/i
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-
-/**
- * Known precision-sensitive / gate-tracked unwired primitives preserved across baseline refreshes.
- * These MUST NEVER be rushed live without their measured-gate ticket.
- */
-export const DEFAULT_KEEP_UNWIRED: readonly KeepUnwiredEntry[] = [
-  {
-    key: 'src/server/core/scope/policy.ts::signScopeManifest',
-    disposition: 'keep-unwired',
-    ticket: 'MEASURED-GATE-SIGNED-SCOPE',
-    reason: 'Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands.',
-  },
-  {
-    key: 'src/server/core/scope/policy.ts::evaluateSignedScopeRequest',
-    disposition: 'keep-unwired',
-    ticket: 'MEASURED-GATE-SIGNED-SCOPE',
-    reason: 'Precision-sensitive signed-scope request enforcement; keep unwired until measured-gate ticket lands.',
-  },
-]
 
 function collectTsFiles(rootDir: string, relDirs: readonly string[]): string[] {
   const out: string[] = []
@@ -213,633 +165,6 @@ function parseRepoFiles(rootDir: string, entryFiles: ReadonlySet<string>): Map<s
   return files
 }
 
-/** Exact-path production entrypoint files (resolved through move-ledger aliases). */
-export const PRODUCTION_ENTRYPOINT_FILES: readonly string[] = ['src/server.ts', 'src/actions.ts']
-/** Additional exact-path reachability-walk entrypoints (client bundle roots). */
-export const REACHABILITY_ENTRYPOINT_FILES: readonly string[] = ['src/router.tsx', 'src/client.tsx']
-/** Hard-coded reachability root symbols (`<file>::<symbol>`), resolved through move-ledger aliases. */
-export const REACHABILITY_ROOT_SYMBOLS: readonly string[] = ['src/server/execution.ts::Execution']
-/**
- * T2 active-engine reachability (Test-Suite v2 Move 4): every non-test, value-bearing module under these zones must be
- * reachable from a PRODUCT entrypoint without transiting a {@link LEGACY_ENGINE_MODULES} file. Directory zones end in `/`.
- */
-export const ACTIVE_ENGINE_ZONES: readonly string[] = ['src/server/engine/', 'src/server/execution.ts', 'src/server/protocol/']
-/** Legacy modules that do NOT confer active-engine reachability: the walk reaches them but never follows their imports. */
-export const LEGACY_ENGINE_MODULES: readonly string[] = ['src/server/discovery/providers/phase0-recon.ts']
-/**
- * Product entrypoints seeding the active-engine walk: the exact-path server / client roots plus `src/routes/**` and
- * `worker/**`, and only these product CLI scripts (benchmark / gate scripts under `scripts/` never make a module live).
- */
-export const ACTIVE_ENGINE_PRODUCT_SCRIPTS: readonly string[] = ['scripts/cli.ts', 'scripts/serve.ts']
-/**
- * Shrink-only ratchet: active-zone modules that are unreachable from product entrypoints today (reached only through a
- * legacy module, tests, or scripts). A NEW unreachable active-zone module fails the check; once one of these is wired
- * (or deleted) the check prints a prune NOTE — remove it here in the same change.
- */
-export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = []
-/** Proof-kernel files that must never share a runtime import cycle (resolved through ledger aliases). */
-export const PROOF_KERNEL_CYCLE_PIN: readonly [string, string] = [
-  'src/server/composite-receipt.ts',
-  'src/server/terminal-oracle-registry.ts',
-]
-
-function aliasSetOf(paths: readonly string[], ledger: PathMoveLedger): Set<string> {
-  const out = new Set<string>()
-  for (const p of paths) for (const a of expandPathAliases(p, ledger)) out.add(a)
-  return out
-}
-
-/** Alias-aware set membership for `<file>::<symbol>` keys (identity with an empty ledger). */
-function hasAliasedKey(set: ReadonlySet<string>, key: string, ledger: PathMoveLedger): boolean {
-  if (set.has(key)) return true
-  if (ledger.moves.length === 0) return false
-  return expandKeyAliases(key, ledger).some(k => set.has(k))
-}
-
-function cycleNodes(cycle: string): string[] {
-  const nodes = cycle.split(' -> ')
-  return nodes.length > 1 ? nodes.slice(0, -1) : nodes
-}
-
-/**
- * Canonicalize a `a -> b -> a` cycle through the move ledger: every node maps to its canonical path,
- * consecutive duplicates (a collapsed pure shim -> its target) merge, and the cycle is re-rotated to
- * start at its lexicographically smallest node. Identity with an empty ledger.
- */
-export function canonicalizeCycle(cycle: string, ledger: PathMoveLedger, pooling?: LiveShimPooling): string {
-  if (ledger.moves.length === 0) return cycle
-  // A validated live-shim group (`liveShimUntil`) collapses onto its `from`, i.e. the pre-split monolith node.
-  const toNode = (n: string) => (pooling?.canonicalOf.get(n) ?? resolveCanonicalPath(n, ledger))
-  const mapped = cycleNodes(cycle).map(toNode)
-  const collapsed = mapped.filter((n, i) => mapped.length === 1 || n !== mapped[(i + mapped.length - 1) % mapped.length])
-  const nodes = collapsed.length > 0 ? collapsed : [mapped[0]!]
-  let minIdx = 0
-  for (let i = 1; i < nodes.length; i += 1) if (nodes[i]! < nodes[minIdx]!) minIdx = i
-  const rotated = [...nodes.slice(minIdx), ...nodes.slice(0, minIdx)]
-  return [...rotated, rotated[0]!].join(' -> ')
-}
-
-function isProductionEntrypoint(relPath: string, entryFiles: ReadonlySet<string>): boolean {
-  if (TEST_FILE_RE.test(relPath)) return false
-  return (
-    entryFiles.has(relPath)
-    || relPath.startsWith('src/routes/')
-    || relPath.startsWith('scripts/')
-    || relPath.startsWith('worker/')
-    || relPath.startsWith('tools/')
-  )
-}
-
-function isReachabilityEntrypoint(relPath: string, entryFiles: ReadonlySet<string>, extraFiles: ReadonlySet<string>): boolean {
-  if (TEST_FILE_RE.test(relPath)) return false
-  return isProductionEntrypoint(relPath, entryFiles) || extraFiles.has(relPath)
-}
-
-/**
- * Find all elementary runtime import cycles in `src/**` (canonicalized by rotating each cycle
- * to its lexicographically smallest file path).
- */
-export function findRuntimeImportCycles(files: Map<string, ParsedFileInfo>): string[] {
-  const srcNodes = [...files.keys()].filter(k => k.startsWith('src/') && !TEST_FILE_RE.test(k)).sort()
-  const srcSet = new Set(srcNodes)
-
-  // Tarjan's SCC to isolate cyclic components cleanly.
-  let counter = 0
-  const index = new Map<string, number>()
-  const lowlink = new Map<string, number>()
-  const stack: string[] = []
-  const onStack = new Set<string>()
-  const sccs: string[][] = []
-
-  const strongconnect = (v: string) => {
-    index.set(v, counter)
-    lowlink.set(v, counter)
-    counter += 1
-    stack.push(v)
-    onStack.add(v)
-    const deps = [...(files.get(v)?.runtimeDeps ?? [])].filter(d => srcSet.has(d)).sort()
-    for (const w of deps) {
-      if (!index.has(w)) {
-        strongconnect(w)
-        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!))
-      } else if (onStack.has(w)) {
-        lowlink.set(v, Math.min(lowlink.get(v)!, index.get(w)!))
-      }
-    }
-    if (lowlink.get(v) === index.get(v)) {
-      const comp: string[] = []
-      while (true) {
-        const w = stack.pop()!
-        onStack.delete(w)
-        comp.push(w)
-        if (w === v) break
-      }
-      if (comp.length > 1) {
-        sccs.push(comp.sort())
-      } else if (comp.length === 1 && files.get(comp[0]!)?.runtimeDeps.has(comp[0]!)) {
-        sccs.push(comp)
-      }
-    }
-  }
-  for (const node of srcNodes) {
-    if (!index.has(node)) strongconnect(node)
-  }
-
-  // Enumerate canonical elementary cycles inside each SCC.
-  const canonicalCycles = new Set<string>()
-  for (const comp of sccs) {
-    const compSet = new Set(comp)
-    for (const start of comp) {
-      const path: string[] = [start]
-      const visited = new Set<string>([start])
-      const dfs = (curr: string) => {
-        if (canonicalCycles.size > 200) return
-        const deps = [...(files.get(curr)?.runtimeDeps ?? [])]
-          .filter(d => compSet.has(d) && d >= start)
-          .sort()
-        for (const next of deps) {
-          if (next === start) {
-            canonicalCycles.add([...path, start].join(' -> '))
-          } else if (!visited.has(next)) {
-            visited.add(next)
-            path.push(next)
-            dfs(next)
-            path.pop()
-            visited.delete(next)
-          }
-        }
-      }
-      dfs(start)
-    }
-  }
-  return [...canonicalCycles].sort()
-}
-
-function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>, scopePrefix = 'src/server/'): {
-  totalServerValueExports: number
-  wiredKeys: Set<string>
-  ownModuleUsedKeys: Set<string>
-  unwired: UnwiredExportFinding[]
-  testImportersByKey: Map<string, Set<string>>
-} {
-  const prodUsed = computeLiveProdUsed(files, scopePrefix)
-
-  // Collect test importers (also resolving through re-exports).
-  const testImportersByKey = new Map<string, Set<string>>()
-  const recordTestUse = (file: string, name: string, testFile: string, seen = new Set<string>()) => {
-    const key = `${file}::${name}`
-    if (seen.has(key)) return
-    seen.add(key)
-    let set = testImportersByKey.get(key)
-    if (!set) { set = new Set(); testImportersByKey.set(key, set) }
-    set.add(testFile)
-    const info = files.get(file)
-    if (!info) return
-    const reexp = info.reexports.get(name)
-    if (reexp) recordTestUse(reexp.from, reexp.importedName, testFile, seen)
-    if (!info.declaredValueExports.has(name) && !reexp) {
-      for (const starTarget of info.starReexports) {
-        recordTestUse(starTarget, name, testFile, seen)
-      }
-    }
-  }
-
-  for (const info of files.values()) {
-    if (!info.isTest) continue
-    for (const [, imp] of info.namedImports) {
-      recordTestUse(imp.from, imp.importedName, info.relPath)
-    }
-    for (const [nsLocal, target] of info.namespaceImports) {
-      const targetInfo = files.get(target)
-      if (!targetInfo) continue
-      if (info.wholeNamespacesUsed.has(nsLocal)) {
-        for (const exp of targetInfo.declaredValueExports) recordTestUse(target, exp, info.relPath)
-      } else {
-        for (const prop of info.namespaceProps.get(nsLocal) ?? []) recordTestUse(target, prop, info.relPath)
-      }
-    }
-  }
-
-  const wiredKeys = new Set<string>()
-  const ownModuleUsedKeys = new Set<string>()
-  const unwired: UnwiredExportFinding[] = []
-  let totalServerValueExports = 0
-
-  const serverFiles = [...files.values()]
-    .filter(f => f.relPath.startsWith(scopePrefix) && !f.isTest)
-    .sort((a, b) => a.relPath.localeCompare(b.relPath))
-
-  for (const info of serverFiles) {
-    const moduleHasProdConsumer = [...info.declaredValueExports].some(exp => prodUsed.has(`${info.relPath}::${exp}`))
-      || [...info.reexports.keys()].some(exp => prodUsed.has(`${info.relPath}::${exp}`))
-    for (const sym of [...info.declaredValueExports].sort()) {
-      totalServerValueExports += 1
-      const key = `${info.relPath}::${sym}`
-
-      const usedInternallyInModule = moduleHasProdConsumer && info.sameFileCallers.has(sym)
-      if (prodUsed.has(key)) {
-        wiredKeys.add(key)
-      } else if (usedInternallyInModule) {
-        // Own-module-only noise filter (R2-03): exported symbol is called internally inside a
-        // production-consumed module, so it is live code rather than a cross-module dead primitive.
-        ownModuleUsedKeys.add(key)
-      } else {
-        const testImporters = [...(testImportersByKey.get(key) ?? [])].sort()
-        unwired.push({
-          key,
-          file: info.relPath,
-          symbol: sym,
-          kind: testImporters.length > 0 ? 'test_only' : 'unreferenced',
-          usedInternallyInModule: false,
-          testImporters,
-        })
-      }
-    }
-  }
-
-  return { totalServerValueExports, wiredKeys, ownModuleUsedKeys, unwired, testImportersByKey }
-}
-
-/**
- * Production-entrypoint value-reference reachability walk (R3-09).
- *
- * Unlike syntactic `prodUsed` (which counts imports from any non-test file, even dead modules,
- * and filters out `usedInternallyInModule` even when the caller itself is dead), this performs
- * a symbol-level BFS rooted strictly at declared production entrypoints (`src/server.ts`,
- * `src/actions.ts`, `src/routes/**`, `src/router.tsx`, `src/client.tsx`, `worker/**`,
- * `scripts/**`, `tools/**`, plus `REACHABILITY_ROOT_SYMBOLS` such as `src/server/execution.ts::Execution`; every
- * hard-coded root resolves through move-ledger aliases).
- *
- * Classifies every declared value export in `src/server/**` into exactly one of:
- *   - `reachable`: reached via value references / module-init edges from a production entrypoint
- *   - `testOnly`: NOT reachable from production entrypoints, imported by >=1 test file
- *   - `unreachable`: NOT reachable from production entrypoints and NOT imported by any test
- */
-export function analyzeProductionReachability(
-  files: Map<string, ParsedFileInfo>,
-  testImportersByKey: Map<string, Set<string>>,
-  ledger: PathMoveLedger = EMPTY_MOVE_LEDGER,
-): ReachabilitySummary {
-  const entryFiles = aliasSetOf(PRODUCTION_ENTRYPOINT_FILES, ledger)
-  const extraEntryFiles = aliasSetOf(REACHABILITY_ENTRYPOINT_FILES, ledger)
-  const loadedModules = new Set<string>()
-  const reachedSymbols = new Set<string>() // key: `${file}::${symbolName}`
-  const symQueue: Array<{ file: string; sym: string }> = []
-
-  const markSymbol = (file: string, sym: string): void => {
-    const key = `${file}::${sym}`
-    if (reachedSymbols.has(key)) return
-    reachedSymbols.add(key)
-    symQueue.push({ file, sym })
-  }
-
-  const loadModule = (file: string): void => {
-    if (loadedModules.has(file)) return
-    const info = files.get(file)
-    if (!info || info.isTest) return
-    loadedModules.add(file)
-    for (const ref of info.moduleInitRefs) {
-      markSymbol(file, ref)
-    }
-    for (const sideTarget of info.sideEffectImports) {
-      loadModule(sideTarget)
-    }
-  }
-
-  const markAllExports = (file: string, seen = new Set<string>()): void => {
-    if (seen.has(file)) return
-    seen.add(file)
-    const info = files.get(file)
-    if (!info || info.isTest) return
-    loadModule(file)
-    for (const exp of info.declaredValueExports) markSymbol(file, exp)
-    for (const exp of info.reexports.keys()) markSymbol(file, exp)
-    for (const starTarget of info.starReexports) markAllExports(starTarget, seen)
-  }
-
-  let entrypoints = 0
-  for (const info of files.values()) {
-    if (!isReachabilityEntrypoint(info.relPath, entryFiles, extraEntryFiles)) continue
-    entrypoints += 1
-    loadModule(info.relPath)
-    for (const exp of info.declaredValueExports) markSymbol(info.relPath, exp)
-    for (const exp of info.reexports.keys()) markSymbol(info.relPath, exp)
-    for (const starTarget of info.starReexports) markAllExports(starTarget)
-  }
-  for (const rootKey of REACHABILITY_ROOT_SYMBOLS) {
-    const sep = rootKey.indexOf('::')
-    const sym = rootKey.slice(sep + 2)
-    for (const alias of expandPathAliases(rootKey.slice(0, sep), ledger)) {
-      if (!files.has(alias)) continue
-      loadModule(alias)
-      markSymbol(alias, sym)
-    }
-  }
-
-  while (symQueue.length > 0) {
-    const { file, sym } = symQueue.shift()!
-    const info = files.get(file)
-    if (!info || info.isTest) continue
-    loadModule(file)
-
-    // 1. Named import in `file` -> target module export
-    const namedImp = info.namedImports.get(sym)
-    if (namedImp) {
-      loadModule(namedImp.from)
-      markSymbol(namedImp.from, namedImp.importedName)
-    }
-
-    // 2. Namespace import in `file` -> accessed props or all exports
-    const nsTarget = info.namespaceImports.get(sym)
-    if (nsTarget) {
-      loadModule(nsTarget)
-      if (info.wholeNamespacesUsed.has(sym)) {
-        markAllExports(nsTarget)
-      } else {
-        for (const prop of info.namespaceProps.get(sym) ?? []) {
-          markSymbol(nsTarget, prop)
-        }
-      }
-    }
-
-    // 3. Exported local alias (`export { local as exported }`)
-    const localAlias = info.localExportAliases.get(sym)
-    if (localAlias) {
-      markSymbol(file, localAlias)
-    }
-
-    // 4. Direct re-export (`export { a as b } from './x'`)
-    const reexp = info.reexports.get(sym)
-    if (reexp) {
-      loadModule(reexp.from)
-      markSymbol(reexp.from, reexp.importedName)
-    }
-
-    // 5. Namespace re-export (`export * as ns from './x'`)
-    const nsReexpTarget = info.namespaceReexports.get(sym)
-    if (nsReexpTarget) {
-      markAllExports(nsReexpTarget)
-    }
-
-    // 6. Star re-export passthrough (`export * from './x'`)
-    if (!info.declaredValueExports.has(sym) && !reexp && !localAlias && info.starReexports.size > 0) {
-      for (const starTarget of info.starReexports) {
-        loadModule(starTarget)
-        markSymbol(starTarget, sym)
-      }
-    }
-
-    // 7. Local declaration body references -> follow intra-module call/value edges
-    const internalRefs = info.symbolInternalRefs.get(sym)
-    if (internalRefs) {
-      for (const ref of internalRefs) {
-        markSymbol(file, ref)
-      }
-    }
-  }
-
-  let reachable = 0
-  const testOnlyKeys: string[] = []
-  const unreachableKeys: string[] = []
-
-  const serverFiles = [...files.values()]
-    .filter(f => f.relPath.startsWith('src/server/') && !f.isTest)
-    .sort((a, b) => a.relPath.localeCompare(b.relPath))
-
-  for (const info of serverFiles) {
-    for (const sym of [...info.declaredValueExports].sort()) {
-      const key = `${info.relPath}::${sym}`
-      if (reachedSymbols.has(key)) {
-        reachable += 1
-      } else if ((testImportersByKey.get(key)?.size ?? 0) > 0) {
-        testOnlyKeys.push(key)
-      } else {
-        unreachableKeys.push(key)
-      }
-    }
-  }
-
-  return {
-    entrypoints,
-    reachable,
-    testOnly: testOnlyKeys.length,
-    unreachable: unreachableKeys.length,
-    testOnlyKeys,
-    unreachableKeys,
-  }
-}
-
-export type ActiveEngineUnreachableReason = 'legacy_only' | 'test_only' | 'scripts_only' | 'orphan'
-export interface ActiveEngineUnreachableModule { file: string; reason: ActiveEngineUnreachableReason; importers: string[] }
-export interface ActiveEngineReachabilitySummary {
-  zones: string[]
-  legacyModules: string[]
-  /** Product entrypoint files that seeded the walk. */
-  entrypoints: number
-  /** Value-bearing, non-test active-zone modules considered. */
-  activeModules: number
-  reachable: number
-  unreachable: ActiveEngineUnreachableModule[]
-  /** Unreachable modules NOT in the ratchet baseline (fail). */
-  newUnreachable: ActiveEngineUnreachableModule[]
-  /** Baseline entries now reachable or deleted (prune NOTE; shrink-only ratchet). */
-  staleBaseline: string[]
-}
-
-const inActiveZone = (relPath: string, zones: readonly string[]): boolean =>
-  zones.some(z => (z.endsWith('/') ? relPath.startsWith(z) : relPath === z))
-
-/**
- * T2 active-engine reachability: file-level walk over runtime value imports, re-exports, side-effect imports, and
- * string-literal dynamic imports from PRODUCT entrypoints, never following edges out of a legacy module or a test.
- * Every value-bearing active-zone module the walk misses is classified (`legacy_only` when only a legacy transit
- * reaches it, else by its importers: tests / scripts / none) and compared against the shrink-only baseline.
- */
-export function analyzeActiveEngineReachability(
-  files: Map<string, ParsedFileInfo>,
-  opts: {
-    ledger?: PathMoveLedger
-    zones?: readonly string[]
-    legacyModules?: readonly string[]
-    baseline?: readonly string[]
-  } = {},
-): ActiveEngineReachabilitySummary {
-  const ledger = opts.ledger ?? EMPTY_MOVE_LEDGER
-  const zones = [...(opts.zones ?? ACTIVE_ENGINE_ZONES)]
-  const legacy = aliasSetOf(opts.legacyModules ?? LEGACY_ENGINE_MODULES, ledger)
-  const entryFiles = aliasSetOf(PRODUCTION_ENTRYPOINT_FILES, ledger)
-  const extraEntryFiles = aliasSetOf(REACHABILITY_ENTRYPOINT_FILES, ledger)
-  const productScripts = aliasSetOf(ACTIVE_ENGINE_PRODUCT_SCRIPTS, ledger)
-  const isProductRoot = (rel: string): boolean => {
-    if (TEST_FILE_RE.test(rel)) return false
-    return entryFiles.has(rel) || extraEntryFiles.has(rel) || productScripts.has(rel) || rel.startsWith('src/routes/') || rel.startsWith('worker/')
-  }
-  const edgesOf = (info: ParsedFileInfo): Iterable<string> => [...info.runtimeDeps, ...info.dynamicImportDeps]
-
-  const walk = (followLegacy: boolean, roots: readonly string[]): Set<string> => {
-    const seen = new Set<string>()
-    const queue = [...roots]
-    while (queue.length > 0) {
-      const file = queue.pop()!
-      if (seen.has(file)) continue
-      const info = files.get(file)
-      if (!info || info.isTest) continue
-      seen.add(file)
-      if (!followLegacy && legacy.has(file)) continue
-      for (const dep of edgesOf(info)) if (!seen.has(dep)) queue.push(dep)
-    }
-    return seen
-  }
-
-  const roots = [...files.keys()].filter(isProductRoot).sort()
-  const active = walk(false, roots)
-  const withLegacy = walk(true, roots)
-
-  const importersOf = new Map<string, Set<string>>()
-  for (const info of files.values()) {
-    for (const dep of edgesOf(info)) {
-      if (!inActiveZone(dep, zones)) continue
-      let set = importersOf.get(dep)
-      if (!set) importersOf.set(dep, set = new Set())
-      set.add(info.relPath)
-    }
-  }
-
-  const candidates = [...files.values()]
-    .filter(f => !f.isTest && inActiveZone(f.relPath, zones))
-    // Type-only modules carry no runtime value; nothing to wire.
-    .filter(f => f.declaredValueExports.size > 0 || f.reexports.size > 0 || f.starReexports.size > 0 || f.sideEffectImports.size > 0 || f.moduleInitRefs.size > 0)
-    .map(f => f.relPath)
-    .sort()
-  const unreachable: ActiveEngineUnreachableModule[] = []
-  for (const file of candidates) {
-    if (active.has(file)) continue
-    const importers = [...(importersOf.get(file) ?? [])].sort()
-    const reason: ActiveEngineUnreachableReason = withLegacy.has(file)
-      ? 'legacy_only'
-      : importers.some(i => TEST_FILE_RE.test(i))
-        ? 'test_only'
-        : importers.some(i => i.startsWith('scripts/'))
-          ? 'scripts_only'
-          : 'orphan'
-    unreachable.push({ file, reason, importers: importers.slice(0, 5) })
-  }
-
-  const baselineSet = new Set<string>()
-  for (const b of opts.baseline ?? ACTIVE_ENGINE_UNREACHABLE_BASELINE) for (const a of expandPathAliases(b, ledger)) baselineSet.add(a)
-  const unreachableSet = new Set(unreachable.map(u => u.file))
-  const newUnreachable = unreachable.filter(u => !baselineSet.has(u.file))
-  const staleBaseline = (opts.baseline ?? ACTIVE_ENGINE_UNREACHABLE_BASELINE)
-    .filter(b => !expandPathAliases(b, ledger).some(a => unreachableSet.has(a)))
-    .sort()
-
-  return {
-    zones,
-    legacyModules: [...legacy].sort(),
-    entrypoints: roots.length,
-    activeModules: candidates.length,
-    reachable: candidates.length - unreachable.length,
-    unreachable,
-    newUnreachable,
-    staleBaseline,
-  }
-}
-
-export function loadUnwiredBaseline(baselinePath: string): UnwiredBaseline {
-  if (!existsSync(baselinePath)) {
-    return {
-      version: 1,
-      allowedCycles: [],
-      keepUnwired: [...DEFAULT_KEEP_UNWIRED],
-      baselinedExports: [],
-    }
-  }
-  return parseUnwiredBaseline(readFileSync(baselinePath, 'utf8'), baselinePath)
-}
-
-/**
- * Every baseline array is a set (keyed by `key` for the metadata arrays): a repeated entry, exact or conflicting,
- * makes the structural generated-JSON merge refuse every train merge that touches the file.
- */
-function findDuplicateBaselineEntries(baseline: UnwiredBaseline): string[] {
-  const keyed: Array<[string, readonly string[]]> = [
-    ['allowedCycles', baseline.allowedCycles],
-    ['baselinedExports', baseline.baselinedExports],
-    ['keepUnwired', baseline.keepUnwired.map(e => e.key)],
-    ['ticketedAdditions', (baseline.ticketedAdditions ?? []).map(e => e.key)],
-  ]
-  const out: string[] = []
-  for (const [field, keys] of keyed) {
-    const counts = new Map<string, number>()
-    for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1)
-    for (const [k, n] of counts) if (n > 1) out.push(`${field}: ${k} (x${n})`)
-  }
-  return out
-}
-
-function parseUnwiredBaseline(text: string, label: string): UnwiredBaseline {
-  const doc = JSON.parse(text) as Partial<UnwiredBaseline>
-  const strings = (v: unknown): boolean => Array.isArray(v) && v.every(x => typeof x === 'string')
-  if (doc.version !== 1 || !strings(doc.allowedCycles) || !strings(doc.baselinedExports) || !Array.isArray(doc.keepUnwired)) {
-    throw new Error(`${label}: malformed unwired baseline (want version 1, allowedCycles/baselinedExports string[], keepUnwired[])`)
-  }
-  return doc as UnwiredBaseline
-}
-
-/**
- * How a `ticketedAdditions` row new over base is admitted: an `Allow-unwired-ticket: <ticket>` trailer in
- * `base..HEAD` (read lazily), or the manual-maintenance `--allow-new-ticketed-addition` CLI opt-in.
- */
-export type NewTicketGate =
-  | { readonly kind: 'trailers'; readonly allowed: () => ReadonlySet<string> }
-  | { readonly kind: 'cli-override' }
-
-/**
- * Base-relative ratchet comparator: runtime cycles the candidate allows beyond the base, baselined exports it
- * adds (ledger-aliased) without a `ticketedAdditions` entry (the only sanctioned way to admit a new unwired export),
- * and `ticketedAdditions` rows new over (or widening) base plus `keepUnwired` rows new over base that `ticketGate`
- * does not authorize (both shrink-only by default).
- */
-export function raisedUnwiredBaseline(
-  base: UnwiredBaseline,
-  candidate: UnwiredBaseline,
-  ticketGate: NewTicketGate,
-  ledger: PathMoveLedger,
-  pooling?: LiveShimPooling,
-): string[] {
-  const canon = (c: string) => canonicalizeCycle(c, ledger, pooling)
-  const baseCycles = new Set(base.allowedCycles.map(canon))
-  const baseExports = new Set(base.baselinedExports)
-  const ticketed = new Set((candidate.ticketedAdditions ?? []).map(ta => ta.key))
-  const baseTicketed = new Map((base.ticketedAdditions ?? []).map(ta => [ta.key, ta] as const))
-  const baseTicketedRow = (k: string) =>
-    [k, ...(ledger.moves.length ? expandKeyAliases(k, ledger) : [])].map(a => baseTicketed.get(a)).find(Boolean)
-  const baseKeep = new Set(base.keepUnwired.map(e => e.key))
-  const newTickets = ticketGate.kind === 'cli-override'
-    ? []
-    : [
-      ...unauthorizedTicketedAdditions(candidate.ticketedAdditions ?? [], baseTicketedRow, ticketGate.allowed),
-      ...unauthorizedKeepUnwiredAdditions(candidate.keepUnwired, k => hasAliasedKey(baseKeep, k, ledger), ticketGate.allowed),
-    ]
-  return [
-    ...candidate.allowedCycles.filter(c => !baseCycles.has(canon(c))).map(c => `allowedCycles + ${c}`),
-    ...candidate.baselinedExports
-      .filter(k => !hasAliasedKey(baseExports, k, ledger) && !hasAliasedKey(ticketed, k, ledger))
-      .map(k => `baselinedExports + ${k} (no ticketedAdditions entry)`),
-    ...newTickets,
-  ]
-}
-
-function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10)
-}
-
-function isValidIsoDate(s: string): boolean {
-  if (!ISO_DATE_RE.test(s)) return false
-  const ms = Date.parse(`${s}T00:00:00Z`)
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s
-}
-
 export function runUnwiredCheck(options: {
   rootDir?: string
   baselinePath?: string
@@ -849,7 +174,7 @@ export function runUnwiredCheck(options: {
   moveLedger?: PathMoveLedger
   /** Fail when a proof-kernel cycle-pin file has no ledger alias in the tree (default: owning repo only). */
   requireCyclePins?: boolean
-  /** Active-engine unreachable ratchet baseline override (default: {@link ACTIVE_ENGINE_UNREACHABLE_BASELINE}). */
+  /** Active-engine unreachable ratchet baseline override (default: `ACTIVE_ENGINE_UNREACHABLE_BASELINE`). */
   activeEngineBaseline?: readonly string[]
 } = {}): UnwiredCheckResult {
   const started = Date.now()
@@ -978,40 +303,6 @@ export function runUnwiredCheck(options: {
     activeEngine,
     durationMs: Date.now() - started,
   }
-}
-
-function firstByKey<T extends { key: string }>(entries: readonly T[]): T[] {
-  const first = new Map<string, T>()
-  for (const e of entries) if (!first.has(e.key)) first.set(e.key, e)
-  return [...first.values()]
-}
-
-export function buildBaselineFromResult(
-  result: UnwiredCheckResult,
-  existingKeepUnwired: readonly KeepUnwiredEntry[] = DEFAULT_KEEP_UNWIRED,
-  existingTicketedAdditions: readonly TicketedBaselineAddition[] = [],
-): UnwiredBaseline {
-  const unwiredKeys = new Set(result.unwiredExports.map(u => u.key))
-  const keepUnwired = firstByKey(existingKeepUnwired)
-    .filter(e => unwiredKeys.has(e.key))
-    .sort((a, b) => a.key.localeCompare(b.key))
-  const keepSet = new Set(keepUnwired.map(e => e.key))
-  const baselinedExports = result.unwiredExports
-    .map(u => u.key)
-    .filter(k => !keepSet.has(k))
-    .sort()
-  const baselinedSet = new Set(baselinedExports)
-  const ticketedAdditions = firstByKey(existingTicketedAdditions)
-    .filter(ta => baselinedSet.has(ta.key))
-    .sort((a, b) => a.key.localeCompare(b.key))
-  const out: UnwiredBaseline = {
-    version: 1,
-    allowedCycles: [...result.cycles].sort(),
-    keepUnwired,
-    baselinedExports,
-  }
-  if (ticketedAdditions.length > 0) out.ticketedAdditions = ticketedAdditions
-  return out
 }
 
 export interface UpdateBaselineOptions {
@@ -1396,7 +687,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
     console.log(`NOTE: ${res.fixedCycles.length} baselined cycle(s) resolved and can be removed from scripts/unwired-baseline.json.`)
   }
   for (const stale of res.activeEngine.staleBaseline) {
-    console.log(`NOTE: ${stale} is now active-engine reachable (or deleted) — prune it from ACTIVE_ENGINE_UNREACHABLE_BASELINE in scripts/check-unwired.ts.`)
+    console.log(`NOTE: ${stale} is now active-engine reachable (or deleted) — prune it from ACTIVE_ENGINE_UNREACHABLE_BASELINE in scripts/lib/unwired-model.ts.`)
   }
   return res.ok ? 0 : 1
 }
