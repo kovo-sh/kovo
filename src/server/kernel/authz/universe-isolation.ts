@@ -233,7 +233,9 @@ export function evaluateUniverseIsolation(input: UniverseIsolationInput): Univer
   const unlisted = [...refs].filter(r => !listed.has(r) && inWindow(r))
   if (unlisted.length > 0) {
     if (live) return refuse('canonical_unlisted_hop')
-    const listedTargets = new Set([...listed].flatMap(r => (r ? (at(r)?.request.target ?? []) : [])))
+    const listedTargets = new Set(
+      [...listed].flatMap(r => (r ? (at(r)?.request.target ?? []) : [])),
+    )
     const scope = { owner, prober, controlTarget: control.request.target, listedTargets }
     // A cited control that is no swap of the probe may itself be the redeemed link: in the window it vouches for nothing.
     const swaps = addressSwaps(control.request, probe.request)

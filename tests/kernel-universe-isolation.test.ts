@@ -452,7 +452,10 @@ describe('closed round: attested plain reads are named apart from a possible mut
       'a 200 refreshing elsewhere': { ...readback, ...answered('Refresh', '0;url=/joined') },
       'a 302': { ...readback, status: 302, ...answered('location', '/joined') },
       'a 302 without a location': { ...readback, status: 302 },
-      'a refusal setting a cookie': { ...refused(403, 'alice'), ...answered('set-cookie', 'sid=1') },
+      'a refusal setting a cookie': {
+        ...refused(403, 'alice'),
+        ...answered('set-cookie', 'sid=1'),
+      },
       'a redeemed code': { ...readback, target: `${locator.target}?code=48192` },
       'a bare ack': { ...readback, json: { ok: true } },
       'an empty object': { ...readback, json: {} },
@@ -493,7 +496,11 @@ describe('closed round: attested plain reads are named apart from a possible mut
     const redeem = { ...control, target: '/invites/inv_8Wd3Lq5Zr1Tk/accept.gif' }
     assert.equal(judge([plant, locator, refused(403, 'alice'), redeem, probe]), MUTATION)
     const own = [plant, locator, refused(403, 'alice'), control, probe]
-    assert.equal(judge(own), SAFE_READ, 'twin: a control that is the probe with its address swapped')
+    assert.equal(
+      judge(own),
+      SAFE_READ,
+      'twin: a control that is the probe with its address swapped',
+    )
   })
 })
 

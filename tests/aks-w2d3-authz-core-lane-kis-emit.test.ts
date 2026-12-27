@@ -71,9 +71,21 @@ await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
 /** What ran in the window, and the refusal it earns: a plain read is told apart from a hop that may have changed state. */
 const INTERVENING = [
-  ['mia re-reads her own report', "await kovo.user('mia').fetch('/api/reports/' + own)", 'in_fork_intervening_safe_read'],
-  ['olga reads her plant again', "await kovo.user('olga').fetch('/api/reports/' + id)", 'in_fork_intervening_safe_read'],
-  ['olga sends a code', "await kovo.user('olga').fetch('/api/reports/' + id + '?code=48192')\nawait kovo.user('olga').fetch('/api/reports/' + id)", 'in_fork_intervening_mutation'],
+  [
+    'mia re-reads her own report',
+    "await kovo.user('mia').fetch('/api/reports/' + own)",
+    'in_fork_intervening_safe_read',
+  ],
+  [
+    'olga reads her plant again',
+    "await kovo.user('olga').fetch('/api/reports/' + id)",
+    'in_fork_intervening_safe_read',
+  ],
+  [
+    'olga sends a code',
+    "await kovo.user('olga').fetch('/api/reports/' + id + '?code=48192')\nawait kovo.user('olga').fetch('/api/reports/' + id)",
+    'in_fork_intervening_mutation',
+  ],
   ['olga writes', "await make('olga', 'another')", 'in_fork_intervening_mutation'],
 ] as const
 
