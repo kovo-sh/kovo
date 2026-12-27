@@ -19,10 +19,7 @@ import {
   type DbConnection,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
-import {
-  canaryTokenOf,
-  locateDbCanaries,
-} from '../src/server/runtime/lab/db-row-canary-locate.ts'
+import { canaryTokenOf, locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -117,7 +114,10 @@ describe('buildLiveDbBracketScope: rows are bound by (table, pk)', () => {
     ownerFkWalk: 'owned',
   })
   const persona = (id: string, tenant: string, row: PersonaPlantedRow) =>
-    [id, { id, authenticated: true, tenant, role: 'member', routingHeaders: {}, seedRows: [row] }] as const
+    [
+      id,
+      { id, authenticated: true, tenant, role: 'member', routingHeaders: {}, seedRows: [row] },
+    ] as const
   const core = {
     personaMap: new Map([
       persona('alice', 'tenant_a', planted('notes', 'title', `kovo_tc_${HEX}`)),
