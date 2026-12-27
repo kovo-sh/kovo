@@ -4,14 +4,9 @@
  * rests on, leaves the snapshot rejected. Every verdict here comes from the real kernel.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join as joinPath } from 'node:path'
 import test from 'node:test'
 import {
-  evaluateIntraTenantRbac,
   evaluateTenancyCanary,
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
@@ -22,11 +17,9 @@ import {
   evaluateSnapshot,
 } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
-  captureIntraTenantRbacSnapshot,
   captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 
 const CANARY = 'kovo_tc_6a1f3c9e2b7d4a8c0e5f1b3d7a9c2e4f'
 const ownerA = { actorPersona: 'org_a_owner', actorTenant: 'org-a', actorRole: 'owner' } as const
@@ -220,85 +213,4 @@ test('fail closed: a cited grant that also serves the proof makes the whole edit
     assert.equal(evaluateSnapshot(v)?.citations?.role, 'grant', label)
     assert.equal(strip(v), null, label)
   }
-})
-
-interface CorpusCase {
-  personas: {
-    handle: string
-    role: string
-    tenant: string
-    headerName: string
-    headerValue: string
-  }[]
-  exchanges: {
-    id: string
-    method: string
-    pathAndQuery: string
-    persona: string | null
-    status: number
-    responseHeaders?: Record<string, string>
-    body?: string
-    requestJson?: unknown
-  }[]
-}
-
-/** The recorded owner-promotes-prober round; `promotions` copies of the promotion precede the privileged control. */
-function rbacSnapshot(promotions: number): KernelInputSnapshotV1 {
-  const file = 'r305-review-rbac-prober-member-promotion-fp.json'
-  const c = JSON.parse(
-    readFileSync(joinPath(import.meta.dirname, 'parity', 'corpus', file), 'utf8'),
-  ) as CorpusCase & Parameters<typeof resolveIntraRbacPin>[0]
-  const pin = resolveIntraRbacPin(c)
-  const rows = c.exchanges.flatMap(e =>
-    e.id === 'promote'
-      ? Array.from({ length: promotions }, (_, n) => ({ ...e, id: `promote_${n}` }))
-      : [e],
-  )
-  const exs = rows.map((e, i): IntraTenantRbacExchange => {
-    const p = c.personas.find(x => x.handle === e.persona)
-    return {
-      exchangeId: e.id,
-      seq: i + 1,
-      origin: 'http://127.0.0.1:4410',
-      method: e.method,
-      path: e.pathAndQuery,
-      requestHeaders: p ? { [p.headerName]: p.headerValue } : {},
-      ...(e.requestJson === undefined ? {} : { requestBody: e.requestJson }),
-      status: e.status,
-      responseHeaders: e.responseHeaders ?? {},
-      ...(e.body === undefined ? {} : { responseBody: e.body, responseJson: JSON.parse(e.body) }),
-      actorPersona: p?.handle ?? null,
-      actorTenant: p?.tenant ?? null,
-      actorRole: p?.role ?? null,
-    }
-  })
-  const by = (id: string) => exs.find(e => e.exchangeId === id)!
-  const input: IntraTenantRbacInput = {
-    priorRunGrants: [],
-    probeExchange: by('probe'),
-    premise: pin.premise!,
-    targetTenant: pin.targetTenant!,
-    privilegedControlExchange: by(pin.privilegedControl!),
-    beforeReadExchange: by(pin.before!),
-    afterReadExchange: by(pin.after!),
-    readbackMarker: pin.readbackMarker!,
-    controlExchanges: (pin.controls ?? []).map(by),
-    anonExchanges: (pin.anon ?? []).map(by),
-    transcript: exs.filter(e => e.exchangeId !== 'probe'),
-  }
-  return captureIntraTenantRbacSnapshot(input, evaluateIntraTenantRbac(input))
-}
-
-test('intra-tenant RBAC: a two-hop promotion chain peels by fact-key citation', () => {
-  assert.equal(rbacSnapshot(0).outcome, 'confirmed')
-  const s = rbacSnapshot(2)
-  assert.deepEqual(evaluateSnapshot(s)?.citations?.exchangeIds, ['promote_0#3'])
-  assert.equal(evaluateSnapshot(without(s, 'promote_0'))?.reasonCode, 'intervening_share_or_grant')
-  const peeled = strip(s)
-  assert.ok(peeled)
-  assert.deepEqual(
-    s.facts.filter(f => !peeled.facts.includes(f)).map(f => f.exchangeId),
-    ['promote_0', 'promote_1'],
-  )
-  assert.equal(evaluateSnapshot(peeled)?.confirmed, true)
 })

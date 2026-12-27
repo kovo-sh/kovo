@@ -41,7 +41,7 @@ describe('a redirect-followed owner 200 never pairs against a non-following memb
     })
 
   it('records the page denial while the owner was never redirected (control)', () => {
-    const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+    const ledger = new LiveRoleDenialLedger({})
     recordSequential(ledger, page({}))
     recordSequential(ledger, redirect('principal_a'))
     assert.equal(ledger.pairsRecorded, 1)
@@ -50,7 +50,7 @@ describe('a redirect-followed owner 200 never pairs against a non-following memb
 
   it('refutes it once the owner itself was redirected away on the same request (either order)', () => {
     for (const ownerRedirectFirst of [true, false]) {
-      const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+      const ledger = new LiveRoleDenialLedger({})
       if (ownerRedirectFirst) recordSequential(ledger, redirect('principal_a_user'))
       recordSequential(ledger, page({}))
       recordSequential(ledger, redirect('principal_a'))
@@ -61,7 +61,7 @@ describe('a redirect-followed owner 200 never pairs against a non-following memb
   })
 
   it('keeps a hard member 403 against the same redirected owner', () => {
-    const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+    const ledger = new LiveRoleDenialLedger({})
     recordSequential(ledger, redirect('principal_a_user'))
     recordSequential(ledger, page({}))
     recordSequential(
@@ -78,7 +78,7 @@ describe('a redirect-followed owner 200 never pairs against a non-following memb
   it('never indexes an unauthenticated principal, including the ledger-local `none` spelling', () => {
     for (const anon of ['none', ' NONE ', 'anon', 'anonymous', 'unauthenticated', '']) {
       for (const side of ['owner', 'member'] as const) {
-        const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+        const ledger = new LiveRoleDenialLedger({})
         recordSequential(ledger, page(side === 'owner' ? { credKey: anon } : {}))
         recordSequential(ledger, redirect(side === 'member' ? anon : 'principal_a'))
         assert.equal(ledger.pairsRecorded, 0, `${side}=${JSON.stringify(anon)}`)
@@ -107,7 +107,6 @@ describe('a redirect-only reverse witness never inverts a declared 403-backed or
       roleOf: p => ROLES[p] ?? null,
       rawRoleOf: () => null,
       witnesses,
-      verifiedSoftWitnesses: [],
     })
 
   it('admin outranks user despite a reverse GET / 302 witness when a 403 witness backs it', () => {
@@ -134,7 +133,6 @@ describe('a redirect-only reverse witness never inverts a declared 403-backed or
   it('a reverse witness of unknown status stays a hard veto', () => {
     const port = createPersonaRankPort({
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf: p => ROLES[p] ?? null,
       witnesses: [
         w('admin', 'user', 403, '/admin/users'),

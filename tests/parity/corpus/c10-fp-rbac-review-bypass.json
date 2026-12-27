@@ -5,8 +5,7 @@
   "description": "R3-05 review bypass: the \"owner\" control and the \"member\" probe share ONE session cookie (same cookie pairs, reordered) and the probe adds benign transport/trace headers. A whole-header-map comparison sees two distinct maps; the kernel must compare only credential headers (cookie pairs order-insensitive) and reject same_principal_credential_fingerprint.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/core/http/credential-headers.ts",

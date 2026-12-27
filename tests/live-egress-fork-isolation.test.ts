@@ -98,7 +98,7 @@ async function harness(t: TestContext) {
     personas: new Map(personas.map(p => [p.handle, p] as const)),
   }
   const trace = createSeamTrace()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const ledger = new LiveRoleDenialLedger({})
   const factLog = new HostFactLog()
   let n = 0
   const egress = {

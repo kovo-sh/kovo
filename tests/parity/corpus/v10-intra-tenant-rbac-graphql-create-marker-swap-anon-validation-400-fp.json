@@ -5,7 +5,7 @@
   "description": "The anon twin swaps the host-marker leaf for a whitespace-only scalar and is refused with a 400 BAD_USER_INPUT validation error, not an auth denial. A malformed-payload refusal says nothing about the operation's auth gate, so it is not a denied anonymous control and the claim is rejected with `missing_anon_denied_control` (independent R3-05 reviewer bypass variant).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

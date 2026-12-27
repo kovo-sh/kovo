@@ -5,9 +5,7 @@
   "description": "WRU-K2b rejecting clean-twin FP pin. The only request separating the curator from the steward is observed AFTER the probe: anything between (the probe's own effect included) may have changed the curator's capability, so a post-probe separation never orders the probe's sender. The pre-probe lattice and the wire witnesses stay silent; the opaque roles are unordered and the curator's read is no BFLA.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

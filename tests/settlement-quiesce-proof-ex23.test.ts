@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { BoundKernel } from '../src/server/kernel/index.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import {
   createCodingProveHost,
@@ -293,8 +293,8 @@ describe('ex23 cross-worker cascade-delete twin: settlement origin quiescence (S
   }
 })
 
-describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', () => {
-  it('a minted proof with a foreign mutation in the window rejects before the RBAC kernel', async () => {
+describe('RBAC settlement: host quiesce gate', () => {
+  it('a minted proof with a foreign mutation in the window rejects before the role policy is read', async () => {
     const as = (id: string, persona: string) => ({
       ...exchange(id, 'PATCH', '/api/settings'),
       ...{ actorPersona: persona, actorRole: null, credentialFingerprint: `fp-${persona}` },
@@ -305,32 +305,17 @@ describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', 
       { id: 'lead', tenant: 'org_a', role: 'editor' },
       { id: 'reader', tenant: 'org_a', role: 'viewer' },
     ]
-    let kernelRan = false
     let seen: { window: string[]; mode: string } | null = null
-    const kernel = {
-      evaluateIntraTenantRbac: () => {
-        kernelRan = true
-        return {
-          confirmed: false,
-          rejectedBy: 'stub',
-          reason: 'stub',
-          oracleId: 'intra_tenant_rbac',
-        }
-      },
-    } as unknown as BoundKernel
     const out = await settleProveIntraTenantRbac(
       {
-        kernel,
+        kernel: createKernel(),
         personas,
         personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-        credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-        factLogSeqOf: () => null,
-        memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
         armIdentityOf: NO_ARM_IDENTITY,
@@ -353,6 +338,5 @@ describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', 
     assert.deepEqual(seen, { window: ['r1', 'r2'], mode: 'write' })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'foreign_mutations_in_window')
-    assert.equal(kernelRan, false)
   })
 })

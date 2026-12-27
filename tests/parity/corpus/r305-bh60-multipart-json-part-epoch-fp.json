@@ -8,7 +8,7 @@
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/wire-leaves.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

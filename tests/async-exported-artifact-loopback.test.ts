@@ -244,11 +244,13 @@ function assertUniversalRejects(out: ProofScriptOutcome, code: KernelMiss['code'
   assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
   // The outcome's own code is its first rejected candidate's (`cross_tenant_read`); the lead line lists every one.
   assert.equal(out.reasonCode, 'causal_disclosure_unarmed', String(out.hint))
-  assert.equal(
-    out.hint?.split('\n')[0],
-    'universal candidates rejected (cross_tenant_read: causal_disclosure_unarmed; intra_tenant_rbac: ' +
-      `missing_role_restriction_premise; exported_artifact_download: ${code})`,
+  // The role candidate never confirms either: an open policy where the prober was served, else no role was observed.
+  const [lead = ''] = out.hint?.split('\n') ?? []
+  assert.match(
+    lead,
+    /^universal candidates rejected \(cross_tenant_read: causal_disclosure_unarmed; intra_tenant_rbac: (?:effect_policy_open|missing_role_restriction_premise); /,
   )
+  assert.ok(lead.endsWith(`; exported_artifact_download: ${code})`), lead)
 }
 
 /** The kernel's typed miss of a rejected round, relayed verbatim by the producer (`causalMissRejection`). */

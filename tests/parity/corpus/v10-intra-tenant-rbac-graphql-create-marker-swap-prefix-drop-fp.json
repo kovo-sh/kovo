@@ -5,7 +5,7 @@
   "description": "The member probe carries the host marker inside a prefixed leaf (prefix + marker); the owner control replaces the WHOLE leaf with a benign value, dropping the probe's prefix. A marker-swap twin must keep the exact prefix and suffix around the marker, so the owner exchange is not a control on the same request and the claim is rejected with `invalid_privileged_control` (independent R3-05 reviewer bypass variant).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

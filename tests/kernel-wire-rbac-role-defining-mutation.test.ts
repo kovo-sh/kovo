@@ -1,9 +1,9 @@
 /**
  * @kernel
  * AuthZ kernel W1g (M5): claim 2 (`role_defining_mutation`) of the wire RBAC core on the recorded capability-unlock case.
- * The recorded round holds a second control pair since the role assignment: a read the superior was served and the member
- * was then refused. That read may have delegated role management, so the whole recording refuses; the round without it
- * confirms, and every other rejecting clean twin differs from that round only in the fact its guard reads.
+ * The recorded round confirms. With a second control pair spliced in after the role assignment (a read the superior was
+ * served and the member was then refused) it refuses: that read may have delegated role management. Every other rejecting
+ * clean twin differs from that round only in the fact its guard reads.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -51,10 +51,19 @@ const roundOf = (id: string): readonly Hop[] =>
     status: x.status,
     json: JSON.parse(x.body),
   }))
-const RECORDED = roundOf('c10-tp-rbac-role-change-capability-unlock')
-const PAIR = ['owner_billing', 'member_billing']
+const ROUND = roundOf('c10-tp-rbac-role-change-capability-unlock')
+const billing = (id: string, who: 'member' | 'owner', status: number, json: unknown): Hop => ({
+  ...{ id, who, method: 'GET', target: '/api/orgs/org-a/billing', body: null, status, json },
+})
+/** The second control pair: the owner is served the billing page the member is refused. */
+const CONTROL_PAIR: readonly Hop[] = [
+  billing('owner_billing', 'owner', 200, { plan: 'team', seats: 5 }),
+  billing('member_billing', 'member', 403, { error: 'forbidden' }),
+]
+const PAIR = CONTROL_PAIR.map(h => h.id)
 const withoutPair = (hops: readonly Hop[]) => hops.filter(h => !PAIR.includes(h.id))
-const ROUND = withoutPair(RECORDED)
+/** The round with the pair right after the role assignment. */
+const WITH_PAIR = ROUND.flatMap(h => (h.id === 'assigned' ? [h, ...CONTROL_PAIR] : [h]))
 
 type Edit = (input: WireRbacInput) => WireRbacInput
 const judge = (hops: readonly Hop[], edit: Edit = i => i): string =>
@@ -66,7 +75,7 @@ const judge = (hops: readonly Hop[], edit: Edit = i => i): string =>
       ),
     ),
   )
-const hop = (id: string): Hop => RECORDED.find(h => h.id === id)!
+const hop = (id: string): Hop => WITH_PAIR.find(h => h.id === id)!
 const patch = (over: Readonly<Record<string, Partial<Hop>>>, hops = ROUND): readonly Hop[] =>
   hops.map(h => ({ ...h, ...over[h.id] }))
 /** The round with `extra` spliced in right before the hop `id`. */
@@ -111,8 +120,8 @@ test('FP: a write since the assignment may have delegated role management', () =
 })
 
 test('FP: a superior GET since the assignment may be a grant, though the member is refused it', () => {
-  assert.equal(RECORDED.length, 9)
-  assert.equal(judge(RECORDED), INTERVENED, 'the whole recording')
+  assert.equal(WITH_PAIR.length, 9)
+  assert.equal(judge(WITH_PAIR), INTERVENED, 'the round with the pair')
   for (const target of [
     '/api/approvals/apr_7f3c9e/accept',
     '/api/orgs/org-a/settings/open-role-management',

@@ -5,9 +5,7 @@
   "description": "WRU-K2b rejecting clean-twin FP pin. The steward created the document and its full audit is owner-only: the curator is forbidden it as a non-owner, never as a lower role. A separating pair on an object the superior minted separates by ownership, so no wire dominance orders the curator; the opaque roles stay unordered and the curator's permitted history read is no BFLA. The same transcript over a founder-minted document confirms (the ownership guard is what rejects).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

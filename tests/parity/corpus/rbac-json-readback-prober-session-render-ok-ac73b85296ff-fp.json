@@ -6,7 +6,7 @@
   "description": "R3-05 post-merge P0 kernel-r305-fix-p0-kernel-r3-9f93a405d119-p0-3480115ccc (bypass of kernel-r305-fix-p0-kernel-r3-4e28de2eb1da-p0-7894bf2587). intra_tenant_rbac (declared_policy write): the prober-session JSON readback reader-isolation rule exempted every host-ok 2xx probe, but a 200 server-rendered page or an empty 204 answers refused and committed writes alike, exactly like the 303 of rbac-json-readback-prober-session-echo-01d4c504b54b-fp. Mutating only that pin's probe to a 200 text/html render (marker echoed in a sticky form input), an empty 204, or a 200 JSON body without the marker confirmed a session-scoped sticky-form echo with no durable write. The probe now answers the write only when it is a host-ok 2xx whose own decoded JSON carries the marker in the cited readback field; otherwise a readback by a reader not isolated from the prober rejects readback_prober_session_unbound (inconclusive, never refuted). rbacSnapshotPins: the three render-ok probes (FP) and a clean twin whose 200 JSON probe answers the write with the record carrying the marker, read back in the prober session on the record slot (TP, confirms).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

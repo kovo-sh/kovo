@@ -5,8 +5,7 @@
   "description": "R3-05 independent review (claude-opus-5-5) rejecting FP pin (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity; FIX-C10V9-RBAC-SERIAL-ID-AND-HTML-ALIVE): with single-digit serial entity ids admitted, another principal's earlier write on an unrelated resource type that returns the same serial id must not settle E's creation provenance and mask the probe principal's own later create of E (self-created entity, creator rights). Clean twins: a peer create on E's own collection, and the unrelated-type write with no probe-principal create, still confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

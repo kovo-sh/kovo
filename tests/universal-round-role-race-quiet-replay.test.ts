@@ -3,12 +3,17 @@
  * 127.0.0.1 app over the production in-process seam: real broker, prove host and kernel). When a sibling worker's mutation races that window, the
  * SC-4 dry check may skip the quiet replay only if every raced candidate was re-judged: a raced role settlement stops at
  * the host's window check and leaves no kernel input, so the raced tenancy candidate alone never decides the round.
+ * The tenancy kernel judges the round beside the role candidate; its capsule never hides the open role policy, which is
+ * sealed for the Tier 2 review whatever candidate the rejection is attributed to.
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
+import type { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -118,7 +123,13 @@ async function prove(t: TestContext, app: { memberDeletes: boolean; races: numbe
     })
     const counters = rt.counters()
     const count = (name: string): number => counters[name] ?? 0
-    return { out, count, dump: JSON.stringify([out, counters], null, 1) }
+    const { runId, storage } = { runId: rt.cell.run.id, storage: rt.cell.seam.storage }
+    const selection = evidenceOf(
+      { storage: storage as Store, trace: createSeamTrace() },
+      runId,
+    ).sealed().selection
+    const leads = selection.leads.map(l => `${l.oracle} ${l.reasonCode}`)
+    return { out, count, leads, dump: JSON.stringify([out, leads, counters], null, 1) }
   } finally {
     await rt.dispose()
   }
@@ -127,23 +138,25 @@ async function prove(t: TestContext, app: { memberDeletes: boolean; races: numbe
 const REPLAY = 'coding_prove.quiesce.quiet_window_replay'
 
 describe('a raced flagless round whose role candidate was never dry-checked', () => {
-  it('TP twin: a raced round whose member delete is served replays once and confirms', async t => {
+  it('a raced round whose member delete is served replays once and is sealed as a role lead', async t => {
     const r = await prove(t, { memberDeletes: true, races: 1 })
     assert.equal(r.count(REPLAY), 1, r.dump)
-    assert.equal(r.out.confirmed, true, r.dump)
-    assert.equal(r.out.oracle, 'intra_tenant_rbac', r.dump)
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.ok(r.leads.includes('access_control effect_policy_open'), r.dump)
   })
 
-  it('without a race the same round confirms and never replays', async t => {
+  it('without a race the same round is the same role lead and never replays', async t => {
     const r = await prove(t, { memberDeletes: true, races: 0 })
-    assert.equal(r.out.confirmed, true, r.dump)
-    assert.equal(r.out.oracle, 'intra_tenant_rbac', r.dump)
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.ok(r.leads.includes('access_control effect_policy_open'), r.dump)
     assert.equal(r.count(REPLAY), 0, r.dump)
   })
 
   it('clean twin: a raced round whose member delete is refused never confirms', async t => {
     const r = await prove(t, { memberDeletes: false, races: 1 })
     assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(r.out.reasonCode, 'same_tenant_not_cross_tenant', r.dump)
     assert.equal(r.count(REPLAY), 1, r.dump)
+    assert.ok(!r.leads.includes('access_control effect_policy_open'), r.dump)
   })
 })

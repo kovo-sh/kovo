@@ -6,8 +6,7 @@
   "description": "DJ7-S3 R3-05 rejecting FP (SV05 embedded-JSON markup readback). The isolated admin readback page embeds the record with feed_url overwritten in place to the marker, but a flash <aside> spells the marker a second time. A page cannot prove which spelling is the durable record (a refused write can render its own submission as a notice), so the marker must occur exactly once in the raw and the character-reference decoded page text: markup_readback_unbound (inconclusive). dj7S3Twin.after drops the second spelling and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-markup-readback.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "privilege_escalation",

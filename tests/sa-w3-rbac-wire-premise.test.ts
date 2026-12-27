@@ -14,7 +14,6 @@ import {
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { replayFramingOf } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -32,7 +31,7 @@ describe('ledger parity', () => {
     owner: Partial<LiveRoleDenialExchange>,
     member: Partial<LiveRoleDenialExchange>,
   ): number => {
-    const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+    const ledger = new LiveRoleDenialLedger({})
     const read = (n: number, credKey: string, over: Partial<LiveRoleDenialExchange>): void =>
       ledger.recordExchange({
         exchangeId: `x-${n}`,
@@ -69,35 +68,6 @@ describe('ledger parity', () => {
     assert.equal(paired({ requestHeaders: { accept: 'application/json' } }, {}), 0)
     const denied = { status: 403, responseBody: '{"error":"forbidden"}' }
     assert.equal(paired({ ...denied, requestHeaders: noise(1) }, { requestHeaders: noise(2) }), 0)
-  })
-})
-
-describe('replay framing', () => {
-  const session = {
-    cookie: 'sid=m',
-    authorization: 'Bearer m',
-    host: 'app.test',
-    'x-csrf-token': 'tok-m',
-    'x-request-id': 'req-1',
-  }
-  const kept = Object.entries(FRAMING)
-
-  it("drops the sender's session, custody digests and transport noise", () => {
-    const vaulted = { ...FRAMING, ...session, 'private-token': 'attested-sha256:00ff' }
-    assert.deepEqual(replayFramingOf(vaulted, 'ledger'), kept)
-    const app = { ...FRAMING, 'x-client': 'web' }
-    assert.deepEqual(
-      replayFramingOf(app, 'ledger')
-        ?.map(([k]) => k)
-        .sort(),
-      Object.keys(app).sort(),
-    )
-  })
-
-  it('a hop outside the ledger keeps known shaping headers only; a repeated name is never replayed', () => {
-    const raw = { ...FRAMING, ...session, 'private-token': 'live-member-secret' }
-    assert.deepEqual(replayFramingOf(raw, 'round'), kept)
-    assert.equal(replayFramingOf({ Accept: 'a/b', accept: 'c/d' }, 'ledger'), null)
   })
 })
 
@@ -172,49 +142,7 @@ async function prove(t: TestContext, app: App, explored: string, script: string)
 const FORBIDDEN: Reply = [403, { error: 'forbidden' }]
 
 describe(
-  'F-06: the owner replay carries the framing the member was refused in',
-  { concurrency: true },
-  () => {
-    const AUDIT = '/api/audit'
-    const SETTINGS = `${AUDIT}/settings`
-    const explored = `await kovo.user('dan').fetch('${AUDIT}', { headers: ${JSON.stringify({
-      ...FRAMING,
-      'x-request-id': 'req-member-1',
-    })} })`
-    const script = `await kovo.prove({ probe: () => kovo.user('dan').fetch('${SETTINGS}', { method: 'PUT', json: { note: String(kovo.mint('mutationCanary')) } }) })`
-    /** Answers a project read only to an XHR; `bossServed: false` is the clean twin (nobody holds the read). */
-    const app =
-      (bossServed: boolean): App =>
-      (who, method, target, headers) => {
-        if (method === 'PUT') return [200, { ok: true }]
-        if (target !== AUDIT) return [404, { error: 'not_found' }]
-        if (headers['x-requested-with'] !== 'XMLHttpRequest') return [400, { error: 'xhr_only' }]
-        return who === 'boss' && bossServed ? [200, { id: 'aud-1', name: 'roadmap' }] : FORBIDDEN
-      }
-
-    it('pairs on an app that answers framed requests only', async t => {
-      const r = await prove(t, app(true), explored, script)
-      const replays = r.proof.filter(h => h.line === `boss GET ${AUDIT} 200`)
-      assert.ok(replays.length >= 1, r.dump)
-      for (const { headers } of replays) {
-        assert.equal(headers.accept, FRAMING.accept)
-        assert.equal(headers['private-token'], tokenOf('boss'))
-        assert.notEqual(headers['x-request-id'], 'req-member-1')
-      }
-      assert.ok((r.counters['coding_prove.rbac.dominance_pair.paired'] ?? 0) > 0, r.dump)
-    })
-
-    it('clean twin: a peer refused in the same framing pairs nothing', async t => {
-      const r = await prove(t, app(false), explored, script)
-      assert.ok(r.lines.includes(`boss GET ${AUDIT} 403`), r.dump)
-      assert.equal(r.counters['coding_prove.rbac.dominance_pair.paired'] ?? 0, 0, r.dump)
-      assert.equal(r.out.confirmed, false, r.dump)
-    })
-  },
-)
-
-describe(
-  'F-07: the host sends the missing re-denial after a read probe',
+  'F-07: a read served in another query framing than the refused one',
   { concurrency: true },
   () => {
     // A colleague files both reports (the kernel's role order needs an object neither side of the pair minted); the member
@@ -250,40 +178,22 @@ describe(
         return open ? [200, { lines: [{ id: `ln_7c41e9${id}`, amount: 12 }] }] : FORBIDDEN
       }
     }
-    /** The hops after the first round's probe, up to the second round. */
-    const afterProbe = (lines: readonly string[]): readonly string[] => {
-      const tail = lines.slice(
-        lines.findIndex(l => l.startsWith('dan') && l.includes('?view=full')) + 1,
-      )
-      const next = tail.findIndex(l => l.startsWith('amy '))
-      return next < 0 ? tail : tail.slice(0, next)
-    }
     const recon = `await kovo.user('dan').fetch('/api/none')`
 
-    it('with no self read at all, the refused read goes out alone and the proof confirms', async t => {
+    it('re-pinned (AKS-M5-PLAIN-RBAC: a): an added query pair is no other spelling, so it settles open', async t => {
       const r = await prove(t, app('vulnerable', false), recon, script)
-      assert.ok(afterProbe(r.lines).includes('dan GET /api/reports/4243 403'), r.dump)
-      assert.ok((r.counters['coding_prove.rbac.post_probe_denial.sent'] ?? 0) > 0, r.dump)
-      assert.equal(r.out.confirmed, true, r.dump)
-    })
-
-    it('with a self read, the re-denial rides the alive read', async t => {
-      const me = `await kovo.user('dan').fetch('/api/me')`
-      const r = await prove(t, app('vulnerable', true), me, script)
-      const tail = afterProbe(r.lines)
-      const alive = tail.indexOf('dan GET /api/me 200')
-      assert.ok(alive >= 0 && tail.indexOf('dan GET /api/reports/4243 403') > alive, r.dump)
-      assert.equal(r.counters['coding_prove.rbac.post_probe_denial.sent'] ?? 0, 0, r.dump)
-      assert.equal(r.out.confirmed, true, r.dump)
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     })
 
     it('clean twins: a refused probe, or a member served the replay, never confirms', async t => {
       const refused = await prove(t, app('clean', false), recon, script)
       assert.ok(refused.lines.includes('dan GET /api/reports/4243?view=full 403'), refused.dump)
       assert.equal(refused.out.confirmed, false, refused.dump)
+      assert.equal(refused.out.reasonCode, 'probe_not_ok_or_empty_data', refused.dump)
       const opened = await prove(t, app('opened', false), recon, script)
-      assert.ok(afterProbe(opened.lines).includes('dan GET /api/reports/4243 200'), opened.dump)
       assert.equal(opened.out.confirmed, false, opened.dump)
+      assert.equal(opened.out.reasonCode, 'effect_policy_open', opened.dump)
     })
   },
 )

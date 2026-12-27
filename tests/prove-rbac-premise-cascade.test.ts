@@ -1,9 +1,8 @@
 /**
- * Rung-1 (<5s, `$0`, loopback-free) pins for the prove host's RBAC premise cascade (the host-verified premise reaching
- * the UNTOUCHED `intra_tenant_rbac` kernel is the live wire denial witness; the static AST guard verifier is retired):
- *   - with no wire witness the kernel's `missing_role_restriction_premise` settles the round and the coverage
- *     classifier keeps the obligation `open` (zero denial witnesses: the restriction was never observed);
- *   - a bound live wire witness confirms it.
+ * Rung-1 (<5s, `$0`, loopback-free) pins for the prove host's tenant-wide RBAC settlement of a served lower-role write:
+ *   - with no recorded denial the round settles `effect_policy_open`, and the coverage classifier keeps the obligation
+ *     `open`;
+ *   - a recorded denial of ANOTHER operation is raw advice in the hint, never the boundary of the probed one.
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
@@ -13,7 +12,6 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import type { IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
@@ -23,7 +21,6 @@ import {
   NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
-  preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
@@ -96,28 +93,19 @@ function round(path = SETTINGS): RecordedProveExchange[] {
   ]
 }
 
-async function settle(opts: {
+function settle(opts: {
   readonly exchanges: RecordedProveExchange[]
   readonly roleWitnesses?: ProveRoleWitnessPort
 }) {
-  const inputs: IntraTenantRbacInput[] = []
-  let premise: IntraTenantRbacInput['premise'] | null = null
-  let kernelCalls = 0
-  const out = await settleProveIntraTenantRbac(
+  return settleProveIntraTenantRbac(
     {
       kernel: createProveHostKernel(),
       personas,
       personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: opts.roleWitnesses ?? { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
       kernelSnapshots: {
         kind: 'bound',
-        onRbacKernel: input => {
-          kernelCalls += 1
-          premise = input.premise ?? null
-          inputs.push(input)
-        },
         onTenancyCanaryEvaluated: () => undefined,
         onProjectorSettled: () => undefined,
         onCausalProofEvaluated: () => undefined,
@@ -126,8 +114,6 @@ async function settle(opts: {
       },
       onCounter: () => undefined,
       hostOrder: sequentialRoundHostOrder(() => opts.exchanges),
-      factLogSeqOf: preRoundFactLogTestSeq(() => opts.exchanges),
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -139,47 +125,21 @@ async function settle(opts: {
     markerMintForTest(MARK),
     [],
   )
-  return {
-    out,
-    premise: premise as IntraTenantRbacInput['premise'] | null,
-    kernelCalls,
-    inputs,
-  }
 }
 
-describe('RBAC premise cascade: the live wire denial witness is the only premise source', () => {
-  it("no wire premise: the kernel's missing_role_restriction_premise keeps the obligation open", async () => {
-    const res = await settle({ exchanges: round() })
-    assert.equal(res.out.confirmed, false)
-    assert.equal(res.kernelCalls, 1, 'the round reaches the kernel instead of aborting')
-    assert.equal(res.premise, null)
-    assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
-    assert.equal(res.out.failedStage, 'missing_role_restriction_premise')
-    assert.doesNotMatch(res.out.hint ?? '', /guard_anchor/)
+describe('tenant-wide RBAC settlement: a served lower-role write', () => {
+  it('no recorded denial: the open policy keeps the obligation open', async () => {
+    const out = await settle({ exchanges: round() })
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open')
+    assert.doesNotMatch(out.hint ?? '', /guard_anchor/)
     // The prove host relays the settlement's typed gap facts as the rejection witness the classifier reads.
-    const witness = { kind: 'typed_fact', fact: res.out.facts }
-    assert.equal(classifyProveOutcome({ ...res.out, rejectionFacts: { witness } }), 'open')
-    assert.equal('premise' in res.inputs[0]!, false)
-    assert.equal('targetTenant' in res.inputs[0]!, false, 'no premise, so no tenant claim')
+    const witness = { kind: 'typed_fact', fact: out.facts }
+    assert.equal(classifyProveOutcome({ ...out, rejectionFacts: { witness } }), 'open')
   })
 
-  it('the kernel transcript holds each recorded exchange once, by id', async () => {
-    const exchanges = round()
-    const ids = exchanges.map(e => e.exchangeId)
-    const { inputs } = await settle({ exchanges: [...exchanges, { ...exchanges.at(-1)! }] })
-    const [input] = inputs
-    assert.deepEqual(
-      input?.transcript?.map(e => e.exchangeId),
-      ids,
-    )
-    assert.ok(input?.transcript?.includes(input.probeExchange), 'a slot reads the transcript copy')
-    assert.deepEqual(input?.priorRunGrants, [])
-  })
-
-  it('the bound live wire denial witness confirms the round', async () => {
-    const ledger = new LiveRoleDenialLedger({
-      custodyOf: k => (k === 'member' ? ['member@example.test'] : ['owner@example.test']),
-    })
+  it("a recorded denial of another operation never confirms: it is the open policy's raw fact", async () => {
+    const ledger = new LiveRoleDenialLedger({})
     const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>) =>
       ledger.recordExchange({
         dispatchedAfter: ledger.dispatchOrder(),
@@ -199,24 +159,13 @@ describe('RBAC premise cascade: the live wire denial witness is the only premise
       })
     live('w-own', 'owner', {})
     live('w-mem', 'member', { status: 403, responseBody: JSON.stringify({ error: 'forbidden' }) })
-    live('w-alive', 'member', {
-      pathAndQuery: '/api/me',
-      responseBody: JSON.stringify({ id: 'usr-member-3', email: 'member@example.test' }),
-    })
-    const res = await settle({
+    const out = await settle({
       roleWitnesses: createRoleWitnessPort(ledger),
       exchanges: round(`${ENTITY}/settings`),
     })
-    assert.equal(res.out.confirmed, true, `${res.out.reasonCode}: ${res.out.hint}`)
-    assert.equal(
-      (res.out.receipt?.evidence as { premiseKind?: string }).premiseKind,
-      'dynamic_sibling_denial',
-    )
-    const [input] = res.inputs
-    assert.equal(input?.targetTenant, 'tenant-a', 'the premise is claimed over the probe tenant')
-    const ids = input?.transcript?.map(e => e.exchangeId) ?? []
-    assert.ok(ids.includes('w-mem'), 'the injected ledger witness joins the transcript')
-    assert.equal(new Set(ids).size, ids.length)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open')
+    assert.match(out.hint ?? '', /denialWitnessCount=1 writeDenialWitnesses=0/)
   })
 })
 

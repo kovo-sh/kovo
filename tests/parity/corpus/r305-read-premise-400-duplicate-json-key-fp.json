@@ -5,7 +5,7 @@
   "description": "C10V11-P1 R3-05 independent review bypass variant (intra_tenant_rbac_bfla, same_handler_read_framing). The read premises admit a REST 400 / 422 only when the complete raw wire JSON body has a single unambiguous structured forbidden code. Here the member's denial of GET /api/reports/42 and its post-probe replay are 400s whose raw wire JSON repeats the error key, putting an unauthenticated code first and a forbidden code second. A last-wins JSON.parse fold drops the leading unauthenticated member and leaves only forbidden, bypassing structured-code rejection; the sealed EvidenceView denial check inspects the raw wire text via repeatsJsonKey and rejects the ambiguous duplicate-key body as sibling_witness_not_authz_denied. Its single-key forbidden twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/json-leaves.ts"
     ],
     "classes": [

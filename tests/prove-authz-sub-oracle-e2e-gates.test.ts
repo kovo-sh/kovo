@@ -26,7 +26,6 @@ import {
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { oracleReadsQuiesceWindow } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
@@ -34,6 +33,7 @@ import {
   boundRoleWitnessTestPort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
 
 type Json = Record<string, unknown>
 type Route = (
@@ -449,7 +449,7 @@ describe("C59 custody: the tenant-wide RBAC settlement drops quarantined princip
       tenant: TENANT_A,
       ownerExchange: { persona: 'owner' },
       memberExchange: { persona: 'alice' },
-    } as unknown as LiveDynamicDenialWitness
+    } as unknown as LiveRoleDenialWitness
     const h = proveHost(origin, SG_PERSONAS, {
       roleWitnesses: boundRoleWitnessTestPort(() => [stale]),
     })

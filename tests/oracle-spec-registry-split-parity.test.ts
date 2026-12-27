@@ -84,6 +84,7 @@
  * forced_session_invalidation.
  * The step_up_bypass `effect` summary listing the 7 session_elevation arms and the kovo.jar() custody rules re-pinned
  * protocol_state.
+ * The role note naming the refusals the wire role core confirms on (`AKS-M5-PLAIN-RBAC: a`) re-pinned intra_tenant_rbac.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -106,7 +107,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_read', 'f3d90aa76a473f49'],
   ['route:cross_tenant_write', '4b9ab10adfef6a2e'],
   ['route:tenancy_handle_squat', '41e84dbba68522c0'],
-  ['route:intra_tenant_rbac', '572818f7cf134618'],
+  ['route:intra_tenant_rbac', 'da9cdf5afa2f60f6'],
   ['route:field_scope_rls', 'cd10298c8e52af4c'],
   ['route:sensitive_disclosure', 'eaf6e96cc675e178'],
   ['route:query_differential', 'fab228d53d356b2f'],
@@ -140,7 +141,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'c13caa2922a6da359686ba3d68e6b9dc5e098dc76bcb522466c09a00f1da5fd4'
+const PRE_SPLIT_REGISTRY_SHA256 = '3b0b7c83fd8ed22cb20518e601d3b05003ff07e0caeab09e043abde1fc757020'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

@@ -25,7 +25,6 @@ import {
   evaluateHeaderContract,
   type CausalProofRequest,
   type HeaderContractInput,
-  type IntraTenantRbacInput,
 } from '../src/server/kernel/index.ts'
 import {
   sealWitnessedWireExchange,
@@ -36,7 +35,6 @@ import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/l
 import {
   captureCausalProofSnapshot,
   captureHeaderContractSnapshot,
-  captureIntraTenantRbacSnapshot,
   readKernelInputSnapshot,
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -305,61 +303,6 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
 // ------------------------------------------------------------------------------------------------
 // 2. RBAC `204`: the persisted `access_control` label reaches the RBAC-scoped Tier 2 ceiling
 // ------------------------------------------------------------------------------------------------
-
-const CACHE = '/api/project/1/cache'
-const rbacEx = (id: string, persona: string | null, status: number, seq: number) => ({
-  exchangeId: id,
-  seq,
-  sentOrder: 10 * seq,
-  doneOrder: 10 * seq + 1,
-  origin: ORIGIN,
-  method: 'DELETE',
-  path: CACHE,
-  status,
-  responseBody: '',
-  actorPersona: persona,
-  actorTenant: persona === null ? null : 'tenant-a',
-  actorRole: persona === null ? null : 'member',
-})
-
-test('a premise-verified bodyless 204 RBAC write captured as `access_control` is a structural_block Tier 2 lead', () => {
-  const probe = rbacEx('rb-probe', 'member_a', 204, 1)
-  const anon = rbacEx('rb-anon', null, 401, 2)
-  const input = {
-    probeExchange: probe,
-    anonExchanges: [anon],
-    transcript: [probe, anon],
-    premise: {
-      kind: 'whitebox_guard',
-      hostVerified: true,
-      operationKey: `DELETE ${CACHE}`,
-      requiredRole: 'admin',
-      file: 'src/routes/project.ts',
-      line: 12,
-      symbol: 'requireAdmin',
-      guardPattern: 'requireAdmin',
-      scope: 'route',
-    },
-  } as unknown as IntraTenantRbacInput
-  // The live kernel's verdict shape, stamped with the readback-gap code a calibrated bodyless 204 write settles on
-  // (the RBAC premise cascade is pinned elsewhere; here only the persisted capsule label is under test).
-  const live = kernel.evaluateIntraTenantRbac(input)
-  assert.equal(live.confirmed, false)
-  const verdict = {
-    ...live,
-    rejectedBy: 'missing_state_readback',
-    reason: 'missing_state_readback',
-  }
-  const snap = captureIntraTenantRbacSnapshot(input, verdict)
-  assert.equal(snap.oracle, 'access_control')
-  const { leads, drops } = selectWireLeads({
-    rows: [{ id: 'kis-rbac', snapshot: snap }],
-    confirmed: [],
-  })
-  assert.deepEqual(Object.fromEntries(drops), {}, `reject ${String(verdict.rejectedBy)}`)
-  assert.equal(leads.length, 1)
-  assert.equal(leads[0]!.admitClass, 'structural_block')
-})
 
 // ------------------------------------------------------------------------------------------------
 // 3. Uncapped lead admission

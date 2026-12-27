@@ -5,10 +5,7 @@
   "description": "H3 P10 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): the member sibling read returns a bare wire 401 that passes the carrier / teardown-header / post-denial alive / header-matched probe guards, the member issues no non-read and no redirect before the probe, but the same member principal issues a 2xx read carrying request input (GET with a one-time-code query) between the 401 and the probe on the same credential value. That read may be an in-session step-up that cleared an authentication-strength 401, so the guarded 401 witness must fail closed (sibling_401_denial_unguarded). Clean twin without the intervening 2xx read still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -11,10 +11,7 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { sharesAttestedForgeryToken } from './forgery-plane-drift.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from './request-credentials.ts'
 import { omitsRequestSlot, type RequestSlotCarrier, type SlotRequest } from './jwt-wire-carrier.ts'
-import {
-  envelopeCarriesErrors,
-  multiplexedEnvelopeHasPartialData,
-} from '../../protocol/wire-outcome-control.ts'
+import { envelopeCarriesErrors } from '../../protocol/wire-outcome-control.ts'
 import {
   wireStatus,
   foldWire,
@@ -449,22 +446,6 @@ function bodyless204MediaType(
 }
 
 /**
- * S1-RK5 (CF-10 follow-up): a served probe's media type where a bodyless `204` with no `Content-Type` also reads the
- * caller's `sameTargetRefs` (arms its binding layer bound to the probe's exact REST target; see
- * {@link bodyless204MediaType}). Any other probe reads its own, as {@link probeMediaType} `served_2xx_only` does.
- */
-export function bodyless204TargetMediaType(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  sameTargetRefs: readonly CustodyArm[],
-): string | null {
-  const own = responseMediaType(p, probe)
-  return own === '' && isBodyless204(p, probe)
-    ? bodyless204MediaType(p, probe, sameTargetRefs)
-    : own
-}
-
-/**
  * The media type a control's denial must match: the probe's own; under a PRG acceptance a probe with NO `Content-Type`
  * (`''`) reads its follow-up `GET`'s (a repeated / unobserved header, `null`, still fails closed). S1-RK5: a served
  * bodyless `204` with no `Content-Type` reads its sealed same-operation `2xx` references' (`bodyless204MediaType`).
@@ -668,34 +649,4 @@ export function assessBoundDenialControl(
   if (cm === null || (cm !== qm && !untypedAckDenial(p, probe, qm, cm)))
     return noPremise('edge_challenge_not_authz')
   return Object.freeze({ kind: 'bound_denial', control, outcome: c })
-}
-
-/**
- * Veto polarity only: an arm whose sealed `2xx` multiplexed response carries protocol-envelope errors beside surviving
- * substantive data (GraphQL `errors[]` beside data, or a mixed tRPC / JSON-RPC batch) still served data, even when
- * `worstOutcome` folded the envelope to an error or denial. It never credits a probe; a foreign arm reads nothing.
- */
-export function sealedPartialOkVeto(p: FactEvidenceProjection, arm: CustodyArm): boolean {
-  if (!p.owns(arm)) return false
-  const o = foldSealedOutcome(p.view, arm.ref)
-  if (o.kind === 'ok') return o.payload === 'partial' && outcomeAdmits(o, 'ok', 'veto')
-  // R3-05: a 2xx response whose wire body is ambiguous (duplicate JSON key), truncated, or has repeated outcome
-  // headers cannot rule out served data under veto polarity.
-  if (o.kind === 'unsealed')
-    return (
-      (o.gap === 'json_duplicate_key' ||
-        o.gap === 'header_repeated' ||
-        (o.gap === 'envelope_incomplete' && p.view.envelope(arm.ref).kind === 'truncated')) &&
-      outcomeIsOk(foldStatus(p.view.read(p.view.status(arm.ref))))
-    )
-  if (
-    o.outcome.source !== 'envelope' ||
-    !outcomeAdmits(o, 'ok', 'veto') ||
-    !outcomeIsOk(foldStatus(o.outcome.status))
-  )
-    return false
-  const op = p.view.decodedOperation(arm.ref)
-  const res = p.view.responseJson(arm.ref)
-  if (!op.ok || 'kind' in res) return false
-  return multiplexedEnvelopeHasPartialData(op.value.transport, p.view.read(res))
 }

@@ -1,13 +1,12 @@
 {
   "id": "r305-p47-rbac-delete-followed-gate-bounce-tp",
-  "side": "tp",
+  "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "v10-intra-tenant-rbac-p47-followed-bounce-delete-control",
-  "description": "P47 noisy TP: a member DELETE of an owner-only webhook is answered by a bodyless 204 and the owner's listing, stable across two reads before it, loses exactly that row; the anonymous DELETE is a text/html 302 whose attested same-origin Location was followed, before the probe, to a standalone single-credential sign-in form. The wire-proven followed bounce is the anonymous denial, so the redirect stub's text/html is never compared with the JSON media type of the 204's references.",
+  "description": "P47 noisy TP: a member DELETE of an owner-only webhook is answered by a bodyless 204 and the owner's listing, stable across two reads before it, loses exactly that row; the anonymous DELETE is a text/html 302 whose attested same-origin Location was followed, before the probe, to a standalone single-credential sign-in form. The wire-proven followed bounce is the anonymous denial, so the redirect stub's text/html is never compared with the JSON media type of the 204's references. Tier 1 settles it `effect_policy_open` (AKS-M5-PLAIN-RBAC: a): nothing refused the prober this operation, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
-      "src/server/kernel/support/followed-login-bounce.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",
@@ -35,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

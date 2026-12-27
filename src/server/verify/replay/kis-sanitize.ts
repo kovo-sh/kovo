@@ -19,7 +19,6 @@ import type {
 } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { MessageReceipt } from '../../kernel/causal/adapters/browser-message-parity.ts'
 import { carrierLine } from '../../kernel/causal/adapters/jwt-forgery-gate.ts'
-import type { IntraTenantRolePremise } from '../../kernel/index.ts'
 import { isRequestSlot } from '../../kernel/support/jwt-wire-carrier.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
@@ -66,7 +65,7 @@ import {
 } from './kis-value-seal.ts'
 import { redactUrlText } from './kis-param-pair-seal.ts'
 import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
-import type { KernelInputSnapshotV1, KisFact } from './kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact, KisPolicyPremise } from './kernel-input-snapshot.ts'
 
 /** One text no slot names. */
 const sanitizeText = (v: string, shield: CapsuleValueSeal): string =>
@@ -700,7 +699,7 @@ export function sanitizeKernelInputSnapshotWith(
     ...arms,
     ...(authzCore ? { authzCore } : {}),
     policyPremise: s.policyPremise
-      ? (sanitizeValue(s.policyPremise, shield) as IntraTenantRolePremise)
+      ? (sanitizeValue(s.policyPremise, shield) as KisPolicyPremise)
       : null,
     verdict: { ...s.verdict, reason: str(s.verdict.reason) },
     ...(bindingLedger ? { bindingLedger } : {}),

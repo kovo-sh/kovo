@@ -10,26 +10,15 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
-import { framingHeadersOf } from '../../src/server/core/http/framing-headers.ts'
 import { attestHostVerifiedPremise } from '../../src/server/core/host-verified-premise.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { decodeProtocolRequest } from '../../src/server/protocol/operation-ir.ts'
-import { PROOF_ROUND_IO } from '../../src/server/verify/coding-prove/prove-explore.ts'
-import { buildProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
-import { dispatchExchange } from '../../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
-import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { oracleModeContractsOf } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   AMBIGUOUS_PROBE_SLOT_COUNTER,
   probeSlotOf,
 } from '../../src/server/verify/coding-prove/prove-probe-tag.ts'
-import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
-import {
-  brokeredReadRequest,
-  type DenialReplay,
-} from '../../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   roundSessionLifecycleOf,
@@ -228,7 +217,8 @@ describe('settlements over the probe slot', () => {
 
   it('RBAC with two markers: one probe settles, a second probe tag rejects ambiguous_probe_tag', async t => {
     const vulnerable = await settleRbac(t, 'vulnerable', false)
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.confirmed, false, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     const clean = await settleRbac(t, 'clean', false)
     assert.equal(clean.confirmed, false)
     assert.notEqual(clean.reasonCode, 'ambiguous_probe_tag')
@@ -237,66 +227,6 @@ describe('settlements over the probe slot', () => {
       assert.equal(out.confirmed, false, twin)
       assert.equal(out.reasonCode, 'ambiguous_probe_tag', JSON.stringify(out))
     }
-  })
-})
-
-const MEMBER: LoopbackPersona = {
-  handle: 'member',
-  tenant: 'tenant-a',
-  role: 'member',
-  token: 'sess-member-a40b7c92de',
-}
-
-/** The alive broker's wire after a round that tagged `probes` GET hops, with one planned denial replay. */
-async function aliveWire(t: TestContext, probes: number) {
-  const wire: string[] = []
-  const origin = await startJsonFixture(t, [MEMBER], ({ url }) => {
-    wire.push(url.pathname)
-    return url.pathname === '/api/reports/9' ? [403, { error: 'forbidden' }] : [200, { id: 7 }]
-  })
-  const log = new HostFactLog()
-  const recording = bindRecordedEvidence(log, loopbackBrokerSend(t, origin, [MEMBER], log))
-  const counters: string[] = []
-  const core = buildProveHostCore({
-    ...proveHostTestPorts(recording.evidence),
-    runId: 'run-probe-slot-arity',
-    targetOrigin: origin,
-    personas: loopbackPersonaInfos([MEMBER]),
-    send: recording.send,
-    onCounter: name => void counters.push(name),
-  })
-  const round = { args: {} }
-  const io = PROOF_ROUND_IO
-  const { state } = openRoundSandbox(core, 1, 1, round, new Set(), new Map(), [], io, null)
-  for (let i = 1; i <= probes; i += 1)
-    await dispatchExchange(core, state, 'member', { url: `/api/records/${i}`, role: 'probe' })
-  wire.length = 0
-  const port = memberAliveProbeOf(core, state)
-  if (port.kind !== 'bound') return assert.fail(port.kind)
-  const framingHeaders = framingHeadersOf({}, () => false)
-  const alive = { origin, pathAndQuery: '/api/me', credKey: 'member', timeoutMs: 5_000 }
-  const denied: DenialReplay = {
-    method: 'GET',
-    pathAndQuery: '/api/reports/9',
-    framingHeaders,
-    body: null,
-    deniedExchangeId: 'prior-denial',
-    denial: 'wire_403',
-    separatingSuperior: null,
-  }
-  const request = { ...brokeredReadRequest({ ...alive, framingHeaders }), completion: [denied] }
-  await port.send(request, new AbortController().signal)
-  return { wire, ambiguous: counters.includes(AMBIGUOUS_PROBE_SLOT_COUNTER) }
-}
-
-describe('RBAC alive broker over the probe slot', () => {
-  it('one read probe replays the planned denial; none or several send the alive read alone', async t => {
-    assert.deepEqual(await aliveWire(t, 1), {
-      wire: ['/api/me', '/api/reports/9'],
-      ambiguous: false,
-    })
-    assert.deepEqual(await aliveWire(t, 0), { wire: ['/api/me'], ambiguous: false })
-    assert.deepEqual(await aliveWire(t, 2), { wire: ['/api/me'], ambiguous: true })
   })
 })
 

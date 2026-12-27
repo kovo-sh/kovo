@@ -5,8 +5,7 @@
   "description": "R3-05 review bypass (C20-M1): a whitebox_guard premise with scope \"sibling\" (lattice effect mfa_or_reauth_factor) names the probing member's OWN app user id as targetSubject. The persona key (\"member_a\") differs from the app id (\"u_member3\"), so a persona-key self check admits it and a legitimate self-service MFA enrolment confirms as BFLA. The kernel must require a host-attested actorSubject that differs from the target and is not named by the probe request, and reject invalid_whitebox_guard_premise. WRU-K4c: a distinct admin holder (admin_k4c) is served one exact read member_a is forbidden pre-probe, so the actor's order below admin is wire-proved.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"

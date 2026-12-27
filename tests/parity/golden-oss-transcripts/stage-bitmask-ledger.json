@@ -346,10 +346,11 @@
       "severity": "medium",
       "blockingStages": [
         "S0",
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 2,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K3",
       "hasFixture": true
     },
     {
@@ -446,10 +447,11 @@
       "transport": "rest",
       "severity": "high",
       "blockingStages": [
-        "S1"
+        "S1",
+        "S4"
       ],
       "targetPhase": 2,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K3",
       "hasFixture": true
     },
     {

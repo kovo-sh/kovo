@@ -24,7 +24,6 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types.ts'
 import { authBypassRequestDifferential } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { canonicalJson } from '../src/server/kernel/support/json-leaves.ts'
-import { serializedState } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { mergeEditedLoginConfig } from '../src/server/boundary/custody/vault-login-config-merge.ts'
 import { loginRequestHeaders } from '../src/server/boundary/custody/vault-login-headers.ts'
 import { factRequestHeadersWithDeclaredRouting } from '../src/server/boundary/transport/broker-request-send.ts'
@@ -202,20 +201,6 @@ describe('kernel key folds keep own Object.prototype-named keys', () => {
     assert.equal(({} as Record<string, unknown>).polluted, undefined)
   })
 
-  test('canonicalPayload (serializedState): an own key is part of the serialized state', () => {
-    const fact = (responseJson: unknown) =>
-      buildEvidenceFactGraph({
-        exchanges: [
-          { exchangeId: 'x', seq: 0, method: 'GET', pathAndQuery: '/s', status: 200, responseJson },
-        ],
-      }).exchanges[0]!
-    for (const k of PROTO_NAMES) {
-      const state = serializedState(fact(JSON.parse(`{"a":1,"${k}":{"role":"admin"}}`)))
-      assert.ok(state.includes(`"${k}":{"role":"admin"}`), `${k}: ${state}`)
-      assert.notEqual(state, serializedState(fact({ a: 1 })), k)
-    }
-  })
-
   test('lowerHeaders (fact graph): own header names stay own, byte-exact, repeats still fail closed', () => {
     const graph = (requestHeaders: Record<string, string>) =>
       buildEvidenceFactGraph({
@@ -316,10 +301,8 @@ describe('non-kernel query / form decoders keep Object.prototype-named keys', ()
     const deps: RbacPremiseQueryDeps = {
       personas: [member],
       personaInfoOf: () => member,
-      credentialFingerprintOf: () => 'fp-member',
       roleWitnesses: { kind: 'unavailable', reason: 'no ledger in this test' },
       onCounter: () => undefined,
-      factLogSeqOf: () => null,
     }
     const ask = (target: string) =>
       queryRbacPremise(

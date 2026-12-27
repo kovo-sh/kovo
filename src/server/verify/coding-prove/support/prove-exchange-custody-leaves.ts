@@ -8,18 +8,11 @@
  *  - persona tenancy by configured host custody, never a persona-name guess ({@link derivePersonaTenancy});
  *  - broker-jar session secrets a response hands the client, never an identity anchor ({@link sessionSecretValuesOf}).
  */
-import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../../core/http/csrf-extract.ts'
-import {
-  decodeHtmlWireCharRefs,
-  htmlAttributeOf,
-  htmlFormScopes,
-  setCookieEntries,
-} from '../../../core/http/html-wire-codec.ts'
 import type { AuthenticatedPersona } from '../../../core/ports/surface-types.ts'
 import type { PersonaTenancy } from '../../../kernel/causal/neg-control.ts'
 import type { HostCanaryMintRecord } from '../../../kernel/index.ts'
 import type { MintRecordDraw } from '../../../kernel/support/formatted-canary-custody.ts'
-import { isNamedTenant, norm } from '../../inline/live-tenancy-baseline-helpers.ts'
+import { isNamedTenant } from '../../inline/live-tenancy-baseline-helpers.ts'
 import {
   ANONYMOUS_PERSONA,
   canonicalPersonaId,
@@ -240,47 +233,4 @@ export function derivePersonaTenancy(
   const owner = tenantCustodyOf(personaMap, ownerPersona)
   if (!owner.ok) return { ok: false, reason: owner.reason, persona: ownerPersona }
   return { ok: true, tenancy: actor.tenant === owner.tenant ? 'same_tenant' : 'cross_tenant' }
-}
-
-type SecretCarrier = {
-  readonly responseHeaders?: Readonly<Record<string, string>> | undefined
-  readonly responseBody?: string | undefined
-  readonly setCookies?: readonly string[] | undefined
-}
-
-/** Every value a response hands the client as a broker-jar session secret (normalized like custody anchors). */
-export function sessionSecretValuesOf(responses: Iterable<SecretCarrier>): ReadonlySet<string> {
-  const out = new Set<string>()
-  const add = (v: string | undefined): void => {
-    const n = norm(v)
-    if (n) out.add(n)
-  }
-  for (const r of responses) {
-    const headers = Object.entries(r.responseHeaders ?? {})
-    const cookieLines = [
-      ...(r.setCookies ?? []),
-      ...headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v),
-    ]
-    for (const line of cookieLines)
-      for (const entry of setCookieEntries(line))
-        for (const reading of [entry.join(','), ...entry]) {
-          const pair = reading.split(';', 1)[0] ?? ''
-          const eq = pair.indexOf('=')
-          const value = eq >= 0 ? pair.slice(eq + 1).trim() : ''
-          const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"')
-          add(quoted ? value.slice(1, -1) : value)
-        }
-    for (const [k, v] of headers) if (CSRF_RESPONSE_HEADER_NAMES.includes(k.toLowerCase())) add(v)
-    const body = r.responseBody ?? ''
-    if (!body) continue
-    const type = headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
-    const csrf = extractCsrfFromBody(type, body)
-    add(csrf?.value)
-    add(csrf?.formField?.value)
-    for (const scope of htmlFormScopes(body))
-      for (const t of scope.contents)
-        if (t.kind === 'tag' && t.name === 'input' && norm(htmlAttributeOf(t, 'type')) === 'hidden')
-          add(decodeHtmlWireCharRefs(htmlAttributeOf(t, 'value') ?? ''))
-  }
-  return out
 }

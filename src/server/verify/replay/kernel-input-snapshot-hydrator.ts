@@ -1,6 +1,6 @@
 /**
  * KIS hydrate (snapshot -> native kernel input): the exact inverse of capture (`kernel-input-snapshot.ts`) for the
- * kernel-relevant shape of the exchange families (flow canary, tenancy canary, intra-tenant RBAC), and of the families
+ * kernel-relevant shape of the exchange families (flow canary, tenancy canary), and of the families
  * whose capsule carries its kernel input verbatim (`causal_authz`, `header_contract`). The window stamps and
  * premises capture and hydrate share live here, so the two directions never drift.
  */
@@ -11,7 +11,6 @@ import type {
   FlowCanaryMint,
   HostCanaryMintRecord,
   IntraTenantRbacExchange,
-  IntraTenantRbacInput,
   TenancyCanaryExchange,
   TenancyCanaryInput,
   TenancyCanaryMode,
@@ -325,33 +324,11 @@ function hydrateOwnFkWitness(
   }
 }
 
-export function hydrateIntraTenantRbacInput(s: KernelInputSnapshotV1): IntraTenantRbacInput {
-  const c = s.claims,
-    { ex, probe, lists } = exchangeResolver(s)
-  const opt = <K extends string>(k: K, v: IntraTenantRbacExchange | undefined) =>
-    v ? ({ [k]: v } as Record<K, IntraTenantRbacExchange>) : {}
-  return {
-    probeExchange: probe,
-    ...(s.policyPremise ? { premise: s.policyPremise } : {}),
-    ...opt('privilegedControlExchange', ex(c.privilegedControl)),
-    ...opt('beforeReadExchange', ex(c.before)),
-    ...opt('afterReadExchange', ex(c.after)),
-    ...opt('capabilityUnlockBeforeExchange', ex(c.capabilityUnlockBefore)),
-    ...opt('capabilityUnlockAfterExchange', ex(c.capabilityUnlockAfter)),
-    ...lists,
-    ...(c.targetTenant ? { targetTenant: c.targetTenant } : {}),
-    ...(c.readbackMarker !== undefined ? { readbackMarker: c.readbackMarker } : {}),
-    ...(c.readbackField !== undefined ? { readbackField: c.readbackField } : {}),
-    ...(s.canaries.length > 0 ? { hostMintLedger: ledgerOfKisCanaries(s.canaries) } : {}),
-  }
-}
-
 /** Which replayable kernel family an exchange-fact oracle belongs to (`null`: no offline hydrator). */
-export type KisKernelFamily = 'flow_canary' | 'tenancy_canary' | 'access_control'
+export type KisKernelFamily = 'flow_canary' | 'tenancy_canary'
 export function kernelFamilyOf(oracle: KisOracle): KisKernelFamily | null {
   if (oracle === 'flow_canary') return 'flow_canary'
   if (oracle === 'tenancy_canary' || oracle === 'matrix_sweep') return 'tenancy_canary'
-  if (oracle === 'access_control' || oracle === 'intra_tenant_rbac_bfla') return 'access_control'
   return null
 }
 

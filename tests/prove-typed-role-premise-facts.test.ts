@@ -1,12 +1,12 @@
 /**
- * Rung-1 (<5s, `$0`, no network) pins for the typed `missing_role_restriction_premise` facts (c74 M1):
+ * Rung-1 (<5s, `$0`, no network) pins for the typed open-policy facts (`effect_policy_open`) (c74 M1):
  *   - write-denial witnesses dedupe into `METHOD <path template>` routes;
  *   - the RBAC settlement hands the same facts it renders into its hint (`facts` beside `hint`), so the
  *     `ProveRejectionDiff` witness and the hint never disagree.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { BoundKernel } from '../src/server/kernel/index.ts'
+import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { writeDenialFactsOf } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremiseGapFacts } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -17,7 +17,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
-const CODE = 'missing_role_restriction_premise'
+const CODE = 'effect_policy_open'
 
 const gap = (over: Partial<RolePremiseGapFacts>): RolePremiseGapFacts => ({
   kind: 'role_premise_gap',
@@ -27,12 +27,10 @@ const gap = (over: Partial<RolePremiseGapFacts>): RolePremiseGapFacts => ({
   probePersona: 'staff',
   probeServed: true,
   denialWitnessCount: 1,
-  unresolved: null,
   writeDenialWitnesses: 0,
   writeDenialRoutes: [],
   peerPivot: null,
   crossTenantPivot: null,
-  aliveProbe: { kind: 'not_probed' },
   ...over,
 })
 
@@ -80,29 +78,17 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
     { id: 'lead', tenant: 'tenant-a', role: 'owner' },
     { id: 'staff', tenant: 'tenant-a', role: 'member' },
   ]
-  const kernel = {
-    evaluateIntraTenantRbac: () => ({
-      confirmed: false,
-      rejectedBy: CODE,
-      reason: 'explicit role premise required',
-      oracleId: 'intra_tenant_rbac',
-    }),
-  } as unknown as BoundKernel
-
-  it('missing premise: typed facts beside the hint', async () => {
+  it('open policy: typed facts beside the hint', async () => {
     const out = await settleProveIntraTenantRbac(
       {
-        kernel,
+        kernel: createProveHostKernel(),
         personas,
         personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-        credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-        factLogSeqOf: () => null,
-        memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
         armIdentityOf: NO_ARM_IDENTITY,

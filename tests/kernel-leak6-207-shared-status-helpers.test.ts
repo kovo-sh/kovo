@@ -8,14 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import {
-  isHttp2xx,
-  isSubstantiveSuccess,
-  isSubstantiveVetoSuccess,
-  servesSubstantive,
-} from '../src/server/kernel/fact-graph/predicates.ts'
-import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { isHttp2xx } from '../src/server/kernel/fact-graph/predicates.ts'
 import { okReading } from '../src/server/kernel/support/protocol-state-arms-view.ts'
 import {
   foldStatus,
@@ -60,39 +53,4 @@ test('@kernel leak7 the fixed-polarity status readers are views of statusAdmitsO
     assert.equal(outcomeIsWholeOk(foldStatus(s)), statusAdmitsOk(s, 'credit'), String(s))
     assert.equal(isHttp2xx(s), statusAdmitsOk(s, 'veto'), String(s))
   }
-})
-
-test('@kernel leak7 servesSubstantive: a served 207 / 208 vetoes and never credits', () => {
-  const raw = (id: string, seq: number, status: number): RawFactExchangeInput => ({
-    exchangeId: id,
-    seq,
-    origin: 'http://127.0.0.1:4417',
-    method: 'GET',
-    pathAndQuery: `/api/docs/${id}`,
-    actorPersona: 'bob',
-    tenant: 'org-a',
-    role: 'owner',
-    status,
-    requestHeaders: { cookie: 'sid=bob' },
-    attestedAuthHeaders: ['cookie'],
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify({ id, parentId: 'fld_9z' }),
-    responseJson: { id, parentId: 'fld_9z' },
-  })
-  const xs = [raw('d200', 1, 200), raw('d207', 2, 207), raw('d208', 3, 208), raw('d403', 4, 403)]
-  const g = buildEvidenceFactGraph({ exchanges: xs })
-  assert.ok(g.integrity.ok)
-  const read = (id: string) => {
-    const f = g.exchangesById.get(id)
-    assert.ok(f, id)
-    return {
-      credit: servesSubstantive(f, 'credit'),
-      veto: servesSubstantive(f, 'veto'),
-      legacy: [isSubstantiveSuccess(f), isSubstantiveVetoSuccess(f)],
-    }
-  }
-  assert.deepEqual(read('d200'), { credit: true, veto: true, legacy: [true, true] })
-  for (const id of ['d207', 'd208'])
-    assert.deepEqual(read(id), { credit: false, veto: true, legacy: [false, true] }, id)
-  assert.deepEqual(read('d403'), { credit: false, veto: false, legacy: [false, false] })
 })

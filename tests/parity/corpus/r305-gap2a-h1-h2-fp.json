@@ -11,7 +11,7 @@
       "src/server/kernel/causal/evaluator.ts",
       "src/server/kernel/causal/evaluator-helpers.ts",
       "src/server/kernel/support/typed-outcome.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "idor",

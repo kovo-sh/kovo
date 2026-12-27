@@ -5,7 +5,7 @@
   "description": "K4 DJ-VIS S2 rejecting FP (R3-05 CE-7 follow-up: a readback URL with no query string is no unfiltered premise). A member's bare-204 REST DELETE of a background task (whitebox_guard premise, admin-only delete, disposable-twin control) is read back through the admin's collection reads of a view scoped by a path segment (no `?`). The target row is stable over the quiet null step (V(target) is empty) while a sibling row ticks `updated_at` and the envelope clock ticks: the collection is not quiescent. After the no-op DELETE the target is gone: it left the path-filtered view on its own state transition. The prior `unfiltered` carve-out (GET without `?`) verified this removal slot delta and lifted the twin ban; the kernel must refute (slot_delta_not_isolated) and keep invalid_privileged_control. Clean twin (k4Pin.cleanTwin: no row or envelope leaf ticks, a quiescent collection) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-slot-delta.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

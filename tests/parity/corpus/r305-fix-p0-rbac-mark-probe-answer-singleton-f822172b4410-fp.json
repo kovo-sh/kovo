@@ -5,8 +5,7 @@
   "description": "R3-05 fix-forward (post-merge P0s 44ab7692f3 / b17b63337e; intra_tenant_rbac_bfla): the member PATCH of record 42 is refused as a change, and the app records the refused submission in a nested lastAttempt singleton beside a form slot. The probe's own host-ok 200 JSON echoes that queued summary under the template-slot id, and the owner readback mirrors it, so the oracle's probe-answer witness (probeAnswersWrite) held. That witness only exempts the probe from reader isolation: on the probe-bound path (no host readbackField) the marker binds only through the target-record rule, and a nested singleton never states the target's own identity, so the binding fails closed (missing_readback_field). answerWitnessPins replay the oracle-level FP and a probe-bound keyed-member-record clean twin that still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

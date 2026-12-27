@@ -6,8 +6,7 @@
   "description": "R3-05 independent review #4 pin for QA-4C9322568-FLUSH1-DUP-QUERY-KEYS: in tenancy-secondary-fk.ts, hasUnambiguousBody previously inspected raw JSON and application/x-www-form-urlencoded bodies only, skipping multipart/form-data envelopes and nested JSON container fields. A GraphQL multipart upload whose operations part carries a repeated JSON operation key decodes last-wins in the protocol codec to an authenticated mutation's operationKey while executing the first-wins public operation on a clean-twin server, allowing a clean single-key anonymous 401 on the authenticated mutation to falsely credit missing_same_operation_anon_control. Companion hardening in the same review enforces multipart duplicate/case/PHP/bracket part-name and nested JSON container checks across tenancy-secondary-fk.ts, intra-tenant-rbac-premises.ts, and intra-tenant-rbac.ts; requires non-REST sameBasePath and media-type essence parity on secondary-FK anonymous controls and markerSwapControl; binds collection_read_gate readbacks symmetrically with sameSealedBody in verifyDynamicReadback; and enforces transport parity plus unambiguous query strings on peer org-delete privileged controls. Replayed by tests/kernel-dup-query-key-class-flush.test.ts: the repeated-key multipart upload rejects missing_same_operation_anon_control while its single-key clean multipart twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts"
     ],

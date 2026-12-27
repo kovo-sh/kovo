@@ -5,9 +5,8 @@
  "description": "R3-05 independent review rejecting FP pins (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity; FIX-C10V9-RBAC-SERIAL-ID-AND-HTML-ALIVE): (1) id-free HTML memberAlive record-binding must require a sealed, non-echoed, peer-injective self read rather than veto-only custodyRows (rejects request-echoed search reads, shared non-injective lists, and addressed unrelated resources); (2) stableMarkupAliveIds must require a genuine distinct-credential non-redirect same-framing peer (rejects same-credential spoofed peers, redirect-header 200 peers, and mismatched non-credential framing peers); (3) single-digit serial entity ids must still fail closed on attacker-minted subject-id fields (member_id/user_id) and single-digit attested actor custody in probe payloads. Includes a clean twin TP.",
  "covers": {
   "files": [
-   "src/server/kernel/oracles/intra-tenant-rbac.ts",
-   "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
-  ],
+   "src/server/kernel/authz/wire-rbac-core.ts"
+ ],
   "classes": [
    "bfla",
    "authorization"

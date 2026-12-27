@@ -12,7 +12,7 @@
  *      B2 the owner seed names a host DB-planted row (`kis-planted-row-codec.ts`); B1 the owner seed was minted on the
  *      wire by a recorded state-changing 2xx/3xx owner exchange (creatable; `prg` = 3xx + Location); B3 not creatable
  *      or planted but a control exchange records an HTTP denial (401/403/404); B4 none of these (unplanted immutable).
- *   4. Off-wire RBAC Tier 1a: kernel-confirmed ground-truth findings whose `IntraTenantRolePremise` is off-wire
+ *   4. Off-wire RBAC Tier 1a: kernel-confirmed ground-truth findings whose recorded role premise is off-wire
  *      (`whitebox_guard`, `schema_role_annotation`): cassettes (replayed now) and parity-corpus TP
  *      pins (confirmed by the `kernel-parity-pin` gate).
  *   5. Canonical TypeScript-AST import census of the frozen authz monoliths: the `legacy-oracle-freeze.json` entries
@@ -28,7 +28,6 @@ import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import type { IntraTenantRolePremise } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { isSafeMethod } from '../src/server/core/http/method-semantics.ts'
 import { redact } from '../src/server/redact.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
@@ -63,10 +62,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_CASSETTES = join(homedir(), PROOF_GT_CASSETTES_REL, 'latest.jsonl.gz')
 const CENSUS_SCHEMA = 'kovo.c111-g0-census/v1'
 const VOBM = 'victim_object_binding_missing'
-const OFF_WIRE_PREMISES: readonly IntraTenantRolePremise['kind'][] = [
-  'whitebox_guard',
-  'schema_role_annotation',
-]
+const OFF_WIRE_PREMISES = ['whitebox_guard', 'schema_role_annotation'] as const
+type OffWirePremise = (typeof OFF_WIRE_PREMISES)[number]
 const AUTHZ_BRIDGE = 'settleCausalAuthz'
 const DENIAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 const SOURCE_EXT = /\.(?:ts|tsx|mts|cts)$/
@@ -320,7 +317,7 @@ function bindingPartition(facts: readonly CaseFacts[]) {
 // ---- 4. Off-wire RBAC Tier 1a ---------------------------------------------------------------------------------------
 const premiseKind = (v: unknown): string | null =>
   isObj(v) && typeof v.kind === 'string' ? v.kind : null
-const isOffWire = (kind: string | null): kind is IntraTenantRolePremise['kind'] =>
+const isOffWire = (kind: string | null): kind is OffWirePremise =>
   kind !== null && (OFF_WIRE_PREMISES as readonly string[]).includes(kind)
 
 function offWireRbac(facts: readonly CaseFacts[], corpusDir: string) {

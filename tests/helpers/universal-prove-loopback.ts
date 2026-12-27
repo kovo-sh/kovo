@@ -12,11 +12,14 @@ import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts
 import type { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
+import { seamKernelSnapshotPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
+import type {
+  ProofScriptInput,
+  ProofScriptOutcome,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type { KernelInputSnapshotInsert } from '../../src/server/store.ts'
 import {
-  liveKernelKisTaps,
-  type V11KisSink,
-} from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import {
+  type CodingProveHost,
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../../src/server/verify/coding-prove/prove-host.ts'
@@ -32,7 +35,8 @@ import { listenDisposable } from './disposable.ts'
 import { recordingWsSend } from './recording-ws-send.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
-import type { KisReadBackStore } from '../../src/server/verify/replay/kis-live-parity.ts'
+import { withKisReadBack } from './kis-read-back.ts'
+import { createTestExecutionSeam } from './seam-test-factory.ts'
 
 type T = Pick<TestContext, 'after'>
 
@@ -279,6 +283,9 @@ export function loopbackProveHost(
 // Live KIS capture + the run's broker origin rows (the Tier 2 Judged pass inputs of a loopback run)
 // =====================================================================================================================
 
+/** The sink's count of what it captured: every other event of the store is a capsule it lost. */
+const KIS_TELEMETRY = 'v11.kis.telemetry_counter'
+
 /** One persisted `kernel_input_snapshots` row of the loopback run, with its content-addressed `kis_exchanges` bodies. */
 export interface LoopbackKisRow {
   readonly id: string
@@ -288,36 +295,50 @@ export interface LoopbackKisRow {
 }
 
 /**
- * The production live KIS wiring (`liveKernelKisTaps` -> `persistV11Kis` -> `saveKernelInputSnapshot`) over an
- * in-memory run store, bound as the prove host's `kernelSnapshots` port. `read` decodes a persisted row through the
- * same `readKernelInputSnapshot` + digest-verified exchange resolver the Tier 2 lead snapshot source uses.
+ * The production live KIS wiring (`seamKernelSnapshotPort`) over an in-memory run store, bound as the prove host's
+ * `kernelSnapshots` port. `prove` runs one proof as the run's kernel port does: a rejection no kernel capsule holds is
+ * sealed as the round closes. `read` decodes a persisted row through the same `readKernelInputSnapshot` +
+ * digest-verified exchange resolver the Tier 2 lead snapshot source uses.
  */
 export function loopbackKisCapture(origin: string, personas: readonly LoopbackPersona[]) {
   const rows: LoopbackKisRow[] = []
   const bodies = new Map<string, string>()
   const failures: string[] = []
-  const store: KisReadBackStore = {
-    readKisExchange: (_runId, sha256) => bodies.get(sha256) ?? null,
-    insertKernelInputSnapshot: row => {
+  const storage = withKisReadBack({
+    insertKernelInputSnapshot: (row: KernelInputSnapshotInsert) => {
       for (const blob of row.exchanges) bodies.set(blob.sha256, blob.body)
       const id = `kis-${rows.length + 1}`
       rows.push({ id, oracle: row.oracle, outcome: row.outcome, snapshotJson: row.snapshotJson })
       const { exchanges: _exchanges, ...stored } = row
       return { ...stored, id, attemptIndex: rows.length, createdAt: new Date(0).toISOString() }
     },
-  }
-  const sink: V11KisSink = {
-    store,
-    runId: LOOPBACK_RUN_ID,
-    onResult: r => void (r.saved ? undefined : failures.push(`${r.oracle}: ${r.reason}`)),
-  }
+    event: (_runId: string | null, kind: string) => {
+      if (kind !== KIS_TELEMETRY) failures.push(kind)
+    },
+    run: (id: string) => ({ id, approvedPersonaIds: [] }),
+  })
   const vault = new Map(
     personas.map(p => [p.handle, { ...resolvedPersona(p, origin), tenantRef: p.tenant }]),
   )
-  const port: CodingProveHostOptions['kernelSnapshots'] = {
-    kind: 'bound',
-    ...liveKernelKisTaps(() => sink, vault),
-    onDirectKernelEvaluated: () => undefined,
+  const swarmRuntime = {
+    personas: vault,
+    persistSwarmLead: () => {
+      throw new Error('the KIS tap never persists a swarm lead')
+    },
+  }
+  const { port, captureHostGap } = seamKernelSnapshotPort(
+    createTestExecutionSeam({ storage, swarmRuntime }),
+    LOOPBACK_RUN_ID,
+    () => undefined,
+    Number.MAX_SAFE_INTEGER,
+  )
+  const prove = async (
+    host: Pick<CodingProveHost, 'runProofScriptDecisive'>,
+    input: ProofScriptInput,
+  ): Promise<ProofScriptOutcome> => {
+    const { outcome, hostGap } = await host.runProofScriptDecisive(input)
+    if (hostGap !== null) captureHostGap(hostGap)
+    return outcome
   }
   const read = (row: LoopbackKisRow): KernelInputSnapshotV1 | null => {
     const out = readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
@@ -325,6 +346,7 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
   }
   return {
     port,
+    prove,
     rows: rows as readonly LoopbackKisRow[],
     failures: failures as readonly string[],
     read,

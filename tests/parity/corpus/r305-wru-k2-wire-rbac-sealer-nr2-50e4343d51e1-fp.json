@@ -5,10 +5,7 @@
   "description": "R3-05 independent review rejecting clean-twin FP pin (wru-k2 wire role-order sealer). The app treats `member` and `editor` as equal peers; the capability lattice is silent between them. Variant over the c114 equal-peer pin: the witness arms are interleaved in host order (the actor's third-object denial precedes the peer's own-object edit) and every object-addressed request carries an extra non-id query slot, so the equal-tier witness must bind through the object-elided operation key, not a route template or one fixed arm order. A ladder rank never orders two personas the wire shows as peers.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/request-subject-ids.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

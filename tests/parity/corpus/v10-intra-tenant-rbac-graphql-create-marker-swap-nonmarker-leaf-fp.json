@@ -5,7 +5,7 @@
   "description": "The owner control differs from the member probe in a NON-marker argument leaf (scope), so it is a different concrete operation and never a marker-swap twin. Rejected with `invalid_privileged_control` (R3-05 bypass variant).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

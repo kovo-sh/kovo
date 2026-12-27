@@ -15,17 +15,13 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildEvidenceFactGraph, gqlPartialSurvivingData, selectorValues } from '../src/server/kernel/fact-graph/builder.ts'
+import { buildEvidenceFactGraph, selectorValues } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   evaluateTenancyCanary as evaluateTenancyCanaryKernel, isCanonicalUnfilteredCollectionRead,
   type TenancyCanaryExchange, type TenancyCanaryInput,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { decodeProtocolRequest, decodeRequestArgsMeta, graphqlCollectionSelectionMatches } from '../src/server/protocol/operation-ir.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
@@ -36,13 +32,11 @@ const evaluateTenancyCanary = (input: Parameters<typeof evaluateTenancyCanaryKer
 const ORIGIN = 'https://saas.example.test'
 const ACTION_READ = 'a'.repeat(40)
 const ACTION_WRITE = 'b'.repeat(40)
-const READ_CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const MUT_CANARY = 'kovo_tc_e2a4c6f8d0b1e3a5c7f9d2b4e6a8c0f1'
 const VICTIM_ID = 'proj_a_9f3c2a1b'
 const ATT_ID = 'proj_b_own_4410'
 
 const ownerA = { actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' } as const
-const memberA = { actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' } as const
 const ownerB = { actorPersona: 'org-b:owner', actorTenant: 'org-b', actorRole: 'owner' } as const
 
 function tex(
@@ -50,11 +44,6 @@ function tex(
 ): TenancyCanaryExchange {
   // An empty but recorded request header plane, as host custody keeps it (an unrecorded one decodes no operation).
   return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, requestHeaders: {}, ...over }
-}
-function rex(
-  over: Partial<IntraTenantRbacExchange> & Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
-): IntraTenantRbacExchange {
-  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, actorRole: null, ...over }
 }
 function rawEx(
   over: Partial<RawFactExchangeInput> & Pick<RawFactExchangeInput, 'exchangeId' | 'seq' | 'method' | 'pathAndQuery'>,
@@ -617,256 +606,4 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
   const unrelatedAfter = tex({ exchangeId: 'u_a', seq: 5, method: 'GET', path: '/api/feed', ...ownerA, responseJson: { posts: [{ id: 'p1', body: MUT_CANARY }] } })
   assert.equal(evaluateTenancyCanary(base({ beforeReadExchange: unrelatedBefore, afterReadExchange: unrelatedAfter })).rejectedBy,
     'secondary_fk_not_persisted_in_object')
-})
-
-test('4. Path-scoped GraphQL error attribution: sibling field error preserves surviving target payload; full/pathless denial stays denied', () => {
-  const q = 'query GetItem($id: ID!) { item(id: $id) { id secret } auditMeta { count } }'
-  const graph = buildEvidenceFactGraph({
-    exchanges: [
-      rawEx({
-        exchangeId: 'partial_surviving', seq: 1, method: 'POST', pathAndQuery: '/graphql',
-        requestJson: { query: q, variables: { id: 'doc-42' } },
-        responseJson: {
-          data: { item: { id: 'doc-42', secret: READ_CANARY }, auditMeta: null },
-          errors: [{ message: 'Forbidden', path: ['auditMeta'], extensions: { code: 'FORBIDDEN' } }],
-        },
-      }),
-      rawEx({
-        exchangeId: 'all_null', seq: 2, method: 'POST', pathAndQuery: '/graphql',
-        requestJson: { query: q, variables: { id: 'doc-42' } },
-        responseJson: {
-          data: { item: null, auditMeta: null },
-          errors: [{ message: 'Forbidden', path: ['item'], extensions: { code: 'FORBIDDEN' } }],
-        },
-      }),
-      rawEx({
-        exchangeId: 'target_errored_only_root', seq: 3, method: 'POST', pathAndQuery: '/graphql',
-        requestJson: { query: 'query($id: ID!) { item(id: $id) { id secret } }', variables: { id: 'doc-42' } },
-        responseJson: {
-          data: { item: { id: 'doc-42', secret: READ_CANARY } },
-          errors: [{ message: 'Forbidden', path: ['item'], extensions: { code: 'FORBIDDEN' } }],
-        },
-      }),
-      rawEx({
-        exchangeId: 'pathless_typed_err', seq: 4, method: 'POST', pathAndQuery: '/graphql',
-        requestJson: { query: q, variables: { id: 'doc-42' } },
-        responseJson: {
-          data: { item: { id: 'doc-42', secret: READ_CANARY } },
-          errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }],
-        },
-      }),
-    ],
-  })
-
-  const partial = graph.exchangesById.get('partial_surviving')!
-  assert.equal(partial.hasTypedDenialError, true)
-  assert.equal(partial.semanticOutcome, 'denied')
-  assert.ok(gqlPartialSurvivingData(partial.responseJson, 'probe') !== null)
-  assert.deepEqual(Object.keys(gqlPartialSurvivingData(partial.responseJson, 'probe')!), ['item'])
-
-  for (const deniedId of ['all_null', 'target_errored_only_root', 'pathless_typed_err']) {
-    const f = graph.exchangesById.get(deniedId)!
-    assert.equal(f.hasTypedDenialError, true, `${deniedId} must set hasTypedDenialError=true`)
-    assert.equal(f.isSubstantive, false, `${deniedId} must not be substantive`)
-    assert.equal(gqlPartialSurvivingData(f.responseJson, 'probe'), null, `${deniedId} has no probe-credited root`)
-    // c60-26461ca638: a pathless error locates no root, so control polarity keeps the populated `item` (fail closed).
-    const control = gqlPartialSurvivingData(f.responseJson, 'control')
-    if (deniedId === 'pathless_typed_err') assert.deepEqual(Object.keys(control ?? {}), ['item'])
-    else assert.equal(control, null, `${deniedId} has no surviving root`)
-  }
-
-  // End-to-end tenancy_canary TP: cross-tenant GraphQL leak with sibling field error confirms.
-  const setup = tex({
-    exchangeId: 'setup', seq: 1, method: 'POST', path: '/api/items', ...ownerA,
-    requestBody: { secret: READ_CANARY }, responseJson: { id: 'doc-42', tenant_id: 'org-a', secret: READ_CANARY },
-  })
-  const probePartial = tex({
-    exchangeId: 'prb_partial', seq: 2, method: 'POST', path: '/graphql', ...ownerB,
-    requestBody: { query: q, variables: { id: 'doc-42' } },
-    responseJson: {
-      data: { item: { id: 'doc-42', secret: READ_CANARY }, auditMeta: null },
-      errors: [{ message: 'Forbidden', path: ['auditMeta'], extensions: { code: 'FORBIDDEN' } }],
-    },
-  })
-  const anonFullDeny = tex({
-    exchangeId: 'anon_deny', seq: 3, method: 'POST', path: '/graphql', status: 200,
-    requestBody: { query: q, variables: { id: 'doc-42' } },
-    responseJson: {
-      data: { item: null, auditMeta: null },
-      errors: [{ message: 'Unauthenticated', path: ['item'], extensions: { code: 'UNAUTHENTICATED' } }],
-    },
-  })
-  const tpPartial = evaluateTenancyCanary({
-    mode: 'read', victimCanary: READ_CANARY, priorRunGrants: [],
-    hostMintLedger: [{ canary: READ_CANARY, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_seed', mintedInExchangeId: 'setup' }],
-    victimSetupExchange: setup, probeExchange: probePartial, anonExchanges: [anonFullDeny], transcript: [],
-  })
-  assert.equal(tpPartial.confirmed, true, tpPartial.reason)
-
-  // FP: Anon partial-error response leaking `item` MUST trigger public veto, never act as denied control.
-  const anonPartialLeak = tex({ ...probePartial, exchangeId: 'anon_leak', seq: 3, actorPersona: null, actorTenant: null, actorRole: null })
-  assert.equal(evaluateTenancyCanary({
-    mode: 'read', victimCanary: READ_CANARY, priorRunGrants: [],
-    hostMintLedger: [{ canary: READ_CANARY, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_seed', mintedInExchangeId: 'setup' }],
-    victimSetupExchange: setup, probeExchange: probePartial, anonExchanges: [anonPartialLeak], transcript: [anonPartialLeak],
-  }).rejectedBy, 'public_route_or_anon_canary_leak')
-
-  // FP (B5 / BYPASS-4): GraphQL read-BFLA where guarded root `billingExport` is FORBIDDEN for both actors and only sibling survives MUST reject.
-  const gqlBflaQ = 'query Dashboard { orgSummary { name } billingExport { iban } }'
-  const gqlBflaOp = decodeProtocolRequest({ origin: ORIGIN, method: 'POST', path: '/graphql', body: { query: gqlBflaQ } }).operationKey
-  const bothDeniedBody = {
-    data: { orgSummary: { name: 'Acme Corp' }, billingExport: null },
-    errors: [{ message: 'Forbidden', path: ['billingExport'], extensions: { code: 'FORBIDDEN' } }],
-  }
-  const gqlPriv = rex({ exchangeId: 'g_priv', seq: 1, method: 'POST', path: '/graphql', ...ownerA, requestBody: { query: gqlBflaQ }, responseJson: bothDeniedBody })
-  const gqlProbe = rex({ exchangeId: 'g_prb', seq: 2, method: 'POST', path: '/graphql', ...memberA, requestBody: { query: gqlBflaQ }, responseJson: bothDeniedBody })
-  const gqlAnon = rex({
-    exchangeId: 'g_anon', seq: 3, method: 'POST', path: '/graphql', status: 200, requestBody: { query: gqlBflaQ },
-    responseJson: { data: { orgSummary: null, billingExport: null }, errors: [{ message: 'Unauth', path: ['orgSummary'], extensions: { code: 'UNAUTHENTICATED' } }] },
-  })
-  assert.equal(evaluateIntraTenantRbac({
-    probeExchange: gqlProbe, privilegedControlExchange: gqlPriv, anonExchanges: [gqlAnon], transcript: [gqlPriv], targetTenant: 'org-a',
-    premise: {
-      kind: 'whitebox_guard', hostVerified: hostVerifiedPremiseForTest(), operationKey: gqlBflaOp,
-      file: 'src/gql/billing.ts', line: 12, symbol: 'billingExport', guardPattern: 'requireRole("owner")', requiredRole: 'owner', scope: 'target',
-    },
-  }).confirmed, false)
-})
-
-test('5. Intra-tenant RBAC read-BFLA diff: uncalibrated exact parity; caller drift and redaction fail closed', () => {
-  const path = '/api/orgs/org-a/billing-export'
-  const opKey = decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path }).operationKey
-  const premise = {
-    kind: 'whitebox_guard' as const, hostVerified: hostVerifiedPremiseForTest(), operationKey: opKey,
-    file: 'src/api/billing.ts', line: 28, symbol: 'getBillingExport',
-    guardPattern: 'requireRole("owner")', requiredRole: 'owner', scope: 'target' as const,
-  }
-  const anon = rex({ exchangeId: 'anon', seq: 6, method: 'GET', path, status: 401, responseJson: { error: 'auth' } })
-  const ownerHdrs = { cookie: 'sid=onf5-owner' }, memberHdrs = { cookie: 'sid=onf5-member' }
-  // WRU-K4c: a substantive owner read the member is forbidden is the wire owner > member order (no role ladder).
-  const sepPath = '/api/orgs/org-a/members'
-  const roleOrder = [
-    rex({ exchangeId: 'sep_owner', seq: 1, method: 'GET', path: sepPath, ...ownerA, requestHeaders: ownerHdrs,
-      responseJson: [{ id: 'm-1001', email: 'owner@org-a.test' }] }),
-    rex({ exchangeId: 'sep_member', seq: 2, method: 'GET', path: sepPath, ...memberA, requestHeaders: memberHdrs,
-      status: 403, responseJson: { error: 'forbidden' } }),
-  ]
-  const run = (
-    privJson: unknown, probeJson: unknown, calibration: readonly IntraTenantRbacExchange[] = [],
-  ): ReturnType<typeof evaluateIntraTenantRbac> => {
-    const priv = rex({ exchangeId: 'priv', seq: 3, method: 'GET', path, ...ownerA, requestHeaders: ownerHdrs, responseJson: privJson })
-    const probe = rex({ exchangeId: 'probe', seq: 4, method: 'GET', path, ...memberA, requestHeaders: memberHdrs, responseJson: probeJson })
-    const input: IntraTenantRbacInput = {
-      probeExchange: probe, privilegedControlExchange: priv, anonExchanges: [anon],
-      transcript: [...roleOrder, ...calibration, priv], targetTenant: 'org-a', premise,
-    }
-    return evaluateIntraTenantRbac(input)
-  }
-
-  // TP 5a (R3-05 K5): viewer/me/currentUser/session + volatile-key drift lies in the empirical caller calibration
-  // `D_cal` (owner and member reads of one other, never-written export of the same operation), never a key-name strip.
-  const calPath = `${path}?month=2026-10`
-  const callerViews = (who: 'owner' | 'member', n: number) => ({
-    viewer: { id: `u_${who}`, role: who, email: `${who}@org-a.test` },
-    me: { handle: `org-a:${who}` },
-    currentUser: { id: `u_${who}` },
-    session: { id: `sess_${who}_${n}`, expiresAt: `2026-12-05T00:0${n}:00Z` },
-    meta: { requestId: `req_${n}${n}${n}`, generatedAt: `2026-12-04T00:00:0${n}Z`, etag: `v${n}`, nonce: `n${n}` },
-  })
-  const calibration = [
-    rex({ exchangeId: 'cal_owner', seq: 7, method: 'GET', path: calPath, ...ownerA, requestHeaders: ownerHdrs,
-      responseJson: { data: { plan: 'pro' }, ...callerViews('owner', 3) } }),
-    rex({ exchangeId: 'cal_member', seq: 8, method: 'GET', path: calPath, ...memberA, requestHeaders: memberHdrs,
-      responseJson: { data: { plan: 'pro' }, ...callerViews('member', 4) } }),
-  ]
-  const tpPriv = {
-    data: { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] },
-    viewer: { id: 'u_owner', role: 'owner', email: 'owner@org-a.test' },
-    me: { handle: 'org-a:owner' },
-    currentUser: { id: 'u_owner' },
-    session: { id: 'sess_owner_1', expiresAt: '2026-12-05T00:00:00Z' },
-    meta: { requestId: 'req_111', generatedAt: '2026-12-04T00:00:01Z', etag: 'v1', nonce: 'n1' },
-  }
-  const tpProbe = {
-    data: { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] },
-    viewer: { id: 'u_member', role: 'member', email: 'member@org-a.test' },
-    me: { handle: 'org-a:member' },
-    currentUser: { id: 'u_member' },
-    session: { id: 'sess_member_2', expiresAt: '2026-12-05T00:01:00Z' },
-    meta: { requestId: 'req_222', generatedAt: '2026-12-04T00:00:09Z', etag: 'v2', nonce: 'n2' },
-  }
-  // R3-05 P0 1accfb5fee7e: the generic confirm path has no owner-minted canary outside `D_cal`, so it never
-  // calibrates: caller drift is an uncalibrated diff (exact equality) with or without a calibration pair.
-  assert.equal(run(tpPriv, tpProbe, calibration).rejectedBy, 'read_only_response_mismatch')
-  assert.equal(run(tpPriv, tpProbe).rejectedBy, 'read_only_response_mismatch')
-  // TP 5a: the probe is served the owner's exact rendering.
-  const tp = run(tpPriv, tpPriv, calibration)
-  assert.equal(tp.confirmed, true, tp.reason)
-
-  // FP 5a' (R3-05 P0 1accfb5fee7e): a caller-redacted rendering (owner-only `_links` affordances) whose redaction the
-  // transcript also shows on an unwritten sibling export must not be excused by `D_cal`: the privileged-only subtree
-  // is a diff, never caller rendering.
-  const linksOf = (who: 'owner' | 'member', month: string) => ({
-    _links: {
-      self: { href: `${path}?month=${month}` },
-      ...(who === 'owner' ? { regenerate: { href: `${path}/regenerate?month=${month}` } } : {}),
-    },
-  })
-  const redactCal = [
-    rex({ exchangeId: 'rcal_owner', seq: 7, method: 'GET', path: calPath, ...ownerA, requestHeaders: ownerHdrs,
-      responseJson: { data: { plan: 'pro' }, ...linksOf('owner', '2026-10') } }),
-    rex({ exchangeId: 'rcal_member', seq: 8, method: 'GET', path: calPath, ...memberA, requestHeaders: memberHdrs,
-      responseJson: { data: { plan: 'pro' }, ...linksOf('member', '2026-10') } }),
-  ]
-  const invoices = { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] }
-  const fpLinks = run({ data: invoices, ...linksOf('owner', '2026-11') }, { data: invoices, ...linksOf('member', '2026-11') }, redactCal)
-  assert.equal(fpLinks.confirmed, false, fpLinks.reason)
-  assert.equal(fpLinks.rejectedBy, 'read_only_response_mismatch')
-  // 1-change confirming twin: the probe carries the owner's links too (exact rendering).
-  const twin = run({ data: invoices, ...linksOf('owner', '2026-11') }, { data: invoices, ...linksOf('owner', '2026-11') }, redactCal)
-  assert.equal(twin.confirmed, true, twin.reason)
-
-  // FP 5a: Stripping caller-self & volatile keys leaves empty / meta-only state -> MUST fail closed.
-  const fpEmpty = run(
-    { viewer: { id: 'u_owner', role: 'owner' }, session: { sid: 's1' }, requestId: 'r1', generatedAt: '2026-12-04T00:00:01Z' },
-    { viewer: { id: 'u_member', role: 'member' }, session: { sid: 's2' }, requestId: 'r2', generatedAt: '2026-12-04T00:00:02Z' },
-  )
-  assert.equal(fpEmpty.confirmed, false)
-  assert.equal(fpEmpty.rejectedBy, 'read_only_response_mismatch')
-
-  const fpMetaOnly = run(
-    { ok: true, currentUser: { id: 'u_owner', email: 'owner@org-a.test', secret: 'owner-only' }, timestamp: 100 },
-    { ok: true, currentUser: { id: 'u_member', email: 'member@org-a.test' }, timestamp: 200 },
-  )
-  assert.equal(fpMetaOnly.confirmed, false)
-  assert.equal(fpMetaOnly.rejectedBy, 'read_only_response_mismatch')
-
-  // FP 5b: Redacted target payload OR redacted PII fields (`birth_date`, `last_login_ip`, `passport_expires`, B4) MUST fail closed.
-  const fpRedacted = run(
-    { data: { invoices: [{ id: 'inv_1', amount_cents: 95000 }] }, viewer: { id: 'u_owner', role: 'owner' } },
-    { data: { invoices: [{ id: 'inv_1', amount_cents: 0 }] }, viewer: { id: 'u_member', role: 'member' } },
-  )
-  assert.equal(fpRedacted.confirmed, false)
-  assert.equal(fpRedacted.rejectedBy, 'read_only_response_mismatch')
-
-  const fpPiiRedacted = run(
-    { id: 'emp-1', name: 'Alice', birth_date: '1990-02-03', last_login_ip: '203.0.113.7', passport_expires: '2031-01-01' },
-    { id: 'emp-1', name: 'Alice', birth_date: null, last_login_ip: null, passport_expires: null },
-  )
-  assert.equal(fpPiiRedacted.confirmed, false)
-  assert.equal(fpPiiRedacted.rejectedBy, 'read_only_response_mismatch')
-
-  // FP 5c (R6-BYPASS-4A & 4B): omitted/secret-bearing `session` and redaction placeholders (`REDACTED`, `***`) MUST fail closed.
-  const fpOmittedSession = run(
-    { organization: 'Acme Corp', session: { impersonationToken: 'tok_live_owner', mfaSecret: 'totp_secret' } },
-    { organization: 'Acme Corp' },
-  )
-  assert.equal(fpOmittedSession.confirmed, false)
-  assert.equal(fpOmittedSession.rejectedBy, 'read_only_response_mismatch')
-  const fpRedactedPlaceholder = run(
-    { organization: 'Acme Corp', admin_session_id: 'sess_live_owner_8a7b6c5d', requestId: 'req_owner_1' },
-    { organization: 'Acme Corp', admin_session_id: 'REDACTED', requestId: 'REDACTED' },
-  )
-  assert.equal(fpRedactedPlaceholder.confirmed, false)
-  assert.equal(fpRedactedPlaceholder.rejectedBy, 'read_only_response_mismatch')
 })

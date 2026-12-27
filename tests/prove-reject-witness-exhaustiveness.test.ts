@@ -182,12 +182,10 @@ const roleGap: RolePremiseGapFacts = {
   probePersona: 'member',
   probeServed: true,
   denialWitnessCount: 1,
-  unresolved: null,
   writeDenialWitnesses: 1,
   writeDenialRoutes: ['DELETE T/keys/{id}'],
   peerPivot: { route: 'T/keys', mode: 'write', peers: ['carol'] },
   crossTenantPivot: null,
-  aliveProbe: { kind: 'not_probed' },
 }
 
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)

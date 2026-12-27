@@ -13,9 +13,6 @@ import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exch
 import type { WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import type {
   IntraTenantRbacExchange,
-  IntraTenantRbacInput,
-  IntraTenantRbacVerdict,
-  IntraTenantRolePremise,
   TenancyCanaryExchange,
   TenancyCanaryInput,
   TenancyCanaryVerdict,
@@ -97,7 +94,6 @@ export {
   hydrateCausalProofInput,
   hydrateFlowCanaryInput,
   hydrateHeaderContractInput,
-  hydrateIntraTenantRbacInput,
   hydrateTenancyCanaryInput,
   kernelFamilyOf,
   kisCanariesOfLedger,
@@ -254,6 +250,8 @@ export interface KisKernelResult {
   readonly reason: string
   readonly missingFact?: string | null
 }
+/** A recorded role premise as plain persisted data: read by reviews of old runs, never by a kernel. */
+export type KisPolicyPremise = { readonly kind: string } & Readonly<Record<string, unknown>>
 export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSION> {
   readonly schemaVersion: V
   readonly oracle: KisOracle
@@ -265,7 +263,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly personas: readonly KisPersona[]
   readonly claims: KisClaims
   readonly canaries: readonly KisCanary[]
-  readonly policyPremise: IntraTenantRolePremise | null
+  /** The role premise a retired `access_control` round recorded; no live capture writes one. */
+  readonly policyPremise: KisPolicyPremise | null
   readonly verdict: KisKernelResult
   /** OB-W1C: the settlement's sealed host binding ledger (tenancy live settlements); absent on other / legacy capsules. */
   readonly bindingLedger?: SealedHostBindingLedger
@@ -556,38 +555,6 @@ export function captureTenancyCanarySnapshot(
       ...(w ? { secondaryFkAttachWitness: ownFkWitnessClaimOf(w) } : {}),
       ...windowPremises(input),
       ...encodeKisTenantHierarchy(input.tenantHierarchy),
-    },
-  })
-}
-
-export function captureIntraTenantRbacSnapshot(
-  input: IntraTenantRbacInput,
-  verdict: IntraTenantRbacVerdict,
-  meta: KisCaptureMeta = {},
-): KernelInputSnapshotV1 {
-  const facts = exchangeFamilyFacts(input, [
-    input.probeExchange,
-    input.privilegedControlExchange,
-    input.beforeReadExchange,
-    input.afterReadExchange,
-    input.capabilityUnlockBeforeExchange,
-    input.capabilityUnlockAfterExchange,
-  ])
-  return exchangeFamilySnapshot('access_control', verdict, meta, facts, {
-    // CFVC R3: the RBAC host mint ledger (a formatted readback marker's custody) replays verbatim.
-    canaries: kisCanariesOfLedger(input.hostMintLedger),
-    policyPremise: input.premise ?? null,
-    claims: {
-      probe: input.probeExchange.exchangeId,
-      privilegedControl: idOf(input.privilegedControlExchange),
-      before: idOf(input.beforeReadExchange),
-      after: idOf(input.afterReadExchange),
-      capabilityUnlockBefore: idOf(input.capabilityUnlockBeforeExchange),
-      capabilityUnlockAfter: idOf(input.capabilityUnlockAfterExchange),
-      ...exchangeFamilyClaimLists(input),
-      targetTenant: input.targetTenant ?? null,
-      ...(input.readbackMarker !== undefined ? { readbackMarker: input.readbackMarker } : {}),
-      ...(input.readbackField !== undefined ? { readbackField: input.readbackField } : {}),
     },
   })
 }

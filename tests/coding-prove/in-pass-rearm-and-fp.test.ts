@@ -1,8 +1,7 @@
 /**
  * In-pass tenancy re-arms (Rung 1: <5s, $0, real 127.0.0.1 app -> production seam runtime -> prove host -> untouched
  * kernel). The rejection armer sends inside the settlement pass, at most once per (claim, probe, kind) of a round:
- *   - a universal round settled twice (its RBAC candidate's role witness re-sends the probe) sends ONE P38 witness
- *     create, and both shared-board clean twins still reject (0 FP);
+ *   - a universal round sends ONE P38 witness create, and both shared-board clean twins still reject (0 FP);
  *   - the host brokers the third-tenant control strictly after each probe, once, and a third tenant served the listing
  *     keeps the rejection (0 FP); on an exact parent listing (B10a) the kernel never credits a pre-probe denial;
  *   - a tenancy claim an in-pass witness confirms still counts in the universal set: beside a second confirming oracle
@@ -133,12 +132,12 @@ const prgScript = (
   ${probe}
 `
 
-describe('P38: one witness create per two-pass universal round', () => {
+describe('P38: one witness create per universal round', () => {
   for (const [pages, terminal] of [
     ['sharded_board', 'still_unbound'],
     ['shared_board', 'ineligible.second_create_same_location'],
   ] as const)
-    it(`clean twin (${pages}): the second pass sends no second witness and never confirms (0 FP)`, async t => {
+    it(`clean twin (${pages}): one witness create, never confirms (0 FP)`, async t => {
       const { out, hits, count, detail } = await prove(
         t,
         { ...TWIN, pages },
@@ -147,15 +146,11 @@ describe('P38: one witness create per two-pass universal round', () => {
       )
       assert.equal(out.confirmed, false, detail)
       assert.equal(out.reasonCode, 'victim_object_binding_missing', detail)
-      // Non-vacuous: a broker re-sent the probe and the tenancy candidate settled a second whole pass.
-      assert.equal(count('universal.opengoal.NeedRoleDominanceWitness.sent'), 1, detail)
-      assert.equal(count('universal.opengoal.rerun.unconfirmed'), 1, detail)
-      assert.equal(hits.filter(h => h === `ada GET ${pageOf('42')} 200`).length, 2, detail)
+      assert.equal(hits.filter(h => h === `ada GET ${pageOf('42')} 200`).length, 1, detail)
       // The script's own create and the host's one witness create.
       assert.equal(hits.filter(h => h.startsWith(`bo POST ${ADD}`)).length, 2, detail)
       assert.equal(count('tenancy.prg_witness.create_sent'), 1, detail)
       assert.equal(count(`tenancy.prg_witness.${terminal}`), 1, detail)
-      assert.equal(count('tenancy.rearm_spent.prg_witness'), 1, detail)
     })
 })
 

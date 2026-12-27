@@ -11,12 +11,11 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { decodeNextFlightPayload, isFlightMediaType } from '../../core/http/next-flight.ts'
 import type {
-  CausalProofFacadeResult, CausalProofRequest, IntraTenantRbacInput,
-  IntraTenantRbacVerdict, TenancyCanaryInput,
+  CausalProofFacadeResult, CausalProofRequest, TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
 import {
-  captureCausalProofSnapshot, captureIntraTenantRbacSnapshot,
+  captureCausalProofSnapshot,
   captureTenancyCanarySnapshot, saveKernelInputSnapshot,
   type KernelInputSnapshotV1, type KisCaptureMeta, type KisOracle, type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
@@ -69,7 +68,7 @@ export type VerifyResultLinkage =
 /** The linkage variants a kernel-evaluated settlement may carry (a pre-kernel reject is never one of them). */
 export type KernelVerdictLinkage = Exclude<VerifyResultLinkage, { readonly kind: 'pre_kernel_reject' }>
 
-/** Where live `tenancy_canary` / `intra_tenant_rbac_bfla` kernel inputs land (`kernel_input_snapshots` in `kovo.sqlite`). */
+/** Where live `tenancy_canary` kernel inputs land (`kernel_input_snapshots` in `kovo.sqlite`). */
 export interface V11KisSink {
   readonly store: KisReadBackStore
   readonly runId: string
@@ -121,9 +120,8 @@ export function persistV11Kis(
   return result
 }
 
-/** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onRbacKernel` / `onTenancyCanaryEvaluated`). */
+/** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onTenancyCanaryEvaluated`). */
 export interface LiveKernelKisTaps {
-  readonly onRbacKernel: (i: IntraTenantRbacInput, v: IntraTenantRbacVerdict) => void
   readonly onTenancyCanaryEvaluated: (
     i: TenancyCanaryInput, v: TenancyCanaryVerdict, b: SealedHostBindingLedger, c: RunGrantIsolationCustody,
   ) => void
@@ -152,7 +150,6 @@ export function liveKernelKisTaps(
     persistV11Kis({ kisSink, personas }, oracle, ps => capture(kisSink?.opId ?? null, ps))
   }
   return {
-    onRbacKernel: (i, v) => tap('intra_tenant_rbac_bfla', (opId, ps) => captureIntraTenantRbacSnapshot(i, v, { opId, personas: ps })),
     onTenancyCanaryEvaluated: (i, v, bindingLedger, runGrantCustody) =>
       tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, bindingLedger, runGrantCustody })),
     onProjectorSettled: s => tap(s.oracle, (opId, ps) => withRunContext(s, opId, ps)),

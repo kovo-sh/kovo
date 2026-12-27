@@ -5,11 +5,8 @@
   "description": "R3-05 review rejecting FP (intra_tenant_rbac_bfla), authored by the independent reviewer of c62-w1-h2: an owner and a member read GET /settings/members and both receive a byte-identical SSR app shell whose header chrome shows the workspace owner's contact email (the privileged owner's own attested custody value, rendered to every member) beside a host-scrubbed CSRF digest, an empty client mount point, a comment and an external script; the privileged member table hydrates client-side. Raw text equality treated this as read-BFLA state parity, and an owner-held value in the residue makes it the strongest near-miss for a custody-leaf witness. The read-BFLA call site carries no attested custody set and viewer-independent chrome is never record custody, so the shell must fail closed (read_only_response_mismatch). The JSON clean twin (same invoice payload, differing viewer block) still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
-      "src/server/kernel/support/response-leaves.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/response-leaves.ts"
     ],
     "classes": [
       "bfla"

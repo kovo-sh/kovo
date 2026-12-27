@@ -137,11 +137,11 @@ describe('real loopback: a same-tenant vertical pivot is never shadowed by cross
     const { host } = loopbackProveHost(t, origin, RBAC_PERSONAS)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: RATES_SCRIPT })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.failedStage, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
+    assert.equal(out.failedStage, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.match(
       out.hint ?? '',
-      /^universal candidates rejected \(intra_tenant_rbac: missing_role_restriction_premise\)$/m,
+      /^universal candidates rejected \(intra_tenant_rbac: effect_policy_open\)$/m,
     )
     assert.doesNotMatch(out.hint ?? '', /cross_tenant_|missing_host_victim_canary/)
   })

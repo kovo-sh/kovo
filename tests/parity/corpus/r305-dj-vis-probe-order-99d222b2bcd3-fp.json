@@ -5,8 +5,7 @@
   "description": "R3-05 P0 kernel-r305-dj-vis-s1-visibi-cdb0ddc593c8-p0-aa6a29b818 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, causal host order). The member read GET /api/docs?ids=doc_r9x and was served the full doc_r9x record while that record was still visible to it; a later owner write that never names doc_r9x (a team role change for the member) revoked that visibility. Only then does the owner bracket open: the owner is served GET /api/docs/doc_r9x, the member is refused it (404), is served a sibling record, the unfiltered GET /api/docs lists doc_r9x to the owner only, the member is refused the item again and the owner is served it again. Every leg holds and the probe precedes the re-denial, but the probe precedes the member's first item refusal and the owner bracket, so its row is an entitled read before a legitimate revocation, never a role bypass: visibility_existence_unproven. The same transcript with the probe after the first refusal confirms: tests/dj-vis-s1-visibility-premise.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-denial.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

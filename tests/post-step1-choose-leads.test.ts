@@ -29,7 +29,7 @@ import {
   stripped,
 } from './helpers/close-scan.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
-import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
+import { ORIGIN, rejectedAs } from './helpers/review-lead-premise-fixture.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 const UNKNOWN_CODE = 'code_from_a_newer_build'
@@ -177,7 +177,7 @@ test('every rejected attempt has its decision, and the drops equal the run’s t
   const kept = s.seal(stripped())
   const alternate = s.seal(probedBy(stripped(), 'viewer_a'))
   const duplicate = s.seal(stripped())
-  const unknown = s.seal({ ...onPath(stripped(), REVOKE), reasonCode: UNKNOWN_CODE })
+  const unknown = s.seal(rejectedAs(onPath(stripped(), REVOKE), UNKNOWN_CODE))
   const { selection } = evidenceOf(s, s.runId).sealed()
   assert.equal(selection.leads.length, 1)
   assert.equal(selection.leads[0]!.kisSnapshotId, kept)

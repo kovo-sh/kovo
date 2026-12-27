@@ -5,7 +5,7 @@
   "description": "C60 EvidenceView migration of intra-tenant-rbac, independent R3-05 review pin (rejecting FP, intra_tenant_rbac_bfla). Legacy host-window custody orders a wholly unstamped transcript by completion seq and a wholly stamped one by host stamps; a mixed comparison never orders. A same-tenant role mutation that alone carries host stamps (every readback arm unstamped) cannot be placed outside the before/after readback window and must stay intervening_role_mutation (pre-C60 mayLieInWindow found no cited arm stamps and treated it as outside, so the probe confirmed). An unstamped mutation whose completion seq lies inside the window also vetoes; the wholly unstamped clean twin (mutation completion seq before the before-read) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

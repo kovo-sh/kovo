@@ -5,7 +5,7 @@
   "description": "EXP-UC-G2 R3-05 rejecting FP (intra_tenant_rbac_bfla): a member PATCH answered 403 carrying the host marker, with a beforeRead/afterRead pair that never shows the marker persisted. A 4xx write is admitted only when the host-minted marker is absent before and persisted after (host-stamped order, lossless reads, marker replacing a prior field value). g2Pins carry the oracle-level FP variants (403 uncommitted, 5xx with marker, marker already present before, marker only in a queued copy; all reject probe_not_ok) plus confirming committed 403/400 twins.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

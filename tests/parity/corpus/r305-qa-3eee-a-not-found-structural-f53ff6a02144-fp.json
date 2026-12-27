@@ -6,7 +6,7 @@
   "description": "R3-05 independent review of the not-found predicate pair (qa-3eee-a): owner_invite_or_remove intra-tenant RBAC proof whose owner after readback is a served 200 that returns the member record under a data envelope beside an errors array whose member carries a structured NOT_FOUND code. The REST envelope decode reads not_found (basis code) while the record is still served; only the strict isNotFoundOutcome reading (wire 404/410 or a typed structured not-found without substantive data) may credit the delete-effect readback, so the claim must reject (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/support/canonical-refusal.ts",
       "src/server/kernel/support/tenancy-visibility-helpers.ts",

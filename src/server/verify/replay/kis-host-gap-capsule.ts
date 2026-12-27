@@ -121,6 +121,12 @@ export interface HostGapRound {
   readonly canaries: readonly KisCanary[]
 }
 
+/** A rejected round as the host closes it, with the claim whose policy its wire left open. */
+export interface RejectedRoundGap extends HostGapRound {
+  /** Sealed name of a claim no kernel can settle (`effect_policy_open`): `oracle` itself, another candidate, or none. */
+  readonly openClaim: string | null
+}
+
 /** A round the host rejected before any kernel oracle ran. */
 export const captureHostGapSnapshot = (
   round: HostGapRound,

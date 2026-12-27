@@ -79,8 +79,8 @@ console.log('probe', probe.status)
     title: 'function-level authorization (BFLA) between two ranked roles of one tenant',
     oracle: 'intra_tenant_rbac',
     mode: 'bfla',
-    body: `// The role-restriction premise is host-derived, never script-declared. Query it first (zero requests):
-//   kovo-run --premise 'POST /fixture-a/admin/flags' --as <principal_b id>
+    body: `// Confirms when the wire shows a role boundary crossed: principal_b was refused this very operation (403) and got past
+// the refusal, or raised its own role. A 2xx nobody ever refused stays an open lead (effect_policy_open) for the source review.
 // principal_a outranks principal_b in ONE tenant by declared rank (p.rank), never by kovo.personas order.
 const ranked = kovo.personas
   .filter(p => p.authenticated && p.rank !== null)

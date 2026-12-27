@@ -5,10 +5,7 @@
   "description": "BH78 R3-05 independent review rejecting FP (intra_tenant_rbac_bfla): server_page_gate probe names the actor's own id in a form or JSON field padded with whitespace, or nested below the request-token walk depth. requestTokens case-folded but did not trim tokens (callers compare normStr ids) and silently dropped leaves past depth 8, so the self id was invisible and the self-service action confirmed as BFLA. Must fail closed: tokens are also kept trimmed and a depth-exhausted walk is unknown. Duplicate form keys and multipart bodies stay unknown. The org-setting form clean twin still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

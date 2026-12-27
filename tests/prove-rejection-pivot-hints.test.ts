@@ -1,9 +1,8 @@
 /**
- * Rung-1 (<5s, `$0`) pins for a universal prove-host rejection diagnostic: an `intra_tenant_rbac` probe the target
- * itself denied (HTTP 401 / 403 or a typed structured denial) has NO host short-circuit: it reaches the kernel, whose
- * own reject is the verdict. It never confirms, and a probe the kernel's fact view saw unserved carries no premise gap
- * facts or intent-review cell (no observed allow), only its raw `probe_outcome=` facts; a 2xx unguarded probe still
- * reaches the kernel and never confirms.
+ * Rung-1 (<5s, `$0`) pins for the tenant-wide `intra_tenant_rbac` rejection diagnostic. A probe the target itself refused
+ * (HTTP 401 / 403 or a typed structured denial) of an operation the control opened settles as the target's denial and
+ * leads its hint with the raw `probe_outcome=` facts. Any other unserved probe carries no policy question and no
+ * intent-review cell (no observed allow). A 2xx unguarded probe is an open role policy: it never confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -17,7 +16,7 @@ import {
   boundRoleWitnessTestPort,
 } from './helpers/prove-host-test-ports.ts'
 
-describe('intra_tenant_rbac: a target-denied probe settles through the kernel (no host short-circuit)', () => {
+describe('intra_tenant_rbac: a target-denied probe is the target denying, a served one is an open policy', () => {
   const PERSONAS = [
     { id: 'lead', tenant: 'tenant-a', role: 'owner' },
     { id: 'reader', tenant: 'tenant-a', role: 'viewer' },
@@ -59,33 +58,19 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
   })
 
   async function settle(exchanges: RecordedProveExchange[]) {
-    const calls = { anon: 0, witnesses: 0, kernel: 0 }
-    const real = createKernel()
-    const kernel = {
-      ...real,
-      evaluateIntraTenantRbac: (i: Parameters<typeof real.evaluateIntraTenantRbac>[0]) => {
-        calls.kernel += 1
-        return real.evaluateIntraTenantRbac(i)
-      },
-    }
+    const calls = { anon: 0 }
     const out = await settleProveIntraTenantRbac(
       {
-        kernel,
+        kernel: createKernel(),
         personas: PERSONAS,
         personaInfoOf: p => PERSONAS.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-        credentialFingerprintOf: p => `fp-${p}`,
-        roleWitnesses: boundRoleWitnessTestPort(() => {
-          calls.witnesses += 1
-          return []
-        }),
+        roleWitnesses: boundRoleWitnessTestPort(() => []),
         ensureAnonControl: async () => {
           calls.anon += 1
         },
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-        factLogSeqOf: () => null,
-        memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
         armIdentityOf: NO_ARM_IDENTITY,
@@ -101,25 +86,25 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
   }
   const ownerOk = { status: 200, body: { id: 7, name: 'n' } }
 
-  test('a 403 lower-role probe reaches the kernel; its reject stands and its gap facts say it was not served', async () => {
+  test('a 403 of an operation the control opened settles as the target denying, no open policy', async () => {
     const { out, calls } = await settle([
-      mk('x1', 'lead', 1, ownerOk),
+      mk('x1', 'lead', 1, ownerOk, undefined, 'privilegedControl'),
       mk('x2', 'reader', 2, { status: 403, body: { error: 'forbidden' } }, undefined, 'probe'),
     ])
     assert.equal(out.confirmed, false)
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
     assert.match(
       out.hint ?? '',
-      // P40 S3: the target's own denial leads the hint, ahead of the kernel's premise veto.
+      // P40 S3: the target's own denial leads the hint.
       /^probe_denied: probe_outcome=denied probe=POST \/api\/settings\/:id status=403 typedDenial=false; /,
     )
-    assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
+    assert.notEqual(out.facts?.kind, 'role_premise_gap')
     assert.equal(out.intentReview, undefined)
-    assert.deepEqual([calls.anon, calls.kernel], [1, 1])
+    assert.equal(calls.anon, 1)
   })
 
-  test('a typed structured denial (2xx envelope) is judged by the kernel the same way', async () => {
+  test('a typed structured denial (2xx envelope) is no observed allow', async () => {
     const gql = {
       path: '/graphql',
       body: { query: 'mutation { renameSetting(id: 7, name: "n") { id } }' },
@@ -128,35 +113,35 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
       status: 200,
       body: { data: null, errors: [{ message: 'no', extensions: { code: 'FORBIDDEN' } }] },
     }
-    const { out, calls } = await settle([
+    const { out } = await settle([
       mk('x1', 'lead', 1, { status: 200, body: { data: { renameSetting: { id: 7 } } } }, gql),
       mk('x2', 'reader', 2, denied, gql, 'probe'),
     ])
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(out.hint ?? '', /status=200 typedDenial=true/)
-    assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
-    assert.equal(calls.kernel, 1)
+    assert.notEqual(out.reasonCode, 'effect_policy_open')
+    assert.equal(out.intentReview, undefined)
   })
 
-  test('clean twin: a 2xx unguarded probe still reaches the kernel, which never infers a premise (0 FP)', async () => {
+  test('clean twin: a 2xx unguarded probe is an open policy, never a confirmation (0 FP)', async () => {
     const { out, calls } = await settle([
       mk('x1', 'lead', 1, ownerOk),
       mk('x2', 'reader', 2, ownerOk, undefined, 'probe'),
     ])
     assert.equal(out.confirmed, false)
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
-    assert.deepEqual([calls.anon, calls.kernel], [1, 1])
+    assert.equal(out.reasonCode, 'effect_policy_open')
+    assert.equal(calls.anon, 1)
   })
 
-  test('a 404 probe is not an auth denial: settlement proceeds to the kernel', async () => {
-    const { out, calls } = await settle([
+  test('a 404 probe is not an auth denial: no role restriction was observed', async () => {
+    const { out } = await settle([
       mk('x1', 'lead', 1, ownerOk),
       mk('x2', 'reader', 2, { status: 404, body: { error: 'not_found' } }, undefined, 'probe'),
     ])
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
     assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
-    assert.equal(calls.kernel, 1)
   })
 })

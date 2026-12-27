@@ -24,7 +24,7 @@ import {
   stripped,
 } from './helpers/close-scan.ts'
 import { committedFinding } from './helpers/committed-finding.ts'
-import { ORIGIN, ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { confirmedOf, ORIGIN, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 test('a budget pause persists leads unreviewed; the resumed close retracts the one proven public', async t => {
   const s = await closeScan(t)
@@ -127,8 +127,8 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
   const opId = 'gql:mutation:rotateKey'
   const query = 'mutation rotateKey { rotateKey { id } }'
   s.seal({
-    ...gql,
-    outcome: 'confirmed',
+    ...confirmedOf(gql),
+    opId,
     facts: gql.facts.map(f =>
       f.path === ROTATE
         ? { ...f, path: '/graphql', requestBody: { query, operationName: 'rotateKey' } }
@@ -138,8 +138,7 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
   // A confirmed round no finding cites: its operation stays open.
   const uncommitted = onPath(stripped(), REVOKE)
   s.seal({
-    ...uncommitted,
-    outcome: 'confirmed',
+    ...confirmedOf(uncommitted),
     facts: uncommitted.facts.map(f => ({ ...f, exchangeId: `lone-${f.exchangeId}` })),
     claims: { ...uncommitted.claims, probe: `lone-${uncommitted.claims.probe}` },
   } as KernelInputSnapshotV1)

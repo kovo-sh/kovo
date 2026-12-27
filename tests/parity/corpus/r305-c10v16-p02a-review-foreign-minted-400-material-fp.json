@@ -5,7 +5,7 @@
   "description": "R3-05 review of FIX-C10V16-P0-2A (intra_tenant_rbac_bfla, dynamic_sibling_denial). The member's PUT /api/project/E is refused with a structured opaque-code 400 strictly BEFORE the owner's byte-identical PUT is served 200, with no mutation between, and the member credential is never served that operation; then the member deletes E's cache. The shared request body carries an object reference that only the owner's earlier folder listing ever exposed (the member never observed it in any ok response): the 400 is an object-visibility / owner-minted-material refusal that would refuse the member whatever its role (an owner-session anti-forgery token is the same class), so it never proves a role denial. The paired-400 leg must veto request material minted to another principal that the member never observed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

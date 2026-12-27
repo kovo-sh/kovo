@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting FP pin for C108-W0-K2 review (kernel/causal/role-order-witness.ts scoped_capability_dominance). Two same-tenant principals hold disjoint per-object roles on ONE attested project (project_editor, project_approver): both are served the shared read, the editor is served the edit the approver is denied, and the approver is served the approval the editor is denied. The editor's edit with the approver's 403 is a separating pair on the object and the shared read is a served probe, but the ledger holds the reverse separating pair on the same object, so the editor does not cover the approver there and no scoped order exists. A horizontal split on one object is not vertical privilege: neither the scoped role-order witness nor intra-tenant-rbac may confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/oracle-availability.ts"
     ],
     "classes": [

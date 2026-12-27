@@ -52,7 +52,7 @@ const JSON_HDR = { 'content-type': 'application/json' }
 const attested = (generation: string): LedgerSession => ({ kind: 'attested', generation })
 /** Records hops in order; each is dispatched after every earlier one completed and stamped by the host fact log. */
 function ledgerOf(hops: readonly Partial<LiveRoleDenialExchange>[]): LiveRoleDenialLedger {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
+  const ledger = new LiveRoleDenialLedger({})
   hops.forEach((hop, i) =>
     ledger.recordExchange({
       exchangeId: `x${i + 1}`,
@@ -78,12 +78,6 @@ const denial = {
   status: 401,
   responseBody: '{"error":"unauthorized"}',
 } as const
-const selfRead = {
-  credKey: 'member',
-  pathAndQuery: '/api/me',
-  responseBody: '{"id":"u2","email":"member@example.test"}',
-} as const
-
 describe('role-denial ledger custody arms', () => {
   it('sessionReadingOf: expiry outranks a known generation', () => {
     assert.deepEqual(sessionReadingOf(true, 'g1'), { kind: 'expired' })
@@ -92,21 +86,11 @@ describe('role-denial ledger custody arms', () => {
   })
 
   it('a 401 under a live attested session pairs; its clean twin under an expired session never does', () => {
-    const live = ledgerOf([{}, denial, selfRead])
+    const live = ledgerOf([{}, denial])
     assert.equal(live.pairs().length, 1)
     assert.equal(live.pairs()[0]?.kind, 'operation_denial')
-    assert.equal(live.pairs()[0]?.memberAliveExchangeId, 'x3')
-    const expired = ledgerOf([{}, { ...denial, session: { kind: 'expired' } }, selfRead])
+    const expired = ledgerOf([{}, { ...denial, session: { kind: 'expired' } }])
     assert.equal(expired.pairs().length, 0)
-  })
-
-  it('an unattested session never backs the liveness of a 401', () => {
-    const l = ledgerOf([
-      {},
-      { ...denial, session: { kind: 'unattested' } },
-      { ...selfRead, session: { kind: 'unattested' } },
-    ])
-    assert.equal(l.pairs()[0]?.memberAliveExchangeId, null)
   })
 
   it('each member class witnesses its own denial kind', () => {

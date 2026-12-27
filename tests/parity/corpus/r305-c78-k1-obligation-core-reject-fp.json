@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting FP pin for the C78-W0 K1 proof-obligation IR core (intra_tenant_rbac_bfla, exact-byte binary readback through the `Same` obligation). On a clean-twin role-filtered CSV export, the owner control asked for the member-visible summary view through a non-credential request header (x-export-view: summary) and the member probe ran the default export, which the role-filtered handler also answered with the same member-visible summary (byte-identical, 200 OK), anonymous denied (401). The privileged full export was never fetched, so the arms never bind on the request plane: the `Same<priv, probe, origin | operation | requestPlane>` obligation must stay unmet and the readback must fail closed (read_only_response_mismatch).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-probe-window.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",

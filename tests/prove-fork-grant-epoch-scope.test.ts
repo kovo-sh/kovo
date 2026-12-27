@@ -39,7 +39,6 @@ import {
   OriginStateEpochLedger,
   roundEpochLedgerOf,
 } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
-import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   bindRecordedEvidence,
@@ -51,6 +50,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -188,7 +188,7 @@ async function forkedHost(t: TestContext, twin: Twin) {
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const ledger = new LiveRoleDenialLedger({})
   let n = 0
   const transport = createV9BrokerTransport({
     host: {
@@ -318,13 +318,14 @@ const DROPPED = 'coding_prove.rbac.epoch_open_witness_dropped'
 const QUARANTINED = 'coding_prove.self_grant.principal_quarantined.custody_anchor'
 
 describe('a self grant nobody restored, on a disposed fork', () => {
-  it('vulnerable twin: both self-grant rounds and the later member delete confirm', async t => {
+  it('vulnerable twin: both self-grant rounds confirm; the later member delete settles open', async t => {
     const { prove, counters } = await forkedHost(t, 'vulnerable')
     const grant = await prove('self_role_grant', SELF_GRANT)
     assert.equal(grant.out.confirmed, true, grant.why)
     assert.ok((counters.get(QUARANTINED) ?? 0) >= 1, grant.why)
     const rbac = await prove('intra_tenant_rbac', MEMBER_DELETE)
-    assert.equal(rbac.out.confirmed, true, rbac.why)
+    assert.equal(rbac.out.confirmed, false, rbac.why)
+    assert.equal(rbac.out.reasonCode, 'effect_policy_open', rbac.why)
     assert.equal(counters.get(DROPPED), undefined, rbac.why)
   })
 
@@ -343,7 +344,7 @@ describe('the epoch filter reads one universe', () => {
     origin: ORIGIN,
     ownerExchange: { persona: 'ada' },
     memberExchange: { persona: 'mia' },
-  } as unknown as LiveDynamicDenialWitness
+  } as unknown as LiveRoleDenialWitness
   const witnesses = boundRoleWitnessTestPort(() => [denial])
   const core = { roleWitnesses: witnesses, onCounter: undefined }
   const forkOf = (forkId: string): Pick<RoundForkLedger, 'universe'> => {

@@ -5,9 +5,7 @@
   "description": "Independent R3-05 review 5 of C68-W2-K2 (h2) rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate). An unrelated owner write (POST /api/audit-events -> 201) creates its own record id (aud_101) and echoes a pre-existing entity E only as a secondary foreign-key field (projectId) and nested sibling object (project.id), with no prior transcript reference to E. Every other leg passes (owner create-mint of child item, owner parent 200, member parent 403, post-denial alive, owner read of child request in window, post-probe re-denial 403, anonymous 401 on child). Only the created record's own primary id (root or single-key envelope) is an owner create-mint; secondary/foreign-key and nested sibling object ids never prove owner create-mint custody: rejects as parent_read_gate_entity_not_owner_minted.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/collection-membership.ts"
     ],
     "classes": [

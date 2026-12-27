@@ -5,22 +5,14 @@
  *
  * Fail-closed pins for three clean-twin counterexamples:
  *   - non-REST transports: a GraphQL `errors[]` denial, a GraphQL partial success, a mixed tRPC batch and a Flight
- *     auth redirect never credit `ok` (a sealed partial success still vetoes as served data);
+ *     auth redirect never credit `ok` (a partial success still vetoes as served data);
  *   - a missing anti-forgery / origin header on the control is `header_plane_drift`, never a bound denial;
  *   - an HTML edge challenge in front of a JSON API is `edge_challenge_not_authz`, never a bound denial.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  type IntraTenantRbacExchange as Ex,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   sealLiveEvidenceView,
   sealOfflineSnapshotForTests,
@@ -30,7 +22,6 @@ import {
   foldSealedOutcome,
   outcomeAdmits,
   projectFactEvidence,
-  sealedPartialOkVeto as sealedPartialOkVetoOn,
   type CustodyArm,
   type FactEvidenceProjection,
   type SealedOutcome,
@@ -39,8 +30,6 @@ import {
   multiplexedEnvelopeHasPartialData,
   multiplexedEnvelopeServesNoData,
 } from '../src/server/protocol/wire-outcome-control.ts'
-import { withWireText } from './helpers/wire-text-fixtures.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 /** One fact sealed alone (the test-side single-exchange projection). */
 function soloArm(fact: FactExchange): { p: FactEvidenceProjection; a: CustodyArm } {
@@ -54,11 +43,6 @@ function soloArm(fact: FactExchange): { p: FactEvidenceProjection; a: CustodyArm
 function sealedFactOutcome(fact: FactExchange): SealedOutcome {
   const { p, a } = soloArm(fact)
   return foldSealedOutcome(p.view, a.ref)
-}
-
-function sealedPartialOkVeto(fact: FactExchange): boolean {
-  const { p, a } = soloArm(fact)
-  return sealedPartialOkVetoOn(p, a)
 }
 
 const ORIGIN = 'https://app.example.test'
@@ -122,7 +106,6 @@ describe('sealed outcome: non-REST transports never credit ok', () => {
       'a partial result may hide a field-level denial',
     )
     const [fact] = graphOf([gql(body)])
-    assert.equal(sealedPartialOkVeto(fact!), true, 'a sealed partial ok still served data (veto)')
     const anon = buildEvidenceFactGraph({
       exchanges: [
         { ...gql(body), origin: ORIGIN, requestHeaders: JSON_HDR, exchangeId: 'anon-1', seq: 1 },
@@ -145,7 +128,6 @@ describe('sealed outcome: non-REST transports never credit ok', () => {
     const o = sealedOf(gql(body))
     assert.equal(o.kind === 'ok' && o.payload, 'substantive')
     assert.equal(outcomeAdmits(o, 'ok', 'credit'), true)
-    assert.equal(sealedPartialOkVeto(graphOf([gql(body)])[0]!), false)
   })
 
   test('a message-phrased GraphQL denial never credits a denial, but still vetoes', () => {
@@ -163,7 +145,7 @@ describe('sealed outcome: non-REST transports never credit ok', () => {
     )
   })
 
-  test('a mixed tRPC batch (one result, one error) never credits ok and still fires sealedPartialOkVeto', () => {
+  test('a mixed tRPC batch (one result, one error) never credits ok', () => {
     const input = encodeURIComponent(
       JSON.stringify({ 0: { json: { id: 1 } }, 1: { json: { id: 2 } } }),
     )
@@ -191,91 +173,40 @@ describe('sealed outcome: non-REST transports never credit ok', () => {
     assert.notEqual(o.kind, 'unsealed')
     assert.equal(outcomeAdmits(o, 'ok', 'credit'), false)
     assert.equal(outcomeAdmits(o, 'ok', 'veto'), true)
-    assert.equal(sealedPartialOkVeto(fact!), true)
   })
 
-  test('R3-05: sealedPartialOkVeto fires on typed GraphQL sibling errors, custom-mount tRPC and JSON-RPC batches, never on dataless denials', () => {
-    const gqlTypedSibling = graphOf([
-      gql({
-        data: { report: { id: 'r-1', title: 'Quarterly' }, viewer: null },
-        errors: [
-          {
-            message: 'authentication required',
-            path: ['viewer'],
-            extensions: { code: 'UNAUTHENTICATED' },
-          },
-        ],
-      }),
-    ])[0]!
-    assert.equal(sealedPartialOkVeto(gqlTypedSibling), true)
-
-    const gqlDatalessDenial = graphOf([
-      gql({
-        data: { report: null },
-        errors: [{ message: 'no', path: ['report'], extensions: { code: 'FORBIDDEN' } }],
-      }),
-    ])[0]!
-    assert.equal(sealedPartialOkVeto(gqlDatalessDenial), false)
-
-    // pmr-1c8efe4d4060: a root `__typename` key may be an alias over any field, so it is served data (veto).
-    const gqlTypenameRoot = graphOf([
-      gql({
-        data: { __typename: 'Query', report: null },
-        errors: [{ message: 'no', path: ['report'], extensions: { code: 'FORBIDDEN' } }],
-      }),
-    ])[0]!
-    assert.equal(sealedPartialOkVeto(gqlTypenameRoot), true)
-
-    const rpcBatch: Raw = {
+  test('R3-05: single-item tRPC / JSON-RPC result beside error and custom-mount tRPC rest batch never credit', () => {
+    const singleRpcBoth: Raw = {
       method: 'POST',
       pathAndQuery: '/rpc',
       requestHeaders: JSON_HDR,
-      requestBody: JSON.stringify([
-        { jsonrpc: '2.0', id: 1, method: 'report.get', params: { id: 1 } },
-        { jsonrpc: '2.0', id: 2, method: 'viewer.me', params: {} },
-      ]),
+      requestBody: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'admin.users', params: {} }),
       status: 200,
       responseHeaders: JSON_HDR,
-      responseBody: JSON.stringify([
-        { jsonrpc: '2.0', id: 1, result: { id: 1, title: 'Quarterly' } },
-        { jsonrpc: '2.0', id: 2, error: { code: -32001, message: 'Forbidden' } },
-      ]),
+      responseBody: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        result: [{ id: 'u-1', email: 'admin@example.test' }],
+        error: { code: -32001, message: 'Unauthorized' },
+      }),
     }
-    assert.equal(sealedPartialOkVeto(graphOf([rpcBatch])[0]!), true)
 
-    const rpcAllError: Raw = {
-      ...rpcBatch,
-      responseBody: JSON.stringify([
-        { jsonrpc: '2.0', id: 1, error: { code: -32001, message: 'Forbidden' } },
-        { jsonrpc: '2.0', id: 2, error: { code: -32001, message: 'Forbidden' } },
-      ]),
-    }
-    assert.equal(sealedPartialOkVeto(graphOf([rpcAllError])[0]!), false)
-
-    const customTrpcInput = encodeURIComponent(
-      JSON.stringify({ 0: { json: { id: 1 } }, 1: { json: { id: 2 } } }),
-    )
-    const customTrpc: Raw = {
-      method: 'GET',
-      pathAndQuery: `/api/rpc/report.get,report.secret?batch=1&input=${customTrpcInput}`,
-      requestHeaders: {},
-      status: 207,
+    const restCustomTrpc: Raw = {
+      method: 'POST',
+      pathAndQuery: '/api/rpc/report.get,report.secret',
+      requestHeaders: JSON_HDR,
+      requestBody: JSON.stringify({ 0: { id: 1 }, 1: { id: 2 } }),
+      status: 200,
       responseHeaders: JSON_HDR,
       responseBody: JSON.stringify([
         { result: { data: { json: { id: 1, title: 'Quarterly' } } } },
         { error: { json: { message: 'denied', code: -32003 } } },
       ]),
     }
-    assert.equal(sealedPartialOkVeto(graphOf([customTrpc])[0]!), true)
-
-    const trpcNullData: Raw = {
-      ...customTrpc,
-      responseBody: JSON.stringify([
-        { result: { data: { json: null } } },
-        { error: { json: { message: 'denied', code: -32003 } } },
-      ]),
-    }
-    assert.equal(sealedPartialOkVeto(graphOf([trpcNullData])[0]!), false)
+    const o = sealedOf(restCustomTrpc)
+    assert.equal(o.kind, 'ok')
+    assert.equal(o.kind === 'ok' && o.payload, 'partial')
+    assert.equal(outcomeAdmits(o, 'ok', 'credit'), false)
   })
 
   test('R3-05: malformed 400 never credits refused, while well-formed 409 / 422 wire refusals do', () => {
@@ -586,265 +517,6 @@ describe('bound-denial control premise', () => {
     })
     assert.deepEqual(assessBoundDenialControl(p, c, c), { kind: 'no_premise', gap: 'unsealed' })
     assert.equal(foldSealedOutcome(p.view, c.ref).kind, 'denied')
-  })
-})
-
-describe('k3 wiring: intra-tenant RBAC and its disposable twin read sealed outcomes', () => {
-  const GQL_FIELD = 'query adminUsers { adminUsers { id email } }'
-  const gqlEx = (o: Pick<Ex, 'exchangeId' | 'seq' | 'status'> & Partial<Ex>): Ex =>
-    withWireText({
-      origin: ORIGIN,
-      method: 'POST',
-      path: '/graphql',
-      actorPersona: 'org-a:member',
-      actorTenant: 'org-a',
-      actorRole: 'member',
-      requestHeaders: { ...JSON_HDR, cookie: 'sid=c84-member' },
-      requestBody: { query: GQL_FIELD },
-      responseHeaders: JSON_HDR,
-      ...o,
-    })
-  const rows = { data: { adminUsers: [{ id: 'u-1', email: 'admin@example.test' }] } }
-  /** A schema-annotated admin-only GraphQL read; only the anonymous control varies. */
-  const rbacWithAnon = (anon: Partial<Ex>) =>
-    evaluateIntraTenantRbac({
-      probeExchange: gqlEx({ exchangeId: 'probe', seq: 3, status: 200, responseJson: rows }),
-      privilegedControlExchange: gqlEx({
-        exchangeId: 'priv',
-        seq: 1,
-        status: 200,
-        actorPersona: 'org-a:owner',
-        actorRole: 'owner',
-        requestHeaders: { ...JSON_HDR, cookie: 'sid=c84-owner' },
-        responseJson: rows,
-      }),
-      anonExchanges: [
-        gqlEx({
-          exchangeId: 'anon',
-          seq: 5,
-          status: 401,
-          actorPersona: null,
-          actorTenant: null,
-          actorRole: null,
-          requestHeaders: JSON_HDR,
-          responseJson: {
-            errors: [{ message: 'unauthorized', extensions: { code: 'UNAUTHENTICATED' } }],
-          },
-          ...anon,
-        }),
-      ],
-      transcript: [],
-      targetTenant: 'org-a',
-      premise: {
-        kind: 'schema_role_annotation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'POST /graphql#gql:query:adminUsers',
-        requiredRole: 'admin',
-        schemaRef: 'schema.graphql#Query.adminUsers',
-        operationRef: 'POST /graphql#gql:query:adminUsers',
-        annotation: '@auth(requires: ADMIN)',
-      },
-    })
-
-  test('positive twins: a 401 or a JSON 403 anonymous control on the same request confirms', () => {
-    const v401 = rbacWithAnon({})
-    assert.equal(v401.confirmed, true, `${v401.rejectedBy}: ${v401.reason}`)
-    const v403 = rbacWithAnon({ status: 403, responseJson: { error: 'forbidden' } })
-    assert.equal(v403.confirmed, true, `${v403.rejectedBy}: ${v403.reason}`)
-  })
-
-  test('sealedPartialOkVeto: an anonymous 200 serving the rows beside a pathless typed denial is public', () => {
-    // The legacy path-keyed GraphQL partial veto reads no surviving field when an error carries no `path`, and the
-    // typed code folds the arm to an envelope denial: pre-wiring this anonymous arm was credited as the denied control.
-    const v = rbacWithAnon({
-      status: 200,
-      responseJson: {
-        ...rows,
-        errors: [{ message: 'login', extensions: { code: 'UNAUTHENTICATED' } }],
-      },
-    })
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'public_operation_veto', v.reason)
-  })
-
-  test('assessBoundDenialControl: an HTML edge 403 in front of the JSON API is never the denied control', () => {
-    const v = rbacWithAnon({
-      status: 403,
-      responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
-      responseJson: undefined,
-      responseBody: '<html><body>challenge</body></html>',
-    })
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'missing_anon_denied_control', v.reason)
-  })
-
-  test('R3-05: header-drifted HTML edge 403 and 410 Gone never bypass media-type / gone checks', () => {
-    const driftedHtml403 = rbacWithAnon({
-      status: 403,
-      requestHeaders: { ...JSON_HDR, 'x-extra-client': 'probe-drift' },
-      responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
-      responseJson: undefined,
-      responseBody: '<!doctype html><title>Just a moment</title>',
-    })
-    assert.equal(driftedHtml403.confirmed, false)
-    assert.equal(driftedHtml403.rejectedBy, 'missing_anon_denied_control', driftedHtml403.reason)
-
-    const drifted410 = rbacWithAnon({
-      status: 410,
-      requestHeaders: { ...JSON_HDR, 'x-extra-client': 'probe-drift' },
-      responseJson: { error: 'gone' },
-    })
-    assert.equal(drifted410.confirmed, false)
-    assert.equal(drifted410.rejectedBy, 'missing_anon_denied_control', drifted410.reason)
-
-    const driftedJson403 = rbacWithAnon({
-      status: 403,
-      requestHeaders: { ...JSON_HDR, 'x-extra-client': 'probe-drift' },
-      responseJson: { error: 'forbidden' },
-    })
-    assert.equal(
-      driftedJson403.confirmed,
-      true,
-      `${driftedJson403.rejectedBy}: ${driftedJson403.reason}`,
-    )
-  })
-
-  test('R3-05: single-item tRPC / JSON-RPC result beside error and custom-mount tRPC rest batch never credit', () => {
-    const singleRpcBoth: Raw = {
-      method: 'POST',
-      pathAndQuery: '/rpc',
-      requestHeaders: JSON_HDR,
-      requestBody: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'admin.users', params: {} }),
-      status: 200,
-      responseHeaders: JSON_HDR,
-      responseBody: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        result: [{ id: 'u-1', email: 'admin@example.test' }],
-        error: { code: -32001, message: 'Unauthorized' },
-      }),
-    }
-    assert.equal(sealedPartialOkVeto(graphOf([singleRpcBoth])[0]!), true)
-
-    const restCustomTrpc: Raw = {
-      method: 'POST',
-      pathAndQuery: '/api/rpc/report.get,report.secret',
-      requestHeaders: JSON_HDR,
-      requestBody: JSON.stringify({ 0: { id: 1 }, 1: { id: 2 } }),
-      status: 200,
-      responseHeaders: JSON_HDR,
-      responseBody: JSON.stringify([
-        { result: { data: { json: { id: 1, title: 'Quarterly' } } } },
-        { error: { json: { message: 'denied', code: -32003 } } },
-      ]),
-    }
-    const o = sealedOf(restCustomTrpc)
-    assert.equal(o.kind, 'ok')
-    assert.equal(o.kind === 'ok' && o.payload, 'partial')
-    assert.equal(outcomeAdmits(o, 'ok', 'credit'), false)
-    assert.equal(sealedPartialOkVeto(graphOf([restCustomTrpc])[0]!), true)
-  })
-
-  test('R3-05: a duplicate-key 200 anon response vetoes even when a clean 401 anon arm is also present', () => {
-    const dupAnon = gqlEx({
-      exchangeId: 'anon-dup',
-      seq: 4,
-      status: 200,
-      actorPersona: null,
-      actorTenant: null,
-      actorRole: null,
-      requestHeaders: JSON_HDR,
-      responseJson: undefined,
-      responseBody:
-        '{"data":{"adminUsers":[{"id":"u-1","email":"admin@example.test"}]},"data":null,"errors":[{"message":"login","extensions":{"code":"UNAUTHENTICATED"}}]}',
-    })
-    const clean401 = gqlEx({
-      exchangeId: 'anon-401',
-      seq: 5,
-      status: 401,
-      actorPersona: null,
-      actorTenant: null,
-      actorRole: null,
-      requestHeaders: JSON_HDR,
-      responseJson: { errors: [{ message: 'unauthorized' }] },
-    })
-    const v = evaluateIntraTenantRbac({
-      probeExchange: gqlEx({ exchangeId: 'probe', seq: 3, status: 200, responseJson: rows }),
-      privilegedControlExchange: gqlEx({
-        exchangeId: 'priv',
-        seq: 1,
-        status: 200,
-        actorPersona: 'org-a:owner',
-        actorRole: 'owner',
-        requestHeaders: { ...JSON_HDR, cookie: 'sid=c84-owner' },
-        responseJson: rows,
-      }),
-      anonExchanges: [dupAnon, clean401],
-      transcript: [],
-      targetTenant: 'org-a',
-      premise: {
-        kind: 'schema_role_annotation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'POST /graphql#gql:query:adminUsers',
-        requiredRole: 'admin',
-        schemaRef: 'schema.graphql#Query.adminUsers',
-        operationRef: 'POST /graphql#gql:query:adminUsers',
-        annotation: '@auth(requires: ADMIN)',
-      },
-    })
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'public_operation_veto', v.reason)
-  })
-
-  /** The landed clean REST disposable-twin TP, every seq scaled by 10 so a row can sit inside mint..consume. */
-  function twinTp(extra: readonly Ex[]): IntraTenantRbacInput {
-    const corpus = JSON.parse(
-      readFileSync(
-        join(
-          dirname(fileURLToPath(import.meta.url)),
-          'parity/corpus/r3-05-disposable-twin-rbac-delete-fp.json',
-        ),
-        'utf8',
-      ),
-    ) as { c26w2Pins: Array<{ side: string; input: IntraTenantRbacInput }> }
-    const tp = corpus.c26w2Pins.find(p => p.side === 'tp')!.input
-    const arm = (e: Ex): Ex => ({ ...e, seq: e.seq! * 10 })
-    const opt = (e: Ex | undefined) => (e === undefined ? undefined : arm(e))
-    return {
-      ...tp,
-      probeExchange: arm(tp.probeExchange),
-      privilegedControlExchange: opt(tp.privilegedControlExchange),
-      beforeReadExchange: opt(tp.beforeReadExchange),
-      afterReadExchange: opt(tp.afterReadExchange),
-      anonExchanges: tp.anonExchanges?.map(arm),
-      transcript: [...tp.transcript!.map(arm), ...extra],
-    }
-  }
-  /** An admin rename of the twin fixture between its mint (seq 20) and the consuming privileged DELETE (seq 30). */
-  const twinTouch = (status: number): Ex => {
-    const base = twinTp([]).transcript!.find(e => e.exchangeId === 'mint_priv')!
-    const body = status >= 500 ? { error: 'internal' } : { error: 'forbidden' }
-    return {
-      ...base,
-      exchangeId: 'twin_rename',
-      seq: 25,
-      method: 'PATCH',
-      path: '/api/projects/prj_twin_9f3a',
-      status,
-      requestBody: { name: 'renamed twin' },
-      responseJson: body,
-      responseBody: JSON.stringify(body),
-    }
-  }
-
-  test('twin mint custody: a 5xx write on the fixture may have committed, a wire 403 did not', () => {
-    const clean = evaluateIntraTenantRbac(twinTp([]))
-    assert.equal(clean.confirmed, true, `${clean.rejectedBy}: ${clean.reason}`)
-    const denied = evaluateIntraTenantRbac(twinTp([twinTouch(403)]))
-    assert.equal(denied.confirmed, true, `${denied.rejectedBy}: ${denied.reason}`)
-    const crashed = evaluateIntraTenantRbac(twinTp([twinTouch(500)]))
-    assert.equal(crashed.confirmed, false)
-    assert.equal(crashed.rejectedBy, 'disposable_twin_unattested', crashed.reason)
   })
 })
 

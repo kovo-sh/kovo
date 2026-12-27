@@ -63,7 +63,8 @@ async function recordCell(
       if (sealed === undefined) continue
       const json = strippedSnapshotRow('without_peer_refusal').snapshotJson
       const { probe } = JSON.parse(json).claims
-      const capsule = JSON.parse(json.replaceAll(probe, id))
+      // SYNTHETIC: the fixture is a host gap; without its custody tag it reads as a round the kernel judged and rejected.
+      const { custody: _hostGap, ...capsule } = JSON.parse(json.replaceAll(probe, id))
       assert.ok(saveKernelInputSnapshot(storage, capsule, { runId: run.id }).saved)
     }
   } finally {

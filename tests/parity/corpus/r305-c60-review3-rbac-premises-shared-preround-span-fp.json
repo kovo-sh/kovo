@@ -5,8 +5,7 @@
   "description": "C60-1FILE-INTRA-TENANT-RBAC-PREMISES R3-05 review 3 (rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). Every leg of the Tier 2 premise holds and the ledger witnesses complete in order (owner read seq 1, member denial seq 2, member alive read seq 3), but all three carry ONE shared pre-round host span (sent 0, done 1), the shape the host merge used to stamp on every pre-round ledger witness. A shared span never orders the alive read after the denial, so the kernel rejects with denial_witness_session_unproven instead of falling back to completion seq (which would reopen the n8 straddle). The host now stamps each pre-round witness from the ledger n14 dispatch order (sent = 2*sentAfter+1, done = 2*seq); that twin (owner [1,2], denial [3,4], alive [5,6]) confirms (c32Pins tp + tests/rbac-straddle-host-timing.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

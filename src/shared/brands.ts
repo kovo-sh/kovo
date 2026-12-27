@@ -39,7 +39,6 @@ declare const losslessHeaderListTag: unique symbol
 declare const attestedTenantIdTag: unique symbol
 declare const attestedObjectIdTag: unique symbol
 declare const confirmedPremiseTag: unique symbol
-declare const roleOrderProofTag: unique symbol
 declare const hostVerifiedPremiseTag: unique symbol
 declare const nonEmptyStringTag: unique symbol
 declare const wireHitUnboundCandidateTag: unique symbol
@@ -172,13 +171,6 @@ export type AttestedObjectId = string & { readonly [attestedObjectIdTag]: true }
  */
 export type ConfirmedPremise<K extends string> = { readonly [confirmedPremiseTag]: (kind: K) => K }
 
-/**
- * C108-W0-K2 wire role-order token (value-less). Only `src/server/kernel/causal/role-order-witness.ts` mints it, after a
- * `RoleOrderWitness` (global / scoped capability dominance, or an evidence-carrying equal-tier peer) was discharged on
- * one sealed view. A role name never mints it. Invariant in the witness kind `K`: a scoped order never widens to global.
- */
-export type RoleOrderProof<K extends string> = { readonly [roleOrderProofTag]: (kind: K) => K }
-
 /*
  * C111 W1-E verdict lattice (Tier 1 Proven / Tier 2 Judged / Tier 3 Source-Evidenced, plus the kernel's Suspected wire
  * candidate). Each tier is a distinct nominal brand, so no lower tier is assignable to `KernelConfirmedVerdict` (Tier 1,
@@ -240,8 +232,7 @@ export type SourceEvidencedVerdict<T extends object, W extends object> = Readonl
 
 /**
  * A role / tenancy premise the host verified on the wire (value-less, invariant in the premise kind `K`). Reserved tag:
- * its minter allowlist is `scripts/check-adt-boundary-bans.mts` (`HOST_VERIFIED_PREMISE_MINTERS`); a counterfactual
- * replay (`kernel.replayCounterfactualPremise`) never mints it.
+ * its minter allowlist is `scripts/check-adt-boundary-bans.mts` (`HOST_VERIFIED_PREMISE_MINTERS`).
  */
 export type HostVerifiedPremise<K extends string> = {
   readonly [hostVerifiedPremiseTag]: (kind: K) => K

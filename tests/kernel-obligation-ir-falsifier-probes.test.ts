@@ -21,7 +21,6 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
-import { serializedState } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { sealFactTranscript } from '../src/server/kernel/oracles/tenancy-location-id.ts'
 import { isReadbackOfAnchor } from '../src/server/kernel/oracles/tenancy-probe-window.ts'
 import {
@@ -279,52 +278,6 @@ test('F3: seqOrderValid unsequenced-pair leniency drives no confirmed tenancy-ca
   )
   assert.equal(leniencyDriven, 0)
   assert.ok(tenancy.length >= 16, 'tenancy-canary corpus present')
-})
-
-test('F4: lossy "" folds in custody-view responseText and intra-tenant-RBAC serializedState', () => {
-  const body = ex('body', { seq: 1 })
-  const absent = ex('absent', { seq: 2, responseBody: undefined, responseJson: undefined })
-  const lossy = ex('lossy', { seq: 3, responseBody: undefined, responseJson: { id: 'item_a1' } })
-  const empty = ex('empty', { seq: 4, responseBody: '' })
-  const cut = ex('cut', {
-    seq: 5,
-    responseBody: '{"id":"item_a1"}',
-    responseHeaders: { 'content-type': 'application/json', 'x-kovo-truncated': '1' },
-  })
-  const cutText = ex('cut_text', {
-    seq: 6,
-    responseBody: 'item_a1 owner text',
-    responseHeaders: { 'content-type': 'text/plain', 'x-kovo-truncated': '1' },
-  })
-  const xs = [body, absent, lossy, empty, cut, cutText]
-  const facts = factsOf(xs)
-  const view = sealFactCustodyView(facts)
-  assert.ok(view, 'custody view seals')
-  const rows = facts.map((f, i) => ({
-    id: xs[i]!.exchangeId,
-    responseText: view.responseText(f),
-    serializedState: serializedState(f),
-  }))
-  log('F4', `rows ${JSON.stringify(rows)}`)
-  const row = (id: string) => rows.find(r => r.id === id)!
-  // custody-view:110 fold: "no body" and "pre-parsed only" read identically as ''.
-  const custodyConflated = row('absent').responseText === '' && row('lossy').responseText === ''
-  // rbac-helpers:193 fold: no body, an empty wire body and a cut non-JSON body all serialize to the same '' state.
-  const stateConflated = ['absent', 'empty', 'cut_text'].filter(
-    id => row(id).serializedState === '',
-  )
-  log(
-    'F4',
-    `custodyView.responseText absent==lossy=='' -> ${custodyConflated};` +
-      ` serializedState '' for [${stateConflated.join(',')}] (indistinguishable states)`,
-  )
-  assert.equal(row('body').responseText, '{"id":"item_a1"}', 'complete wire text reads whole')
-  assert.equal(row('cut').responseText, null, 'a broker-cut body is never read as complete')
-  assert.equal(
-    row('cut_text').responseText,
-    null,
-    'a broker-cut text body is never read as complete',
-  )
 })
 
 test('F5: isReadbackOfAnchor vs EvidenceView.bind([object]) differential', () => {

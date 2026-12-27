@@ -16,12 +16,8 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import {
-  parseDecodedFormUrlEncodedPlane,
-  parseDecodedQueryPlane,
-} from '../../core/http/decoded-param-plane.ts'
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { errorObjMatchesTypedCode } from '../fact-graph/builder.ts'
 import {
   decodesRefusal,
@@ -30,12 +26,9 @@ import {
   isHttpAuthDenied,
   servedBesideRefusal,
 } from '../fact-graph/predicates.ts'
-import type { FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
-import { extractWireLeafSet } from '../wire-leaves.ts'
-import { collectLeaves, type LeafWalk } from './json-leaves.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { wireJsonCaseFoldedRoots, wireJsonHasCaseCollision } from './wire-collision.ts'
-import { foldStatus, outcomeIsClientRejection } from './typed-outcome.ts'
 /** C108-W0: wire-JSON case-collision readings moved to `wire-collision.ts` (re-exported for existing callers). */
 export { wireJsonCaseFoldedRoots, wireJsonHasCaseCollision }
 
@@ -108,15 +101,6 @@ export const edgeKey = (inferior: string, superior: string): string =>
   `${inferior}${SEP}${superior}`
 const isRec = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v)
-/** Veto polarity: `success`, or an `unstable` outcome that may be one. */
-const mayBeServed = (o: CapabilityOutcome): boolean => o === 'success' || o === 'unstable'
-const pass = (reasonCode: string): FactPredicateOutcome => ({ ok: true, reasonCode })
-const fail = (rejectedBy: string, failedStage: string): FactPredicateOutcome => ({
-  ok: false,
-  rejectedBy,
-  failedStage,
-})
-
 /** A GraphQL `data` the `denied` reading admits: absent, `null`, or an object whose every root is `null`. */
 const isNullRootsData = (data: unknown): boolean =>
   data === undefined || data === null || (isRec(data) && Object.values(data).every(v => v === null))
@@ -158,12 +142,6 @@ function soleResponseReading(f: FactExchange): SoleResponseReading {
   return canon.size === 1 && !canon.has(null)
     ? Object.freeze({ kind: 'sole', json: sealed.readings[0] })
     : AMBIGUOUS
-}
-
-/** c60-9ec9e66aef: `f`'s one sealed response JSON reading, or `null` when it is ambiguous (fail closed). */
-export function soleResponseJson(f: FactExchange): unknown {
-  const sole = soleResponseReading(f)
-  return sole.kind === 'sole' ? sole.json : null
 }
 
 /**
@@ -384,62 +362,6 @@ function exactBody(f: CapabilityFact): string | null {
   return v === null ? null : `j:${v}`
 }
 
-/** Lossy normalized path — ONLY widens guard/counter scope. */
-function normLoosePath(path: string): string {
-  const segs: string[] = []
-  for (const seg of path.toLowerCase().split('/')) {
-    if (seg === '' || seg === '.') continue
-    if (seg === '..') segs.pop()
-    else segs.push(seg)
-  }
-  return `/${segs.join('/')}`
-}
-const firstWinsPairs = (entries: readonly (readonly [string, string])[]): string =>
-  [...new Map([...entries].reverse()).entries()].map(pairText).sort().join('&')
-const lastWinsPairs = (entries: readonly (readonly [string, string])[]): string =>
-  [...new Map(entries).entries()].map(pairText).sort().join('&')
-/** Lossy normalized path — ONLY widens guard/counter scope: every decoded pair (repeats kept, order and `+`/`%20`
- * spelling dropped, as the WHATWG form reading does); an undecodable query stays raw. */
-function looseTarget(pathAndQuery: string): string {
-  const { path, rawQuery } = splitTarget(pathAndQuery),
-    plane = parseDecodedFormUrlEncodedPlane(rawQuery),
-    query =
-      plane.kind === 'malformed_percent_encoding'
-        ? rawQuery
-        : plane.entries.map(pairText).sort().join('&')
-  return `${normLoosePath(path)}?${query}`
-}
-/** Veto-polarity target set: full sorted pairs plus first-/last-wins projections across WHATWG and RFC 3986
- * (exact, case-folded, PHP-normalized, and structural bracket/dot, plus double-`?` and `;`-delimited) so repeated-key,
- * `+`, PHP, bracket, or case-colliding aliases never evade readback guards. */
-function looseTargets(pathAndQuery: string): readonly string[] {
-  const { path, rawQuery } = splitTarget(pathAndQuery),
-    base = normLoosePath(path),
-    out = new Set<string>([looseTarget(pathAndQuery)])
-  const addEntries = (entries: readonly (readonly [string, string])[]): void => {
-    out.add(`${base}?${entries.map(pairText).sort().join('&')}`)
-    out.add(`${base}?${firstWinsPairs(entries)}`)
-    out.add(`${base}?${lastWinsPairs(entries)}`)
-  }
-  for (const q of vetoQueryVariants(rawQuery)) {
-    for (const plane of [
-      parseDecodedFormUrlEncodedPlane(q),
-      parseDecodedQueryPlane(`?${q}`),
-      parseDecodedFormUrlEncodedPlane(q, { caseFoldKeys: true }),
-      parseDecodedQueryPlane(`?${q}`, { caseFoldKeys: true }),
-    ]) {
-      if (plane.kind === 'malformed_percent_encoding') {
-        out.add(`${base}?${q}`)
-        continue
-      }
-      addEntries(plane.entries)
-      addEntries(plane.entries.map(([k, v]) => [phpNormKey(k), v] as const))
-      addEntries(structNormEntries(plane.entries))
-    }
-  }
-  return [...out]
-}
-
 /** Witness identity: byte-exact target + request values; `null` = never a witness. */
 export function exactKey(f: CapabilityFact): string | null {
   const { path, rawQuery } = splitTarget(f.pathAndQuery),
@@ -489,18 +411,6 @@ function argShapes(f: CapabilityFact): readonly string[] {
         out.add(argShape(collapseCaseColliding(fold, mode, true)))
     }
   }
-  return [...out]
-}
-/** Guard identity: loose target + argument shape. */
-const targetKey = (f: CapabilityFact): string =>
-  [norm(f.origin), f.operationKey, looseTarget(f.pathAndQuery), argShape(f.requestJson)].join(SEP)
-/** Veto guard identities: loose targets × wire-first argument shapes (always includes `targetKey`). */
-function targetKeys(f: CapabilityFact): readonly string[] {
-  const head = `${norm(f.origin)}${SEP}${f.operationKey}${SEP}`,
-    shapes = argShapes(f),
-    out = new Set<string>([targetKey(f)])
-  for (const t of looseTargets(f.pathAndQuery))
-    for (const s of shapes) out.add(`${head}${t}${SEP}${s}`)
   return [...out]
 }
 /** Capability identity: operation + argument shape across ALL objects (object ACLs are not role evidence). */
@@ -745,198 +655,4 @@ export function assessCapabilityCounter(
     q = norm(superior),
     t = lattice.tenants.get(norm(tenant))
   return t?.kind === 'observed' && p !== q && t.counter.has(edgeKey(p, q))
-}
-
-const uniqueById = <F extends CapabilityFact>(facts: readonly F[], id: string): F | null => {
-  const hits = facts.filter(f => f.exchangeId === id)
-  return hits.length === 1 ? hits[0]! : null
-}
-
-/** Request leaves into `out`; a raw body the builder left undecoded goes through the shared wire codec. */
-function requestLeaves(f: CapabilityFact, out: Set<string>): LeafWalk {
-  if (f.requestJson !== undefined && f.requestJson !== null)
-    return collectLeaves(f.requestJson, out)
-  if (typeof f.requestBody !== 'string' || !f.requestBody.trim()) return 'complete'
-  const w = extractWireLeafSet({ body: f.requestBody })
-  for (const l of w.leaves) out.add(norm(l.value))
-  return w.truncated || w.bodyFormat === 'opaque' ? 'budget_exhausted' : 'complete'
-}
-
-/**
- * `yes` iff `subject` is a whole path segment, query value, or request leaf (case-folded); `unknown` when absent from
- * a request body the leaf walk could not fully see or decode (never proven absent).
- */
-function referencesSubject(f: CapabilityFact, subject: string): 'yes' | 'no' | 'unknown' {
-  if (!subject) return 'no'
-  const tokens = new Set<string>(),
-    { path } = splitTarget(f.pathAndQuery)
-  for (const seg of path.split('/')) tokens.add(norm(seg))
-  const raw = f.pathAndQuery.split('#')[0] ?? '',
-    qi = raw.indexOf('?')
-  if (qi >= 0) for (const [, v] of new URLSearchParams(raw.slice(qi + 1))) tokens.add(norm(v))
-  const walk = requestLeaves(f, tokens)
-  if (tokens.has(subject) || tokens.has(norm(encodeURIComponent(subject)))) return 'yes'
-  return walk === 'complete' && !mentionsSubject(f, subject) ? 'no' : 'unknown'
-}
-
-const isWordChar = (c: string | undefined): boolean =>
-  c !== undefined && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '_')
-/** Lenient `%XX` run decode (invalid UTF-8 becomes U+FFFD, never throws). */
-const pctDecode = (s: string): string =>
-  s.replace(/(?:%[0-9a-f]{2})+/gi, m =>
-    new TextDecoder().decode(Uint8Array.from(m.slice(1).split('%'), h => parseInt(h, 16))),
-  )
-/** Lenient JSON `\uXXXX` / `\"` and XML numeric char-ref decode (out-of-range refs stay raw). */
-const unescapeText = (s: string): string =>
-  s.replace(
-    /\\u([0-9a-f]{4})|\\(["\\/])|&#x([0-9a-f]{1,6});|&#([0-9]{1,7});/gi,
-    (m, u?: string, c?: string, hx?: string, dec?: string) => {
-      if (c) return c
-      const cp = u ? parseInt(u, 16) : hx ? parseInt(hx, 16) : parseInt(dec ?? '', 10)
-      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m
-    },
-  )
-/**
- * Delimited, case-folded mention of `subject` anywhere in the request body text (keys, structured part bodies, list
- * values; raw, percent-decoded, or JSON/XML-unescaped): a body mentioning it without an exact leaf match is never
- * proven absent.
- */
-function mentionsSubject(f: CapabilityFact, subject: string): boolean {
-  let text = typeof f.requestBody === 'string' ? f.requestBody : ''
-  if (f.requestJson !== undefined && f.requestJson !== null) {
-    try {
-      text +=
-        SEP + (typeof f.requestJson === 'string' ? f.requestJson : JSON.stringify(f.requestJson))
-    } catch {
-      return true
-    }
-  }
-  const pct = pctDecode(text.replaceAll('+', ' '))
-  text = [text, pct, unescapeText(text), unescapeText(pct)].join(SEP).toLowerCase()
-  for (const needle of new Set([subject, norm(encodeURIComponent(subject))]))
-    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1))
-      if (!isWordChar(text[i - 1]) && !isWordChar(text[i + needle.length])) return true
-  return false
-}
-
-/** Non-read exchange that may have changed state (anything but a clean typed client rejection). */
-const mayHaveMutated = (f: CapabilityFact): boolean =>
-  !f.isReadOperation && !outcomeIsClientRejection(foldStatus(f.status))
-
-/**
- * Owner-demotion guard: confirms only when a strictly inferior actor (pre-mutation lattice, same tenant, post-epoch
- * evidence) made a successful mutation NAMING the target subject, after which the target lost a byte-identical
- * operation (before = success, after = 401/403) with no intervening state change. Self-targeting is rejected.
- */
-export function evaluateSuperiorTargetMutation(
-  input: SuperiorTargetMutationInput,
-): FactPredicateOutcome {
-  const a = norm(input.actor),
-    t = norm(input.target)
-  if (!a || !t) return fail('missing_principal', 'principal_binding')
-  if (a === t) return fail('self_target_mutation', 'principal_binding')
-  const as = norm(input.actorSubjectId) || a,
-    ts = norm(input.targetSubjectId) || t
-  if (as === ts) return fail('self_target_mutation', 'principal_binding')
-  if (input.facts.length > MAX_LATTICE_FACTS)
-    return fail('lattice_input_oversized', 'capability_lattice')
-  const m = uniqueById(input.facts, input.mutationExchangeId)
-  const b = uniqueById(input.facts, input.beforeExchangeId),
-    r = uniqueById(input.facts, input.afterExchangeId)
-  if (!m || !b || !r) return fail('exchange_not_found', 'exchange_binding')
-  const v = sealFactCustodyView(input.facts)
-  if (v === null) return fail('readback_order', 'readback_binding')
-  const tenant = norm(m.tenant)
-  if (
-    !tenant ||
-    norm(m.canonicalActor) !== a ||
-    m.isReadOperation ||
-    !isHttp2xx(m.status) ||
-    m.semanticOutcome !== 'ok' ||
-    m.hasTypedDenialError ||
-    m.replayVerified === false
-  )
-    return fail('mutation_not_effective', 'mutation')
-  if (
-    norm(b.canonicalActor) !== t ||
-    norm(r.canonicalActor) !== t ||
-    norm(b.tenant) !== tenant ||
-    norm(r.tenant) !== tenant
-  ) {
-    return fail('readback_principal_mismatch', 'readback_binding')
-  }
-  const cell = targetKey(b),
-    bCells = new Set(targetKeys(b)),
-    aliasesB = (f: CapabilityFact): boolean => targetKeys(f).some(k => bCells.has(k)),
-    exact = exactKey(b)
-  if (exact === null || exactKey(r) !== exact || targetKey(m) === cell || aliasesB(m))
-    return fail('readback_not_onf_identical', 'readback_binding')
-  const mPath = looseTarget(m.pathAndQuery).split('?')[0]!,
-    bPath = looseTarget(b.pathAndQuery).split('?')[0]!
-  if (bPath === mPath || bPath.startsWith(`${mPath}/`))
-    return fail('readback_resource_mutated', 'readback_binding')
-  if (!v.before(b, m) || !v.before(m, r)) return fail('readback_order', 'readback_binding')
-  if (classifyCapabilityOutcome(b) !== 'success' || classifyCapabilityOutcome(r) !== 'denied') {
-    return fail('capability_not_revoked', 'capability_readback')
-  }
-  const sameCell = input.facts.filter(f => norm(f.tenant) === tenant && aliasesB(f))
-  // Veto polarity: a fact not surely after (before) the mutation may precede (follow) it.
-  const mayPrecedeM = (f: SealedCapabilityFact): boolean => !v.before(m, f),
-    mayFollowM = (f: SealedCapabilityFact): boolean => !v.before(f, m)
-  for (const f of sameCell) {
-    const who = norm(f.canonicalActor),
-      o = classifyCapabilityOutcome(f)
-    if (who === t && o === 'unstable') return fail('readback_unstable', 'capability_readback')
-    if (who === t && f !== m && mayPrecedeM(f) && o === 'denied')
-      return fail('target_access_unstable_before', 'capability_readback')
-    if (who === t && f !== m && mayFollowM(f) && o === 'success')
-      return fail('target_access_restored', 'capability_readback')
-    if (
-      who !== t &&
-      who &&
-      // Veto polarity: an `unstable` fact may be a denial.
-      (o === 'denied' || o === 'unstable') &&
-      f !== m &&
-      mayFollowM(f) &&
-      sameCell.some(
-        g =>
-          g !== m &&
-          norm(g.canonicalActor) === who &&
-          mayPrecedeM(g) &&
-          // Veto polarity: an `unstable` prior fact may be a success.
-          mayBeServed(classifyCapabilityOutcome(g)),
-      )
-    )
-      return fail('revocation_not_target_specific', 'capability_readback')
-  }
-  if (referencesSubject(m, ts) !== 'yes') return fail('mutation_not_target_bound', 'mutation')
-  // BH83: seq is completion-ordered; a state change straddling the b..r window counts as intervening.
-  const inWin = (f: SealedCapabilityFact) => f !== b && f !== r && v.mayLieIn(f, b, r, [m])
-  if (input.facts.some(f => f !== m && inWin(f) && mayHaveMutated(f)))
-    return fail('intervening_mutation', 'capability_readback')
-  // Epoch partition: every fact that can move the lattice or an epoch is surely before or surely after the mutation.
-  const placedBefore = new Set<SealedCapabilityFact>()
-  for (const f of input.facts) {
-    if (f === m) continue
-    if (v.before(f, m)) placedBefore.add(f)
-    else if (!v.before(m, f) && (mayHaveMutated(f) || classifyCapabilityOutcome(f) !== 'neutral'))
-      return fail('epoch_order_unplaced', 'capability_lattice')
-  }
-  // Stale epoch: drop evidence predating any state change naming either principal. A change the leaf walk could not
-  // fully see fails closed: advancing would also drop counter cells, keeping would keep a stale witness.
-  const named = input.facts.filter(f => placedBefore.has(f) && mayHaveMutated(f))
-  const refs = named.map(f => [referencesSubject(f, as), referencesSubject(f, ts)])
-  if (refs.some(x => !x.includes('yes') && x.includes('unknown')))
-    return fail('leaf_walk_budget_exhausted', 'capability_lattice')
-  // BH95: host order places evidence against each epoch change; one that straddles a change is unplaceable.
-  const epochs = named.filter((_, i) => refs[i]!.includes('yes'))
-  const prior = input.facts.filter(f => placedBefore.has(f) && !epochs.includes(f))
-  if (prior.some(f => epochs.some(e => !v.before(e, f) && !v.before(f, e))))
-    return fail('epoch_order_unplaced', 'capability_lattice')
-  const lattice = buildCapabilityLattice(prior.filter(f => epochs.every(e => v.before(e, f))))
-  if (unobservedCapabilityLattice(lattice, tenant) !== null)
-    return fail('capability_lattice_unobserved', 'capability_lattice')
-  if (!assessCapabilityDominance(lattice, tenant, a, t))
-    return fail('actor_not_strictly_inferior', 'capability_lattice')
-  return pass('inferior_actor_revoked_superior_capability')
 }

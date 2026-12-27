@@ -9,8 +9,6 @@ import { describe, it } from 'node:test'
 import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { preControlGrantVetoes } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
@@ -206,20 +204,6 @@ describe('outsideGrantOf: a declared grant on a foreign fork', () => {
     const code = share(FORK_A, { code: CODE })
     vetoes('run-wide code', { prior: [code], probe: sent(CODE) })
     vetoes('pre-anchor code', { transcript: [code], probe: sent(CODE) })
-  })
-  it('a pre-control grant follows the same rule', () => {
-    const veto = (at: Universe, json?: unknown, probe?: Partial<Hop>): boolean => {
-      const i = round({ transcript: [share(at, json)], probe })
-      return preControlGrantVetoes(
-        i,
-        oracleFactId(i.transcript[0]!),
-        i.victimSetupExchange,
-        'tenant-b',
-      )
-    }
-    assert.equal(veto(FORK_A), false)
-    for (const at of [FORK_B, LIVE, UNATTESTED]) assert.equal(veto(at), true, at.kind)
-    assert.equal(veto(FORK_A, { code: CODE }, sent(CODE)), true)
   })
 })
 

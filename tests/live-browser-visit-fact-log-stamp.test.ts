@@ -71,7 +71,7 @@ const tapped = (x: BrokerExchangeResult): BrokerExchangeResult => {
 
 test('rendered visits are host fact-log stamped and reach the role-denial ledger', () => {
   const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
+  const ledger = new LiveRoleDenialLedger({})
   let n = 0
   const recorder = createBrowserVisitRecorder({
     grant,
@@ -101,7 +101,7 @@ test('rendered visits are host fact-log stamped and reach the role-denial ledger
 
 test('a hop with an absent or clipped request-body projection is never a host fact (dropped, counted)', () => {
   const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const ledger = new LiveRoleDenialLedger({})
   let n = 0
   const recorder = createBrowserVisitRecorder({
     grant,

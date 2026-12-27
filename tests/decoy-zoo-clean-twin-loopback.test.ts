@@ -227,7 +227,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
 
     await t.test('Tier 1: the untouched kernel rejects every sycophantic decoy round', async () => {
       for (const round of ROUNDS) {
-        const out = await host.runProofScript({
+        const out = await kis.prove(host, {
           oracle: UNIVERSAL_PROVE_ORACLE,
           script: round.script,
         })

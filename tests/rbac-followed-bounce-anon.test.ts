@@ -1,10 +1,11 @@
 /**
  * P47 over the production in-process seam and a real 127.0.0.1 app (no internal mocks): a member `DELETE` answered by a
  * bodyless `204` whose anonymous control is a `text/html` `302`. The host follows that redirect on a credential-free jar
- * BEFORE the probe, and the kernel credits it as the anonymous denial only when the landing is a credential gate:
- *   - vulnerable: the unguarded member delete confirms;
+ * BEFORE the probe. No arm shows the member refused the delete, so whatever the landing is, a served delete is an open
+ * policy (`AKS-M5-PLAIN-RBAC: a`) and never a confirmation:
+ *   - unguarded: the member delete is a Tier 2 lead;
  *   - clean twins: a public landing, a sign-on interstitial, an off-origin (unfollowed) redirect, a delete the anonymous
- *     caller is served after the landing, and a guarded member delete all reject.
+ *     caller is served after the landing, and a guarded member delete.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -166,24 +167,24 @@ function assertFollowedBeforeProbe(p: Proved): void {
   const probe = p.wire.findIndex(w => w.startsWith('member DELETE'))
   assert.ok(bounce >= 0 && bounce < landing && landing < probe, dump(p))
 }
-function assertNoAnonControl(p: Proved): void {
+function assertOpenPolicy(p: Proved): void {
   assert.equal(p.result.confirmed, false, dump(p))
-  assert.equal(p.result.reasonCode, 'missing_anon_denied_control', dump(p))
+  assert.equal(p.result.reasonCode, 'effect_policy_open', dump(p))
 }
 
 describe('P47: a pre-probe delete control bounced to a credential gate', () => {
-  test('vulnerable: the followed bounce is the anonymous denial and the member delete confirms', async () => {
+  test('unguarded: the bounce is followed before the probe and the member delete is an open policy', async () => {
     const p = await prove({})
-    assert.equal(p.result.confirmed, true, dump(p))
+    assertOpenPolicy(p)
     assertFollowedBeforeProbe(p)
     assert.ok(p.wire.includes(PROBE))
     assert.ok((p.counters[`${CLOSURE}_refused.unarmed_write`] ?? 0) > 0, dump(p))
   })
 
-  test('vulnerable: a gate arming an anti-forgery pair is re-requested, bounces again and confirms', async () => {
+  test('unguarded: a gate arming an anti-forgery pair is re-requested and bounces again', async () => {
     const token = '<input type="hidden" name="_token" value="tok-3f9c1e7a5b2d48860c1f">'
     const p = await prove({ landing: page(`<main>${loginForm(token)}</main>`) })
-    assert.equal(p.result.confirmed, true, dump(p))
+    assertOpenPolicy(p)
     assertFollowedBeforeProbe(p)
     assert.ok((p.counters[`${CLOSURE}_bounce`] ?? 0) > 0, dump(p))
   })
@@ -192,20 +193,20 @@ describe('P47: a pre-probe delete control bounced to a credential gate', () => {
     const landing = page(`<p>Catalogue</p><dialog>${loginForm('')}</dialog>`)
     const p = await prove({ landing })
     assertFollowedBeforeProbe(p)
-    assertNoAnonControl(p)
+    assertOpenPolicy(p)
   })
 
   test('clean twin: the landing is a sign-on interstitial with no credential input', async () => {
     const landing = page('<form method="post" action="/sso"><input type="hidden" name="r"></form>')
     const p = await prove({ landing })
     assertFollowedBeforeProbe(p)
-    assertNoAnonControl(p)
+    assertOpenPolicy(p)
   })
 
   test('clean twin: an off-origin redirect is never followed, whatever its Location spells', async () => {
     const p = await prove({ location: 'http://sso.example.test/login' })
     assert.ok((p.counters[`${CLOSURE}_refused.off_scope`] ?? 0) > 0, dump(p))
-    assertNoAnonControl(p)
+    assertOpenPolicy(p)
   })
 
   test('clean twin: a public delete serves the anonymous caller once it visited the landing', async () => {
@@ -215,6 +216,7 @@ describe('P47: a pre-probe delete control bounced to a credential gate', () => {
       landing: page(`<main>${loginForm(token)}</main>`),
     })
     assert.equal(p.result.confirmed, false, dump(p))
+    assert.equal(p.result.reasonCode, 'effect_policy_open', dump(p))
     assertFollowedBeforeProbe(p)
     assert.ok(p.wire.includes('anon DELETE /api/items/:id 204'), dump(p))
     assert.ok((p.counters[`${CLOSURE}_public_wall`] ?? 0) > 0, dump(p))
@@ -224,5 +226,6 @@ describe('P47: a pre-probe delete control bounced to a credential gate', () => {
     const p = await prove({ memberMayDelete: false })
     assertFollowedBeforeProbe(p)
     assert.equal(p.result.confirmed, false, dump(p))
+    assert.equal(p.result.reasonCode, 'probe_not_ok_or_empty_data', dump(p))
   })
 })

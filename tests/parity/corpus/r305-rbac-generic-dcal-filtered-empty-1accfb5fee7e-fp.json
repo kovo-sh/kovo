@@ -6,9 +6,7 @@
   "description": "R3-05 P0 kernel-r305-dj-k5-rbac-dcal-fdcef1bf580e-p0-99d6e049e3 / pmr-1accfb5fee7e rejecting clean-twin FP (intra_tenant_rbac_bfla, generic whitebox_guard read path): the export handler filters invoice rows to the caller, so the member's read of export 42 renders an empty invoices list while the owner's carries the row; the shared non-secret plan framing key is identical. The transcript shows the same caller filtering on the never-written sibling export 43, so an empirical caller calibration D_cal would absorb the whole invoices list node and the remaining plan key would keep the pruned probe substantive. The generic confirm path has no owner-minted canary outside D_cal, so it stays uncalibrated (exact JSON equality): read_only_response_mismatch.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-premise-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

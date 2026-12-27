@@ -25,7 +25,6 @@ import {
   NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
-  preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
@@ -55,7 +54,6 @@ describe('persona order: sibling ledger witnesses never demote a declared-consis
   it('an unrelated sibling member-over-viewer witness leaves admin outranking member', () => {
     const port = createPersonaRankPort({
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [
         witness('admin', 'member', '/api/a'),
@@ -72,7 +70,6 @@ describe('persona order: sibling ledger witnesses never demote a declared-consis
   it('a direct same-operation counterexample (admin denied, member allowed) still vetoes', () => {
     const port = createPersonaRankPort({
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('admin', 'member', '/api/a'), witness('member', 'admin', '/api/a')],
     })
@@ -86,13 +83,11 @@ describe('persona order: sibling ledger witnesses never demote a declared-consis
         rawRoleOf: () => null,
         roleOf,
         witnesses: [],
-        verifiedSoftWitnesses: [],
       }).outranks('admin', 'member', TENANT),
       false,
     )
     const inverted = createPersonaRankPort({
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('member', 'admin', '/api/a')],
     })
@@ -100,7 +95,6 @@ describe('persona order: sibling ledger witnesses never demote a declared-consis
     const opaque = (p: string) => (p === 'rev' ? 'clinical_reviewer' : roleOf(p))
     const unprobed = createPersonaRankPort({
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf: opaque,
       witnesses: [witness('rev', 'member', '/api/a'), witness('member', 'viewer', '/api/b')],
     })
@@ -113,7 +107,7 @@ function ledgerWith(): {
   ledger: LiveRoleDenialLedger
   live: (id: string, who: string, o: Partial<LiveRoleDenialExchange>) => void
 } {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
+  const ledger = new LiveRoleDenialLedger({})
   const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>): void =>
     void ledger.recordExchange({
       dispatchedAfter: ledger.dispatchOrder(),
@@ -215,14 +209,11 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
       kernel: createProveHostKernel(),
       personas,
       personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: createRoleWitnessPort(ledger),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
       hostOrder: sequentialRoundHostOrder(() => exchanges),
-      factLogSeqOf: preRoundFactLogTestSeq(() => exchanges),
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -238,36 +229,10 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
 }
 
 describe('RBAC settlement under sibling ledger noise (live ledger -> prove host -> kernel)', () => {
-  it('vulnerable twin confirms despite the sibling member-over-viewer witness', async () => {
+  it('re-pinned: the served write settles open beside the sibling member-over-viewer witness', async () => {
     const { ledger } = ledgerWith()
-    const { out, counters } = await settle(ledger, round())
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.equal(
-      (out.receipt?.evidence as { premiseKind?: string }).premiseKind,
-      'dynamic_sibling_denial',
-    )
-    assert.equal(
-      counters.get('coding_prove.rbac.live_premise_unresolved.owner_does_not_outrank_probe'),
-      undefined,
-    )
-  })
-
-  it('a direct same-operation admin-403 / member-2xx pair vetoes the order: never confirms', async () => {
-    const { ledger, live } = ledgerWith()
-    const op = { pathAndQuery: '/api/projects/prj-owner-77/secrets' }
-    live('d-mem', 'member', { ...op, responseBody: JSON.stringify({ id: 'sec-1', k: 'v' }) })
-    live('d-adm', 'admin', { ...op, status: 403, responseBody: JSON.stringify({ error: 'no' }) })
     const { out } = await settle(ledger, round())
-    assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
-    assert.match(String(out.hint), /unresolved=owner_does_not_outrank_probe/)
-  })
-
-  it('intervening_role_mutation keeps its kernel code and names the intervening exchange, no recipe', async () => {
-    const { ledger } = ledgerWith()
-    const { out } = await settle(ledger, round(true))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'intervening_role_mutation', String(out.hint))
-    assert.match(String(out.hint), / intervening_exchange=\S+ [A-Z]+ \S+ persona=\S+/)
-    assert.doesNotMatch(String(out.hint), /rewitness|re-witness/)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${out.hint}`)
   })
 })

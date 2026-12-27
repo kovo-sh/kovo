@@ -5,8 +5,7 @@
   "description": "C60-1FILE-INTRA-TENANT-RBAC-PREMISES (QA P1 n8, rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). Every leg of the Tier 2 premise holds (owner 2xx read of project p_owner_99, member wire 403 on the same read, member 2xx /api/me alive read anchoring u_member3, privileged control, anonymous 401, before/after owner readbacks binding the host marker), and the alive read completes after the denial (seq 3 > 2), but its host order straddles the denial: it was sent (stamp 4) before the denial response landed (stamp 5). Completion seq cannot prove the member session was still accepted after the denial, so the kernel requires host order denied.done < alive.sent and rejects with denial_witness_session_unproven; a one-sided stamp is unordered and also rejects. Pre-fix (resolveAlive seq-only) it confirmed. Twin with the alive read sent after the denial landed confirms (c32Pins tp + tests/kernel-c60-intra-tenant-rbac-premises-ev.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -5,9 +5,7 @@
   "description": "K4 G5 rejecting FP (R3-05 independent review: the new-row slot delta binds only the row's own top-level privileged member). A member's REST collection POST (whitebox_guard premise, admin-only create) is answered by a bare 204 and submits the host marker only under the privileged `scope` member. The server keeps the row but resets its top-level `scope` to the default and parks the submitted value in a nested pending-request stash member that is itself keyed `scope`. The admin's isolated null-step collection reads show exactly one new row and the marker occurs once, but only at depth inside the stash, never in the row's own effective `scope` field. A deep field-name match must not bind the marker: the create slot delta refutes (slot_delta_marker_unbound) and the kernel rejects as missing_readback_field. Clean twin (k4Pin.cleanTwin, one change: the new row carries the marker in its own top-level `scope` member) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts",
-      "src/server/kernel/support/rbac-slot-delta.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

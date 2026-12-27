@@ -122,7 +122,6 @@ describe('core role ladder: editor is a privileged mid tier', () => {
     }
     const port = createPersonaRankPort({
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf: p => roles[p] ?? null,
       witnesses: [
         witness('teacher', 'student', '/api/a'),
@@ -138,7 +137,6 @@ describe('core role ladder: editor is a privileged mid tier', () => {
     assert.equal(port.outranks('founder', 'teacher', TENANT), true)
     const inverted = createPersonaRankPort({
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf: p => roles[p] ?? null,
       witnesses: [witness('teacher', 'principal', '/api/d')],
     })
@@ -157,7 +155,7 @@ const roleOf = (p: string): string | null => personas.find(x => x.id === p)?.rol
 
 /** Live ledger where `owner` was allowed on the entity and `denied` got 403 (then proved alive). */
 function ledgerOf(owner: string, denied: string): LiveRoleDenialLedger {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
+  const ledger = new LiveRoleDenialLedger({})
   const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>): void =>
     void ledger.recordExchange({
       dispatchedAfter: ledger.dispatchOrder(),
@@ -246,14 +244,11 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
       kernel: createProveHostKernel(),
       personas,
       personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: createRoleWitnessPort(ledger),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: () => undefined,
       hostOrder: sequentialRoundHostOrder(() => exchanges),
-      factLogSeqOf: preRoundFactLogTestSeq(() => exchanges),
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -268,14 +263,16 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
 }
 
 describe('RBAC settlement over the editor tier (live ledger -> prove host -> kernel)', () => {
-  it('vulnerable twin: a member probe write under an editor (teacher) control confirms', async () => {
+  it('re-pinned: a member probe write under an editor (teacher) control settles open', async () => {
     const out = await settle(ledgerOf('teacher', 'student'), round('teacher', 'student'))
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
+    assert.equal(out.reasonCode, 'effect_policy_open')
+    assert.ok(out.facts?.kind === 'role_premise_gap' && out.facts.peerPivot === null)
   })
 
   it('rejecting FP pin: editor vs editor never confirms even with a one-sided witness', async () => {
     const out = await settle(ledgerOf('teacher2', 'teacher'), round('teacher2', 'teacher'))
     assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
-    assert.match(String(out.hint), /unresolved=owner_does_not_outrank_probe/)
+    assert.ok(out.facts?.kind === 'role_premise_gap' && out.facts.peerPivot !== null)
   })
 })

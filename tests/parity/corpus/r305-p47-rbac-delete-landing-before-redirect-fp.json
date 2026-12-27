@@ -6,7 +6,7 @@
   "description": "P47 rejecting FP: the followed-gate-bounce TP whose only anonymous read of the redirect target was sent before the redirect. An earlier page view is no followed landing, so the redirect is unproven.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/followed-login-bounce.ts"
     ],
     "classes": [

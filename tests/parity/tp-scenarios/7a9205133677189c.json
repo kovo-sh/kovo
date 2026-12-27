@@ -4,7 +4,7 @@
   "pk": "hex16",
   "roles": "member-admin",
   "status": {
-    "bucket": "missing_role_restriction_premise",
+    "bucket": "effect_policy_open",
     "kind": "tdd_target"
   },
   "substrate": "json-rest",

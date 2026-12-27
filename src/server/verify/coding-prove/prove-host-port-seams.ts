@@ -7,8 +7,6 @@ import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   CausalProofFacadeResult,
   CausalProofRequest,
-  IntraTenantRbacInput,
-  IntraTenantRbacVerdict,
   TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
@@ -89,7 +87,7 @@ export type ProveWebsocketPort =
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
- * Kernel-Input Snapshot tap on every host RBAC / tenancy / non-authz / projector kernel evaluation, confirmed
+ * Kernel-Input Snapshot tap on every host tenancy / non-authz / projector kernel evaluation, confirmed
  * AND rejected (`bound`: the run's
  * KIS store, so the lead tap's `premise_gap` admission replays a rejected round's exact kernel input and
  * `scripts/check-kis-flips.mts` replays every capsule offline); `unavailable` => no snapshot is kept.
@@ -97,7 +95,6 @@ export type ProveWebsocketPort =
 export type ProveKernelSnapshotPort =
   | {
       readonly kind: 'bound'
-      readonly onRbacKernel: (input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict) => void
       /** OB-W1C / PGI E5: the sealed host binding ledger and the probe's run-grant custody ride into the capsule. */
       readonly onTenancyCanaryEvaluated: (
         input: TenancyCanaryInput,

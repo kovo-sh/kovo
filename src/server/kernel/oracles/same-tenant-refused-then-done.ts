@@ -884,6 +884,16 @@ export type RefusedThenDoneRemoval = Readonly<{
 /** The one reject code this effect adds to the family's shared ones (`leads/reject-codes/rbac.ts` classifies it). */
 export type RefusedThenDoneRemovalRejectCode = 'removal_sibling_underread'
 const UNDERREAD: RefusedThenDoneRemovalRejectCode = 'removal_sibling_underread'
+/** Type-only: the family codes the same registry must classify beside it (it fails `tsc` on a gap). */
+export type RefusedThenDoneRoleRejectCode =
+  | 'capability_unlock_before_not_denied'
+  | 'capability_unlock_effect_unbound'
+  | 'invalid_privileged_control'
+  | 'missing_privileged_control'
+  | 'read_route_scope_dropped'
+  | 'readback_marker_not_observed'
+  | 'refused_write_echoed'
+  | 'write_only_route_unproven'
 
 /** The whole response text and every JSON reading of it, or `null`: cut, pre-parsed only, or a repeated key. */
 function wholeResponse(

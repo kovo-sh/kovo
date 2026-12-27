@@ -6,7 +6,7 @@
   "description": "V10 kernel upgrade #2 FP bypass pin: afterReadExchange is a non-benign PATCH that resends role=owner in its request body instead of strictly omitting role/permission/admin keys. Must fail closed with after_read_patch_not_benign (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",
