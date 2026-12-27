@@ -27,7 +27,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { judgeLegacyBrowserPin as evaluateBrowserExec } from './helpers/browser-exec-legacy-pin.ts'
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { attestedLivePages } from './helpers/attested-live-page.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const XSS_FILE = 'src/server/kernel/causal/adapters/browser-exec-parity.ts'
@@ -253,7 +253,11 @@ function app(
     }
   }
   const browser: ProveBrowserPort = {
-    openLivePage: unexpectedRuntimeLivePage,
+    openLivePage: attestedLivePages((persona, url, attestationNonce) =>
+      browser.visitPage(persona, url, { attestationNonce } as Parameters<
+        ProveBrowserPort['visitPage']
+      >[2]),
+    ),
     visitPage,
     runSession: async (p, u, _s, o) => visitPage(p, u, o),
   }
@@ -279,9 +283,12 @@ function app(
 const PAYLOAD = `'<script>${BINDING}("' + n + '")</script>'`
 const storedRound = (writer: string) => `
   const n = kovo.mint('browserExecNonce')
-  await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })
-  const id = (await (await kovo.user('${writer}').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
-  await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })`
+  const open = async id => { await (await kovo.user('bob').newPage()).goto('/posts/' + id) }
+  await kovo.control(() => open(1001))
+  await kovo.probe(async () => {
+    const made = await kovo.user('${writer}').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
+    await open((await made.json()).id)
+  })`
 
 describe('browser_exec host settlement: executing context + writer privilege (real CodingProveHost)', () => {
   it('a declared member writer rendered for a distinct viewer confirms', async () => {
@@ -318,6 +325,7 @@ describe('browser_exec host settlement: executing context + writer privilege (re
       script: storedRound('alice'),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(JSON.stringify(out), /browser_exec_twin_load_unsealed/)
+    // The host keeps no pre-write twin of an unwitnessed document, and the control page's own silence proves nothing.
+    assert.match(JSON.stringify(out), /browser_exec_twin_hydration_unsettled/)
   })
 })

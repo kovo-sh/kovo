@@ -129,19 +129,16 @@ const SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' })
   const template = kovo.args.bare ? '{a}*{b}' : "{{ write('" + s.dir + "/k', {a}*{b}) }}"
   const c = kovo.mint('blindExecChallenge', { template })
-  const post = async (path, json, role) => {
-    const res = await kovo.user('member').fetch(kovo.args.base + path, { method: 'POST', json })
-    if (role) kovo.bind({ [role]: res })
-    return res
-  }
+  const post = (path, json) => kovo.user('member').fetch(kovo.args.base + path, { method: 'POST', json })
+  const preview = expr => post('/preview', { expr, out: s.dir + '/out' })
   if (kovo.args.seed) await post('/seed', { path: s.dir + '/stale' })
   kovo.mint('fsSnapshot')
-  await post('/preview', { expr: c.control, out: s.dir + '/out' }, 'control')
+  await kovo.control(() => preview(c.control))
   kovo.mint('fsSnapshot')
-  for (const e of [c.exprA, c.exprB]) {
-    await post('/preview', { expr: e, out: s.dir + '/out' }, 'probe')
-    kovo.mint('fsSnapshot')
-  }
+  await preview(c.exprA)
+  kovo.mint('fsSnapshot')
+  await kovo.probe(() => preview(c.exprB))
+  kovo.mint('fsSnapshot')
 `
 
 function prove(variant: string, args: Record<string, unknown> = {}): Promise<ProofScriptOutcome> {

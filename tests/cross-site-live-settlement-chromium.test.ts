@@ -606,18 +606,15 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
           }))
           const req = await xs.waitForRequest(r => r.path === '/cb', { timeout: 5000 })
           console.log(req.method, req.query, xs.requests().length)
-          await kovo.diff({
-            observe: () => owner.fetch('/api/me'),
-            control: async () => {
-              const page = await xs.newPage(anon)
-              await page.goto(xs.origin)
-            },
-            probe: async () => {
-              const page = await xs.newPage(owner)
-              await page.goto(xs.origin)
-              await page.frameLocator('iframe').getByRole('button').click()
-            },
+          await kovo.control(async () => {
+            const page = await xs.newPage(anon)
+            await page.goto(xs.origin)
           })
+          await kovo.probe(async () => {
+            const page = await xs.newPage(owner)
+            await page.goto(xs.origin)
+            await page.frameLocator('iframe').getByRole('button').click()
+          }, { observe: () => owner.fetch('/api/me') })
           await xs.close()
         }
         void proof

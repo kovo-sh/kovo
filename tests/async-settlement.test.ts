@@ -76,13 +76,13 @@ function deferredNotesApp(): Handler {
 }
 
 /**
- * Baseline render, then benign / A / B stores each followed by its deferred render series: two identical `afterRead`
+ * Baseline render, then benign / A / B stores each followed by its deferred render series: two identical
  * re-reads (the recorded shape of a `kovo.settle` poll: pending, then the render).
  */
 const storedScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
   const n = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  const render = id => kovo.users.anon.fetch('/${board}/render?signature=' + id).then(x => (kovo.bind({ afterRead: x }), x))
+  const render = id => kovo.users.anon.fetch('/${board}/render?signature=' + id)
   await render(0)
   for (const v of [m.benign, m.expr, n.expr]) {
     const { id } = (await (await kovo.users.anon.fetch('/${board}/notes', { method: 'POST', json: { body: v } })).json())
@@ -184,15 +184,14 @@ function asyncExportApp(secretFile: string): Handler {
 
 const exportScript = (twin: string) => `
   const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(PUBLIC_DIR)} })
-  const readback = () => kovo.users.anon.fetch('/${twin}/exports/latest').then(x => (kovo.bind({ afterRead: x }), x))
-  kovo.bind({ baseline: await kovo.users.anon.fetch('/${twin}/export?name=readme.txt') })
-  kovo.bind({ benignControl: await kovo.users.anon.fetch('/${twin}/export?name=about.txt') })
-  await readback()
-  await readback()
+  const readback = () => kovo.users.anon.fetch('/${twin}/exports/latest')
+  // The first read of a job is always pending: the phase returns the settled one as its readback.
+  const settled = async () => { await readback(); return await readback() }
+  await kovo.control('baseline', () => kovo.users.anon.fetch('/${twin}/export?name=readme.txt'))
+  await kovo.control('benignControl', () => kovo.users.anon.fetch('/${twin}/export?name=about.txt'))
+  await kovo.control('afterRead', settled)
   const rel = s.traversalFrom(${JSON.stringify(PUBLIC_DIR)})
-  kovo.bind({ variant: await kovo.users.anon.fetch('/${twin}/export?name=' + encodeURIComponent(rel)) })
-  await readback()
-  await readback()
+  await kovo.probe(() => kovo.users.anon.fetch('/${twin}/export?name=' + encodeURIComponent(rel)), { after: settled })
 `
 
 describe('async file_boundary readback', () => {

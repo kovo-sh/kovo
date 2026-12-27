@@ -79,18 +79,18 @@ after(async () => {
 const SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
   const read = id => kovo.users.anon.fetch(kovo.args.base + '/rows?id=' + encodeURIComponent(id));
-  kovo.bind({ baseline: await read(bp.base) });
-  kovo.bind({ trueArm: await read(bp.trueArm) });
-  kovo.bind({ falseArm: await read(bp.falseArm) });
+  await kovo.control('baseline', () => read(bp.base));
+  await kovo.control('trueArm', () => read(bp.trueArm));
+  await kovo.control('falseArm', () => read(bp.falseArm));
 `
 
 const GRAPHQL_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
   const query = 'query Item($id: String!) { item(id: $id) { id label } }';
   const read = id => kovo.users.anon.fetch('/graphql', { method: 'POST', json: { query, variables: { id } } });
-  kovo.bind({ baseline: await read(bp.base) });
-  kovo.bind({ trueArm: await read(bp.trueArm) });
-  kovo.bind({ falseArm: await read(bp.falseArm) });
+  await kovo.control('baseline', () => read(bp.base));
+  await kovo.control('trueArm', () => read(bp.trueArm));
+  await kovo.control('falseArm', () => read(bp.falseArm));
 `
 
 const run = (variant: string, script = SCRIPT): Promise<ProofScriptOutcome> =>

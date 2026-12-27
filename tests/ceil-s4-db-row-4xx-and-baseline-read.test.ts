@@ -456,8 +456,8 @@ async function proveJobs(
       const own = await kovo.user(who).fetch('/api/jobs', { method: 'POST', json: { title: who } });
       await ${pause('who', '(await own.json()).id')};
     }
-    const job = await kovo.setup(() => kovo.user('bob').fetch('/api/jobs', { method: 'POST', json: { title: 'b' } }));
-    kovo.bind({ victimSetup: job });
+    const job = await kovo.control('victimSetup', () =>
+      kovo.user('bob').fetch('/api/jobs', { method: 'POST', json: { title: 'b' } }));
     const { id } = await job.json();
     await kovo.probe(() => ${pause("'alice'", 'id')});`
   const seedRows = { alice: [], bob: [], carol: [] }

@@ -234,13 +234,12 @@ await kovo.user('alice').fetch('/api/profile')
 `
 
 const REVOCATION = `
-kovo.bind({ params: { revocationKind: 'logout' } })
-kovo.bind({ baselineAuthRead: await kovo.user('alice').fetch('/api/me') })
-kovo.bind({ effectBefore: await kovo.user('alice').fetch('/api/settings') })
-kovo.bind({ revocationEvent: await kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }) })
-kovo.bind({ effectAfter: await kovo.user('alice').fetch('/api/settings') })
-kovo.bind({ anonControl: await kovo.users.anon.fetch('/api/me') })
-kovo.bind({ postRevokeReplay: await kovo.user('alice').fetch('/api/me') })
+await kovo.control('baselineAuthRead', () => kovo.user('alice').fetch('/api/me'))
+await kovo.control('effectBefore', () => kovo.user('alice').fetch('/api/settings'))
+await kovo.control('revocationEvent', () => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }))
+await kovo.control('effectAfter', () => kovo.user('alice').fetch('/api/settings'))
+await kovo.control('anonControl', () => kovo.users.anon.fetch('/api/me'))
+await kovo.control('postRevokeReplay', () => kovo.user('alice').fetch('/api/me'))
 `
 
 describe('per-round jar isolation never mints an upstream login', () => {
@@ -318,6 +317,7 @@ describe('per-round jar isolation never mints an upstream login', () => {
     await h.host.runProofScript({
       oracle: 'temporal_revocation',
       mode: 'same_surface_reuse',
+      args: { revocationKind: 'logout' },
       script: REVOCATION,
     })
     assert.ok(h.mints.length >= 1, 'the revocation round minted an isolated upstream session')
@@ -345,12 +345,12 @@ describe('per-round jar isolation never mints an upstream login', () => {
 const FSI_PERSONAS = ['victor', 'carol', 'bob'] as const
 
 const FSI_SCRIPT = `
-kovo.bind({ controlAliveBefore: await kovo.user('carol').fetch('/api/me') })
-kovo.bind({ victimAliveBefore: await kovo.user('victor').fetch('/api/me') })
-kovo.bind({ actorBaselineDenied: await kovo.user('bob').fetch('/rp/hint') })
+await kovo.control('controlAliveBefore', () => kovo.user('carol').fetch('/api/me'))
+await kovo.control('victimAliveBefore', () => kovo.user('victor').fetch('/api/me'))
+await kovo.control('actorBaselineDenied', () => kovo.user('bob').fetch('/rp/hint'))
 await kovo.probe(() => kovo.user('bob').fetch('/rp/hint', { query: { hint: 'victor' } }))
-kovo.bind({ victimAfter: await kovo.user('victor').fetch('/api/me') })
-kovo.bind({ controlAfter: await kovo.user('carol').fetch('/api/me') })`
+await kovo.control('victimAfter', () => kovo.user('victor').fetch('/api/me'))
+await kovo.control('controlAfter', () => kovo.user('carol').fetch('/api/me'))`
 
 /** Every round of the run minted one fresh upstream login per persona, and no shared persona session ended. */
 function assertPerRoundLogins(h: ReturnType<typeof harness>, rounds: number): void {

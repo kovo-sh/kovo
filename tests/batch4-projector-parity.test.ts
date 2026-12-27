@@ -199,7 +199,7 @@ const CASES: readonly Case[] = [
     script: `
       const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' })
       const get = v => kovo.users.anon.fetch(at('/rows?id=') + encodeURIComponent(v))
-      kovo.bind({ baseline: await get(bp.base) })
+      await kovo.control('baseline', () => get(bp.base))
       await get(bp.trueArm)
       await get(bp.falseArm)`,
   },
@@ -217,7 +217,7 @@ const CASES: readonly Case[] = [
       const store = v => kovo.users.anon.fetch(at('/prefs'), { method: 'POST', json: { rule: v } })
       const read = () => kovo.users.anon.fetch(at('/report'))
       await store(bp.base)
-      kovo.bind({ baseline: await store(bp.base) })
+      await kovo.control('baseline', () => store(bp.base))
       await store(bp.trueArm)
       await read()
       await store(bp.falseArm)
@@ -230,8 +230,8 @@ const CASES: readonly Case[] = [
     receipt: { oracle: 'header_contract' },
     script: `
       const canary = kovo.mint('redirectCanary')
-      kovo.bind({ variant: await kovo.users.anon.fetch(at('/go?next=') + encodeURIComponent(canary + '/landing')) })
-      kovo.bind({ control: await kovo.users.anon.fetch(at('/go?next=%2Fhome')) })`,
+      await kovo.control('variant', () => kovo.users.anon.fetch(at('/go?next=') + encodeURIComponent(canary + '/landing')))
+      await kovo.control('benignControl', () => kovo.users.anon.fetch(at('/go?next=%2Fhome')))`,
   },
 ]
 

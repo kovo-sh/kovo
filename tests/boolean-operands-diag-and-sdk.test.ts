@@ -39,7 +39,7 @@ after(() => new Promise<void>(resolve => server.close(() => resolve())))
 const OPERANDS_SCRIPT = (trueExpr: string, falseExpr: string) => `
   const ops = kovo.mint('booleanOperands')
   for (const [role, q] of [['baseline', 'news'], ['trueArm', ${trueExpr}], ['falseArm', ${falseExpr}]])
-    kovo.bind({ [role]: await kovo.users.anon.fetch('/api/search', { method: 'POST', json: { q } }) })
+    await kovo.control(role, () => kovo.users.anon.fetch('/api/search', { method: 'POST', json: { q } }))
 `
 
 describe('booleanOperands slot diagnostics + premise + SDK contract', () => {

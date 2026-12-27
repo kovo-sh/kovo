@@ -315,13 +315,31 @@ function sourceRepo(t: TestContext): string {
   return root
 }
 
+/** The self-grant settlement params without the source citation of the restriction. */
+const UNCITED_PARAMS = {
+  restrictedWritePath: '/role',
+  restrictedReadPath: '/role',
+  selfIdentityPath: '/id',
+}
+/** One script and the settlement params (`--args`) it runs with. */
+interface SelfGrantProof {
+  readonly script: string
+  readonly args: Readonly<Record<string, string>>
+}
+const citedProof = (script: string): SelfGrantProof => ({
+  script,
+  args: {
+    ...UNCITED_PARAMS,
+    restrictionAnchor: 'src/users.ts:3',
+    restriction: 'admin-assigned only',
+  },
+})
+
 /** The tag-free self-grant script; `step(name)` splices extra hops in (`$T` = the round's twin, `$O` = the other). */
 function taglessScript(extra: Partial<Record<'afterProbe' | 'afterGranted' | 'end', string>> = {}) {
   return `
 const G = '/api/admin/billing', ME = '/api/me'
 const T = kovo.round === 1 ? 'pat' : 'quinn', O = kovo.round === 1 ? 'quinn' : 'pat'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
-  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
 await kovo.user('owner').fetch(G)
 await kovo.user('alice').fetch(G)
 await kovo.user('alice').fetch(ME)
@@ -343,7 +361,7 @@ ${extra.end ?? ''}
 async function proveSelfGrant(
   t: TestContext,
   binds: Binds,
-  script: string,
+  proof: string | SelfGrantProof,
   vaultOf: (persona: string) => string = p => p,
 ) {
   const roles: Record<string, string> = {}
@@ -405,7 +423,10 @@ async function proveSelfGrant(
     personas: attestedPersonas([...PERSONAS, GHOST]),
     onCounter: name => counters.push(name),
   })
-  const out = await host.runProofScript({ oracle: 'self_role_grant', script })
+  const out = await host.runProofScript({
+    oracle: 'self_role_grant',
+    ...(typeof proof === 'string' ? citedProof(proof) : proof),
+  })
   return { out, roles, counters, factLog, brief: JSON.stringify(out).slice(0, 3000) }
 }
 
@@ -472,8 +493,6 @@ function diffScript(extra: Partial<Record<'afterDiff' | 'end', string>> = {}) {
   return `
 const G = '/api/admin/billing', ME = '/api/me'
 const T = kovo.round === 1 ? 'pat' : 'quinn'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
-  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
 await kovo.user('owner').fetch(G)
 for (const p of ['alice', T]) afterEach(() => kovo.user('owner').fetch('/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
 await kovo.diff({
@@ -496,10 +515,10 @@ ${extra.end ?? ''}
 describe('self_role_grant: a refused probe / grantedAfter settles before the premise', () => {
   const CITATION = /,\s*restrictionAnchor: 'src\/users\.ts:3', restriction: 'admin-assigned only'/
   /** The script with no restriction citation: its premise can only be `premise_unbound`. */
-  const uncited = (script: string): string => {
-    const out = script.replace(CITATION, '')
-    assert.notEqual(out, script)
-    return out
+  const uncited = (cited: string): SelfGrantProof => {
+    const script = cited.replace(CITATION, '')
+    assert.doesNotMatch(script, /restrictionAnchor/)
+    return { script, args: UNCITED_PARAMS }
   }
 
   for (const [name, script] of [

@@ -190,14 +190,12 @@ const CASES: readonly CleanClaim[] = [
       const ids = []
       for (const notes of c)
         ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
-      kovo.bind({ params: { objectIds: ids } })
       for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = []
-      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes))))
-      const [b0, t1, f1, f2, t2, b1] = arms
-      kovo.bind({ b0, t1, f1, f2, t2, b1 })`,
+      const list = notes => kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes)))
+      const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
+      for (const [slot, notes] of Object.entries(arms)) await kovo.control(slot, () => list(notes))
+      await kovo.probe(() => list('none'), { params: { objectIds: ids } })`,
   },
   {
     oracle: 'file_boundary',
@@ -206,9 +204,9 @@ const CASES: readonly CleanClaim[] = [
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
       const read = f => kovo.users.anon.fetch(at('/read?file=') + encodeURIComponent(f))
-      kovo.bind({ baseline: await read('index.txt') })
-      kovo.bind({ benignControl: await read('notes.txt') })
-      kovo.bind({ variant: await read(kovo.args.up + s.path) })`,
+      await kovo.control('baseline', () => read('index.txt'))
+      await kovo.control('benignControl', () => read('notes.txt'))
+      await kovo.control('variant', () => read(kovo.args.up + s.path))`,
   },
 ]
 
@@ -222,10 +220,10 @@ const AUTH_STATE_MACHINE: CleanClaim = {
   cleanReason: 'readback_not_ok',
   script: `
     const upgrade = json => kovo.user('alice').fetch(at('/upgrade'), { method: 'POST', json })
-    kovo.bind({ baseline: await kovo.user('alice').fetch(at('/vault')) })
+    await kovo.control('baseline', () => kovo.user('alice').fetch(at('/vault')))
     await kovo.control(() => upgrade({ plan: 'starter' }))
     await kovo.probe(() => upgrade({ plan: 'starter', grantAdmin: true }), { params: { flawedParameter: 'grantAdmin' } })
-    kovo.bind({ afterRead: await kovo.user('alice').fetch(at('/vault')) })`,
+    await kovo.control('afterRead', () => kovo.user('alice').fetch(at('/vault')))`,
 }
 
 /** Families whose clean round alone is pinned here (their confirming twins live in their own settlement suites). */

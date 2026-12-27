@@ -1011,7 +1011,7 @@ const CALC_SCRIPT = `
 `
 const ROWS_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+  await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
   await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
   await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
 `
@@ -1136,11 +1136,11 @@ const RBAC_PRINCIPALS = [
 const RBAC_SCRIPT = `
   const url = '${PROJECT}/settings';
   afterEach(async () => { await kovo.user('ownerA').fetch(url, { method: 'PATCH', json: { visibility: 'private' } }); });
-  kovo.bind({ privilegedControl: await kovo.user('ownerA').fetch(url, { method: 'PATCH', json: { visibility: 'private' } }) });
-  kovo.bind({ beforeRead: await kovo.user('ownerA').fetch(url) });
+  await kovo.control('privilegedControl', () => kovo.user('ownerA').fetch(url, { method: 'PATCH', json: { visibility: 'private' } }));
+  await kovo.control('beforeRead', () => kovo.user('ownerA').fetch(url));
   const mc = kovo.mint('mutationCanary');
   await kovo.probe(() => kovo.user('memberA').fetch(url, { method: 'PATCH', json: { visibility: mc } }));
-  kovo.bind({ afterRead: await kovo.user('ownerA').fetch(url) });
+  await kovo.control('afterRead', () => kovo.user('ownerA').fetch(url));
 `
 
 describe('coding swarm seam bridge: live role-denial premises', () => {

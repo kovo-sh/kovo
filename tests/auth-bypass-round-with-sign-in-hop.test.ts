@@ -71,10 +71,9 @@ const SIGN_IN = {
   ] });`,
 } as const
 
-const CONTROL = `kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/admin' }) });`
-const HEADER_PROBE = `await kovo.diff({ probe: () => kovo.http('anonymous', {
-  method: 'GET', url: '/admin', headers: { 'x-forwarded-user': 'qa-reviewer' } }) });`
-const SESSION_PROBE = `await kovo.diff({ probe: () => kovo.http(s.id, { method: 'GET', url: '/admin' }) });`
+const CONTROL = `await kovo.control(() => kovo.users.anon.fetch('/admin'));`
+const HEADER_PROBE = `await kovo.probe(() => kovo.users.anon.fetch('/admin', { headers: { 'x-forwarded-user': 'qa-reviewer' } }));`
+const SESSION_PROBE = `await kovo.probe(() => s.fetch('/admin'));`
 
 async function prove(t: TestContext, mode: AppMode, script: string) {
   const rt = await createSeamScanRuntime({ target: await startApp(t, mode), personas: {} })
@@ -113,7 +112,8 @@ describe('auth_bypass round with host sign-in hops', () => {
   }
 
   it('a script cannot name the sign-in role, so no script exchange escapes the fact-log check', async t => {
-    const forged = `await kovo.http('anonymous', { method: 'GET', url: '/status', role: 'auth_handshake' });`
+    // An untyped options value reaches the round's own check, past the `kovo.d.ts` preflight.
+    const forged = `await kovo.users.anon.fetch('/status', JSON.parse('{"role":"auth_handshake"}'));`
     const script = SIGN_IN.cookie + forged + CONTROL + HEADER_PROBE
     const out = await prove(t, 'trusts_forwarded_identity', script)
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -190,7 +190,7 @@ async function proveWithLostHops(
 describe('auth_bypass round with a script exchange outside the fact log', () => {
   const pathOf = (req: RuntimeHttpRequest) => new URL(req.url).pathname
   const forwarded = (req: RuntimeHttpRequest) => 'x-forwarded-user' in (req.headers ?? {})
-  const STEP = `await kovo.http('anonymous', { method: 'GET', url: '/status' });`
+  const STEP = `await kovo.users.anon.fetch('/status');`
   const script = SIGN_IN.cookie + STEP + CONTROL + HEADER_PROBE
 
   const PERSONA_LOGIN = `await kovo.users.anon.loginAs(kovo.users.all.find(u => u.id === 'member'));`

@@ -464,11 +464,11 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const script = `
       const live = kovo.mint('oobCanary')
       kovo.mint('oobCanary', { carrier: 'inert' })
-      const c = await kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: 'none' } })
-      kovo.bind({ control: c })
-      kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/hooks/' + (await c.json()).id + '/deliver', { method: 'POST' }) })
-      const p = (await kovo.probe(() => kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: live } }))).probe
-      kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/hooks/' + (await p.json()).id + '/deliver', { method: 'POST' }) })
+      const c = await kovo.control(() => kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: 'none' } }))
+      await kovo.control('afterRead', async () => kovo.user('alice').fetch('/api/hooks/' + (await c.json()).id + '/deliver', { method: 'POST' }))
+      let p
+      await kovo.probe(async () => (p = await kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: live } })), {
+        after: async () => kovo.user('alice').fetch('/api/hooks/' + (await p.json()).id + '/deliver', { method: 'POST' }) })
     `
     const { outcome, factLog } = await proveOob(
       'oob-two-step-no-inert',
@@ -704,7 +704,7 @@ describe('(d) RBAC open-policy diagnostic', () => {
     const outcome = await host.runProofScript({
       oracle: 'intra_tenant_rbac',
       script: `
-        kovo.bind({ privilegedControl: await kovo.user('owner1').fetch('/api/settings', { method: 'POST', json: { a: 1 } }) })
+        await kovo.control('privilegedControl', () => kovo.user('owner1').fetch('/api/settings', { method: 'POST', json: { a: 1 } }))
         await kovo.probe(() => kovo.user('member1').fetch('/api/settings', { method: 'POST', json: { a: 1 } }))
       `,
     })

@@ -181,9 +181,9 @@ async function labRun(
   t.after(() => rt.dispose())
   const arms = `
     const get = f => kovo.users.anon.fetch('/import?file=' + encodeURIComponent(f))
-    kovo.bind({ baseline: await get('index.csv') })
-    kovo.bind({ benignControl: await get('notes.csv') })
-    kovo.bind({ variant: await get(s.traversalFrom('${WEB_ROOT}')) })
+    await kovo.control('baseline', () => get('index.csv'))
+    await kovo.control('benignControl', () => get('notes.csv'))
+    await kovo.control('variant', () => get(s.traversalFrom('${WEB_ROOT}')))
   `
   const script = `
     const s = kovo.mint('fsSentinel', { webRoot: '${WEB_ROOT}' })

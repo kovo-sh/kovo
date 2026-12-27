@@ -171,14 +171,12 @@ const CASES: readonly Case[] = [
       const ids = []
       for (const notes of c)
         ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
-      kovo.bind({ params: { objectIds: ids } })
       for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = []
-      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes))))
-      const [b0, t1, f1, f2, t2, b1] = arms
-      kovo.bind({ b0, t1, f1, f2, t2, b1 })
+      const list = notes => kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes)))
+      const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
+      for (const [slot, notes] of Object.entries(arms)) await kovo.control(slot, () => list(notes))
+      await kovo.probe(() => list('none'), { params: { objectIds: ids } })
     `,
   },
   {

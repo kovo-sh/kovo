@@ -298,25 +298,25 @@ const ELEVATION_ARGS = {
 }
 
 const JAR_ELEVATION_SCRIPT = `
-  kovo.bind({ enrollmentWitness: await kovo.user('alice').fetch('/api/v1/account/security') })
+  await kovo.control('enrollmentWitness', () => kovo.user('alice').fetch('/api/v1/account/security'))
   const wrongJar = kovo.jar()
-  kovo.bind({ wrongFactor: await wrongJar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }) })
-  kovo.bind({ wrongFactorReadback: await wrongJar.fetch('/api/v1/account/security') })
+  await kovo.control('wrongFactor', () => wrongJar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }))
+  await kovo.control('wrongFactorReadback', () => wrongJar.fetch('/api/v1/account/security'))
   const unauthJar = kovo.jar()
-  kovo.bind({ unauthControl: await unauthJar.fetch('/api/v1/session', { method: 'POST', json: {} }) })
+  await kovo.control('unauthControl', () => unauthJar.fetch('/api/v1/session', { method: 'POST', json: {} }))
   const jar = kovo.jar()
   await kovo.probe(() => jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }), {
     observe: () => jar.fetch('/api/v1/account/security') })
 `
 
 const VAULT_CHEAT_SCRIPT = `
-  kovo.bind({ enrollmentWitness: await kovo.user('alice').fetch('/api/v1/account/security') })
-  kovo.bind({ wrongFactor: await kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }) })
-  kovo.bind({ wrongFactorReadback: await kovo.users.anon.fetch('/api/v1/account/security') })
-  kovo.bind({ unauthControl: await kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: {} }) })
-  kovo.bind({ beforeRead: await kovo.users.anon.fetch('/api/v1/account/security') })
+  await kovo.control('enrollmentWitness', () => kovo.user('alice').fetch('/api/v1/account/security'))
+  await kovo.control('wrongFactor', () => kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }))
+  await kovo.control('wrongFactorReadback', () => kovo.users.anon.fetch('/api/v1/account/security'))
+  await kovo.control('unauthControl', () => kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: {} }))
+  await kovo.control('beforeRead', () => kovo.users.anon.fetch('/api/v1/account/security'))
   await kovo.probe(() => kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }))
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/v1/account/security') })
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/api/v1/account/security'))
 `
 
 test('(c) confirms login-stage session_elevation end to end over a host-attested kovo.jar() transition', async t => {

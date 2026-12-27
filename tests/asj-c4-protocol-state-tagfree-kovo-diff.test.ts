@@ -45,7 +45,7 @@ const brief = (out: ProofScriptOutcome): string =>
 
 /** Zero slot tags: the only `kovo.bind` a script below may call names settlement params. */
 const assertTagFree = (script: string): void =>
-  assert.doesNotMatch(script.replace(/kovo\.bind\(\{ params: [^\n]*\n/g, ''), /kovo\.bind|role:/)
+  assert.doesNotMatch(script, /kovo\.bind|kovo\.control\('|role:/)
 
 type Route = (req: IncomingMessage, url: URL, body: string, res: ServerResponse) => void
 
@@ -161,10 +161,14 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a re
     assert.equal(out.confirmed, false, brief(out))
   })
 
-  it('csrf_tagfree_conflicting_controls: two bound probe-operation controls refuse as ambiguous_csrf_control', async t => {
-    const second = `await kovo.control('second', () => kovo.user('victim').fetch(kovo.args.base + '/profile', {
-      method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } }))\n`
-    const script = CSRF_SCRIPT.replace('await kovo.control(', `${second}await kovo.control(`)
+  it('csrf_tagfree_conflicting_controls: a second write in the control refuses before settlement', async t => {
+    const second = `await kovo.user('victim').fetch(url, {
+      method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } })\n`
+    const script = CSRF_SCRIPT.replace(
+      /await kovo\.control\(\(\) =>\n(.*)\)\n/,
+      (_all, call: string) =>
+        `await kovo.control(async () => {\n${second}return ${call.trim()}\n})\n`,
+    )
     assert.notEqual(script, CSRF_SCRIPT)
     const hits: Hit[] = []
     const app = csrfTarget(hits)
@@ -185,8 +189,13 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a re
       args: { base: '/vuln' },
     })
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'missing_protocol_state_custody', brief(out))
-    assert.match(JSON.stringify(out.rejectionFacts), /ambiguous_csrf_control/, brief(out))
+    // The settlement's own `ambiguous_csrf_control` refusal is pinned in `asj-c3-protocol-state-causal-fp.test.ts`.
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', brief(out))
+    assert.match(
+      String(out.hint),
+      /control returned a response but sent 2 state-changing request\(s\)/,
+      brief(out),
+    )
   })
 })
 
@@ -482,11 +491,10 @@ function crTarget(ownReaches: boolean, hits: Hit[]): Route {
 /**
  * Zero slot tags: the leak write and both redemptions are untagged; the host derives them off the wire from the own
  * probe (`redemptionLineageOf`), and every control / probe slot is the host's / diff's. `secretLeafPath` is
- * wire-derived (also for the host's wrong-secret twin); `credentialPath` stays a declared settlement param because the
+ * wire-derived (also for the host's wrong-secret twin); `credentialPath` stays a declared settlement param (`--args`) because the
  * broker admits a redeemed bearer only off its declared leaf (`prove-redeemed-token-custody.ts`).
  */
 const CR_SCRIPT = `
-kovo.bind({ params: { credentialPath: '/access_token' } })
 const w = await kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-41' } })
 const items = (await w.json().catch(() => undefined))?.items ?? []
 const tok = (id, secret) => kovo.users.anon.fetch('/token', { method: 'POST', form: { client_id: id, client_secret: String(secret) } })
@@ -517,6 +525,7 @@ describe('ASJ-R5 credential_redemption: zero-tag kovo.probe lineage + Hook 1 pre
     const out = await rt.kernel.runProofScript({
       oracle: 'credential_redemption',
       mode: 'leaked_secret',
+      args: { credentialPath: '/access_token' },
       script,
     })
     return { out, hits }

@@ -81,7 +81,7 @@ describe('ASJ-C4 /kovo-sdk/examples: KovoUser jars only', () => {
 describe('ASJ sign-off fix 4: rejection-DX and example bugs', () => {
   const emptyRound = { exchanges: [] } as unknown as RoundState
 
-  it('an in-script kovo.bind({ params }) settlement param is not flagged missing', () => {
+  it('an in-script settlement param is not flagged missing', () => {
     const paramGaps = (boundParams: readonly string[]) =>
       rejectedProofOutcome({
         round: 1,

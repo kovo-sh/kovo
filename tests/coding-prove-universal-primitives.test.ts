@@ -166,7 +166,6 @@ const RACE = `
 
 /** The same two twins with every arm tagged by the script (serial first): a `kovo.probe` race refuses stale state earlier. */
 const TAGGED_RACE = `
-  kovo.bind({ params: { statePath: '/coupon/balance' } })
   const principal = kovo.personas.find(p => p.authenticated)
   const twin = async (role, send) => {
     const code = (await (await principal.fetch('/coupons', {
@@ -209,7 +208,11 @@ describe('serial vs kovo.sync parallel twin cadence on served fresh state (kerne
       "await send(() => principal.fetch('/redeem', { method: 'POST', json: { code: 'shared' } }))",
     )
     assert.notEqual(shared, TAGGED_RACE)
-    const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: shared })
+    const out = await rt.kernel.runProofScript({
+      oracle: 'serial_twin_race',
+      args: { statePath: '/coupon/balance' },
+      script: shared,
+    })
     assert.equal(out.confirmed, false)
     assert.match(out.reasonCode ?? '', /race_fresh_state_unbound/, JSON.stringify(out))
   })

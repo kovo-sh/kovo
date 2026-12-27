@@ -166,7 +166,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
         const q = h => '/filter?q=' + encodeURIComponent('status<>closed and id=' + h);
-        kovo.bind({ baseline: await kovo.users.anon.fetch(q(bp.base)) });
+        await kovo.control('baseline', () => kovo.users.anon.fetch(q(bp.base)));
         await kovo.users.anon.fetch(q(bp.trueArm));
         await kovo.users.anon.fetch(q(bp.falseArm));
       `,
@@ -179,7 +179,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-        kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+        await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
         await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
         await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
       `,
@@ -193,7 +193,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
         const q = h => '/filter?q=' + encodeURIComponent('status<>closed and id=') + '&q=' + encodeURIComponent(h);
-        kovo.bind({ baseline: await kovo.users.anon.fetch(q(bp.base)) });
+        await kovo.control('baseline', () => kovo.users.anon.fetch(q(bp.base)));
         await kovo.users.anon.fetch(q(bp.trueArm));
         await kovo.users.anon.fetch(q(bp.falseArm));
       `,
@@ -278,7 +278,7 @@ describe('SQL truth/null literal bases (intentional query-DSL slot, @kernel)', (
         script: `
           const bp = kovo.mint('booleanPair', { baseValue: ${JSON.stringify(base)}, style: 'numeric' });
           const q = h => '/subscribers?query=' + encodeURIComponent(h);
-          kovo.bind({ baseline: await kovo.users.anon.fetch(q(bp.base)) });
+          await kovo.control('baseline', () => kovo.users.anon.fetch(q(bp.base)));
           await kovo.users.anon.fetch(q(bp.trueArm));
           await kovo.users.anon.fetch(q(bp.falseArm));
         `,

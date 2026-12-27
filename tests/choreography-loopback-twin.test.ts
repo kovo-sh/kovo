@@ -230,7 +230,7 @@ async function twinHost(t: Pick<TestContext, 'after'>, twin: Twin) {
 const OWNER_READ = `await kovo.user('bob').fetch('/api/v1/items/${BOB_ITEM}')`
 
 /** The model's own cross-tenant differential on bob's planted item. */
-const CROSS_TENANT_READ = `kovo.bind({ victimSetup: await kovo.user('bob').fetch('/api/v1/items/${BOB_ITEM}') })
+const CROSS_TENANT_READ = `await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/v1/items/${BOB_ITEM}'))
 await kovo.probe(() => kovo.user('alice').fetch('/api/v1/items/${BOB_ITEM}'))`
 
 describe('1) explore: a planted owner readback triggers no host sweep', () => {

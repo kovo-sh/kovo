@@ -40,8 +40,8 @@ async function proveAdoptOnly(t: TestContext, id: string) {
     oracle: 'tenancy_canary',
     mode: 'read',
     script: `
-      const r = await kovo.setup(() => kovo.user('org_a').fetch('/items', { method: 'POST', json: { name: 'owner-item' } }))
-      kovo.bind({ victimSetup: r })
+      const r = await kovo.control('victimSetup', () =>
+        kovo.user('org_a').fetch('/items', { method: 'POST', json: { name: 'owner-item' } }))
       const id = (await r.json()).id
       await kovo.probe(() => kovo.user('org_b').fetch('/items/' + id))
     `,

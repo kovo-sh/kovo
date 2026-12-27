@@ -122,10 +122,17 @@ function sourceRepo(t: TestContext): string {
   return root
 }
 
+/** The settlement params every script of the suite shares (`--args`). */
+const PARAMS = {
+  restrictedWritePath: '/role',
+  restrictedReadPath: '/role',
+  selfIdentityPath: '/id',
+  restrictionAnchor: 'src/users.ts:3',
+  restriction: 'admin-assigned only',
+}
+
 const PREAMBLE = `
 const G = '/api/admin/billing', ME = '/api/me'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
-  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
 await kovo.user('owner').fetch(G)
 afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
@@ -253,7 +260,7 @@ async function proveBridge(
     credentialVault,
     onCounter: name => counters.push(name),
   })
-  const out = await host.runProofScript({ oracle: 'self_role_grant', script })
+  const out = await host.runProofScript({ oracle: 'self_role_grant', args: PARAMS, script })
   return { out, roles, counters, brief: JSON.stringify(out).slice(0, 3000) }
 }
 
