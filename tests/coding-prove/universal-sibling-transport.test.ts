@@ -1,6 +1,6 @@
 /**
  * Rung 1 (`$0`, 127.0.0.1): a universal round admits `cross_tenant_read` and `intra_tenant_rbac`. The reader's own listing
- * the host sends is no swapped privileged control, and the RBAC candidate's open policy never unseats the confirmed
+ * the host sends is no swapped privileged control, and the RBAC candidate's open policy never unseats the
  * tenancy sibling. Real broker, prove host, role ledger and kernel.
  */
 import assert from 'node:assert/strict'
@@ -79,7 +79,7 @@ async function prove(t: TestContext, app: App) {
 }
 
 describe('universal settlement beside an open role policy', () => {
-  it('a host-sent reader listing is no swapped control: the confirmed tenancy sibling stands', async t => {
+  it('a host-sent reader listing is no swapped control: the open tenancy read is what the round reports', async t => {
     for (const twin of ['vulnerable', 'clean'] as const) {
       const { out, counters, dump } = await prove(t, {
         twin,
@@ -87,8 +87,9 @@ describe('universal settlement beside an open role policy', () => {
       })
       assert.ok(counters.get('coding_prove.prober_listing.replayed'), 'the host sent the listing')
       assert.equal(counters.get('coding_prove.rbac.misordered_control_refused'), undefined, dump)
-      assert.equal(out.confirmed, twin === 'vulnerable', dump)
-      if (twin === 'vulnerable') assert.equal(out.oracle, 'cross_tenant_read', dump)
+      assert.equal(out.confirmed, false, dump)
+      if (twin === 'vulnerable') assert.equal(out.reasonCode, 'effect_policy_open', dump)
+      assert.equal(out.oracle, 'cross_tenant_read', dump)
     }
   })
 })

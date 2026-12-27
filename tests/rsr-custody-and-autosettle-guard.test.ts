@@ -262,7 +262,6 @@ describe('auto-settle: a lone fit is held when its explore round left state a re
       timeoutMs: 4_000,
     })
     assert.equal(proof.reasonCode, 'effect_policy_open', JSON.stringify(proof))
-    assert.equal(proof.reasonCode, PROMOTED_REASON, JSON.stringify(proof))
   })
 
   it('clean twin: an owner-scoped store never promotes and a forced replay never confirms (0 FP)', async t => {

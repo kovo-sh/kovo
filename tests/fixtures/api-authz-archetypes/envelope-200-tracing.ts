@@ -68,6 +68,6 @@ export const scenario: ArchetypeScenario = {
       await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'GET', url: '/api/v2/notes/' + id }) });
     `,
   }),
-  vuln: { kind: 'confirm' },
+  vuln: { kind: 'open_policy' },
   sharedWitnesses: [],
 }

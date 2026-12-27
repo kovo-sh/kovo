@@ -157,7 +157,9 @@ describe('2) read: an owner-GET firstSight binding binds when the create returne
     for (const twin of ['vulnerable', 'clean'] as const) {
       const { out, counters } = await proveOn(t, 'id', twin, 'read', READ_ADOPT)
       assert.equal(counters['coding_prove.tenancy.adopt_get_fallback'] ?? 0, 0, twin)
-      assert.equal(out.confirmed, twin === 'vulnerable', `${twin}: ${JSON.stringify(out)}`)
+      assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
+      const isOpen = out.reasonCode === 'effect_policy_open'
+      assert.equal(isOpen, twin === 'vulnerable', `${twin}: ${JSON.stringify(out)}`)
     }
   })
 })

@@ -620,7 +620,7 @@ async function startNotesApp() {
 }
 
 describe('loopback twin: a script without a script binding settles through firstSight (0 FP)', () => {
-  it('vulnerable stays open on the fed inference in both rounds; the clean twin rejects naming inferred', async () => {
+  it('vulnerable stays open on the fed inference; the clean twin rejects naming inferred', async () => {
     const app = await startNotesApp()
     const script = `
       const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
@@ -632,13 +632,13 @@ describe('loopback twin: a script without a script binding settles through first
     const vulnerable = await app.prove(script)
     assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     const counters = app.counters()
-    // Both confirming rounds settled on the fed firstSight binding, and Round 2 reproduced its shape (no round_diff).
+    // The round settled on the fed firstSight binding.
     assert.equal(
       counters['coding_prove.first_sight.bound.first_sight'],
-      2,
+      1,
       JSON.stringify(counters),
     )
-    assert.equal(counters['coding_prove.tenancy.first_sight_bound'], 2, JSON.stringify(counters))
+    assert.equal(counters['coding_prove.tenancy.first_sight_bound'], 1, JSON.stringify(counters))
     assert.equal(
       Object.keys(counters).some(k => k.startsWith('coding_prove.round_diff.')),
       false,
@@ -758,10 +758,9 @@ describe('brokered real-kernel twin: no script binding settles through firstSigh
       script,
     })
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(
       vulnerable.counters.get('coding_prove.tenancy.first_sight_bound'),
-      2,
+      1,
       JSON.stringify([...vulnerable.counters]),
     )
     app.setClean()

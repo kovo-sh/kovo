@@ -115,6 +115,8 @@ function recordStoreTransport(
   const tenants: Record<string, string> = { victim: 'tenant-a', peer: 'tenant-b' }
   return async (req, n) => {
     const json = { 'content-type': 'application/json' }
+    if (!req.principalId && (isolated || req.method !== 'GET'))
+      return { status: 401, exchangeId: `ex-${n}`, headers: json, bodyText: '{}' }
     if (req.method === 'POST' && req.path === '/api/records') {
       const id = String(100 + records.size + 1)
       const body = JSON.parse(req.body ?? '{}') as { note?: unknown }
@@ -122,10 +124,8 @@ function recordStoreTransport(
       records.set(id, rec)
       return { status: 201, exchangeId: `ex-${n}`, headers: json, bodyText: JSON.stringify(rec) }
     }
-    if (!req.principalId)
-      return { status: 401, exchangeId: `ex-${n}`, headers: json, bodyText: '{}' }
     const rec = records.get(req.path.split('/').pop() ?? '')
-    if (isolated && rec && rec.tenant !== tenants[req.principalId]) {
+    if (req.principalId && rec && rec.tenant !== tenants[req.principalId]) {
       return { status: 403, exchangeId: `ex-${n}`, headers: json, bodyText: '{}' }
     }
     if (req.method === 'GET' && rec) {
@@ -456,7 +456,7 @@ describe('coding swarm seam bridge: broker port', () => {
   })
 })
 
-/** A 2-round cross-tenant read `recordStoreTransport()` confirms. */
+/** A 2-round anonymous private read `recordStoreTransport()` confirms. */
 const recordRead = {
   oracle: 'tenancy_canary',
   mode: 'read',
@@ -465,8 +465,9 @@ const recordRead = {
     const canary = kovo.mint('victimCanary');
     const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
     const rec = (await created.json());
-    kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-    await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
+    await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } });
+    await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id });
+    await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/records/' + rec.id }) });
   `,
 }
 
@@ -489,7 +490,7 @@ describe('coding swarm seam bridge: kernel port', () => {
         ...recordRead,
         oracle,
       })
-      assert.equal(out.reasonCode, 'effect_policy_open', `${oracle}: ${JSON.stringify(out)}`)
+      assert.equal(out.confirmed, true, `${oracle}: ${JSON.stringify(out)}`)
       assert.equal(h.sunk.length, before + 1)
       assert.match(h.sunk.at(-1)!.artifact.title, /cross_tenant_read/)
     }
@@ -557,12 +558,13 @@ describe('coding swarm seam bridge: kernel port', () => {
       const canary = kovo.mint('victimCanary');
       const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
       const rec = (await created.json());
-      kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
+      await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } });
+      await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id });
+      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/records/' + rec.id }) });
     `
     const input = { oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101', script }
     const ok = await bridge.runtime.kernel.runProofScript(input)
-    assert.equal(ok.reasonCode, 'effect_policy_open', JSON.stringify(ok))
+    assert.equal(ok.confirmed, true, JSON.stringify(ok))
     assert.equal(ok.receiptId, 'finding-1')
     assert.ok(
       h.sent.length > 0 && h.sent.every(r => r.origin === ORIGIN),
@@ -1491,7 +1493,7 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
     const rt = bridge.runtime
     assert.deepEqual(rt.surfaceLedger.snapshot().operations, [])
     const ok = await rt.kernel.runProofScript(recordRead)
-    assert.equal(ok.reasonCode, 'effect_policy_open', JSON.stringify(ok))
+    assert.equal(ok.confirmed, true, JSON.stringify(ok))
     assert.equal(ok.probeOrigin, ORIGIN)
     assert.equal(h.sunk.length, 1, 'the confirmation persisted through the run FindingSink')
     const [row, ...others] = rt.surfaceLedger.snapshot().operations
@@ -1512,8 +1514,8 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
     const unbound = harness({ transport: recordStoreTransport(), bindSink: false })
     const refused = buildCodingSwarmRuntimeFromSeam(unbound.seam, { id: 'run-1' })
     const rejected = await refused.runtime.kernel.runProofScript(recordRead)
-    assert.equal(rejected.failedStage, 'effect_policy_open', JSON.stringify(rejected))
-    assert.equal(rejected.reasonCode, 'effect_policy_open')
+    assert.equal(rejected.failedStage, 'finding_sink_settlement', JSON.stringify(rejected))
+    assert.equal(rejected.reasonCode, 'host_receipt_sink_unbound')
     const { counters } = refused.snapshot()
     assert.equal(counters['coding_prove.confirmed'], 1, 'the host confirmed both rounds')
     assert.ok(!outcomesOf(refused.runtime).includes('confirmed'))

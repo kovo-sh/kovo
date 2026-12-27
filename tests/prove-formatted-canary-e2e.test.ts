@@ -173,7 +173,7 @@ const RETRIED_CREATE = (format: 'slug' | 'uuid', retry: 'fresh' | 'same' = 'fres
   kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
-describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerable confirms, clean twin rejects)', () => {
+describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerable stays open, clean twin rejects)', () => {
   it('write: a slug seed (400 -> 201 retried create) + a slug mutationCanary carried by the probe', async () => {
     const script = `${RETRIED_CREATE('slug')}
       const mutation = kovo.mint('mutationCanary', { format: 'slug' });
@@ -182,8 +182,8 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     `
     const { vulnerable, clean, slugs } = await twins(script, 'write')
     assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
-    // Round 2 re-proves on a freshly minted secret: two distinct slugs reached the store (one per round).
-    assert.equal(new Set(slugs).size, 2, JSON.stringify(slugs))
+    // The retry's own mint reached the store, never the rejected send's.
+    assert.equal(new Set(slugs).size, 1, JSON.stringify(slugs))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
@@ -265,8 +265,8 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     `
     const { vulnerable, clean, slugs } = await twins(script, 'write')
     assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
-    // Round 2 re-proves on a freshly minted uuid: two distinct secrets reached the store (one per round).
-    assert.equal(new Set(slugs).size, 2, JSON.stringify(slugs))
+    // The retry's own uuid reached the store, never the rejected send's.
+    assert.equal(new Set(slugs).size, 1, JSON.stringify(slugs))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
     assert.notEqual(clean.reasonCode, 'canary_entropy_insufficient', JSON.stringify(clean))
   })

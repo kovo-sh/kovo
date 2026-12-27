@@ -218,7 +218,7 @@ describe('per-hop origin quiesce admission', () => {
   })
 })
 
-/** Loopback records API: POST reserves a slug forever (a replayed slug answers 409); peers can read any record. */
+/** Loopback records API: POST reserves a slug forever (a replayed slug answers 409); only a signed-out read skips the owner check. */
 async function startRecordsFixture() {
   const records = new Map<string, { id: string; note: string }>()
   const slugs = new Set<string>()
@@ -233,7 +233,7 @@ async function startRecordsFixture() {
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(val))
       }
-      if (!auth) return json(401, { error: 'unauthorized' })
+      if (!auth && req.method !== 'GET') return json(401, { error: 'unauthorized' })
       if (req.method === 'POST' && url.pathname === '/api/records') {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
           note: string
@@ -247,6 +247,7 @@ async function startRecordsFixture() {
       }
       const rec = records.get(/^\/api\/records\/(\w+)$/.exec(url.pathname)?.[1] ?? '')
       if (!rec) return json(404, { error: 'not_found' })
+      if (auth === 'tok-b') return json(403, { error: 'forbidden' })
       if (req.method === 'DELETE') {
         records.delete(rec.id)
         return json(204, {})
@@ -284,12 +285,13 @@ describe('structured rejection diagnostics', () => {
         kovo.bind({ victimSetup: created })
         console.log('created', created.status)
         afterEach(async () => { await kovo.http('victim', { method: 'DELETE', url: '/api/records/101' }) })
-        kovo.bind({ control: await kovo.http('victim', { url: '/api/records/101' }) })
-        await kovo.diff({ probe: () => kovo.http('peer', { url: '/api/records/101' }) })
+        await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'x', slug: 'y' } })
+        await kovo.http('peer', { url: '/api/records/101' })
+        await kovo.diff({ probe: () => kovo.http('anonymous', { url: '/api/records/101' }) })
       `,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.round, 1, 'Round 1 settled; Round 2 diverged')
+    assert.equal(out.round, 2, 'Round 1 settled; Round 2 diverged')
     assert.deepEqual(out.roundDiff, {
       step: 1,
       persona: 'victim',
@@ -461,7 +463,7 @@ describe('protocol-faithful ensureAnonControl', () => {
     assert.equal(anon.req.headers?.['authorization'], undefined, 'credentials are never replayed')
   })
 
-  it('vulnerable twin (auth-required action, no tenant check) still stays open in both rounds', async () => {
+  it('vulnerable twin (auth-required action, no tenant check) stays open in its one round', async () => {
     const { rt, anonControls } = await startServerActionFixture(false)
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -469,7 +471,7 @@ describe('protocol-faithful ensureAnonControl', () => {
       script: SERVER_ACTION_SCRIPT,
     })
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.equal(anonControls.length, 2)
+    assert.equal(anonControls.length, 1)
     assert.ok(anonControls.every(c => c.headers['next-action'] === 'act_7f3a'))
   })
 })

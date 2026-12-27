@@ -111,6 +111,6 @@ export const scenario: ArchetypeScenario = {
       kovo.bind({ afterRead: await kovo.http('owner_a', { method: 'GET', url }) });
     `,
   }),
-  vuln: { kind: 'confirm' },
+  vuln: { kind: 'open_policy' },
   sharedWitnesses: [],
 }

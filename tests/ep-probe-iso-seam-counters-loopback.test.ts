@@ -44,7 +44,7 @@ const send = (res: ServerResponse, status: number, value: unknown): void => {
   res.end(JSON.stringify(value))
 }
 
-/** Items keyed by integer id: `vulnerable` lets any authenticated tenant read any item; `clean` only its owner tenant. */
+/** Items keyed by integer id, read by their owner tenant alone; `vulnerable` also serves a signed-out read. */
 async function harness(t: TestContext, twin: Twin) {
   const items = new Map<string, { tenant: string; name: string }>()
   let next = 0
@@ -54,11 +54,12 @@ async function harness(t: TestContext, twin: Twin) {
     req.on('end', () => {
       const session = req.headers['x-session']
       const tenant = session === 'tenant-a' || session === 'tenant-b' ? session : null
-      if (!tenant) return send(res, 401, { error: 'unauthenticated' })
+      const skipsAuth = twin === 'vulnerable' && req.method === 'GET'
+      if (!tenant && !skipsAuth) return send(res, 401, { error: 'unauthenticated' })
       const path = new URL(req.url ?? '/', 'http://fixture').pathname
       const raw = Buffer.concat(chunks).toString('utf8')
       const body = (raw ? JSON.parse(raw) : {}) as Record<string, string>
-      if (req.method === 'POST' && path === '/items') {
+      if (tenant && req.method === 'POST' && path === '/items') {
         const n = ++next
         items.set(String(n), { tenant, name: String(body.name ?? '') })
         return send(res, 200, { id: n, name: body.name })
@@ -67,7 +68,7 @@ async function harness(t: TestContext, twin: Twin) {
       const item = items.get(path.split('/')[2] ?? '')
       if (req.method !== 'GET' || !path.startsWith('/items/') || !item)
         return send(res, 404, { error: 'not found' })
-      if (twin === 'clean' && item.tenant !== tenant) return send(res, 403, { error: 'forbidden' })
+      if (tenant && item.tenant !== tenant) return send(res, 403, { error: 'forbidden' })
       return send(res, 200, { id: Number(path.split('/')[2]), name: item.name })
     })
   })
@@ -88,7 +89,8 @@ const EXPLORE = `
   await kovo.http('other', { method: 'GET', url: '/me' });
 `
 
-/** The owner's canary-carrying create and readback, then the cross-tenant read probe. */
+/** The owner's canary-carrying create and readback, the refused signed-out create and
+ * outsider read, then the signed-out read probe. */
 const PROOF = `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('owner', {
@@ -96,7 +98,9 @@ const PROOF = `
   }); kovo.bind({ victimSetup: created });
   const url = '/items/' + (await created.json()).id;
   kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url }) });
-  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url }) });
+  await kovo.http('anonymous', { method: 'POST', url: '/items', json: { name: 'draft' } });
+  await kovo.http('other', { method: 'GET', url });
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url }) });
 `
 
 async function proveOverLoopback(t: TestContext, twin: Twin) {

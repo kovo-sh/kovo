@@ -19,7 +19,7 @@ import type { RoundRejectFacts } from '../src/server/verify/coding-prove/prove-r
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { roundRoleSlotGap } from '../src/server/verify/coding-prove/prove-role-arity.ts'
 import {
-  tenancyRejectFactsOf,
+  standingRejectFactsOf,
   tenancyTopologyGapOf,
 } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 
@@ -148,17 +148,11 @@ describe('typed topology / slot pivot facts', () => {
     const probe = ex('probe', { actorPersona: 'bob', actorTenant: 't1' })
     const anon = ex('control', { actorPersona: 'anonymous', actorTenant: null })
     const foreign = ex(undefined, { actorPersona: 'carol', actorTenant: 't2' })
-    const facts = tenancyRejectFactsOf(
+    const facts = standingRejectFactsOf(
       [owner, anon, foreign, probe],
-      {
-        rejectedBy: 'same_tenant_not_cross_tenant',
-        citations: undefined,
-        victimSetup: owner,
-        probe,
-        victimTenant: 't1',
-      },
+      probe,
+      'same_tenant_not_cross_tenant',
       'kovo_vc_0123456789abcdef',
-      () => assert.fail('a topology witness never reads the fact log'),
     )
     assert.deepEqual(facts, sameTenantPivot)
   })

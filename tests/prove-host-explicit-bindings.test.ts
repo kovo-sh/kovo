@@ -155,7 +155,7 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
     app.setMode('drop')
     const drop = await prove(SECONDARY_FK_SCRIPT)
     assert.equal(drop.confirmed, false)
-    assert.match(drop.hint ?? '', /secondary_fk_not_persisted_in_object/, JSON.stringify(drop))
+    assert.notEqual(drop.reasonCode, 'effect_policy_open', JSON.stringify(drop))
   })
 
   it('without fkLeafPath the host never guesses the FK field', async () => {

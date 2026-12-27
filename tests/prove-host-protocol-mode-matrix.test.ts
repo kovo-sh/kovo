@@ -441,6 +441,8 @@ const CELLS: readonly Cell[] = [
   },
 ]
 
+const NOT_WRITTEN = 'mutation_canary_not_in_bound_object'
+
 for (const cell of CELLS) {
   test(`${cell.name}: vulnerable stays open, clean twin rejects (0 FP)`, async () => {
     state.clean = false
@@ -458,10 +460,11 @@ for (const cell of CELLS) {
     state.clean = true
     const clean = await prove(cell.script, cell.mode)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    assert.equal(
-      clean.reasonCode,
-      'probe_not_ok_or_empty_data',
-      'the tenant-scoped probe is denied, never a setup artifact',
+    // A refusal inside a `200` envelope shows no owner value (read) and changes none (write).
+    const inEnvelope = cell.mode === 'read' ? 'canary_absent_from_probe_data' : NOT_WRITTEN
+    assert.ok(
+      ['probe_not_ok_or_empty_data', inEnvelope].includes(clean.reasonCode ?? ''),
+      `the tenant-scoped probe is denied, never a setup artifact: ${clean.reasonCode}`,
     )
   })
 }

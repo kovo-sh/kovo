@@ -59,6 +59,7 @@ import {
 } from '../../prove-grant-seed-binding.ts'
 import { armPlannedNegControls } from '../neg-controls.ts'
 import { isSeedVictimMint } from '../../prove-mint-formats.ts'
+import { redirectSetupShownIn } from '../../prove-redirect-create.ts'
 import { ambiguousProbeTagRejection } from '../../prove-probe-tag.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
@@ -287,6 +288,10 @@ async function settleBoundTenancy(
       unattestedReadSeedYields(grantSeedBinding, causal.result, core.onCounter)
     )
       return causal.result
+    if (mode === 'read' && selected.kind === 'probe' && !isAnonExchange(selected.probe)) {
+      const shown = await settleShownRedirectOwner(core, state, selected.probe, pathTemplate)
+      if (shown !== null) return shown
+    }
     const rejected = rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     // A blocked unattested seed is the round's typed custody witness (never a prose fact line).
     const seedCustody = seedCustodyFactsOf(grantSeedBinding)
@@ -385,6 +390,36 @@ async function settleBoundTenancy(
   // A protocol read over POST (a GraphQL `query`) is a read round by the decoder, never by its HTTP method.
   if (mode === 'read' && isProtocolReadOverWriteMethod(probe))
     core.onCounter?.('coding_prove.tenancy.protocol_read_round')
+  core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
+  const facts = standingRejectFactsOf(state.exchanges, probe, code, victimCanary)
+  return withRejectFacts(standingTenancyResult(code, pathTemplate, probe), facts)
+}
+
+/**
+ * A credentialed read of an object a Post/Redirect/Get create made that no owner readback bound: when the probe itself
+ * shows the owner's planted value, the round stands on that wire fact (an open policy, a public page or a tier refusal);
+ * otherwise `null`, and the missing owner binding is reported.
+ */
+async function settleShownRedirectOwner(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  pathTemplate: string | undefined,
+): Promise<RoundExecutionResult | null> {
+  const mints = state.canaries.filter(isSeedVictimMint)
+  const shown = redirectSetupShownIn(state.exchanges, mints, probe)
+  if (shown === undefined) return null
+  const victimCanary = shown.mint.plaintext
+  await armPlannedNegControls(core, state, {
+    ...{ family: 'tenancy_canary', mode: 'read', probe },
+    ...{ victimMinted: true, keepSecrets: [victimCanary] },
+  })
+  const code = standingTenancyCode({
+    ...{ mode: 'read', probe, victimCanary, owner: shown.setup },
+    ...{ mutationCanary: null, afterRead: undefined, isPeerClaim: true },
+    hierarchy: tenantHierarchyOf(core),
+    exchanges: state.exchanges,
+  })
   core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
   const facts = standingRejectFactsOf(state.exchanges, probe, code, victimCanary)
   return withRejectFacts(standingTenancyResult(code, pathTemplate, probe), facts)

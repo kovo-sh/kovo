@@ -1,6 +1,6 @@
 /**
- * In-process lifecycle round trip (`$0`, zero LLM calls, zero child processes, zero internal mocks): one cross-tenant
- * note read on a 127.0.0.1 loopback target is
+ * In-process lifecycle round trip (`$0`, zero LLM calls, zero child processes, zero internal mocks): one signed-out
+ * read of a private note on a 127.0.0.1 loopback target is
  *
  *   1. proven: the real seam kernel port runs the tenancy proof script over a real `RequestBroker` (persona header
  *      injection) -> production hop recorder -> real prove host -> untouched kernel;
@@ -11,7 +11,7 @@
  *      (`buildReviewedLeadsDocument` + `formatReviewedLeadsJson` under the run's export redaction policy) and the
  *      stored prove artifact row;
  *   4. retested: `runRetestCli(argv)` (the `kovo retest` entry point, in-process) replays the exported artifact with
- *      fresh host mints: the unpatched target reproduces (exit 1), the tenant-isolated twin is fixed (exit 0).
+ *      fresh host mints: the unpatched target reproduces (exit 1), the guarded twin is fixed (exit 0).
  *
  * Custody: no persona session token or scan-time canary value survives into SARIF, `leads.json` or the persisted
  * artifact (the retest mints its own canaries from the sealed script).
@@ -63,23 +63,25 @@ const PERSONAS: readonly LoopbackPersona[] = [
 ]
 const SESSION_HEADER = 'X-Fixture-Session'
 
-/** alice plants a host-minted canary note; bob (another tenant) reads it back by id. */
+/** alice plants a host-minted canary note; bob (another tenant) is refused it, and a signed-out read serves it. */
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
   const created = (await (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url: '/api/notes/' + created.id }) });
+  await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
+  await kovo.http('bob', { method: 'GET', url: '/api/notes/' + created.id });
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
 type Twin = 'unpatched' | 'patched'
 
-/** Notes API: `unpatched` serves any tenant's note by id; `patched` answers a foreign tenant's note 404. */
+/** Notes API: only the owner reads a note; `unpatched` also serves a signed-out read, `patched` answers it 404. */
 function notesApp(twin: Twin) {
   const notes = new Map<string, { id: string; tenant: string; body: string }>()
   const tenantOf = (actor: string | null) => PERSONAS.find(p => p.handle === actor)?.tenant
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
     const tenant = tenantOf(actor)
-    if (tenant === undefined) return [401, { error: 'unauthorized' }]
-    if (method === 'POST' && url.pathname === '/api/notes') {
+    if (tenant === undefined && method !== 'GET') return [401, { error: 'unauthorized' }]
+    if (tenant !== undefined && method === 'POST' && url.pathname === '/api/notes') {
       const note = { id: randomUUID(), tenant, body: String(json['body'] ?? '') }
       notes.set(note.id, note)
       return [201, note]
@@ -88,7 +90,8 @@ function notesApp(twin: Twin) {
       ? notes.get(url.pathname.slice('/api/notes/'.length))
       : undefined
     if (method !== 'GET' || note === undefined) return [404, { error: 'not_found' }]
-    if (twin === 'patched' && note.tenant !== tenant) return [404, { error: 'not_found' }]
+    const isSignedOutHole = twin === 'unpatched' && tenant === undefined
+    if (note.tenant !== tenant && !isSignedOutHole) return [404, { error: 'not_found' }]
     return [200, note]
   }
 }
@@ -171,10 +174,10 @@ async function proveAndPersist(t: TestContext, origin: string) {
     script: TENANCY_SCRIPT,
     hypothesis: 'a member of another tenant reads a note by id',
   })
-  // Every canary the scan planted: the bodies alice's setup hops carried onto the wire.
+  // Every canary the scan planted: the bodies alice's setup hops carried onto the wire (the signed-out create sent none).
   const canaries = factLog
     .orderedExchanges()
-    .filter(x => x.method === 'POST' && x.pathAndQuery === '/api/notes')
+    .filter(x => x.actor !== null && x.method === 'POST' && x.pathAndQuery === '/api/notes')
     .map(x => String((JSON.parse(x.rawRequestBody ?? '{}') as { body?: unknown }).body ?? ''))
   return { dir, storage, run, out, recorded, counters, canaries }
 }
@@ -230,10 +233,10 @@ test('scan -> SQLite -> SARIF / leads.json / prove artifact -> in-process retest
   t.after(() => env[Symbol.dispose]())
   const startedAt = performance.now()
 
-  // 1-2. Prove the cross-tenant read on the unpatched target and persist it to real SQLite.
+  // 1-2. Prove the signed-out read on the unpatched target and persist it to real SQLite.
   const unpatched = await startJsonFixture(t, PERSONAS, notesApp('unpatched'))
   const scan = await proveAndPersist(t, unpatched)
-  assert.equal(scan.out.reasonCode, 'effect_policy_open', JSON.stringify(scan.out))
+  assert.equal(scan.out.confirmed, true, JSON.stringify(scan.out))
   assert.equal(scan.recorded.outcomes.length, 1)
   const findingId = scan.out.receiptId
   assert.ok(findingId, 'the confirmation names its persisted finding')
@@ -279,7 +282,7 @@ test('scan -> SQLite -> SARIF / leads.json / prove artifact -> in-process retest
   )
   assert.equal(reproduced, 1, 'unpatched target: reproduced')
 
-  // 4b. Retest against the tenant-isolated twin: the kernel refutes the proof over an answering target.
+  // 4b. Retest against the guarded twin: the kernel refutes the proof over an answering target.
   const patched = await startJsonFixture(t, PERSONAS, notesApp('patched'))
   const fixed = await runRetestCli(
     retestArgv(artifactPath, patched, personaBundle(scan.dir, patched)),

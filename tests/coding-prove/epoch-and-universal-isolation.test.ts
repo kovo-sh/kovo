@@ -458,7 +458,7 @@ describe('M4b: a universal round through the real prove host', () => {
   })
 
   for (const [twin, reason] of [
-    ['listed', 'attacker_already_entitled'],
+    ['listed', 'effect_policy_open'],
     ['scoped', 'probe_not_ok_or_empty_data'],
   ] as const)
     test(`clean twin (${twin}): never confirms (0 FP)`, async t => {

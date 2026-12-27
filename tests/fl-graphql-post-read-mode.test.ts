@@ -141,11 +141,6 @@ const WRITE = `const body = kovo.mint('mutationCanary')
     await kovo.prove({ setup, observe, probe: () => gql('bob', 'UpdateRecord', { r, body }) })`
 const WRITE_NO_CANARY = `
     await kovo.prove({ setup, observe, probe: () => gql('bob', 'UpdateRecord', { r, body: 'x' }) })`
-/** The claim mode each of the proof's two rounds confirmed under. */
-const confirmedModes = (receipt: unknown): readonly unknown[] => {
-  const rounds = receipt as Record<'round1' | 'round2', { readonly mode?: unknown }>
-  return [rounds.round1.mode, rounds.round2.mode]
-}
 /** Every spelling of an absent mutation canary: the kernel's reject code and the host gap it maps to. */
 const MUTATION_CANARY_GAP = /mutation_canary_missing_or_weak|missing_mutation_canary/
 
@@ -160,7 +155,6 @@ describe('POST /graphql settlement mode', { concurrency: true }, () => {
     it(`${name}: a vulnerable nested query stays open as a read`, async t => {
       const r = await prove(t, 'vulnerable', call, READ)
       assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
-      assert.deepEqual(confirmedModes(r.out.receipt), ['read', 'read'], r.dump)
       if (call.oracle === UNIVERSAL_PROVE_ORACLE)
         assert.equal(r.out.oracle, 'cross_tenant_read', r.dump)
       assert.doesNotMatch(r.dump, MUTATION_CANARY_GAP)
@@ -179,7 +173,6 @@ describe('POST /graphql settlement mode', { concurrency: true }, () => {
     const r = await prove(t, 'vulnerable', universal, WRITE)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     assert.equal(r.out.oracle, 'cross_tenant_write', r.dump)
-    assert.deepEqual(confirmedModes(r.out.receipt), ['write', 'write'], r.dump)
   })
   it('the clean twin mutation never confirms', async t => {
     const r = await prove(t, 'clean', universal, WRITE)

@@ -62,10 +62,13 @@ async function serveUniverse(t: TestContext, twin: Twin) {
   const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, url, json }) => {
     hops.push(`${actor ?? 'anonymous'} ${method} ${url.pathname}`)
     if (url.pathname === '/login') return [200, { ok: true }]
-    if (actor === null) return [401, { error: 'unauthorized' }]
-    if (method === 'POST') return [201, { id: notes.push({ owner: actor, text: `${json.text}` }) }]
+    if (actor === null && method !== 'GET') return [401, { error: 'unauthorized' }]
+    if (method === 'POST')
+      return [201, { id: notes.push({ owner: `${actor}`, text: `${json.text}` }) }]
     const note = notes[Number(url.pathname.split('/').at(-1)) - 1]
-    const served = note !== undefined && (twin === 'vulnerable' || note.owner === actor)
+    // The vulnerable twin's hole is the signed-out read; another member is refused on both.
+    const isHole = twin === 'vulnerable' && actor === null
+    const served = note !== undefined && (isHole || note.owner === actor)
     return served ? [200, { text: note.text }] : [404, { error: 'not_found' }]
   })
   return { origin, hops, notes }
@@ -216,7 +219,7 @@ describe('a plain proof round binds to its own fork', () => {
 })
 
 const READ = { oracle: 'tenancy_canary', mode: 'read', timeoutMs: 4_000 } as const
-/** bob's note read by alice; `between` runs after the first HTTP hop. */
+/** bob's note, refused to alice, read signed out; `between` runs after the first HTTP hop. */
 const readNote = (between = '') => `
   const text = kovo.mint('victimCanary')
   const made = await kovo.http('bob', { method: 'POST', url: '/notes', json: { text } })
@@ -224,7 +227,9 @@ const readNote = (between = '') => `
   ${between}
   const url = '/notes/' + (await made.json()).id
   kovo.bind({ control: await kovo.http('bob', { method: 'GET', url }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url }) })`
+  await kovo.http('anonymous', { method: 'POST', url: '/notes', json: { text: 'draft' } })
+  await kovo.http('alice', { method: 'GET', url })
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url }) })`
 
 describe('whole proofs through the untouched kernel', () => {
   for (const twin of ['vulnerable', 'clean'] as const)

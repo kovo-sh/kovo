@@ -1,9 +1,8 @@
 /**
- * Rung 1 (real entrypoint, unmocked loopback, <5s): P38 Part B, the host-armed two-create PRG injectivity witness. The
- * script only creates, binds and probes. A change page whose nav links the create route at the record's own id slot first
- * settles `victim_object_binding_missing`; the host then sends the owner's second create and its readbacks and the
- * untouched kernel confirms. Every clean twin (three shared-board shapes, an authorization-enforcing app) still
- * rejects, the board twins after the armer ran; a round that confirms or rejects otherwise sends no witness hop.
+ * Rung 1 (real entrypoint, unmocked loopback, <5s): a Post/Redirect/Get create whose record page another tenant's member
+ * reads. The script only creates, binds and probes. Whatever the page links beside the record (the create route at the
+ * record's own id slot, sibling records of a shared board, form fields), a served read nobody was refused is an open
+ * policy for the Tier 2 review, settled on the one create the script sent; an enforcing app refutes it.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -29,8 +28,7 @@ const letterId = (n: number): string => LETTER_IDS[n] ?? assert.fail(`create ${n
 
 /**
  * `numeric`: the record's change page beside the `add/` nav; `letter`: the same nav on `POST <base>` -> `<base>/<letters>`
- * (the kernel reads a digit-free id only as the terminal segment below the create path); `off-slot`: the same page without that nav (binds
- * on its own); `enforced`: `numeric`, the prober refused `403`; `create-target`: the create appends to an existing
+ * (a digit-free terminal id); `off-slot`: the same page without that nav; `enforced`: `numeric`, the prober refused `403`; `create-target`: the create appends to an existing
  * record's own path and lands on one shared board; `letter-board`: every create lands on one shared board linking
  * each letter-id record; `sharded-board`: each create lands on its own board, linking its own distinct sibling.
  * Form twins (`numeric` pages, ids from `3`; the owner renders the `add/` form before creating, the non-owner reads
@@ -172,76 +170,32 @@ async function run(t: TestContext, twin: Twin) {
     mode: 'read',
     script: FORM_TWINS.has(twin) ? formScript(twin) : bareScript(app.createPath),
   })
-  const witness = Object.fromEntries(
-    Object.entries(rt.counters())
-      .filter(([k]) => k.startsWith('coding_prove.tenancy.prg_witness.'))
-      .map(([k, v]) => [k.slice('coding_prove.tenancy.prg_witness.'.length), v]),
-  )
-  return { out, witness, hits: app.hits, createPath: app.createPath }
+  return { out, hits: app.hits, createPath: app.createPath }
 }
 
-describe('P38 host-armed two-create PRG witness', () => {
-  for (const twin of ['numeric', 'letter'] as const) {
-    it(`vulnerable (${twin} id): the add/ nav at the id slot is armed and confirms`, async t => {
-      const { out, witness, hits, createPath } = await run(t, twin)
-      const detail = JSON.stringify({ code: out.reasonCode, hint: out.hint, witness, hits })
-      assert.equal(out.confirmed, true, detail)
-      assert.ok((witness.recovered ?? 0) > 0, detail)
-      assert.equal(witness.create_sent, witness.recovered, detail)
-      const creates = hits.filter(h => h === `bo POST ${createPath}`).length
-      assert.equal(creates, 2 * witness.create_sent!, 'one witness create per armed round')
-    })
-  }
+/** Shared boards show the member the owner's entry too: only the source says whether that is by design. */
+const OPEN = [
+  'numeric',
+  'letter',
+  'off-slot',
+  'create-target',
+  'letter-board',
+  'sharded-board',
+] as const
 
-  it('zero overhead: a page that binds on its own never sends a second create', async t => {
-    const { out, witness, hits, createPath } = await run(t, 'off-slot')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
-    assert.deepEqual(witness, {})
-    // One script create per proof round.
-    assert.equal(hits.filter(h => h === `bo POST ${createPath}`).length, 2)
-  })
-
-  it('clean twin (enforced 403): never confirms', async t => {
-    const { out, witness } = await run(t, 'enforced')
-    assert.equal(out.confirmed, false)
-    assert.equal(witness.recovered, undefined)
-  })
-
-  for (const [twin, terminal] of [
-    ['create-target', 'ineligible.second_create_same_location'],
-    ['letter-board', 'ineligible.second_create_same_location'],
-    ['sharded-board', 'still_unbound'],
-  ] as const) {
-    it(`clean twin (${twin}): rejects after the armer ran (${terminal})`, async t => {
-      const { out, witness } = await run(t, twin)
-      assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'victim_object_binding_missing')
-      assert.ok((witness.create_sent ?? 0) > 0, JSON.stringify(witness))
-      assert.equal(witness[terminal], witness.create_sent, JSON.stringify(witness))
-      assert.equal(witness.recovered, undefined)
-    })
-  }
-
-  for (const twin of ['select-options', 'form-token'] as const) {
-    it(`vulnerable form create (${twin}): the witness create refreshes the form page and confirms`, async t => {
-      const { out, witness, hits } = await run(t, twin)
-      const detail = JSON.stringify({ code: out.reasonCode, hint: out.hint, witness, hits })
-      assert.equal(out.confirmed, true, detail)
-      assert.ok((witness.recovered ?? 0) >= 1, detail)
-      // Each armed round renders the form once for the script and once more for the witness create.
-      const forms = hits.filter(h => h === `bo GET ${ADD}`).length
-      assert.equal(forms, 2 * witness.create_sent!, detail)
-    })
-  }
-
-  {
-    it('clean twin (collection-link): a non-owner page linking the witness record before it never binds', async t => {
-      const { out, witness } = await run(t, 'collection-link')
-      const detail = JSON.stringify({ code: out.reasonCode, witness })
+describe('a redirect create read by another member', () => {
+  for (const twin of [...OPEN, ...FORM_TWINS])
+    it(`${twin}: an open policy on the script's one create, never a confirmation (0 FP)`, async t => {
+      const { out, hits, createPath } = await run(t, twin)
+      const detail = JSON.stringify({ code: out.reasonCode, hint: out.hint, hits })
       assert.equal(out.confirmed, false, detail)
-      assert.equal(out.reasonCode, 'victim_object_binding_missing', detail)
-      assert.ok((witness.create_sent ?? 0) > 0, detail)
-      assert.equal(witness.recovered, undefined, detail)
+      assert.equal(out.reasonCode, 'effect_policy_open', detail)
+      assert.equal(hits.filter(h => h === `bo POST ${createPath}`).length, 1, detail)
     })
-  }
+
+  it('clean twin (enforced 403): refuted', async t => {
+    const { out } = await run(t, 'enforced')
+    assert.equal(out.confirmed, false)
+    assert.notEqual(out.reasonCode, 'effect_policy_open')
+  })
 })

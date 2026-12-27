@@ -183,6 +183,9 @@ export async function settleUniversalSet(
  * round's own claim ({@link isVerdictBearingReject}), else the first in menu order. A cross-tenant round thus reports its
  * `tenancy_canary` kernel reject, never the open policy or premise gap of an inapplicable RBAC twin.
  *
+ * A write candidate rejected for a `mutationCanary` the script never minted is no claim of the round: a disclosure over
+ * `POST` whose policy stays open reports its open read, never the write nobody claimed.
+ *
  * When the round's mints name a non-AuthZ claim alone, only its non-AuthZ candidates are read (all of them when it has
  * none): an anonymous template-evaluation probe reports `compute_expr`, never the owner canary `missing_authentication`
  * asks for.
@@ -199,7 +202,9 @@ function attributedRejectOf<
       })
     : []
   const pool = specific.length > 0 ? specific : settled
-  return pool.find(s => isVerdictBearingReject(s.result)) ?? pool[0]!
+  const judged = (s: S) =>
+    isVerdictBearingReject(s.result) && s.result.reasonCode !== 'missing_mutation_canary'
+  return pool.find(judged) ?? pool[0]!
 }
 
 /** A rejected candidate's raw settlement facts (verbatim; the rejection boundary scrubs, redacts and clips them). */

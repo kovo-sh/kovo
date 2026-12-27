@@ -73,17 +73,18 @@ const PERSONAS: readonly LoopbackPersona[] = [
 ]
 
 /**
- * Vault 1 is alice's (tenant-a); the flaw: any authenticated caller reads it (`clean`: only alice). The ledger and the
+ * Vault 1 is alice's (tenant-a); the flaw: a signed-out caller reads it (`clean`: only alice). The ledger and the
  * collection serve every authenticated caller.
  */
 function vaultApp(twin: 'vulnerable' | 'clean') {
   let note = ''
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
-    if (actor === null) return [401, { error: 'unauthorized' }]
+    if (actor === null && (twin === 'clean' || method !== 'GET' || url.pathname !== VAULT))
+      return [401, { error: 'unauthorized' }]
     if (url.pathname === LEDGER) return [200, { id: 8, entries: [] }]
     if (url.pathname === COLLECTION) return [200, { items: [{ id: 1 }] }]
     if (url.pathname !== VAULT) return [404, { error: 'not_found' }]
-    if (twin === 'clean' && actor !== 'alice') return [403, { error: 'forbidden' }]
+    if (actor !== null && actor !== 'alice') return [403, { error: 'forbidden' }]
     if (method === 'PUT') {
       if (actor !== 'alice') return [403, { error: 'forbidden' }]
       note = String(json['note'] ?? '')
@@ -92,13 +93,16 @@ function vaultApp(twin: 'vulnerable' | 'clean') {
   }
 }
 
-/** alice plants a canary in vault 1; bob reads the baseline ledger, then probes vault 1 (a trailing collection read). */
+/** alice plants a canary in vault 1; bob reads the baseline ledger and is refused vault 1, which a signed-out
+ * probe reads (a trailing collection read). */
 const script = (trailing: boolean) => `
   const canary = kovo.mint('victimCanary')
   kovo.bind({ victimSetup: await kovo.http('alice', { method: 'PUT', url: '${VAULT}', json: { note: canary } }) })
   await kovo.http('bob', '${LEDGER}')
   kovo.bind({ control: await kovo.http('alice', '${VAULT}') })
-  await kovo.diff({ probe: () => kovo.http('bob', '${VAULT}') })
+  await kovo.http('anonymous', { method: 'PUT', url: '${VAULT}', json: { note: 'draft' } })
+  await kovo.http('bob', '${VAULT}')
+  await kovo.diff({ probe: () => kovo.http('anonymous', '${VAULT}') })
   ${trailing ? `await kovo.http('bob', '${COLLECTION}')` : ''}
 `
 
@@ -160,11 +164,11 @@ const pathOf = (h: Awaited<ReturnType<typeof harness>>, id: string | null | unde
 test('multi-endpoint proof persists on the confirmed vault route, never the baseline ledger', async t => {
   const h = await harness(t)
   const out = await prove(h)
-  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+  assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.path, VAULT)
   assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), undefined)
-  // The round cites its baseline ledger read too; the kernel-settled probe stamp names bob's vault read, never it.
+  // The round cites its baseline ledger read too; the kernel-settled probe stamp names the signed-out vault read, never it.
   const round2 = (out.receipt as { round2?: Record<string, unknown> }).round2 ?? {}
   const cited = (round2['exchangeIds'] ?? []) as readonly string[]
   assert.ok(cited.some(id => pathOf(h, id) === LEDGER))
@@ -174,7 +178,7 @@ test('multi-endpoint proof persists on the confirmed vault route, never the base
   )
   assert.equal(probe, round2['probeExchangeId'])
   assert.equal(pathOf(h, probe), VAULT)
-  assert.equal(h.factLog.getExchange(probe ?? '')?.actor, 'bob')
+  assert.equal(h.factLog.getExchange(probe ?? '')?.actor, null)
 })
 
 /**
@@ -226,7 +230,7 @@ test('clean twin: a probe stamp outside the receipt is never stamped nor honored
 test('seam port persists on the item probe route, never a trailing collection read', async t => {
   const h = await harness(t)
   const out = await prove(h, true)
-  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+  assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.path, VAULT)
   assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), undefined)

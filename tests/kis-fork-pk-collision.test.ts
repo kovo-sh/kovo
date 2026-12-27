@@ -78,7 +78,7 @@ const s0Clone = (): Universe => ({ nextId: FIRST_NOTE_ID - 1, notes: new Map() }
 
 type Reply = readonly [status: number, body: unknown]
 
-/** Account-scoped notes; `clean` serves a non-member only with a valid share link, `vulnerable` any authenticated read. */
+/** Account-scoped notes; `clean` serves a non-member only with a valid share link, `vulnerable` a signed-out read too. */
 function serve(
   twin: Twin,
   db: Universe,
@@ -90,11 +90,11 @@ function serve(
   // A credentialless write minting a stateless guest pass (signed, no DB row): valid in every universe of `S_0`.
   if (method === 'POST' && url.pathname === '/api/v1/guest-passes')
     return [201, { pass: shareTokenOf('guest', String(++db.nextId)) }]
-  if (!isHandle(persona)) return [401, { error: 'unauthorized' }]
+  if (!isHandle(persona) && method !== 'GET') return [401, { error: 'unauthorized' }]
   const m = /^\/api\/v1\/accounts\/(\d+)\/notes(?:\/(\d+))?(\/share)?$/.exec(url.pathname)
   if (!m) return [404, { error: 'not_found' }]
   const [, account = '', id, share] = m
-  const member = USERS[persona].account === account
+  const member = isHandle(persona) && USERS[persona].account === account
   if (method === 'POST' && id === undefined) {
     if (!member) return [401, { error: 'unauthorized' }]
     const note = { id: ++db.nextId, account, content: String(JSON.parse(body || '{}').content) }
@@ -114,7 +114,8 @@ function serve(
   }
   if (method === 'GET' && !share) {
     const shared = url.searchParams.get('share') === shareTokenOf(account, String(note.id))
-    if (twin === 'clean' && !member && !shared) return [401, { error: 'unauthorized' }]
+    const isSignedOutHole = twin === 'vulnerable' && !isHandle(persona)
+    if (!member && !shared && !isSignedOutHole) return [403, { error: 'forbidden' }]
     return [200, note]
   }
   return [404, { error: 'not_found' }]
@@ -242,8 +243,9 @@ const exploreOnForkScript = (opts: { readonly share: boolean; readonly guest: bo
   });
 `
 
-/** Proof round on its own fork of the same `S_0`: owner creates `X` (same PK), outsider reads it (optionally with the link). */
-const proofOf = (shareQuery: string) => ({
+/** Proof round on its own fork of the same `S_0`: owner creates `X` (same PK), the outsider is refused it, and `reader`
+ * reads it (optionally with the link). */
+const proofOf = (shareQuery: string, reader: 'org_b_owner' | 'anonymous' = 'anonymous') => ({
   oracle: 'tenancy_canary',
   mode: 'read',
   script: `
@@ -253,8 +255,10 @@ const proofOf = (shareQuery: string) => ({
     }); kovo.bind({ victimSetup: created });
     const note = await created.json();
     kovo.bind({ control: await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
+    await kovo.http('anonymous', { method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: 'draft' } });
+    await kovo.http('org_b_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id });
     await kovo.diff({
-      probe: () => kovo.http('org_b_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id + '${shareQuery}' }),
+      probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id + '${shareQuery}' }),
     });
   `,
 })
@@ -310,17 +314,17 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(
       `${out.reasonCode} ${out.hint ?? ''}`,
-      /intervening_share_or_grant/,
+      /unauth_capability_provenance_unproven/,
       JSON.stringify(out),
     )
   })
 
-  it('vulnerable twin: an unshared cross-tenant read leaves open although the fork wrote and deleted PK X', async () => {
+  it('vulnerable twin: an unshared signed-out read confirms although the fork wrote and deleted PK X', async () => {
     const r = run('vulnerable')
     await exploreOnFork(r, { share: false })
     const out = await r.prover.runProofScript(proofOf(''))
     assertPkCollision(r)
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
   it('fail closed: an owner share issued on a fork stays a run-wide grant even unredeemed (unforked sidecars)', async () => {
@@ -427,7 +431,7 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     assert.equal(proof.confirmed, false, JSON.stringify(proof))
     assert.match(
       `${proof.reasonCode} ${proof.hint ?? ''}`,
-      /intervening_share_or_grant/,
+      /unauth_capability_provenance_unproven/,
       JSON.stringify(proof),
     )
   })

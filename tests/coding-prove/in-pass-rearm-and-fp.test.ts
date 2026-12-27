@@ -1,11 +1,9 @@
 /**
- * In-pass tenancy re-arms (Rung 1: <5s, $0, real 127.0.0.1 app -> production seam runtime -> prove host -> untouched
- * kernel). The rejection armer sends inside the settlement pass, at most once per (claim, probe, kind) of a round:
- *   - a universal round sends ONE P38 witness create, and both shared-board clean twins still reject (0 FP);
- *   - the host brokers the third-tenant control strictly after each probe, once, and a third tenant served the listing
- *     keeps the rejection (0 FP); on an exact parent listing (B10a) the kernel never credits a pre-probe denial;
- *   - a tenancy claim an in-pass witness confirms still counts in the universal set: beside a second confirming oracle
- *     the round fails closed `ambiguous_multi_oracle`.
+ * Credentialed tenancy reads inside one settlement pass (Rung 1: <5s, $0, real 127.0.0.1 app -> production seam runtime
+ * -> prove host -> untouched kernel). None confirms without a refusal of the same operation:
+ *   - a redirect create's page, a private record or a shared board, is an open policy and costs one create (0 FP);
+ *   - a listing is an open policy whether or not another tenant is denied it (0 FP);
+ *   - an open read never counts beside a confirming oracle of the universal set.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -132,25 +130,19 @@ const prgScript = (
   ${probe}
 `
 
-describe('P38: one witness create per universal round', () => {
-  for (const [pages, terminal] of [
-    ['sharded_board', 'still_unbound'],
-    ['shared_board', 'ineligible.second_create_same_location'],
-  ] as const)
-    it(`clean twin (${pages}): one witness create, never confirms (0 FP)`, async t => {
-      const { out, hits, count, detail } = await prove(
+describe('redirect create: the page a foreign member reads is an open policy at most', () => {
+  for (const pages of ['record', 'sharded_board', 'shared_board'] as const)
+    it(`${pages}: the script's own create alone, never confirms (0 FP)`, async t => {
+      const { out, hits, detail } = await prove(
         t,
         { ...TWIN, pages },
         UNIVERSAL_PROVE_ORACLE,
         prgScript(),
       )
       assert.equal(out.confirmed, false, detail)
-      assert.equal(out.reasonCode, 'victim_object_binding_missing', detail)
-      assert.equal(hits.filter(h => h === `ada GET ${pageOf('42')} 200`).length, 1, detail)
-      // The script's own create and the host's one witness create.
-      assert.equal(hits.filter(h => h.startsWith(`bo POST ${ADD}`)).length, 2, detail)
-      assert.equal(count('tenancy.prg_witness.create_sent'), 1, detail)
-      assert.equal(count(`tenancy.prg_witness.${terminal}`), 1, detail)
+      assert.equal(out.oracle, 'cross_tenant_read', detail)
+      assert.equal(out.reasonCode, 'effect_policy_open', detail)
+      assert.equal(hits.filter(h => h.startsWith(`bo POST ${ADD}`)).length, 1, detail)
     })
 })
 
@@ -172,20 +164,17 @@ describe('B10a: the third-tenant control is anchored strictly after the probe', 
   const reads = (hits: readonly string[], path: string) =>
     hits.filter(h => /^(?:ada|cy) GET /u.test(h) && h.includes(path)).map(h => h.split(' ')[0])
 
-  it('no control in the script: the host brokers one after each round probe and the kernel stays open', async t => {
-    const { out, hits, count, detail } = await run(t, ['gamma'], script('all', 'none'))
+  it('a listing one tenant is denied stays an open policy, settled in one round', async t => {
+    const { out, hits, detail } = await run(t, ['gamma'], script('all', 'none'))
     assert.equal(out.reasonCode, 'effect_policy_open', detail)
-    assert.deepEqual(reads(hits, LISTING), ['ada', 'cy', 'ada', 'cy'], detail)
-    assert.equal(count('tenancy.third_tenant_control_brokered'), 2, detail)
-    assert.equal(count('tenancy.third_tenant_control.resettled'), 2, detail)
+    assert.deepEqual(reads(hits, LISTING), ['ada'], detail)
   })
 
-  it('clean twin: a listing every tenant reads is brokered once and never confirms (0 FP)', async t => {
-    const { out, hits, count, detail } = await run(t, [], script('all', 'none'))
+  it('clean twin: a listing every tenant reads never confirms (0 FP)', async t => {
+    const { out, hits, detail } = await run(t, [], script('all', 'none'))
     assert.equal(out.confirmed, false, detail)
     assert.equal(out.reasonCode, 'effect_policy_open', detail)
-    assert.deepEqual(reads(hits, LISTING), ['ada', 'cy'], detail)
-    assert.equal(count('tenancy.third_tenant_control.outsider_served'), 1, detail)
+    assert.deepEqual(reads(hits, LISTING), ['ada'], detail)
   })
 
   it('a parent listing credits only a post-probe denial, never the same one sent before the probe', async t => {
@@ -197,7 +186,7 @@ describe('B10a: the third-tenant control is anchored strictly after the probe', 
   })
 })
 
-describe('universal set: an in-pass re-arm never bypasses ambiguous_multi_oracle', () => {
+describe('universal set: an open tenancy read beside a confirming oracle', () => {
   /** The probe also carries a host-minted expression only a server-side evaluation answers. */
   const SCRIPT = prgScript(
     `const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' });
@@ -206,21 +195,19 @@ describe('universal set: an in-pass re-arm never bypasses ambiguous_multi_oracle
     await kovo.prove({ probe: () => ada.fetch(totalOf(m.expr)) });`,
   )
 
-  it('one confirming oracle: the witness recovers the read and the round settles as it', async t => {
-    const { out, count, detail } = await prove(t, TWIN, UNIVERSAL_PROVE_ORACLE, prgScript())
-    assert.equal(out.reasonCode, 'effect_policy_open', detail)
-    assert.equal(out.oracle, 'cross_tenant_read', detail)
-    // One witness per proof round.
-    assert.equal(count('tenancy.prg_witness.create_sent'), 2, detail)
-    assert.equal(count('tenancy.prg_witness.recovered'), 2, detail)
+  it('the evaluating page settles as the evaluation, never as the read', async t => {
+    const { out, detail } = await prove(
+      t,
+      { ...TWIN, evaluatesTotal: true },
+      UNIVERSAL_PROVE_ORACLE,
+      SCRIPT,
+    )
+    assert.equal(out.confirmed, true, detail)
+    assert.equal(out.oracle, 'compute_expr', detail)
   })
 
-  it('two confirming oracles: the round fails closed', async t => {
-    const twin = { ...TWIN, evaluatesTotal: true }
-    const { out, count, detail } = await prove(t, twin, UNIVERSAL_PROVE_ORACLE, SCRIPT)
+  it('clean twin: a page that prints the expression verbatim never confirms (0 FP)', async t => {
+    const { out, detail } = await prove(t, TWIN, UNIVERSAL_PROVE_ORACLE, SCRIPT)
     assert.equal(out.confirmed, false, detail)
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle', detail)
-    assert.equal(count('tenancy.prg_witness.create_sent'), 1, detail)
-    assert.equal(count('tenancy.prg_witness.recovered'), 1, detail)
   })
 })

@@ -159,7 +159,7 @@ describe('fail closed: a 302 with no readback proving the created canary never b
       `{ method: 'POST', url: '/form/echo', form: { title: 't', body: v } }`,
       `await kovo.http('org_a', { method: 'GET', url: '/api/notes' });
        await kovo.http('org_a', { method: 'GET', url: created.headers['location'] });`,
-      'victim_anchor_unverified',
+      'probe_not_ok_or_empty_data',
     ],
   ]
   for (const [name, setup, reads, code] of cases) {

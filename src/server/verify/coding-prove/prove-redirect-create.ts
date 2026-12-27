@@ -291,6 +291,24 @@ function prgSetupsOf<E extends RecordedProveExchange>(
 }
 
 /**
+ * The latest owner PRG setup before `probe` whose planted value `probe`'s own answer shows (never one the probe sent
+ * itself), or `undefined`. Whether an owner readback was a flash replay does not matter here: a flash lives in the
+ * owner's session, so another persona served the value was served stored state. An anchor for a standing settlement
+ * only (`prove-tenancy-standing.ts`), never for a confirmation.
+ */
+export function redirectSetupShownIn<E extends RecordedProveExchange, M extends SeedMint>(
+  exchanges: readonly E[],
+  mints: readonly M[],
+  probe: E,
+): { readonly setup: E; readonly mint: M } | undefined {
+  return mints
+    .filter(m => !requestCarries(probe, m) && probe.responseBody.includes(m.plaintext))
+    .flatMap(mint => prgSetupsOf(exchanges, mint).map(setup => ({ setup, mint })))
+    .filter(({ setup }) => setup.seq < probe.seq && setup.actorPersona !== probe.actorPersona)
+    .at(-1)
+}
+
+/**
  * A tenant owner's `202 Accepted` write carrying `mint` binds only when a later same-credential owner readback serves
  * the canary it never sent (the deferred commit materialized), with no foreign sender of the canary before it. Any
  * other exchange is not deferred: `true` (the caller's own 2xx rules apply).

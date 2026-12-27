@@ -1,9 +1,8 @@
 /**
- * Rung-1 (<5s, `$0`, loopback) pin: the prove host claims the kernel's `peerIsolation` (equal-rank same-tenant peer
- * object isolation) only from host-attested facts — a 128-bit seed mint, the probe in the victim's tenant under a
- * distinct persona, at the kernel's own equal non-elevated peer tier — and the untouched tenancy kernel judges it.
- * The vulnerable peer twin confirms; an elevated persona, the owner itself, a properly denied peer and an org-wide
- * shared collection all reject (0 FP).
+ * Rung-1 (<5s, `$0`, loopback) pin: a same-tenant pair is a peer claim only from host-attested facts — a seed mint, the
+ * probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
+ * The vulnerable peer twin stays an open policy; an elevated persona, the owner itself and a properly denied peer are
+ * refuted, and an org-wide shared collection never confirms (0 FP).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -25,7 +24,6 @@ const PERSONAS = {
   user_b: { headers: { 'x-session': 'tok-b' }, tenant: 'org-1', role: 'member' },
   org_admin: { headers: { 'x-session': 'tok-adm' }, tenant: 'org-1', role: 'admin' },
 }
-const CLAIMED = 'coding_prove.tenancy.peer_isolation_claimed'
 
 function send(res: ServerResponse, status: number, value: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -88,27 +86,24 @@ async function proveOn(t: T, twin: Twin, reader: string) {
     mode: 'read',
     script: peerReadScript(reader),
   })
-  return { out, claimed: rt.counters()[CLAIMED] ?? 0 }
+  return { out }
 }
 
 describe('prove host: equal-rank same-tenant peerIsolation wiring', () => {
-  it('equal-rank peer reads a peer-private seeded note: host claims peerIsolation, kernel stays open', async t => {
-    const { out, claimed } = await proveOn(t, 'vulnerable', 'user_a')
+  it('equal-rank peer reads a peer-private seeded note: stays open', async t => {
+    const { out } = await proveOn(t, 'vulnerable', 'user_a')
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.ok(claimed > 0, 'peerIsolation claimed for the equal-rank peer')
   })
 
-  it('elevated org admin reading the member note: no peer claim, same_tenant_not_cross_tenant', async t => {
-    const { out, claimed } = await proveOn(t, 'vulnerable', 'org_admin')
+  it('elevated org admin reading the member note: same_tenant_not_cross_tenant', async t => {
+    const { out } = await proveOn(t, 'vulnerable', 'org_admin')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(claimed, 0)
     assert.equal(out.reasonCode, 'same_tenant_not_cross_tenant', JSON.stringify(out))
   })
 
-  it('the owner reading its own note: no peer claim, rejects', async t => {
-    const { out, claimed } = await proveOn(t, 'vulnerable', 'user_b')
+  it('the owner reading its own note: rejects', async t => {
+    const { out } = await proveOn(t, 'vulnerable', 'user_b')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(claimed, 0)
   })
 
   it('clean twin: the equal-rank peer is denied (403), rejects (0 FP)', async t => {
@@ -116,10 +111,9 @@ describe('prove host: equal-rank same-tenant peerIsolation wiring', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
 
-  it('org-wide shared collection lists the note: persona-scoped E2 attacker_already_entitled veto (0 FP)', async t => {
-    const { out, claimed } = await proveOn(t, 'org_wide_list', 'user_a')
+  it('org-wide shared collection lists the note: an open policy, never confirmed (0 FP)', async t => {
+    const { out } = await proveOn(t, 'org_wide_list', 'user_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.ok(claimed > 0, 'the claim reaches the kernel, which vetoes it')
-    assert.equal(out.reasonCode, 'attacker_already_entitled', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 })

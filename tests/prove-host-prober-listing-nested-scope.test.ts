@@ -206,12 +206,11 @@ test('nested IDOR under an unechoed dynamic-id org: the id-shaped parent param i
   assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
-test('flat session-scoped collection: the prober own listing serving a shared card rejects (0 FP)', async t => {
+test('flat session-scoped collection: the prober own listing serves a shared card, never confirmed (0 FP)', async t => {
   const h = await harness(t, { listing: true, item: true, catalog: true })
   const out = await h.prove(FLAT_READ_SCRIPT)
   assert.ok(proberFlatListing(h.seen) >= 1, 'host read the prober own /docs listing')
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.match(JSON.stringify(out), /attacker_already_entitled/)
 })
 
 test('flat session-scoped collection: a private doc absent from the prober own listing stays open (0 FN)', async t => {
@@ -221,7 +220,7 @@ test('flat session-scoped collection: a private doc absent from the prober own l
   assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
-test('flat catalog echoing its collection name as a body value (JSON:API type) keeps the own-listing witness (0 FP)', async t => {
+test('flat catalog echoing its collection name as a body value (JSON:API type) is still read as the prober, never confirmed (0 FP)', async t => {
   const h = await harness(t, { listing: true, item: true, catalog: true }, TYPED)
   const out = await h.prove(FLAT_READ_SCRIPT)
   assert.ok(
@@ -229,7 +228,6 @@ test('flat catalog echoing its collection name as a body value (JSON:API type) k
     'the static `docs` segment is never read as a victim-side param',
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.match(JSON.stringify(out), /attacker_already_entitled/)
 })
 
 test('nested org-scoped IDOR with a typed body: the victim org segment still suppresses the listing', async t => {

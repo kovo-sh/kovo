@@ -135,10 +135,10 @@ describe('(1) a kovo.fork round settles on the fork its probe ran in', () => {
     const { out, live, forks, disposed, counters } = await forkedRead(t, false)
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.deepEqual(live.wire, [])
-    assert.equal(forks.length, 2, 'one fork per round')
+    assert.equal(forks.length, 1, 'one fork for the one round')
     for (const fork of forks)
       assert.ok(fork.wire.includes('anonymous GET 401'), fork.wire.join(', '))
-    assert.equal(disposed.length, 2)
+    assert.equal(disposed.length, 1)
     assert.ok((counters.get('coding_prove.fork.settlement_hop_dialed') ?? 0) > 0)
   })
 

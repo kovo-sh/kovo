@@ -285,15 +285,15 @@ describe(
   'A4.1 CSRF form-POST delete: host pre-probe anonymous control (tenancy_canary delete)',
   { concurrency: true },
   () => {
-    it('vulnerable twin stays open with zero control boilerplate; the host control precedes every probe', async t => {
+    it('vulnerable twin stays open with zero control boilerplate; the host control precedes the probe', async t => {
       const { out, hits, counters, order } = await proveFormDelete(t, 'vulnerable')
       assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assert.equal(out.round, 1, brief(out))
-      assertControlFirst(order, 2)
+      assertControlFirst(order, 1)
       for (const control of hits.filter(h => h.who === null && h.path.endsWith('/delete')))
         assert.equal(control.status, 401, 'the anonymous control is an authentication denial')
-      assert.equal(counters['coding_prove.anon_control.pre_probe'], 2)
-      assert.equal(counters['coding_prove.causal_arm.delete_anon_control.sent'], 2)
+      assert.equal(counters['coding_prove.anon_control.pre_probe'], 1)
+      assert.equal(counters['coding_prove.causal_arm.delete_anon_control.sent'], 1)
       assert.equal(counters['coding_prove.anon_control.pre_probe_missing'] ?? 0, 0)
     })
 
@@ -457,11 +457,11 @@ describe(
   'A4.2 XHR anonymous-500 read: host post-probe anonymous replay (tenancy_canary read)',
   { concurrency: true },
   () => {
-    it('vulnerable twin stays open; an XHR-framed anonymous replay follows each probe', async t => {
+    it('vulnerable twin stays open; an XHR-framed anonymous replay follows the probe', async t => {
       const { out, hits, order } = await proveXhrRead(t, 'vulnerable')
       assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assert.equal(out.round, 1, brief(out))
-      assert.deepEqual(order, ['alice', 'bob', 'anon', 'alice', 'bob', 'anon'], order.join(','))
+      assert.deepEqual(order, ['alice', 'bob', 'anon'], order.join(','))
       for (const replay of hits.filter(h => h.who === null))
         assert.equal(replay.status, 401, 'the replay kept its XHR framing (never the 400 xhr_only)')
     })

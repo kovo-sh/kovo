@@ -141,7 +141,7 @@ test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action 
   h.state.clean = true
   const clean = await h.prove(script)
   assert.equal(clean.confirmed, false, JSON.stringify(clean))
-  assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data')
+  assert.equal(clean.reasonCode, 'canary_absent_from_probe_data')
 })
 
 test('Server Action write: POST before/after owner readbacks bind around a request-JSON id mutation', async () => {
@@ -160,7 +160,7 @@ test('Server Action write: POST before/after owner readbacks bind around a reque
   h.state.clean = true
   const clean = await h.prove(script, 'write')
   assert.equal(clean.confirmed, false, JSON.stringify(clean))
-  assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data')
+  assert.equal(clean.reasonCode, 'mutation_canary_not_in_bound_object')
 })
 
 test('rewritten default handle fails closed with an accurate code; slug mint passes a strict slug field', async () => {

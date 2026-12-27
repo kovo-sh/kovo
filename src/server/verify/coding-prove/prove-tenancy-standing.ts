@@ -65,6 +65,13 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
   if (owner !== undefined) {
     const claim = { sameTenantPeer: round.isPeerClaim ? 'claimed' : 'not_claimed' } as const
     const relation = assessTenantBoundaryRelation(owner, probe, claim, round.hierarchy)
+    // One tenant at unequal ranks is a role question, never a tenant boundary: the round names the role oracle's pivot.
+    // A named holder above the prober owns a private read alone.
+    const isUnequal =
+      relation.kind === 'rejected'
+        ? relation.code === 'peer_tier_asymmetric'
+        : relation.kind === 'same_tenant_holder_custody' && mode !== 'read'
+    if (isUnequal) return 'same_tenant_not_cross_tenant'
     if (relation.kind === 'rejected') return relation.code
   }
   const isBare = mode === 'write' || mode === 'delete'
