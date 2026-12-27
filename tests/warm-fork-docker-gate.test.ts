@@ -405,7 +405,7 @@ test("the tree's worker image is the node's own when fresh, else one built under
   assert.match(broken.err, /no worker image of this tree/)
 })
 
-test("another tree's image goes only when no suite on the node may be about to start it", async () => {
+test("another tree's image goes only when no suite on the node may be about to start it", async t => {
   const [own, other] = [`kovo-worker:src-${workerHash.slice(0, 12)}`, 'kovo-worker:src-0ther']
   const removals = () => {
     writeFileSync(calls, '')
@@ -429,6 +429,7 @@ test("another tree's image goes only when no suite on the node may be about to s
   const running = spawn('flock', ['--shared', lock, 'sh', '-c', 'echo held; exec cat'], {
     stdio: ['pipe', 'pipe', 'inherit'],
   })
+  t.after(() => running.kill('SIGKILL'))
   await once(running.stdout, 'data')
   assert.deepEqual(removals(), [])
   running.stdin.end()
