@@ -2,9 +2,9 @@
  * Pure `k2` support for the `protocol-state` liveness controls: whether one read replayed around the probe was served again
  * what it was served before (sync, zero-I/O, no field names, no regexes, no depth ceiling).
  *
- * One read before the probe ({@link wireResponseContinued}) asks that every value repeats. Two reads before it
- * ({@link wireResponseContinuedFrom}, recall-2221ec0c12) measure which scalars of a live page move on their own (a clock, a
- * request id, a countdown, a rotated token); every other value must still repeat.
+ * Every value served before the probe must repeat after it, in each read before it. A value that moves on its own (a clock, a
+ * request id, a countdown) is never set aside as noise: the same slot may also depend on the session (a per-caller quota,
+ * a status line naming the viewer and the time), so its next value cannot tell a live session from an ended one.
  */
 import { assertNever } from '../wire-body-dispatch.ts'
 
@@ -125,9 +125,10 @@ function* valuePreserved(before: unknown, after: unknown, idsOf: IdsOf): Preserv
   return true
 }
 
-/** Drives one comparison step on an explicit stack, so no nesting exhausts the call stack. */
-function drivePreserved(root: PreservedStep, idsOf: IdsOf): boolean {
-  const stack: PreservedStep[] = [root]
+/** Drives {@link valuePreserved} on an explicit stack, so no nesting exhausts the call stack. */
+function jsonPreserved(before: unknown, after: unknown): boolean {
+  const idsOf = internJson([before, after])
+  const stack: PreservedStep[] = [valuePreserved(before, after, idsOf)]
   let answer = false
   while (stack.length > 0) {
     const step = stack.at(-1)!.next(answer)
@@ -137,12 +138,6 @@ function drivePreserved(root: PreservedStep, idsOf: IdsOf): boolean {
     } else stack.push(valuePreserved(...step.value, idsOf))
   }
   return answer
-}
-
-/** {@link valuePreserved} over two whole documents. */
-function jsonPreserved(before: unknown, after: unknown): boolean {
-  const idsOf = internJson([before, after])
-  return drivePreserved(valuePreserved(before, after, idsOf), idsOf)
 }
 
 /**
@@ -157,149 +152,14 @@ export function wireResponseContinued(before: WireResponse, after: WireResponse)
   return jsonPreserved(before.response, after.response)
 }
 
-// ===== recall-2221ec0c12: a live page's own noise, measured by two reads before the probe =====
-
-/** What the read was served before the probe: once, or twice (in host order) so that its own noise is measured. */
+/** What the read was served before the probe: once, or twice (in host order). */
 export type WireLivenessBaseline =
   | { readonly kind: 'single'; readonly before: WireResponse }
   | { readonly kind: 'repeated'; readonly first: WireResponse; readonly second: WireResponse }
 
-/** One node of the two reads before the probe and of the read after it. */
-type Triple = readonly [first: unknown, second: unknown, after: unknown]
-/** A triple still to compare; `meta` = it sits in a meta field, so it is compared but holds no data. */
-interface PendingNode {
-  readonly at: Triple
-  readonly meta: boolean
-}
-
-/** A scalar no dead session's default reads as: `true`, a finite non-zero number, a string that is not blank. */
-const isDataScalar = (v: unknown): boolean =>
-  v === true ||
-  (typeof v === 'number' && Number.isFinite(v) && v !== 0) ||
-  (typeof v === 'string' && v.trim() !== '')
-
-/** The {@link isDataScalar} leaves below `v` outside a meta field. */
-function countDataLeaves(v: unknown): number {
-  let n = 0
-  const stack: unknown[] = [v]
-  while (stack.length > 0) {
-    const at = stack.pop()
-    if (typeof at !== 'object' || at === null) n += isDataScalar(at) ? 1 : 0
-    else
-      for (const [k, c] of Object.entries(at))
-        if (Array.isArray(at) || !isMetaField(k)) stack.push(c)
-  }
-  return n
-}
-
 /**
- * A scalar that moves on its own: a string or a number of one type (and sign), never a default, with three pairwise distinct
- * values. A session that ended between the two first reads repeats its dead value (`Ada`, `Guest`, `Guest`), so it is
- * never noise; a flag or a `null` never is either.
- */
-function isMovingScalar([v1, v2, v3]: Triple): boolean {
-  if (![v1, v2, v3].every(isDataScalar) || new Set([v1, v2, v3]).size !== 3) return false
-  if (typeof v1 === 'string') return typeof v2 === 'string' && typeof v3 === 'string'
-  if (typeof v1 !== 'number' || typeof v2 !== 'number' || typeof v3 !== 'number') return false
-  return Math.sign(v1) === Math.sign(v2) && Math.sign(v2) === Math.sign(v3)
-}
-
-/** Same-key member triples of three objects; `null` when their own-key sets differ. */
-function memberTriples(v1: Obj, v2: Obj, v3: Obj): PendingNode[] | null {
-  const keys = Object.keys(v1)
-  for (const v of [v2, v3])
-    if (Object.keys(v).length !== keys.length || !keys.every(k => Object.hasOwn(v, k))) return null
-  return keys.map(k => ({ at: [v1[k], v2[k], v3[k]], meta: isMetaField(k) }))
-}
-
-/** `xs` split, in order, into the elements `matched` counts (by value id) and the rest. */
-function splitMatched(
-  xs: readonly unknown[],
-  matched: ReadonlyMap<number, number>,
-  idsOf: IdsOf,
-): { readonly held: readonly unknown[]; readonly rest: readonly unknown[] } {
-  const left = new Map(matched)
-  const held: unknown[] = []
-  const rest: unknown[] = []
-  for (const x of xs) {
-    const id = idsOf(x).value
-    const n = left.get(id) ?? 0
-    if (n > 0) left.set(id, n - 1)
-    ;(n > 0 ? held : rest).push(x)
-  }
-  return { held, rest }
-}
-
-/**
- * Element triples of three arrays: elements all three hold pair up first, the rest in order. The arrays only grow, never
- * from empty, each added element has the exact shape of a first-read one, and what the second read added is preserved by
- * the third ({@link arrayPreserved}). `null` when any of that fails.
- */
-function elementTriples(
-  v1: readonly unknown[],
-  v2: readonly unknown[],
-  v3: readonly unknown[],
-  idsOf: IdsOf,
-): PendingNode[] | null {
-  if (v2.length < v1.length || v3.length < v2.length) return null
-  if (v1.length === 0 && v3.length > 0) return null
-  const countOf = (xs: readonly unknown[]): Map<number, number> => {
-    const counts = new Map<number, number>()
-    for (const x of xs) counts.set(idsOf(x).value, (counts.get(idsOf(x).value) ?? 0) + 1)
-    return counts
-  }
-  const [c1, c2, c3] = [countOf(v1), countOf(v2), countOf(v3)]
-  const matched = new Map(
-    [...c1].map(([id, n]) => [id, Math.min(n, c2.get(id) ?? 0, c3.get(id) ?? 0)] as const),
-  )
-  const { held, rest: rest1 } = splitMatched(v1, matched, idsOf)
-  const { rest: rest2 } = splitMatched(v2, matched, idsOf)
-  const { rest: rest3 } = splitMatched(v3, matched, idsOf)
-  const [added2, added3] = [rest2.slice(rest1.length), rest3.slice(rest1.length)]
-  const shapes = new Set(v1.map(x => idsOf(x).shape))
-  if (![...added2, ...added3].every(x => shapes.has(idsOf(x).shape))) return null
-  if (added2.length > 0 && !drivePreserved(arrayPreserved(added2, added3, idsOf), idsOf))
-    return null
-  return [
-    ...held.map((x): PendingNode => ({ at: [x, x, x], meta: false })),
-    ...rest1.map((x, i): PendingNode => ({ at: [x, rest2[i], rest3[i]], meta: false })),
-  ]
-}
-
-/**
- * Every node the first two reads agree on is preserved by the third ({@link valuePreserved}); where they differ, objects hold
- * the same keys, arrays pair by {@link elementTriples}, and a leaf is a {@link isMovingScalar}. A page that moved must also
- * hold one stable data leaf: an answer that is all noise names no session.
- */
-function jsonPreservedBeyondNoise(first: unknown, second: unknown, after: unknown): boolean {
-  const idsOf = internJson([first, second, after])
-  const preserved = (x: unknown, y: unknown) => drivePreserved(valuePreserved(x, y, idsOf), idsOf)
-  if (idsOf(first).value === idsOf(second).value) return preserved(second, after)
-  let stableDataLeaves = 0
-  const stack: PendingNode[] = [{ at: [first, second, after], meta: false }]
-  while (stack.length > 0) {
-    const { at, meta } = stack.pop()!
-    const [v1, v2, v3] = at
-    if (idsOf(v1).value === idsOf(v2).value) {
-      if (!preserved(v2, v3)) return false
-      if (!meta) stableDataLeaves += countDataLeaves(v1)
-      continue
-    }
-    let children: PendingNode[] | null
-    if (Array.isArray(v1) && Array.isArray(v2) && Array.isArray(v3))
-      children = elementTriples(v1, v2, v3, idsOf)
-    else if (isRecord(v1) && isRecord(v2) && isRecord(v3)) children = memberTriples(v1, v2, v3)
-    else children = isMovingScalar(at) ? [] : null
-    if (children === null) return false
-    for (const c of children) stack.push(meta ? { ...c, meta } : c)
-  }
-  return stableDataLeaves >= 1
-}
-
-/**
- * The replayed read was served again what `baseline` shows it is served. A `single` read before the probe measures no noise
- * ({@link wireResponseContinued}); with `repeated` ones, three JSON bodies compare by {@link jsonPreservedBeyondNoise}, three
- * non-JSON ones by their text, and a mixed triple never continues.
+ * The replayed read was served again everything `baseline` shows it was served ({@link wireResponseContinued}). A second read
+ * before the probe is one more answer to repeat: it never excuses a value that differs from the first one.
  */
 export function wireResponseContinuedFrom(
   baseline: WireLivenessBaseline,
@@ -308,12 +168,11 @@ export function wireResponseContinuedFrom(
   switch (baseline.kind) {
     case 'single':
       return wireResponseContinued(baseline.before, after)
-    case 'repeated': {
-      const { first, second } = baseline
-      if ([first, second, after].some(r => r.response === NOT_JSON))
-        return wireResponseContinued(first, second) && wireResponseContinued(second, after)
-      return jsonPreservedBeyondNoise(first.response, second.response, after.response)
-    }
+    case 'repeated':
+      return (
+        wireResponseContinued(baseline.first, after) &&
+        wireResponseContinued(baseline.second, after)
+      )
     default:
       return assertNever(baseline)
   }
