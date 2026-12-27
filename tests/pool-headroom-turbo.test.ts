@@ -541,6 +541,12 @@ describe('merge-gate placement: bounded wait + lease heartbeat', async () => {
       deps,
     )
     assert.deepEqual([hard.reason, clock], ['no_eligible_node', 0])
+    // A remote-only gate has no local fallback: it waits the bound out, so its uncharged re-queues never spin.
+    const remoteOnly = await mgp.pickWithBoundedWait(
+      async () => ({ action: 'wait', reason: 'no_eligible_node' }),
+      { ...deps, fallback: 'none' },
+    )
+    assert.deepEqual([remoteOnly.reason, clock], ['no_eligible_node', 60_000])
   })
 
   it('the heartbeat renews until the lease is gone, then stops', async () => {
