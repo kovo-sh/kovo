@@ -39,6 +39,8 @@ import {
 } from './prove-round-state.ts'
 import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { AUTH_BYPASS_ORACLE } from './projector/auth-bypass-settlement.ts'
+import { isMultiStepAuthRound } from './projector/builders/auth-state-machine.ts'
 
 /** One closed round: its verdict and the wire facts of a rejection the host settled (`null`: none noted). */
 export interface ClosedRound {
@@ -142,12 +144,15 @@ function documentLoadWireOf(core: ProveHostCore, state: RoundState): GapWire | n
 
 /**
  * What the round claimed when `called` rejected it. A `protocol_state` settlement claims the sub-oracle it settled for
- * (`protocolSubOracleOf`: the called alias, the round's twins, then `mode`); any other route claims the identity its own
+ * (`protocolSubOracleOf`: the called alias, the round's twins, then `mode`); a single-hop `auth_state_machine` round
+ * claims the `auth_bypass` it is judged as; any other route claims the identity its own
  * kernel capsules carry: a gap under the route name would open a lead whose operation that kernel already refuted.
  */
 function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string): NonCodecClaim {
   const route = resolveOracleRoute(called)
   if (route === null) return { kind: 'route', sealedAs: called }
+  if (route.spec.settlement === 'auth_state_machine' && !isMultiStepAuthRound({ state, input }))
+    return { kind: 'route', sealedAs: AUTH_BYPASS_ORACLE }
   if (!settlesProtocolState(route)) return { kind: 'route', sealedAs: route.spec.sealedAs }
   const sub = protocolSubOracleOf({ ...input, oracle: called }, state)
   return sub === null ? { kind: 'protocol_state_unresolved' } : { kind: 'protocol_state', sub }

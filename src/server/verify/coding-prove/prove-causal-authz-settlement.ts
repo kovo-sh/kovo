@@ -57,12 +57,12 @@ import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import {
   personaInfoOf,
-  priorRunPersonasOf,
   type CodingProvePersonaInfo,
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
+import { priorRunPersonasOf } from './prove-prior-run-personas.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {

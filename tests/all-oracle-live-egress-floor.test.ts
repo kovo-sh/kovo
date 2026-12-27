@@ -458,7 +458,7 @@ const CASES = {
     args: NO_ARGS,
     cell: PLAIN_CELL,
     clock: 'wall',
-    cleanReasons: ['oracle_disagreement'],
+    cleanReasons: ['auth_bypass_probe_not_served'],
   },
   file_boundary: {
     oracle: 'file_boundary',

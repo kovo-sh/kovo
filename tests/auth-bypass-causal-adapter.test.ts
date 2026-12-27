@@ -8,9 +8,10 @@ import { createServer } from 'node:http'
 import { describe, test } from 'node:test'
 import {
   adaptAuthBypass,
-  type AuthBypassCausalInput,
+  settleAuthBypassLedger,
   type AuthBypassCausalReject,
   type AuthBypassCausalVerdict,
+  type AuthBypassRound,
 } from '../src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -38,11 +39,11 @@ const FORWARDED = { 'x-forwarded-user': 'qa-reviewer' }
 const UNPROVEN = 'auth_bypass_content_unproven'
 
 type Hop = Partial<RawFactExchangeInput> & { readonly exchangeId: string }
-/** One recorded anonymous exchange; its place in the ledger is its host order. */
+/** One recorded anonymous exchange; its place in the ledger is its host order, after an earlier round's (`0`, `1`). */
 const seat = (hop: Hop, i: number): RawFactExchangeInput => ({
   seq: i + 1,
-  sentOrder: i * 2 + 1,
-  doneOrder: i * 2 + 2,
+  sentOrder: i * 2 + 2,
+  doneOrder: i * 2 + 3,
   origin: ORIGIN,
   method: 'GET',
   pathAndQuery: ROUTE,
@@ -66,7 +67,7 @@ const probe = (over: Partial<RawFactExchangeInput> = {}): Hop => ({
   ...over,
 })
 
-type Scope = Pick<AuthBypassCausalInput, 'targetOrigin' | 'priorRun' | 'canaries'>
+type Scope = Pick<AuthBypassRound, 'targetOrigin' | 'priorRun' | 'canaries'>
 const WHOLE_RUN = { targetOrigin: ORIGIN, priorRun: [], canaries: [] } as const satisfies Scope
 
 const judge = (...hops: readonly Hop[]): AuthBypassCausalVerdict => judgeIn(WHOLE_RUN, ...hops)
@@ -91,10 +92,9 @@ const withOwner = (hops: readonly Hop[]): readonly Hop[] =>
     ]
   })
 function judgeIn(scope: Scope, ...hops: readonly Hop[]): AuthBypassCausalVerdict {
-  const sealed = sealLedger(withOwner(hops).map(seat))
-  assert.ok(sealed, 'the fixture ledger seals')
-  const arm = (id: string) => [sealed.arms.get(id) ?? assert.fail(`no arm ${id}`)]
-  return adaptAuthBypass({ ...scope, controls: arm('ctl'), probes: arm('prb') }, sealed.p)
+  const ledger = withOwner(hops).map(seat)
+  assert.ok(sealLedger([...scope.priorRun, ...ledger]), 'the fixture ledger seals')
+  return settleAuthBypassLedger({ ...scope, ledger, controls: ['ctl'], probes: ['prb'] })
 }
 function rejects(code: AuthBypassCausalReject, ...hops: readonly Hop[]): void {
   const v = judge(...hops)
@@ -244,7 +244,11 @@ describe('@kernel guard 3 (proberSentProbeAddition): own-credential exclusion', 
       responseBody: '{"session":"none"}',
     }
     confirms('body', page, ...arms)
-    confirms('body', { ...page, status: 403, responseHeaders: cut }, ...arms)
+    // The cut denial issued no key. Only a value the host drew after it is provably absent from it, so a mint confirms.
+    const denial = { ...page, status: 403, responseHeaders: cut }
+    const canaries = [{ value: SEED, persona: 'owner-a', mintExchangeId: 'seed' }]
+    assert.equal(judgeIn({ ...WHOLE_RUN, canaries }, denial, ...arms).confirmed, true)
+    rejects(UNPROVEN, denial, ...arms)
   })
   test('FP: a request body kept only pre-parsed is never read', () => {
     const lossy: Hop = {
@@ -379,17 +383,21 @@ describe('@kernel arms are the projection’s own', () => {
     assert.ok(a && b)
     const [ctl, prb] = ['ctl', 'prb'].map(id => a.arms.get(id)!)
     const codeOf = (v: AuthBypassCausalVerdict) => (v.confirmed ? null : v.rejectedBy)
+    const whole = { targetOrigin: ORIGIN, canaries: [], roundIds: new Set(a.arms.keys()) }
     assert.equal(
-      codeOf(adaptAuthBypass({ ...WHOLE_RUN, controls: [], probes: [prb!] }, a.p)),
+      codeOf(adaptAuthBypass({ ...whole, controls: [], probes: [prb!] }, a.p)),
       'auth_bypass_arms_missing',
     )
     assert.equal(
-      codeOf(adaptAuthBypass({ ...WHOLE_RUN, controls: [ctl!], probes: [prb!] }, b.p)),
+      codeOf(adaptAuthBypass({ ...whole, controls: [ctl!], probes: [prb!] }, b.p)),
       'auth_bypass_arm_foreign',
     )
+    assert.equal(codeOf(adaptAuthBypass({ ...whole, controls: [ctl!], probes: [prb!] }, a.p)), null)
+    // An arm the round does not hold is no arm of the proof, however well it sealed.
+    const roundIds = new Set(['seed', 'own', 'prb'])
     assert.equal(
-      codeOf(adaptAuthBypass({ ...WHOLE_RUN, controls: [ctl!], probes: [prb!] }, a.p)),
-      null,
+      codeOf(adaptAuthBypass({ ...whole, roundIds, controls: [ctl!], probes: [prb!] }, a.p)),
+      'auth_bypass_arms_missing',
     )
   })
 })
@@ -400,35 +408,22 @@ describe('@kernel the round is judged on its target origin, against the whole ru
     const v = judgeIn({ ...WHOLE_RUN, ...scope }, ...hops)
     return v.confirmed ? 'confirmed' : (v.stageCode ?? v.rejectedBy)
   }
-  /** One prior-run exchange as the signed transcript records it. */
-  const earlier = (
-    step: Partial<Scope['priorRun'][number]['step']>,
-    origin = ORIGIN,
-  ): Scope['priorRun'][number] => {
-    const actor = {
-      handle: null,
-      role: null,
-      tenant: null,
-      auth: 'unknown',
-      sameSite: null,
-    } as const
-    const wire = {
-      arm: 'probe',
-      method: 'GET',
-      pathAndQuery: '/fixture-a/keys',
-      status: 200,
-    } as const
-    const headers = { requestHeaders: {}, responseHeaders: { 'content-type': 'application/json' } }
-    return { exchangeId: 'old', origin, step: { id: 'old', actor, ...wire, ...headers, ...step } }
-  }
+  /** One exchange of an earlier round, answered before this one was sent. */
+  const earlier = (over: Partial<RawFactExchangeInput>): RawFactExchangeInput => ({
+    ...{ exchangeId: 'old', seq: 0, sentOrder: 0, doneOrder: 1, origin: ORIGIN },
+    ...{ method: 'GET', pathAndQuery: '/fixture-a/keys', status: 200, actorPersona: 'anonymous' },
+    ...{ requestHeaders: {}, requestBody: '' },
+    responseHeaders: { 'content-type': 'application/json' },
+    ...over,
+  })
   const keyed = probe({
     requestHeaders: { accept: 'application/json' },
     pathAndQuery: `${ROUTE}?key=${KEY}`,
   })
-  const issues = (key: string) => earlier({ body: `{"key":"${key}"}`, json: { key } })
+  const issues = (key: string) => earlier({ responseBody: `{"key":"${key}"}` })
   const sends = (key: string, status = 201) => {
     const requestBody = JSON.stringify({ key })
-    return earlier({ method: 'POST', status, requestBody, body: '{"saved":true}' })
+    return earlier({ method: 'POST', status, requestBody, responseBody: '{"saved":true}' })
   }
 
   test('FP: both arms on one origin that is not the target', () => {
@@ -447,7 +442,7 @@ describe('@kernel the round is judged on its target origin, against the whole ru
   })
   test('FP: a key an earlier round was issued, whole or in a cut body, is a genuine credential', () => {
     const cut = { 'content-type': 'application/json', 'x-kovo-truncated': '1' }
-    const cutBody = earlier({ body: `{"key":"${KEY}","rows":[`, responseHeaders: cut })
+    const cutBody = earlier({ responseBody: `{"key":"${KEY}","rows":[`, responseHeaders: cut })
     for (const priorRun of [[issues(KEY)], [cutBody]]) {
       assert.notEqual(codeIn({ priorRun }, control(), keyed), 'confirmed')
       const inHeader = probe({ requestHeaders: { accept: 'application/json', 'x-acme-key': KEY } })
@@ -456,35 +451,34 @@ describe('@kernel the round is judged on its target origin, against the whole ru
   })
   test('FP: a key the prober itself sent in an earlier round is its own credential', () => {
     assert.equal(codeIn({ priorRun: [sends(KEY)] }, control(), keyed), 'auth_bypass_own_credential')
+    const inHeader = earlier({ requestHeaders: { 'x-acme-key': KEY }, responseBody: '{}' })
+    assert.equal(codeIn({ priorRun: [inHeader] }, control(), keyed), 'auth_bypass_own_credential')
   })
   test('TP twin: an unrelated earlier key, a refused send or the probe itself explains nothing', () => {
     const again = earlier({
       pathAndQuery: `${ROUTE}?key=${KEY}`,
-      body: RECORDS,
-      json: JSON.parse(RECORDS),
+      responseBody: RECORDS,
     })
     for (const old of [issues('k-other-55310a'), sends('k-other-55310a'), sends(KEY, 403), again])
       assert.equal(codeIn({ priorRun: [old] }, control(), keyed), 'confirmed')
   })
   test('FP: a surface a bare anonymous caller read in an earlier round is public', () => {
-    const open = earlier({ pathAndQuery: ROUTE, body: RECORDS, json: JSON.parse(RECORDS) })
+    const open = earlier({ pathAndQuery: ROUTE, responseBody: RECORDS })
     assert.notEqual(codeIn({ priorRun: [open] }, control(), probe()), 'confirmed')
   })
   test('FP: a second declared probe that is bare, or that a persona probe rides beside, shows it public', () => {
     const bare = { exchangeId: 'bare' }
     const v = (...hops: readonly Hop[]) => {
-      const sealed = sealLedger(withOwner(hops).map(seat))
-      assert.ok(sealed)
-      const arms = (...ids: string[]) => ids.map(id => sealed.arms.get(id)!)
-      const probes = arms('prb', 'bare')
-      return adaptAuthBypass({ ...WHOLE_RUN, controls: arms('ctl'), probes }, sealed.p).confirmed
+      const ledger = withOwner(hops).map(seat)
+      const arms = { controls: ['ctl'], probes: ['prb', 'bare'] }
+      return settleAuthBypassLedger({ ...WHOLE_RUN, ...arms, ledger }).confirmed
     }
     const member = { actorPersona: 'member-a', attestedAuthHeaders: ['x-forwarded-user'] }
     assert.equal(v(control(), bare, probe()), false)
     assert.equal(v(control(member), bare, probe(member)), false)
   })
   test('TP twin: the same read refused in an earlier round is no public access', () => {
-    const shut = earlier({ pathAndQuery: ROUTE, status: 401, body: DENIED })
+    const shut = earlier({ pathAndQuery: ROUTE, status: 401, responseBody: DENIED })
     assert.equal(codeIn({ priorRun: [shut] }, control(), probe()), 'confirmed')
   })
   test('FP: a probe riding a derived capability never confirms, even past a control that rode it too', () => {

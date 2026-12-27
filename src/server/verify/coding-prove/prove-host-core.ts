@@ -29,7 +29,6 @@ import { rosterPersonasOf } from './support/host-persona-directory.ts'
 import { sandboxPersonaViewOf } from './sandbox-persona-view.ts'
 import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
-  hostPersonaIncarnationAt,
   hostPersonaSessionSend,
   roundPersonasOf,
   roundExternalSignInsOf,
@@ -57,7 +56,8 @@ import type {
   ProveSessionEnd,
   ProveSessionEndingRoundPort,
 } from './prove-host-ports.ts'
-import { provePriorRunGrants, type ProvePriorRunGrantPersonas } from './prove-prior-run-grants.ts'
+import { provePriorRunGrants } from './prove-prior-run-grants.ts'
+import { priorRunPersonasOf } from './prove-prior-run-personas.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import {
   resolveKernelVulnClass,
@@ -439,18 +439,6 @@ export function exchangeCredentialFingerprintOf(
       `credential fingerprint for its exchange (${why})`,
     'credential_fingerprint_unattested',
   )
-}
-
-/** The host persona directory the run-wide prior-run projections resolve each fact's tenant / role through. */
-export function priorRunPersonasOf(core: ProveHostCore): ProvePriorRunGrantPersonas {
-  return {
-    personaInfoOf: (p, fact) => {
-      // RSR-W0 P1 #6: an ended (tombstoned) or re-occupied host sign-in keeps the tenant of the incarnation that rode.
-      const inc = fact && hostPersonaIncarnationAt(core.hostPersonaSessions, p, fact)
-      return inc ? { tenant: inc.tenant, role: inc.role } : personaInfoOf(core, p)
-    },
-    onCounter: (name, delta) => core.onCounter?.(name, delta),
-  }
 }
 
 /** R305-GRANT-01: run-wide fact-log exchanges outside this round (sibling workers' grants) for the kernel veto. */

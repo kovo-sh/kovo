@@ -529,7 +529,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
     const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.failedStage, 'terminal_oracle')
-    assert.equal(out.reasonCode, 'oracle_disagreement')
+    assert.equal(out.reasonCode, 'auth_bypass_control_not_denied')
     assert.match(
       out.hint ?? '',
       /no 401 or 403 or anon path-leaving 3xx control on the target route/,
