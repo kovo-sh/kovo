@@ -17,6 +17,7 @@
  *    sequential single-winner twin (no principal boundary: the twin is the control). QA-36471066E n4: every tick, span,
  *    request text and read classification the leaf reads is its sealed exchange's own (host order stamps, request line).
  */
+import { decodeAddressPlanes, foldRequestHeaders } from '../../support/object-address-planes.ts'
 import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
   foldSealedOutcome,
@@ -382,6 +383,113 @@ function windowsIntruded(e: MixedOpRaceEvidence): boolean {
   })
 }
 
+/** One decoded value a race slot sends: where it sits, its text (own canary folded), whether it can name an object. */
+interface SlotAtom {
+  readonly at: string
+  readonly value: string
+  readonly names: boolean
+}
+interface RaceOperation {
+  readonly key: string
+  readonly atoms: readonly SlotAtom[]
+  /** The operation on its exact target (`operationKey` folds id segments and reads no query or body value). */
+  readonly exact: string
+  readonly sent: number
+}
+
+/** The slot's own request: every path, query and body value it sends. A request no plane grammar reads stays whole. */
+function raceOperation(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  canary: string | undefined,
+): RaceOperation {
+  const { fact } = arm
+  const fold = (t: string) => (canary ? t.split(canary).join('\u0002') : t)
+  const body = sealedBody(p, arm)
+  const planes = decodeAddressPlanes(
+    {
+      method: fact.method,
+      target: fact.pathAndQuery,
+      headers: foldRequestHeaders(fact.requestHeaders),
+      attestedAuthHeaders: fact.attestedAuthHeaders,
+      body,
+    },
+    () => false,
+  )
+  const atoms: SlotAtom[] =
+    planes.kind === 'decoded'
+      ? planes.slots.map(({ carrier, exact, valueType }) => ({
+          at: JSON.stringify([carrier, valueType]),
+          value: fold(exact),
+          names: valueType !== 'json_literal' && valueType !== 'graphql_document',
+        }))
+      : [fact.pathAndQuery, body ?? ''].map((t, i) => ({
+          at: `raw:${i}`,
+          value: fold(t),
+          names: false,
+        }))
+  atoms.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+  return {
+    key: fact.operationKey,
+    atoms,
+    exact: JSON.stringify([fact.origin, fact.operationKey, atoms.map(a => [a.at, a.value])]),
+    sent: stampsOf(arm)?.sent ?? Infinity,
+  }
+}
+
+/** `twin` is `burst` with its objects renamed one to one: slots that share an object in one run share it in the other. */
+function sameObjectRelation(
+  burst: readonly RaceOperation[],
+  twin: readonly RaceOperation[],
+): boolean {
+  const [to, from] = [new Map<string, string>(), new Map<string, string>()]
+  return burst.every(b => {
+    const t = twin.find(o => o.key === b.key)
+    return (
+      t !== undefined &&
+      t.atoms.length === b.atoms.length &&
+      b.atoms.every((x, i) => {
+        const y = t.atoms[i]!
+        if (x.at !== y.at || (!x.names && x.value !== y.value)) return false
+        if ((to.get(x.value) ?? y.value) !== y.value) return false
+        if ((from.get(y.value) ?? x.value) !== x.value) return false
+        to.set(x.value, y.value)
+        from.set(y.value, x.value)
+        return true
+      })
+    )
+  })
+}
+
+/**
+ * The leaf's order coverage counts distinct `operationKey`s. When one run sends one key to several exact targets (path,
+ * query or body values), those are distinct operations too: every twin must send the burst's own targets, and each
+ * target must go first in some twin (else a one-way exclusion between two objects reads as a race). A run with one
+ * target per key keeps the leaf's reading, so runs on fresh objects may name different ids; with several keys the twin
+ * must relate them as the burst does (approving one order and cancelling ANOTHER is no race on one order).
+ */
+function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEvidence): boolean {
+  const inv = e.race.invariant
+  const canaries = new Map(
+    inv.kind === 'single_winner'
+      ? [inv.burst, ...inv.sequential].flatMap(r => r.slots.map(s => [s.id, s.canary.value]))
+      : [],
+  )
+  const runOf = (arms: readonly CustodyArm[]) =>
+    arms.map(a => raceOperation(p, a, canaries.get(a.fact.exchangeId)))
+  const burst = runOf(e.racers)
+  const twins = e.twins.map(runOf)
+  const keysOf = (ops: readonly RaceOperation[]) => new Set(ops.map(o => o.key)).size
+  const split = [burst, ...twins].some(ops => new Set(ops.map(o => o.exact)).size !== keysOf(ops))
+  if (!split) return keysOf(burst) > 1 && !twins.every(t => sameObjectRelation(burst, t))
+  const sent = (ops: readonly RaceOperation[]) => JSON.stringify(ops.map(o => o.exact).sort())
+  if (twins.some(t => sent(t) !== sent(burst))) return true
+  const firsts = new Set(
+    twins.flatMap(t => [...t].sort((a, b) => a.sent - b.sent).slice(0, 1)).map(o => o.exact),
+  )
+  return !burst.every(o => firsts.has(o.exact))
+}
+
 export function adaptMixedOpRace(
   e: MixedOpRaceEvidence,
   p: FactEvidenceProjection,
@@ -410,7 +518,7 @@ export function adaptMixedOpRace(
       'intervening_mutations_not_excluded',
       'cite_projected_arms',
     )
-  return evaluateCausalProof(
+  const r = evaluateCausalProof(
     {
       boundary: 'effect_controlled',
       probe: e.racers[0],
@@ -419,4 +527,13 @@ export function adaptMixedOpRace(
     },
     p,
   )
+  // Judged on a discharged spec only, so every leaf miss keeps its own typed reason.
+  return r.ok && targetOrderUncovered(p, e)
+    ? adapterMiss(
+        'causal_boundary_uncontrolled',
+        fam,
+        'sequential_order_uncovered',
+        'cite_projected_arms',
+      )
+    : r
 }

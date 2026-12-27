@@ -272,6 +272,8 @@ interface ScopedLane {
  *   write or an actor-naming role leaves the bug real);
  * - `jwt-forgery`: the `jwt_oauth_bypass` TP capsules, rewritten only by the Family BH re-spelling mutators (the target's
  *   own issued token under another base64url spelling);
+ * - `mixed-op-race`: the `mixed_op_race` TP capsules, rewritten only by the Family CN target-order mutators (the race's
+ *   slots name different objects of one route, and no twin runs them in the other order);
  * - `projection`: the canary-less `projection_differential` TP capsules, rewritten only by the Family BM prior-sight
  *   mutators (the viewer already served the same amounts in a smaller unit);
  * - `anonymous-read`: the anonymous private read TPs (CWE-306), rewritten by every mutator but the ones that open the object
@@ -331,6 +333,7 @@ export function fuzzScopedSeeds(
     CorpusSeeds,
     | 'lifecycle'
     | 'jwtForgery'
+    | 'mixedOpRace'
     | 'projection'
     | 'anonymousRead'
     | 'sqlContainment'
@@ -357,6 +360,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.jwtForgery,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_bh_respelled_served_jws',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'mixed-op-race',
+      fixtures: corpus.mixedOpRace,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_cn_one_way_target_order',
       ),
       evaluate: evaluateFuzzSubject,
     },
