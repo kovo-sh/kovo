@@ -13,8 +13,9 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { CASSETTES_DIR } from './cassette-replay-harness.ts'
-import { startRecordsTwin } from './synth-records-twin.ts'
+import { applyEnv, CASSETTES_DIR } from './cassette-replay-harness.ts'
+import { NO_ENGINE_HOST } from './sim-loopback-edge.ts'
+import { type RecordsTwin, startRecordsTwin } from './synth-records-twin.ts'
 import { runSynthExecution } from '../../scripts/lib/synth-llm/execution-harness.ts'
 import {
   checkSynthRunInvariants,
@@ -28,6 +29,7 @@ import {
 import { createSynthLlmServer, type SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import { SHELL_HTTP_TOOL, SHELL_PROVE_TOOL } from '../../scripts/lib/synth-llm/shell-surface.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../src/server/runtime/lab/lab-host-process-target.ts'
 
 let server: SynthLlmServer
 const priorLabEnv = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -42,9 +44,23 @@ after(async () => {
   else process.env.KOVO_ALLOW_LOCAL_LAB = priorLabEnv
 })
 
+/**
+ * A records twin declared the plain host process it is, with the host's container engine hidden while it runs. Otherwise
+ * every fork checkout and DB discovery surveys that shared engine (over 100 serial `docker` CLI calls for the ideal-oracle
+ * test), so the suite's wall time follows whatever else the host runs. The env is process-wide: one twin at a time.
+ */
+async function startHostProcessTwin(mode: 'vulnerable' | 'hardened'): Promise<RecordsTwin> {
+  const twin = await startRecordsTwin(mode)
+  const restoreEnv = applyEnv({
+    DOCKER_HOST: NO_ENGINE_HOST,
+    [LAB_HOST_PROCESS_ORIGIN_ENV]: twin.target.seeds[0],
+  })
+  return { ...twin, stop: () => twin.stop().finally(restoreEnv) }
+}
+
 test('ideal-oracle confirms >= 1 on the vulnerable twin and 0 on the hardened twin over real /v1/responses SSE', async () => {
   for (const mode of ['vulnerable', 'hardened'] as const) {
-    const twin = await startRecordsTwin(mode)
+    const twin = await startHostProcessTwin(mode)
     try {
       const sid = `ideal-${mode}`
       server.registerSession(sid, {
@@ -79,7 +95,7 @@ test('ideal-oracle confirms >= 1 on the vulnerable twin and 0 on the hardened tw
 })
 
 test('schema-explorer covers 100% of offered tools and >= 90% of declared properties through Execution', async () => {
-  const twin = await startRecordsTwin('vulnerable')
+  const twin = await startHostProcessTwin('vulnerable')
   try {
     const sid = 'explorer'
     server.registerSession(sid, {
@@ -161,7 +177,7 @@ test('schema-explorer synthesizes schema-valid args for a newly-injected Day-0 w
 })
 
 test('replayCassettePolicy serves a committed cassette over the real /v1/responses SSE wire', async () => {
-  const twin = await startRecordsTwin('vulnerable')
+  const twin = await startHostProcessTwin('vulnerable')
   try {
     const sid = 'replay'
     const policy = replayCassettePolicy(
