@@ -55,7 +55,7 @@ import { buildTipInChild, resolveManifestConflictInChild } from './lib/merge-tra
 import { landingReviewDecision } from './lib/merge-batch-kernel-isolation.mts'
 import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, gateResultOutcome, infraFaultLine, reviewOutcome }
   from './lib/merge-infra-verdict.mts'
-import { publishLiveness, unpublishableTickets } from './lib/merge-batch-live-tickets.mts'
+import { createRunState } from './lib/merge-batch-run-state.mts'
 import { settlePreflightViolation } from './lib/merge-batch-preflight-review.mts'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
@@ -267,55 +267,15 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     rerun: deps.rerunChecksAtCommits || rerunChecksAtCommits })
   const postMergeReview = deps.postMergeReview || startPostMergeReview
   const opusCleared = new Map() // branch sha -> 'PREMERGE_NOTE' (a bound premerge note; the range review may skip)
-  let postMerge = null; const landingChecks = deps.landingChecks || runLandingChecks
+  const landingChecks = deps.landingChecks || runLandingChecks
   const idEnv = identityEnv(repo, process.env), warn = (m) => say(`merge-batch: warning: ${m}`)
   const publisher = createLandingPublisher({ repo, base: opts.base, push: opts.push && !opts.dryRun, now, say, warn,
     stateDir: opts.stateDir, timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
     run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
     startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)),
-    onLanded: (l) => timing.time(publishing, 'queue_write', () => deps.onLanded?.(l)) })
-  let publishing = {} // LANDING_TIMING phases of the landing publisher.land() is publishing (sync: never interleaved)
-  const branchNames = [...new Set(rawOpts.branches || [])]
-  const order = branchNames // summary rows follow input order, not landing order
-  const results = new Map()
-  // `logPath` (gate log of a failed row) lets kovo-dispatch --auto-repair summarize + classify the bounce;
-  // `mainRed` (MAIN_RED_UNKNOWN) is the structured red-main fact of a non-red status (never read from `note`).
-  // `outcome` (merge-infra-verdict.mts MergeOutcome kind): `infra_fault` rows come only from fault(), which logs the distinct
-  // MERGE_INFRA_FAULT line; their `fault` (FaultKind) is settled by every consumer through merge-infra-verdict settleRow
-  // (re-queued without spending an attempt, a repeating head fault bounded by RETRY_BUDGET). `baseRedTests` (GATE_FAILED):
-  // the failing tests settleFail classed red on main; the refail set excludes them.
-  const row = (outcome, fault = '') => (name, status, sha = '', note = '', logPath = '', mainRed = null, baseRedTests = null) => {
-    results.set(name, { branch: name, status, sha, elapsedMs: now() - t0, note, outcome, ...(fault ? { fault } : {}),
-      ...(logPath ? { logPath } : {}), ...(mainRed ? { mainRed } : {}), ...(baseRedTests ? { baseRedTests } : {}) })
-  }
-  const setVerdict = row('violation')
-  const set = (name, status, ...rest) =>
-    (['MERGED', 'WOULD_MERGE', 'NOOP'].includes(status) ? row('pass') : setVerdict)(name, status, ...rest)
-  /** Infra fault of `group` at `site`: one MERGE_INFRA_FAULT line, retry status rows (GATE_UNAVAILABLE / FF_FAILED).
-   *  `namesHead: false` (a fault of other heads, e.g. earlier batch siblings): the row names no head, so settleRow
-   *  re-queues it without charging this head's infra budget. */
-  const fault = (group, site, f, detail, { status = 'GATE_UNAVAILABLE', note = detail, logPath = '', mainRed = null,
-    namesHead = true } = {}) => {
-    say(infraFaultLine({ site, branches: group.map((b) => b.name), fault: f, detail }))
-    for (const b of group) row('infra_fault', f)(b.name, status, namesHead ? b.sha : '', note, logPath, mainRed)
-  }
-  /** Members whose queue ticket changed mid-gate (lib/merge-batch-live-tickets.mts): name -> why (null: re-read faulted). */
-  const liveness = publishLiveness(rawOpts)
-  const goneTickets = (tickets) => {
-    try { return unpublishableTickets(liveness, opts.pins, tickets.map((b) => b.name), withQueue) } catch (err) {
-      fault(tickets, 'claim_reread', 'setup', `queue claim re-read before publish failed: ${err?.message ?? err}`)
-      return null
-    }
-  }
-  let gateCalls = 0
-  let landings = 0
-  const unresolved = (n) => ({ branch: n, status: 'UNRESOLVED', sha: '', elapsedMs: now() - t0, note: 'internal: no verdict recorded' })
-  const summary = () => ({ base: opts.base, baseSha: revParse(repo, opts.base), dryRun: opts.dryRun, gateCalls, landings,
-    elapsedMs: now() - t0, results: order.map((n) => results.get(n) || unresolved(n)),
-    merged: order.filter((n) => ['MERGED', 'WOULD_MERGE'].includes(results.get(n)?.status)),
-    failed: order.filter((n) => results.get(n)?.status === 'GATE_FAILED'),
-    ...(Object.keys(hooks).length ? { hooks } : {}), ...(postMerge ? { postMergeReview: postMerge } : {}) })
-  let hooks = {}
+    onLanded: (l) => timing.time(state.publishing, 'queue_write', () => deps.onLanded?.(l)) })
+  const { state, set, fault, goneTickets, summary, landedBase } = createRunState({ rawOpts, opts, now, t0, say, revParse,
+    isAncestor })
 
   // --- Step 1: preflight ------------------------------------------------------------------------
   const lockFile = join(opts.stateDir, 'main-red.lock')
@@ -339,12 +299,12 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     const lock = seenId ? `foreign main-red.lock id=${seenId.slice(0, 12)} (${redWhy()})` : 'no main-red.lock'
     const note = `--clear-red-lock-if ${opts.clearRedLockIf.slice(0, 12)}: ${lock} is not the validated lock; ` +
       `lock kept, ${opts.base} not moved`
-    for (const n of branchNames) set(n, 'BLOCKED_RED_MAIN', '', note)
+    for (const n of state.order) set(n, 'BLOCKED_RED_MAIN', '', note)
     return summary()
   }
   if (existsSync(lockFile) && !opts.clearRedLock && !opts.clearRedLockIf) {
     const why = redWhy()
-    for (const n of branchNames) set(n, 'BLOCKED_RED_MAIN', '', `main is locked red (${why}); fix base and re-run with --clear-red-lock`)
+    for (const n of state.order) set(n, 'BLOCKED_RED_MAIN', '', `main is locked red (${why}); fix base and re-run with --clear-red-lock`)
     return summary()
   }
   const startBase = revParse(repo, opts.base)
@@ -416,7 +376,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     }
     return ready
   }
-  const candidates = await preflight(branchNames, startBase)
+  state.candidates = await preflight(state.order, startBase)
   timing.shared.preflight = now() - t0
 
   // A tree+base-bound premerge note skips ONLY the seam review, and only for a SOLO landing on the exact base it binds.
@@ -424,16 +384,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     branchSha: b.sha, baseSha, opusReviewSha: rawOpts.opusReviewShas?.[b.name] || null }).ok && opusCleared.set(b.sha, 'PREMERGE_NOTE')
 
   // --- Step 2/3: speculative gate + parallel binary bisect ----------------------------------------
-  const state = { base: startBase }
-  /** <base> as landed. Origin may have taken a landing the local base could not follow (`behind`): the local base is
-   *  caught up here, and until it is, the landing stands as the base (its stale local commit is nobody's push). */
-  let behind = false
-  const landedBase = () => {
-    const local = revParse(repo, opts.base)
-    if (!behind || !isAncestor(repo, local, state.base)) return local
-    behind = !fastForward(repo, opts.base, local, state.base, 'catch up with origin', '', null, 'follow').ok
-    return state.base
-  }
+  state.base = startBase
   const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
   const label = (group) => `merge-batch-${group.length}-${slug(group[0].name)}`
   const composeTurn = landingTurns() // one compose at a time, in call order: gates start in the order their groups were formed
@@ -458,7 +409,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       for (const b of built.included) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`)
       return { group: [], pass: false }
     }
-    gateCalls += 1
+    state.gateCalls += 1
     const names = built.included.map((b) => b.name)
     let onStarted
     const started = new Promise((res) => { onStarted = res })
@@ -560,8 +511,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       const rest = res.group.filter((b) => b.carry || !gone.has(b.name))
       return rest.some((b) => !b.carry) ? solve(rest, externalRetries) : undefined
     }
-    const landing = { group: landings + 1, sha: res.tip, branches: tickets.map((b) => b.name), passedAt: res.passedAt }
-    publishing = rec
+    const landing = { group: state.landings + 1, sha: res.tip, branches: tickets.map((b) => b.name), passedAt: res.passedAt }
+    state.publishing = rec
     const out = timing.time(rec, 'publish', () => publisher.land(landing, (stage) => timing.time(rec, 'ff', () =>
       fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${branches.join(',')}]`, lockFile, waiverNow(), stage))))
     if (out.kind === 'rejected') {
@@ -574,9 +525,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     }
     if (out.kind === 'landed') {
       state.base = res.tip
-      behind = out.localLag !== ''
-      landings += 1
-      timing.landed({ group: landings, sha: res.tip, branches: landing.branches, phases: rec, logPath: res.logPath })
+      state.behind = out.localLag !== ''
+      state.landings += 1
+      timing.landed({ group: state.landings, sha: res.tip, branches: landing.branches, phases: rec, logPath: res.logPath })
       buildCache.promote(res.tip); clearNote(res.group, res.baseSha)
       // GENERALIZED-LANDING-BUS: main-landings.jsonl + detached subscribers (fail-open; origin's carried landings excluded).
       announceMainLanding({ repo, base: opts.base, oldSha: res.group.find((b) => b.carry)?.sha ?? res.baseSha, newSha: res.tip,
@@ -595,7 +546,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     }
     const ff = out.ff
     if (ff.status === 'BLOCKED_RED_MAIN') { blockRed(res.group, 'main became locked red during the fast-forward'); return }
-    if (ff.status === 'BASE_MOVED' && externalRetries > 0 && !behind) {
+    if (ff.status === 'BASE_MOVED' && externalRetries > 0 && !state.behind) {
       state.base = ff.current || revParse(repo, opts.base)
       return solve(res.group, externalRetries - 1, regateOf(res, 'ff_base_moved'))
     }
@@ -662,11 +613,11 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   async function topUp(rest) {
     const joined = await (deps.topUp || NO_TOP_UP)(rest.map((b) => b.name))
     if (!joined) return []
-    order.push(...joined.branches)
+    state.order.push(...joined.branches)
     Object.assign(opts.pins, joined.pins) // the caller's own object: its landing settle and claim re-read see them too
     for (const k of ['priorities', 'opusReviewShas']) rawOpts[k] = { ...rawOpts[k], ...joined[k] }
     const ready = await preflight(joined.branches, state.base)
-    candidates.push(...ready)
+    state.candidates.push(...ready)
     return ready
   }
   /** May a second gate run beside one? Injected gates (tests) never probe the real pool; two local gates never overlap. */
@@ -704,7 +655,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     return runSoloFanout(group, { hosts: soloHosts, local: localGateState, now, say, fanout: ledger.soloFanout, landed: ledger.rollingLand,
       gateOne: async (b, slot) => ledger.solo(await test([b], slot.hint, slot.host)),
       roll: (passers, slot) => rollPassers(passers, slot, retries), settle: (res) => settleFail(res, retries),
-      isLanded: (res) => ['MERGED', 'WOULD_MERGE'].includes(results.get(res.group[0].name)?.status) })
+      isLanded: (res) => ['MERGED', 'WOULD_MERGE'].includes(state.results.get(res.group[0].name)?.status) })
   }
   /** One rolling group on a free slot: a lone passer gated on the current base lands as-is, else gate base + group. */
   async function rollPassers(passers, slot, retries) {
@@ -730,19 +681,20 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     if (res.pass) return land(res, retries)
     return settleFail(res, retries, split)
   }
-  await solve(candidates, 1)
+  await solve(state.candidates, 1)
 
   // --- Post-landing housekeeping ------------------------------------------------------------------
-  if (landings > 0 && !opts.dryRun) {
-    hooks = publisher.finish(landedBase(), opts, deps) // catch-up push / pool sync / warm-farm hooks
-    postMerge = startLandedReview({ opts, repo, startBase, headSha: landedBase(), candidates, results, opusCleared, postMergeReview })
+  if (state.landings > 0 && !opts.dryRun) {
+    state.hooks = publisher.finish(landedBase(), opts, deps) // catch-up push / pool sync / warm-farm hooks
+    state.postMerge = startLandedReview({ opts, repo, startBase, headSha: landedBase(), candidates: state.candidates,
+      results: state.results, opusCleared, postMergeReview })
     const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase: deps.rerunChecksOnBase || rerunChecksOnBase, say,
       now: () => new Date(now()).toISOString() }
     await clearProvenRedLock(proof, landedBase(), (cur) => (opts.clearRedLockIf // only the validated lock id, or
       ? cur.token === opts.clearRedLockIf : cur.ino === waivedRedLock?.ino && cur.text === waivedRedLock.content)) // exact snapshot
   }
   // FLAKY ledger rows, fix-landing markers and the rule-b action per flaky test (fix worker / structural ticket line).
-  const landedNames = order.filter((n) => results.get(n)?.status === 'MERGED')
+  const landedNames = state.order.filter((n) => state.results.get(n)?.status === 'MERGED')
   try { await flaky.finish({ branches: landedNames, sha: landedBase() }) } catch (err) {
     say(`FLAKY_LEDGER_ERROR merge-batch: flaky ledger / fix dispatch failed: ${err?.message ?? err}`) // landings stand
   }
