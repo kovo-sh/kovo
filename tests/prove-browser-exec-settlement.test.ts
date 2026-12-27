@@ -23,6 +23,7 @@ import {
   roundBrowserCustody,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { browserExecTestHost, settleBrowserExecRound } from './helpers/browser-exec-causal-host.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import {
@@ -183,7 +184,7 @@ async function visit(
   armed: string,
   frame: CallbackFrame = 'page',
   persona = 'bob',
-  hydration: RuntimeBrowserHydration | null = null,
+  hydration: RuntimeBrowserHydration = QUIESCED_HYDRATION,
 ): Promise<void> {
   const startedAtMs = Date.now()
   const priorExchangeCount = state.exchanges.length

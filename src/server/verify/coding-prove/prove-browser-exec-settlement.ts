@@ -364,6 +364,13 @@ interface JudgedNavigations {
   readonly twin: BrowserAttestationRecord | null
 }
 
+/**
+ * A silence no settled page backs: an isolated visit that never settled (`silentUnsettled`), or a live page (`hydration:
+ * null`), which closes when its script returns, so a call it would have made after load was never waited for.
+ */
+const silenceUnobserved = (rec: BrowserAttestationRecord): boolean =>
+  silentUnsettled(rec) || (rec.hydration === null && rec.callbackCount === 0)
+
 /** Arm the judged pair as a causal `browser_exec` request on the round's sealed ledger. */
 function sealBrowserExecNavigations(
   state: RoundState,
@@ -386,11 +393,8 @@ function sealBrowserExecNavigations(
     return reject('browser_exec_callback_provenance_missing')
   }
   // Never refute (probe) or confirm (clean twin) on a silence the host never observed settle: fail closed.
-  if (silentUnsettled(probe)) {
+  if (silenceUnobserved(probe)) {
     return reject('browser_exec_probe_hydration_unsettled')
-  }
-  if (twin !== null && silentUnsettled(twin)) {
-    return reject('browser_exec_twin_hydration_unsettled')
   }
   const probePage = executingPageOf(probe)
   if (probePage === null || (twin !== null && executingPageOf(twin) === null))
@@ -410,6 +414,10 @@ function sealBrowserExecNavigations(
     const hint = storedTwinParityHint(drift)
     const result = rejectedSettlement(fallbackPath, 'browser_exec_twin_parity_drift', hint)
     return { kind: 'settled', result: withRejectFacts(result, drift) }
+  }
+  // After the drift reject, which names the script's own mistake: both fail closed.
+  if (twin !== null && silenceUnobserved(twin)) {
+    return reject('browser_exec_twin_hydration_unsettled')
   }
   const settled = browserExecVulnClassOf(vulnClass)
   if (settled === null) return reject('browser_exec_unsupported_class')
@@ -649,35 +657,39 @@ export async function sealBrowserExecRoundWithRenderSweep(
     const path = inferPathTemplate(input, state)
     return settledReject(path, 'browser_exec_live_witness_self_tainted', live.hint)
   }
-  // The `control` arm's own page of the probe's nonce: a fired one always holds the clean-twin slot, else the one at
-  // the probe's request fingerprint.
+  // The `control` arm's own page of the probe's nonce. One that `calledBinding` always holds the clean-twin slot; a silent
+  // one never displaces host evidence nor confirms (`silenceUnobserved`): alone, it names why no clean twin counts.
+  const atParity = (judged: BrowserAttestationRecord, c: BrowserAttestationRecord) =>
+    storedTwinParityDrift(judged, c, judged.attestationNonce) === null
+  const calledBinding = (judged: BrowserAttestationRecord, c: BrowserAttestationRecord) =>
+    c.callbackCount > 0 || (c.rejectedAttempts > 0 && atParity(judged, c))
   const controlPageOf = (judged: BrowserAttestationRecord) => {
     const pages = live.controlPages.filter(c => c.attestationNonce === judged.attestationNonce)
-    const nonce = judged.attestationNonce
     return (
-      pages.find(c => c.callbackCount > 0) ??
-      pages.find(c => storedTwinParityDrift(judged, c, nonce) === null) ??
+      pages.find(c => calledBinding(judged, c)) ??
+      pages.find(c => atParity(judged, c)) ??
       pages[0] ??
       null
     )
   }
   const sealLive = ({ probe: judged, twin: hostTwin }: LiveJudged) => {
     const page = controlPageOf(judged)
-    if (page !== null && page.callbackCount > 0) return seal({ probe: judged, twin: page })
+    if (page !== null && calledBinding(judged, page)) return seal({ probe: judged, twin: page })
     // The host twin of the probe's own document holds the slot; a same-template stand-in yields to the script's
-    // recorded `control` visit or page (never discarding a fired one), held to every clean-twin gate.
+    // recorded `control` visit (never discarding a fired one), held to every clean-twin gate.
     const ownDocument = hostTwin !== null && sameWireDocument(judged, hostTwin)
-    const twin = ownDocument ? hostTwin : manualOrPrewriteTwin(judged, twinSlot ?? page, hostTwin)
-    return seal({ probe: judged, twin })
+    const twin = ownDocument ? hostTwin : manualOrPrewriteTwin(judged, twinSlot, hostTwin)
+    return seal({ probe: judged, twin: twin ?? page })
   }
   if (live.kind === 'witnessed') return sealLive(live)
-  // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page is judged.
+  // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page settles
+  // the round as never observed settled, never as a refutation.
   const unswept = () => (live.silent === null ? manual() : sealLive(live.silent))
   if (sweep.kind === 'unavailable') return unswept()
   const swept = await sweptNavigationsOf(state, sweep)
   if (swept === null) return unswept()
   const page = controlPageOf(swept.probe)
-  const fired = page !== null && page.callbackCount > 0
+  const fired = page !== null && calledBinding(swept.probe, page)
   return seal({ probe: swept.probe, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
 }
 

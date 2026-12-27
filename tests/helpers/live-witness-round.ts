@@ -23,6 +23,11 @@ import {
   type BrowserExecRenderSweep,
 } from '../../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import type { RenderSweepBrowserPort } from '../../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import {
+  runDiffArms,
+  runDiffPhaseAlone,
+  type KovoDiffDeps,
+} from '../../src/server/verify/coding-prove/prove-diff.ts'
 import { ProveConsoleBuffer } from '../../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { ProveRoundClock } from '../../src/server/verify/coding-prove/prove-realm-microtasks.ts'
@@ -188,9 +193,10 @@ function silentSweep(
 /**
  * A host attestor double reporting `calls` verified callbacks from the `/feed` frame once `execute()` runs. Like the
  * real binding, each callback is stamped when the page executes (inside the probe navigation), never when the lease
- * is constructed: a constructor-time stamp can precede the page's `startedAtMs` by a clock tick.
+ * is constructed: a constructor-time stamp can precede the page's `startedAtMs` by a clock tick. `rejected` = binding
+ * calls it refused (a nonce other than the armed one).
  */
-export function attestorHelper(calls: number) {
+export function attestorHelper(calls: number, rejected = 0) {
   let at: number | null = null
   const execute = (): void => {
     at ??= Date.now()
@@ -204,7 +210,7 @@ export function attestorHelper(calls: number) {
           bindingName: '__kovoAttestExecution',
           verified: fired > 0,
           callbackCount: fired,
-          rejectedAttempts: 0,
+          rejectedAttempts: at === null ? 0 : rejected,
           armedNonceRefused: 0,
           attestedSinks: [],
           sinkTagsOmitted: 0,
@@ -333,6 +339,34 @@ const recordManualTwin = (state: RoundState, nonce: string, twin: ManualTwin): P
     twin,
   )
 
+const ARM_DEPS: KovoDiffDeps = {
+  gate: run => run(),
+  callScript: async (fn, args) => (fn as (...a: readonly unknown[]) => unknown)(...args),
+  onCounter: () => undefined,
+  bind: () => undefined,
+  view: () => null,
+  isOwnerCanary: () => false,
+  record: () => undefined,
+  afterControl: async () => undefined,
+  observesBeforeProbe: () => false,
+  afterProbe: async () => undefined,
+  crossSite: { kind: 'none' },
+}
+
+/** Run `fn` as the production `control` / `probe` phase does, attributed to `exchange`. */
+async function inArm(
+  slot: 'control' | 'probe',
+  exchange: RecordedProveExchange,
+  fn: () => Promise<void>,
+): Promise<void> {
+  const browserReceipt = () => ({ kind: 'plant', exchange }) as const
+  if (slot === 'control') await runDiffPhaseAlone(ARM_DEPS, 'control', fn, browserReceipt)
+  else {
+    const none = { setup: null, control: null, before: null, after: null }
+    await runDiffArms(ARM_DEPS, { ...none, probe: fn, browserReceipt })
+  }
+}
+
 /**
  * Stored round: both personas read `/feed`, the host captures bob's silent pre-write twin, alice plants the minted
  * handle, then `viewer`'s live page (armed, executing `calls` times) enters `/feed`; `taint` drives its script surface.
@@ -357,6 +391,12 @@ export async function liveRound(
     readonly twinAt?: RenderedAt
     /** The script's own recorded `kovo.browser.visit` of `/feed` with role `probe`, after the write. */
     readonly manualProbe?: ManualVisit
+    /** A live `/feed` page bob's `control` arm opened before the write, and what its binding heard until it closed. */
+    readonly controlPage?: { readonly calls: number; readonly rejected?: number }
+    /** `probe`: the viewers' live pages open inside the `probe` arm (absent: outside every arm). */
+    readonly viewerArm?: 'probe'
+    /** `unavailable`: no browser is left to sweep with when the round settles. */
+    readonly settleSweep?: 'unavailable'
   } = {},
 ) {
   const credentialOf = opts.credentialOf ?? ownCredential
@@ -385,16 +425,12 @@ export async function liveRound(
       },
       () => sweep,
     )
-  if (opts.manualTwin?.when === 'before_write')
-    await recordManualTwin(state, mint.nonce, opts.manualTwin)
-  const writerWire = opts.writerWire === undefined ? 'fp-alice' : opts.writerWire
-  recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle], writerWire)
-  if (opts.manualTwin?.when === 'after_write')
-    await recordManualTwin(state, mint.nonce, opts.manualTwin)
-  if (opts.manualProbe) await recordManualVisit(state, 'probe', mint.nonce, opts.manualProbe)
-  // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
-  for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
-    const attestor = attestorHelper(calls)
+  const openLive = async (
+    v: string,
+    exchangeRef: string,
+    attestor: ReturnType<typeof attestorHelper>,
+    drive: (lease: LiveExecAttestation) => Promise<void> | void,
+  ): Promise<void> => {
     const lease = new LiveExecAttestation({
       nonces: [mint.nonce],
       helpers: attestor.helpers,
@@ -412,20 +448,45 @@ export async function liveRound(
         lease.noteRootDocument({
           url: FEED,
           status: 200,
-          exchangeRef: `doc-live-${v}`,
+          exchangeRef,
           redirect: null,
           respondedAtMs: Date.now(),
         })
       commit(FEED)
       attestor.execute()
-      await taint(lease, mint.nonce)
+      await drive(lease)
     })
+  }
+  const { controlPage } = opts
+  if (controlPage !== undefined)
+    await inArm('control', state.exchanges[0]!, () =>
+      openLive(
+        'bob',
+        'doc-live-control',
+        attestorHelper(controlPage.calls, controlPage.rejected),
+        () => undefined,
+      ),
+    )
+  if (opts.manualTwin?.when === 'before_write')
+    await recordManualTwin(state, mint.nonce, opts.manualTwin)
+  const writerWire = opts.writerWire === undefined ? 'fp-alice' : opts.writerWire
+  recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle], writerWire)
+  if (opts.manualTwin?.when === 'after_write')
+    await recordManualTwin(state, mint.nonce, opts.manualTwin)
+  if (opts.manualProbe) await recordManualVisit(state, 'probe', mint.nonce, opts.manualProbe)
+  // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
+  for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
+    const open = () =>
+      openLive(v, `doc-live-${v}`, attestorHelper(calls), lease => taint(lease, mint.nonce))
+    await (opts.viewerArm === 'probe' ? inArm('probe', state.exchanges.at(-1)!, open) : open())
   }
   const out = await settleBrowserExecRoundWithRenderSweep(
     state,
     { oracle: 'xss_stored', script: '' },
     browserExecTestHost(credentialOf),
-    sweep,
+    opts.settleSweep === 'unavailable'
+      ? { kind: 'unavailable', reason: 'browser_closed_in_test' }
+      : sweep,
     () => 'low',
   )
   return { out, visits }
