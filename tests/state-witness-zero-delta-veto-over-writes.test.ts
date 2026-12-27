@@ -56,6 +56,33 @@ test('TP twin: a registered-id read showing the written value is no zero delta a
   assert.equal(replayCase(withReadback(rb => ({ body: stored(rb.body) }))).confirmed, true)
 })
 
+const OPAQUE_PIN = byId('r305-review-zero-delta-opaque-id-both-reads-fp')
+const HASH_ONLY = {
+  operationName: 'Project',
+  variables: { id: 'prj_58213' },
+  extensions: { persistedQuery: { version: 1, sha256Hash: 'ab'.repeat(32) } },
+}
+/** The opaque pin with both owner reads sent as `request` and the readback serving `body(prior)`. */
+const bothReads = (request: unknown, body: (prior: string) => string): CorpusCase => ({
+  ...OPAQUE_PIN,
+  exchanges: (OPAQUE_PIN as unknown as { exchanges: Ex[] }).exchanges.map(x =>
+    x.id === 'base' || x.id === 'rb'
+      ? { ...x, requestJson: request, body: x.id === 'rb' ? body(x.body) : x.body }
+      : x,
+  ),
+}) as unknown as CorpusCase
+const REGISTERED = { id: 'project-by-id-v1', variables: { id: 'prj_58213' } }
+
+test('FP pin: an opaque read identical before and after the echoed no-op write refuses it', () => {
+  assert.deepEqual(replayCase(OPAQUE_PIN), REJECTED)
+  assert.deepEqual(replayCase(bothReads(HASH_ONLY, b => b)), REJECTED)
+})
+
+test('TP twin: an opaque read whose state changed across the write vetoes nothing', () => {
+  assert.equal(replayCase(bothReads(REGISTERED, stored)).confirmed, true)
+  assert.equal(replayCase(bothReads(HASH_ONLY, stored)).confirmed, true)
+})
+
 test('clean twin Family BT: every variant applies to the readback TP and rejects', () => {
   assert.equal(replayCase(SEED).confirmed, true)
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(

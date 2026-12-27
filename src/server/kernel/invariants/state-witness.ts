@@ -1485,6 +1485,44 @@ const mayServeReadback = (e: HydratableEntry): boolean =>
   stepReadsState(e.step) ||
   (stepMayReadState(e.step) &&
     (e.step.arm === 'control' || e.step.evidenceRole === 'post_chain_readback'))
+/**
+ * Veto polarity: `e` names itself a write (a non-`POST` write verb, a GraphQL mutation document). Any other `POST` (a
+ * registered document id, a server action, an RPC call) hides whether it reads, so it never does.
+ */
+const declaresWrite = (e: HydratableEntry): boolean =>
+  stepMutatesState(e.step) &&
+  (e.step.method.toUpperCase() !== 'POST' || decodedRequest(e)?.transport === 'graphql')
+/**
+ * R3-05 (zero-delta veto only, never a delta or credit): an exchange of unproven effect, not provably after the terminal,
+ * already served this actor the readback's exact state on the same method and target. `routeBaselineDelta` folds proven
+ * reads alone, so an owner reading by registered id both before and after a no-op write had no baseline at all.
+ */
+const repeatsOpaqueBaseline = (
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): boolean => {
+  const state = observedStateFp(rb)
+  const targetOf = (e: HydratableEntry): string =>
+    (e.step.pathAndQuery ?? e.step.route ?? '').split('#', 1)[0]!
+  return (
+    state !== null &&
+    [...entriesById.values()].some(
+      b =>
+        b.exchangeId !== rb.exchangeId &&
+        b.exchangeId !== termEx.exchangeId &&
+        succeeded(b) &&
+        !before(termEx, b) &&
+        b.step.actor.handle === rb.step.actor.handle &&
+        b.step.method.toUpperCase() === rb.step.method.toUpperCase() &&
+        targetOf(b) === targetOf(rb) &&
+        originsAgree(b, rb) &&
+        !declaresWrite(b) &&
+        observedStateFp(b) === state,
+    )
+  )
+}
 function selectReadback<T extends HydratableEntry>(
   admission: TerminalAdmission,
   postChainIds: readonly string[],
@@ -1508,6 +1546,10 @@ function selectReadback<T extends HydratableEntry>(
     // C60: a readback sent with the terminal (equal timestamp, no host order) or completing before it is no post-mutation read.
     if (!before(termEx, e)) continue
     if (!hasEntryBody(e) || (isCrossTenantCls && isOwnTenantOnly(e))) continue
+    if (repeatsOpaqueBaseline(e, termEx, entriesById, before)) {
+      sawZeroDelta = true
+      continue
+    }
     const pre = strict ? preWriteDelta(e, termEx, entriesById, before) : null
     const delta = pre?.delta ?? routeBaselineDelta(e, termEx, entriesById)
     switch (delta.kind) {
