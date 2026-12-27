@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
+import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import {
   liveIntakeHintOf,
   liveIntakeOf,
@@ -131,6 +132,9 @@ async function openRound(round: AuthzLoopbackRound) {
   const capsule = rows.map(r => r.snapshot).findLast(s => authzCoreOf(s) !== undefined)
   assert.ok(capsule, why)
   const count = (kind: string) => counters[`coding_prove.authz.authz_effect.live_intake.${kind}`]
+  // The `diagnosis:` line says the effect is sealed exactly when the hint says it qualifies.
+  const isSealed = /already sealed for Tier-2/.test(rejectHintOf(out)?.diagnosis ?? '')
+  assert.equal(isSealed, (out.hint ?? '').includes(QUALIFIES), why)
   return { hint: out.hint ?? '', stored: settled(capsule), count, why }
 }
 

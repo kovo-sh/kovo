@@ -497,6 +497,7 @@ export async function settleProveIntraTenantRbac(
       ...writeDenialFactsOf(witnesses),
       peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
       crossTenantPivot,
+      wireEffectSealed: false,
     }
     const code = isAllowed ? EFFECT_POLICY_OPEN : MISSING_ROLE_PREMISE_CODE
     const why = isAllowed

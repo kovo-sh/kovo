@@ -19,7 +19,7 @@ import { binaryExportPresence } from '../../kernel/support/response-leaves.ts'
 import { isAnonExchange } from '../../kernel/support/tenant-identity.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
-import type { MintFreeWriteMissFacts } from './prove-reject-facts-types.ts'
+import type { MintFreeWriteMissFacts, OwnerObjectMismatchFacts } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
@@ -151,6 +151,46 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
   if (mode === 'delete' && isStillThere && responseShows(afterRead, victimCanary))
     return 'delete_probe_zero_affected'
   return EFFECT_POLICY_OPEN
+}
+
+/**
+ * Why a `mutation_canary_not_in_bound_object` write may still have landed (`null`: the wire does not say). The prober's own
+ * later read of the exact address it probed shows the mint, and the owner's readback read another path. It words the
+ * rejection and never decides it. A reread that sent the mint itself may only echo it, and one path that serves many
+ * objects (a query id, a GraphQL endpoint) names no other object.
+ */
+export function ownerObjectMismatchOf(
+  code: TenancyStandingCode,
+  round: Pick<TenancyStandingRound, 'probe' | 'afterRead' | 'mutationCanary' | 'exchanges'>,
+): OwnerObjectMismatchFacts | null {
+  const { probe, afterRead, mutationCanary, exchanges } = round
+  if (code !== 'mutation_canary_not_in_bound_object') return null
+  if (afterRead === undefined || mutationCanary === null) return null
+  if (afterRead.actorPersona === probe.actorPersona) return null
+  if (afterRead.origin === probe.origin && decoded(afterRead.path) === decoded(probe.path))
+    return null
+  const reread = exchanges.find(
+    e =>
+      e.seq > probe.seq &&
+      e.actorPersona === probe.actorPersona &&
+      e.origin === probe.origin &&
+      e.pathAndQuery === probe.pathAndQuery &&
+      decodedRequestOf(e).isReadOperation &&
+      isHttp2xx(e.status) &&
+      ![e.pathAndQuery, e.requestBody ?? ''].some(sent =>
+        decoded(sent).includes(decoded(mutationCanary)),
+      ) &&
+      responseShows(e, mutationCanary),
+  )
+  if (reread === undefined) return null
+  return {
+    kind: 'owner_object_mismatch',
+    proberPersona: probe.actorPersona,
+    ownerPersona: afterRead.actorPersona,
+    probedPath: probe.path,
+    ownerReadPath: afterRead.path,
+    proberRereadStep: exchanges.indexOf(reread) + 1,
+  }
 }
 
 /** What a write or delete claim is judged on, in the SDK's own terms (one line on every standing settlement). */

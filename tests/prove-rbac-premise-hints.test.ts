@@ -47,6 +47,7 @@ describe('RBAC reject hint facts', () => {
     writeDenialRoutes: [],
     peerPivot: null,
     crossTenantPivot: null,
+    wireEffectSealed: false,
   })
   const headOf = (probe: RecordedProveExchange, g: RolePremiseGapFacts | null) =>
     rbacRejectHintHead('why', g, probe, '/api/teams/{id}', probeServedFactOf(probe))
