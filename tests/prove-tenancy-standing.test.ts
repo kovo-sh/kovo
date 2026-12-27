@@ -107,6 +107,31 @@ describe('a served foreign effect is an open policy', () => {
   })
 })
 
+describe('a secondary FK write or derived copy stands on its bound value', () => {
+  const CUT = { responseHeaders: { 'X-Kovo-Truncated': '1' } }
+  it('a secondary FK write needs its own mint; a readback that does not list it closes nothing', () => {
+    const fk = { mode: 'secondary_fk_write' as const, victimCanary: null, mutationCanary: MUTATION }
+    const after = (over: Partial<RecordedProveExchange>) =>
+      code({ ...fk, probe: probe({ method: 'POST' }), afterRead: ex('aft', { ...B, ...over }) })
+    assert.equal(after(holds(MUTATION)), 'effect_policy_open')
+    assert.equal(after({}), 'effect_policy_open')
+    assert.equal(after({ status: 404 }), 'effect_policy_open')
+    assert.equal(code({ ...fk, mutationCanary: null }), 'missing_mutation_canary')
+    assert.equal(code(fk), 'missing_after_readback')
+  })
+  it("a derived copy needs the owner's planted value in the prober's copy", () => {
+    const after = (over: Partial<RecordedProveExchange>, victimCanary: string | null = SECRET) =>
+      code({
+        ...{ mode: 'derived_copy', victimCanary, probe: probe({ method: 'POST' }) },
+        afterRead: ex('aft', { ...B, ...over }),
+      })
+    assert.equal(after(holds(SECRET)), 'effect_policy_open')
+    assert.equal(after({}), 'derived_object_binding_missing')
+    assert.equal(after(CUT), 'canary_absence_unobservable')
+    assert.equal(after(holds(SECRET), null), 'derived_object_binding_missing')
+  })
+})
+
 describe('a wire fact that answers the claim names itself', () => {
   it('a refused probe', () => {
     assert.equal(code({ probe: probe({ status: 403 }) }), 'probe_not_ok_or_empty_data')

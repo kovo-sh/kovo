@@ -90,6 +90,7 @@ import {
   type TenancyKernelRoundFacts,
 } from '../../prove-tenancy-kernel-input.ts'
 import {
+  responseShows,
   standingTenancyCode,
   standingTenancyResult,
   TENANCY_STANDING_COUNTER,
@@ -381,7 +382,7 @@ async function settleBoundTenancy(
   // PULSE9: a write whose own answer shows nothing of it (an empty body, a command envelope) or that lacks its HTTP
   // evidence still settles on a bracketed DB row diff (no bracket: `null`). A miss there never closes an effect the
   // owner's own readback shows: that round stays an open policy for the Tier 2 review.
-  const isShown = mutationMint !== undefined && probe.responseBody.includes(mutationMint.plaintext)
+  const isShown = mutationMint !== undefined && responseShows(probe, mutationMint.plaintext)
   if ((mode === 'write' || mode === 'delete') && !canarylessWrite && !isShown) {
     const db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled' && (db.result.confirmed || code !== EFFECT_POLICY_OPEN))
@@ -480,7 +481,10 @@ export function settleHandleSquatRound(
   return settleHandleSquat(buffer, deps, state, input, inferPathTemplate(input, state))
 }
 
-/** `secondary_fk_write` (`kovo.bind`) / `derived_copy` (role tags): bound, its anonymous control sent, then standing. */
+/**
+ * `secondary_fk_write` (`kovo.bind`) / `derived_copy` (role tags): bound, its anonymous control sent, then standing on
+ * its bound value: the mint the FK write carried, or the owner's seed the copy's readback must show.
+ */
 async function settleSecondaryFk(
   core: ProveHostCore,
   state: RoundState,
@@ -495,12 +499,15 @@ async function settleSecondaryFk(
         ? fk
         : planSecondaryFkSettlement({ ...state, ...fk, onCounter: core.onCounter })
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
-  const { probe, owner, afterRead } = plan
+  const { probe, owner, afterRead, victimCanary } = plan
+  const mutationMint =
+    mode === 'secondary_fk_write'
+      ? bindMutationCanary(state.canaries, probe, { kind: 'owner_exchange', exchange: owner })
+      : undefined
   await armPlannedNegControls(core, state, { family: 'secondary_fk', probe })
   const code = standingTenancyCode({
-    ...{ mode, probe, owner, afterRead },
-    victimCanary: null,
-    mutationCanary: null,
+    ...{ mode, probe, owner, afterRead, victimCanary },
+    mutationCanary: mutationMint?.plaintext ?? null,
     isPeerClaim: true,
     hierarchy: tenantHierarchyOf(core),
     exchanges: state.exchanges,
