@@ -101,12 +101,17 @@ function parseVerdict(stdout: string, code: number): TrainKernelReview | null {
   } catch {
     return null // no verdict printed: the caller reports an infra fault with the raw output
   }
-  const { kind, ok, note } = (v ?? {}) as { kind?: unknown; ok?: unknown; note?: unknown }
+  const { kind, ok, note, fault } = (v ?? {}) as Record<string, unknown>
   if (typeof note !== 'string') return null
   let review: TrainKernelReview
   if (kind === 'pass' && ok === true && note === '') review = { kind, ok, note }
-  else if ((kind === 'violation' || kind === 'infra_fault') && ok === false)
-    review = { kind, ok, note }
+  else if (kind === 'violation' && ok === false) review = { kind, ok, note }
+  else if (
+    kind === 'infra_fault' &&
+    ok === false &&
+    (fault === 'no_verdict' || fault === 'unplaced')
+  )
+    review = { kind, ok, fault, note }
   else return null
   return outcomeExitCode(reviewOutcome(review)) === code ? review : null
 }
@@ -129,6 +134,7 @@ export async function reviewRangeInChild(o: {
       inconclusive: (_fault, detail) => ({
         kind: 'infra_fault',
         ok: false,
+        fault: 'no_verdict',
         note: `${detail}: ${end.tail || '(no output)'}`,
       }),
     },

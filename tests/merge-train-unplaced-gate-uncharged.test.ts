@@ -8,6 +8,8 @@
  * Clean twin: a gate that did run on a node and died without a verdict stays charged to the head and bounded.
  * Real process: drainRollingTrain -> runQueuedBatch -> makeDefaultGate -> in-process pool pick, on a scratch git repo
  * and a fixed pool probe (no ssh). Only the kernel review and landing checks, which no unplaced gate reaches, are stubs.
+ * The R3-05 review settles by the same rule: one the pool had no room for within its whole wait is uncharged, one that
+ * ran without a verdict or could not be routed stays charged.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -34,13 +36,15 @@ interface DrainOpts {
   readonly remoteGate?: 'auto' | 'local'
   /** KOVO_MERGE_BATCH_GATE_CMD of the consumer. */
   readonly customCmd?: string
+  /** Every member's R3-05 verdict. */
+  readonly review?: object
 }
 
 /** Drain two queued branches for at most RETRY_BUDGET cycles. */
 async function drain(
   t: TestContext,
   probe: string | null,
-  { gate = '', remoteGate = 'auto', customCmd }: DrainOpts = {},
+  { gate = '', remoteGate = 'auto', customCmd, review = { kind: 'pass' } }: DrainOpts = {},
 ): Promise<Drain> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-unplaced-gate-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -108,7 +112,7 @@ async function drain(
     const file = join(stateDir, 'merge-train-queue.json')
     for (const x of tickets) q.enqueueBranch(x, { file })
     const deps = {
-      kernelReview: () => ({ kind: 'pass' }),
+      kernelReview: () => (${JSON.stringify(review)}),
       landingChecks: async () => ({ ok: true, reason: '' }),
       skipSync: true,
       ${gate ? `gate: ${gate},` : ''}
@@ -157,6 +161,54 @@ describe('merge-train settlement of a gate without a verdict', { concurrency: tr
         `no gate ran on any head, yet: ${JSON.stringify(r.tickets)}`,
       )
     })
+
+  test('a review the pool had no room for is uncharged; one without a verdict is charged', async t => {
+    for (const fault of ['unplaced', 'no_verdict'] as const) {
+      const review = { kind: 'infra_fault', ok: false, fault, note: 'no review ran' }
+      const r = await drain(t, IDLE_PROBE, { gate: 'async () => ({ ok: true })', review })
+      const settled = fault === 'unplaced' ? ['queued', 0] : ['failed', r.budget]
+      assert.deepEqual(
+        r.tickets.map(x => [x.state, x.infraFaults]),
+        BRANCHES.map(() => settled),
+        r.stderr,
+      )
+    }
+  })
+
+  test('the real review names a spent capacity wait `unplaced` and a routing miss `no_verdict`', async t => {
+    const state = mkdtempSync(join(tmpdir(), 'kovo-unplaced-review-'))
+    t.after(() => rmSync(state, { recursive: true, force: true }))
+    writeFileSync(
+      join(state, 'compute-pool.json'),
+      JSON.stringify({ nodes: [{ name: 'local', disabled: true }, NODE] }),
+    )
+    const script = `
+      const { trainKernelReview } = await import(${url('lib/merge-train-kernel-review.mts')})
+      for (const baseRef of ['HEAD', 'no-such-rev'])
+        console.log(JSON.stringify(trainKernelReview({ worktree: ${JSON.stringify(ROOT)}, baseRef, special: [] })))`
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: state,
+      KOVO_STATE_DIR: state,
+      KOVO_TMPDIR: state,
+      KOVO_POOL_LEASES_PATH: join(state, 'leases.json'),
+      KOVO_POOL_PROBE_FIXTURE: probeFixture({ [NODE]: null }),
+      KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS: '2000', // bounds each pick and the whole capacity wait
+    }
+    for (const k of ['NODE_TEST_CONTEXT', 'KOVO_COMPUTE_POOL', 'KOVO_POOL_OFF']) delete env[k]
+    const argv = ['--input-type=module', '-e', script]
+    const { stdout } = await promisify(execFile)(process.execPath, argv, { cwd: ROOT, env })
+    const seen = stdout
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as { fault: string; note: string })
+    assert.deepEqual(
+      seen.map(v => v.fault),
+      ['unplaced', 'no_verdict'],
+      stdout,
+    )
+    assert.match(seen[0]!.note, /capacity wait spent/)
+  })
 
   test('clean twin: a gate that ran on a node and died stays charged and bounded', async t => {
     const died = `async () => ({ ok: false, unavailable: true, host: '${NODE}', rc: 137, logPath: '', fault: 'killed' })`

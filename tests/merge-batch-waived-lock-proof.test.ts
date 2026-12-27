@@ -36,7 +36,7 @@ const ENV: NodeJS.ProcessEnv = {
 }
 
 /** main holds a broken RED_TEST; `other` never touches it, `fix` repairs it. The scoped runner reads the file. */
-function setup(t: TestContext, checks: readonly string[] = []) {
+function setup(t: TestContext, checks: readonly string[] = [], header = '') {
   const root = mkdtempSync(join(tmpdir(), 'kovo-lock-proof-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -59,10 +59,10 @@ function setup(t: TestContext, checks: readonly string[] = []) {
     `if grep -q broken ${RED_TEST}; then echo "TEST_FAIL ${RED_TEST}: 1 of 1 test(s) failed: case"; exit 1; fi\n` +
       `echo "PASS ${RED_TEST}: 1 passed"\n`,
   )
-  commit(RED_TEST, 'broken\n')
+  commit(RED_TEST, `${header}broken\n`)
   for (const [branch, file, body] of [
     ['other', 'other.md', 'unrelated\n'],
-    ['fix', RED_TEST, 'fixed\n'],
+    ['fix', RED_TEST, `${header}fixed\n`],
   ] as const) {
     git('checkout', '-q', '-b', branch, 'main')
     commit(file, body)
@@ -148,6 +148,24 @@ test('no verdict keeps the lock; a fault that passes within the confirm runs doe
   const once = async () => (runs++ ? conclusive({}) : inconclusive('remote', 'no node'))
   await land(blip, 'fix', { clearRedLockIf: blip.token }, { rerunOnBase: once })
   assert.equal(readRedLock(blip.lockFile), null)
+})
+
+test('a kernel suite clears the lock only when it passes every confirm run', async t => {
+  for (const second of ['pass', 'red', 'fault'] as const) {
+    const e = setup(t, [], '// @kernel\n')
+    let runs = 0
+    const rerunOnBase = async (r: RerunReq) => {
+      runs += 1
+      if (runs !== 2 || second === 'pass') return conclusive({})
+      if (second === 'fault') return inconclusive('remote', 'no node')
+      return conclusive(Object.fromEntries(r.files.map(f => [f, ['case']])))
+    }
+    const log = await land(e, 'fix', { clearRedLockIf: e.token }, { rerunOnBase })
+    const kept = { pass: null, red: 'still_red', fault: 'unproven' }[second]
+    assert.equal(readRedLock(e.lockFile) !== null, kept !== null, log)
+    if (kept) assert.match(log, new RegExp(`RED_LOCK_KEPT .*reason=${kept} `))
+    assert.equal(runs, second === 'red' ? 2 : 3, second)
+  }
 })
 
 test('a lock re-stamped during the re-run stays, though its id is unchanged', async t => {

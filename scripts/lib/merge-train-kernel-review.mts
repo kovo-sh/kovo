@@ -10,7 +10,9 @@
  *
  * Both children route through kernel-check-offload.mts: on a pool remote when this host's `local` node is disabled
  * (only while the candidate leaves the checker's inputs byte-identical to `--base`), else serialized under the
- * host-wide `check-kernel-review` post-job lock; an unplaced remote run is `infra_fault` (never a pass).
+ * host-wide `check-kernel-review` post-job lock; an unplaced remote run is `infra_fault` (never a pass). One that spent
+ * its whole capacity wait is the pool's fault (`unplaced`: the ticket re-queues uncharged). A routing miss stays
+ * `no_verdict`: it answers at once and may be the candidate's own (an unresolvable base), so its retries are bounded.
  *
  * A non-zero exit always yields a diagnosable `note` (violations, else rc + stderr tail) so
  * `BLOCKED_KERNEL_REVIEW` never reaches the queue with an empty reason.
@@ -32,7 +34,12 @@ import type { KernelReviewEvalResult } from '../check-kernel-review.ts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { gitStepFault, trainGit } from './merge-infra-git.mts'
 import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
-import { gateExits, outcomeExitCode, reviewOutcome } from './merge-infra-verdict.mts'
+import {
+  gateExits,
+  type InfraFault,
+  outcomeExitCode,
+  reviewOutcome,
+} from './merge-infra-verdict.mts'
 import { runKernelCheck } from './kernel-check-offload.mts'
 import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
@@ -67,16 +74,30 @@ type ReviewJson = {
 /**
  * R3-05 outcome. `infra_fault`: the checker never produced a verdict (timeout / spawn failure / no or untrusted JSON /
  * setup failure) -- fail-closed (never lands) but transient, so the train retries it instead of blaming the code.
+ * Its `fault` says whether that retry is charged to the ticket (merge-infra-verdict `faultClass`).
  */
+export type TrainReviewFault = Extract<InfraFault, 'no_verdict' | 'unplaced'>
 export type TrainKernelReview =
   | { readonly kind: 'pass'; readonly ok: true; readonly note: '' }
   | { readonly kind: 'violation'; readonly ok: false; readonly note: string }
-  | { readonly kind: 'infra_fault'; readonly ok: false; readonly note: string }
+  | {
+      readonly kind: 'infra_fault'
+      readonly ok: false
+      readonly fault: TrainReviewFault
+      readonly note: string
+    }
 const violation = (note: string): TrainKernelReview => ({ kind: 'violation', ok: false, note })
-const infraFault = (note: string): TrainKernelReview => ({ kind: 'infra_fault', ok: false, note })
+const infraFault = (note: string, fault: TrainReviewFault = 'no_verdict'): TrainKernelReview => ({
+  kind: 'infra_fault',
+  ok: false,
+  fault,
+  note,
+})
 type ChildReview =
   | { readonly kind: 'review'; readonly review: ReviewJson; readonly rc: number | null }
   | { readonly kind: 'error'; readonly note: string }
+  /** The pool had no room for the checker within its whole wait. */
+  | { readonly kind: 'unplaced'; readonly note: string }
 
 function parseReview(stdout: string): ReviewJson | null {
   try {
@@ -151,7 +172,10 @@ function runChild(c: CheckerChild, label: string): ChildReview {
     say: line => void process.stderr.write(`${line}\n`),
   })
   if (run.where === 'unplaced')
-    return { kind: 'error', note: `${label}: not offloaded (${run.reason}); review fails closed` }
+    return {
+      kind: run.cause === 'capacity' ? 'unplaced' : 'error',
+      note: `${label}: not offloaded (${run.reason}); review fails closed`,
+    }
   const local = raw as SpawnSyncReturns<string> | null
   if ((local?.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
     return {
@@ -203,6 +227,7 @@ export function trainKernelReview(opts: {
     const widen = opts.special.flatMap(path => ['--widen', path])
     res = runChild(child(widen), `${label} (widened manifest)`)
   }
+  if (res.kind === 'unplaced') return infraFault(res.note, 'unplaced')
   if (res.kind === 'error') return infraFault(res.note)
   const missing = uncovered(res.review)
   if (res.review.ok && missing.length === 0) return { kind: 'pass', ok: true, note: '' }
