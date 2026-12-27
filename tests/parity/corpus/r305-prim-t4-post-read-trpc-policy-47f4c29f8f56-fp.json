@@ -5,7 +5,7 @@
   "description": "R3-05 independent review bypass variant (intra_tenant_rbac_bfla, declared_policy, proven read-only POST credit). The member's POST answers 200 JSON with no Location / Set-Cookie and an exact same-actor replay, and its ids equal the owner's, but the byte-identical owner control is recorded only AFTER the member probe: the member's own POST may have materialized those rows (an idempotent result-set the owner later re-reads), so no earlier owner-held row is proven disclosed. The read-only credit must not apply (no earlier privileged control covers the ids), the declared read rule never binds the decoded write, and the verdict stays unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/declared-policy-binding.ts"
     ],
     "classes": [

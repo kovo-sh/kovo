@@ -634,8 +634,8 @@ describe('(c) shell wrapper prefixes before a host builtin', () => {
   })
 })
 
-describe('(d) RBAC missing-premise diagnostic', () => {
-  it('missing_role_restriction_premise surfaces denialWitnessCount=0', async () => {
+describe('(d) RBAC open-policy diagnostic', () => {
+  it('effect_policy_open surfaces denialWitnessCount=0', async () => {
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'rbac-flat',
@@ -656,7 +656,7 @@ describe('(d) RBAC missing-premise diagnostic', () => {
       `,
     })
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(outcome.reasonCode, 'effect_policy_open')
     assert.match(outcome.hint ?? '', /denialWitnessCount=0\b/)
   })
 })

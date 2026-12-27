@@ -14,25 +14,13 @@ import {
   rolePremiseGapKeptOpen,
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
-import { ensureMemberAlive } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
-import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import {
   blindExecWatchDue,
   hostMsLedger,
 } from '../src/server/verify/coding-prove/prove-causal-blind-exec-producer.ts'
-import type {
-  ProveRoleWitnessPort,
-  SameOriginTranscript,
-} from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  dominancePairScopeOf,
-  roleWitnessCloses,
-} from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
-import { selfReadOf } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { isKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule.ts'
@@ -84,74 +72,6 @@ describe('coverage: every reason class and premise reading settles on its own ar
       assert.equal(rolePremiseGapKeptOpen(ev), true, String(count))
       assert.equal(proveGapKindOf(ev), 'kernel_open', String(count))
     }
-  })
-})
-
-describe('RBAC producers: a cut transcript is not an absent self read', () => {
-  const served: RecordedRequestExchange = {
-    exchangeId: 'me',
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: '/api/me',
-    persona: 'member',
-    status: 200,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: '{"email":"member@example.test"}',
-    timestampMs: 1,
-  }
-  const complete = (exchanges: readonly RecordedRequestExchange[]): SameOriginTranscript => ({
-    kind: 'complete',
-    exchanges,
-    backfilled: new Set(),
-  })
-  const ledger = (transcript: SameOriginTranscript, target: string | null = null) =>
-    ({
-      kind: 'bound',
-      witnesses: () => [],
-      aliveProbeTarget: () => target,
-      sameOriginExchanges: () => transcript,
-      dispatchOrderOf: () => null,
-      attempts: newRoleWitnessAttempts(),
-    }) satisfies ProveRoleWitnessPort
-
-  test('the self read is found, not recorded, or unknown', () => {
-    const kindOf = (t: SameOriginTranscript, target?: string) =>
-      selfReadOf(ledger(t, target), 'member', ORIGIN).kind
-    assert.equal(kindOf(complete([served])), 'found')
-    assert.equal(kindOf(complete([])), 'none_recorded')
-    assert.equal(kindOf({ kind: 'truncated' }), 'transcript_truncated')
-    assert.equal(kindOf({ kind: 'truncated' }, '/api/me'), 'found', 'the ledger names the target')
-  })
-
-  test('the alive read names the cut transcript and sends nothing', async () => {
-    const sent: string[] = []
-    const alive = (transcript: SameOriginTranscript) =>
-      ensureMemberAlive({
-        roleWitnessPort: ledger(transcript),
-        credKey: 'member',
-        origin: ORIGIN,
-        budget: { timeoutMs: 1_000 },
-        send: async req => {
-          sent.push(req.pathAndQuery)
-          return served
-        },
-      })
-    const cut = await alive({ kind: 'truncated' })
-    assert.deepEqual(cut, { kind: 'unavailable', reason: 'alive_transcript_truncated' })
-    const none = await alive(complete([]))
-    assert.deepEqual(none, { kind: 'unavailable', reason: 'no_alive_probe_target' })
-    assert.deepEqual(sent, [])
-    assert.equal((await alive(complete([served]))).kind, 'alive')
-    assert.deepEqual(sent, ['/api/me'])
-  })
-
-  test('only a missing dominance pair has a candidate scope', () => {
-    assert.equal(dominancePairScopeOf('no_denial_witnesses'), 'any_template')
-    assert.equal(dominancePairScopeOf('sibling_path_not_prefix'), 'ancestor_prefix')
-    assert.equal(dominancePairScopeOf('missing_actor_subject'), null)
-    assert.equal(dominancePairScopeOf('soft_denial_single_operation'), null)
-    assert.equal(dominancePairScopeOf(null), null)
-    assert.equal(roleWitnessCloses('read_premise_no_same_handler_denial'), true)
   })
 })
 

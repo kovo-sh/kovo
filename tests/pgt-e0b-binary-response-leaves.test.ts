@@ -3,24 +3,15 @@
  * minimal XLSX (deflated ZIP, `xl/sharedStrings.xml`) and a real minimal PDF (Flate content stream, split `TJ` run, hex
  * string) project the exact host-minted 128-bit canary leaf from host binary custody; (b) truncated custody, a cut
  * archive / PDF, CRC / Adler / length / overlap / duplicate-name / zip-bomb tampering fail closed with no leaf; (c) clean
- * exports without the canary never carry it; (d) the live `intra_tenant_rbac_bfla` corpus pins (truncated and anonymous
- * PDF memberAlive) reject while the JSON twin confirms; (e) the marker readback selection reads export custody.
+ * exports without the canary never carry it.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { crc32, deflateRawSync, deflateSync } from 'node:zlib'
-import { inputWithWireText } from './helpers/wire-text-fixtures.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   responseLeaves,
   type ResponseLeaves,
 } from '../src/server/kernel/support/response-leaves.ts'
-import { markerReadbackFieldOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const CANARY = 'kovo_rb_pgte0b0f1e2d3c4b5a69788796a5b4'
 
@@ -323,71 +314,4 @@ test('@kernel pgt-e0b R3-05 review: a decoded export only adds leaves; text toke
   const leaves = leafMap(l)
   assert.equal(leaves.get('!pdf/~stream[0]/~str[0]'), 'report share links')
   assert.ok([...leaves.values()].some(v => v.includes(tok)))
-})
-
-interface C32Pin {
-  readonly id: string
-  readonly side: 'fp' | 'tp'
-  readonly expectedRejectedBy?: string
-  readonly input: IntraTenantRbacInput
-}
-test('@kernel pgt-e0b (d) live rbac corpus pins: truncated / anonymous PDF memberAlive reject, JSON twin confirms', () => {
-  const doc = JSON.parse(
-    readFileSync(
-      new URL('./parity/corpus/r305-pgt-e0b-binary-response-leaves-fp.json', import.meta.url),
-      'utf8',
-    ),
-  ) as { c32Pins: readonly C32Pin[]; expected: { confirmed: boolean } }
-  assert.equal(doc.expected.confirmed, false)
-  assert.ok(doc.c32Pins.some(p => p.side === 'fp') && doc.c32Pins.some(p => p.side === 'tp'))
-  for (const pin of doc.c32Pins) {
-    const res = evaluateIntraTenantRbac(inputWithWireText(pin.input))
-    if (pin.side === 'tp') assert.equal(res.confirmed, true, `${pin.id}: ${res.reason}`)
-    else {
-      assert.equal(res.confirmed, false, pin.id)
-      assert.equal(res.rejectedBy, pin.expectedRejectedBy, `${pin.id}: ${res.reason}`)
-    }
-  }
-})
-
-const read = (id: string, bytes: Buffer): RecordedProveExchange =>
-  ({
-    exchangeId: id,
-    seq: 1,
-    origin: 'http://127.0.0.1:4312',
-    method: 'GET',
-    path: '/api/reports/export.xlsx',
-    pathAndQuery: '/api/reports/export.xlsx',
-    query: {},
-    rawRequestUrl: '/api/reports/export.xlsx',
-    rawRequestHeaders: {},
-    rawRequestBody: undefined,
-    requestHeaders: {},
-    requestBody: undefined,
-    requestJson: undefined,
-    status: 200,
-    responseHeaders: { 'content-type': 'application/octet-stream' },
-    responseBody: bytes.toString('latin1'),
-    responseJson: undefined,
-    binaryCustody: { bodyBase64: bytes.toString('base64'), truncated: false },
-    actorPersona: 'owner',
-    actorTenant: 'tenant-a',
-    actorRole: 'owner',
-    credentialFingerprint: 'fp-owner',
-    usedHandles: [],
-  }) as RecordedProveExchange
-
-test('pgt-e0b (e) marker readback selection reads the export leaf newly carrying the marker', () => {
-  const before = read('b', xlsx('owner-set')),
-    after = read('a', xlsx(CANARY))
-  assert.equal(
-    markerReadbackFieldOf(after, before, CANARY),
-    '!zip:"xl/sharedStrings.xml"/sst[0]/si[1]/t[0]/~text[0]',
-  )
-  assert.equal(markerReadbackFieldOf(after, after, CANARY), null)
-  const cut = after.binaryCustody!
-  assert.equal(
-    markerReadbackFieldOf({ ...after, binaryCustody: { ...cut, truncated: true } }, before, CANARY),
-    null,
-  )
 })

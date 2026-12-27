@@ -5,9 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin (Track D2, intra_tenant_rbac_bfla, write_field_mask, lossy rendering near-miss): the member reads the field as a constant mask (********) before the probe, so Stage 1 sees a genuine redacted mask, the probe writes P- + the host marker, the owner reads it back verbatim, and the member own post-probe read renders the written value as a case-folded trailing slice behind the mask (upper-cased last characters of the marker). No member read holds the whole marker, yet the member reads its own write back: the field is open after the write. The premise must reject with field_mask_actor_exposed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

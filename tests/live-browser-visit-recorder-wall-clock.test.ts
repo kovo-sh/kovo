@@ -37,7 +37,7 @@ test('recorded browser visits are host wall-clock windowed and placed on the sea
     count: () => undefined,
     factLog,
     persist: () => `ex_${(n += 1)}`,
-    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
   })
   const before = Date.now()
   const ids = [recorder.record(visit('/', 12), null), recorder.record(visit('/settings', 0), null)]

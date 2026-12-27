@@ -5,7 +5,7 @@
   "description": "R3-05 review of C62-W1-K4 (H2) rejecting FP (intra_tenant_rbac_bfla, same_handler_read_framing). Every leg of the same-handler read-framing premise holds on GET /api/reports/:id (owner read of the denied request, member wire 403 in the base framing, same-framing member 2xx on another report, post-probe re-denial, owner-first object id in the residue, anonymous 401, privileged control), but the probe's only framing extension is an added query pair whose value is an org-member share-link capability the server minted into an earlier owner response. Redeeming an issued share capability is entitled access, not a role bypass, so the client-chosen-extension invariant rejects it: read_framing_minted_extension. Same class: an added pair or header replaying another principal's credential value. Twin with a client-chosen selector confirms: tests/kernel-c62-h2-read-framing.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -86,8 +86,6 @@ interface RecordedRun {
   readonly runId: string
   readonly rows: readonly RecordedKisRow[]
   readonly readKisExchange: KisExchangeResolver
-  /** Legacy fingerprint-less RBAC capsules: the run's broker attestation restores the principal on replay. */
-  readonly brokerCredential: ((exchangeId: string) => string | null) | null
 }
 
 interface InputError {
@@ -124,21 +122,6 @@ const hasTable = (db: DatabaseSync, table: string): boolean =>
   db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) !==
   undefined
 
-function brokerCredentials(
-  db: DatabaseSync,
-): ((runId: string, exchangeId: string) => string | null) | null {
-  if (!hasTable(db, 'broker_exchanges')) return null
-  const col = db.prepare("SELECT 1 FROM pragma_table_info('broker_exchanges') WHERE name = ?")
-  if (col.get('credential_fingerprint') === undefined) return null
-  const lookup = db.prepare(
-    'SELECT credential_fingerprint AS fp FROM broker_exchanges WHERE id = ? AND run_id = ?',
-  )
-  return (runId, id) => {
-    const fp = lookup.get(id, runId)?.fp
-    return typeof fp === 'string' ? fp : null
-  }
-}
-
 /** App label of a run DB: its run directory relative to the `--run-dir` root (POSIX separators). */
 function appLabelOf(dbPath: string, root: string): string {
   const runDir = runDirOf(dbPath)
@@ -150,7 +133,6 @@ function appLabelOf(dbPath: string, root: string): string {
 function groupRuns(
   rows: Iterable<{ app: string; runId: string; row: RecordedKisRow }>,
   resolverOf: (app: string, runId: string) => KisExchangeResolver,
-  credentialOf: ((runId: string, exchangeId: string) => string | null) | null,
 ): RecordedRun[] {
   const runs = new Map<string, { app: string; runId: string; rows: RecordedKisRow[] }>()
   for (const { app, runId, row } of rows) {
@@ -162,7 +144,6 @@ function groupRuns(
   return [...runs.values()].map(r => ({
     ...r,
     readKisExchange: resolverOf(r.app, r.runId),
-    brokerCredential: credentialOf ? id => credentialOf(r.runId, id) : null,
   }))
 }
 
@@ -223,7 +204,7 @@ function sqliteBatch(db: DatabaseSync, path: string, root: string): RunBatch {
   })
   return {
     source: path,
-    runs: groupRuns(rows, (_app, runId) => exchangesOf(runId), brokerCredentials(db)),
+    runs: groupRuns(rows, (_app, runId) => exchangesOf(runId)),
     errors: [],
   }
 }
@@ -325,7 +306,7 @@ function loadJsonlBatch(input: string): RunBatch {
     const bodies = exchanges.get(`${app}\n${runId}`)
     return bodies ? sha => bodies.get(sha) ?? null : KIS_INLINE_ONLY
   }
-  return { source: abs, runs: groupRuns(rows, resolverOf, null), errors }
+  return { source: abs, runs: groupRuns(rows, resolverOf), errors }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -527,8 +508,7 @@ async function replayRun(run: RecordedRun, judge: JudgeConfig, m: ReplayMetrics)
       unreadable('row_columns_mismatch')
       continue
     }
-    const credentialOf = run.brokerCredential
-    const after = evaluateSnapshot(s, credentialOf ? f => credentialOf(f.exchangeId) : undefined)
+    const after = evaluateSnapshot(s)
     // A host-gap row has no kernel verdict: `evaluateSnapshot` answers `null` for it.
     if (after === null || s.custody !== undefined) {
       m.unsupportedSnapshots++

@@ -5,7 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin for S5S2-RBAC-MIDTIER-ORDER (intra-tenant-rbac actorRoleOrder). The probe actor holds a functional mid-tier role (editor) and the dynamic sibling-denial premise requires a DISTINCT mid-tier role of equal ladder rank (manager). One manager holder dominates the actor on the sibling collection read (manager served, editor refused), but a SECOND manager holder was refused on an operation the editor was served (a different object of the same operation, so no reverse dominance edge forms, only an operation-wide counter cell). Horizontal roles: a counter against ANY holder of the required role is positive evidence the pair is incomparable, so the kernel must keep actor_role_not_below_required. Without the distinct-mid-tier counter veto the single-holder dominance edge alone would order editor below manager and confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

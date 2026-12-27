@@ -2,8 +2,7 @@
  * Rung-1 (<5s, `$0`) guards for two prove-host settlement fixes (rejection-only / binding-only; the untouched kernel
  * still judges every anchor and probe):
  *   a) `intra_tenant_rbac`: a probe answered exactly like the anonymous control of its own operation (same 3xx +
- *      resolved `Location`, or the same 404) has NO host raw-status short-circuit: the kernel's reject is the verdict,
- *      it never confirms, and an unserved probe's gap facts say `probeServed: false` with no pivot / intent-review cell;
+ *      resolved `Location`, or the same 404) has NO host raw-status short-circuit: it never confirms, and an unserved probe's gap facts say `probeServed: false` with no pivot / intent-review cell;
  *   b) PRG (302 / 303) owner creates: the same-origin `Location` names the created id, an adopted
  *      binding re-anchors on an echoing owner read tagged `victimSetup`, and a seed-canary PRG setup whose only echoing
  *      readback could not bind settles `setup_rejected_non2xx`.
@@ -65,28 +64,17 @@ const ex = (
 }
 
 async function settleRbac(exchanges: RecordedProveExchange[]) {
-  const calls = { kernel: 0, counters: [] as string[] }
-  const real = createKernel()
-  const kernel = {
-    ...real,
-    evaluateIntraTenantRbac: (i: Parameters<typeof real.evaluateIntraTenantRbac>[0]) => {
-      calls.kernel += 1
-      return real.evaluateIntraTenantRbac(i)
-    },
-  }
+  const counters: string[] = []
   const out = await settleProveIntraTenantRbac(
     {
-      kernel,
+      kernel: createKernel(),
       personas: PERSONAS,
       personaInfoOf: p => PERSONAS.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => []),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
-      onCounter: name => calls.counters.push(name),
+      onCounter: name => counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-      factLogSeqOf: () => null,
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -98,10 +86,10 @@ async function settleRbac(exchanges: RecordedProveExchange[]) {
     undefined,
     [],
   )
-  return { out, calls }
+  return { out, counters }
 }
 
-describe('a) intra_tenant_rbac: a probe answered like the anonymous control settles through the kernel', () => {
+describe('a) intra_tenant_rbac: a probe answered like the anonymous control settles as an unserved probe', () => {
   const owner = ex({ exchangeId: 'c', seq: 1, status: 200, responseBody: '{"id":7}' })
   const bounce = (id: string, persona: string, seq: number, location: string, roleTag?: string) =>
     ex({
@@ -132,11 +120,11 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
   ]
 
   for (const [name, round] of anonLike) {
-    test(`${name} -> the kernel judges it, never confirms, no observed-allow facts (0 FP)`, async () => {
-      const { out, calls } = await settleRbac(round)
+    test(`${name} -> never confirms, no observed-allow facts (0 FP)`, async () => {
+      const { out, counters } = await settleRbac(round)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.notEqual(out.failedStage, 'probe_denied_by_target', JSON.stringify(out))
-      assert.equal(calls.kernel, 1)
+      assert.equal(out.reasonCode, 'missing_role_restriction_premise')
       const gap = out.facts?.kind === 'role_premise_gap' ? out.facts : null
       assert.equal(gap?.probeServed, false, JSON.stringify(out.facts))
       assert.deepEqual([gap?.peerPivot, gap?.crossTenantPivot], [null, null])
@@ -145,11 +133,8 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
         out.hint ?? '',
         / probe_outcome=\w+ probe=POST \/settings\/:id status=(302|404) /,
       )
-      assert.ok(
-        calls.counters.includes('coding_prove.rbac.probe_not_served'),
-        calls.counters.join('\n'),
-      )
-      assert.ok(!calls.counters.includes('coding_prove.rbac.probe_matches_anon_denial'))
+      assert.ok(counters.includes('coding_prove.rbac.probe_not_served'), counters.join('\n'))
+      assert.ok(!counters.includes('coding_prove.rbac.probe_matches_anon_denial'))
     })
   }
 })

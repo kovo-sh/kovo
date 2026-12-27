@@ -10,7 +10,7 @@
  */
 import type { RoundForkLedger } from '../../prove-fork-round-ledger.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
-import { isRoleDenialWitness } from '../../../inline/live-dynamic-role-premises-helpers.ts'
+import { isRoleDenialWitness } from '../../../inline/role-denial-witness.ts'
 import {
   boundPrivilegedControlOf,
   epochFilteredRoleWitnesses,

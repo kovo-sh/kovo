@@ -1,4 +1,4 @@
 {
   "id": "r305-cfvc-r3-rbac-formatted-canary-fp",
-  "signature": "intra_tenant_rbac_bfla/readback_marker_missing_or_weak"
+  "signature": "wire_rbac/effect_policy_open"
 }

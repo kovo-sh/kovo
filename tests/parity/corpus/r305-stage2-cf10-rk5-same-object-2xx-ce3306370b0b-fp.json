@@ -6,7 +6,7 @@
   "description": "R3-05 Stage-2 CF-10 S1-RK5 same-target follow-up rejecting FP: a member DELETE answered by a bodyless 204 (no Content-Type), the owner privileged DELETE also a bodyless 204 (no same-operation media reference), and the only stating reference the owner same-target GET of the object (application/json). The only anonymous control is a wire 403 text/html edge challenge: the bodyless-204 media parity now reads same-target REST 2xx references, so the HTML denial mismatches the JSON same-target reference, is never the application own authorization answer, and the claim stays rejected missing_anon_denied_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/typed-outcome.ts"
     ],
     "classes": [

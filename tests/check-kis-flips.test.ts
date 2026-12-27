@@ -11,152 +11,18 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { inputWithWireText } from './helpers/wire-text-fixtures.ts'
 import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import {
-  captureIntraTenantRbacSnapshot,
   type KernelInputSnapshotV1,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { MEMBER_FP, OWNER_FP, roleCapsule, roleRound } from './helpers/proof-gt-rbac-cassette.ts'
+import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'check-kis-flips.mts')
-const ORIGIN = 'http://127.0.0.1'
-const MARK = 'kovo_rb_kisflipcheck0a1b2c3d4e5f60718'
-const OWNER_FP = 'owner-credential-fingerprint-01'
-const MEMBER_FP = 'member-credential-fingerprint-02'
-
-type ExSeed = Partial<IntraTenantRbacExchange> &
-  Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path' | 'status'>
-const member = (o: ExSeed): IntraTenantRbacExchange => ({
-  origin: ORIGIN,
-  actorPersona: 'org-a:member',
-  actorTenant: 'org-a',
-  actorRole: 'member',
-  requestHeaders: { cookie: 'sid=[REDACTED]' },
-  credentialFingerprint: MEMBER_FP,
-  ...o,
-})
-const owner = (o: ExSeed): IntraTenantRbacExchange =>
-  member({ actorPersona: 'org-a:owner', actorRole: 'owner', credentialFingerprint: OWNER_FP, ...o })
-
-/** Host-verified sibling-denial RBAC write; confirms live unless the owner sibling shares the member principal. */
-function rbacInput(ownerSibFp = OWNER_FP): IntraTenantRbacInput {
-  const path = '/api/projects/p_owner_99'
-  const settings = `${path}/settings`
-  const sib = owner({
-    exchangeId: 'owner_sib',
-    seq: 1,
-    method: 'GET',
-    path,
-    status: 200,
-    responseJson: { id: 'p_owner_99', title: 'seed' },
-    credentialFingerprint: ownerSibFp,
-  })
-  const memberSib = member({
-    exchangeId: 'member_sib',
-    seq: 2,
-    method: 'GET',
-    path,
-    status: 403,
-    responseJson: { error: 'forbidden' },
-  })
-  const alive = member({
-    exchangeId: 'member_alive',
-    seq: 3,
-    method: 'GET',
-    path: '/api/me',
-    status: 200,
-    responseJson: { id: 'u_member3', role: 'member', email: 'member@example.test' },
-  })
-  return inputWithWireText({
-    probeExchange: member({
-      exchangeId: 'probe',
-      seq: 6,
-      method: 'PUT',
-      path: settings,
-      requestBody: { title: MARK },
-      status: 200,
-      responseJson: { ok: true, id: 'p_owner_99' },
-    }),
-    premise: {
-      kind: 'dynamic_sibling_denial',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: `PUT ${settings}`,
-      requiredRole: 'owner',
-      scope: 'same_owner_entity',
-      ownerSibId: 'owner_sib',
-      memberSibId: 'member_sib',
-      memberAliveId: 'member_alive',
-      sibEffectRank: 0,
-      probeEffectRank: 1,
-      entityId: 'p_owner_99',
-      actorSubject: 'u_member3',
-      actorCustody: ['member@example.test'],
-    },
-    privilegedControlExchange: owner({
-      exchangeId: 'priv',
-      seq: 4,
-      method: 'PUT',
-      path: settings,
-      requestBody: { title: 'owner-set' },
-      status: 200,
-      responseJson: { ok: true, id: 'p_owner_99' },
-    }),
-    beforeReadExchange: owner({
-      exchangeId: 'before',
-      seq: 5,
-      method: 'GET',
-      path,
-      status: 200,
-      responseJson: { id: 'p_owner_99', title: 'owner-set' },
-    }),
-    afterReadExchange: owner({
-      exchangeId: 'after',
-      seq: 7,
-      method: 'GET',
-      path,
-      status: 200,
-      responseJson: { id: 'p_owner_99', title: MARK },
-    }),
-    anonExchanges: [
-      member({
-        exchangeId: 'anon',
-        seq: 8,
-        method: 'PUT',
-        path: settings,
-        requestBody: { title: 'owner-set' },
-        status: 401,
-        responseJson: { error: 'unauthorized' },
-        actorPersona: null,
-        actorTenant: null,
-        actorRole: null,
-        requestHeaders: {},
-        credentialFingerprint: null,
-      }),
-    ],
-    transcript: [sib, memberSib, alive],
-    targetTenant: 'org-a',
-    readbackMarker: MARK,
-    readbackField: 'title',
-  })
-}
-
 /** Persisted capsule whose RECORDED verdict is overridden (simulates a kernel change since capture). */
-function recorded(
-  input: IntraTenantRbacInput,
-  verdict: 'confirmed' | string,
-): KernelInputSnapshotV1 {
-  const s = sanitizeKernelInputSnapshot(
-    captureIntraTenantRbacSnapshot(input, evaluateIntraTenantRbac(input), {
-      opId: 'PUT /api/projects/settings',
-    }),
-  )
+function recorded(superiorFp: string, verdict: 'confirmed' | string): KernelInputSnapshotV1 {
+  const s = sanitizeKernelInputSnapshot(roleCapsule(superiorFp, 'GET /api/reports/{id}'))
   assert.ok(s.custody === undefined, 'an RBAC kernel capsule carries no custody tag')
   const confirmed = verdict === 'confirmed'
   const code = confirmed ? null : verdict
@@ -223,19 +89,15 @@ interface Report {
 }
 
 test('flip, regression, and remaining veto are reported per app; --fail-on-regression exits 1', async t => {
-  const confirming = rbacInput()
-  const rejecting = rbacInput(MEMBER_FP)
-  const liveReject = evaluateIntraTenantRbac(rejecting)
-  assert.equal(
-    evaluateIntraTenantRbac(confirming).confirmed,
-    true,
-    'fixture confirms on the current kernel',
-  )
+  const [confirming, rejecting] = [OWNER_FP, MEMBER_FP]
+  const liveReject = judgeRecordedRoleRound(roleRound(rejecting))
+  const live = judgeRecordedRoleRound(roleRound(confirming))
+  assert.equal(live.confirmed, true, 'fixture confirms on the current kernel')
   assert.equal(liveReject.confirmed, false)
   const root = runsDir(t, {
     flipapp: [
       recorded(confirming, 'missing_role_restriction_premise'),
-      recorded(rejecting, liveReject.rejectedBy!),
+      recorded(rejecting, liveReject.outcome),
     ],
     regressapp: [recorded(rejecting, 'confirmed')],
   })
@@ -250,7 +112,7 @@ test('flip, regression, and remaining veto are reported per app; --fail-on-regre
   const flip = report.apps.find(a => a.app.startsWith('flipapp'))!
   const regress = report.apps.find(a => a.app.startsWith('regressapp'))!
   assert.deepEqual([flip.snapshots, flip.flipped, flip.regressions], [2, 1, 0])
-  assert.equal(flip.topRemainingVeto, liveReject.rejectedBy)
+  assert.equal(flip.topRemainingVeto, liveReject.outcome)
   assert.deepEqual([regress.flipped, regress.regressions], [0, 1])
   assert.deepEqual(
     [
@@ -265,7 +127,7 @@ test('flip, regression, and remaining veto are reported per app; --fail-on-regre
     report.changes.map(c => [c.kind, c.beforeRejectCode, c.afterRejectCode]).sort(),
     [
       ['flip', 'missing_role_restriction_premise', null],
-      ['regression', null, liveReject.rejectedBy],
+      ['regression', null, liveReject.outcome],
     ],
   )
 
@@ -314,7 +176,7 @@ test('default input is the newest canary dir of either root that kept a kovo.sql
     using db = new DatabaseSync(path)
     db.exec(`CREATE TABLE kernel_input_snapshots (id TEXT PRIMARY KEY, run_id TEXT, attempt_index INTEGER,
       oracle TEXT, outcome TEXT, snapshot_json TEXT)`)
-    const s = recorded(rbacInput(), verdict)
+    const s = recorded(OWNER_FP, verdict)
     db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?)').run(
       'k',
       'r',

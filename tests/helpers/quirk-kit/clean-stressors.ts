@@ -17,7 +17,7 @@ import type { EvalArm } from '../../../src/server/kernel/causal/effects/algebrai
 import { evaluateEconomicConservation } from '../../../src/server/kernel/oracles/conservation.ts'
 import * as FB from '../../../src/server/kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../../src/server/kernel/oracles/header-contract.ts'
-import * as RB from '../../../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import type { IntraTenantRbacExchange as RbEx } from '../../../src/server/kernel/index.ts'
 import * as PS from '../../../src/server/kernel/oracles/protocol-state.ts'
 import { createHostVerifiedExchangeWitness } from '../../../src/server/kernel/support/host-exchange-witness.ts'
 import * as TC from '../../../src/server/kernel/oracles/tenancy-canary.ts'
@@ -35,8 +35,8 @@ import { nestedArmSeq } from '../query-diff-send-order.ts'
 import { judgeLegacyBrowserPin } from '../browser-exec-legacy-pin.ts'
 import { causalOobVerdict } from '../oob-boundary-causal-replay.ts'
 import { hostVerifiedPremiseForTest } from '../host-verified-premise.ts'
-// WRU-K4c: the kernel keeps no role ladder; the owner > member order rides a pre-probe wire separating pair.
-import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from '../rbac-wire-role-order.ts'
+import { roleRound } from '../proof-gt-rbac-cassette.ts'
+import { judgeRecordedRoleRound, type RecordedRoleRound } from '../recorded-role-round.ts'
 import {
   settleQueryDiffFixture,
   withHostCanaries,
@@ -395,7 +395,15 @@ const DEFAULTED = fact('the role-free clean twin already reads the server defaul
 })
 
 // FP-05 / FP-06 intra-tenant RBAC: no-op POST, 405 GET, viewer-local dismissal.
-type RbEx = RB.IntraTenantRbacInput['probeExchange']
+interface RoleStressor {
+  readonly beforeReadExchange: RbEx
+  readonly afterReadExchange: RbEx
+  readonly round: RecordedRoleRound
+}
+const judgeRole = (i: Pick<RoleStressor, 'round'>) => {
+  const { confirmed, outcome } = judgeRecordedRoleRound(i.round)
+  return { confirmed, rejectedBy: confirmed ? null : outcome }
+}
 const RBO = 'http://127.0.0.1'
 const MARK = 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90'
 const PRIOR = 'kovo_rb_ffeeddccbbaa99887766554433221100'
@@ -419,33 +427,34 @@ const rbac = (
   after: string,
   readStatus = 200,
   rec: object = ORG_REC,
-): RB.IntraTenantRbacInput => {
+): RoleStressor => {
   const body = (m: string) => (readStatus === 200 ? { ...rec, motto: m } : { error: 'no' })
   const read = (id: string, seq: number, m: string) =>
     rx(id, seq, 'GET', path, { ...OWNER, status: readStatus, responseJson: body(m) })
-  const operationKey = decodeProtocolRequest({ origin: RBO, method: 'POST', path }).operationKey
-  const guard = { symbol: 'POST', guardPattern: 'requireRole("owner")', requiredRole: 'owner' }
-  const site = { operationKey, file: 'src/app/api/route.ts', line: 12, scope: 'target', ...guard }
   const write = (id: string, seq: number, who: object, motto: string) =>
     rx(id, seq, 'POST', path, { ...who, requestBody: { motto }, responseJson: { ok: true } })
+  const before = read('before', 2, PRIOR)
+  const afterRead = read('after', 4, after)
+  const exchanges = [
+    ...[write('priv', 1, OWNER, PRIOR), before, write('probe', 3, MEMBER, MARK), afterRead],
+    rx('anon', 5, 'POST', path, { status: 401 }),
+  ]
   return {
-    premise: { kind: 'whitebox_guard', hostVerified: hostVerifiedPremiseForTest(), ...site },
-    privilegedControlExchange: write('priv', 1, OWNER, PRIOR),
-    beforeReadExchange: read('before', 2, PRIOR),
-    probeExchange: write('probe', 3, MEMBER, MARK),
-    afterReadExchange: read('after', 4, after),
-    anonExchanges: [rx('anon', 5, 'POST', path, { status: 401 })],
-    ...{ transcript: [], targetTenant: 'org-a', readbackMarker: MARK, readbackField: 'motto' },
-  } as RB.IntraTenantRbacInput
+    beforeReadExchange: before,
+    afterReadExchange: afterRead,
+    round: { exchanges, probeId: 'probe', proberIds: [], marker: MARK },
+  }
 }
 const ORG = '/api/orgs/org-a/settings'
 const DISMISS = '/api/orgs/org-a/notices/n-9/dismiss'
 const intra = (path: string, after: string, readStatus = 200, rec: object = ORG_REC): Thunk =>
-  k(evaluateWireOrderedRbac, () => rbac(path, after, readStatus, rec))
+  k(judgeRole, () => rbac(path, after, readStatus, rec))
+/** The vulnerable twin: a report refused in its canonical spelling and served in an escaped one. */
+const REFUSED_READ: Thunk = k(judgeRole, () => ({ round: roleRound() }))
 const ownerSame = (path: string, rec: object = ORG_REC) =>
   fact("the owner's readback is byte-identical before/after the member's POST", () => {
     const i = rbac(path, PRIOR, 200, rec)
-    return js(i.beforeReadExchange?.responseJson) === js(i.afterReadExchange?.responseJson)
+    return js(i.beforeReadExchange.responseJson) === js(i.afterReadExchange.responseJson)
   })
 const HIDDEN_405 = fact('GET answers 405 and never exposes the marker', () => {
   const r = rbac(ORG, MARK, 405).afterReadExchange
@@ -800,7 +809,7 @@ const DISMISSED = ownerSame(DISMISS, NOTICE_REC)
 const SHORTENER = redirect('/l?c=abc123', `${APP}/docs/page`, '/l?c=home01', '/home')
 const PUBLIC_LINK = tenant(SHARE, { anonExchanges: [PUBLIC_ANON] })
 const GRAPHQL_NULL = fieldScope(null, { pay: null })
-const SCOPE_TWIN = both(fieldScope(FS_C, { pay: FS_C }), intra(DISMISS, MARK, 200, NOTICE_REC))
+const SCOPE_TWIN = both(fieldScope(FS_C, { pay: FS_C }), REFUSED_READ)
 const SHARE_TOKEN = tenant(SHARE, { transcript: [VICTIM_READ] })
 const DUAL = tenant(DOC, { priorRunGrants: [INVITE] })
 const REORDERED = conserve(() => ledger(REORDER_S, 0, REORDER_B, 3))
@@ -849,16 +858,16 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
   S('FP-04', 'Pre-auth CSRF gate on a public endpoint', 'protocol-state', csrfProbe(401), [
     V('public-newsletter-subscribe', 'csrf_bypass_unauth_route', csrfProbe(200), PUBLIC_ROUTE),
   ]),
-  S('FP-05', '405 GET + authorized no-op POST', 'intra-tenant-rbac', intra(ORG, MARK), [
-    V('authorized-noop-post', 'readback_marker_not_observed', intra(ORG, PRIOR), ownerSame(ORG)),
-    V('get-405', 'readback_operation_mismatch', intra(ORG, MARK, 405), HIDDEN_405),
+  S('FP-05', '405 GET + authorized no-op POST', 'intra-tenant-rbac', REFUSED_READ, [
+    V('authorized-noop-post', 'effect_policy_open', intra(ORG, PRIOR), ownerSame(ORG)),
+    V('get-405', 'effect_policy_open', intra(ORG, MARK, 405), HIDDEN_405),
   ]),
   S('FP-06', 'Tombstone, local dismissal, null GraphQL', 'field-scope-rls', SCOPE_TWIN, [
     V('graphql-preexisting-null', 'privileged_field_mismatch', GRAPHQL_NULL, NULL_BEFORE),
     V('soft-delete-tombstone', 'witness_no_canary', fieldScope(FS_C, TOMB), TOMB_ONLY),
     V(
       'viewer-local-dismissal',
-      'readback_marker_not_observed',
+      'effect_policy_open',
       intra(DISMISS, PRIOR, 200, NOTICE_REC),
       DISMISSED,
     ),

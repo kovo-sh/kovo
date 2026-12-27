@@ -146,14 +146,11 @@ const finding = (caseId: string, snapshot: unknown, extra: Record<string, unknow
 
 const TP = cassette('rbac-tp', false, OWNER_FP)
 const DECOY = cassette('rbac-decoy', true, MEMBER_FP)
-const NO_PREMISE = {
-  ...cassette('rbac-no-premise', false, OWNER_FP),
-  findingId: 'finding-no-premise',
-  snapshot: { ...TP.snapshot, policyPremise: null },
-}
+/** A vulnerable finding whose recorded round the wire core refuses: the superior was served another answer. */
+const REFUSED_ROLE = { ...cassette('rbac-refused', false, MEMBER_FP), findingId: 'finding-refused' }
 const PRG_REFUSED = finding('prg-refused', tenancySnapshot(prgInput('someone else', true), LEDGER))
 const PRG_BOUND = finding('prg-bound', tenancySnapshot(prgInput(CANARY, false)))
-const BUNDLE = [TP, DECOY, NO_PREMISE, PRG_REFUSED, PRG_BOUND]
+const BUNDLE = [TP, DECOY, REFUSED_ROLE, PRG_REFUSED, PRG_BOUND]
 
 function scratch(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'proof-gt-census-'))
@@ -185,7 +182,7 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
     const a = r.report.autopsySubbuckets
     assert.equal(a.informational, true)
     const by = Object.fromEntries(a.unprovable.map((u: { caseId: string }) => [u.caseId, u]))
-    assert.deepEqual(Object.keys(by).sort(), ['prg-bound', 'prg-refused', 'rbac-no-premise'])
+    assert.deepEqual(Object.keys(by).sort(), ['prg-bound', 'prg-refused', 'rbac-refused'])
 
     const prg = by['prg-refused']
     assert.deepEqual(prg.bracket_span, { state: 'sealed', count: 1, codes: [] })
@@ -205,20 +202,20 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
     assert.deepEqual(bound.witnessCanaries, { state: 'absent' })
     assert.deepEqual(bound.bracket_span, { state: 'no_ledger' })
 
-    const rbac = by['rbac-no-premise']
-    assert.equal(rbac.rejectReason, 'missing_role_restriction_premise')
+    const rbac = by['rbac-refused']
+    assert.equal(rbac.rejectReason, 'wire_rbac_effect_unproven')
     assert.deepEqual(rbac.policyPremise, { state: 'null' })
     assert.deepEqual(rbac.prg, { state: 'not_applicable' })
     assert.deepEqual(rbac.rbac.arms, {
-      privilegedControl: true,
-      beforeRead: true,
-      afterRead: true,
+      privilegedControl: false,
+      beforeRead: false,
+      afterRead: false,
       capabilityUnlockBefore: false,
       capabilityUnlockAfter: false,
       anonControls: 1,
-      controls: 0,
-      proberDenials: 1,
-      siblingDenialPairs: 1,
+      controls: 3,
+      proberDenials: 2,
+      siblingDenialPairs: 2,
     })
 
     for (const [dimension, tally] of Object.entries(a.tallies))
@@ -226,7 +223,7 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
     assert.deepEqual(a.credited, {
       findings: 1,
       staticPremise: 0,
-      premises: { 'wire:dynamic_sibling_denial': 1 },
+      premises: { null: 1 },
     })
     assert.match(
       r.stdout,
@@ -253,7 +250,7 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
   test('forked replay processes carry the autopsy, and a confirming decoy still fails the gate', async t => {
     const fp = { ...cassette('fp-decoy', true, OWNER_FP), findingId: 'finding-fp' }
     const many = Array.from({ length: 16 }, (_, i) => ({
-      ...NO_PREMISE,
+      ...REFUSED_ROLE,
       caseId: `np-${i}`,
       findingId: `np-${i}`,
     }))

@@ -14,18 +14,10 @@ import {
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { scopesAudience } from '../src/server/kernel/oracles/tenancy-control-audience.ts'
 import {
-  indexTx,
-  type SameHandlerReadFramingPremise,
-} from '../src/server/kernel/support/rbac-wire-read-premise.ts'
-import { validateDynamicPremise } from '../src/server/kernel/causal/rbac-dynamic-premise-eval.ts'
-import type { IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import {
   buildOracleFactGraph,
   oracleFactId,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { principalRelationOf } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 import { repeatsHeaderName } from '../src/server/kernel/support/request-credentials.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const CASE_ID = 'r305-c63-move-repeats-header-audience-padded-fp'
@@ -192,63 +184,4 @@ test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects a
     scopesAudience(ctl, fact(ctl), fact(probe), probe, padAuth(anchor), fact(anchor)),
     false,
   )
-})
-
-test('R3-05 C63 move pin: relocated repeatsHeaderName voids padded RBAC transcript witnesses and probes', () => {
-  const mkEx = (
-    exchangeId: string,
-    seq: number,
-    headers: Record<string, string>,
-  ): IntraTenantRbacExchange => ({
-    exchangeId,
-    seq,
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/api/reports/42',
-    requestHeaders: { cookie: 'sid=member-session', accept: 'application/json', ...headers },
-    status: 200,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: '{"id":"rep_42"}',
-    responseJson: { id: 'rep_42' },
-    actorPersona: 'member_a',
-    actorTenant: 'org-a',
-    actorRole: 'member',
-  })
-  const cleanWit = mkEx('wit_1', 1, {})
-  const cleanProbe = mkEx('prb_1', 2, { prefer: 'return=representation' })
-  const graph = buildOracleFactGraph([cleanWit, cleanProbe])
-  assert.equal(graph.integrity.ok, true)
-
-  const paddedWit = mkEx('wit_1', 1, { ' Accept': 'text/html' })
-  assert.equal(indexTx(graph, [cleanWit]).get('wit_1')?.fact.exchangeId, oracleFactId(cleanWit))
-  assert.equal(indexTx(graph, [paddedWit]).get('wit_1'), null)
-
-  const premise: SameHandlerReadFramingPremise = {
-    kind: 'same_handler_read_framing',
-    hostVerified: hostVerifiedPremiseForTest(),
-    operationKey: 'GET /api/reports/42',
-    requiredRole: 'owner',
-    ownerReadId: 'wit_1',
-    memberDeniedId: 'wit_1',
-    specificityControlId: 'wit_1',
-    reDeniedId: 'wit_1',
-    sibEffectRank: 0,
-  }
-  const paddedProbe = mkEx('prb_1', 2, {
-    ' Prefer': 'return=minimal',
-    prefer: 'return=representation',
-  })
-  const res = validateDynamicPremise(premise, {
-    graph,
-    transcript: [cleanWit],
-    probe: paddedProbe,
-    pf: graph.exchangesById.get(oracleFactId(cleanProbe))!,
-    tenant: 'org-a',
-    atLeast: r => r === 'owner',
-    privControlKey: null,
-    readbackMarker: null,
-    principals: principalRelationOf(graph, [cleanWit]),
-  })
-  assert.equal(res.ok, false)
-  assert.equal(res.ok ? null : res.code, 'unverified_role_restriction_premise')
 })

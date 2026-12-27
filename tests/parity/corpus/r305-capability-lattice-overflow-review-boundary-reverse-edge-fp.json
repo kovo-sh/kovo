@@ -5,7 +5,7 @@
   "description": "C68-W1-K1 R3-05 review pin. Owner-guarded item PATCH, member marker-readback probe. Pre-probe the owner was denied and the member served a byte-identical org billing read (required-role holder strictly below the actor: premise refuted). Sixty-three extra tenant-a principals push the lattice exactly one principal past its ceiling (65 > 64), the minimal padding that silenced the veto when overflow returned an empty lattice. No lower-role write control is cited, so only the typed unobserved lattice prevents confirmation: must reject as capability_lattice_unobserved; with two fewer crowd principals the observed reverse edge rejects as actor_role_not_below_required.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/scoped-capability-lattice.ts"
     ],

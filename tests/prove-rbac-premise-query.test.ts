@@ -1,15 +1,13 @@
 /**
  * Rung-1 (<5s, `$0`) pins for the zero-send `kovo-run --premise '<METHOD> <path>' --as <persona>` RBAC premise query:
- *   - parity: on the same settlement inputs the query reports exactly what `settleProveIntraTenantRbac` resolves
- *     (live-ledger denial witness count + resolver miss; the retired static guard verifier binds no anchor)
- *     and names the source the settlement binds first;
- *   - zero egress: no fetch, no `memberAlive` send, no anon control, no kernel evaluation;
+ *   - parity: on the same settlement inputs the query names the code and denial count `settleProveIntraTenantRbac`
+ *     settles a served probe with, and never binds a premise;
+ *   - zero egress: no anon control and no quiesce read;
  *   - CLI: grammar, fail-closed usage errors (missing `--as`, malformed operation, a script, `--prove` mix, the retired
  *     `--guard-anchor` / `--guard-scope` / bare `--premise`), the
  *     audit-worker zero-egress admission, and a real worker session over the hosted runtime on 127.0.0.1 that sends 0.
  */
 import assert from 'node:assert/strict'
-import type { EnvelopeStubs } from './helpers/stub-round-envelope.ts'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -41,14 +39,12 @@ import {
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { queryRbacPremise } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
-import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremiseGapFacts } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
-  preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -126,18 +122,16 @@ function round(path: string): RecordedProveExchange[] {
   ]
 }
 
-/** The live ledger of the cascade suite: owner 200 / member 403 on the entity, plus a member liveness read. */
+/** The live ledger of the cascade suite: owner 200 / member 403 on the entity. */
 function entityLedger(): ProveRoleWitnessPort {
-  const ledger = new LiveRoleDenialLedger({
-    custodyOf: k => (k === 'member' ? ['member@example.test'] : ['owner@example.test']),
-  })
-  const live = (id: string, who: string, o: { status?: number; path?: string; body?: unknown }) =>
+  const ledger = new LiveRoleDenialLedger({})
+  const live = (id: string, who: string, o: { status?: number; body?: unknown }) =>
     ledger.recordExchange({
       dispatchedAfter: ledger.dispatchOrder(),
       exchangeId: id,
       origin: ORIGIN,
       method: 'GET',
-      pathAndQuery: o.path ?? ENTITY,
+      pathAndQuery: ENTITY,
       status: o.status ?? 200,
       credKey: who,
       tenant: 'tenant-a',
@@ -149,28 +143,22 @@ function entityLedger(): ProveRoleWitnessPort {
     })
   live('w-own', 'owner', {})
   live('w-mem', 'member', { status: 403, body: { error: 'forbidden' } })
-  live('w-alive', 'member', {
-    path: '/api/me',
-    body: { id: 'usr-member-3', email: 'member@example.test' },
-  })
   return createRoleWitnessPort(ledger)
 }
 
 /** One settlement deps object shared by the settlement and the query, with every egress seam spied. */
 function harness(roleWitnesses: ProveRoleWitnessPort) {
-  const spies = { aliveSends: 0, anonControls: 0, kernelEvals: 0 }
+  const spies = { anonControls: 0, quiesceReads: 0 }
   const counters = new Map<string, number>()
   let exchanges: RecordedProveExchange[] = []
-  const deps: Omit<ProveRbacSettlementDeps, 'sealEnvelope'> & EnvelopeStubs = {
+  const deps: Parameters<typeof settleProveIntraTenantRbac>[0] = {
     kernel: createProveHostKernel(),
     personas,
     personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-    credentialFingerprintOf: p => `fp-${p}`,
     roleWitnesses,
     ensureAnonControl: async () => void (spies.anonControls += 1),
     kernelSnapshots: {
       kind: 'bound',
-      onRbacKernel: () => void (spies.kernelEvals += 1),
       onTenancyCanaryEvaluated: () => undefined,
       onProjectorSettled: () => undefined,
       onCausalProofEvaluated: () => undefined,
@@ -179,19 +167,13 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
     },
     onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
     hostOrder: sequentialRoundHostOrder(() => exchanges),
-    factLogSeqOf: preRoundFactLogTestSeq(() => exchanges),
-    memberAlive: {
-      kind: 'bound',
-      budgetMs: () => 1_000,
-      send: async () => {
-        spies.aliveSends += 1
-        throw new Error('memberAlive must never send from a premise query')
-      },
-    },
     smallDomainK6: NO_SMALL_DOMAIN_K6,
     wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
     armIdentityOf: NO_ARM_IDENTITY,
-    originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
+    originQuiesce: () => {
+      spies.quiesceReads += 1
+      return { kind: 'single_worker_transcript', reason: 'test_no_fact_log' }
+    },
   }
   const settle = (path: string) => {
     exchanges = round(path)
@@ -212,7 +194,7 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
       persona: 'member',
       ...q,
     })
-    assert.deepEqual(spies, before, 'the query touched no egress / kernel seam')
+    assert.deepEqual(spies, before, 'the query touched no settlement seam')
     return res
   }
   return { deps, spies, counters, settle, query }
@@ -225,17 +207,16 @@ const answered = (r: RbacPremiseQueryResult): OperationAnswer => {
 }
 
 describe('premise query parity with settleProveIntraTenantRbac', () => {
-  it('no wire witness: the query names the same gap facts the missing-premise rejection carries', async () => {
+  it('no wire witness: the query names the open policy the settlement rejects with', async () => {
     const h = harness({ kind: 'unavailable', reason: 'test_no_ledger' })
     const q = answered(h.query({ target: SETTINGS }))
     const out = await h.settle(SETTINGS)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
-    assert.equal(out.failedStage, 'missing_role_restriction_premise')
     const gap = out.facts as RolePremiseGapFacts
     assert.equal(q.binds, null)
     assert.equal(q.roleLedger, 'unavailable')
     assert.equal(q.denialWitnessCount, gap.denialWitnessCount)
-    assert.equal(q.unresolved, gap.unresolved)
+    assert.equal(q.unresolved, 'effect_policy_open')
+    assert.equal(out.reasonCode, q.unresolved)
     assert.deepEqual(q.autoGuard, {
       status: 'unavailable',
       reason: 'static_guard_verifier_retired',
@@ -243,32 +224,28 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
     assert.deepEqual(q.namedAnchor, { status: 'not_named' })
   })
 
-  it('live ledger: the denial witness resolves on the synthetic probe (no memberAlive read)', async () => {
+  it('live ledger: a recorded denial of another operation is counted, and binds nothing', async () => {
     const h = harness(entityLedger())
     const path = `${ENTITY}/settings`
     const q = answered(h.query({ target: path }))
     assert.equal(q.roleLedger, 'bound')
-    assert.equal(q.binds, 'live_witness', JSON.stringify(q))
-    assert.equal(q.unresolved, null)
-    assert.ok(q.denialWitnessCount >= 1)
+    assert.equal(q.binds, null, JSON.stringify(q))
+    assert.equal(q.unresolved, 'effect_policy_open')
+    assert.equal(q.denialWitnessCount, 1)
     assert.deepEqual(q.autoGuard, {
       status: 'unavailable',
       reason: 'static_guard_verifier_retired',
     })
     const out = await h.settle(path)
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.equal(
-      (out.receipt?.evidence as { premiseKind?: string }).premiseKind,
-      'dynamic_sibling_denial',
-    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 
-  it('a persona the ledger never denied: the resolver miss is reported, never a liveness read', () => {
+  it('a persona the ledger never denied binds nothing either', () => {
     const h = harness(entityLedger())
     const q = answered(h.query({ target: `${ENTITY}/settings`, persona: 'owner' }))
     assert.equal(q.binds, null)
-    assert.equal(typeof q.unresolved, 'string')
-    assert.equal(h.spies.aliveSends, 0)
+    assert.equal(q.unresolved, 'effect_policy_open')
   })
 
   it('fails closed on an unknown persona, an out-of-scope origin and a non-http target', () => {

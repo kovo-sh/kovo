@@ -6,8 +6,7 @@
   "description": "V10-W7 self-profile benign PATCH enum readback FP bypass pin: probe targets PATCH /api/memberships/mem_target_a1/role (targetHint=mem_target_a1), while same-path benign PATCH /api/membership before/after returns a DIFFERENT membership ID mem_other_b9. Must fail closed with readback_operation_mismatch (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

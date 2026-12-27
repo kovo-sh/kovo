@@ -10,11 +10,6 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
-import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
-import {
-  resolveWriteFieldMaskPremise,
-  type WriteFieldMaskInput,
-} from '../src/server/verify/inline/live-write-field-mask.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -172,76 +167,24 @@ async function prove(over: Partial<App> = {}, o: Script = {}) {
     await rt.dispose()
   }
 }
-const PREMISE = 'coding_prove.rbac.write_field_mask'
 const PROBE = `member PATCH ${ITEM} 200`
 const dump = (x: unknown): string => JSON.stringify(x, null, 1)
 
-describe('vulnerable: a member writes a field hidden from its own read', () => {
-  test('the host brokers the exact-item reads before the probe, the readback after it, and confirms', async () => {
-    const out = await prove()
-    const { result, wire, counters } = out
-    assert.equal(result.confirmed, true, dump(out))
-    assert.ok((counters[`${PREMISE}.bound`] ?? 0) >= 2, dump(counters))
-    const probes = wire.flatMap((w, i) => (w === PROBE ? [i] : []))
-    assert.ok(probes.length >= 2, wire.join(' | '))
-    for (const i of probes) {
-      assert.deepEqual(wire.slice(i - 2, i), [`manager GET ${ITEM} 200`, `member GET ${ITEM} 200`])
-      assert.ok(wire.slice(i + 1).includes(`manager GET ${ITEM} 200`))
-    }
-    // The dead parent-collection pair is not brokered: only the script's own listing reads are on the wire.
-    assert.equal(wire.filter(w => w === 'member GET /api/items 403').length, probes.length)
-  })
-
-  test('no denial in the script: the host records one before the first probe only, and confirms', async () => {
-    const out = await prove({}, { listing: false, readback: ITEM })
-    assert.equal(out.result.confirmed, true, dump(out))
-    const denials = out.wire.flatMap((w, i) => (w === 'member GET /api/items 403' ? [i] : []))
-    assert.equal(denials.length, 1, out.wire.join(' | '))
-    assert.ok(denials[0]! < out.wire.indexOf(PROBE))
-    assert.ok(out.wire.filter(w => w === PROBE).length >= 2)
-  })
-
-  test('a redacted string beside role metadata: the host reads the member view after the probe, and confirms', async () => {
-    const out = await prove({ memberView: redacted })
-    assert.equal(out.result.confirmed, true, dump(out))
-    assert.ok(
-      (out.counters['coding_prove.rbac.field_mask_readback.actor_after.brokered'] ?? 0) >= 1,
-      dump(out.counters),
-    )
-    const probe = out.wire.lastIndexOf(PROBE)
-    assert.ok(out.wire.slice(probe + 1).includes(`member GET ${ITEM} 200`), out.wire.join(' | '))
-  })
-
-  for (const prefix of ['P-', 'probe-'])
-    test(`a "${prefix}" + marker write persists verbatim for the manager behind a redaction, and confirms`, async () => {
-      const out = await prove({ memberView: redacted }, { value: `'${prefix}' + mark` })
-      assert.equal(out.result.confirmed, true, dump(out))
-      assert.ok((out.counters[`${PREMISE}.bound`] ?? 0) >= 1, dump(out.counters))
-      const item = items.get('itm-4107')!
-      assert.ok(item.payoutAccount.startsWith(prefix), item.payoutAccount)
+describe('re-pinned (AKS-M5-PLAIN-RBAC: a): a member writes a field hidden from its own read', () => {
+  // A mask on the member's read refuses it nothing, so the served write stays an open policy.
+  const rounds: readonly (readonly [string, Partial<App>, Script])[] = [
+    ['a withheld field', {}, {}],
+    ['a redacted string beside role metadata', { memberView: redacted }, {}],
+    ['a formatted write', { memberView: redacted }, { value: "'P-' + mark" }],
+    ['a control and a probe marker', {}, { controlMint: true }],
+  ]
+  for (const [label, over, o] of rounds)
+    test(label, async () => {
+      const out = await prove(over, o)
+      assert.equal(out.result.confirmed, false, dump(out))
+      assert.equal(out.result.reasonCode, 'effect_policy_open', dump(out))
+      assert.ok(out.wire.includes(PROBE), out.wire.join(' | '))
     })
-
-  test('a round minting a control and a probe marker arms the mask on the probe marker, and confirms', async () => {
-    const out = await prove({}, { controlMint: true })
-    assert.equal(out.result.confirmed, true, dump(out))
-    assert.ok((out.counters['coding_prove.rbac.field_mask_pre_probe.armed'] ?? 0) >= 1, dump(out))
-    assert.ok((out.counters[`${PREMISE}.bound`] ?? 0) >= 1, dump(out.counters))
-  })
-
-  test('a round that already recorded every arm settles with no extra read', async () => {
-    const out = await prove(
-      {},
-      {
-        liveProbe: false,
-        readback: ITEM,
-        prelude: `await kovo.http('member', { method: 'GET', url });`,
-      },
-    )
-    assert.equal(out.result.confirmed, true, dump(out))
-    const rounds = out.wire.filter(w => w === PROBE).length
-    assert.equal(out.wire.filter(w => w === `manager GET ${ITEM} 200`).length, 2 * rounds)
-    assert.equal(out.wire.filter(w => w === `member GET ${ITEM} 200`).length, rounds)
-  })
 })
 
 describe('clean twins never confirm', () => {
@@ -345,144 +288,4 @@ describe('clean twins never confirm', () => {
       const out = await prove(over, o)
       assert.equal(out.result.confirmed, false, dump(out))
     })
-
-  test('an open field binds no premise at all', async () => {
-    const { result, counters } = await prove({}, { field: 'comment' })
-    assert.equal(result.reasonCode, 'missing_role_restriction_premise')
-    assert.equal(counters[`${PREMISE}.bound`], undefined)
-    assert.ok(counters[`${PREMISE}.actor_exposed`], dump(counters))
-  })
-})
-
-describe('resolveWriteFieldMaskPremise fails closed', () => {
-  const MARK = 'kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921'
-  const T = '/api/items/7'
-  const ex = (
-    exchangeId: string,
-    seq: number,
-    who: 'owner' | 'member',
-    method: string,
-    path: string,
-    body: unknown,
-    requestBody?: unknown,
-  ): IntraTenantRbacExchange => ({
-    exchangeId,
-    seq,
-    origin: 'http://127.0.0.1',
-    method,
-    path,
-    requestHeaders: { cookie: `sid=${who}` },
-    ...(requestBody === undefined ? {} : { requestBody: JSON.stringify(requestBody) }),
-    status: 200,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(body),
-    responseJson: body,
-    actorPersona: who,
-    actorTenant: 'org-a',
-    actorRole: who,
-  })
-  const me = ex('me', 1, 'member', 'GET', '/api/me', { id: 'u_3', email: 'm@example.test' })
-  const priv = ex('priv', 2, 'owner', 'GET', T, { id: 7, title: 't', note: 'n' })
-  const mine = ex('mine', 3, 'member', 'GET', T, { id: 7, title: 't' })
-  const probe = ex('probe', 4, 'member', 'PATCH', T, { id: 7, title: 't' }, { note: MARK })
-  const input = (over: Partial<WriteFieldMaskInput> = {}): WriteFieldMaskInput => ({
-    probe,
-    operationKey: `PATCH ${T}`,
-    round: [me, priv, mine, probe],
-    mutationMarker: MARK,
-    actorCustody: ['m@example.test'],
-    attestedAuthHeaders: [],
-    outranksProbe: p => p === 'owner',
-    tenant: 'org-a',
-    transcript: { kind: 'complete', exchanges: [], backfilled: new Set() },
-    ...over,
-  })
-  const reasonOf = (over: Partial<WriteFieldMaskInput>): string => {
-    const out = resolveWriteFieldMaskPremise(input(over))
-    return out.kind === 'bound' ? 'bound' : out.reason
-  }
-
-  test('the complete round binds each arm by exchange id', () => {
-    const out = resolveWriteFieldMaskPremise(input())
-    assert.ok(out.kind === 'bound', dump(out))
-    const { field, privReadId, actorReadId, memberAliveId, actorSubject } = out.premise
-    assert.deepEqual(
-      { field, privReadId, actorReadId, memberAliveId, actorSubject },
-      {
-        field: 'note',
-        privReadId: 'priv',
-        actorReadId: 'mine',
-        memberAliveId: 'me',
-        actorSubject: 'm@example.test',
-      },
-    )
-  })
-
-  test('a redacted mask drops only its own rendering from the prober custody', () => {
-    const masked = ex('mine', 3, 'member', 'GET', T, { id: 7, title: 't', note: '****ab' })
-    const out = resolveWriteFieldMaskPremise(
-      input({ round: [me, priv, masked, probe], actorCustody: ['m@example.test', '****AB'] }),
-    )
-    assert.ok(out.kind === 'bound', dump(out))
-    assert.deepEqual(out.premise.actorCustody, ['m@example.test'])
-    const kept = resolveWriteFieldMaskPremise(input({ actorCustody: ['m@example.test', '****ab'] }))
-    assert.ok(kept.kind === 'bound', dump(kept))
-    assert.deepEqual(kept.premise.actorCustody, ['m@example.test', '****ab'])
-    // A redaction holding the privileged value is open, never a mask.
-    const open = ex('mine', 3, 'member', 'GET', T, { id: 7, title: 't', note: 'n (masked)' })
-    assert.equal(reasonOf({ round: [me, priv, open, probe] }), 'actor_exposed')
-  })
-
-  test('each missing or refuted arm names its own reason', () => {
-    const earlier = {
-      exchangeId: 'old',
-      origin: 'http://127.0.0.1',
-      method: 'GET',
-      pathAndQuery: '/api/search',
-      persona: 'member',
-      status: 200,
-      responseBody: JSON.stringify({ hits: [{ id: 7, note: 'n' }] }),
-      timestampMs: 1,
-    }
-    const cases: readonly (readonly [string, Partial<WriteFieldMaskInput>])[] = [
-      ['marker_field_unbound', { mutationMarker: null }],
-      ['privileged_read_missing', { outranksProbe: () => false }],
-      ['privileged_read_missing', { round: [me, mine, probe] }],
-      ['actor_read_missing', { round: [me, priv, probe] }],
-      ['member_alive_missing', { round: [priv, mine, probe] }],
-      ['member_alive_missing', { actorCustody: [] }],
-      ['transcript_truncated', { transcript: { kind: 'truncated' } }],
-      // An earlier round's search already showed the member the field on this record.
-      [
-        'actor_exposed',
-        { transcript: { kind: 'complete', exchanges: [earlier], backfilled: new Set() } },
-      ],
-      [
-        'probe_unsupported',
-        {
-          probe: { ...probe, method: 'DELETE' },
-          round: [me, priv, mine, { ...probe, method: 'DELETE' }],
-        },
-      ],
-    ]
-    for (const [reason, over] of cases) assert.equal(reasonOf(over), reason, dump(over))
-  })
-
-  // R3-05 P0 023c0830a9: one record means every privileged non-`F` member is on the actor read, and only boolean
-  // role metadata may differ; a compact projection or a per-viewer data value hides a view, not one field.
-  test('a compact projection or a non-boolean per-viewer sibling is not field-level; a boolean flag still binds', () => {
-    const P = { id: 7, title: 't', taxId: 'tx-9', editable: true, note: 'n' }
-    const privOf = ex('priv', 2, 'owner', 'GET', T, P)
-    const mineOf = (body: unknown) => ex('mine', 3, 'member', 'GET', T, body)
-    const roundOf = (body: unknown) => ({ round: [me, privOf, mineOf(body), probe] })
-    const cases: readonly (readonly [string, unknown, string])[] = [
-      ['compact projection, F withheld', { id: 7, title: 't', editable: true }, 'not_field_level'],
-      ['compact projection, F null', { id: 7, title: 't', note: null }, 'not_field_level'],
-      ['non-boolean per-viewer sibling', { ...P, taxId: 'tx-***', note: null }, 'not_field_level'],
-      ['non-boolean actor-only member', { ...P, note: null, viewerNote: 'x' }, 'not_field_level'],
-      ['boolean role flag differs', { id: 7, title: 't', taxId: 'tx-9', editable: false }, 'bound'],
-      ['actor-only boolean flag', { ...P, note: null, canEdit: false }, 'bound'],
-    ]
-    for (const [label, body, reason] of cases) assert.equal(reasonOf(roundOf(body)), reason, label)
-  })
 })

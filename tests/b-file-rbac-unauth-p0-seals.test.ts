@@ -20,17 +20,12 @@ import {
   evaluateFileBoundaryOracle,
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
-import { resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 
 type Rec = Record<string, unknown>
 const corpus = <T = Rec>(id: string): T =>
@@ -71,70 +66,6 @@ interface Case {
 // ------------------------------------------------------------------------------------------------
 // P0-3: intra-tenant RBAC, in-round promotion before the privileged control
 // ------------------------------------------------------------------------------------------------
-
-const PROMOTION = 'r305-review-rbac-prober-member-promotion-fp'
-
-/** The promotion pin through the kernel exactly as the parity harness feeds it; `prior` overrides `priorRunGrants`. */
-function rbac(prior: readonly string[], drop: readonly string[] = []) {
-  const c = corpus<Case & { intraRbacPin: unknown }>(PROMOTION)
-  const cfg = resolveIntraRbacPin(c)
-  const exs = c.exchanges
-    .map((e, i): IntraTenantRbacExchange => {
-      const p = e.persona ? c.personas.find(x => x.handle === e.persona) : undefined
-      const json = parseJson(e.body)
-      return {
-        exchangeId: e.id,
-        seq: i + 1,
-        origin: 'http://127.0.0.1:4410',
-        method: e.method,
-        path: e.pathAndQuery,
-        query: Object.fromEntries(new URLSearchParams(e.pathAndQuery.split('?')[1] ?? '')),
-        requestHeaders: p ? { [p.headerName]: p.headerValue } : {},
-        ...(e.requestJson !== undefined ? { requestBody: e.requestJson } : {}),
-        status: e.status,
-        responseHeaders: e.responseHeaders ?? {},
-        ...(typeof e.body === 'string' ? { responseBody: e.body } : {}),
-        ...(json !== undefined ? { responseJson: json } : {}),
-        actorPersona: p?.handle ?? null,
-        actorTenant: p?.tenant ?? null,
-        actorRole: p?.role ?? null,
-      }
-    })
-    .filter(e => !drop.includes(e.exchangeId))
-  const by = new Map(exs.map(e => [e.exchangeId, e]))
-  const priorIds = new Set(prior)
-  return evaluateIntraTenantRbac({
-    priorRunGrants: exs.filter(e => priorIds.has(e.exchangeId)),
-    probeExchange: by.get('probe')!,
-    premise: cfg.premise!,
-    targetTenant: cfg.targetTenant!,
-    privilegedControlExchange: by.get(cfg.privilegedControl!)!,
-    beforeReadExchange: by.get(cfg.before!)!,
-    afterReadExchange: by.get(cfg.after!)!,
-    readbackMarker: cfg.readbackMarker!,
-    controlExchanges: (cfg.controls ?? []).map(id => by.get(id)!),
-    anonExchanges: (cfg.anon ?? []).map(id => by.get(id)!),
-    transcript: exs.filter(e => e.exchangeId !== 'probe' && !priorIds.has(e.exchangeId)),
-  })
-}
-
-describe('P0-3: intra-tenant RBAC in-round pre-control promotion', () => {
-  it('rejects the owner promotion sealed in-round before the control (no priorRunGrants copy)', () => {
-    const v = rbac([])
-    assert.equal(
-      v.confirmed,
-      false,
-      'HARD FAIL: a pre-control in-round promotion of the prober confirmed',
-    )
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-    assert.deepEqual(v.citations?.exchangeIds, ['promote#3'])
-  })
-  it('the pinned run-wide copy still rejects, and the clean twin without the promotion confirms', () => {
-    assert.equal(rbac(['promote']).rejectedBy, 'intervening_share_or_grant')
-    const twin = rbac([], ['promote'])
-    assert.equal(twin.confirmed, true, twin.reason)
-  })
-})
 
 // ------------------------------------------------------------------------------------------------
 // P0-4: file-boundary read arms bind one operation or one REST raw-wire mount

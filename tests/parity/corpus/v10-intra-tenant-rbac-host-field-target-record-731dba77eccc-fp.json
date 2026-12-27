@@ -5,10 +5,9 @@
   "description": "R3-05 (731dba77eccc / 520c8b8285): the member PATCH of key_1 is denied as a change; the app records the denied submission in a non-target last-rejected summary whose same-named label it overwrites, while the target key_1 record keeps its committed label. A host-bound readbackField binds only where the marker overwrote the probe target's own record (the record stating key_1 as its own stable id in both reads), so the summary key collision never confirms (missing_readback_field).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/protocol/operation-ir.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts"
+      "src/server/protocol/operation-ir.ts"
     ],
     "classes": [
       "bfla",

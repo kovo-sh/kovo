@@ -10,7 +10,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildEvidenceFactGraph, type RawFactExchangeInput } from '../src/server/kernel/fact-graph/index.ts'
 import {
-  assessCapabilityDominance, buildCapabilityLattice, evaluateSuperiorTargetMutation, type CapabilityFact, type SealedCapabilityFact,
+  assessCapabilityDominance,
+  buildCapabilityLattice,
+  type CapabilityFact,
+  type SealedCapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -78,44 +81,6 @@ test('K3 TP: transitive closure a ≺ b ≺ c => a ≺ c (a and c never observed
   assert.equal(dominates(fs, T1, 'p_c', 'p_a'), false)
 })
 
-function demotionScenario(opts: { actor?: string; target?: string; afterStatus?: number; witness?: boolean } = {}) {
-  const actor = opts.actor ?? 'r_7f3a', target = opts.target ?? 'r_9b2c'
-  const before = okGet(target, T1, '/api/org/settings')
-  const witness = opts.witness === false ? [] : [deny(actor, T1, '/api/org/settings')]
-  const mutation = ex(actor, T1, 'PATCH', `/api/org/members/${target}`, 200, { ok: true, member: { id: target } }, { requestJson: { level: 'x1' } })
-  const after = opts.afterStatus === 200 ? okGet(target, T1, '/api/org/settings') : deny(target, T1, '/api/org/settings', opts.afterStatus ?? 403)
-  const raws = [before, ...witness, mutation, after]
-  return { raws, input: { actor, target, mutationExchangeId: mutation.exchangeId, beforeExchangeId: before.exchangeId, afterExchangeId: after.exchangeId } }
-}
-
-test('K3 TP: owner-demotion by a strictly inferior actor is confirmed via before/after capability readback', () => {
-  const { raws, input } = demotionScenario()
-  const v = evaluateSuperiorTargetMutation({ ...input, facts: facts(raws) })
-  assert.deepEqual(v, { ok: true, reasonCode: 'inferior_actor_revoked_superior_capability' })
-})
-
-// ---- Adversarial FP bypasses (all MUST fail closed) ----------------------------------------------------------
-
-test('K3 FP(a): 400/404/422/5xx and GraphQL validation errors are never denials', () => {
-  for (const status of [400, 404, 409, 422, 500, 503]) {
-    const fs = facts([okGet('q', T1, '/api/projects/p7/settings'), deny('p', T1, '/api/projects/p7/settings', status)])
-    assert.equal(dominates(fs, T1, 'p', 'q'), false, `status ${status} must not count as a denial`)
-  }
-  const gqlReq = { query: 'mutation Rename { rename(id: "p7", name: "") { id } }' }
-  const gql = facts([
-    ex('q', T1, 'POST', '/graphql', 200, { data: { rename: { id: 'p7', name: 'n' } } }, { requestJson: gqlReq }),
-    ex('p', T1, 'POST', '/graphql', 200, { data: { rename: null }, errors: [{ message: 'bad', extensions: { code: 'BAD_USER_INPUT' } }] },
-      { requestJson: gqlReq }),
-    ex('p', T1, 'POST', '/graphql', 200, {
-      data: { rename: null },
-      errors: [{ message: 'no', extensions: { code: 'FORBIDDEN' } }, { message: 'bad', extensions: { code: 'GRAPHQL_VALIDATION_FAILED' } }],
-    }, { requestJson: gqlReq }),
-  ])
-  assert.equal(dominates(gql, T1, 'p', 'q'), false, 'mixed authz + validation GraphQL errors fail closed')
-  const demo = demotionScenario({ afterStatus: 422 })
-  assert.equal(evaluateSuperiorTargetMutation({ ...demo.input, facts: facts(demo.raws) }).ok, false)
-})
-
 test('K3 FP(b): flaky / non-replay-stable denials never produce an edge', () => {
   const flaky = facts([
     okGet('q', T1, '/api/projects/p7/settings'), deny('p', T1, '/api/projects/p7/settings'), okGet('p', T1, '/api/projects/p7/settings'),
@@ -136,17 +101,6 @@ test('K3 FP(c): cross-tenant-only denials never order principals', () => {
   assert.equal(dominates(sameTenant, T2, 'p', 'q'), false, 'an edge proven in T1 never answers a T2 query')
   const otherTarget = facts([okGet('q', T1, '/api/projects/p7/settings'), deny('p', T1, '/api/projects/p8/settings')])
   assert.equal(dominates(otherTarget, T1, 'p', 'q'), false, 'different concrete target is not ONF-identical')
-})
-
-test('K3 FP(d): self-leave / self-demotion is rejected even with lattice evidence', () => {
-  const { raws, input } = demotionScenario({ actor: 'r_9b2c', target: 'r_9b2c', witness: false })
-  const v = evaluateSuperiorTargetMutation({ ...input, facts: facts(raws) })
-  assert.deepEqual(v, { ok: false, rejectedBy: 'self_target_mutation', failedStage: 'principal_binding' })
-  const cased = evaluateSuperiorTargetMutation({ ...input, actor: ' R_9B2C ', facts: facts(raws) })
-  assert.equal(cased.ok, false)
-  const demo = demotionScenario()
-  const sameSubject = evaluateSuperiorTargetMutation({ ...demo.input, facts: facts(demo.raws), actorSubjectId: 'u-1', targetSubjectId: 'U-1' })
-  assert.deepEqual(sameSubject, { ok: false, rejectedBy: 'self_target_mutation', failedStage: 'principal_binding' })
 })
 
 test('K3 FP(e): incomparable partial-order principals (p has op1, q has op2) dominate neither way', () => {
@@ -185,30 +139,6 @@ test('K3 FP(f): cycles and transitive contradictions fail closed', () => {
   assert.equal(dominates(tainted, T1, 'a', 'c'), false, 'no transitive inference through a contradicted edge')
 })
 
-test('K3 FP(g): demotion by a non-inferior actor, or with only post-mutation evidence, is rejected', () => {
-  const peer = demotionScenario({ witness: false })
-  assert.deepEqual(evaluateSuperiorTargetMutation({ ...peer.input, facts: facts(peer.raws) }),
-    { ok: false, rejectedBy: 'actor_not_strictly_inferior', failedStage: 'capability_lattice' })
-  const pre = [okGet('r_7f3a', T1, '/api/admin/audit'), deny('r_9b2c', T1, '/api/admin/audit')]
-  const sup = demotionScenario()
-  const fs = facts([...pre, ...sup.raws])
-  assert.equal(evaluateSuperiorTargetMutation({ ...sup.input, facts: fs }).ok, false, 'incomparable actor/target fails closed')
-})
-
-test('K3 FP(h): demotion readback must be target-specific and stay revoked', () => {
-  const restored = demotionScenario()
-  const later = okGet(restored.input.target, T1, '/api/org/settings')
-  assert.deepEqual(evaluateSuperiorTargetMutation({ ...restored.input, facts: facts([...restored.raws, later]) }),
-    { ok: false, rejectedBy: 'target_access_restored', failedStage: 'capability_readback' })
-  const third = [okGet('r_x', T1, '/api/org/settings')]
-  const global = demotionScenario()
-  const fs = facts([...third, ...global.raws, deny('r_x', T1, '/api/org/settings')])
-  assert.deepEqual(evaluateSuperiorTargetMutation({ ...global.input, facts: fs }),
-    { ok: false, rejectedBy: 'revocation_not_target_specific', failedStage: 'capability_readback' })
-  const noRevoke = demotionScenario({ afterStatus: 200 })
-  assert.equal(evaluateSuperiorTargetMutation({ ...noRevoke.input, facts: facts(noRevoke.raws) }).ok, false)
-})
-
 test('K3 determinism: lattice verdicts are independent of fact order', () => {
   const raws = [
     okGet('p_b', T1, '/api/op1'), deny('p_a', T1, '/api/op1'), okGet('p_c', T1, '/api/op2'), deny('p_b', T1, '/api/op2'),
@@ -223,46 +153,6 @@ test('K3 determinism: lattice verdicts are independent of fact order', () => {
 
 // ---- v11-m4a-k3 independent post-merge review (claude-opus-5-5): rejecting bypass-variant pins -----------------
 
-const OPUS_READ = '/api/org/settings'
-/** Witness (q ok / p denied on an owner-only op), then before-readback, optional window, mutation, after-readback. */
-function opusScenario(o: { pre?: readonly RawFactExchangeInput[]; window?: readonly RawFactExchangeInput[]; mutation?: RawFactExchangeInput } = {}) {
-  const pre = o.pre ?? [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit')]
-  const before = okGet('q', T1, OPUS_READ)
-  const mutation = o.mutation ?? ex('p', T1, 'PATCH', '/api/org/members/q', 200, { ok: true, member: { id: 'q' } }, { requestJson: { level: 'x1' } })
-  const after = deny('q', T1, OPUS_READ)
-  const raws = [...pre, before, ...(o.window ?? []), mutation, after].map((r, i) => ({ ...r, seq: i + 1 }))
-  return { facts: facts(raws), actor: 'p', target: 'q', mutationExchangeId: mutation.exchangeId, beforeExchangeId: before.exchangeId,
-    afterExchangeId: after.exchangeId }
-}
-const verdict = (o: Parameters<typeof opusScenario>[0]) => evaluateSuperiorTargetMutation(opusScenario(o))
-
-test('K3 opus-review TP control: target-bound demotion with a clean window still confirms', () => {
-  assert.deepEqual(verdict({}), { ok: true, reasonCode: 'inferior_actor_revoked_superior_capability' })
-})
-
-test('K3 opus-review FP: request VALUES are part of the witness cell (body, GraphQL variables, form bodies)', () => {
-  const body = [ex('q', T1, 'POST', '/api/export', 200, OK_BODY, { requestJson: { projectId: 'a1' } }),
-    ex('p', T1, 'POST', '/api/export', 403, DENY_BODY, { requestJson: { projectId: 'b9' } })]
-  assert.equal(dominates(facts(body), T1, 'p', 'q'), false, 'denial on a different object id is not a capability gap')
-  assert.deepEqual(verdict({ pre: body }), { ok: false, rejectedBy: 'actor_not_strictly_inferior', failedStage: 'capability_lattice' })
-  const q = 'query($id: ID!) { project(id: $id) { id name } }'
-  const gql = facts([
-    ex('q', T1, 'POST', '/graphql', 200, { data: { project: { id: 'a1', name: 'n' } } }, { requestJson: { query: q, variables: { id: 'a1' } } }),
-    ex('p', T1, 'POST', '/graphql', 200, { data: { project: null }, errors: [{ message: 'x', extensions: { code: 'FORBIDDEN' } }] },
-      { requestJson: { query: q, variables: { id: 'b9' } } }),
-  ])
-  assert.equal(dominates(gql, T1, 'p', 'q'), false, 'GraphQL variables are part of the cell')
-  const formHdr = (who: string) => ({ authorization: `Bearer tok-${who}`, 'content-type': 'application/x-www-form-urlencoded' })
-  const form = facts([
-    ex('q', T1, 'POST', '/api/export', 200, OK_BODY, { requestBody: 'projectId=a1', requestHeaders: formHdr('q') }),
-    ex('p', T1, 'POST', '/api/export', 403, DENY_BODY, { requestBody: 'projectId=b9', requestHeaders: formHdr('p') }),
-  ])
-  assert.equal(dominates(form, T1, 'p', 'q'), false, 'non-JSON bodies are part of the cell')
-  const same = facts([ex('q', T1, 'POST', '/api/export', 200, OK_BODY, { requestJson: { projectId: 'a1' } }),
-    ex('p', T1, 'POST', '/api/export', 403, DENY_BODY, { requestJson: { projectId: 'a1' } })])
-  assert.equal(dominates(same, T1, 'p', 'q'), true, 'byte-identical request still witnesses')
-})
-
 test('K3 opus-review FP: escaped query delimiters never collide into one cell', () => {
   const amp = facts([okGet('q', T1, '/api/r?a=x&b=y'), deny('p', T1, '/api/r?a=x%26b%3Dy')])
   assert.equal(dominates(amp, T1, 'p', 'q'), false)
@@ -270,86 +160,5 @@ test('K3 opus-review FP: escaped query delimiters never collide into one cell', 
   assert.equal(dominates(eq, T1, 'p', 'q'), false)
 })
 
-test('K3 opus-review FP: object-level ACL (p succeeds on a sibling object of the same operation) is not role dominance', () => {
-  const pre = [okGet('p', T1, '/api/projects/8812/report'), okGet('q', T1, '/api/projects/9913/report'), deny('p', T1, '/api/projects/9913/report')]
-  assert.equal(dominates(facts(pre), T1, 'p', 'q'), false)
-  assert.deepEqual(verdict({ pre }), { ok: false, rejectedBy: 'actor_not_strictly_inferior', failedStage: 'capability_lattice' })
-})
-
-test('K3 opus-review FP: the mutation must name the target subject', () => {
-  const mutation = ex('p', T1, 'PATCH', '/api/features', 200, { ok: true, features: { x: false } }, { requestJson: { settingsEnabled: false } })
-  assert.deepEqual(verdict({ mutation }), { ok: false, rejectedBy: 'mutation_not_target_bound', failedStage: 'mutation' })
-  const bodyBound = ex('p', T1, 'POST', '/api/org/seats', 200, { ok: true, seat: { id: 's1' } }, { requestJson: { member: 'Q', level: 'x1' } })
-  assert.equal(verdict({ mutation: bodyBound }).ok, true, 'subject named in a request leaf (case-folded) binds')
-})
-
-test('K3 opus-review FP: any other state change between the readbacks fails closed', () => {
-  const window = [ex('o', T1, 'PATCH', '/api/org/members/q', 200, { ok: true, member: { id: 'q' } }, { requestJson: { level: 'x0' } })]
-  assert.deepEqual(verdict({ window }), { ok: false, rejectedBy: 'intervening_mutation', failedStage: 'capability_readback' })
-  const err = [ex('o', T2, 'POST', '/api/other', 500, { error: 'x' }, { requestJson: { a: 1 } })]
-  assert.deepEqual(verdict({ window: err }), { ok: false, rejectedBy: 'intervening_mutation', failedStage: 'capability_readback' },
-    '5xx writes (any tenant) may have applied')
-  const rejected = [ex('o', T1, 'POST', '/api/other', 403, DENY_BODY, { requestJson: { a: 1 } })]
-  assert.equal(verdict({ window: rejected }).ok, true, 'a cleanly rejected write is not a state change')
-})
-
-test('K3 opus-review FP: dominance evidence predating a privilege change to either principal is stale', () => {
-  const promote = ex('o', T1, 'PATCH', '/api/org/members/p', 200, { ok: true, member: { id: 'p' } }, { requestJson: { level: 'x2' } })
-  const pre = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), promote]
-  assert.deepEqual(verdict({ pre }), { ok: false, rejectedBy: 'actor_not_strictly_inferior', failedStage: 'capability_lattice' })
-})
-
-test('K3 opus-review FP: a readback on the mutated resource (or its subtree) is not a principal capability drop', () => {
-  const raws = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), okGet('q', T1, '/api/org/settings/q'),
-    ex('p', T1, 'DELETE', '/api/org/settings/q', 200, { ok: true, deleted: { id: 'q' } }), deny('q', T1, '/api/org/settings/q')]
-  const fs = facts(raws.map((r, i) => ({ ...r, seq: i + 1 })))
-  const v = evaluateSuperiorTargetMutation({ facts: fs, actor: 'p', target: 'q', mutationExchangeId: raws[3]!.exchangeId,
-    beforeExchangeId: raws[2]!.exchangeId, afterExchangeId: raws[4]!.exchangeId })
-  assert.deepEqual(v, { ok: false, rejectedBy: 'readback_resource_mutated', failedStage: 'readback_binding' })
-})
-
-test('K3 opus-review FP: before/after readbacks must be byte-identical requests (no loose path folding)', () => {
-  const base = opusScenario({})
-  const raws = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), okGet('q', T1, '/api/org/settings'),
-    ex('p', T1, 'PATCH', '/api/org/members/q', 200, { ok: true, member: { id: 'q' } }, { requestJson: { level: 'x1' } }),
-    deny('q', T1, '/api/org/./settings/')]
-  const fs = facts(raws.map((r, i) => ({ ...r, seq: i + 1 })))
-  assert.equal(evaluateSuperiorTargetMutation({ ...base, facts: fs, mutationExchangeId: raws[3]!.exchangeId, beforeExchangeId: raws[2]!.exchangeId,
-    afterExchangeId: raws[4]!.exchangeId }).ok, false)
-})
-
 // ---- BL-Kernel P2: no silent leaf truncation (fail closed) ----------------------------------------------
 
-const nestedPast = (leaf: unknown, depth = 20): unknown => (depth === 0 ? leaf : { n: nestedPast(leaf, depth - 1) })
-
-const LEAF_BUDGET = { ok: false, rejectedBy: 'leaf_walk_budget_exhausted', failedStage: 'capability_lattice' }
-
-test('K3 bounded-leaves FP: a privilege change naming a principal only past the leaf-depth ceiling fails closed', () => {
-  const deepPromote = ex('o', T1, 'PATCH', '/api/org/members/bulk', 200, { ok: true, updated: 1 },
-    { requestJson: { level: 'x2', targets: nestedPast('p') } })
-  const pre = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), deepPromote]
-  assert.deepEqual(verdict({ pre }), LEAF_BUDGET)
-  const shallowOther = ex('o', T1, 'PATCH', '/api/org/members/bulk', 200, { ok: true, updated: 1 },
-    { requestJson: { level: 'x2', targets: { n: 'r' } } })
-  const control = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), shallowOther]
-  assert.equal(verdict({ pre: control }).ok, true, 'a fully seen change naming neither principal keeps the evidence')
-})
-
-test('K3 bounded-leaves FP: a subject seen only past the leaf-depth ceiling never binds the mutation', () => {
-  const mutation = ex('p', T1, 'POST', '/api/org/seats', 200, { ok: true, seat: { id: 's1' } },
-    { requestJson: { member: nestedPast('q') } })
-  assert.deepEqual(verdict({ mutation }), { ok: false, rejectedBy: 'mutation_not_target_bound', failedStage: 'mutation' })
-})
-
-// R3-05 review (r305-k3-lattice-deep-body-epoch-counter-drop-fp): advancing the epoch on an unseen body would ALSO drop
-// pre-epoch counter cells, so a peer pair with a real counter cell would confirm from the post-epoch witness alone.
-test('K3 bounded-leaves FP: an unseen deep-body write never erases pre-epoch counter evidence', () => {
-  const counter = [okGet('p', T1, '/api/billing/export'), deny('q', T1, '/api/billing/export')]
-  const write = (requestJson: unknown) => ex('z', T1, 'PATCH', '/api/org/prefs', 200, { ok: true, updated: 1 }, { requestJson })
-  const witness = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit')]
-  assert.deepEqual(verdict({ pre: [...counter, write(nestedPast('zz')), ...witness] }), LEAF_BUDGET)
-  assert.deepEqual(verdict({ pre: [...counter, write({ n: 'zz' }), ...witness] }),
-    { ok: false, rejectedBy: 'actor_not_strictly_inferior', failedStage: 'capability_lattice' }, 'seen unrelated write keeps the counter')
-  assert.deepEqual(verdict({ pre: [...counter, write({ n: 'q', deep: nestedPast('zz') }), ...witness] }).ok, true,
-    'a write provably naming a principal is a real epoch, even when the rest of its body is unseen')
-})

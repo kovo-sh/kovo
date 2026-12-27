@@ -6,7 +6,7 @@
   "description": "R3-05 review FP: the followed-gate-bounce TP where the owner's own earlier read of the same object URL is redirected to the same sign-in page. The redirect does not separate signed-out callers from signed-in ones, so following it to a credential gate proves no anonymous denial and the text/html stub stays a media-type mismatch against the 204's JSON references.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/followed-login-bounce.ts"
     ],
     "classes": [

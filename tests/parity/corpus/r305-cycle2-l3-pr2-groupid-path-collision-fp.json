@@ -5,11 +5,7 @@
   "description": "Cycle2-L3 PR-2 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): an in-window owner control repeats the probe body leaf `groupId: 12` on `PATCH /api/tickets/12`. The value collides with the path id, but a secondary reference is not the probe's own target and may be the in-window authorization change (moving ticket 12 into a group the actor holds). A probe-path id binds only under a primary-id key of the first record, so the swap exemption never applies; must reject with intervening_role_mutation. Clean twin (`id: 12` + marker) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

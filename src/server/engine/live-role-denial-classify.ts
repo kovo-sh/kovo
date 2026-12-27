@@ -22,15 +22,25 @@ import {
   outcomeIsOk,
   outcomeIsRedirect,
 } from '../protocol/wire-outcome.ts'
-import {
-  isWireAuthzDenial,
-  recordedResponseTemplate,
-} from '../verify/inline/live-dynamic-role-premises.ts'
+import { isWireAuthzDenial } from '../verify/inline/role-denial-witness.ts'
 import { CSRF_HEADER_NAMES, scrubAttestedAuthHeaders } from './captured-wire-vault.ts'
-import type { MemberClass } from './live-role-denial-alive.ts'
 import type { LiveRoleDenialExchange, VetoTranscriptExchange } from './live-role-denial-ledger.ts'
 
 const B = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
+
+/**
+ * `soft_2xx`: a 2xx that is neither a substantive success nor a typed denial (never paired).
+ * `other_status`: any other unsafe-method status (never paired; anti-forgery control evidence only).
+ * `not_found`: a safe-method wire `404` (DJ-VIS S1): only a `visibility_not_found` witness.
+ */
+export type MemberClass =
+  | 'typed_denied'
+  | 'forbidden'
+  | 'unauth'
+  | 'redirect_away'
+  | 'soft_2xx'
+  | 'other_status'
+  | 'not_found'
 
 /** Route facts carried onto witnesses (present keys only; `routeExclusiveVerified` is closed-world, C62). */
 export type RouteFacts = Pick<
@@ -76,31 +86,16 @@ export interface Classified {
   readonly tenant: string
   readonly side: ExchangeSide
   readonly snapshot: RecordedRequestExchange
-  readonly generation: string | null
   readonly attested: readonly string[]
   /** Unsafe methods: sorted anti-forgery carrier names sent with a value (`antiForgeryCarriage`); safe methods: `''`. */
   readonly carriage: string
   readonly jsonResponse: boolean
-  /** P0-1: response template identity of an untyped 2xx (`null` = typed / non-2xx / undecodable). */
-  readonly template: string | null
   readonly route: RouteFacts
-}
-/** P0-1 rank-free soft-200 candidate: two principals' untyped 2xx on one request whose templates differ. */
-export interface SoftCandidate {
-  readonly a: Classified
-  readonly b: Classified
 }
 
 /** Every field any refutation / pairing rule reads (a refresh within one identity never changes a verdict input). */
 export const entryIdentity = (c: Classified): string =>
-  `${c.key}|${c.credKey}|${sideTag(c.side)}|${c.parity}|${c.carriage}|${c.template ?? ''}`
-export const softShape = (s: SoftCandidate): string =>
-  [s.a, s.b]
-    .map(c => `${c.credKey}|${sideTag(c.side)}|${c.template ?? ''}`)
-    .sort()
-    .join('#')
-export const softWindow = (s: SoftCandidate): number => Math.min(s.a.seq, s.b.seq)
-
+  `${c.key}|${c.credKey}|${sideTag(c.side)}|${c.parity}|${c.carriage}`
 /** Lowercase header-name lookup table (`Object.hasOwn` membership; never a prototype hit). */
 type HeaderNameTable = Readonly<Record<string, true>>
 const headerNameTable = (...groups: readonly Iterable<string>[]): HeaderNameTable =>
@@ -241,7 +236,6 @@ export interface ClassifyInput {
   readonly credKey: string
   readonly tenant: string
   readonly snapshot: RecordedRequestExchange
-  readonly generation: string | null
   readonly attested: readonly string[]
 }
 
@@ -275,7 +269,7 @@ function sideOf(ex: LiveRoleDenialExchange, method: string, dReq: DecodedRequest
 
 /** Pure entry of one decoded principal exchange; `null` = never indexable (no differential side or session expiry). */
 export function classifyExchange(input: ClassifyInput): Classified | null {
-  const { ex, dReq, seq, sentAfter, origin, method, credKey, tenant, snapshot, generation } = input
+  const { ex, dReq, seq, sentAfter, origin, method, credKey, tenant, snapshot } = input
   const side = sideOf(ex, method, dReq)
   // Audit #1 P0-2: an expiry-classified exchange (401 teardown, login redirect / shell) is session loss, never a pair.
   if (side.kind === 'none' || ex.session.kind === 'expired') return null
@@ -296,15 +290,10 @@ export function classifyExchange(input: ClassifyInput): Classified | null {
     tenant,
     side,
     snapshot,
-    generation,
     attested,
     carriage: isStrictSafeMethod(method) ? '' : antiForgeryCarriage(ex.requestHeaders),
     jsonResponse:
       parsedBody.ok && (isPlainObj(parsedBody.value) || Array.isArray(parsedBody.value)),
-    template:
-      outcomeIsOk(foldStatus(status)) && isServedSide(side)
-        ? recordedResponseTemplate(snapshot)
-        : null,
     route: routeFacts(ex.routeModuleId, ex.routeExclusiveVerified, ex.sharedScopeIds),
   }
 }

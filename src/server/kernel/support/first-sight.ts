@@ -396,14 +396,6 @@ function isCreate(view: SightingView, ex: SightingExchange, creates: CreateReadi
   )
 }
 
-/** Whether some write of `ledger` is a create under one {@link CreateReading} only (else both read every mint alike). */
-export function createReadingsDiffer(
-  view: SightingView,
-  ledger: readonly SightingExchange[],
-): boolean {
-  return ledger.some(ex => isCreate(view, ex, 'answered') !== isCreate(view, ex, 'credited'))
-}
-
 /** `ledger[i]` is a safe read by the principal of the create right before it, at that create's sole origin-form `Location`. */
 function ownerChained(
   view: SightingView,
@@ -447,17 +439,6 @@ export function firstSight(
   return provenance(view, value, ledger, observer, 'counted', 'credited')
 }
 
-/** {@link firstSight} under an explicit {@link CreateReading} (a caller that both credits and vetoes on one mint). */
-export function firstSightUnder(
-  view: SightingView,
-  value: string,
-  ledger: readonly SightingExchange[],
-  observer: PrincipalCustodyKey,
-  creates: CreateReading,
-): ValueProvenance {
-  return provenance(view, value, ledger, observer, 'counted', creates)
-}
-
 /**
  * CE-01 create mint: `firstSight` where the value's first sight must be one exact leaf of a non-safe create (anything
  * else is `unslotted`), and a later response echoing a value its own request carried never counts as a second
@@ -491,27 +472,6 @@ function provenance(
   return own.kind === 'observer_owns_mint'
     ? own
     : sightAs(view, needle, ledger, observer, 'numeral', echoes, creates)
-}
-
-/**
- * Whether some response of `ledger` shows `value` at an exact slot (one exact JSON leaf, `Location` terminal or HTML
- * attribute slot), the shape every mint takes: the wire names it as an object, never a route literal. Veto polarity:
- * an unreadable plane reads as shown. Values compare after the entity-handle fold.
- */
-export function shownAtExactSlot(
-  view: SightingView,
-  value: string,
-  ledger: readonly SightingExchange[],
-): boolean {
-  const needle = foldIdentityText(value)
-  if (needle === null) return false
-  return ledger.some(ex => {
-    const seen = responseSighting(
-      bodySighting(view, ex.ref, needle, 'token'),
-      locationSighting(locationValues(view, ex.ref) ?? [], needle, 'token'),
-    )
-    return seen.kind === 'unreadable' || (seen.kind === 'seen' && seen.exactLeaves > 0)
-  })
 }
 
 /** Whether `ex`'s own request carried `needle` (`unreadable`: a plane that cannot be read). */

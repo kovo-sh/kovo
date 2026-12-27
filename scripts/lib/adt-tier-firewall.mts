@@ -48,8 +48,7 @@ export const JUDGED_SEAM_FILES: ReadonlySet<string> = new Set([
 ])
 
 export const TIER_FIREWALL_GUIDANCE = {
-  'host-verified-premise-mint':
-    'Only HOST_VERIFIED_PREMISE_MINTERS handle HostVerifiedPremise; replay a premise via kernel.replayCounterfactualPremise.',
+  'host-verified-premise-mint': 'Only HOST_VERIFIED_PREMISE_MINTERS handle HostVerifiedPremise.',
   'structural-host-verified-write':
     'Write a premise flag as hostVerified: attestHostVerifiedPremise(kind) (core/host-verified-premise.ts), never a bare true.',
   'lower-tier-verdict-crossing':

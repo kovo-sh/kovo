@@ -42,6 +42,7 @@ import {
   type SealedWitnessRef,
 } from '../../../lead.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { bindEvidence, operationRequirement } from '../../kernel/support/evidence-binding.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -610,11 +611,12 @@ export interface WireLeadAccumulator {
 
 /**
  * A kernel oracle judged the attempt: it was confirmed, it refutes its object (or taints it), or its reject class can itself
- * carry a lead. A host gap (a round the host rejected before any oracle ran) settles nothing, like `refutationOf`, nor
+ * carry a lead. An open policy counts too: the wire showed the effect and no refusal, so Tier 1 has nothing left to judge
+ * and the attempt is the operation's lead. Any other host gap (a round the host rejected before any oracle ran) settles nothing, like `refutationOf`, nor
  * does a missing control or a defect of the attempt itself: its operation stays open to the explore intake, whatever effect was sealed beside it.
  */
 const judgedAttempt = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
-  r.kernelJudged &&
+  (r.kernelJudged || r.reasonCode === EFFECT_POLICY_OPEN) &&
   (r.outcome === 'confirmed' ||
     b.holdsLeads !== 'none' ||
     (b.cls !== 'control_gap' && !isHardDropRejectClass(b.cls)))

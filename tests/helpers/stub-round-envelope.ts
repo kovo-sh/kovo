@@ -13,15 +13,15 @@ import {
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type {
   ProofRoundEnvelope,
-  SealedHopPlanes,
+  SealedRoundFact,
 } from '../../src/server/verify/coding-prove/prove-round-envelope.ts'
 import type { RoundState } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 import { NO_ARM_IDENTITY, NO_WIRE_AUTH_CUSTODY } from './prove-host-test-ports.ts'
 
 export interface EnvelopeStubs {
   readonly hostOrder: (exchangeId: string) => HostOrderFields
-  readonly wireAuthCustodyOf: (exchangeId: string) => SealedHopPlanes['wireAuthCustody']
-  readonly armIdentityOf: (exchangeId: string) => SealedHopPlanes['armIdentity']
+  readonly wireAuthCustodyOf: (exchangeId: string) => SealedRoundFact['wireAuthCustody']
+  readonly armIdentityOf: (exchangeId: string) => SealedRoundFact['armIdentity']
 }
 
 export const UNSTAMPED_HOPS: EnvelopeStubs = {
@@ -33,12 +33,7 @@ export const UNSTAMPED_HOPS: EnvelopeStubs = {
 export function stubRoundEnvelope(
   exchanges: readonly RecordedProveExchange[],
   stubs: EnvelopeStubs = UNSTAMPED_HOPS,
-  witnessIds: readonly string[] = [],
 ): ProofRoundEnvelope {
-  const planesOf = (id: string): SealedHopPlanes => ({
-    wireAuthCustody: stubs.wireAuthCustodyOf(id),
-    armIdentity: stubs.armIdentityOf(id),
-  })
   return {
     exchanges: [...exchanges],
     probeAdjudication: null,
@@ -51,9 +46,9 @@ export function stubRoundEnvelope(
       attestedAuthHeaders: ex.wireRequest?.hostAddedHeaders ?? null,
       requestBody: ex.requestBody ?? null,
       ...stubs.hostOrder(ex.exchangeId),
-      ...planesOf(ex.exchangeId),
+      wireAuthCustody: stubs.wireAuthCustodyOf(ex.exchangeId),
+      armIdentity: stubs.armIdentityOf(ex.exchangeId),
     })),
-    witnessPlanes: new Map(witnessIds.map(id => [id, planesOf(id)])),
   }
 }
 

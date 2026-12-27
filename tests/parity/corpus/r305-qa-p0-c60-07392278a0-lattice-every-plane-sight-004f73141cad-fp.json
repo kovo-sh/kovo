@@ -6,7 +6,7 @@
   "description": "R3-05 independent-review rejecting clean-twin FP pin (QA c60-07392278a0 every-plane foreign-object sighting). The per-user inbox differential: the r_8a2f persona is served its own inbox while the r_1d4e persona is denied it, and the served JSON answer names the addressed object only through a percent-encoded path-shaped self href (no scalar leaf spells it). That denial is the foreign object's own ACL, never a role boundary over the probed item; the role-order lattice must drop the cell on the decoded-href plane and the item write is never a privilege bypass (confirmed: false). The reviewer probe of this shape confirms through the intra-tenant RBAC orchestrator at the pre-fix base and rejects at the fix head.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/lattice-role-order.ts",
       "src/server/kernel/support/response-body-names.ts"
     ],

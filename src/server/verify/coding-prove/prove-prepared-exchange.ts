@@ -35,7 +35,7 @@ export interface PreparedExchange {
    * ({@link SentExchange.wire}) and the round records the labeled one (`prove-hop-vault-secrets.ts`).
    */
   readonly secrets: HopSecretDraw
-  /** Broker 401 re-auth retry off: after a recorded revocation event, or a host-brokered memberAlive read (H3). */
+  /** Broker 401 re-auth retry off: after a recorded revocation event. */
   readonly disableAutoReauth: boolean
   /**
    * `chain_ablation_decoy`: a chain value ablation control (stamped `ablation_control`, never custody).

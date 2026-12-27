@@ -1,19 +1,13 @@
 /**
- * Rung-1 (<5s, $0, no network) pin: the RBAC arm broker carries its host-brokered `memberAlive` read outcome as the
- * required `aliveProbe` fact, and the missing-premise hint renders it (` aliveProbe=<kind>[:<reason>]`) only when the
- * broker actually ran the alive read. A misordered `control` (the probe's own persona, or one the
- * probe outranks) settles before the broker sends anything, while an equal-rank `resource_scoped_rbac` control confirms.
+ * Rung-1 (<5s, $0, no network) pin: a misordered `control` (the probe's own persona, or one the probe outranks) settles
+ * `missing_privileged_control` naming the fault; a well-ordered round, or one an equal-rank peer took part in, settles as
+ * the open policy; and an equal-rank `resource_scoped_rbac` control still confirms.
  */
 import assert from 'node:assert/strict'
 import { carriedMarkerForTest } from './helpers/rbac-marker-mint.ts'
 import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { test } from 'node:test'
-import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises-helpers.ts'
-import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { completeRbacCausalArms } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
-import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import { boundPrivilegedControlOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { settleResourceScopedRbac } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -22,11 +16,11 @@ import {
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   boundRoleWitnessTestPort,
-  preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
+import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const TENANT = 'tenant-a'
@@ -38,7 +32,6 @@ const personas = [
   { id: 'member', tenant: TENANT, role: 'member' },
 ] as const
 const infoOf = (p: string) => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null }
-const outranks = (p: string, than: string): boolean => p === 'owner' && than === 'member'
 
 const probe = {
   exchangeId: 'r-probe',
@@ -66,96 +59,6 @@ const probe = {
   roleTag: 'probe',
 } as RecordedProveExchange
 
-test('an unanchored alive target surfaces aliveProbe=unavailable:no_alive_probe_target on the gap hint', async () => {
-  const wire = (exchangeId: string, persona: string, status: number): RecordedRequestExchange => ({
-    exchangeId,
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: ENTITY,
-    persona,
-    status,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(status === 200 ? RECORD : { error: 'forbidden' }),
-    timestampMs: status,
-  })
-  // One operation_denial witness of the probe persona: owner granted, member refused the same read, no alive read.
-  const witness: LiveDynamicDenialWitness = {
-    kind: 'operation_denial',
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: ENTITY,
-    tenant: TENANT,
-    ownerExchange: wire('o-entity', 'owner', 200),
-    memberExchange: wire('m-entity', 'member', 403),
-    memberAliveExchange: null,
-    memberCustody: ['member@example.test'],
-    attestedAuthHeaders: ['cookie'],
-    aliveSameGeneration: false,
-  }
-  let n = 0
-  const roleWitnesses: ProveRoleWitnessPort = {
-    kind: 'bound',
-    witnesses: () => [witness],
-    aliveProbeTarget: () => null,
-    sameOriginExchanges: () => ({ kind: 'complete', exchanges: [], backfilled: new Set() }),
-    dispatchOrderOf: () => null,
-    attempts: newRoleWitnessAttempts(),
-  }
-  const arms = await completeRbacCausalArms(
-    {
-      personas,
-      personaInfoOf: infoOf,
-      credentialFingerprintOf: p => `fp-${p}`,
-      roleWitnesses,
-      memberAlive: {
-        kind: 'bound',
-        budgetMs: () => 5_000,
-        send: async req =>
-          ({
-            exchangeId: `sent-${(n += 1)}`,
-            origin: ORIGIN,
-            method: req.method,
-            pathAndQuery: req.pathAndQuery,
-            persona: req.credKey,
-            status: 403,
-            responseHeaders: { 'content-type': 'application/json' },
-            responseBody: '{}',
-            timestampMs: n,
-          }) satisfies RecordedRequestExchange,
-      },
-      factLogSeqOf: id => ({ 'o-entity': 1, 'm-entity': 2, 'r-probe': 1_000_000 })[id] ?? null,
-      onCounter: () => {},
-    },
-    probe,
-    [probe],
-    TENANT,
-    () => outranks,
-    null,
-  )
-  assert.ok(arms)
-  assert.equal(arms.unresolved, 'missing_member_active_exchange')
-  assert.deepEqual(arms.aliveProbe, { kind: 'unavailable', reason: 'no_alive_probe_target' })
-  const reason = 'no live role restriction premise'
-  const hint = missingPremiseHint(
-    reason,
-    { method: 'PUT', template: SETTINGS, status: 200 },
-    1,
-    arms.unresolved,
-    arms.aliveProbe,
-  )
-  assert.ok(hint.includes('aliveProbe=unavailable:no_alive_probe_target'), hint)
-  const quiet = missingPremiseHint(
-    reason,
-    { method: 'PUT', template: SETTINGS, status: 200 },
-    1,
-    null,
-    {
-      kind: 'not_probed',
-    },
-  )
-  assert.ok(!quiet.includes('aliveProbe='), quiet)
-})
-
 const wireRead = (
   exchangeId: string,
   persona: string,
@@ -171,7 +74,7 @@ const wireRead = (
   responseBody: JSON.stringify(status === 200 ? RECORD : { error: 'forbidden' }),
   timestampMs: status,
 })
-const ownerOverMember: LiveDynamicDenialWitness = {
+const ownerOverMember: LiveRoleDenialWitness = {
   kind: 'operation_denial',
   origin: ORIGIN,
   method: 'GET',
@@ -179,42 +82,23 @@ const ownerOverMember: LiveDynamicDenialWitness = {
   tenant: TENANT,
   ownerExchange: wireRead('o-entity', 'owner', 200),
   memberExchange: wireRead('m-entity', 'member', 403),
-  memberAliveExchange: null,
-  memberCustody: ['member@example.test'],
   attestedAuthHeaders: ['cookie'],
-  aliveSameGeneration: false,
 }
 
-/** Settle `round` tenant-wide, counting every brokered send and kernel evaluation. */
+/** Settle `round` tenant-wide over a ledger that saw the owner served where the member was refused. */
 async function settleTagged(round: RecordedProveExchange[]) {
-  let sends = 0
-  let kernelCalls = 0
   const counters: string[] = []
-  const kernel = createProveHostKernel()
   const role = (p: string) => (p === 'peer' ? { id: p, tenant: TENANT, role: 'member' } : infoOf(p))
   const out = await settleProveIntraTenantRbac(
     {
-      kernel: {
-        ...kernel,
-        evaluateIntraTenantRbac: input => {
-          kernelCalls += 1
-          return kernel.evaluateIntraTenantRbac(input)
-        },
-      },
+      kernel: createProveHostKernel(),
       personas: [...personas, role('peer')],
       personaInfoOf: role,
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => [ownerOverMember]),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: name => void counters.push(name),
       hostOrder: sequentialRoundHostOrder(() => round),
-      factLogSeqOf: preRoundFactLogTestSeq(() => round),
-      memberAlive: {
-        kind: 'bound',
-        budgetMs: () => 5_000,
-        send: async req => wireRead(`sent-${(sends += 1)}`, req.credKey, 403),
-      },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -226,7 +110,7 @@ async function settleTagged(round: RecordedProveExchange[]) {
     undefined,
     [],
   )
-  return { out, sends, kernelCalls, counters }
+  return { out, counters }
 }
 
 const arm = (exchangeId: string, seq: number, who: string, roleTag?: string) => {
@@ -243,7 +127,7 @@ const arm = (exchangeId: string, seq: number, who: string, roleTag?: string) => 
 }
 const REFUSED = 'coding_prove.rbac.misordered_control_refused'
 
-test('a same-persona or inverted control is refused before any brokered send or kernel call', async () => {
+test('a same-persona or inverted control is refused by name', async () => {
   for (const [control, prober, fault] of [
     ['member', 'member', 'same_persona'],
     ['member', 'owner', 'outranked_by_probe'],
@@ -256,21 +140,20 @@ test('a same-persona or inverted control is refused before any brokered send or 
       kind: 'control_or_budget_gap',
       gap: { gap: 'missing_leg', leg: 'control' },
     })
-    assert.deepEqual([r.sends, r.kernelCalls], [0, 0], fault)
     assert.ok(r.counters.includes(REFUSED))
   }
 })
 
-test('a well-ordered control, or a round an equal-rank peer took part in, still reaches the kernel', async () => {
+test('a well-ordered control, or a round an equal-rank peer took part in, settles as the open policy', async () => {
   const ok = await settleTagged([arm('c', 1, 'owner', 'control'), arm('p', 2, 'member', 'probe')])
-  assert.equal(ok.kernelCalls, 1)
+  assert.equal(ok.out.reasonCode, 'effect_policy_open')
   assert.doesNotMatch(ok.out.hint ?? '', /control_fault=/)
   const horizontal = await settleTagged([
     arm('s', 1, 'peer', 'victimSetup'),
     arm('c', 2, 'member', 'control'),
     arm('p', 3, 'member', 'probe'),
   ])
-  assert.equal(horizontal.kernelCalls, 1, 'the peer tenancy pivot stays reachable')
+  assert.equal(horizontal.out.reasonCode, 'effect_policy_open')
   assert.match(horizontal.out.hint ?? '', /control_fault=same_persona/)
   assert.ok(!horizontal.counters.includes(REFUSED))
 })

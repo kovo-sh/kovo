@@ -160,7 +160,6 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'c10-tp-tenancy-classic-missing-guard-write/before/prb',
     'cbind2c-disclosure-required-role-control-object-tp/ctl_admin/prb',
     'cross-tenant-bola-tp/entitled/prb',
-    'first-sight-create-veto-polarity-c3cf409102a7-tp/priv/prb',
     'objbind-csv-export-write-tp/before/prb',
     'objbind-html-table-query-pk-write-tp/before/prb',
     'objbind-prg-mount-scope-collection-show-read-tp/read1/prb',
@@ -178,7 +177,6 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-dj-bhw-s1-body-key-control-tp/entitled/prb',
     'r305-dj-bhw-s2-dbdiff-body-key-tp/entitled/prb',
     'r305-dj-rg-s1-guest-jar-deferred-login-tp/entitled/prb',
-    'r305-dj-sdr-s2-soft200-global-dominance-tp/priv/prb',
     'r305-ep-p03-owner-get-subcollection-listing-tp/entitled/prb',
     'r305-ep-probe-iso-m5-third-party-clean-twin-tp/entitled/prb',
     'r305-gen10-p1-anon-soft200-delete-state-refused-tp/before/prb',
@@ -189,7 +187,6 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-p0-own-tenant-grant-tp-versioned-route-path-recipient/entitled/prb',
     'r305-p0fv-bare-get-v1-sibling-empty-listing-tp/entitled/prb',
     'r305-qa-03aad72e4-cred-same-custody-reader-tombstone-tp/ctl_b_before/prb',
-    'r305-qa-write-held-rbac-enum-role-tp/before/probe',
     'r305-qa-write-held-tenancy-canary-tp/before/prb',
     'r305-r3k2-tp-own-team-teammate-add/entitled/prb',
     'r305-r4k1-db-row-write-tp/entitled/prb',
@@ -210,7 +207,6 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-wcc05settle-anchor-member-beside-error-tp/entitled/prb',
     'r305-wcc05settle-nested-shared-error-member-tp/entitled/prb',
     'r305-wcc06-partial-data-read-tp/entitled/prb',
-    'rbac-peer-veto-unrecorded-plane-b466473b3766-tp/priv/prb',
     'tenancy-anon-return-to-redirect-read-tp/read1/prb',
     'tenancy-anon-return-to-redirect-read-tp/read2/prb',
     'tenancy-prior-round-sibling-child-read-tp/setup/prb',
@@ -232,8 +228,6 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'wave2c-location-sibling-create-tp/read1/prb',
     'wave2c-location-sibling-create-tp/read2/prb',
     'wave5-l2-prg-query-small-int-third-tenant-denied-tp/owner_target/prb',
-    'wru-k2b-rbac-global-dominance-opaque-roles-tp/priv/prb',
-    'wru-k2b-rbac-scoped-dominance-opaque-roles-tp/priv/prb',
   ])
 
   const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)

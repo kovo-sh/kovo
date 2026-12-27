@@ -132,7 +132,7 @@ export async function dispatchExchange(
   return dispatchPreparedExchange(core, state, prepared)
 }
 
-/** The wire + record legs of one prepared hop under its round's quiesce admission (`kovo.http`, memberAlive). */
+/** The wire + record legs of one prepared hop under its round's quiesce admission (`kovo.http`). */
 export async function dispatchPreparedExchange(
   core: ProveHostCore,
   state: RoundState,

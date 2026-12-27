@@ -33,7 +33,6 @@ import {
   GUEST_ATOMS_STRIPPED_COUNTER,
   wireAuthCustodyPlane,
 } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
@@ -387,17 +386,6 @@ async function startRbacFixture(twin: RbacTwin) {
   disposers.push(() => rt.dispose())
   const out = await rt.kernel.runProofScript({
     oracle: 'intra_tenant_rbac',
-    rolePremise: {
-      kind: 'whitebox_guard',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'POST /docs/d1/edit',
-      file: 'src/routes/docs.ts',
-      line: 42,
-      symbol: 'docsRouter',
-      guardPattern: 'requireRole("admin")',
-      requiredRole: 'admin',
-      scope: 'target',
-    },
     script: PRG_WRITE,
   })
   return { out, wire, counters: rt.counters() }
@@ -421,8 +409,8 @@ const brief = (out: ProofScriptOutcome): string =>
 const guestEdits = (wire: readonly WireLine[]) =>
   wire.filter(w => w.actor === 'guest' && w.method === 'POST' && w.path.startsWith('/docs/'))
 
-describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearing denial', () => {
-  it('TP1 vulnerable: the guest-session control bounces to /login and the BFLA confirms', async () => {
+describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control and the role round it rides in', () => {
+  it('TP1 unguarded: the guest-session control bounces to /login and the edit is an open role policy', async () => {
     const { out, wire } = await startRbacFixture('vulnerable')
     const guest = guestEdits(wire)
     assert.ok(
@@ -433,13 +421,14 @@ describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearin
       guest.some(w => w.status === 302),
       JSON.stringify(guest),
     )
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
   it('clean twin: the member is denied 403, never confirms', async () => {
     const { out } = await startRbacFixture('denied')
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'probe_not_ok', brief(out))
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise', brief(out))
   })
 
   it('FP2a guest-session 403 (a cookieless client may edit): never a refusal, never confirms', async () => {
@@ -447,7 +436,7 @@ describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearin
     const guest = guestEdits(wire)
     assert.ok(guest.length > 0 && guest.every(w => w.status === 403), JSON.stringify(wire))
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'missing_anon_denied_control', brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
   it("FP2b the guest jar holds a persona's own session value: never credential-free, never confirms", async () => {
@@ -458,7 +447,7 @@ describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearin
       JSON.stringify(wire),
     )
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'missing_anon_denied_control', brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 })
 

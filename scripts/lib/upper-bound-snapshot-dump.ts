@@ -63,8 +63,6 @@ const sealedBy = (...settlements: ProveSettlementKind[]): CapsuleScope => ({
 const CAPSULE_SCOPE: Readonly<Record<PersistedKisOracle, CapsuleScope>> = {
   // Tenancy kernel (read / write / handle-squat rounds).
   tenancy_canary: sealedBy('tenancy'),
-  // RBAC kernel (`captureIntraTenantRbacSnapshot` persists `access_control`).
-  access_control: sealedBy('intra_tenant_rbac'),
   // Causal authz: tenancy write delta / canary-less write, RBAC transitions, protocol-state race, field-level disclosure,
   // browser execution (P2-2B-3: `browser_exec` settles only as a causal capsule).
   causal_authz: sealedBy(

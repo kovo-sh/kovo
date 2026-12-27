@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/resource-scoped-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts"
     ],
     "classes": [

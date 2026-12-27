@@ -13,10 +13,7 @@
  * undeclared role (`clinical_reviewer`, `maintainer`) is never dropped: it orders exactly when its witnesses show clean
  * asymmetric dominance. A persona handle's spelling never confers a rank.
  *
- * C108-W0: this host order only NOMINATES candidate pairs. A confirmation-side role order is a wire `RoleOrderWitness`
- * (`kernel/causal/role-order-witness.ts`, minting `RoleOrderProof`): global dominance needs the superior served on every
- * request the actor was served (no declared rank substitutes for that coverage), and an equal-tier peer needs explicit
- * own-object serves and third-object denials (two personas this port leaves unordered are never peers by default).
+ * C108-W0: this host order only NOMINATES candidate pairs; it never confirms a role boundary.
  */
 
 import type { PersonaPrivilege } from '../../../domain/persona.ts'
@@ -59,7 +56,7 @@ export function declaredPersonaRole(p: TypedPersonaPrivilege): string | null {
 export const holdsDeclaredPlatformScope = (p: TypedPersonaPrivilege): boolean =>
   declaredPersonaRole(p) === 'superadmin'
 
-/** One host-recorded same-tenant denial witness (`LiveDynamicDenialWitness`): owner 2xx where member was denied. */
+/** One host-recorded same-tenant denial witness (`LiveRoleDenialWitness`): owner 2xx where member was denied. */
 export interface PersonaDenialWitness {
   readonly tenant: string | null
   readonly origin: string
@@ -68,11 +65,6 @@ export interface PersonaDenialWitness {
   readonly ownerExchange: { readonly persona?: string | null }
   /** `status`: the member side's wire status (absent: unknown, ordered as a hard denial: fail closed). */
   readonly memberExchange: { readonly persona?: string | null; readonly status?: number }
-  /**
-   * Present on an UNPROVEN soft pair (both sides 2xx, emitted in both orientations by the ledger): never a denial, so
-   * it can neither establish nor veto dominance.
-   */
-  readonly softCorroboration?: readonly unknown[]
 }
 
 /**
@@ -83,29 +75,14 @@ export interface PersonaDenialWitness {
 const isDenialStatus = (status: number): boolean => status >= 300 && status < 500
 
 /**
- * A REAL denial witness, by explicit allowlist: no unproven soft-200 `softCorroboration` candidate (quarantined: it
- * neither orders personas nor counts toward a settlement's `denialWitnessCount`), AND a member side whose status is an
- * allowlisted denial (`isDenialStatus`) or unrecorded (unknown, ordered as a hard denial: fail closed, see
- * `PersonaDenialWitness.memberExchange`).
+ * A REAL denial witness, by explicit allowlist: a member side whose status is an allowlisted denial (`isDenialStatus`)
+ * or unrecorded (unknown, ordered as a hard denial: fail closed, see `PersonaDenialWitness.memberExchange`).
  */
-export const isDenialWitness = (
-  w: Pick<PersonaDenialWitness, 'softCorroboration' | 'memberExchange'>,
-): boolean =>
-  w.softCorroboration === undefined &&
-  (w.memberExchange.status === undefined || isDenialStatus(w.memberExchange.status))
-
-/**
- * DJ-SDR S2: a soft-200 pair the host PROVED (`assessSoftDenial` over the complete same-origin transcript, the member's
- * persona the only non-veto principal and the owner's the only replay one): it orders exactly like a hard denial.
- * `softVerified` names the differential's template skeleton and every corroborating exchange id.
- */
-export interface VerifiedSoftWitness extends Omit<PersonaDenialWitness, 'softCorroboration'> {
-  readonly softCorroboration?: undefined
-  readonly softVerified: { readonly skeleton: string; readonly corroboratingIds: readonly string[] }
-}
+export const isDenialWitness = (w: Pick<PersonaDenialWitness, 'memberExchange'>): boolean =>
+  w.memberExchange.status === undefined || isDenialStatus(w.memberExchange.status)
 
 /** A member side that was only redirected (3xx, no 401 / 403 / typed denial): a soft, context-dependent witness. */
-const isRedirectOnly = (w: Omit<PersonaDenialWitness, 'softCorroboration'>): boolean => {
+const isRedirectOnly = (w: PersonaDenialWitness): boolean => {
   const s = w.memberExchange.status
   return s !== undefined && s >= 300 && s < 400
 }
@@ -133,21 +110,18 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
  *      was denied on a route A never visited) never demotes A — only a direct A-denied / B-allowed pair (2) does;
  *   4. an undeclared side (never vetoes nor promotes by name): every operation B was witnessed exclusively allowed on,
  *      A was witnessed allowed on too (an unprobed horizontal capability of B never lets A dominate it).
- * Only REAL denial witnesses order: an unproven `softCorroboration` pair (no denial observed, recorded in both
- * orientations) is ignored entirely, so it can never cancel a real asymmetric denial pair via the (2) veto. A host
- * VERIFIED soft-200 pair (`verifiedSoftWitnesses`) is a real denial: it joins Rules 1-4 exactly like a hard witness
- * (it establishes, vetoes in reverse, is vetoed by a declared inversion, and counts toward coverage).
+ * Only REAL denial witnesses order ({@link isDenialWitness}): a pair whose member side is a 2xx observed no denial, so it
+ * can never cancel a real asymmetric denial pair via the (2) veto.
  */
 export function createPersonaRankPort(input: {
   readonly roleOf: (persona: string) => string | null
   /** The persona's configured role label as written (`null`: none); only splits a flat elevated ladder tier. */
   readonly rawRoleOf: (persona: string) => string | null
   readonly witnesses: readonly PersonaDenialWitness[]
-  readonly verifiedSoftWitnesses: readonly VerifiedSoftWitness[]
 }): PersonaRankPort {
   const pairKey = (tenant: string | null, a: string, b: string): string =>
     JSON.stringify([norm(tenant), norm(a), norm(b)])
-  const opKey = (w: Omit<PersonaDenialWitness, 'softCorroboration'>): string =>
+  const opKey = (w: PersonaDenialWitness): string =>
     JSON.stringify([norm(w.origin), w.method.trim().toUpperCase(), w.pathAndQuery])
   const holderKey = (tenant: string | null, persona: string): string =>
     JSON.stringify([norm(tenant), norm(persona)])
@@ -156,11 +130,7 @@ export function createPersonaRankPort(input: {
     forbidden = new Set<string>()
   /** Operations a persona was witnessed allowed on (as the 2xx side), keyed by tenant + persona. */
   const allowedOps = new Map<string, Set<string>>()
-  const ordering: readonly Omit<PersonaDenialWitness, 'softCorroboration'>[] = [
-    ...input.witnesses.filter(isDenialWitness),
-    ...input.verifiedSoftWitnesses,
-  ]
-  for (const w of ordering) {
+  for (const w of input.witnesses.filter(isDenialWitness)) {
     const owner = w.ownerExchange.persona,
       member = w.memberExchange.persona
     if (!owner || !member) continue

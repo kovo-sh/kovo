@@ -5,10 +5,8 @@
  "description": "R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity): an outranking owner 2xx read proves entity E pre-existed only when it addresses E's own REST resource (the probe's collection listing or item E) in the probe's origin. Here the owner first reads an UNRELATED resource collection whose record reuses primary id E, then the lower-role member creates E (named 201) and PATCHes it: a member editing its own record is no escalation and must fail closed with sibling_entity_not_bound_by_probe. A bare cross-resource primary-id collision must never clear the self-created veto. The tp clean twin (owner reads item E itself, no prior member write) must confirm.",
  "covers": {
   "files": [
-   "src/server/kernel/oracles/intra-tenant-rbac.ts",
-   "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-   "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
-  ],
+   "src/server/kernel/authz/wire-rbac-core.ts"
+ ],
   "classes": [
    "bfla",
    "authorization"

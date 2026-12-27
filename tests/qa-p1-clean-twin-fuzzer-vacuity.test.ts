@@ -143,12 +143,12 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
 
   test('proof 2: a lane is retired only once the kernel method that judges it is gone and it has no seed', () => {
     const corpus = loadAllCorpusSeeds()
-    const empty = { ...corpus, fieldMask: [], ownerDemotion: [], roleOrder: [] }
-    assert.throws(() => fuzzScopedSeeds(empty), /VACUOUS field-mask fuzz/)
-    const withoutRbac = {}
-    assert.ok(fuzzScopedSeeds(empty, withoutRbac).appliedCount > 0)
+    const empty = { ...corpus, dbCreate: [], plantedCredit: [], besideError: [] }
+    assert.throws(() => fuzzScopedSeeds(empty), /VACUOUS db-create fuzz/)
+    const withoutTenancy = {}
+    assert.ok(fuzzScopedSeeds(empty, withoutTenancy).appliedCount > 0)
     assert.throws(
-      () => fuzzScopedSeeds({ ...empty, lifecycle: [] }, withoutRbac),
+      () => fuzzScopedSeeds({ ...empty, lifecycle: [] }, withoutTenancy),
       /VACUOUS lifecycle/,
     )
   })

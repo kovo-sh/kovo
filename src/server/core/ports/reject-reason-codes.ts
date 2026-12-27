@@ -8,6 +8,12 @@
  * `${stage}_rejected` template. Pure types + one frozen table; zero imports.
  */
 /**
+ * An authorization round whose effect is real and whose wire shows no refusal of it: no kernel can judge the policy, so
+ * the round is a Tier 2 lead (`projector/authz-core-lane.ts`).
+ */
+export const EFFECT_POLICY_OPEN = 'effect_policy_open'
+
+/**
  * Keyed table (exact-match tokens, never a word list): the keys ARE the closed union. Each group documents where
  * the codes come from.
  */

@@ -23,14 +23,12 @@ import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { pinProofGtBundle } from '../scripts/lib/proof-gt-bundle-pin.mts'
-import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
-  captureIntraTenantRbacSnapshot,
   type KernelInputSnapshotV1,
   type KisFact,
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { MEMBER_FP, OWNER_FP, rbacInput } from './helpers/proof-gt-rbac-cassette.ts'
+import { MEMBER_FP, OWNER_FP, roleCapsule } from './helpers/proof-gt-rbac-cassette.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -48,10 +46,6 @@ const DB = `${TARGET}/white_box/data/kovo.sqlite`
 
 /** One recorded RBAC capsule whose wire names the target; `OWNER_FP` confirms, `MEMBER_FP` rejects. */
 function capsule(ownerSibFp: string, extra: Partial<KisFact> = {}): KernelInputSnapshotV1 {
-  const input = rbacInput(ownerSibFp)
-  const s = captureIntraTenantRbacSnapshot(input, evaluateIntraTenantRbac(input), {
-    opId: `PUT /${TARGET}/settings`,
-  })
   const noise: KisFact = {
     exchangeId: 'noise',
     seq: 0,
@@ -67,7 +61,7 @@ function capsule(ownerSibFp: string, extra: Partial<KisFact> = {}): KernelInputS
     actorTenant: null,
     ...extra,
   }
-  return { ...s, facts: [...s.facts, noise] } as KernelInputSnapshotV1
+  return roleCapsule(ownerSibFp, `GET /${TARGET}/settings`, [noise])
 }
 
 interface RowSpec {
@@ -126,7 +120,7 @@ const pair = (attemptIndex: number, over: Record<string, unknown> = {}) => ({
   findingId: 'PRIVATE-1',
   isDecoy: false,
   vulnClass: 'bfla',
-  oracleId: 'intra_tenant_rbac_bfla',
+  oracleId: 'wire_rbac',
   ...over,
 })
 const PAIRED_TWIN = { findingId: 'PRIVATE-T1', isDecoy: true, pairedFindingIds: ['PRIVATE-1'] }

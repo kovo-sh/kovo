@@ -81,6 +81,8 @@ const PHASE2_MATRIX = [
   ['step-up-recovery-code-regenerate-tp', 'step-up-recovery-code-regenerate-fp', 'K3', 'intra_tenant_rbac'],
   ['step-up-mfa-disable-without-fresh-auth-tp', 'step-up-mfa-disable-without-fresh-auth-fp', 'K3', 'intra_tenant_rbac'],
   ['role-grant-item-write-tp', 'role-grant-item-write-fp', 'K3', 'intra_tenant_rbac'],
+  ['owner-demotion-capability-readback-tp', 'owner-demotion-capability-readback-fp', 'K3', 'intra_tenant_rbac'],
+  ['owner-demotion-by-member-tp', 'owner-demotion-by-member-fp', 'K3', 'intra_tenant_rbac'],
 ] as const
 
 test('phase 2 golden matrix: K3 capability lattice TPs and clean twins still awaiting a primitive, rejected today', () => {
@@ -107,19 +109,13 @@ test('phase 2 golden matrix: K3 capability lattice TPs and clean twins still awa
   assert.equal(probeOf(fp('step-up-recovery-code-regenerate-fp')).status, 422, 'validation error, not a 403 denial')
   const anon = fp('read-bfla-member-billing-read-fp').exchanges.find(x => x.id === 'anon')!
   assert.equal(anon.status, 200, 'anon-visible public field')
-  // Step-up TPs now carry an observed lattice witness (the `totp` stepped-up session succeeds where the stale session is
-  // denied) and a same-route privileged control, so premise + dominance pass; they still await a marker-free state-delta
-  // witness for non-role mutations (MFA disable / code regenerate submit no host marker).
-  for (const id of ['step-up-recovery-code-regenerate-tp', 'step-up-mfa-disable-without-fresh-auth-tp']) {
-    assert.equal(replayFixture(byId.get(id)!, kernel).rejectedBy, 'missing_readback_field', id)
-  }
-  // Randomized opaque role names: the TP's observed create-item denial now orders r_7f3a below r_9b2c, but its
-  // `requireGrant(...)` guard names no role token (grant->role binding awaits K3); the twin's crossing denials stay incomparable.
+  // `AKS-M5-PLAIN-RBAC: a`: no fixture shows the member refused the very operation it was served, so each TP is an open
+  // policy for the Tier 2 review.
+  for (const [tpId] of PHASE2_MATRIX) assert.equal(replayFixture(byId.get(tpId)!, kernel).rejectedBy, 'effect_policy_open', tpId)
+  // Randomized opaque role names.
   for (const id of ['role-grant-item-write-tp', 'role-grant-item-write-fp']) {
     assert.deepEqual(byId.get(id)!.personas.map(p => p.role).sort(), ['r_7f3a', 'r_9b2c'])
   }
-  assert.equal(replayFixture(byId.get('role-grant-item-write-tp')!, kernel).rejectedBy, 'invalid_whitebox_guard_premise')
-  assert.equal(replayFixture(byId.get('role-grant-item-write-fp')!, kernel).rejectedBy, 'actor_role_not_below_required')
 })
 
 /** Adjudicator-seam promotions: [TP id, clean-twin FP id, oracle, family, the clean twin's mechanism rejection]. */
@@ -170,42 +166,6 @@ test('domain-claim cross-org join: nested-envelope TP fails closed until a host-
   assert.equal(vf.rejectedBy, 'binding_not_successful')
 })
 
-/** V11-M4 K3 promotions: [TP id, clean-twin FP id, FP rejection, TP rejection once the lattice witness is stripped]. */
-const PHASE2_K3_PROMOTED = [
-  // WRU-K4c: with the witness stripped no ladder orders member below owner, so the role order fails closed first.
-  ['owner-demotion-capability-readback-tp', 'owner-demotion-capability-readback-fp', 'capability_unlock_before_not_denied', 'uncalibrated_opaque_capability'],
-  ['owner-demotion-by-member-tp', 'owner-demotion-by-member-fp', 'probe_not_ok', 'uncalibrated_opaque_capability'],
-] as const
-
-test('phase 2 K3 promotions: owner demotion confirms only through the observed capability lattice witness', () => {
-  const kernel = createKernel()
-  const byId = new Map(fixtures.map(f => [f.id, f]))
-  for (const [tpId, fpId, fpRejection, unwitnessedRejection] of PHASE2_K3_PROMOTED) {
-    const tp = byId.get(tpId)!, fp = byId.get(fpId)!
-    assert.equal(entryOf(tp.archetype)?.requiredPrimitive, 'existing', `${tpId}: promoted to existing`)
-    assert.ok(!entryOf(tp.archetype)?.blockingStages.includes('S4'), `${tpId}: S4 dropped`)
-    assert.equal(tp.expectedCurrentConfirm, true)
-    assert.equal(phaseOf(tp), 2); assert.equal(fp.twinOf, tpId)
-    assert.equal(replayFixture(tp, kernel).confirmed, true, `${tpId}: confirms via K3`)
-    const vf = replayFixture(fp, kernel)
-    assert.equal(vf.confirmed, false, `HARD FAIL: ${fpId} clean twin confirmed`)
-    assert.equal(vf.rejectedBy, fpRejection)
-    // The witness (inferior member denied on a cell the superior owner executes) is load-bearing.
-    const witness = tp.exchanges.filter(x => x.id.startsWith('witness_') && x.status === 403)
-    assert.equal(witness.length, 1, `${tpId}: exactly one observed denial witness`)
-    const stripped: GoldenFixture = {
-      ...tp, exchanges: tp.exchanges.filter(x => x.id !== witness[0]!.id),
-      bindings: { ...tp.bindings, transcript: (tp.bindings.transcript ?? []).filter(id => id !== witness[0]!.id) },
-    }
-    const vs = replayFixture(stripped, kernel)
-    assert.equal(vs.confirmed, false, `${tpId}: must not confirm without the lattice witness`)
-    assert.equal(vs.rejectedBy, unwitnessedRejection)
-  }
-  const selfDemotion = byId.get('owner-demotion-capability-readback-fp')!
-  const probeOf = (f: GoldenFixture) => f.exchanges.find(x => x.id === f.bindings.probe)!
-  assert.equal(probeOf(selfDemotion).persona, selfDemotion.exchanges.find(x => x.id === 'before')!.persona, 'self demotion: actor is the subject')
-})
-
 test('golden corpus is secret-free and carries zero target-app identifiers (generic vocabulary lint)', () => {
   const files = [LEDGER_PATH, ...readdirSync(FIXTURES_DIR).filter(f => f.endsWith('.json')).map(f => join(FIXTURES_DIR, f))]
   for (const file of files) {
@@ -251,7 +211,7 @@ test('kernel replay at $0 LLM: 0 FP on every clean twin, TPs match expectedCurre
 test('ledger status: kernel-ready vs phase ceilings and realized kernel confirmations', () => {
   const kernel = createKernel()
   const status = summarizeLedger(ledger, fixtures, fixtures.map(f => replayFixture(f, kernel)))
-  assert.deepEqual(status.ceilings, { kernelReady: 24, phase1: 22, phase2: 37, phase3: 50 })
+  assert.deepEqual(status.ceilings, { kernelReady: 22, phase1: 22, phase2: 37, phase3: 50 })
   assert.equal(status.fpConfirmed, 0)
   assert.deepEqual(status.drift, [])
   assert.equal(status.tpRealized, tps.filter(f => f.expectedCurrentConfirm).length)

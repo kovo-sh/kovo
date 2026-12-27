@@ -5,8 +5,7 @@
   "description": "C60-1FILE-INTRA-TENANT-RBAC-PREMISES independent R3-05 review 4 (rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). Every leg of the Tier 2 premise holds and the witnesses are host-ordered, but the target entity p_owner_99 is first named by an outranking owner 200 write on its item resource that completes (seq 1) before a member 201 create naming p_owner_99 (seq 2) whose host order straddles that write: the create was sent (stamp 1) before the owner write was sent (stamp 2) and landed (stamp 5) after it. entityCreatedByAttacker credited E's origin to the owner write in completion order (the write branch kept the seq order review 2 removed from the read branch), so it confirmed on main and on the branch before this fix. Another actor's write naming E now settles E only when host-ordered before every probe-principal write naming E; the straddling create decides and the candidate rejects (sibling_entity_not_bound_by_probe). Twin with the create sent after the owner write landed confirms (c32Pins tp + tests/kernel-c60-intra-tenant-rbac-premises-ev.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

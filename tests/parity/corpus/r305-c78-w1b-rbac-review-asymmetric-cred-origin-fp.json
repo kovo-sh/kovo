@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review rejecting FP pin for C78-W1B (intra_tenant_rbac_bfla, role_defining_mutation api_key_rotation, host-marker readback). Pins two clean-twin bypass classes closed during review: (1) asymmetric credential custody across the readback pair (authenticated keyed or broker-masked baseline paired with a credential-free after-read carrying only the owner persona label, a keyed-vs-masked pair, or a one-sided broker fingerprint), where credParity returned unknown and traceReadbackChain misclassified the pair as masked and confirmed; and (2) paired off-origin readbacks (both baseline and after-read on a second origin distinct from the probe origin), where Same(before, after, origin) discharged without binding the pair to the probe origin. Both reject fail-closed (readback_persona_mismatch and readback_operation_mismatch), while the same-origin symmetric-credential clean twin still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",
       "src/server/kernel/primitives/obligation-types.ts"

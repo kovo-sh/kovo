@@ -90,9 +90,6 @@
     "ConfirmedPremise": {
       "ownerFile": "src/server/kernel/causal/premise-chain.ts"
     },
-    "RoleOrderProof": {
-      "ownerFile": "src/server/kernel/causal/role-order-witness.ts"
-    },
     "NonEmptyString": {
       "ownerFile": "src/server/kernel/causal/wire-effect-witness.ts"
     },

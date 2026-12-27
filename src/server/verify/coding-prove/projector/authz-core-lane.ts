@@ -6,15 +6,13 @@
  *  - the core confirms: that witnessed verdict settles the round;
  *  - the effect is real but the wire proves no policy: the round is `effect_policy_open`, and names what is missing. It is
  *    never a confirmation, whatever the preparation's settlement said; the round's lead stays open for the Tier 2 review;
- *  - the projector found no refusal to build a core's input from, and the settlement is a confirmation the RBAC kernel
- *    rests on the prober's own refusals of this operation in another framing: no core ran, so that confirmation stands;
  *  - the round is unjudged (a read that may disprove its claim got no answer), or retargets to a fresh peer proof: no core
  *    reads it;
  *  - the core refuses, the round is no claim of it, or its universe is unattested: the settlement stands verbatim.
  */
+import { EFFECT_POLICY_OPEN } from '../../../core/ports/reject-reason-codes.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
 import type { BoundKernel, WitnessedAuthzOutcome } from '../../../kernel/index.ts'
-import type { SameHandlerReadFramingPremise } from '../../../kernel/support/rbac-wire-read-premise.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   captureAuthzEffectSnapshot,
@@ -43,9 +41,6 @@ export type AuthzCoreFamily = 'authz_effect' | 'wire_rbac'
  * grant that explains the access reaches the state-pollution scan only through these.
  */
 type PriorRunReader = () => readonly PriorRunGrant[]
-
-/** The reject code of a round whose effect is real and whose policy only the source can settle. */
-export const EFFECT_POLICY_OPEN = 'effect_policy_open'
 
 /** A core over one built input: its evaluation on the kernel facade, and the capsule of that very input. */
 interface CoreJudge {
@@ -113,19 +108,6 @@ const policyOpen = (
   hint: `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows the effect but no refusal of this operation, so the source decides who may do this. ${standing.hint ?? ''}`.trim(),
 })
 
-const READ_FRAMING: SameHandlerReadFramingPremise['kind'] = 'same_handler_read_framing'
-
-/**
- * Whether the RBAC kernel confirmed `standing` from the prober's refusals, on both sides of the probe, of the same
- * operation without the probe's added header or query pair. The `wire_rbac` projector pairs refusals by spelling alone, so
- * it reads such a round as never refused. A confirmation on any other premise holds no refusal of this operation.
- */
-function restsOnFramingRefusal({ confirmed, receipt }: RoundExecutionResult): boolean {
-  const evidence = receipt?.['evidence']
-  if (!confirmed || typeof evidence !== 'object' || evidence === null) return false
-  return 'premiseKind' in evidence && evidence.premiseKind === READ_FRAMING
-}
-
 /**
  * The round as its family's AuthZ core settles it (see the module doc). `standing` is the family's own settlement, every
  * evaluation of which is on `pass`: a pass of its own, so the lane joins it to the round's `buffer` or drops it whole.
@@ -163,9 +145,7 @@ export function settleOnAuthzCore(
       count(`not_applicable.${reading.reason}`)
       return keep()
     case 'effect_policy_open':
-      if (!restsOnFramingRefusal(standing)) return opened(reading.reason)
-      count('framing_refusal_kept')
-      return keep()
+      return opened(reading.reason)
     case 'input':
       break
     default:

@@ -5,10 +5,8 @@
   "description": "A member creates a project in its own organization collection (a collection members may write) with no role premise.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
-      "src/server/kernel/primitives/missing-control-unsat.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/primitives/missing-control-unsat.ts"
     ],
     "classes": [
       "bfla",

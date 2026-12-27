@@ -329,7 +329,7 @@ describe('2. blind case file', () => {
     assert.match(text, /^contract: access_control\/unspecified$/m)
     assert.match(
       text,
-      new RegExp(`^operation: POST ${ROTATE_TEMPLATE.replace(/[{}]/g, '\\$&')}#`, 'm'),
+      new RegExp(`^operation: POST ${ROTATE_TEMPLATE.replace(/[{}]/g, '\\$&')}$`, 'm'),
     )
     assert.match(text, /^actor: persona=P\d config_tenant=T1$/m)
     assert.match(text, /^counterparty: none$/m)

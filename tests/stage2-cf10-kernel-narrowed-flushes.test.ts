@@ -31,16 +31,10 @@ import {
   type CausalProofRequest,
   type CausalRejectCode,
 } from '../src/server/kernel/index.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { withWireText } from './helpers/wire-text-fixtures.ts'
 
 const corpus = (id: string) =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'))
@@ -343,178 +337,11 @@ describe('S1-RK4: in-window inert grant-object read', () => {
 })
 
 describe('S1-RK5: bodyless 204 probe media-type reference', () => {
-  const O = 'http://127.0.0.1'
-  const member = {
-    actorPersona: 'org-a:member',
-    actorTenant: 'org-a',
-    actorRole: 'member',
-    requestHeaders: { cookie: 'sid=cf10-member' },
-  }
-  const owner = {
-    actorPersona: 'org-a:owner',
-    actorTenant: 'org-a',
-    actorRole: 'owner',
-    requestHeaders: { cookie: 'sid=cf10-owner' },
-  }
-  const anonA = { actorPersona: null, actorTenant: null, actorRole: null, requestHeaders: {} }
-  type Ex = IntraTenantRbacExchange
-  const ex = (o: Omit<Ex, 'origin'>): Ex => withWireText({ origin: O, ...o })
-  const LIST = '/api/orgs/org-a/environments/env_1/webhooks'
-  const ITEM = `${LIST}/wh_0`
-  const JSON_CT = { 'content-type': 'application/json' }
-  const HTML_CT = { 'content-type': 'text/html; charset=utf-8' }
-  const html = {
-    responseJson: undefined,
-    responseBody: '<html><body>Access denied</body></html>',
-    responseHeaders: HTML_CT,
-  }
-  /** A privileged `DELETE` answered `200` JSON: the probe's sealed same-operation, same-object reference. */
-  const REF: Partial<Ex> = {
-    status: 200,
-    responseJson: { deleted: true },
-    responseBody: '{"deleted":true}',
-    responseHeaders: { 'content-type': 'application/json; charset=utf-8' },
-  }
-  /**
-   * Member `DELETE` of one webhook (bodyless `204`), the owner's privileged control `priv`, an anon control, and the
-   * owner's pre-delete `GET` of the same webhook (`before`: a same-target reference once it states a media type).
-   */
-  function run(anon: Partial<Ex>, priv: Partial<Ex> = {}, before: Partial<Ex> = {}) {
-    const del = { method: 'DELETE', path: ITEM }
-    return evaluateIntraTenantRbac({
-      probeExchange: ex({
-        ...member,
-        ...del,
-        exchangeId: 'probe',
-        seq: 7,
-        status: 204,
-        responseBody: '',
-      }),
-      premise: {
-        kind: 'dynamic_sibling_denial',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: `DELETE ${ITEM}`,
-        requiredRole: 'owner',
-        scope: 'collection_read_gate',
-        ownerSibId: 'owner_list',
-        memberSibId: 'member_list',
-        memberAliveId: 'member_alive',
-        sibEffectRank: 0,
-        probeEffectRank: 2,
-        sharedScopeIds: ['env_1'],
-        actorSubject: 'u_member3',
-        actorCustody: ['member@example.test'],
-      },
-      privilegedControlExchange: ex({
-        ...owner,
-        ...del,
-        exchangeId: 'priv',
-        seq: 4,
-        status: 204,
-        responseBody: '',
-        ...priv,
-      }),
-      beforeReadExchange: ex({
-        ...owner,
-        ...{ exchangeId: 'before', seq: 5, method: 'GET', path: ITEM, status: 200 },
-        responseJson: { id: 'wh_0', label: 'owner-set' },
-        ...before,
-      }),
-      afterReadExchange: ex({
-        ...owner,
-        ...{ exchangeId: 'after', seq: 8, method: 'GET', path: ITEM, status: 404 },
-        responseJson: { error: 'not_found' },
-      }),
-      anonExchanges: [
-        ex({
-          ...anonA,
-          ...del,
-          exchangeId: 'anon',
-          seq: 6,
-          status: 401,
-          responseJson: { error: 'unauthorized' },
-          responseHeaders: JSON_CT,
-          ...anon,
-        }),
-      ],
-      transcript: [
-        ex({
-          ...owner,
-          ...{ exchangeId: 'owner_list', seq: 1, method: 'GET', path: LIST, status: 200 },
-          responseJson: { items: [{ id: 'wh_0', label: 'seed' }] },
-        }),
-        ex({
-          ...member,
-          ...{ exchangeId: 'member_list', seq: 2, method: 'GET', path: LIST, status: 403 },
-          responseJson: { error: 'forbidden' },
-        }),
-        ex({
-          ...member,
-          ...{ exchangeId: 'member_alive', seq: 3, method: 'GET', path: '/api/me', status: 200 },
-          responseJson: { id: 'u_member3', role: 'member', email: 'member@example.test' },
-        }),
-      ],
-      targetTenant: 'org-a',
-    })
-  }
-  const FORBIDDEN = { status: 403, responseJson: { error: 'forbidden' } }
-  const NOT_FOUND = { status: 404, responseJson: { error: 'not_found' } }
-  const noAnonControl = (v: ReturnType<typeof run>) => {
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'missing_anon_denied_control', v.reason)
-  }
-
-  it('TP: a JSON 401 / 403 / 404 anon control matches the 204 probe through its sealed JSON 2xx reference', () => {
-    for (const anon of [{}, FORBIDDEN, NOT_FOUND]) {
-      const v = run(anon, REF)
-      assert.equal(v.confirmed, true, `${JSON.stringify(anon)}: ${v.rejectedBy} ${v.reason}`)
-    }
-    // Neither side states a media type: parity holds without a reference (unchanged).
-    const bare = run({ responseHeaders: {} })
-    assert.equal(bare.confirmed, true, `${bare.rejectedBy} ${bare.reason}`)
-  })
-
-  it('clean twin: an HTML edge 401 / 403 mismatches the JSON reference and stays rejected', () => {
-    noAnonControl(run(html, REF))
-    noAnonControl(run({ ...html, status: 403 }, REF))
-  })
-
-  it('clean twin: with no sealed non-empty same-operation 2xx a typed JSON denial fails closed', () => {
-    for (const anon of [{}, FORBIDDEN, NOT_FOUND]) noAnonControl(run(anon))
-    // An empty-bodied 2xx is no media reference.
-    noAnonControl(run(FORBIDDEN, { status: 200, responseBody: '', responseHeaders: JSON_CT }))
-  })
-
-  // CF-10 follow-up: a REST `DELETE` answered `204` never serves a non-empty `DELETE` 2xx; its resource states its media
-  // type on a same-target `GET` (any method on the byte-exact wire target and origin).
-  const JSON_GET = { responseHeaders: JSON_CT }
-  it('TP: a JSON 401 / 403 / 404 anon control matches the 204 probe through a same-target JSON GET 200', () => {
-    for (const anon of [{}, FORBIDDEN, NOT_FOUND]) {
-      const v = run(anon, {}, JSON_GET)
-      assert.equal(v.confirmed, true, `${JSON.stringify(anon)}: ${v.rejectedBy} ${v.reason}`)
-    }
-  })
-
-  it('clean twin: an HTML edge 401 / 403 mismatches the same-target JSON GET reference', () => {
-    noAnonControl(run(html, {}, JSON_GET))
-    noAnonControl(run({ ...html, status: 403 }, {}, JSON_GET))
-  })
-
-  it('clean twin: same-target 2xx references that disagree on media type fail closed', () => {
-    const htmlPriv = { ...REF, ...html, status: 200 }
-    for (const anon of [{}, FORBIDDEN, NOT_FOUND]) {
-      // A same-operation HTML 200 beside a same-target JSON GET 200.
-      noAnonControl(run(anon, htmlPriv, JSON_GET))
-      // A same-operation JSON 200 beside a same-target HTML GET 200.
-      noAnonControl(run(anon, REF, { responseHeaders: HTML_CT }))
-    }
-  })
-
   it('FP corpus pin: a 204 probe vs a text/html edge 401 stays rejected', () => {
     const id = 'r305-stage2-cf10-rbac-204-html-edge-401-fp'
     const pin = corpus(id)
     assert.equal(pin.expected.confirmed, false)
-    assert.equal(signature(id), 'intra_tenant_rbac_bfla/missing_anon_denied_control')
+    assert.equal(signature(id), 'wire_rbac/effect_policy_open')
     const at = (k: string) => pin.exchanges.find((e: { id: string }) => e.id === k)
     assert.equal(at('probe').status, 204)
     assert.equal(at('anon').responseHeaders['content-type'], 'text/html; charset=utf-8')

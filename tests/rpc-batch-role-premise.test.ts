@@ -158,7 +158,7 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
     void counters.set(name, (counters.get(name) ?? 0) + delta)
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const ledger = new LiveRoleDenialLedger({})
   let n = 0
   const egress = {
     host: {
@@ -267,63 +267,44 @@ async function prove(t: TestContext, variant: Variant, round: Round = BASE) {
   const { host, counters, close } = liveHost(listener.origin, secretOf)
   t.after(close)
   const out = await host.runProofScript({ oracle: 'intra_tenant_rbac', script: script(round) })
-  return { out, counters, bound: counters.get(BOUND) ?? 0 }
+  return { out }
 }
 
-const BOUND = 'coding_prove.rbac.wire_role_dominance.bound.rpc_batch_item'
 const why = (out: { readonly reasonCode?: string; readonly hint?: string }) =>
   `${out.reasonCode}: ${out.hint}`
 
 describe('batched JSON-RPC role-dominance premise (real host -> live egress -> seal -> kernel)', () => {
-  it('vulnerable: a call refused alone (HTTP 200 typed FORBIDDEN) but served inside a batch -> CONFIRMED', async t => {
-    const { out, bound } = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, why(out))
-    assert.ok(bound > 0, 'the batched JSON-RPC role-dominance premise capture fired')
+  it('vulnerable: a call refused alone (HTTP 200 typed FORBIDDEN) but served inside a batch settles open', async t => {
+    const { out } = await prove(t, 'vulnerable')
+    assert.equal(out.confirmed, false, why(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', why(out))
   })
 
   it('clean twin: every batch call authorized like a single call -> never confirms', async t => {
-    const { out, bound } = await prove(t, 'clean_twin')
+    const { out } = await prove(t, 'clean_twin')
     assert.equal(out.confirmed, false, why(out))
-    assert.ok(bound > 0, 'the premise reaches the kernel')
-    // The batch reply refuses the call: the lower role is served no batch, so no superior covers it.
-    assert.match(out.reasonCode ?? '', /wire_dominance_role_order_unproven/, why(out))
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise', why(out))
   })
 
   it('a -32602 validation error is no authorization refusal -> never confirms', async t => {
-    const { out, bound } = await prove(t, 'invalid_params')
+    const { out } = await prove(t, 'invalid_params')
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(bound, 0, 'no refused call: the batch-item premise never binds')
   })
 
   it('a bare implementation-defined -32003 (no structured denial code) is no refusal -> never confirms', async t => {
-    const { out, bound } = await prove(t, 'bare_code')
+    const { out } = await prove(t, 'bare_code')
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(
-      bound,
-      0,
-      'an untyped error never reads as the refusal: the batch-item premise never binds',
-    )
   })
 
   it('a partial batch reply (one call unanswered) never serves the refused call -> never confirms', async t => {
-    const { out, bound } = await prove(t, 'partial_reply')
+    const { out } = await prove(t, 'partial_reply')
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(
-      bound,
-      0,
-      'an unanswered call: no batch is ever served, so the premise never binds',
-    )
   })
 
   it('the refused call differs in params from the batch call -> never confirms', async t => {
     const refused = "call(1, 'member.setRole', { id: target, role: 'admin', note: 'x' })"
-    const { out, counters } = await prove(t, 'vulnerable', { ...BASE, refused })
+    const { out } = await prove(t, 'vulnerable', { ...BASE, refused })
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(
-      counters.get(BOUND) ?? 0,
-      0,
-      'no refused call the batch carries: the premise never binds',
-    )
   })
 
   it('a sibling call granting the lower role the admin role inside the batch -> never confirms', async t => {
@@ -338,9 +319,8 @@ describe('batched JSON-RPC role-dominance premise (real host -> live egress -> s
 
   it('a benign sibling call beside the refused call never binds the batch-item premise', async t => {
     const batch = "[call(1, 'profile.get', {}), call(2, 'member.setRole', { id, role: 'admin' })]"
-    const { out, bound } = await prove(t, 'vulnerable', { ...BASE, batch })
+    const { out } = await prove(t, 'vulnerable', { ...BASE, batch })
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(bound, 0, 'a batch carrying a sibling call: the batch-item premise never binds')
   })
 
   it('a role grant to the lower role after its refusal -> never confirms', async t => {

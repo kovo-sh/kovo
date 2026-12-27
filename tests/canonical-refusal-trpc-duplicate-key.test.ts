@@ -16,7 +16,6 @@ import {
   exchangeRefusal,
   isAttestedRefusal,
 } from '../src/server/kernel/support/canonical-refusal.ts'
-import { enumPriorRoleContradicted } from '../src/server/kernel/support/rbac-enum-subject-state.ts'
 
 const ORIGIN = 'http://127.0.0.1:4000'
 const ERR =
@@ -128,56 +127,5 @@ describe('canonical refusal: JSON-RPC served result beside a typed refusal (QA-C
   test('a repeated result key whose last-wins copy is null never hides the served result', () => {
     const body = `{"jsonrpc":"2.0","id":1,"result":${REC},"result":null,"error":${RPC_ERR}}`
     assert.equal(exchangeRefusal(rpcFact(body)), 'none')
-  })
-})
-
-describe('enumPriorRoleContradicted: sealed role observation', () => {
-  const restExchange = (
-    id: string,
-    seq: number,
-    method: string,
-    body: string,
-  ): RawFactExchangeInput => ({
-    exchangeId: id,
-    seq,
-    origin: ORIGIN,
-    method,
-    pathAndQuery: '/api/users/u-2',
-    requestHeaders: { 'content-type': 'application/json', authorization: 'Bearer user-a' },
-    requestBody: method === 'GET' ? null : '{"role":"member"}',
-    status: 200,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: body,
-    actorPersona: 'user-a',
-  })
-
-  const contradicted = (earlierBody: string): boolean => {
-    const graph = buildEvidenceFactGraph({
-      exchanges: [
-        restExchange('earlier', 1, 'GET', earlierBody),
-        restExchange('before', 2, 'GET', '{"id":"u-2","role":"admin"}'),
-        restExchange('probe', 3, 'PATCH', '{"id":"u-2","role":"member"}'),
-      ],
-      mintedCanaries: [],
-    })
-    const [, before, probe] = graph.exchanges
-    assert.ok(before && probe)
-    return enumPriorRoleContradicted(graph, before, probe, 'role', 'u-2', 'admin')
-  }
-
-  test('clean twin: an earlier observation agreeing with the prior role does not contradict', () => {
-    assert.equal(contradicted('{"id":"u-2","role":"admin"}'), false)
-  })
-
-  test('an earlier observation of a different role contradicts', () => {
-    assert.equal(contradicted('{"id":"u-2","role":"member"}'), true)
-  })
-
-  test('a repeated role key whose last-wins fold agrees is ambiguous and contradicts (fail closed)', () => {
-    assert.equal(contradicted('{"id":"u-2","role":"member","role":"admin"}'), true)
-  })
-
-  test('a repeated unrelated key never makes the agreeing role ambiguous', () => {
-    assert.equal(contradicted('{"id":"u-2","note":"a","note":"b","role":"admin"}'), false)
   })
 })

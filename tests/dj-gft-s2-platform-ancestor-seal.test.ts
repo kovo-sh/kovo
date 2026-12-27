@@ -133,7 +133,6 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
       kind: 'bound',
       onTenancyCanaryEvaluated: (input, verdict, bindingLedger, runGrantCustody) =>
         void tapped.push({ input, verdict, capsuleMeta: { bindingLedger, runGrantCustody } }),
-      onRbacKernel: unexpected('rbac'),
       onProjectorSettled: unexpected('projector'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: unexpected('scenario'),

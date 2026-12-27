@@ -5,8 +5,7 @@
   "description": "DISTILLED-V8-ENTITY-CREATED-TXCRED independent R3-05 rejecting FP pin (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). Every transcript exchange is broker-scrubbed (no credential headers; only the host credentialFingerprint). Target entity p_owner_99 is first minted by a 201 create carrying the probe principal's own fingerprint but recorded under an alias persona label (distinct canonicalActor), sent and landed before any outranking owner read of p_owner_99. Pre-fix, entityCreatedByAttacker keyed byProbe on header-only credKey ('' after scrubbing), so the alias create was attributed to another actor and the candidate confirmed. entityCreatedByAttacker now resolves credentials via buildTxCredMap(ctx) and treats any transcript copy sharing the probe's credential id or fingerprint as the probe principal, so it rejects (sibling_entity_not_bound_by_probe). Twin: the broker-scrubbed outranking owner listing host-ordered before every probe-principal write settles pre-existence under its distinct fingerprint and confirms (c32Pins tp + tests/kernel-dv8-entity-created-txcred.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

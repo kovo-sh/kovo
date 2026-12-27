@@ -5,7 +5,7 @@
   "description": "EXP-B4 R3-05 rejecting FP (intra_tenant_rbac_bfla): a valid host-bound declared_policy premise never substitutes for wire proof. A clean-twin 403 probe and an empty / unchanged readback must reject. b4Pins carry the oracle-level FP variants plus the confirming twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

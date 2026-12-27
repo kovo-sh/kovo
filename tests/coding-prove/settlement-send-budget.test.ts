@@ -1,24 +1,18 @@
 /**
  * Rung 1 (`$0`, 127.0.0.1): a settlement send is budgeted by the settlement phase, never by what the ended script phase
- * left. A script that spent all but 1 ms of its round still gets its RBAC witness read answered by a 50 ms target and its
- * throttled hop paced; during the script phase both stay bounded by the round clock.
+ * left. A script that spent all but 1 ms of its round still gets its throttled hop paced; during the script phase the hop
+ * stays bounded by the round clock.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { BrokerThrottled } from '../../src/server/boundary/transport/broker-types.ts'
-import { framingHeadersOf } from '../../src/server/core/http/framing-headers.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { PROOF_ROUND_IO } from '../../src/server/verify/coding-prove/prove-explore.ts'
 import { sendThroughThrottle } from '../../src/server/verify/coding-prove/prove-hop-throttle.ts'
 import { buildProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
-import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
-import {
-  brokeredReadRequest,
-  sendWithinBudget,
-} from '../../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import {
   effectiveRoundSignal,
   runHostSettlementPhase,
@@ -76,19 +70,6 @@ async function spentRound(t: TestContext) {
   )
   state.clock.arm(TIMEOUT_MS, () => assert.fail('the script phase must not expire'))
   await runtime.advance(TIMEOUT_MS - 1)
-  const port = memberAliveProbeOf(core, state)
-  if (port.kind !== 'bound') return assert.fail(port.kind)
-  const readAlive = () =>
-    sendWithinBudget(
-      port.send,
-      brokeredReadRequest({
-        origin,
-        pathAndQuery: '/api/me',
-        framingHeaders: framingHeadersOf({}, () => false),
-        credKey: 'member',
-        timeoutMs: port.budgetMs(),
-      }),
-    )
   const settle = <T>(run: () => Promise<T>): Promise<T> => {
     state.clock.end()
     const clock = armSettlementClock({
@@ -116,27 +97,10 @@ async function spentRound(t: TestContext) {
     await runtime.advance(elapsedMs)
     return answered
   }
-  return { runtime, port, state, readAlive, settle, throttledHop }
+  return { state, settle, throttledHop }
 }
 
 describe('settlement sends spend the settlement phase budget', () => {
-  it('an RBAC witness read is answered, on what the settlement phase has left', async t => {
-    const { runtime, port, readAlive, settle } = await spentRound(t)
-    await settle(async () => {
-      assert.equal(port.budgetMs(), TIMEOUT_MS)
-      assert.equal((await readAlive()).kind, 'sent')
-      await runtime.advance(2_000)
-      assert.equal(port.budgetMs(), TIMEOUT_MS - 2_000)
-    })
-  })
-
-  it('the script phase keeps its own remaining budget', async t => {
-    const { port, state, readAlive } = await spentRound(t)
-    assert.equal(port.budgetMs(), 1)
-    assert.equal((await readAlive()).kind, 'budget_exhausted')
-    state.clock.end()
-  })
-
   it('a throttle is waited out only when the running phase covers it', async t => {
     const round = await spentRound(t)
     assert.equal(await round.throttledHop(2_000, 0), 'deferred')

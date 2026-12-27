@@ -189,7 +189,7 @@ const DELETE = planted(
   `await kovo.prove({ setup: made, observe: own, probe: () => kovo.http('bob', { method: 'DELETE', url }) })`,
 )
 
-describe('flagless kovo.prove confirms each AuthZ class through its own route', () => {
+describe('flagless kovo.prove settles each AuthZ class through its own route', () => {
   it('read: a cross-tenant read', async () => {
     assertConfirmed(await prove({}, READ), 'cross_tenant_read')
   })
@@ -223,16 +223,15 @@ describe('flagless kovo.prove confirms each AuthZ class through its own route', 
     assertConfirmed(r, 'cross_tenant_read')
   })
 
-  it('RBAC: the role-restriction witness is sent before the probe and the member delete confirms', async () => {
+  it('RBAC: a member delete nobody was refused is an open role policy', async () => {
     const r = await prove({ managerListing: true }, RBAC)
-    assertConfirmed(r, 'intra_tenant_rbac')
-    const probe = r.wire.findIndex(w => w.who === 'dan' && w.method === 'DELETE')
-    const witness = r.wire.findIndex(w => w.who === 'dan' && w.path === '/api/items')
-    assert.ok(witness >= 0 && witness < probe, dump(r))
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.oracle, 'intra_tenant_rbac', dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   })
 })
 
-// R3-05 D1: a denied collection listing licenses only a durable delete; the manager's control disposes a fresh twin.
+/** The manager's control disposes a fresh twin; the member deletes the other item. */
 const RBAC = `
   const twin = (await (await kovo.http('boss', { method: 'POST', url: '/api/items', json: { title: 'twin' } })).json()).id
   const made = await (await kovo.http('boss', { method: 'POST', url: '/api/items', json: { title: 'first' } })).json()

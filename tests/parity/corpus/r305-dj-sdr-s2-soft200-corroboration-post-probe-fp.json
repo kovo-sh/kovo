@@ -5,10 +5,7 @@
   "description": "DJ-SDR S2 CE-10 clean twin: the second refusal operation (export) is recorded only AFTER the probe. Corroboration that the probe precedes never orders its sender (`soft_denial_corroboration_post_probe`), so the wire order stays silent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/rbac-wire-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

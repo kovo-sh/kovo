@@ -5,7 +5,7 @@
   "description": "A member renames the org (whitebox guard premise with no declared role-defining effect) and an unrelated sibling route (audit logs) flips 403 -> 200. A 403 on a different route cannot prove the probe changed capability; the kernel rejects capability_unlock_effect_unbound.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

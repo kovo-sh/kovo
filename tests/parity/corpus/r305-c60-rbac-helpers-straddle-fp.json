@@ -6,8 +6,7 @@
   "description": "C60-1FILE-INTRA-TENANT-RBAC-HELPERS rejecting FP (intra_tenant_rbac_bfla, role_defining_mutation enum readback). org_a_member PATCHes /api/orgs/org-a/members/mem_a1 with role=owner; the afterRead is the member's own field-only PATCH on the same member, and the readbacks show member -> owner. The afterRead's raw wire body straddles two readings of one key: it repeats displayName, first the privileged value owner, then Alice B. A last-wins pre-parsed fold shows only Alice B., so isBenignFieldOnlyPatch judged the afterRead a benign, privilege-free write (confirmed before C60) although the readback itself may carry the privileged write. The sealed EvidenceView never decodes a repeated JSON key, so the afterRead's writes are unseen and the candidate rejects with after_read_patch_not_benign. The single-key clean twin confirms; a pre-parsed-only (lossy) afterRead body rejects: tests/kernel-c60-rbac-helpers-ev.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

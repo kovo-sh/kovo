@@ -53,7 +53,11 @@ export const COUNCIL_OWNERSHIP_RULES: readonly CouncilOwnershipRule[] = [
   {
     council: 'c108-cutover',
     branch: 'agents/c108-cutover',
-    rejectCodes: ['missing_role_restriction_premise', 'intervening_share_or_grant'],
+    rejectCodes: [
+      'effect_policy_open',
+      'missing_role_restriction_premise',
+      'intervening_share_or_grant',
+    ],
   },
 ]
 

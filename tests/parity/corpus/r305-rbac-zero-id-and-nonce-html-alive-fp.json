@@ -5,9 +5,8 @@
  "description": "R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity; FIX-C10V9-RBAC-SERIAL-ID-AND-HTML-ALIVE): single positive serial digits (1-9) now bind as entity ids, but a zero id (0) and a one-char non-digit id never do, and an id-free HTML memberAlive anchors the actor only as a custody-anchored 2-read stable differential with the actor own record bound elsewhere. A single read, or reads whose only per-read difference is a CSRF nonce, never anchor. Each fp pin must fail closed with sibling_entity_not_bound_by_probe; the tp clean twins (entity 7; stable differential HTML alive) must confirm.",
  "covers": {
   "files": [
-   "src/server/kernel/oracles/intra-tenant-rbac.ts",
-   "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
-  ],
+   "src/server/kernel/authz/wire-rbac-core.ts"
+ ],
   "classes": [
    "bfla",
    "authorization"

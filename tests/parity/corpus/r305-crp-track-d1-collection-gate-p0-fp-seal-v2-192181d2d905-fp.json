@@ -6,9 +6,7 @@
   "description": "Independent R3-05 round-1 reviewer rejecting FP pin (Track D1, intra_tenant_rbac_bfla, collection_read_gate): the strongest tested variant of the D1 open-field clean twin. A member's ID-free collection listing is refused while the owner's lists two items; the attested member then performs a non-DELETE REST field write on a listed non-self item and is served 2xx, with an owner before/after listing readback showing the benign canary. The premise inflates probeEffectRank to the durable-delete rank on that non-DELETE method. A denied full-collection listing proves no item-write ACL, and a model-declared rank never substitutes for the wire method, so validateDynamicSiblingDenial must reject (sibling_not_collection_read_gate) before any readback is credited.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

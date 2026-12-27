@@ -29,7 +29,6 @@ import {
   createKernel,
   witnessAuthzVerdict,
   type AuthzFacadeVerdict,
-  type CounterfactualPremiseTelemetry,
   type SelfRoleGrantVerdict,
 } from '../src/server/kernel/index.ts'
 import type {
@@ -67,7 +66,6 @@ export function tierIsolationTypeChecks(
   judged: PolicyCorroboratedVerdict<V>,
   suspected: WireHitUnboundCandidate,
   facade: AuthzFacadeVerdict<SelfRoleGrantVerdict>,
-  replay: CounterfactualPremiseTelemetry,
 ): void {
   // @ts-expect-error Tier 2 Judged never stands in for a Tier 1 kernel confirmation.
   const fromJudged: KernelConfirmedVerdict<V> = judged
@@ -79,14 +77,12 @@ export function tierIsolationTypeChecks(
   const judgedExit: PolicyCorroboratedVerdict<V>['ciExitPolicy'] = 2
   // @ts-expect-error The suspected tier's CI exit policy is locked to `0` at compile time.
   const suspectedExit: WireHitUnboundCandidate['ciExitPolicy'] = 2
-  // @ts-expect-error A counterfactual premise replay is telemetry: it has no `confirmed` verdict to persist.
-  const replayed: boolean = replay.confirmed
   // A confirmed authz facade result narrows to the Tier 1 witness.
   if (facade.confirmed) {
     const witnessed: KernelConfirmedVerdict<SelfRoleGrantVerdict> = facade
     void witnessed
   }
-  void [fromJudged, fromSuspected, fromRaw, judgedExit, suspectedExit, replayed]
+  void [fromJudged, fromSuspected, fromRaw, judgedExit, suspectedExit]
 }
 
 type JudgedStoreInput = Parameters<
@@ -181,16 +177,14 @@ describe('authz facade witness (Tier 1 Proven)', () => {
     assert.throws(() => witnessAuthzVerdict(thenable, 'test.thenable'), /thenable/)
   })
 
-  it('binds all 6 authz / RLS facades plus the non-minting counterfactual replay', () => {
+  it('binds all 5 authz / RLS facades', () => {
     const kernel = createKernel()
     for (const name of [
       'evaluateTenancyCanary',
-      'evaluateIntraTenantRbac',
       'evaluateSelfRoleGrant',
       'evaluateResourceScopedRbac',
       'evaluateSameTenantRefusedThenDone',
       'evaluateFieldScopeRls',
-      'replayCounterfactualPremise',
     ] as const) {
       assert.equal(typeof kernel[name], 'function', name)
     }

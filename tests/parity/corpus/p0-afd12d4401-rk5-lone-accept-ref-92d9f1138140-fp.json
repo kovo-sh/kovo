@@ -7,7 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/evidence-binding.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

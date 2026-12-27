@@ -5,7 +5,7 @@
   "description": "EXP-UC-G2-MULTIKEY-ENVELOPE R3-05 rejecting FP (intra_tenant_rbac_bfla): a member PATCH answered 403 carrying the host marker under settings.banner; the server never commits the field but the multi-key afterRead envelope gains a newly added rejected-request object echoing the submitted value. Multi-key descent only follows keys that are plain objects in both reads (<= 4 hops, never arrays) and needs the readback field to name exactly one key in each read. g2Pins: newly added sibling object, pre-existing sibling shadow record, array element (all reject probe_not_ok) plus a confirming committed 403 twin inside a multi-key envelope.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

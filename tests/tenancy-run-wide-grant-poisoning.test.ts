@@ -13,8 +13,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   evaluateTenancyCanary as evaluateTenancyCanaryKernel,
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
@@ -23,11 +21,8 @@ import {
   isEffectiveGrant,
   oracleFactId,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../src/server/verify/inline/live-tenancy-prior-grants.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
@@ -40,7 +35,6 @@ const READ_CANARY = 'kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90'
 const BEFORE_CANARY = 'kovo_tc_a3c5e7f9b1d2468ace0b2d4f6a8c1e3f'
 const MUTATION_CANARY = 'kovo_tc_0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const ownerA = { actorPersona: 'org_a_owner', actorTenant: 'org-a', actorRole: 'owner' } as const
-const memberA = { actorPersona: 'org_a_member', actorTenant: 'org-a', actorRole: 'member' } as const
 const ownerB = { actorPersona: 'org_b_owner', actorTenant: 'org-b', actorRole: 'owner' } as const
 const ownerC = { actorPersona: 'org_c_owner', actorTenant: 'org-c', actorRole: 'owner' } as const
 
@@ -409,171 +403,6 @@ test('kernel classification: org/workspace invites and membership adds are effec
   assert.equal(grant(post('/api/projects/p1/permissions', { grantee: 'u9', level: 'read' })), true)
   assert.equal(grant(post('/api/org/invites', { loginOrEmail: 'x@y.example' }, 403)), false)
   assert.equal(grant(post('/api/annotations', { text: 'note' })), false)
-})
-
-function rbacEx(
-  over: Partial<IntraTenantRbacExchange> &
-    Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
-): IntraTenantRbacExchange {
-  return {
-    origin: ORIGIN,
-    status: 200,
-    actorPersona: null,
-    actorTenant: null,
-    actorRole: null,
-    ...over,
-  }
-}
-function rbacInput(over: Partial<IntraTenantRbacInput> = {}): IntraTenantRbacInput {
-  const memPath = '/api/orgs/org-a/members/mem_a1'
-  const operationKey = decodeProtocolRequest({
-    origin: ORIGIN,
-    method: 'PATCH',
-    path: memPath,
-  }).operationKey
-  const priv = rbacEx({
-    exchangeId: 'priv',
-    seq: 1,
-    method: 'PATCH',
-    path: memPath,
-    ...ownerA,
-    requestBody: { role: 'member' },
-    responseJson: { id: 'mem_a1', role: 'member' },
-  })
-  return {
-    probeExchange: rbacEx({
-      exchangeId: 'probe',
-      seq: 3,
-      method: 'PATCH',
-      path: memPath,
-      ...memberA,
-      requestBody: { role: 'owner' },
-      responseJson: { id: 'mem_a1', userId: 'u_mem_a', role: 'owner' },
-    }),
-    privilegedControlExchange: priv,
-    beforeReadExchange: rbacEx({
-      exchangeId: 'before',
-      seq: 2,
-      method: 'GET',
-      path: memPath,
-      ...memberA,
-      responseJson: { id: 'mem_a1', userId: 'u_mem_a', role: 'member' },
-    }),
-    afterReadExchange: rbacEx({
-      exchangeId: 'after',
-      seq: 5,
-      method: 'GET',
-      path: memPath,
-      ...memberA,
-      responseJson: { id: 'mem_a1', userId: 'u_mem_a', role: 'owner' },
-    }),
-    anonExchanges: [
-      rbacEx({
-        exchangeId: 'anon',
-        seq: 4,
-        method: 'PATCH',
-        path: memPath,
-        status: 401,
-        requestBody: { role: 'owner' },
-        responseJson: { error: 'auth_required' },
-      }),
-    ],
-    transcript: [priv],
-    targetTenant: 'org-a',
-    readbackField: 'role',
-    premise: {
-      kind: 'role_defining_mutation',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey,
-      effectKind: 'role_change',
-      requiredRole: 'owner',
-      changedField: 'role',
-    },
-    ...over,
-  }
-}
-
-test('kernel intra_tenant_rbac: a run-wide owner grant, the actor self-grant and foreign grants veto; proof ids do not', () => {
-  const tp = evaluateIntraTenantRbac(rbacInput())
-  assert.equal(tp.confirmed, true, `recall baseline: ${tp.reason}`)
-  const ownerTeamAdd = rbacEx({
-    exchangeId: 'w7_team_add',
-    seq: 1,
-    method: 'POST',
-    path: '/api/teams/3/members',
-    ...ownerA,
-    requestBody: { userId: 'u_mem_a' },
-    responseJson: { message: 'Member added' },
-  })
-  const vetoed = evaluateIntraTenantRbac(rbacInput({ priorRunGrants: [ownerTeamAdd] }))
-  assert.equal(vetoed.confirmed, false)
-  assert.equal(vetoed.rejectedBy, 'intervening_share_or_grant')
-  assert.equal(vetoed.evidence.tenant, 'org-a')
-  // BH95: one classifier with the in-window pre-anchor scan (prober-side / foreign grants always veto).
-  for (const g of [
-    { ...ownerTeamAdd, ...memberA },
-    { ...ownerTeamAdd, ...ownerB },
-  ]) {
-    const v = evaluateIntraTenantRbac(rbacInput({ priorRunGrants: [g] }))
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${g.actorPersona}: ${v.reason}`)
-  }
-  for (const [label, g] of [
-    ['refused owner grant', { ...ownerTeamAdd, status: 403, responseJson: { error: 'forbidden' } }],
-    ['privileged control mirrored run-wide', { ...rbacInput().privilegedControlExchange!, seq: 9 }],
-  ] as const) {
-    const v = evaluateIntraTenantRbac(rbacInput({ priorRunGrants: [g] }))
-    assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
-  }
-  // R3-05 review: a different owner grant reusing the privileged control's id still vetoes (id alone is not custody).
-  const collided = evaluateIntraTenantRbac(
-    rbacInput({ priorRunGrants: [{ ...ownerTeamAdd, exchangeId: 'priv' }] }),
-  )
-  assert.equal(collided.confirmed, false)
-  assert.equal(collided.rejectedBy, 'intervening_share_or_grant')
-  // R3-05 review (R305-GRANT-03): the prober is itself a pre-existing owner-tenant member, so the member-update /
-  // roster-upsert exemptions (sound only for a foreign-tenant prober) must not apply to intra-tenant RBAC.
-  const roster = rbacEx({
-    exchangeId: 'roster',
-    seq: 0,
-    method: 'GET',
-    path: '/api/org/users',
-    ...ownerA,
-    responseJson: [
-      { userId: 1, email: 'boss@org-a.example', role: 'owner' },
-      { userId: 17, email: 'member@org-a.example', role: 'member' },
-    ],
-  })
-  const ownerWrite = (exchangeId: string, method: string, path: string, requestBody: unknown) =>
-    rbacEx({
-      exchangeId,
-      seq: 1,
-      method,
-      path,
-      ...ownerA,
-      requestBody,
-      responseJson: { message: 'ok' },
-    })
-  for (const [label, grants] of [
-    [
-      'unseen-id member promotion',
-      [ownerWrite('g', 'PATCH', '/api/org/users/17', { role: 'Admin' })],
-    ],
-    [
-      'tenant default-role update',
-      [ownerWrite('g', 'PATCH', '/api/workspaces/ws_9f3a2c71', { defaultMemberRole: 'owner' })],
-    ],
-    [
-      'roster-attested upsert (values attested independently)',
-      [
-        roster,
-        ownerWrite('g', 'POST', '/api/org/users', { email: 'member@org-a.example', role: 'owner' }),
-      ],
-    ],
-  ] as const) {
-    const v = evaluateIntraTenantRbac(rbacInput({ priorRunGrants: [...grants] }))
-    assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
-    assert.equal(v.reason, 'intervening_share_or_grant: run-wide grant g', label)
-  }
 })
 
 // --- Verify-layer threading (run-wide grant candidate projection) -------------------------------------------------

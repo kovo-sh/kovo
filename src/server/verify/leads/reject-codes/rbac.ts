@@ -1,7 +1,9 @@
 import type { WireRbacRejectCode } from '../../../kernel/authz/wire-rbac-core.ts'
-import type { IntraTenantRbacRejectCode } from '../../../kernel/oracles/intra-tenant-rbac-primitives.ts'
 import type { ResourceScopedRbacRejectCode } from '../../../kernel/oracles/resource-scoped-rbac.ts'
-import type { RefusedThenDoneRemovalRejectCode } from '../../../kernel/oracles/same-tenant-refused-then-done.ts'
+import type {
+  RefusedThenDoneRemovalRejectCode,
+  RefusedThenDoneRoleRejectCode,
+} from '../../../kernel/oracles/same-tenant-refused-then-done.ts'
 import type { SharedRejectCode } from './shared.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
@@ -218,9 +220,9 @@ const KERNEL = {
 } as const satisfies Record<
   Exclude<
     | ResourceScopedRbacRejectCode
-    | IntraTenantRbacRejectCode
     | WireRbacRejectCode
-    | RefusedThenDoneRemovalRejectCode,
+    | RefusedThenDoneRemovalRejectCode
+    | RefusedThenDoneRoleRejectCode,
     SharedRejectCode | keyof typeof REFUTED
   >,
   NonRefutedRejectClass
@@ -228,7 +230,7 @@ const KERNEL = {
   Record<string, NonRefutedRejectClass>
 
 /**
- * `intra_tenant_rbac` oracle reject codes (`kernel/oracles/intra-tenant-rbac*.ts`) plus the C59-M2
+ * Same-tenant role reject codes: the retired `intra_tenant_rbac` lattice's (only recorded rounds still carry them), the C59-M2
  * `resource_scoped_rbac` oracle (`kernel/oracles/resource-scoped-rbac.ts`) and the AuthZ kernel's wire RBAC core
  * (`kernel/authz/wire-rbac-core.ts`).
  */

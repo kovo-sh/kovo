@@ -27,19 +27,17 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { attestHostVerifiedPremise } from '../src/server/core/host-verified-premise.ts'
-import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   kovoRunRouteOf,
   parseKovoRunCommand,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { BrowserSinkCustody } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import '../src/server/storage/oob-relay.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import { BINDING, browserBinding } from './helpers/brokered-visit-driver.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 import {
@@ -94,11 +92,6 @@ interface VulnClass {
   readonly oracle: string
   /** The oracle contract flags of the flagged run (a flagless run names no oracle, so it takes none). */
   readonly flags: readonly string[]
-  /** The host-attested premise of the class over `protocol`: host custody, so it never depends on the CLI flags. */
-  readonly premise: (
-    protocol: WireProtocol,
-    origin: string,
-  ) => Pick<ProofScriptInput, 'rolePremise'>
   readonly script: string
   /** The kernel's typed refusal of the clean twin (strict 0.0% FP: never a confirmation). */
   readonly cleanReject: RegExp
@@ -108,7 +101,6 @@ const IDOR: VulnClass = {
   name: 'cross-tenant IDOR',
   oracle: 'cross_tenant_read',
   flags: ['--mode', 'read'],
-  premise: () => ({}),
   script: `
   const canary = kovo.mint('victimCanary')
   const created = await call('alice', 'record.create', { note: canary })
@@ -127,19 +119,6 @@ const RBAC: VulnClass = {
   name: 'RBAC escalation',
   oracle: 'intra_tenant_rbac',
   flags: [],
-  premise: (protocol, origin) => ({
-    rolePremise: {
-      kind: 'whitebox_guard',
-      hostVerified: attestHostVerifiedPremise('test_fixture'),
-      operationKey: decodeProtocolRequest({ origin, ...protocol.updateWire }).operationKey,
-      file: 'src/records/update.ts',
-      line: 12,
-      symbol: 'updateRecord',
-      guardPattern: 'requireRole("admin")',
-      requiredRole: 'admin',
-      scope: 'target',
-    },
-  }),
   script: `
   await call('admin', 'audit.list', {})
   await call('alice', 'audit.list', {})
@@ -161,7 +140,6 @@ const STORED_XSS: VulnClass = {
   name: 'stored XSS',
   oracle: 'xss_stored',
   flags: [],
-  premise: () => ({}),
   script: `
   const n = kovo.mint('browserExecNonce')
   const benign = await idOf(await call('alice', 'comment.create', { text: 'plain benign comment' }))
@@ -177,7 +155,6 @@ const SSRF: VulnClass = {
   name: 'SSRF',
   oracle: 'oob_custody',
   flags: [],
-  premise: () => ({}),
   script: `
   const preview = async url => {
     const res = await call('alice', 'preview.create', { url })
@@ -230,12 +207,20 @@ async function proveCell(
   const argv = route === 'flagged' ? ['--oracle', cls.oracle, ...cls.flags] : []
   const { kind, input } = kovoRunInput(argv, script)
   assert.equal(kind, route === 'flagged' ? 'prove_oracle' : 'prove_inline')
-  const out = await host.runProofScript({ ...input, ...cls.premise(protocol, origin) })
+  const out = await kis.prove(host, input)
   const custodies = kis.rows.flatMap(row => {
     const found = findKey(kis.read(row), 'sinkCustody')
     return found === undefined ? [] : [found as BrowserSinkCustody]
   })
-  return { out, oobEvents: factLog.listOobEvents().length, custodies }
+  const leads = createWireLeadAccumulator()
+  for (const row of kis.rows) {
+    const snapshot = kis.read(row)
+    if (snapshot !== null) leads.add({ id: row.id, snapshot })
+  }
+  return {
+    ...{ out, custodies, oobEvents: factLog.listOobEvents().length },
+    leads: leads.select([]).leads.map(l => l.oracle),
+  }
 }
 
 /** The first value under `key` anywhere in `node` (a KIS capsule's sealed causal request). */
@@ -270,11 +255,9 @@ const judgedCustody = (c: BrowserSinkCustody) => ({
 /**
  * Recall gaps the matrix found: the production chain fails these vulnerable cells closed (0 FP still holds) with the
  * pinned typed rejection, never a confirmation. Shrink-only: a fix flips the pin, then its row is deleted.
- *   - tRPC batch RBAC: the RBAC write readback binds no marker field through the `?batch=1` array envelope (an unbatched
- *     tRPC readback binds and confirms);
- *   - JSON-RPC RBAC: a `200` + `error` refusal of the admin-only witness is no capability-lattice denial (GraphQL's
- *     `200` + `errors` is), so the member is never ordered below the admin;
- *   - WebSocket: a `101` conversation is never a served setup (IDOR), lattice cell (RBAC) or control twin (SSRF), and a
+ *   - RBAC on every protocol (`AKS-M5-PLAIN-RBAC: a`): no arm shows the member refused the very update it was served, so the
+ *     wire leaves the policy open and the round is a Tier 2 lead;
+ *   - WebSocket: a `101` conversation is never a served setup (IDOR) or control twin (SSRF), and a
  *     `kovo.ws` frame is never a stored write the browser sink settles (XSS).
  *
  * `clean` says what the clean twin's rejection shows: `guard` (the class's own `cleanReject`, as in every closed cell) or
@@ -285,10 +268,11 @@ interface RecallGap {
   readonly clean: 'guard' | 'same_gap'
 }
 const RECALL_GAPS: ReadonlyMap<string, RecallGap> = new Map<string, RecallGap>([
-  ['tRPC batch x RBAC escalation', { reason: 'missing_readback_field', clean: 'guard' }],
-  ['JSON-RPC 2.0 x RBAC escalation', { reason: 'uncalibrated_opaque_capability', clean: 'guard' }],
+  ...PROTOCOLS.map((p): [string, RecallGap] => [
+    `${p.name} x RBAC escalation`,
+    { reason: 'effect_policy_open', clean: 'guard' },
+  ]),
   ['WebSocket x cross-tenant IDOR', { reason: 'setup_rejected_non2xx', clean: 'same_gap' }],
-  ['WebSocket x RBAC escalation', { reason: 'uncalibrated_opaque_capability', clean: 'guard' }],
   ['WebSocket x stored XSS', { reason: 'browser_exec_stored_write_missing', clean: 'same_gap' }],
   ['WebSocket x SSRF', { reason: 'control_twin_unserved', clean: 'same_gap' }],
 ])
@@ -348,8 +332,10 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
         })
       else
         it(`${cell}: recall gap, the vulnerable app fails closed as ${gap.reason}`, async t => {
-          for (const { out } of Object.values(await both(t, 'vulnerable'))) {
+          for (const { out, leads } of Object.values(await both(t, 'vulnerable'))) {
             assert.equal(out.confirmed, false, JSON.stringify(out))
+            if (cls === RBAC && protocol.name !== 'WebSocket')
+              assert.deepEqual(leads, ['access_control'], 'the open policy is a Tier 2 lead')
             assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
           }
         })

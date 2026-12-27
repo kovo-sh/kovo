@@ -30,7 +30,8 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { PREMISE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { tenancySnapshot } from './helpers/tenancy-kis-fixture.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
@@ -154,11 +155,8 @@ test('wire selector settlement (real Store): leads persist the KIS row id + miss
 })
 
 test('counterfactual diff: deterministic sorted opId samples, total tuple comparator, bounded maxSnapshots', () => {
-  // Recorded-but-unverified role premise: `bindHostRolePremise` alone unlocks it.
-  const base = {
-    ...strippedSnapshot(),
-    policyPremise: { ...PREMISE, hostVerified: false },
-  } as KernelInputSnapshotV1
+  // A probe recorded without its tenant: `backfillTenantRef` alone unlocks it.
+  const base = tenancySnapshot({ probeTenant: null })
   const ops = ['POST /z', 'POST /a', 'POST /m', 'POST /c', 'POST /y', 'POST /b', 'POST /k']
   const snaps = ops.map(opId => ({ ...base, opId }))
   const forward = analyzeCounterfactuals(snaps)
@@ -196,10 +194,7 @@ test('counterfactual diff: deterministic sorted opId samples, total tuple compar
 test('kovo-why CLI (real process): --max-snapshots bounds the analysis and reports skippedOverBudget', () => {
   const { dir, data, store, runA } = storeHarness()
   try {
-    const base = {
-      ...strippedSnapshot(),
-      policyPremise: { ...PREMISE, hostVerified: false },
-    } as KernelInputSnapshotV1
+    const base = tenancySnapshot({ probeTenant: null })
     for (const opId of ['POST /a', 'POST /b', 'POST /c'])
       assert.ok(saveKernelInputSnapshot(store, { ...base, opId }, { runId: runA }).saved)
     store.close()

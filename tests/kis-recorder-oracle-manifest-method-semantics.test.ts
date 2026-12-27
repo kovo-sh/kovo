@@ -9,7 +9,7 @@ import {
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
-  hydrateIntraTenantRbacInput,
+  hydrateTenancyCanaryInput,
   type KernelInputSnapshotV1,
   type KisStoreLike,
   recordKernelCall,
@@ -94,12 +94,12 @@ test('KernelCallRecorder: nested Map / Set / bytes round-trip through JSON; tag-
   assert.throws(() => recordKernelCall(cyclic), TypeError)
 })
 
-const LEGACY_RBAC_SNAPSHOT: KernelInputSnapshotV1 = {
+const LEGACY_SNAPSHOT: KernelInputSnapshotV1 = {
   schemaVersion: 1,
-  oracle: 'access_control',
+  oracle: 'tenancy_canary',
   opId: 'POST /api/items',
   outcome: 'rejected',
-  reasonCode: 'missing_privileged_control',
+  reasonCode: 'unauth_probe_not_credential_free',
   failedStage: null,
   facts: [
     {
@@ -138,20 +138,20 @@ const LEGACY_RBAC_SNAPSHOT: KernelInputSnapshotV1 = {
   policyPremise: null,
   verdict: {
     confirmed: false,
-    reasonCode: 'missing_privileged_control',
-    rejectedBy: 'missing_privileged_control',
-    reason: 'no privileged control',
+    reasonCode: 'unauth_probe_not_credential_free',
+    rejectedBy: 'unauth_probe_not_credential_free',
+    reason: 'credentialed anonymous replay',
   },
 }
 
 test('KernelCallRecorder: legacy (uncodec-stamped) snapshot rows parse and hydrate unchanged', () => {
-  const parsed = parseKernelInputSnapshot(JSON.stringify(LEGACY_RBAC_SNAPSHOT))
+  const parsed = parseKernelInputSnapshot(JSON.stringify(LEGACY_SNAPSHOT))
   // An unstamped (pre-W1) capsule decodes each identity-less fact as the version-gated `legacy_pre_w1` marker.
   assert.deepEqual(parsed, {
-    ...LEGACY_RBAC_SNAPSHOT,
-    facts: LEGACY_RBAC_SNAPSHOT.facts.map(f => ({ ...f, armIdentity: { kind: 'legacy_pre_w1' } })),
+    ...LEGACY_SNAPSHOT,
+    facts: LEGACY_SNAPSHOT.facts.map(f => ({ ...f, armIdentity: { kind: 'legacy_pre_w1' } })),
   })
-  const input = hydrateIntraTenantRbacInput(parsed!)
+  const input = hydrateTenancyCanaryInput(parsed!)
   assert.equal(input.probeExchange.exchangeId, 'ex_probe')
   assert.deepEqual(
     input.anonExchanges?.map(e => e.exchangeId),
@@ -162,9 +162,8 @@ test('KernelCallRecorder: legacy (uncodec-stamped) snapshot rows parse and hydra
     undefined,
     'null transcript claim stays absent (fail-closed signal)',
   )
-  assert.equal(input.targetTenant, 'org_a')
   assert.equal(
-    parseKernelInputSnapshot(JSON.stringify({ ...LEGACY_RBAC_SNAPSHOT, codec: 'kis-tagged/v999' })),
+    parseKernelInputSnapshot(JSON.stringify({ ...LEGACY_SNAPSHOT, codec: 'kis-tagged/v999' })),
     null,
   )
 })
@@ -199,16 +198,16 @@ test('KernelCallRecorder: persisted capsules keep Map / Set request values, sani
   const store = memoryStore()
   const credential = 'kis-recorder-secret-value-9f3c'
   const snapshot: KernelInputSnapshotV1 = {
-    ...LEGACY_RBAC_SNAPSHOT,
+    ...LEGACY_SNAPSHOT,
     facts: [
       {
-        ...LEGACY_RBAC_SNAPSHOT.facts[0]!,
+        ...LEGACY_SNAPSHOT.facts[0]!,
         requestBody: new Map<string, unknown>([
           ['password', credential],
           ['labels', new Set(['l1', 'l2'])],
         ]),
       },
-      LEGACY_RBAC_SNAPSHOT.facts[1]!,
+      LEGACY_SNAPSHOT.facts[1]!,
     ],
   }
   const saved = saveKernelInputSnapshot(store, snapshot, { runId: 'run_c' })
@@ -225,7 +224,7 @@ test('KernelCallRecorder: persisted capsules keep Map / Set request values, sani
   assert.match(String(body.get('password')), /^kis-fp-/)
   assert.deepEqual(body.get('labels'), new Set(['l1', 'l2']))
   assert.deepEqual(parsed.facts[1], {
-    ...LEGACY_RBAC_SNAPSHOT.facts[1],
+    ...LEGACY_SNAPSHOT.facts[1],
     armIdentity: { kind: 'legacy_pre_w1' },
   })
 

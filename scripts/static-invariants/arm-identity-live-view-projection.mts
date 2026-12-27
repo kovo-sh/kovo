@@ -18,9 +18,7 @@ const PROVE_DIR = 'src/server/verify/coding-prove'
 /** The live exchange-view mappers that hand fact-log exchanges to kernel oracles. */
 const LIVE_VIEW_MAPPERS: readonly string[] = [
   `${PROVE_DIR}/prove-fact-exchange-views.ts`,
-  `${PROVE_DIR}/choreography/families/rbac.choreography.ts`,
   `${PROVE_DIR}/prove-derived-copy-plan.ts`,
-  `${PROVE_DIR}/prove-round-envelope.ts`,
 ]
 /** The settlements cut over to the sealed round envelope. */
 const ENVELOPE_SETTLEMENTS: readonly string[] = [
@@ -97,27 +95,18 @@ const CLEAN_VIEWS =
   '  const fact = log.getExchange(ex.exchangeId)\n' +
   '  return { exchangeId: ex.exchangeId, wireAuthCustody: plane(fact), armIdentity: recordedArmIdentityOf(fact) }\n' +
   '})\n'
-const CLEAN_RBAC =
-  'export interface Deps { readonly sealEnvelope: () => ProofRoundEnvelope }\n' +
-  'const planes = f => ({ wireAuthCustody: f.wireAuthCustody, armIdentity: f.armIdentity })\n' +
-  'export const toKernel = ex => ({ ...toRbacExchange(ex), ...planes(factOf(ex.exchangeId)) })\n'
 const CLEAN_ROUND_VIEW =
   'export const roundKernelView = (log, planeOf) => ex => ({\n' +
   '  ...toTenancyExchange(ex),\n' +
   '  wireAuthCustody: planeOf(ex.exchangeId),\n' +
   '  armIdentity: recordedArmIdentityOf(log.getExchange(ex.exchangeId)),\n' +
   '})\n'
-const CLEAN_ENVELOPE =
-  'export const planesOf = (core, id) => ({\n' +
-  '  wireAuthCustody: factLogWireAuthCustody(core, id),\n' +
-  '  armIdentity: factLogArmIdentity(core, id),\n' +
-  '})\n'
 const CLEAN_SOURCE = 'export interface Source { readonly round: ProofRoundEnvelope }\n'
 
 export const invariant: RepoInvariant = {
   id: 'arm-identity-live-view-projection',
   description:
-    'live exchange-view mappers (round fact exchanges, RBAC toKernel, tenancy roundKernelView) project the sealed ' +
+    'live exchange-view mappers (round fact exchanges, tenancy roundKernelView) project the sealed ' +
     'armIdentity beside wireAuthCustody, and the envelope settlements declare no per-exchange lookup of a sealed fact',
   check(ctx) {
     return [
@@ -128,9 +117,8 @@ export const invariant: RepoInvariant = {
   fixtures: {
     clean: {
       [LIVE_VIEW_MAPPERS[0]!]: CLEAN_VIEWS,
-      [LIVE_VIEW_MAPPERS[1]!]: CLEAN_RBAC,
-      [LIVE_VIEW_MAPPERS[2]!]: CLEAN_ROUND_VIEW,
-      [LIVE_VIEW_MAPPERS[3]!]: CLEAN_ENVELOPE,
+      [LIVE_VIEW_MAPPERS[1]!]: CLEAN_ROUND_VIEW,
+      [ENVELOPE_SETTLEMENTS[0]!]: CLEAN_SOURCE,
       [ENVELOPE_SETTLEMENTS[1]!]: CLEAN_SOURCE,
       [ENVELOPE_SETTLEMENTS[2]!]: CLEAN_SOURCE,
       [ENVELOPE_SETTLEMENTS[3]!]: CLEAN_SOURCE,
@@ -141,15 +129,12 @@ export const invariant: RepoInvariant = {
         ', armIdentity: recordedArmIdentityOf(fact)',
         '',
       ),
-      // The mapper projects custody through its own literal and never the identity.
-      [LIVE_VIEW_MAPPERS[1]!]:
-        'export const toKernel = ex => ({ ...toRbacExchange(ex), wireAuthCustody: factOf(ex.exchangeId).wireAuthCustody })\n',
       // The tenancy round view stamps custody and drops the identity.
-      [LIVE_VIEW_MAPPERS[2]!]: CLEAN_ROUND_VIEW.replace(
+      [LIVE_VIEW_MAPPERS[1]!]: CLEAN_ROUND_VIEW.replace(
         '  armIdentity: recordedArmIdentityOf(log.getExchange(ex.exchangeId)),\n',
         '',
       ),
-      [LIVE_VIEW_MAPPERS[3]!]: CLEAN_ENVELOPE,
+      [ENVELOPE_SETTLEMENTS[0]!]: CLEAN_SOURCE,
       // The callback shape this rule retired.
       [ENVELOPE_SETTLEMENTS[1]!]:
         'export interface Source { readonly hostOrder: (id: string) => HostOrderFields }\n',

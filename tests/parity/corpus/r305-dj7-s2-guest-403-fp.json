@@ -8,7 +8,7 @@
     "files": [
       "src/server/kernel/support/anon-replay-refusal.ts",
       "src/server/kernel/support/evidence-binding-types.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

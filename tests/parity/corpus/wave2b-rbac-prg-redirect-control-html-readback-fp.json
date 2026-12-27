@@ -6,8 +6,7 @@
   "description": "WAVE2B intra_tenant_rbac (declared_policy write). A Post/Redirect/Get member form write answers 303 to the show page; the privileged control must show the higher role succeeding on its own wire (host-ok 2xx). A 3xx control is never credited, even when status- and Location-identical to the probe (6dd26071bc31). A text/html readback never confirms (R3-05 kernel-r305-fix-p0-kernel-r3-4c043473bbdf-p0-9468a8d24d: a rendered page binds no marker to the probed record). Clean twin (this case): the member is denied with the same redirect and the admin readback never shows the marker, so the kernel must reject. rbacSnapshotPins replay host kernel-input snapshots: the former HTML-readback TP (2xx control, now markup_readback_unbound), the no-marker clean twin, a control whose Location differs from the probe, an auth-redirect control, a marker already on the before page, and a marker off the cited DOM leaf.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-markup-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

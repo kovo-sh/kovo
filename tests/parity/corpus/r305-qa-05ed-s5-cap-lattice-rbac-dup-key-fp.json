@@ -6,7 +6,7 @@
   "description": "R3-05 rejecting pin for QA-05ED S5 (capability-lattice / intra-tenant RBAC settlement last-wins `responseJson`). A member PATCHes its own membership role to owner; the before read shows `member`, and the after read's JSON text repeats the `role` key: its first copy still reads `member`, its last copy `owner`. A last-wins JSON.parse fold handed the enum-role readback only `owner`, so the settlement read a member -> owner escalation. A repeated key whose readings differ has no single sealed reading: the readback binds no role and the oracle rejects (enum_role_not_observed).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts"
     ],
     "classes": [

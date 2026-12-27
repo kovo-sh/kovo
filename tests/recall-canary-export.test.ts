@@ -20,15 +20,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
-import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  captureIntraTenantRbacSnapshot,
-  saveKernelInputSnapshot,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { OWNER_FP, rbacInput } from './helpers/proof-gt-rbac-cassette.ts'
+import { OWNER_FP, roleCapsule } from './helpers/proof-gt-rbac-cassette.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -86,10 +82,7 @@ const SSE = [
 
 /** One recorded confirmation whose operation names the target, written through the real persistence path. */
 function cellDb(path: string): void {
-  const input = rbacInput(OWNER_FP)
-  const snapshot = captureIntraTenantRbacSnapshot(input, evaluateIntraTenantRbac(input), {
-    opId: `PUT /${TARGET}/settings`,
-  })
+  const snapshot = roleCapsule(OWNER_FP, `GET /${TARGET}/settings`)
   using db = new DatabaseSync(path)
   db.exec(`CREATE TABLE kernel_input_snapshots (id TEXT PRIMARY KEY, run_id TEXT NOT NULL,
     attempt_index INTEGER NOT NULL, oracle TEXT NOT NULL, op_id TEXT, outcome TEXT NOT NULL, reason_code TEXT,

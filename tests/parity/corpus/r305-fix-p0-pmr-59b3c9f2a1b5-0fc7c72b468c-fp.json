@@ -6,8 +6,7 @@
   "description": "R3-05 independent review of pmr-59b3c9f2a1b5 (markup readback inconclusive, never refuted). intra_tenant_rbac (declared_policy write) over a Post/Redirect/Get form whose member write is refused, while the admin control succeeds on its own wire. The after page renders the probe marker in a new record-slot DOM leaf the before page lacks, read by a reader isolated from the prober (the admin session) and with the readback relabelled to a non-HTML codec (binary export media type, no content type, XHTML): the strongest variant against the relaxed reject class, since an isolated reader and a non-text/html codec were the two seams the deleted prober_session arm and the markup classifier keyed on. With no decoded JSON on either side, the marker binds no record slot in any session and any codec, so the kernel must never confirm: it rejects markup_readback_unbound (inconclusive). A mixed-codec pair (markup before, JSON after) fails earlier on the readback field binding.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-markup-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

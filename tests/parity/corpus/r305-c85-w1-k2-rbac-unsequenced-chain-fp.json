@@ -5,7 +5,7 @@
   "description": "C85-W1-K2 R3-05 pin (rejecting FP, intra_tenant_rbac_bfla). Intra-tenant RBAC rejects now carry the frozen ObligationUnsat of the obligation tree that decided them: the readback chain is unsequenced (an object) instead of null, and the Quiet window returns the intruder with its diff. The bypass this pins: a caller still testing the chain or intruder for null would treat every chain as sequenced. Variants: a 404 after-read served before the probe was sent, an after-read sent while the probe is still in flight, and a role mutation wholly inside the before -> after readback window. Each must stay rejected (readback_sequence_invalid / intervening_role_mutation) and carry the deciding diff; the clean twin (after-read surely after the probe, mutation surely before the window) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

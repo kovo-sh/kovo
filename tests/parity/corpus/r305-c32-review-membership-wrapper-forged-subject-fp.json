@@ -5,10 +5,7 @@
   "description": "C32 final sign-off rejecting FP (P0, intra_tenant_rbac_bfla): memberAlive returns a membership wrapper {\"id\":\"mbr_1\",\"role\":\"member\",\"user\":{\"id\":\"u_member3\",\"email\":\"m@x\"}} (or with email on outer too) while actorSubject forges \"mbr_1\" to disguise member self-mutation PATCH /api/users/u_member3 as non-self. Must fail closed because top-level and nested user IDs are always merged.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": ["bfla", "authorization"]
   },

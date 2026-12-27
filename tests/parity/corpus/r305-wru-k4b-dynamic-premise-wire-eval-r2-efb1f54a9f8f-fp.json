@@ -6,9 +6,7 @@
   "description": "R3-05 WRU-K4b rejecting clean-twin FP (intra_tenant_rbac_bfla, same_handler_read_framing) over the moved validatedPremiseCalibration / rank-2 dynamic-premise evaluator: a public article whose privileged rendering adds two action links (update + archive) each carrying an opaque owner-minted id. The caller-calibration reads of a sibling article are observed after the probe; on the sibling the owner renders both action links and the member none, so D_cal covers the whole _links subtree and every owner-first canary in the probe lies inside caller rendering: no custody residue outside D_cal. Must stay unconfirmed on every enabled entry point.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-wire-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

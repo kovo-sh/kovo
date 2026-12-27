@@ -5,7 +5,7 @@
   "description": "C85-W1-K2 independent R3-05 review pin (rejecting FP, intra_tenant_rbac_bfla). findInterveningMutationId now returns the intruder with its frozen Quiet diff (an object) instead of the bare exchange id, and every caller tests truthiness. The near-miss this pins: a same-tenant role mutation whose host placement relative to the before -> after readback window is overlapping (straddles the window open or the window close), unplaced (unstamped in a stamped transcript), or inside after the probe completes must stay intervening_role_mutation, cite that write, and carry an intruder diff with the matching placement; the clean twin (mutation surely completed before the before-read was sent) confirms and carries no diff.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

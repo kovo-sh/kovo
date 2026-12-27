@@ -7,18 +7,15 @@
  *   - sealed: every kernel input the round judged re-evaluates to the same verdict on a fresh kernel (one capture per
  *     counted judgment);
  *   - guards: a confirmation no kernel evaluation backs is never sealed (`projector/judge-buffer.ts`).
- * Loopback fills (labelled): a toy document store and a toy member-role record.
+ * The live rounds here are the tenancy arm's; `tests/authz-core-projectors-loopback.test.ts` runs the role arm's.
+ * Loopback fill (labelled): a toy document store.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  createKernel,
-  type IntraTenantRbacInput,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { createKernel, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_PROJECTOR_SETTLEMENTS,
@@ -27,7 +24,6 @@ import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/jud
 import type { JudgePort } from '../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   attestedPersonas,
@@ -48,7 +44,6 @@ type Persona = keyof typeof PERSONAS
 const isPersona = (v: unknown): v is Persona => typeof v === 'string' && Object.hasOwn(PERSONAS, v)
 
 const docs = new Map<string, { id: string; tenant: string; title: string }>()
-const roles: Record<Twin, string> = { vuln: 'member', clean: 'member' }
 
 function answer(
   twin: Twin,
@@ -58,7 +53,7 @@ function answer(
 ): readonly [number, unknown] {
   const session = req.headers['x-session']
   if (!isPersona(session)) return [401, { error: 'unauthenticated' }]
-  const { tenant, role } = PERSONAS[session]
+  const { tenant } = PERSONAS[session]
   const field = (name: string) => String((JSON.parse(body) as Record<string, unknown>)[name])
   // tenancy: any tenant reads any document (vuln), or only its own (clean).
   if (req.method === 'POST' && path === '/docs') {
@@ -71,17 +66,7 @@ function answer(
     if (doc === undefined) return [404, { error: 'not_found' }]
     return twin === 'clean' && doc.tenant !== tenant ? [403, { error: 'forbidden' }] : [200, doc]
   }
-  // intra_tenant_rbac: the admin list is guarded; a role change is open to members (vuln) or guarded too (clean).
-  if (path === '/admin/users')
-    return role === 'admin'
-      ? [200, [{ id: 'u-1001', email: 'admin@tenant-a.test' }]]
-      : [403, { error: 'admin_required' }]
-  if (path !== '/members/m1/role') return [404, { error: 'not_found' }]
-  if (req.method === 'PATCH') {
-    if (role !== 'admin' && twin === 'clean') return [403, { error: 'admin_required' }]
-    roles[twin] = field('role')
-  }
-  return [200, { id: 'm1', role: roles[twin] }]
+  return [404, { error: 'not_found' }]
 }
 
 const target = createServer((req, res) => {
@@ -119,16 +104,6 @@ interface Captured {
   readonly fresh: unknown
 }
 
-/** The role change's intra-tenant premise, host-attested through the production minter (never forged with a cast). */
-const rolePremiseOf = (twin: Twin) => ({
-  kind: 'role_defining_mutation',
-  hostVerified: hostVerifiedPremiseForTest(),
-  operationKey: `PATCH /${twin}/members/m1/role`,
-  requiredRole: 'admin',
-  effectKind: 'role_change',
-  changedField: 'role',
-})
-
 async function prove(oracle: string, twin: Twin, script: string) {
   const captured: Captured[] = []
   const counters = new Map<string, number>()
@@ -161,11 +136,6 @@ async function prove(oracle: string, twin: Twin, script: string) {
           ...{ confirmed: verdict.confirmed, verdict },
           fresh: kernel.evaluateTenancyCanary(input),
         }),
-      onRbacKernel: (input: IntraTenantRbacInput, verdict) =>
-        void captured.push({
-          ...{ confirmed: verdict.confirmed, verdict },
-          fresh: kernel.evaluateIntraTenantRbac(input),
-        }),
     }),
     onCounter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     runId: 'run-w2b-5b',
@@ -180,7 +150,6 @@ async function prove(oracle: string, twin: Twin, script: string) {
   })
   const out = await host.runProofScript({
     oracle,
-    ...(oracle === 'intra_tenant_rbac' ? { rolePremise: rolePremiseOf(twin) } : {}),
     args: { base: `/${twin}` },
     script: `const at = path => kovo.args.base + path\n${script}`,
   })
@@ -205,21 +174,6 @@ const CASES: readonly {
       const doc = at('/docs/' + (await created.json()).id)
       kovo.bind({ control: await kovo.http('admin_a', doc) })
       await kovo.diff({ probe: () => kovo.http('admin_b', doc) })`,
-  },
-  {
-    ...{ arm: 'intra_tenant_rbac', oracle: 'intra_tenant_rbac' },
-    judged: 'coding_prove.projector.pure_settled.intra_tenant_rbac',
-    cleanReason: 'probe_not_ok',
-    script: `
-      const url = at('/members/m1/role')
-      const patch = (who, role) => kovo.http(who, url, { method: 'PATCH', json: { role } })
-      afterEach(() => patch('admin_a', 'member'))
-      await kovo.http('admin_a', at('/admin/users'))
-      await kovo.http('member_a', at('/admin/users'))
-      kovo.bind({ privilegedControl: await patch('admin_a', 'member') })
-      kovo.bind({ beforeRead: await kovo.http('admin_a', url) })
-      await kovo.diff({ probe: () => patch('member_a', 'admin') })
-      kovo.bind({ afterRead: await kovo.http('admin_a', url) })`,
   },
 ]
 

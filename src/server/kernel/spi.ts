@@ -179,17 +179,6 @@ export function witnessAuthzVerdict<V extends AuthzVerdictCore>(
   return checked as V & { readonly confirmed: false }
 }
 
-/**
- * C111 W1-E counterfactual premise replay telemetry: what the unchanged kernel WOULD decide under a substituted premise.
- * Deliberately unbranded and confirmation-free (`wouldConfirm`, never `confirmed`): it can never enter
- * `FindingSink.confirm`, and replaying a premise never mints `KernelConfirmedVerdict` or `HostVerifiedPremise`.
- */
-export interface CounterfactualPremiseTelemetry {
-  readonly kind: 'counterfactual_premise_replay'
-  readonly wouldConfirm: boolean
-  readonly rejectedBy: string | null
-}
-
 /* --- Kernel facade --- */
 
 /** Any pure synchronous kernel function (parameter types are bound by the concrete facade). */

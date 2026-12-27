@@ -6,9 +6,7 @@
   "description": "Jar-only broker custody (hostPersonaBinding unbound) under two persona labels (the recorded cookie header plane scrubbed to [redacted]): the owner_a control and the member_a probe share one session-cookie credential atom, and the probe jar adds one ambient cookie atom. The host broker fingerprint covers every jar atom, so the two recorded kis-fp fingerprints differ only by the ambient atom while principal credential parity is unknown. A byte-identical PDF served under both labels with an anonymous 401 is one session, never two provably distinct principals, so intra-tenant-rbac must reject the binary readback (confirmed: false). WRU-K4c: owner_a is served one exact read member_a is forbidden pre-probe, so member_a's order below owner is wire-proved and the unknown-custody binary veto is what rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-readback.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

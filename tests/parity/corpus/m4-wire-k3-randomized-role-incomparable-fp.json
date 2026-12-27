@@ -5,7 +5,7 @@
   "description": "Two tenant-A principals carry randomized opaque role tokens (r_7f3a, r_9b2c). The host observed each one denied on a cell the other executes (label create vs tag create), so the observed capability lattice has a cycle and orders neither role. A host-verified whitebox guard names r_9b2c on the item PATCH route and r_7f3a performs a marker-readback PATCH: without an observed strict dominance edge and without any lexical rank for opaque tokens, the K3-wired intra-tenant RBAC oracle must refuse to call r_7f3a inferior (actor_role_not_below_required).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts"
     ],
     "classes": [

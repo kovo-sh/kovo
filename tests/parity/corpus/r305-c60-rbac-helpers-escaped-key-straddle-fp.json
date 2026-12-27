@@ -6,8 +6,7 @@
   "description": "R3-05 independent review pin for C60-1FILE-INTRA-TENANT-RBAC-HELPERS (intra_tenant_rbac_bfla, role_defining_mutation enum readback). Near-miss variant of r305-c60-rbac-helpers-straddle-fp: the afterRead is the member's own field-only PATCH on the same member, the readbacks show member -> owner, and the afterRead's raw wire body repeats displayName under two spellings of the same decoded key (one plain, one with a JSON unicode escape): first the privileged value owner, then Alice B. A byte-level key comparison would see two distinct keys and a last-wins fold shows only the benign Alice B. write; the sealed request read compares JSON-decoded keys, so the afterRead's writes are unseen and the candidate must reject with after_read_patch_not_benign (tests/kernel-c60-rbac-helpers-ev.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

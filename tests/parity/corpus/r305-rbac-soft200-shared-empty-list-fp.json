@@ -5,9 +5,7 @@
   "description": "P0-1 R3-05 rejecting FP (intra_tenant_rbac_bfla): a Tier 2 dynamic_sibling_denial cites a member HTTP 200 zero-items list as a soft-200 denial. The member gets the same value-free JSON shape on two operation-distinct reads where the owner replay is substantive, but the owner also receives that empty-list template elsewhere in the run. So the differential soft-denial witness (no wordlist) never holds, and the kernel must fail closed with sibling_witness_not_authz_denied. Clean twin: a refusal template the owner never receives confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -1,5 +1,5 @@
 /**
- * Gen10-W2 (R3-05): the ONE `2xx` typed-denial reading shared by the RBAC read premise (`intra-tenant-rbac-read-premise`),
+ * Gen10-W2 (R3-05): the ONE `2xx` typed-denial reading shared by the live role-denial ledger,
  * resource-scoped RBAC (`resource-scoped-rbac`) and the wire role-order sealer: a single GraphQL operation / tRPC
  * procedure / JSON-RPC call whose RAW response text is a clean typed `forbidden` envelope.
  *

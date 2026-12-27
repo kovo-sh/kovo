@@ -1,4 +1,4 @@
 {
   "id": "v10-intra-tenant-rbac-cross-tenant-only-fp",
-  "signature": "intra_tenant_rbac_bfla/missing_role_restriction_premise"
+  "signature": "wire_rbac/effect_policy_open"
 }

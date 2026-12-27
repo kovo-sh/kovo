@@ -563,7 +563,7 @@ export function credPair(f: FactExchange) {
     masked = isMaskedCredential(`${auth}\n${cookie}`)
   return { hasCred: Boolean(auth || cookie) && !masked, masked, auth, cookie }
 }
-/** Compatibility shim for `intra-tenant-rbac-premises.ts` until C50/C51: '' = none or masked. */
+/** The credential identity as one key: '' = none or masked. */
 export function credKey(f: FactExchange): string {
   const c = credIdentity(f)
   return c.kind === 'key' ? c.key : ''

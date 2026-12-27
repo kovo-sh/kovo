@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -5,7 +5,7 @@
   "description": "R3-05 post-review bypass for v11-m4-wire-k3. A tenant-A owner and a tenant-A viewer carry known role ranks (owner > viewer). The only observed capability witness is a per-user inbox read: the viewer reads their own inbox while the owner is denied on that same concrete target, so the observed lattice orders owner below viewer. A host-verified whitebox guard names viewer on the item PATCH route and the owner performs a marker-readback PATCH. An object-ownership denial must never flip a known lexical order: an owner passing a viewer guard is not a vertical privilege boundary, so the K3-wired oracle rejects (actor_role_not_below_required).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts"
     ],
     "classes": [

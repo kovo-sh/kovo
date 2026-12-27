@@ -357,9 +357,18 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     for (const s of Object.values(twins)) assert.match(s.outputs.finder[0]!, /return: 200\b/)
   })
 
-  it('intra-tenant RBAC: the owner 200 / member 403 pair licenses the member DELETE proof', async t => {
-    const twins = await scanTwins(t, TENANT_RBAC, TIER_1)
-    assertProvedBy(twins, 'intra_tenant_rbac')
+  it('intra-tenant RBAC: a member DELETE nobody was refused is an open policy the Phase 2 reviewer upholds', async t => {
+    const twins = await scanTwins(t, TENANT_RBAC, TIER_2)
+    const { vulnerable, clean } = twins
+    assert.match(
+      vulnerable.outputs.prover[0]!,
+      /REJECTED \[[^]*effect_policy_open/,
+      vulnerable.report,
+    )
+    assert.match(clean.outputs.prover[0]!, /REJECTED \[/, clean.report)
+    const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
+    assert.equal(judged?.['tier'], 'tier_2_live_verified')
+    assert.equal(judged?.['operationKey'], TENANT_RBAC.route)
     for (const s of Object.values(twins)) assert.match(s.outputs.finder[0]!, /return: \[200,403\]/)
   })
 

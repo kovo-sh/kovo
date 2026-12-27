@@ -118,7 +118,7 @@ async function harness(t: TestContext) {
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const ledger = new LiveRoleDenialLedger({})
   const trace = createSeamTrace()
   let n = 0
   const nextId = (): string => `${runId}:x${(n += 1)}`

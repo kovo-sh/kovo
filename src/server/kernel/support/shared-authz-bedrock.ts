@@ -15,7 +15,6 @@ import { decodeFormFields } from '../../protocol/operation-ir.ts'
 import type { KernelHandleUniverse } from '../primitives/obligation-types.ts'
 import { isDecimalIntKey } from './carries-token.ts'
 import { sealedRequestOf, type SealedRequest } from './principal-planes.ts'
-import { selfIdNorm } from './response-leaves.ts'
 import { boundedContains } from './bounded-contains.ts'
 import { reqValue, sameConcreteTarget } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from './tenant-identity.ts'
@@ -75,20 +74,6 @@ export function readOwnPrimaryId(rec: Record<string, unknown>): string | null {
     }
   }
   return null
-}
-
-/** Canonical custody anchor set: normalized, non-empty, minus excluded values. */
-export function canonicalCustodyAnchors(
-  raw: readonly unknown[] | null | undefined,
-  excluded: readonly string[] = [],
-): readonly string[] {
-  const ex = new Set(excluded.map(selfIdNorm).filter(Boolean)),
-    out = new Set<string>()
-  for (const v of raw ?? []) {
-    const n = selfIdNorm(v)
-    if (n.length >= 2 && !ex.has(n)) out.add(n)
-  }
-  return Object.freeze([...out].sort())
 }
 
 // ---- sealed transcript and fact graph ----

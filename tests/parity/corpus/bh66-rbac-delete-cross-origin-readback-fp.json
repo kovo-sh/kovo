@@ -6,9 +6,7 @@
   "description": "BH66: owner_invite_or_remove intra-tenant RBAC proof where the owner before-read of the probe's own member mem_42 is on the probe origin (200) but the after-read is on a different origin that has no such route (404). A delete-effect readback is one custody session on the probe's origin, so another origin's 404 never proves the probe delete (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

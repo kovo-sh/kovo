@@ -47,8 +47,8 @@ export type RbacPremiseStep<Resolved> =
   | { readonly status: 'unavailable'; readonly reason: string }
 
 /**
- * The query's answer, computed over the run's current settlement inputs with zero HTTP egress: `denialWitnessCount` /
- * `unresolved` carry the exact semantics of a `missing_role_restriction_premise` rejection's `role_premise_gap` facts.
+ * The query's answer, computed over the run's current settlement inputs with zero HTTP egress: `denialWitnessCount` is
+ * a rejection's `role_premise_gap` fact and `unresolved` the reject code a served probe settles with.
  */
 export type RbacPremiseQueryResult =
   | {

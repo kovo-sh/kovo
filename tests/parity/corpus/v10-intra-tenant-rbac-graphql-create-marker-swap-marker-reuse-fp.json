@@ -5,7 +5,7 @@
   "description": "The owner control replays the member's exact body INCLUDING the host-minted marker. Marker provenance no longer binds to the member probe, so no marker-swap twin is admitted (the marker-free anon twin is disqualified while any non-probe exchange carries the marker) and the readback taint gate stays armed. Rejected with `missing_anon_denied_control` (R3-05 bypass variant).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

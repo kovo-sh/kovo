@@ -12,14 +12,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/index.ts'
+import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
-import { captureIntraTenantRbacSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { kisFactOf } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const PRODUCERLESS = [
@@ -61,25 +58,28 @@ test('a fully sealed cross-principal 2xx + anon 401 capsule on a producer-less s
   const owner = kx('owner_read', 1, 'owner_a', 200)
   const probe = kx('prb', 2, 'member_a', 200)
   const anon = kx('anon', 3, null, 401)
-  const input: IntraTenantRbacInput = {
-    probeExchange: probe,
-    premise: null,
-    privilegedControlExchange: owner,
-    targetTenant: 'tenant-a',
-    anonExchanges: [anon],
-    transcript: [owner, anon],
-  }
   const personas = [
     { handle: 'owner_a', tenantRef: 'tenant-a', role: 'owner' },
     { handle: 'member_a', tenantRef: 'tenant-a', role: 'member' },
   ]
-  const snap = captureIntraTenantRbacSnapshot(input, evaluateIntraTenantRbac(input), { personas })
   for (const reasonCode of PRODUCERLESS) {
-    const verdict = { confirmed: false, reasonCode, rejectedBy: 'tenancy', reason: 'seed custody' }
-    const row = {
-      id: 'kis-row-1',
-      snapshot: { ...snap, outcome: 'rejected' as const, reasonCode, verdict },
+    const gap = {
+      oracle: 'intra_tenant_rbac' as const,
+      reasonCode,
+      reason: 'seed custody',
+      missingFact: null,
+      facts: [owner, probe, anon].map(kisFactOf),
+      claims: {
+        probe: probe.exchangeId,
+        privilegedControl: owner.exchangeId,
+        anonControls: [anon.exchangeId],
+        controls: [],
+        transcript: [owner.exchangeId, anon.exchangeId],
+        targetTenant: 'tenant-a',
+      },
+      canaries: [],
     }
+    const row = { id: 'kis-row-1', snapshot: captureHostGapSnapshot(gap, { personas }) }
     const { leads, drops } = selectWireLeads({ rows: [row], confirmed: [] })
     assert.equal(leads.length, 0, reasonCode)
     // The one code a registry still names (as `inconclusive`) drops by its class; the others are unregistered.

@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting FP pin for the C95 K2-W0-D dimension-typed negative controls (intra_tenant_role, wire-witnessed capability_dominance). On a clean-twin project-settings API, the 'dominance witness' operation (a project archive write) was wire-403-denied for BOTH the owner and the member: the owner was never served the witness operation, so no principal is shown to dominate the member. The member was then served its own project settings read (200 OK, the same bytes the owner reads), and the anonymous control was denied (401). Two denials of a witness operation are not a dominance witness, and an owner-equivalent member read is not a role-boundary crossing: the candidate must fail closed (dominance_unwitnessed in the causal control; no served privileged baseline for the read-BFLA oracle).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-probe-window.ts"
     ],
     "classes": [

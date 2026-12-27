@@ -59,16 +59,10 @@ import {
   SQL_CONTAINMENT_PIN_KEY,
   sqlContainmentSeedsOf,
 } from './clean-twin-corpus-sql-containment-seeds.mts'
-import { FIELD_MASK_PIN_KEY, fieldMaskSeedsOf } from './clean-twin-corpus-field-mask-seeds.mts'
-import {
-  OWNER_DEMOTION_PIN_KEY,
-  ownerDemotionSeedsOf,
-} from './clean-twin-corpus-owner-demotion-seeds.mts'
 import {
   MULTIPART_CSRF_PIN_KEY,
   multipartCsrfSeedsOf,
 } from './clean-twin-corpus-multipart-csrf-seeds.mts'
-import { ROLE_ORDER_PIN_KEY, roleOrderSeedsOf } from './clean-twin-corpus-role-order-seeds.mts'
 import { WIRE_RBAC_PIN_KEY, wireRbacSeedsOf } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import type { CausalSealerPin } from './clean-twin-noise-lane.mts'
@@ -324,16 +318,10 @@ export interface CorpusSeeds {
   readonly forcedLogout: FuzzFixture[]
   /** Every confirming `credentialRedemptionPins` base (`clean-twin-corpus-credential-redemption-seeds.mts`): Family BO's seeds. */
   readonly credentialRedemption: FuzzFixture[]
-  /** Every confirming TP `write_field_mask` `c32Pins` input (`clean-twin-corpus-field-mask-seeds.mts`): Family X's seeds. */
-  readonly fieldMask: FuzzFixture[]
-  /** Every confirming TP capability-readback `bh83Pins` input (`clean-twin-corpus-owner-demotion-seeds.mts`): Family AF's seeds. */
-  readonly ownerDemotion: FuzzFixture[]
   /** Every confirming TP `sqlContainmentPins` round (`clean-twin-corpus-sql-containment-seeds.mts`): Family AL's seeds. */
   readonly sqlContainment: FuzzFixture[]
   /** Every confirming TP multipart `r6k2Pins` input (`clean-twin-corpus-multipart-csrf-seeds.mts`): Family AW's seeds. */
   readonly multipartCsrf: FuzzFixture[]
-  /** Every confirming TP inline `intraRbacPin` case (`clean-twin-corpus-role-order-seeds.mts`): Family AX's seeds. */
-  readonly roleOrder: FuzzFixture[]
   /** Every confirming TP `wireRbacPins` round (`clean-twin-corpus-wire-rbac-seeds.mts`): Family BI's seeds. */
   readonly wireRbac: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
@@ -388,11 +376,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const conservation: FuzzFixture[] = []
   const forcedLogout: FuzzFixture[] = []
   const credentialRedemption: FuzzFixture[] = []
-  const fieldMask: FuzzFixture[] = []
-  const ownerDemotion: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
   const multipartCsrf: FuzzFixture[] = []
-  const roleOrder: FuzzFixture[] = []
   const wireRbac: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   const browserExecPeerDenied: FuzzFixture[] = []
@@ -425,16 +410,10 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       forcedLogout.push(...forcedLogoutSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(CREDENTIAL_REDEMPTION_PIN_KEY))
       credentialRedemption.push(...credentialRedemptionSeedsOf(file, JSON.parse(text) as unknown))
-    if (text.includes(FIELD_MASK_PIN_KEY))
-      fieldMask.push(...fieldMaskSeedsOf(file, JSON.parse(text) as unknown))
-    if (text.includes(OWNER_DEMOTION_PIN_KEY))
-      ownerDemotion.push(...ownerDemotionSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(SQL_CONTAINMENT_PIN_KEY))
       sqlContainment.push(...sqlContainmentSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(MULTIPART_CSRF_PIN_KEY))
       multipartCsrf.push(...multipartCsrfSeedsOf(file, JSON.parse(text) as unknown))
-    if (text.includes(ROLE_ORDER_PIN_KEY))
-      roleOrder.push(...roleOrderSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(WIRE_RBAC_PIN_KEY))
       wireRbac.push(...wireRbacSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
@@ -487,11 +466,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     conservation,
     forcedLogout,
     credentialRedemption,
-    fieldMask,
-    ownerDemotion,
     sqlContainment,
     multipartCsrf,
-    roleOrder,
     wireRbac,
     browserExecMessage,
     browserExecPeerDenied,

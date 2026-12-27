@@ -5,7 +5,7 @@
   "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial collection_read_gate): the probe sends a well-formed GraphQL delete document that decodes cleanly, while the in-window owner control repeats the same document under a request content coding, so only the control's argument decode fails (decodeSucceeded false on the control side). The swap exemption may not read the control through args the codec could not attribute; a control-only failed decode never swaps and must reject with intervening_role_mutation on every enabled entry point.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

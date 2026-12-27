@@ -215,7 +215,7 @@ const premiseGap = {
   defect: 'missing-role-gate',
   roles: 'member-admin',
   twins: ['role-gate'],
-  status: { kind: 'tdd_target', bucket: 'missing_role_restriction_premise' },
+  status: { kind: 'tdd_target', bucket: 'effect_policy_open' },
 } as const satisfies Partial<TpScenario>
 
 const entryOf = (s: TpScenario) => {

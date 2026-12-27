@@ -1,4 +1,4 @@
 {
   "id": "r305-c112-rbac-self-grant-open-join-role-member-readback-fp",
-  "signature": "intra_tenant_rbac_bfla/public_operation_veto"
+  "signature": "wire_rbac/effect_policy_open"
 }

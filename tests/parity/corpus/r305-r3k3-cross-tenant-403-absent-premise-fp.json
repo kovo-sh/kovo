@@ -5,8 +5,7 @@
   "description": "FN-R3-19 rejecting pin: an unprivileged tenant-A member reaches the operation with no role premise while a tenant-B owner 403 sits in both the control exchanges and the transcript. The cross-tenant denial proves tenancy isolation only, so the claim still rejects as missing_role_restriction_premise with the role_denial_witness / member_alive obligations, never relabeled to a tenancy pivot.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

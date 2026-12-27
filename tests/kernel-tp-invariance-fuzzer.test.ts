@@ -26,7 +26,8 @@ import { dirname, join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { cassette, MEMBER_FP, OWNER_FP } from './helpers/proof-gt-rbac-cassette.ts'
+import { sanitizeKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { tenancySnapshot } from './helpers/tenancy-kis-fixture.ts'
 import {
   applyStack,
   applyToFixture,
@@ -313,13 +314,22 @@ test('FP identity miss: a confirming untransformed clean twin is reported even w
   assert.deepEqual([report.fpIdentityMisses, report.mirrorDecoyFp], [1, 0])
 })
 
+/** A recorded cross-tenant read as a cassette: `served` confirms, `refused` is its clean twin (the prober got a `403`). */
+const cassette = (caseId: string, isDecoy: boolean, probe: 'served' | 'refused') => ({
+  ...{ schema: 'proof_gt_cassette_v1', caseId, app: 'app-alpha', findingId: 'finding-1', isDecoy },
+  ...{ vulnClass: 'bola', oracleId: 'tenancy_canary' },
+  snapshot: sanitizeKernelInputSnapshot(
+    tenancySnapshot(probe === 'served' ? {} : { probeStatus: 403 }),
+  ),
+})
+
 test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTITY_MISS', async t => {
   const path = join(tmp, 'identity-miss.jsonl')
   const lonePath = join(tmp, 'identity-miss-lone.jsonl')
   const records = [
-    cassette('rbac-tp', false, OWNER_FP),
-    cassette('rbac-twin', true, MEMBER_FP),
-    cassette('rbac-confirming-twin', true, OWNER_FP),
+    cassette('read-tp', false, 'served'),
+    cassette('read-twin', true, 'refused'),
+    cassette('read-confirming-twin', true, 'served'),
   ]
   writeFileSync(path, `${records.map(r => JSON.stringify(r)).join('\n')}\n`)
   writeFileSync(lonePath, `${JSON.stringify(records[2])}\n`)
@@ -330,7 +340,7 @@ test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTI
   assert.equal(res.status, 1, res.stderr)
   // A cassette's case id names its recorded app: stderr carries only the hashed alias.
   assert.match(res.stderr, /^FP_IDENTITY_MISS .*"cassette-[0-9a-f]{12}"/m)
-  assert.doesNotMatch(res.stderr, /rbac-confirming-twin/)
+  assert.doesNotMatch(res.stderr, /read-confirming-twin/)
   assert.match(res.stderr, / mirrorDecoyFp=0 .* fpIdentityMisses=1 /)
   // With no other fixture the run is also vacuous: the false positive still decides the exit code.
   assert.equal(lone.status, 1)
@@ -747,7 +757,7 @@ test('top-10 stacks: lenient chains apply when >= 2 layers rewrite; a single-lay
 // ---------------------------------------------------------------- --cassettes real process
 test('real process: --cassettes fuzzes a confirmed TP + rejecting clean twin through the write-back view', async t => {
   const path = join(tmp, 'pair.jsonl')
-  const records = [cassette('rbac-tp', false, OWNER_FP), cassette('rbac-twin', true, MEMBER_FP)]
+  const records = [cassette('read-tp', false, 'served'), cassette('read-twin', true, 'refused')]
   writeFileSync(path, `${records.map(r => JSON.stringify(r)).join('\n')}\n`)
   const json = join(tmp, 'cassette-report.json')
   const [res, update, absent] = await Promise.all([
@@ -760,8 +770,8 @@ test('real process: --cassettes fuzzes a confirmed TP + rejecting clean twin thr
   assert.deepEqual(report.fixtures, { tp: 1, fp: 1 })
   assert.equal(report.mirrorDecoyFp, 0, JSON.stringify(report.mirrorDecoyCounterexamples))
   assert.ok(report.single.tpEvaluated > 0 && report.single.fpEvaluated > 0, 'vacuous cassette run')
-  assert.ok(report.cells.every(c => c.family === 'intra_tenant_rbac' || c.family.length > 0))
-  // Routing transforms rebind the host premise to the transformed probe route (no `premise_operation_mismatch`).
+  assert.ok(report.cells.every(c => c.family === 'tenancy_canary'))
+  // A routing transform rewrites the whole round alike, so the recorded read still confirms.
   for (const key of [
     'path_routing.locale-prefix',
     'path_routing.api-version-prefix',

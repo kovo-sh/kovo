@@ -5,8 +5,7 @@
   "description": "C32-W1-K2 R3-05 rejecting FP (R9 management_namespace_read_vs_member_feed, intra_tenant_rbac_bfla): Tier 3B owner_exclusive_canary_read where the seed is an admin-only management create (an admin-panel announcement); the member 403 on the admin item read reflects management rights, and the member feed showing the canary is intended publication. No member READ of a sibling item the owner minted on the same route proves E owner-exclusive to read. Must fail closed with causal_read_entitlement_unbound. c32Pins also include a manage-only namespace FP (member denied on the sibling too) and the confirming clean twin where the member reads the owner sibling item on the same route.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/support/request-credentials.ts"

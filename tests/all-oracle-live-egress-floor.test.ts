@@ -28,7 +28,6 @@ import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-pro
 import { GENERATED_ROUTE_SPECS } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -275,27 +274,18 @@ const tenancyFixture: Fixture = (twin, req, _url, path, body, res) => {
   return sendJson(res, 200, doc)
 }
 
-/** intra_tenant_rbac: a member may PATCH a member's role (vuln) vs admin-only (clean). */
-const memberRecords: Record<Twin, { id: string; role: string }> = {
-  vuln: { id: 'm1', role: 'member' },
-  clean: { id: 'm1', role: 'member' },
-}
+/** intra_tenant_rbac: the member's settings write is refused, yet it still lands (vuln) or is dropped (clean). */
+const settingsTitle: Record<Twin, string> = { vuln: 'draft', clean: 'draft' }
 const rbacFixture: Fixture = (twin, req, _url, path, body, res) => {
   const session = req.headers['x-session']
   if (session !== 'tok-admin' && session !== 'tok-member')
     return sendJson(res, 401, { error: 'unauthenticated' })
+  if (path !== '/workspace/settings') return sendJson(res, 404, {})
   const admin = session === 'tok-admin'
-  const rec = memberRecords[twin]
-  if (path === '/admin/users' && req.method === 'GET')
-    return admin
-      ? sendJson(res, 200, [{ id: 'u-1001', email: 'admin@tenant-a.test' }])
-      : sendJson(res, 403, { error: 'forbidden' })
-  if (path !== '/members/m1/role') return sendJson(res, 404, {})
-  if (req.method === 'GET') return sendJson(res, 200, { ...rec })
-  if (req.method !== 'PATCH') return sendJson(res, 405, {})
-  if (!admin && twin === 'clean') return sendJson(res, 403, { error: 'admin_required' })
-  rec.role = String(parseJson(body)['role'])
-  return sendJson(res, 200, { ...rec })
+  if (req.method === 'PUT' && (admin || twin === 'vuln'))
+    settingsTitle[twin] = String(parseJson(body)['title'])
+  if (!admin) return sendJson(res, 403, { error: 'admin_required' })
+  return sendJson(res, 200, { id: 'ws1', title: settingsTitle[twin] })
 }
 
 /** field_scope_rls (membership): `?notes=` filters every doc (vuln) vs only the caller's own (clean). */
@@ -626,21 +616,18 @@ const CASES = {
       member_a: { headers: { 'x-session': 'tok-member' }, tenant: 'tenant-a', role: 'member' },
     },
     script: `
-      const role = kovo.args.base + '/members/m1/role'
-      afterEach(async () => {
-        await kovo.http('admin_a', { method: 'PATCH', url: role, json: { role: 'member' } });
-      });
-      await kovo.http('admin_a', { method: 'GET', url: kovo.args.base + '/admin/users' });
-      await kovo.http('member_a', { method: 'GET', url: kovo.args.base + '/admin/users' });
-      kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: role, json: { role: 'member' } }) });
-      kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: role }) });
-      await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: role, json: { role: 'admin' } }) });
-      kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: role }) });
+      const url = kovo.args.base + '/workspace/settings'
+      const title = kovo.mint('mutationCanary')
+      const write = () => kovo.http('member_a', { method: 'PUT', url, json: { title } })
+      kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url }) })
+      await kovo.diff({ probe: write })
+      await write()
+      kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url }) })
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
     clock: 'wall',
-    cleanReasons: ['probe_not_ok'],
+    cleanReasons: ['missing_role_restriction_premise'],
   },
   field_scope_rls: {
     oracle: 'field_scope_rls',
@@ -718,16 +705,6 @@ const CASES = {
     cleanReasons: ['binding_not_invoked'],
   },
 } satisfies Record<ProveSettlementKind, ArmCase>
-
-/** The twin's intra-tenant role premise, host-attested through the production minter (never forged with a cast). */
-const rbacPremise = (twin: Twin): Readonly<Record<string, unknown>> => ({
-  kind: 'role_defining_mutation',
-  hostVerified: hostVerifiedPremiseForTest(),
-  operationKey: `PATCH /intra_tenant_rbac/${twin}/members/m1/role`,
-  requiredRole: 'admin',
-  effectKind: 'role_change',
-  changedField: 'role',
-})
 
 type Arm = keyof typeof CASES
 const ARMS = Object.keys(CASES) as Arm[]
@@ -824,7 +801,6 @@ async function prove(arm: Arm, twin: Twin): Promise<ProofScriptOutcome> {
     return await rt.kernel.runProofScript({
       oracle: c.oracle,
       ...(c.mode !== null ? { mode: c.mode } : {}),
-      ...(arm === 'intra_tenant_rbac' ? { rolePremise: rbacPremise(twin) } : {}),
       script: c.script,
       args: { ...c.args(origin), base: `/${arm}/${twin}` },
     })

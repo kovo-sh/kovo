@@ -5,9 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin (Track D1, intra_tenant_rbac_bfla): a member's ID-free collection listing GET /api/tickets is refused (403) while the owner's lists two items, and the attested member then PATCHes an open field (comment) on a listed non-self item and is served 200, with an owner before/after listing readback showing the marker. A denied full-collection listing proves neither an item-read nor an open-field-write ACL, so collection_read_gate licenses only a rank-2 durable DELETE: the rank-1 PATCH must reject with sibling_not_collection_read_gate. The paired c32Pins tp twin is the same witness set with a rank-2 DELETE and a durable 200->404 owner readback, which confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",
