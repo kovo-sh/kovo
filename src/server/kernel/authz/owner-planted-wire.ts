@@ -246,7 +246,11 @@ export const contentOf = (values: readonly string[]): ReadonlySet<string> =>
 interface AskedOperation {
   readonly transport: DecodedOperation['transport']
   readonly surface: RequestAddressSurface
-  /** Path segments and query values (`address`), body or call arguments (`args`), each as its exact text. */
+  /**
+   * Path segments and query values (`address`), body or call arguments (`args`), each as its exact text. A REST body member
+   * that repeats the address id as the object's own is left out of `args`: `address` holds it. One that names another id than
+   * the address does (`PUT /notes/41` with `{"id":40}`) stays, so that request never lines up with a true echo.
+   */
   readonly address: readonly string[]
   readonly args: readonly string[]
   /** No plane decodes it, so `args` are only the leaves its body shows (`askedVerbatim`). */
@@ -291,8 +295,10 @@ export function askedBy(e: Entry): AskedOperation | null {
   const on = (...planes: readonly string[]): readonly string[] =>
     surface.slots.filter(s => planes.includes(s.carrier.plane)).map(s => s.exact)
   const address = on('path', 'query')
-  if (transport === 'rest')
-    return { transport, surface, address, args: on('body_json', 'form'), isVerbatim: false }
+  if (transport === 'rest') {
+    const sent = surface.slots.filter(s => bodyMemberOf(s) !== null && !isOwnIdEcho(surface, s))
+    return { transport, surface, address, args: sent.map(s => s.exact), isVerbatim: false }
+  }
   const call = decodeEntryCallArgs(e, operation)
   const args: string[] = []
   const walk = walkJson(call.args, v => void args.push(String(v)))
@@ -323,23 +329,47 @@ function ownIdMembersOf(surface: RequestAddressSurface, v: string): readonly str
     return [...(c.terminal ? ['id'] : []), `${collection}.id`, ...one]
   })
 }
+/** Whether body slot `s` only repeats an address id as that object's own ({@link ownIdMembersOf}). */
+const isOwnIdEcho = (surface: RequestAddressSurface, s: AddressSlot): boolean => {
+  const member = bodyMemberOf(s)
+  return member !== null && ownIdMembersOf(surface, s.exact).includes(member)
+}
+/**
+ * Whether a query, form or JSON member name holds `v` (`{"acting_teams":{"41":true}}`, `?team41=1`): it may name a second
+ * object, and no list of values shows it. Any text that holds `v` counts, for a sibling's request is told by its text.
+ */
+const isInMemberName = (surface: RequestAddressSurface, v: string): boolean =>
+  surface.kind === 'decoded' &&
+  surface.slots.some(s => {
+    const name = s.carrier.plane === 'query' ? s.carrier.foldedKey : bodyMemberOf(s)
+    return name?.includes(v.toLowerCase()) === true
+  })
 /**
  * The `ids` the request names as its exact leaf target. A REST body only references an object: one that repeats the address
  * id as the object's own (`PUT /notes/41` with `{"id":41}`) says nothing new, but the same value under any other member
- * (`acting_team_id`) names a second object. A refusal may be about that one, so the request has no one target.
+ * (`acting_team_id`), inside a member name, or in a second argument of a call names a second object. A refusal may be about
+ * that one, so the request has no one target.
  */
 export function targetsOf(asked: AskedOperation, ids: readonly string[]): readonly string[] {
   const { transport, surface, address, args, isVerbatim } = asked
-  if (transport !== 'rest' || isVerbatim) return ids.filter(v => args.includes(v))
+  if (isVerbatim) return ids.filter(v => args.includes(v))
   if (surface.kind !== 'decoded') return []
+  if (transport !== 'rest')
+    // The body's own members are counted: a codec may list one GraphQL variable twice in `args`.
+    return ids.filter(
+      v =>
+        args.includes(v) &&
+        surface.slots.filter(s => s.exact === v && bodyMemberOf(s) !== null).length <= 1 &&
+        !isInMemberName(surface, v),
+    )
   const unechoed = { ...surface, slots: surface.slots.filter(s => bodyMemberOf(s) === null) }
   return ids.filter(v => {
     if (address.filter(x => x === v).length !== 1) return false
-    const own = ownIdMembersOf(surface, v)
-    const named = surface.slots.filter(s => s.exact === v).flatMap(s => bodyMemberOf(s) ?? [])
+    const named = surface.slots.filter(s => s.exact === v && bodyMemberOf(s) !== null)
     const isQuery = surface.slots.some(s => s.exact === v && s.carrier.plane === 'query')
     return (
-      named.every(member => own.includes(member)) &&
+      named.every(s => isOwnIdEcho(surface, s)) &&
+      !isInMemberName(surface, v) &&
       (isQuery || isDeepestSmallIntPathSlot(unechoed, v))
     )
   })
