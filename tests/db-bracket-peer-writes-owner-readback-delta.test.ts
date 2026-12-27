@@ -27,9 +27,19 @@ const UNRESOLVED = 'causal_write.unarmed.db_bracket_actor_identity_unresolved'
 const scriptOf = (write: string) => () => [CREATED, readAs('beforeRead'), write].join('\n')
 
 describe('a bracket that cannot arm sends no peer write ahead of the owner readback', () => {
-  for (const [name, write, peers] of [
-    ['a flag write, its peer replay sent', FLAG_WRITE, ['anonymous', 'carol', 'alice']],
-    ['a canary write, its peer deferred', TYPED_CANARY_WRITE, ['anonymous', 'alice']],
+  for (const [name, write, peers, refusedAs] of [
+    [
+      'a flag write, its peer replay sent',
+      FLAG_WRITE,
+      ['anonymous', 'carol', 'alice'],
+      'missing_mutation_canary',
+    ],
+    [
+      'a canary write, its peer deferred',
+      TYPED_CANARY_WRITE,
+      ['anonymous', 'alice'],
+      'causal_write_unarmed',
+    ],
   ] as const) {
     it(`TP twin: ${name}: the owner readback shows the probe's own delta`, async t => {
       const r = await prove(t, 'peer_denied', 'write', scriptOf(write), 'shows_title', {
@@ -52,7 +62,8 @@ describe('a bracket that cannot arm sends no peer write ahead of the owner readb
       })
       assert.equal(r.out.confirmed, false, r.dump)
       assert.equal(r.count(OWN_RUN), 0, r.dump)
-      assert.ok(!r.httpEffects.includes('state_delta'), r.dump)
+      assert.equal(r.out.reasonCode, refusedAs, r.dump)
+      assert.deepEqual(r.httpEffects, ['refused'], r.dump)
     })
   }
 })
