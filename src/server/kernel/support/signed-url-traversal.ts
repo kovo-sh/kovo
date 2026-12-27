@@ -320,13 +320,15 @@ function soleDifferingValue(
  *  - `minted` or `leaked`: every same-store plain key holds the folder deeper than `u` does, so `..` climbed above
  *    where the server puts it. An open tree puts both at the same depth, also below fresh per-request folders; a dropped, slugged or
  *    defaulted `..` never moves the folder up. A key all three answers repeat (`public/logo.png`, in `constantKeys`)
- *    and that does not name the plain folder is not where the folder landed, so it is skipped; at least one other
- *    plain key must remain.
+ *    and that does not name the plain folder is skipped as an asset; at least one other plain key must remain. It may
+ *    still be the plain file under a rewritten name, listed again by the probe answer. The plain answer then names the
+ *    folder in fewer keys than the probe answer does, so a skip needs at least as many.
  */
 function climbedAbovePlain(
   u: ParsedSignedCloudUrl,
   arm: Extract<AblationArm, { kind: 'denied' | 'minted' | 'leaked' }>,
   constantKeys: readonly ParsedSignedCloudUrl[],
+  probeUrls: readonly ParsedSignedCloudUrl[],
 ): boolean {
   const key = keySegments(u)
   if (arm.kind === 'denied') return arm.plain.every((part, i) => part === key[i])
@@ -335,15 +337,15 @@ function climbedAbovePlain(
     return at >= 0 && at === segs.lastIndexOf(arm.plain[0]!) ? at : null
   }
   const probeDepth = depth(key)
-  const landed = arm.urls.filter(
-    au =>
-      au.host === u.host &&
-      au.bucket === u.bucket &&
-      (keySegments(au).includes(arm.plain[0]!) || !constantKeys.some(c => sameKey(au, c))),
-  )
+  const inStore = (x: ParsedSignedCloudUrl) => x.host === u.host && x.bucket === u.bucket
+  const namesPlain = (x: ParsedSignedCloudUrl) => keySegments(x).includes(arm.plain[0]!)
+  const plainKeys = arm.urls.filter(inStore)
+  const landed = plainKeys.filter(au => namesPlain(au) || !constantKeys.some(c => sameKey(au, c)))
+  const skipped = landed.length < plainKeys.length
   return (
     probeDepth !== null &&
     landed.length > 0 &&
+    (!skipped || landed.length >= probeUrls.filter(x => inStore(x) && namesPlain(x)).length) &&
     landed.every(au => (depth(keySegments(au)) ?? -1) > probeDepth)
   )
 }
@@ -428,7 +430,7 @@ function scanKeyTraversalEscapes(
         const constantKeys = peers.filter(
           c => rootOf(c).kind === 'absent' && nonEchoedProbeUrls.some(u => sameKey(u, c)),
         )
-        if (!climbedAbovePlain(prbUrl, arm, constantKeys)) {
+        if (!climbedAbovePlain(prbUrl, arm, constantKeys, nonEchoedProbeUrls)) {
           sawAblationEscaped = true
           continue
         }

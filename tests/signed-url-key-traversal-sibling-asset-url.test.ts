@@ -222,3 +222,22 @@ test('FP: an aliased file beside a derived preview key rejects, whatever constan
     rejects([...round, rewritten], 'signed_url_ablation_escaped', `${note}, plain file rewritten`)
   }
 })
+
+test('a key every answer repeats is skipped only when the plain answer names the folder as often as the probe', () => {
+  const probe = presign('../archive', ['archive/a.txt', 'previews/archive/a.txt', 'documents/a.txt'])
+  for (const control of [['documents/a.txt', 'previews/docs/a.txt'], ['documents/a.txt']])
+    for (const preview of ['previews/archive/a.txt', 'previews/archive/9f2c.txt'])
+      rejects(
+        [presign('docs', control), probe, presign('archive', ['documents/a.txt', preview])],
+        'signed_url_ablation_escaped',
+        `the plain file is the repeated key: ${control.join(' + ')}, ${preview}`,
+      )
+  confirms(
+    [
+      presign('docs', ['u-41/docs/a.txt', 'previews/u-41/docs/a.txt', ASSET]),
+      presign('../archive', ['archive/a.txt', 'previews/archive/a.txt', ASSET]),
+      presign('archive', ['u-41/archive/a.txt', 'previews/u-41/archive/a.txt', ASSET]),
+    ],
+    'file and preview both climb beside an asset',
+  )
+})

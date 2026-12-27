@@ -8,7 +8,8 @@
  *   - `neighbour_repeated`: both answers sign one constant file in the rewritten folder;
  *   - `earlier_file_listed`: the probe answer also lists the control's own file, so even the exact key is repeated;
  *   - `plain_same_keys`: the plain folder lands where the probe did;
- *   - `plain_file_rewritten`: the plain file lands beside the repeated key, so only its preview names the folder.
+ *   - `plain_file_rewritten`: the plain file lands beside the repeated key, so only its preview names the folder;
+ *   - `plain_file_same_name`: the plain file is the repeated key itself, so no answer shows it as a new file.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
@@ -46,6 +47,11 @@ const ANSWERS = {
     control: [OWN, 'previews/docs/file.bin'],
     probe: [...MOVED, OWN],
     plain: ['documents/file-2.bin', 'previews/archive/file.bin'],
+  },
+  plain_file_same_name: {
+    control: [OWN, 'previews/docs/file.bin'],
+    probe: [...MOVED, OWN],
+    plain: [OWN, 'previews/archive/file.bin'],
   },
 } as const
 type V = keyof typeof ANSWERS

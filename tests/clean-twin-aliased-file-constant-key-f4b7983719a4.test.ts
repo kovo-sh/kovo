@@ -53,6 +53,7 @@ const REJECTED_BY: Readonly<Record<string, string>> = {
   earlier_file_listed: 'signed_url_ablation_unusable',
   plain_same_keys: 'signed_url_ablation_escaped',
   plain_file_rewritten: 'signed_url_ablation_escaped',
+  plain_file_same_name: 'signed_url_ablation_escaped',
 }
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   p => mutatorCategoryOf(p.name) === 'r305_ch_aliased_file_constant_key',
