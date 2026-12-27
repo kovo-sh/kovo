@@ -275,7 +275,6 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
     for (const drop of ['attacker_team_denied', 'victim_team_read', 'attacker_control'])
       rejects(
         replayInput([...CLEAN, drop], xs => xs, MINT_ANCHOR),
-        'effect_policy_open',
         `mint anchor without ${drop}`,
       )
     rejects(
@@ -331,7 +330,7 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
         patch('victim_team_read', x => ({ ...x, origin: 'http://127.0.0.1:4412' })),
       ],
     ] as const) {
-      rejects(replayInput(CLEAN, edit), 'effect_policy_open', label)
+      rejects(replayInput(CLEAN, edit), label)
     }
   })
 

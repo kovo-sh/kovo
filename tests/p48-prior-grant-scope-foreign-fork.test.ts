@@ -13,7 +13,8 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import { pinnedCase, pinnedLiveSignature,
+  pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
@@ -140,7 +141,8 @@ describe('P48 prior-grant scope corpus pins', () => {
     it(`${id} rejects with its signed signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(id)), pinSignature(id).signature)
     })
   it('the readable twin confirms', () => {
     const v = pinnedVerdict(pinnedCase('r305-p48pgs-comment-read-and-readable-upload-tp'))

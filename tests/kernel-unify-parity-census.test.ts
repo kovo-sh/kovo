@@ -13,7 +13,7 @@ import {
   readPath,
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { isReadOnlyGraphqlRequest } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'

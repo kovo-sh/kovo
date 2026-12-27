@@ -650,7 +650,7 @@ const redirectContract = spec<RedirP & { hdrs: Hdrs; rq: Hdrs }>('header_contrac
 })
 // ---- tenancy_canary: host-minted canary read anonymously (CWE-306), another tenant denied the object ----
 type Tn = string | null
-const [PRB, DENIED] = ['probeExchange', 'controlExchanges.0']
+const [PRB, DENIED, REFUSED] = ['probeExchange', 'controlExchanges.0', 'anonExchanges.0']
 const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
   gen: r => {
     const canary = `kovo_tc_${entropic(r, 32)}`
@@ -691,7 +691,13 @@ const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
     return { [DENIED]: merge({ status: 200, responseJson: p.probeExchange.responseJson }) }
   }),
   fp_missing_tenant_denial: set(() => ({ controlExchanges: [] })),
-  tp_mixed_case_benign_headers: set(() => hdrs([PRB, DENIED], { Accept: '*/*', 'User-Agent': 'qa' })),
+  // The refused anonymous request carries them too: that is what shows they are no credential.
+  tp_mixed_case_benign_headers: set(() => {
+    return hdrs([PRB, DENIED, REFUSED], { Accept: '*/*', 'User-Agent': 'qa' })
+  }),
+  fp_unattested_probe_header: set((_, r) => {
+    return { [`${PRB}.requestHeaders`]: (old: Hdrs = {}) => ({ ...old, 'x-qa': alpha(r, 16) }) }
+  }),
   tp_nested_json_envelope: set(() => ({ [`${PRB}.responseJson`]: nest })),
   tp_shared_query_probe_and_denial: set(() => fan([PRB, DENIED], 'query', { include: 'owner' })),
   tp_tenant_403_denial: set(() => ({ [`${DENIED}.status`]: 403 })),

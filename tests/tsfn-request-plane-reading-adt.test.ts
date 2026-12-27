@@ -17,7 +17,8 @@ import {
 } from '../src/server/kernel/support/handle-veto-own-cred.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import { pinnedCase, pinnedLiveSignature,
+  pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
@@ -185,7 +186,8 @@ describe('R3-05 corpus pins', () => {
     it(`${id} rejects with its signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(id)), pinSignature(id).signature)
     })
   for (const id of ['r305-tsfn4a-empty-body-redeemer-tp', 'r305-tsfn4a-decoded-text-redeemer-tp'])
     it(`${id} confirms`, () => {

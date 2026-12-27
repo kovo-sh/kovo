@@ -10,6 +10,7 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   pinnedCase,
+  pinnedLiveSignature,
   pinnedVerdict,
   pinSignature,
   variantOf,
@@ -62,10 +63,10 @@ describe('schema member names', () => {
 
 describe('an id used as a JSON member name', () => {
   it('the pin rejects with its signed signature', () => {
-    assert.equal(
-      `tenancy_canary/${pinnedVerdict(pinnedCase(PIN)).rejectedBy}`,
-      pinSignature(PIN).signature,
-    )
+    {
+      assert.equal(pinnedVerdict(pinnedCase(PIN)).rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(PIN)), pinSignature(PIN).signature)
+    }
   })
   it('FP: a value on either side, or an id-keyed map on both that principal_a can read as a value', () => {
     vetoes(verdict(`{"id":"${USER}"}`, { slots: { [USER]: 'primary' } }))
@@ -75,10 +76,10 @@ describe('an id used as a JSON member name', () => {
   })
   it('FP: an id both sides show only as a member name vetoes (P0 pmr-c9d4e12b723d)', () => {
     for (const pin of [KEY_ONLY_PIN, LETTERS_PIN])
-      assert.equal(
-        `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
-        pinSignature(pin).signature,
-      )
+      {
+      assert.equal(pinnedVerdict(pinnedCase(pin)).rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(pin)), pinSignature(pin).signature)
+    }
     for (const id of [
       USER,
       'casey-morgan-whitfield',

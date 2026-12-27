@@ -19,7 +19,7 @@ import {
   judgeAnonymousPrivateRead,
   sealAnonymousRead,
 } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
-import type { JudgePort } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
+import type { JudgePort } from '../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RunGrantIsolationCustody } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
@@ -112,7 +112,7 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
       evidence: { kind: 'unbound', reason: 'qa_unbound' },
       personaMap: new Map(), // no declared parent tenant: the sealed hierarchy stays unattested
       onCounter: (n: string) => void counters.push(n),
-    } as unknown as Partial<ProveHostCore>)
+    } as unknown as Parameters<typeof testProveHostCore>[0])
     const input = sealAnonymousRead(core, anonymousReadRound())
     const port = {
       onCounter: (n: string) => void counters.push(n),

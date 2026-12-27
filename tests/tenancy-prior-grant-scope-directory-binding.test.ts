@@ -12,6 +12,7 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   pinnedCase,
+  pinnedLiveSignature,
   pinnedVerdict,
   pinSignature,
   variantOf,
@@ -73,10 +74,10 @@ const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirm
 describe('a foreign-fork read that names principal_a', () => {
   it('the pins reject with their signed signature, unstamped and across forks', () => {
     for (const pin of [ROW_PIN, KEYED_PIN, NAME_KEYED_PIN]) {
-      assert.equal(
-        `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
-        pinSignature(pin).signature,
-      )
+      {
+      assert.equal(pinnedVerdict(pinnedCase(pin)).rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(pin)), pinSignature(pin).signature)
+    }
       vetoes(verdict(pin))
     }
   })

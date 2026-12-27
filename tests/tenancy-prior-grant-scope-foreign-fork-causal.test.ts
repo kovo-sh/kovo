@@ -21,6 +21,7 @@ import type {
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   pinnedCase,
+  pinnedLiveSignature,
   pinnedVerdict,
   pinSignature,
   variantOf,
@@ -52,7 +53,8 @@ describe('a foreign-fork prober grant stays in the causal scan', () => {
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(PIN)), pinSignature(PIN).signature)
   })
   it('FP: an address shown on fork A that the fork B anchor names vetoes', () => {
     const v = judgeRecordedGrants(forked(pinnedCase(PIN)))
@@ -83,7 +85,8 @@ describe('a foreign-fork grant whose value an owner write carries is not state-o
   const BOX = 'alice@tenant-a.example'
   it('the header pin rejects with its signed signature, unstamped and across forks', () => {
     const v = pinnedVerdict(pinnedCase(HEADER_PIN))
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(HEADER_PIN).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(HEADER_PIN)), pinSignature(HEADER_PIN).signature)
     assert.match(verdictOf({}).reason, /run-wide grant prober_share/)
   })
   const vetoed: readonly (readonly [string, Patch, unknown])[] = [
@@ -165,7 +168,8 @@ describe('a hashed fork A upload that names the user id it is shown', () => {
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(NAMED_PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(NAMED_PIN).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(NAMED_PIN)), pinSignature(NAMED_PIN).signature)
   })
   it('FP: a create response that assigns the record to that user id vetoes', () => {
     const v = verdictOf(USER)
@@ -204,7 +208,8 @@ describe('a hashed fork A upload whose value only an owner RESPONSE names', () =
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(PIN_ID))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN_ID).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(PIN_ID)), pinSignature(PIN_ID).signature)
   })
   const shown: readonly (readonly [string, Patch])[] = [
     ['a response header', {}],

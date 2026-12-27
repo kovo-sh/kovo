@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   PARAMETERIZED_MUTATOR_VARIANTS,
   type FuzzSubject,
