@@ -5,8 +5,8 @@
  * The engine-neutral, run-constant Script API core (byte-identical across runs, sessions and engines: KV-cache prefix
  * stable): only the rules the generated SDK cannot express, the core member and manifest-rendered mint lists, and ONE
  * proof path, the phase blocks `kovo.setup` / `kovo.control` / `kovo.probe` (no oracle menu, no slot names: a marked
- * probe settles through the one oracle its sealed facts admit), with their exact signature, one class-neutral syntax shape (never a per-class
- * recipe: those bias the hunt toward their class), the user lookup idiom and every typed witness kind inline, so the
+ * probe settles through the one oracle its sealed facts admit), with their exact signature, one class-neutral syntax
+ * shape (never a per-class recipe: those bias the hunt toward their class), the user lookup idiom and every typed witness kind inline, so the
  * target model never has to open the SDK docs to write a type-checking script. Signatures beyond it, the oracle catalog
  * and per-oracle choreography are read on demand from the generated SDK docs. Defensive QA framing:
  * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.

@@ -15,6 +15,7 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
+import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { KOVO_SDK_EXAMPLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-examples.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
@@ -28,6 +29,8 @@ import { SDK_DOCS_PAGES } from '../src/server/verify/coding-prove/sdk-docs-pages
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { strictTypeDiagnostics } from '../scripts/lib/flash-dx-eval-graders.mts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { boundForkUniverse, independentForks, pooledFork } from './helpers/fork-db-ports.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -44,7 +47,8 @@ interface TaughtScript {
   readonly vulnerable: readonly [confirmed: boolean, reasonCode: string]
   readonly clean: string
 }
-const CONFIRMED = [true, 'kernel_confirmed'] as const
+const KERNEL_CONFIRMED = [true, 'confirmed'] as const
+const EXECUTED = [true, 'causal_proof_confirmed'] as const
 const snippet = (id: V2MinimalSnippetId) => ({ name: id, script: renderV2MinimalSnippet(id) })
 const route = (oracle: string, mode: string) => ({
   ...{ name: `${oracle}.route.ts ${mode}`, oracle, mode },
@@ -59,33 +63,33 @@ const SCRIPTS: readonly TaughtScript[] = [
   {
     ...snippet('compute_expr/stored'),
     ...{ oracle: 'compute_expr', mode: 'stored' },
-    ...{ vulnerable: CONFIRMED, clean: 'causal_effect_unwitnessed' },
+    ...{ vulnerable: KERNEL_CONFIRMED, clean: 'causal_effect_unwitnessed' },
   },
   {
     ...snippet('economic_conservation/sync'),
     ...{ oracle: 'economic_conservation', mode: 'race_twins' },
-    ...{ vulnerable: CONFIRMED, clean: 'burst_conserved' },
+    ...{ vulnerable: KERNEL_CONFIRMED, clean: 'burst_conserved' },
   },
   {
     ...snippet('xss_stored/newPage'),
     ...{ oracle: 'xss_stored', mode: 'attested_visit' },
-    ...{ vulnerable: CONFIRMED, clean: 'binding_not_invoked' },
+    ...{ vulnerable: EXECUTED, clean: 'binding_not_invoked' },
   },
   {
     ...route('compute_expr', 'ssti'),
-    ...{ vulnerable: CONFIRMED, clean: 'causal_effect_unwitnessed' },
+    ...{ vulnerable: KERNEL_CONFIRMED, clean: 'causal_effect_unwitnessed' },
   },
   {
     ...route('compute_expr', 'stored'),
-    ...{ vulnerable: CONFIRMED, clean: 'causal_effect_unwitnessed' },
+    ...{ vulnerable: KERNEL_CONFIRMED, clean: 'causal_effect_unwitnessed' },
   },
   {
     ...route('economic_conservation', 'race_twins'),
-    ...{ vulnerable: CONFIRMED, clean: 'burst_conserved' },
+    ...{ vulnerable: KERNEL_CONFIRMED, clean: 'burst_conserved' },
   },
   {
     ...route('xss_stored', 'attested_visit'),
-    ...{ vulnerable: CONFIRMED, clean: 'binding_not_invoked' },
+    ...{ vulnerable: EXECUTED, clean: 'binding_not_invoked' },
   },
 ]
 
@@ -166,6 +170,29 @@ async function startApp(t: TestContext, clean: boolean): Promise<string> {
   return origin
 }
 
+/** Every lab fork is its own fresh copy of the app: a race verdict needs its two twins isolated. */
+function forksOf(t: TestContext, clean: boolean): LabForkPort {
+  let count = 0
+  return {
+    forkability: forkableAtS0,
+    prewarm: async () => ({ kind: 'ready' }),
+    fork: independentForks(async () => {
+      const origin = await startApp(t, clean)
+      const forkId = `kovo_fork_${String(++count).padStart(16, '0')}`
+      const containerName = `kovo-lab-fork-${forkId}`
+      const db = { engine: 'sqlite', container: containerName, file: '/data/app.sqlite' } as const
+      const fork = pooledFork(
+        {
+          ...{ forkId, backend: 'sqlite_s0', origin, containerName },
+          ...{ fsSentinel: { kind: 'not_armed' }, connections: [db] },
+        },
+        async () => {},
+      )
+      return { kind: 'forked', fork }
+    }),
+  }
+}
+
 let browserGap: string | null = null
 before(async () => {
   try {
@@ -196,7 +223,10 @@ describe('every taught Wave-0 script', () => {
         const browser = oracle === 'xss_stored'
         if (browser && browserGap !== null) return t.skip(browserGap)
         const target = await startApp(t, isClean)
-        const rt = await createSeamScanRuntime({ target, browser, personas: PERSONAS })
+        const rt = await createSeamScanRuntime({
+          ...{ target, browser, personas: PERSONAS },
+          forkUniverse: boundForkUniverse(forksOf(t, isClean)),
+        })
         t.after(() => rt.dispose())
         const out = await rt.kernel.runProofScript({ oracle, mode, script })
         const want = isClean ? [false, clean] : vulnerable

@@ -96,7 +96,7 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
       /without a fork, \[prove-only\] personas send only inside\s+a proof script \(one that calls kovo\.probe\)/,
     )
     // ONE proof path: the phase blocks around the kovo.probe marker; no competing kovo.diff / kovo.bind lead instruction.
-    assert.match(CORE, /^Proofs: mark the ONE probe once in awaited blocks/m)
+    assert.match(CORE, /^Proofs: mark the ONE probe once, in awaited blocks/m)
     assert.match(
       CORE,
       /await kovo\.setup\(fn\) +await kovo\.control\(fn\) +await kovo\.probe\(fn, \{ observe\?, witness\?, params\? \}\)/,

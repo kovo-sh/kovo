@@ -7,7 +7,8 @@
  * type annotations in place) that type-checks against `renderKovoSdkDts()`, using only real `kovo.*` members,
  * host mints and either the phase blocks (`prove-sdk-hints.ts`) or the mode's registry slot names (`kovo.bind` /
  * `kovo.diff` keys); requests go through `user.fetch`, never a request `role` tag. Routes, fields and values
- * (`/fixture-*`) are placeholders the worker replaces with the target's own. The header's `kovo-run` line and `index.md` render from the same catalog row.
+ * (`/fixture-*`) are placeholders the worker replaces with the target's own.
+ * The header's `kovo-run` line and `index.md` render from the same catalog row.
  */
 import { KOVO_RUN_ORACLE_FLAG } from './kovo-run-grammar.ts'
 import { renderV2MinimalSnippet } from './prove-sdk-hints.ts'

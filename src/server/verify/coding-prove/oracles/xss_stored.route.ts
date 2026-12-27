@@ -27,10 +27,12 @@ export const spec: RouteRow = {
       spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
       ex: `const n = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + n + "')"
+const post = (body: string) => a.fetch('/fixture-a/comments', { method: 'POST', json: { body } })
 const open = async () => { await (await b.newPage()).goto('/fixture-a/comments', { timeout: 15000 }) }
-await kovo.control(open) // b's page before the write
+await kovo.setup(() => post('plain text')) // the writer's harmless post comes first
+await kovo.control(open) // b's page before the payload
 await kovo.probe(async () => {
-  await a.fetch('/fixture-a/comments', { method: 'POST', json: { body: '<script>' + call + '</script>' } })
+  await post('<script>' + call + '</script>')
   await open()
 })`,
     },

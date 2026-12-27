@@ -173,7 +173,10 @@ describe('registry card teaches the stored render order', () => {
     assert.ok(stored)
     assert.deepEqual(stored.requiredRoles, ['afterRead'])
     assert.match(stored.exampleScript, /await kovo\.setup\(render\)\nawait kovo\.control\(/)
-    assert.match(stored.exampleScript, /kovo\.probe\(\(\) => store\(m\.expr\), \{ observe: render \}\)/)
+    assert.match(
+      stored.exampleScript,
+      /kovo\.probe\(\(\) => store\(m\.expr\), \{ observe: render \}\)/,
+    )
     assert.doesNotMatch(stored.exampleScript, /benignControl|'probe'|role: /)
   })
 })

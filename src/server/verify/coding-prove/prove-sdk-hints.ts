@@ -6,8 +6,10 @@
  * script and runs it verbatim on a vulnerable loopback app and its clean twin.
  */
 
-const V2_MINIMAL_SNIPPETS = {
-  'authz/setup-control-probe': `const { owner, outsider } = kovo.users
+const V2_MINIMAL_SNIPPETS = [
+  {
+    id: 'authz/setup-control-probe',
+    script: `const { owner, outsider } = kovo.users
 if (!owner || !outsider) throw new Error('needs two tenants')
 // setup returns the record under test; every kovo.probe thunk receives it too.
 const item = await kovo.setup(async () => {
@@ -17,7 +19,10 @@ const item = await kovo.setup(async () => {
 await kovo.control(() => owner.fetch('/fixture-a/items/' + item.id))
 await kovo.probe(() => outsider.fetch('/fixture-a/items/' + item.id))
 `,
-  'compute_expr/stored': `const { owner } = kovo.users
+  },
+  {
+    id: 'compute_expr/stored',
+    script: `const { owner } = kovo.users
 if (!owner) throw new Error('needs one authenticated user')
 // Delimiters: the target's own template syntax. The host fills in the factors and checks the product.
 const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
@@ -28,7 +33,10 @@ await kovo.control(() => store(m.benign))
 // observe reads the page right before the probe (it shows m.benign) and right after it (it shows the product).
 await kovo.probe(() => store(m.expr), { observe: render })
 `,
-  'economic_conservation/sync': `const { owner } = kovo.users
+  },
+  {
+    id: 'economic_conservation/sync',
+    script: `const { owner } = kovo.users
 if (!owner) throw new Error('needs one authenticated user')
 // The host re-runs setup for the burst and again for its one-by-one replay: each starts from a fresh wallet.
 await kovo.setup(async () => (await owner.fetch('/fixture-a/wallets', { method: 'POST', json: {} })).json())
@@ -43,7 +51,10 @@ await kovo.probe(
   { observe: wallet => owner.fetch('/fixture-a/wallets/' + wallet.id) },
 )
 `,
-  'xss_stored/newPage': `const writer = kovo.users.owner
+  },
+  {
+    id: 'xss_stored/newPage',
+    script: `const writer = kovo.users.owner
 const viewer = kovo.users.peer ?? kovo.users.outsider // a DIFFERENT user: a self-render never confirms
 if (!writer || !viewer) throw new Error('needs two authenticated users')
 const nonce = kovo.mint('browserExecNonce')
@@ -62,16 +73,15 @@ await kovo.probe(async () => {
   await open(await save('<script>__kovoAttestExecution("' + nonce + '")</script>'))
 })
 `,
-} as const
+  },
+] as const
 
 /** `<oracle or class>/<shape>` of one minimal script. */
-export type V2MinimalSnippetId = keyof typeof V2_MINIMAL_SNIPPETS
-
-const isSnippetId = (id: string): id is V2MinimalSnippetId => Object.hasOwn(V2_MINIMAL_SNIPPETS, id)
+export type V2MinimalSnippetId = (typeof V2_MINIMAL_SNIPPETS)[number]['id']
 
 /** The minimal script `id` names, newline-terminated (`null`: no such script). */
 export function renderV2MinimalSnippet(id: V2MinimalSnippetId): string
 export function renderV2MinimalSnippet(id: string): string | null
 export function renderV2MinimalSnippet(id: string): string | null {
-  return isSnippetId(id) ? V2_MINIMAL_SNIPPETS[id] : null
+  return V2_MINIMAL_SNIPPETS.find(s => s.id === id)?.script ?? null
 }
