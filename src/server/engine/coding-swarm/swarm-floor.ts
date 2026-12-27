@@ -17,6 +17,7 @@ import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import { foldOutcome, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 
@@ -36,7 +37,7 @@ export function verifySettlementSourceOf(
   return VERIFY_SETTLEMENT_SOURCES.find(s => s === detail.source) ?? 'untagged'
 }
 
-export interface SwarmFloorPersona {
+export interface SwarmFloorPersona extends TypedPersonaPrivilege {
   readonly id: string
   readonly authenticated: boolean
   /** Host-attested tenant of the persona's principal; `null` = anonymous or unresolved (never guessed). */
