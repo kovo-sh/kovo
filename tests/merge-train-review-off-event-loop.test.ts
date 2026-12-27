@@ -33,7 +33,11 @@ const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).
 
 const PASS = { kind: 'pass', ok: true, note: '' }
 const VIOLATION = { kind: 'violation', ok: false, note: 'needs an independent review' }
-const FAULT = { kind: 'infra_fault', ok: false, note: 'not offloaded (pick: pool_saturated)' }
+const UNPLACED = {
+  ...{ kind: 'infra_fault', ok: false, fault: 'unplaced' },
+  note: 'not offloaded (pick: pool_saturated)',
+}
+const FAULT = { ...UNPLACED, fault: 'no_verdict' }
 const print = (v: object) => `console.log(${JSON.stringify(JSON.stringify(v))})\n`
 /** Blocks the child's own thread, as the capacity wait does. */
 const block = (ms: number) =>
@@ -102,6 +106,7 @@ test('pass, violation and infra fault map unchanged', async t => {
     [PASS, 0],
     [VIOLATION, 1],
     [FAULT, 75],
+    [UNPLACED, 75],
   ] as const)
     assert.deepEqual(await review(stubCli(t, `${print(v)}process.exitCode = ${code}`)), v)
 })
@@ -117,6 +122,7 @@ test('a killed child, no verdict, or a verdict its exit code disagrees with is a
     [`${print(VIOLATION)}process.exitCode = 0`, /exited 0 without a verdict/],
     [print({ kind: 'pass', ok: false, note: '' }), /without a verdict/],
     [print({ kind: 'violation', ok: true, note: 'x' }), /without a verdict/],
+    [`${print({ ...FAULT, fault: 'remote' })}process.exitCode = 75`, /exited 75/],
   ]
   for (const [body, note] of cases) {
     const r = await review(stubCli(t, body))

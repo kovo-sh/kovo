@@ -7,8 +7,8 @@
  * red-revert / red fix-forward lanes when their gate child landed but left no verdict): it re-runs the lock's own
  * `failed_tests` and `failed_jobs` (gate checks) on the landed commit through the main-red classifier's base re-runs.
  *   - A test is green on its first passing run, within the BASE_CONFIRM_RUNS runs that confirm a red (the lock is only
- *     stamped at N/N); a kernel / critical suite is red on any failure, as in the classifier. A test or check the
- *     landed commit no longer has cannot fail there.
+ *     stamped at N/N). The classifier calls a kernel / critical suite red on any failure of those runs, so one is green
+ *     only when it passes them all. A test or check the landed commit no longer has cannot fail there.
  *   - Still red, or no verdict (fail closed): the lock stays, one `RED_LOCK_KEPT` line; the landing itself stands.
  *   - No verdict (an infra fault, a stopping daemon, a killed process) leaves the proof owed in
  *     `main-red-proof.json` beside the lock: the train's red-lock wake runs it again after a backoff
@@ -52,13 +52,14 @@ async function proveTests(
   sha: string,
   files: readonly string[],
 ): Promise<Proof> {
-  let pending = files
+  const strict = files.filter(f => isKernelOrCriticalTestFileWithTags(f, io.repo))
+  let pending = files.filter(f => !strict.includes(f))
   let fault = ''
-  for (let i = 0; i < BASE_CONFIRM_RUNS && pending.length; i += 1) {
+  for (let i = 0; i < BASE_CONFIRM_RUNS && pending.length + strict.length > 0; i += 1) {
     const r = await io.rerunOnBase({
       repo: io.repo,
       baseSha: sha,
-      files: pending,
+      files: [...pending, ...strict],
       scope: { kind: 'any' },
       ranOn: () => {},
     })
@@ -67,9 +68,12 @@ async function proveTests(
       continue
     }
     pending = pending.filter(f => Object.hasOwn(r.value, f))
-    if (pending.some(f => isKernelOrCriticalTestFileWithTags(f, io.repo)))
-      return { kind: 'still_red', detail: `tests=${pending.join(',')}` }
+    const red = strict.filter(f => Object.hasOwn(r.value, f))
+    if (red.length) return { kind: 'still_red', detail: `tests=${[...red, ...pending].join(',')}` }
   }
+  // A strict suite owes every run: one lost to a fault leaves it open.
+  if (fault && strict.length)
+    return { kind: 'unproven', detail: `tests=${[...strict, ...pending].join(',')} ${fault}` }
   if (!pending.length) return { kind: 'green' }
   // Red is every confirm run failing: a run lost to a fault leaves the verdict open, never a settled red.
   return fault
