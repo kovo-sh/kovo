@@ -31,7 +31,10 @@ import {
 } from './merge-infra-verdict.mts'
 import { resolveManifestConflictInChild } from './merge-train-compose-child.mts'
 import { findStaleReverts, formatStaleRevert } from './stale-revert-guard.mts'
-import { findUnlandedUpstreams, formatUnlandedUpstream } from './unlanded-upstream-guard.mts'
+import {
+  type findUnlandedUpstreams as FindUnlandedUpstreams,
+  formatUnlandedUpstream,
+} from './unlanded-upstream-guard.mts'
 
 export type Preflight = Made<typeof createPreflight>
 
@@ -48,9 +51,22 @@ export function createPreflight(d: {
   readonly kernelReview: KernelReview
   readonly revParse: (repo: string, ref: string) => string
   readonly ancestry: (repo: string, a: string, b: string) => boolean | null
+  readonly findUnlandedUpstreams: typeof FindUnlandedUpstreams
 }) {
-  const { repo, opts, rawOpts, idEnv, say, set, fault, timing, kernelReview, revParse, ancestry } =
-    d
+  const {
+    repo,
+    opts,
+    rawOpts,
+    idEnv,
+    say,
+    set,
+    fault,
+    timing,
+    kernelReview,
+    revParse,
+    ancestry,
+    findUnlandedUpstreams,
+  } = d
   // Superseded-content reverts (stale-revert-guard.mts) and code of an unlanded upstream (unlanded-upstream-guard.mts):
   // blamed before any gate; a git fault never lands nor blames.
   const contentClear =

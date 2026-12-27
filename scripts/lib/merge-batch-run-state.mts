@@ -6,7 +6,7 @@
  * reads the field where it uses it. Never destructure or copy a value out of it across an `await`.
  */
 import type { BuildCache } from './merge-batch-build-cache.mts'
-import { fastForward } from './merge-batch-landing.mts'
+import type { fastForward } from './merge-batch-landing.mts'
 import type { createLandingTiming } from './merge-batch-landing-timing.mts'
 import { publishLiveness, unpublishableTickets } from './merge-batch-live-tickets.mts'
 import type { MainRedFact } from './merge-batch-main-red.mts'
@@ -132,8 +132,10 @@ export function createRunState(d: {
   readonly say: (line: string) => void
   readonly revParse: (repo: string, ref: string) => string
   readonly isAncestor: (repo: string, a: string, b: string) => boolean
+  /** merge-batch-landing.mts `fastForward`. */
+  readonly moveBase: typeof fastForward
 }) {
-  const { rawOpts, opts, now, t0, say, revParse, isAncestor } = d
+  const { rawOpts, opts, now, t0, say, revParse, isAncestor, moveBase } = d
   const { repo } = opts
   const branchNames = [...new Set(rawOpts.branches || [])]
   const state: RunState = {
@@ -244,7 +246,7 @@ export function createRunState(d: {
   const landedBase = () => {
     const local = revParse(repo, opts.base)
     if (!state.behind || !isAncestor(repo, local, state.base)) return local
-    state.behind = !fastForward(
+    state.behind = !moveBase(
       repo,
       opts.base,
       local,

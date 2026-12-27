@@ -11,7 +11,11 @@ import { mainLandingPathsIn } from './main-landing-bus.mts'
 import type { BuildCache } from './merge-batch-build-cache.mts'
 import type { GroupGate, GroupGates } from './merge-batch-group-gate.mts'
 import { landingReviewDecision } from './merge-batch-kernel-isolation.mts'
-import { announceMainLanding, fastForward, type RedLockSnapshot } from './merge-batch-landing.mts'
+import {
+  announceMainLanding,
+  type fastForward,
+  type RedLockSnapshot,
+} from './merge-batch-landing.mts'
 import type { createLandingPublisher } from './merge-batch-publish.mts'
 import { isWaivedRedLock } from './merge-batch-red-waiver.mts'
 import {
@@ -76,6 +80,8 @@ export function createLandGroup(
     readonly clearNote: (group: readonly Member[], baseSha: string) => void
     readonly opusCleared: ReadonlyMap<string, string>
     readonly revParse: (repo: string, ref: string) => string
+    /** merge-batch-landing.mts `fastForward`. */
+    readonly moveBase: typeof fastForward
   },
 ): Land {
   const {
@@ -100,6 +106,7 @@ export function createLandGroup(
     clearNote,
     opusCleared,
     revParse,
+    moveBase,
   } = d
   const { solve, bisect, soloFanout, settleFail } = d
   const opusNote = (b: Member) => (opusCleared.has(b.sha) ? `; opus=${opusCleared.get(b.sha)}` : '')
@@ -236,7 +243,7 @@ export function createLandGroup(
     const out = timing.time(rec, 'publish', () =>
       publisher.land(landing, stage =>
         timing.time(rec, 'ff', () =>
-          fastForward(
+          moveBase(
             repo,
             opts.base,
             res.baseSha,

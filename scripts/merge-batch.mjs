@@ -75,6 +75,7 @@ import { memberSelector } from './lib/merge-train-speculative-member-union.mts'
 import { writeCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
 import { startPostMergeReview } from './lib/post-merge-review.mts'
 import { git } from './lib/merge-batch-git.mts'
+import { findUnlandedUpstreams } from './lib/unlanded-upstream-guard.mts'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, runLandingChecks }
   from './lib/merge-batch-landing.mts'
 import { createTipChecks, withSpecChecks } from './lib/merge-batch-spec-checks.mts'
@@ -116,6 +117,8 @@ const revParse = (repo, ref) => {
   const r = git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowFail: true })
   return r.ok ? r.out : ''
 }
+/** Moves <base>. Called here, beside the guard `runBatch` hands its preflight: landing-routes-check-unlanded-upstreams reads both. */
+const moveBase = (...args) => fastForward(...args)
 const isAncestor = (repo, a, b) => git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok
 /** Tri-state ancestry: exit 0 true, 1 false, anything else (bad ref, git error) null = unknown, never "no". */
 const ancestry = (repo, a, b) => {
@@ -242,7 +245,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)),
     onLanded: (l) => timing.time(state.publishing, 'queue_write', () => deps.onLanded?.(l)) })
   const { state, set, fault, goneTickets, summary, landedBase } = createRunState({ rawOpts, opts, now, t0, say, revParse,
-    isAncestor })
+    isAncestor, moveBase })
 
   // --- Step 1: preflight ------------------------------------------------------------------------
   const lockFile = join(opts.stateDir, 'main-red.lock')
@@ -251,7 +254,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   if (refused) return refused
   const startBase = revParse(repo, opts.base)
   if (!startBase) throw new Error(`base ref '${opts.base}' does not resolve to a commit`)
-  const preflight = createPreflight({ repo, opts, rawOpts, idEnv, say, set, fault, timing, kernelReview, revParse, ancestry })
+  const preflight = createPreflight({ repo, opts, rawOpts, idEnv, say, set, fault, timing, kernelReview, revParse, ancestry,
+    findUnlandedUpstreams })
   state.candidates = await preflight(state.order, startBase)
   timing.shared.preflight = now() - t0
 
@@ -265,15 +269,15 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const { test, postGateChecks, regateOf } = createGroupGate({ repo, opts, rawOpts, state, gate, health, timing, landingChecks,
     kernelReview, now, say, set, fault })
   const land = createLandGroup({ repo, opts, rawOpts, state, lockFile, timing, publisher, buildCache, now, say, set, fault, goneTickets,
-    landedBase, blockRed, waiverNow, postGateChecks, regateOf, clearNote, opusCleared, revParse,
+    landedBase, blockRed, waiverNow, postGateChecks, regateOf, clearNote, opusCleared, revParse, moveBase,
     solve: (...a) => settle.solve(...a), bisect: (...a) => settle.bisect(...a), soloFanout: (...a) => settle.soloFanout(...a),
     settleFail: (...a) => settle.settleFail(...a) }) // land and settle call each other: bound at call time
-  const settle = createSettleRed({ repo, opts, rawOpts, deps, state, lockFile, remotePlacement, trainPoolBusy, bisectHosts, soloHosts, now, say,
-    set, fault, mainRed, flaky, ledger, statics, smartTriage, preflight, test, regateOf, land, isAncestor })
+  const settle = createSettleRed({ repo, opts, rawOpts, deps, state, lockFile, remotePlacement, trainPoolBusy, bisectHosts, soloHosts,
+    now, say, set, fault, mainRed, flaky, ledger, statics, smartTriage, preflight, test, regateOf, land, isAncestor })
   await settle.solve(state.candidates, 1)
 
-  return finishBatch({ repo, opts, deps, state, startBase, lockFile, waivedRedLock, publisher, rerunOnBase, flaky, mainRed, health, now, say,
-    landedBase, summary, opusCleared, postMergeReview })
+  return finishBatch({ repo, opts, deps, state, startBase, lockFile, waivedRedLock, publisher, rerunOnBase, flaky, mainRed, health,
+    now, say, landedBase, summary, opusCleared, postMergeReview })
 }
 
 /** Is there room for a culprit's gate beside the retest? One reader per process, so its hysteresis spans the cycles. */
