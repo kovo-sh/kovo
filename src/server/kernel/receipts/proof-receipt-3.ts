@@ -268,11 +268,11 @@ const isIpv4 = (run: string): boolean => {
 }
 /**
  * `value` may be a key or code an answer issued: an id-grade run, or 4 or more characters with a digit, however grouped
- * (`482 139`); never a flag, a plain name or an IP address. The causal adapter's own reading (`mayBeIssued`), restated:
+ * (`482 139`, `482/139`); never a flag, a plain name, an IP address or a rooted path of short segments. The causal adapter's own reading (`mayBeIssued`), restated:
  * an import from there closes a file cycle. `clean-twin-auth-bypass-listed-ack-f124a84bf2a6.test.ts` holds both to it.
  */
 const mayBeIssued = (value: string): boolean =>
-  value.split('/').some(segment => {
+  (value.trim().startsWith('/') ? value.split('/') : [value]).some(segment => {
     const runs = segment.split(NON_ID_CHARS).filter(run => !isIpv4(run))
     const code = runs.join('')
     return (code.length >= 4 && [...code].some(isDigit)) || runs.some(isValidBaselineObjectId)

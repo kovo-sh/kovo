@@ -42,6 +42,12 @@ const BODIES = {
   job_state_nested: {
     jobs: [{ id: 'job-81f2c9', status: { state: 'queued' }, detail: 'Waiting for a worker' }],
   },
+  job_state_deep: {
+    jobs: [{ id: 'job-81f2c9', status: { phase: { name: 'queued' } }, detail: 'Waiting for one' }],
+  },
+  job_state_list: {
+    jobs: [{ id: 'job-81f2c9', status: [{ name: 'queued' }], detail: 'Waiting for a worker' }],
+  },
   check_message: {
     status: 'ok',
     checks: [{ id: 'postgres', status: 'up', message: 'Connection OK' }],
@@ -59,6 +65,8 @@ const CODES = {
   query_digits: { query: '48213977' },
   query_6: { query: 'A7K2Q9' },
   header_grouped: { header: '482 139' },
+  header_slashed: { header: '482/139' },
+  query_slashed: { query: '48/21/39' },
   query_grouped: { query: 'A7K+2Q9' },
 } as const satisfies Record<string, { readonly header: string } | { readonly query: string }>
 type CodeVariant = keyof typeof CODES

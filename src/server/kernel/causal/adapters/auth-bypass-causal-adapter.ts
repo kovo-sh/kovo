@@ -461,13 +461,14 @@ function isIpv4(run: string): boolean {
 
 /**
  * The value, on any request plane, may be a key or code an answer issued: an id-grade run, or a shorter or all-digit one
- * (an access code, a one-time code), however it is grouped (`482 139`). A plain name (`qa-reviewer`), a flag, an IP
- * address and a path of short segments (`/admin/v2`) are none.
+ * (an access code, a one-time code), however it is grouped (`482 139`, `482/139`). A plain name (`qa-reviewer`), a flag,
+ * an IP address and a rooted path of short segments (`/admin/v2`) are none.
  */
 function mayBeIssued(value: string): boolean {
   const isCode = (run: string): boolean =>
     run.length >= MIN_ISSUED_CODE_CHARS && [...run].some(isDigit)
-  return value.split('/').some(segment => {
+  const segments = value.trim().startsWith('/') ? value.split('/') : [value]
+  return segments.some(segment => {
     const runs = segment.split(NON_ID_CHARS).filter(run => !isIpv4(run))
     return isCode(runs.join('')) || runs.some(isValidBaselineObjectId)
   })
@@ -652,9 +653,17 @@ function isStateScalar([key, value]: readonly [string, unknown]): boolean {
   return (slot !== undefined && !DESCRIBING_SLOTS.has(slot)) || isStateWord(value)
 }
 
-/** {@link isStateScalar}, on the object itself or one object down (`status: { state: "queued" }`). */
+/** A filled object or list in a slot that describes nothing states it at any depth (`status: { phase: { name } }`). */
+function isStateObject([key, value]: readonly [string, unknown]): boolean {
+  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
+  if (slot === undefined || slot === 'data' || DESCRIBING_SLOTS.has(slot)) return false
+  return typeof value === 'object' && value !== null && Object.keys(value).length > 0
+}
+
+/** {@link isStateScalar}, on the object itself or one object down (`run: { state: "queued" }`), or a state object. */
 const isStateMember = (entry: readonly [string, unknown]): boolean =>
   isStateScalar(entry) ||
+  isStateObject(entry) ||
   (typeof entry[1] === 'object' &&
     entry[1] !== null &&
     !Array.isArray(entry[1]) &&

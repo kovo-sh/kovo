@@ -133,6 +133,9 @@ test('FP: each committed pin rejects on its own guard', () => {
     ['grouped-access-code', 'auth_bypass_ledger_unsealed'],
   ] as const)
     assert.equal(codeOf(readCase(`r305-review-auth-bypass-${pin}-156b9ae53d-fp.json`)), code)
+  const slashed = readCase('r305-review-auth-bypass-slash-grouped-code-2f19b464bf-fp.json')
+  assert.equal(codeOf(slashed), 'auth_bypass_ledger_unsealed')
+  assert.ok(receiptConfirms(withProbe(slashed, { requestHeaders: { 'x-access-code': '482' } })))
 })
 
 const withProbe = (c: AuthBypassPinCase, patch: object): AuthBypassPinCase => ({
