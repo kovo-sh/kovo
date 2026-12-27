@@ -60,7 +60,6 @@ export type ProveSandboxMisuseCode =
   | 'unknown_persona'
   | 'persona_reserved_for_prove'
   | 'browser_origin_denied'
-  | 'browser_persona_denied'
   | 'match_regex_failed'
   | 'sentinel_inside_web_root'
   | 'invalid_base64'
@@ -68,7 +67,6 @@ export type ProveSandboxMisuseCode =
   | 'request_body_too_large'
   | 'binary_substitution_length_mismatch'
   | 'browser_unavailable'
-  | 'browser_scratch_unavailable'
   | 'fs_sentinel_unavailable'
   | 'fs_sentinel_read_only'
   | 'burst_not_quiesced'
@@ -94,7 +92,6 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   unknown_persona: 'script_error',
   persona_reserved_for_prove: 'script_error',
   browser_origin_denied: 'script_error',
-  browser_persona_denied: 'script_error',
   match_regex_failed: 'script_error',
   sentinel_inside_web_root: 'script_error',
   invalid_base64: 'script_error',
@@ -102,7 +99,6 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   request_body_too_large: 'script_error',
   binary_substitution_length_mismatch: 'script_error',
   browser_unavailable: 'environment',
-  browser_scratch_unavailable: 'environment',
   fs_sentinel_unavailable: 'environment',
   fs_sentinel_read_only: 'environment',
   burst_not_quiesced: 'environment',

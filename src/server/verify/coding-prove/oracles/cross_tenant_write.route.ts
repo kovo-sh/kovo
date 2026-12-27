@@ -36,9 +36,7 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: `tenancy_write write | victimCanary mutationCanary +anon | ${TENANCY_ROLES}`,
-      ex: tenancyMutation(
-        "{ method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }",
-      ),
+      ex: tenancyMutation("{ method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }"),
     },
     {
       spec: `tenancy_delete delete | victimCanary +anon | ${TENANCY_ROLES}`,

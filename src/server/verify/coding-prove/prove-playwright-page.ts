@@ -631,9 +631,8 @@ const pageError = (problem: string, code: ProveSandboxMisuseCode): ProveSandboxA
 function unavailableUserPages(reason: string, deps: RoundUserPagesDeps): RoundUserPages {
   const unavailable = async (): Promise<never> => {
     deps.emitCounter('coding_prove.browser.unavailable')
-    return misuse(
+    throw pageError(
       `this run has no rendered browser bound (${reason}); use user.fetch instead`,
-      PAGE_USAGE,
       'browser_unavailable',
     )
   }
