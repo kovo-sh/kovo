@@ -54,7 +54,7 @@ export interface RunEntry {
   readonly step: ImpactStep
   /** The request body text (`''`: none; `null`: cut, or kept only as a pre-parsed record). */
   readonly sentText: string | null
-  /** The request headers of an exchange outside the round, which its reject-only scans search as text. */
+  /** Outside the round: the request headers, and a body text the seal cannot show, which reject-only scans search. */
   readonly carrierText?: string
   readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
 }
@@ -206,7 +206,7 @@ export interface ContentRound {
   readonly added: readonly AddedCarrier[]
   /** Both hops are one operation on one origin. */
   readonly isOneRoute: (a: ArmEntry, b: ArmEntry) => boolean
-  /** `crossed` only adds to the request `denied` made, and no write between the two may have opened the operation. */
+  /** `crossed` only adds to `denied`, on no other attested universe, and no write between may have opened the operation. */
   readonly crossesGateOf: (denied: ArmEntry, crossed: ArmEntry) => boolean
 }
 

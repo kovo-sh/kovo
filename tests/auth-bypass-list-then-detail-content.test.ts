@@ -111,6 +111,18 @@ describe('a list and then a detail through one bypass', () => {
     assert.equal(byBody('{"page":1,"nested":{"debug":1}}'), UNPROVEN)
   })
 
+  test('FP: a list denied on one lab fork gates nothing on another, where a grant may stand', () => {
+    const run = (deniedOn: string, crossedOn: string): string =>
+      judge([seed(), ownerRead(), listDenied(), listCrossed(), control(), crossing], {
+        universes: new Map([
+          ['list_ctl', { kind: 'fork', forkId: deniedOn }],
+          ['list_prb', { kind: 'fork', forkId: crossedOn }],
+        ]),
+      })
+    assert.equal(run('fork-1', 'fork-2'), UNPROVEN)
+    assert.equal(run('fork-1', 'fork-1'), 'confirmed')
+  })
+
   test('the denied list may lie in an earlier round; another origin’s denial gates nothing here', () => {
     const at = { seq: 5, sentOrder: 1, doneOrder: 5 }
     const run = (over: Over): string =>

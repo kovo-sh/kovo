@@ -31,7 +31,14 @@ export const seat = (hop: Hop, i: number): RawFactExchangeInput => ({
 /** The verdict (`confirmed`, or its reject code) on the hops in their host order. */
 export function judge(hops: readonly Hop[], scope: Partial<AuthBypassRound> = {}): string {
   const v = settleAuthBypassLedger({
-    ...{ targetOrigin: ORIGIN, priorRun: [], keptAnswers: new Map(), canaries: [] },
+    ...{
+      targetOrigin: ORIGIN,
+      priorRun: [],
+      keptAnswers: new Map(),
+      keptRequests: new Map(),
+      universes: new Map(),
+      canaries: [],
+    },
     ...{ controls: ['ctl'], probes: ['prb'], ledger: hops.map(seat) },
     ...scope,
   })

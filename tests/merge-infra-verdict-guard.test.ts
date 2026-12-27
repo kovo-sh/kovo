@@ -13,6 +13,17 @@ import { test } from 'node:test'
 const ROOT = join(import.meta.dirname, '..')
 const src = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
 
+/** The steps of merge-batch.mjs `runBatch`: every ban on merge-batch.mjs covers them too. */
+const MERGE_BATCH_STEPS = [
+  'scripts/lib/merge-batch-run-state.mts',
+  'scripts/lib/merge-batch-red-waiver.mts',
+  'scripts/lib/merge-batch-preflight.mts',
+  'scripts/lib/merge-batch-group-gate.mts',
+  'scripts/lib/merge-batch-land-group.mts',
+  'scripts/lib/merge-batch-settle-red.mts',
+  'scripts/lib/merge-batch-finish.mts',
+]
+
 const NO_STATUS_AS_EXIT_1 = ['status ?? 1', 'status || 1']
 
 for (const rel of [
@@ -22,6 +33,7 @@ for (const rel of [
   'scripts/lib/merge-batch-git-verdict.mts',
   'scripts/lib/empty-implement-branch.mts',
   'scripts/merge-batch.mjs',
+  ...MERGE_BATCH_STEPS,
 ]) {
   test(`${rel}: a git run with no exit status is never mapped to exit 1`, () => {
     const text = src(rel)
@@ -52,10 +64,15 @@ test('merge-batch reads merge-tree / preflight merge verdicts only through merge
     'resolveManifestConflictDetached(',
   ]) {
     assert.ok(!mb.includes(banned), `merge-batch.mjs reads a raw verdict seam: ${banned}`)
+    for (const step of MERGE_BATCH_STEPS)
+      assert.ok(!src(step).includes(banned), `${step} reads a raw verdict seam: ${banned}`)
     assert.ok(!buildTip.includes(banned), `buildTip reads a raw verdict seam: ${banned}`)
   }
-  for (const used of ['preflightMergeStep(', 'built.faults'])
-    assert.ok(mb.includes(used), `merge-batch.mjs must route through ${used}`)
+  for (const [rel, used] of [
+    ['scripts/lib/merge-batch-preflight.mts', 'preflightMergeStep('],
+    ['scripts/lib/merge-batch-group-gate.mts', 'built.faults'],
+  ] as const)
+    assert.ok(src(rel).includes(used), `${rel} must route through ${used}`)
   assert.ok(buildTip.includes('composeMergeStep('), 'buildTip must route through composeMergeStep(')
 })
 

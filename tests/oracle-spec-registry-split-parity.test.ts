@@ -101,6 +101,8 @@
  * param contract changed.
  * The two-step notes (configure then trigger, upload then extract, the browser-rendered control) and the archive_slip
  * upload-then-extract example re-pinned egress_exfil, file_boundary and xss_stored.
+ * The queued-job note re-pinned compute_expr; the step_up_bypass `effect` summary marking credential_rotation as not
+ * settleable, and its `statePath` summary limiting each readback to one read, re-pinned protocol_state.
  * The `singleHopSealedAs` declaration (a single-hop round is judged and sealed as `auth_bypass`) re-pinned
  * auth_state_machine, the rest of its spec byte-identical.
  */
@@ -129,7 +131,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:field_scope_rls', 'bccda1b099421978'],
   ['route:sensitive_disclosure', 'e2dd7efbf4ca0913'],
   ['route:query_differential', 'cb7596a3411791d2'],
-  ['route:compute_expr', '1e660ce031c0531c'],
+  ['route:compute_expr', '3b2fd98d98bbe145'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', 'ed8fec5cd44841d1'],
   ['route:auth_state_machine', 'c7a2bd8c5d9953cc'],
@@ -139,7 +141,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
-  ['route:protocol_state', '610eec5188e19fc5'],
+  ['route:protocol_state', 'f46abf2146b1f96f'],
   ['route:forced_session_invalidation', '416a048afa8bfb2c'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:timing_dose', '57b925afeb46f55e'],
@@ -159,7 +161,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'a82c54346c9f0107d47d1110ff53d375744163b3e030462e3325a938a9ff1d63'
+const PRE_SPLIT_REGISTRY_SHA256 = '729dd713a8a0ea412447a7345a167cf418ad7df96717b60bfab35c0429ba9978'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

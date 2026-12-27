@@ -1,6 +1,6 @@
 /**
  * QA-9D39-E: (1) merge-batch's `branch_defect` blame never names the synthetic `origin/<base>` carry member
- * (`blameBranchDefect`, wired into merge-batch.mjs `test()`); (2) Kovo's managed docker client mirrors registry logins
+ * (`blameBranchDefect`, wired into merge-batch-group-gate.mts `test()`); (2) Kovo's managed docker client mirrors registry logins
  * from the docker CLI's own config dir (`$DOCKER_CONFIG`, else `~/.docker`), and an empty or malformed `config.json`
  * never throws out of the managed argv build. Hermetic: temp dirs only; no Docker, no network.
  */
@@ -19,11 +19,13 @@ const macos = await import(pathToFileURL(join(RUNTIME, 'macos.mjs')).href)
 const logins = await import(pathToFileURL(join(RUNTIME, 'docker-registry-logins.mjs')).href)
 
 // The helper's carry-skip behaviour is pinned in merge-batch-smart-triage-base-member.test.ts (pure-tooling test);
-// here only the wiring: merge-batch.mjs's blame loop goes through it, never a raw culprit-name match.
-test('merge-batch.mjs routes branch_defect blame through blameBranchDefect', () => {
-  const src = readFileSync(join(ROOT, 'scripts', 'merge-batch.mjs'), 'utf8')
+// here only the wiring: merge-batch-group-gate.mts's blame loop goes through it, never a raw culprit-name match.
+test('merge-batch-group-gate.mts routes branch_defect blame through blameBranchDefect', () => {
+  const src = readFileSync(join(ROOT, 'scripts', 'lib', 'merge-batch-group-gate.mts'), 'utf8')
   assert.match(src, /blameBranchDefect\(built\.included, built\.generatedReset\.culprits\)/)
-  assert.doesNotMatch(src, /if \(culprits\.includes\(b\.name\)\) set\(/)
+  const driver = readFileSync(join(ROOT, 'scripts', 'merge-batch.mjs'), 'utf8')
+  for (const text of [src, driver])
+    assert.doesNotMatch(text, /if \(culprits\.includes\(b\.name\)\) set\(/)
 })
 
 function tempHome(t: test.TestContext): string {
