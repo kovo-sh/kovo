@@ -25,6 +25,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import { hasActiveCanaryRelayBinding } from '../../core/ports/canary-relay-binding.ts'
+import { shortId } from './lab-db-anchor.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { networkEndpoint } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
@@ -147,7 +148,7 @@ export async function peerRouteOf(
   assertSandboxRuleArgv(argv, 'lab')
   try {
     const { Id } = bridgeDoc.parse(JSON.parse(await io.live.exec.run(argv, signal)))
-    const held = Object.hasOwn(interfaces(), `br-${Id.slice(0, 12)}`)
+    const held = Object.hasOwn(interfaces(), `br-${shortId(Id)}`)
     return { kind: held ? 'live_bridge_relay' : 'none' }
   } catch (err) {
     signal.throwIfAborted()
