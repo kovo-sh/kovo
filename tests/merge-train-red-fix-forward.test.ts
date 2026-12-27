@@ -638,7 +638,7 @@ function racedChild(f: F, move: (branch: string, sha: string) => void) {
     const o = {
       repo: f.repo,
       base: 'main',
-      remoteGate: 'local',
+      remoteGate: 'local' as const,
       push: false,
       trainQueueFile: f.file,
       env,

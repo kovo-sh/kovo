@@ -62,8 +62,10 @@ async function consumeCycle(
 /** Parsed argv: the positionals (`_`), the known switches, and each `--name value` under its own name. */
 interface CliArgs {
   _: string[]
+  readonly by?: string
   preflightVerified?: boolean
   skipPreflightReview?: boolean
+  /** `--push` / `--no-push`; absent = told neither (merge-batch-ticket-landing.mts `resolveBatchPush`). */
   push?: boolean
   skipCheck?: boolean
   kernelPostReview?: boolean
@@ -87,6 +89,32 @@ interface CliArgs {
   readonly 'opus-review-sha'?: string
 }
 
+/** The `--name value` options of every command. */
+const VALUE_OPTIONS = [
+  'branch',
+  'sha',
+  'stream',
+  'repo',
+  'base',
+  'run',
+  'gh',
+  'reason',
+  'by',
+  'priority',
+  'drum',
+  'min',
+  'max',
+  'remote-gate',
+  'until-landed',
+  'critical-reason',
+  'reslice-of',
+  'opus-review-sha',
+] as const satisfies ReadonlyArray<keyof CliArgs>
+const VALUE_FLAGS: ReadonlySet<string> = new Set(VALUE_OPTIONS.map(name => `--${name}`))
+
+/** A command line this CLI cannot run as written: refused whole (exit 2), never run without the part it misread. */
+class CliUsageError extends Error {}
+
 function cliArgs(argv: readonly string[]): CliArgs {
   const o: CliArgs = { _: [] }
   for (let i = 0; i < argv.length; i++) {
@@ -94,17 +122,31 @@ function cliArgs(argv: readonly string[]): CliArgs {
     if (a === '--preflight-verified') o.preflightVerified = true
     else if (a === '--skip-preflight-review') o.skipPreflightReview = true
     else if (a === '--push') o.push = true
+    else if (a === '--no-push') o.push = false
     else if (a === '--skip-check') o.skipCheck = true
     else if (a === '--kernel-post-review') o.kernelPostReview = true
     else if (a === '--clear') o.clear = true
-    else if (a.startsWith('--')) Object.assign(o, { [a.slice(2)]: argv[++i] })
-    else o._.push(a)
+    else if (!a.startsWith('--')) o._.push(a)
+    else {
+      if (!VALUE_FLAGS.has(a)) throw new CliUsageError(`unknown flag: ${a}`)
+      const value = argv[++i]
+      if (value === undefined || value.startsWith('--'))
+        throw new CliUsageError(`${a} requires a value`)
+      Object.assign(o, { [a.slice(2)]: value })
+    }
   }
   return o
 }
 
 export async function cli(argv: readonly string[]): Promise<number> {
-  const o = cliArgs(argv)
+  let o: CliArgs
+  try {
+    o = cliArgs(argv)
+  } catch (err) {
+    if (!(err instanceof CliUsageError)) throw err
+    process.stderr.write(`merge-train-queue: ${err.message}\n`)
+    return 2
+  }
   const cmd = o._[0] ?? ''
   // Queue reads / writes run only on the merge-train host (merge-train-host.mts): elsewhere forwarded or refused.
   if (TRAIN_HOST_COMMANDS.has(cmd)) {
