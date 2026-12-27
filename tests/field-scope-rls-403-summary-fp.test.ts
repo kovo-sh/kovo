@@ -184,6 +184,17 @@ test('clean twin: a typed record denial that echoes the record id or denies anot
     assertRecordDenial(judge(graphqlRound({ status: 200, body })), label)
 })
 
+test('clean twin: a 2xx denial that echoes the record id without the field is no field mask', () => {
+  const denial = { code: 'FORBIDDEN', message: 'Forbidden' }
+  const bodies = [
+    { id: OBJ, ...denial },
+    { id: OBJ, status: 403, message: 'Forbidden' },
+    { result: { error: denial, id: OBJ } },
+  ]
+  for (const body of bodies)
+    assertRecordDenial(judge(restRound(HOME, { status: 200, body })), JSON.stringify(body))
+})
+
 test('TP twin: a typed field denial beside the served record confirms even when the error echoes the record id', () => {
   const error = {
     message: 'Forbidden',

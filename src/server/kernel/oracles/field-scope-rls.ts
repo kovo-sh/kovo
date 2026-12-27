@@ -12,7 +12,7 @@
  *      `objectId` in a clean 2xx after the mint; `p_low` is a named principal of the canary tenant or another one;
  *   3. replay-stable mask — EVERY `p_low` replay of that canonical read after the mint (under `p_low`'s tenant) is
  *      a wire 401/403 (denied record) or 404 (hidden object) in priv's media type (both cross-tenant `p_low` only), a 2xx
- *      typed auth error (one that never names the field: cross-tenant only), or a 2xx returning `objectId` with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
+ *      typed auth error (one that never names the field: cross-tenant only), or a 2xx returning `objectId` where priv read it with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
  *      session precedes AND one follows the contract violation; 400/410/422/5xx/untyped errors and off-media-type
  *      401/403/404 fail closed;
  *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64);
@@ -156,8 +156,8 @@ const ANON_ROLES: ReadonlySet<string> = new Set([
 type Rec = Readonly<Record<string, unknown>>
 /**
  * `hidden`: a wire 404 in priv's media type (W3B-1), credited only cross-tenant, priv's read inside the mutation window.
- * `record_denied`: a wire 401/403 in priv's media type, or a 2xx typed denial that never names the field, credited only
- * cross-tenant; `denied`: a 2xx typed denial of the field itself.
+ * `record_denied`: a wire 401/403 in priv's media type, or a 2xx that neither names the field in a typed denial nor masks it
+ * where priv read it, credited only cross-tenant; `denied`: a 2xx typed denial of the field itself.
  */
 type MaskKind = 'denied' | 'record_denied' | 'hidden' | 'masked' | 'leaked' | 'not_policy'
 
@@ -370,22 +370,25 @@ const primaryIdMatches = (node: Rec, objectId: string): boolean => {
 }
 const hasForeignPrimaryId = (node: Rec, objectId: string): boolean =>
   primaryIds(node).some(id => id !== objectId)
-/** Every object node (bounded walk) whose primary id equals `objectId`. */
-function findObjectNodes(json: unknown, objectId: string): Rec[] {
-  const out: Rec[] = []
-  const walk = (node: unknown, depth: number): void => {
+/** Every object node (bounded walk) whose primary id equals `objectId`, with its response slot (key path, list indexes dropped). */
+function findObjectNodes(json: unknown, objectId: string): ReadonlyMap<Rec, string> {
+  const out = new Map<Rec, string>()
+  const walk = (node: unknown, depth: number, path: readonly string[]): void => {
     if (depth > MAX_WALK_DEPTH || node === null || typeof node !== 'object') return
     if (Array.isArray(node)) {
-      for (const x of node.slice(0, MAX_ARRAY_ITEMS)) walk(x, depth + 1)
+      for (const x of node.slice(0, MAX_ARRAY_ITEMS)) walk(x, depth + 1, [...path, '[]'])
       return
     }
     const rec = node as Rec
-    if (primaryIdMatches(rec, objectId)) out.push(rec)
-    for (const v of Object.values(rec)) walk(v, depth + 1)
+    if (primaryIdMatches(rec, objectId)) out.set(rec, JSON.stringify(path))
+    for (const [k, v] of Object.entries(rec)) walk(v, depth + 1, [...path, k])
   }
-  walk(json, 0)
+  walk(json, 0, [])
   return out
 }
+const objectNodes = (json: unknown, objectId: string): Rec[] => [
+  ...findObjectNodes(json, objectId).keys(),
+]
 const batchItems = (json: unknown): readonly unknown[] => (Array.isArray(json) ? json : [json])
 /**
  * A 2xx typed denial speaks of the field only when an error's response `path`, walked through priv's answer to the same
@@ -422,10 +425,10 @@ const denialNamesField = (
 function servedObjectNodes(json: unknown, objectId: string): Rec[] {
   const echoed = new Set(
     batchItems(json).flatMap(item =>
-      isRec(item) ? findObjectNodes([item.errors, item.error], objectId) : [],
+      isRec(item) ? objectNodes([item.errors, item.error], objectId) : [],
     ),
   )
-  return findObjectNodes(json, objectId).filter(n => !echoed.has(n))
+  return objectNodes(json, objectId).filter(n => !echoed.has(n))
 }
 function resolveField(
   node: Rec,
@@ -438,6 +441,36 @@ function resolveField(
     cur = cur[seg]
   }
   return { found: true, value: cur }
+}
+/**
+ * A replay shows the field masked only on a node standing where priv's answer to the same request served `c`, under the
+ * same `__typename`. An id-only stub elsewhere (priv's own stub lacks the field too) or a denial member of a union never
+ * selected the field; beside a typed denial a bare omission may be the denial echoing the id, so the field must be present.
+ */
+function masksServedField(
+  ex: FactExchange,
+  priv: FactExchange,
+  c: string,
+  objectId: string,
+  segments: readonly string[],
+): boolean {
+  const served = [...findObjectNodes(priv.responseJson, objectId)].map(([n, slot]) => {
+    const { value } = resolveField(n, segments)
+    return {
+      slot,
+      type: typenameOf(n),
+      leaks: typeof value === 'string' && boundedContains(value, c),
+    }
+  })
+  const typedDenial = isAuthDenied(ex) || decodesDenied(ex)
+  return [...findObjectNodes(ex.responseJson, objectId)].some(([n, slot]) => {
+    const twins = served.filter(p => p.slot === slot)
+    return (
+      twins.length > 0 &&
+      twins.every(p => p.leaks && p.type === typenameOf(n)) &&
+      (resolveField(n, segments).found || !(typedDenial || errorObjMatchesTypedCode(n, 'denied')))
+    )
+  })
 }
 /** `c` inside the object's OWN scope: never descends into nested nodes carrying a different primary id. */
 function ownScopeContains(node: unknown, c: string, objectId: string, depth: number): boolean {
@@ -553,12 +586,14 @@ function classifyMask(
       const r = resolveField(n, segments)
       return !r.found || isRedactedValue(r.value)
     })
+  const atField = fieldMasked && masksServedField(ex, priv, c, objectId, segments)
   if (isAuthDenied(ex))
-    return fieldMasked || denialNamesField(ex.responseJson, priv.responseJson, objectId, segments)
+    return atField || denialNamesField(ex.responseJson, priv.responseJson, objectId, segments)
       ? 'denied'
       : 'record_denied'
   const outcomeOk = ex.semanticOutcome === 'ok' || (decodesDenied(ex) && ex.hasTypedDenialError)
-  return outcomeOk && fieldMasked ? 'masked' : 'not_policy'
+  if (!outcomeOk || !fieldMasked) return 'not_policy'
+  return atField ? 'masked' : 'record_denied'
 }
 
 function verdict(
@@ -745,7 +780,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     if (priv.semanticOutcome !== 'ok' || priv.hasTypedDenialError || priv.isMasked) {
       return reject('privileged_not_observed', 'privileged canonical read must be a clean 2xx', ctx)
     }
-    const privNodes = findObjectNodes(priv.responseJson, objectId).filter(n => {
+    const privNodes = objectNodes(priv.responseJson, objectId).filter(n => {
       const r = resolveField(n, segments)
       return r.found && typeof r.value === 'string' && boundedContains(r.value, c)
     })
@@ -890,7 +925,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   // read: a delete / copy / publish after the mint never poses as a policy mask or a projection (exempt: mint, priv).
   const witnessNodes =
     lowKey === 'unique'
-      ? findObjectNodes(low.responseJson, objectId).filter(
+      ? objectNodes(low.responseJson, objectId).filter(
           n => privType === null || typenameOf(n) === privType,
         )
       : []
