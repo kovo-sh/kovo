@@ -237,7 +237,11 @@ one model a filter on another, or calls an edit-only guard a read guard)`),
   wireReview(`; it states a status, field or value that
 no PROBE exchange (the probe, a timeline step, a probedObjectDenials, probedObjectNotFound or actorIdentity entry) shows, or
 cites an exchange the PROBE does not record (what a cut or binary body leaves out is unknown, not absent); or it
-treats a probedObjectNotFound 404 as an authorization denial. A claim quoting a timeline step, a probedObjectDenials,
+treats a probedObjectNotFound 404 as an authorization denial, when that 404 is the only support for the restriction.
+Such a 404 note is surplus, and you do not list it, when CLAIMS also rest the same restriction on a 403 the PROBE records
+or on a cited restriction span whose executable lines limit the same entity to the caller's data scope (organization,
+office, branch, department, team or the like). That excuses the 404 note alone: every other rule here still applies, to
+the 403 and the span too. A claim quoting a timeline step, a probedObjectDenials,
 a probedObjectNotFound or an actorIdentity entry as recorded is not contradicted. Only a claim about a recorded exchange
 can fail against the PROBE: a description of what source code does, such as a sibling handler no cited span shows, states
 no exchange and is never contradicted by the PROBE recording none`),
