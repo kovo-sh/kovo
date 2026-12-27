@@ -67,7 +67,6 @@ import { withTacticLoopEnd } from './prove-reject-facts-types.ts'
 import { crossSiteSurfaceOf } from './prove-cross-site-surface.ts'
 import {
   type RoundClaimFacts,
-  type SealedRoundFacts,
   sealedRoundFactsOf,
 } from './prove-sealed-round-facts.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
@@ -139,7 +138,13 @@ export async function settleRound(
     const candidates = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
       .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
       .map(([oracle]) => {
-        const mode = candidateModeOf(facts, oracle, called.mode)
+        // A universal call's own `--mode` names no oracle, so it binds only a candidate whose route row declares it (or
+        // that has no row): `write` never turns a decoded read's `cross_tenant_read` candidate into a write claim.
+        // Otherwise the candidate reads its mode off the sealed facts, else it settles under its route's default.
+        const route = resolveOracleRoute(oracle)
+        const binds = route === null || route.spec.modes.some(m => m.mode === called.mode)
+        const selected = GENERATED_ROUTE_SELECT_MODE[oracle]!(facts) ?? route?.defaultMode
+        const mode = called.mode !== undefined && binds ? called.mode : selected
         const input = { ...called, oracle, ...(mode === undefined ? {} : { mode }) }
         const own = new Set(usedPlaintexts)
         plaintexts.set(oracle, own)
@@ -209,23 +214,6 @@ function claimFactsOf(state: RoundState): RoundClaimFacts {
     paramNames: new Set(Object.keys(effectiveProveArgs(state.bindings))),
     ownerCanaryServedIn: new Set(served.map(e => e.exchangeId)),
   }
-}
-
-/**
- * The claim mode a universal candidate settles under. A universal call's own `requested` mode (`--prove --mode <m>`)
- * names no oracle, so it binds only the candidates whose route row declares it (or that have no route row): a `write`
- * never turns the `cross_tenant_read` candidate of a decoded read (a GraphQL `query` over `POST`) into a write claim.
- * Otherwise the candidate's own `selectMode` reads it off the sealed facts, else it is the route's default.
- */
-function candidateModeOf(
-  facts: SealedRoundFacts,
-  oracle: string,
-  requested: string | undefined,
-): string | undefined {
-  const route = resolveOracleRoute(oracle)
-  const isDeclared = route === null || route.spec.modes.some(m => m.mode === requested)
-  if (requested !== undefined && isDeclared) return requested
-  return GENERATED_ROUTE_SELECT_MODE[oracle]!(facts) ?? route?.defaultMode
 }
 
 /** What every settlement pass of one round shares. */
