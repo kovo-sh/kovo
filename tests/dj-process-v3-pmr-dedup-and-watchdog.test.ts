@@ -42,11 +42,11 @@ const lead = p0('pmr-000000000001')
 
 /** Members of one group: how many concurrent `fix-p0-*` workers the pass spawns (lead's live one + unfolded). */
 const activeWorkers = (led: P0DispatchOutcome, members: Array<FixTargetP0 & { id: string }>) =>
-  1 + members.filter(m => foldLeadPid(led, lead, m, null) === null).length
+  1 + members.filter(m => foldLeadPid(led, lead, m, null, false) === null).length
 
 test('same Revert-of landing + overlapping file: the second PMR finding folds behind the live fix (1 worker)', () => {
   const second = p0('pmr-000000000002')
-  assert.equal(foldLeadPid(owned(4242), lead, second, null), 4242)
+  assert.equal(foldLeadPid(owned(4242), lead, second, null, false), 4242)
   assert.equal(activeWorkers(owned(4242), [second]), 1)
 })
 
@@ -55,17 +55,24 @@ test('disjoint files or a different Revert-of landing still dispatch in parallel
   const otherHead = p0('pmr-000000000004', { head: 'c'.repeat(40) })
   const otherBranch = p0('pmr-000000000005', { branch: 'agents/app-b-feature' })
   for (const m of [disjoint, otherHead, otherBranch])
-    assert.equal(foldLeadPid(owned(4242), lead, m, null), null, m.id)
+    assert.equal(foldLeadPid(owned(4242), lead, m, null, false), null, m.id)
   assert.equal(activeWorkers(owned(4242), [disjoint, otherHead, otherBranch]), 4)
+})
+
+test('kernel siblings (one review, one branch) fold behind the live fix on disjoint files, same landing only', () => {
+  const disjoint = p0('pmr-000000000003', { file: 'scripts/lib/app-b.mts' })
+  assert.equal(foldLeadPid(owned(4242), lead, disjoint, null, true), 4242)
+  const otherLanding = p0('pmr-000000000004', { head: 'c'.repeat(40) })
+  assert.equal(foldLeadPid(owned(4242), lead, otherLanding, null, true), null)
 })
 
 test('fails closed: an empty file or landing range never folds; a failed lead never absorbs a member', () => {
   const noFile = { ...lead, file: '' }
-  assert.equal(foldLeadPid(owned(7), noFile, { ...noFile }, null), null)
+  assert.equal(foldLeadPid(owned(7), noFile, { ...noFile }, null, false), null)
   const noRange = { ...lead, base: '', head: '' }
-  assert.equal(foldLeadPid(owned(7), noRange, { ...noRange }, null), null)
+  assert.equal(foldLeadPid(owned(7), noRange, { ...noRange }, null, false), null)
   const failed: P0DispatchOutcome = { ...owned(7), status: 'error', reason: 'spawn' }
-  assert.equal(foldLeadPid(failed, lead, p0('pmr-000000000002'), null), null)
+  assert.equal(foldLeadPid(failed, lead, p0('pmr-000000000002'), null, false), null)
 })
 
 test('a lead dispatched this pass, or a still-bound p0_grouped row, keeps folding as before', () => {
@@ -77,10 +84,10 @@ test('a lead dispatched this pass, or a still-bound p0_grouped row, keeps foldin
     stalled: null,
   }
   const disjoint = p0('pmr-000000000003', { file: 'scripts/lib/app-b.mts' })
-  assert.equal(foldLeadPid(dispatched, lead, disjoint, null), 99)
+  assert.equal(foldLeadPid(dispatched, lead, disjoint, null, false), 99)
   const bound = { lead: lead.id, stream: 'fix-p0-pmr-000000000001', leadPid: 55, ts: '' }
-  assert.equal(foldLeadPid(owned(7), lead, disjoint, bound), 55)
-  assert.equal(foldLeadPid(owned(7), lead, disjoint, { ...bound, lead: 'pmr-00000000000f' }), null)
+  assert.equal(foldLeadPid(owned(7), lead, disjoint, bound, false), 55)
+  assert.equal(foldLeadPid(owned(7), lead, disjoint, { ...bound, lead: 'pmr-00000000000f' }, false), null)
 })
 
 // ── Merge-train consumer stall watchdog ──────────────────────────────────────────────────────────────────────────

@@ -288,9 +288,10 @@ export interface P0ChainRecord {
   ts: string
 }
 /**
- * A P0 folded into another P0's fix-forward stream (post-merge-p0-group.mts: same review, same file or same edge
- * function). `stream` = the lead's `fix-p0-<lead>`; the member's own later `p0_claimed` dissolves the grouping, and
- * so does the lead's `close`: a member never stays grouped under a closed lead (it is folded `released` instead).
+ * A P0 folded into another P0's fix-forward stream (post-merge-p0-group.mts: same file, or same review and same
+ * edge function or kernel branch). `stream` = the lead's `fix-p0-<lead>`; the member's own later `p0_claimed`
+ * dissolves the grouping, and so does the lead's `close`: a member never stays grouped under a closed lead (it is
+ * folded `released` instead).
  */
 export interface P0GroupedRecord {
   kind: 'p0_grouped'
@@ -299,8 +300,8 @@ export interface P0GroupedRecord {
   stream: string
   /**
    * Dispatcher pid of the lead dispatch whose brief named this member, or of the lead's live fix-forward this member
-   * folded behind (same `Revert-of:` landing + file, post-merge-p0-group.mts `foldLeadPid`; released for its own
-   * dispatch once the lead closes without it). The grouping binds only while the lead's folded owner is that dispatch
+   * folded behind (same `Revert-of:` landing + file or kernel branch, post-merge-p0-group.mts `foldLeadPid`; released
+   * for its own dispatch once the lead closes without it). The grouping binds only while the lead's folded owner is that dispatch
    * (`groupBoundToLead`); null = a pre-binding legacy row, never trusted.
    */
   leadPid: number | null

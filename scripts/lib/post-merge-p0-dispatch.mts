@@ -38,7 +38,7 @@
  * Dispatch itself is unchanged (a predecessor missing from the ledger still dispatches, flagged `(not in ledger)`).
  *
  * Grouping (one stream per shared root, post-merge-p0-group.mts): open P0s from one review that share a file or an
- * edge function are dispatched as ONE `fix-p0-<lead>` stream whose brief lists every grouped finding and demands one
+ * edge function, or are kernel P0s of one branch (post-merge-p0-kernel.mts), are dispatched as ONE `fix-p0-<lead>` stream whose brief lists every grouped finding and demands one
  * `Fixes-post-merge:` line per id; each other id is ledgered `p0_grouped` (owner = the lead stream in `--status`,
  * printed `POST_MERGE_P0_GROUPED`) and never dispatched on its own while grouped. Open P0s on the same file group
  * whatever review found them. Coalescing: a P0 whose files a non-bot writer holds (registry worker, merge-queue ticket;
@@ -77,7 +77,6 @@ import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { VERBOSE_ENV } from './kovo-dispatch-compact-output.mts'
 import { NO_APPEND_ARGV } from './kovo-dispatch-dag-room.mts'
 import { gitOut } from './merge-infra-git.mts'
-import { isTrainSpecialPath } from './kernel-lane.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
 import { appendMergeLogClock } from './merge-log-clock.mts'
 import {
@@ -119,8 +118,10 @@ import { backlogPathForLedger, reconcilePmrBacklogAfterSettle } from './pmr-back
 import { defaultScopeProbe, spawnScopedReviewChild } from './post-merge-review-spawn.mts'
 import { claimedP0IdsOfMessage } from './merge-train-claimed-p0s.mts'
 import { foldLeadPid, groupP0s } from './post-merge-p0-group.mts'
+import { isKernelFile, sameKernelBranchIn } from './post-merge-p0-kernel.mts'
 import {
   type P0HolderSources,
+  coalesceBehind,
   memoHolderSources,
   productionHolderSources,
 } from './post-merge-p0-coalesce.mts'
@@ -151,7 +152,7 @@ import {
   p0RetryStreaks,
 } from './post-merge-p0-retry-schedule.mts'
 
-export { p0Stream, p0SupervisorArgv }
+export { isKernelFile, p0Stream, p0SupervisorArgv }
 export { type P0Status, collectP0Status, p0StatusLines } from './post-merge-p0-status.mts'
 export { type P0DispatchOutcome, p0OutcomeLine } from './post-merge-p0-outcome.mts'
 export {
@@ -261,22 +262,6 @@ export function p0DispatchArgv(
     // generated-brief-raw-terms.mts: only a verbatim file/branch/code span in the quoted evidence can still trip it.
     ...(rawEvidence ? [ALLOW_RAW_SECURITY_TERMS_FLAG] : []),
   ]
-}
-
-/**
- * Is `file` on the confirmation-kernel lane: the fence `checkKernelManifestGuard` enforces (kernel-lane.mts: every
- * `src/server/kernel/**` path and the manifest itself, whether listed or not) or a manifest-listed file? An unreadable
- * manifest throws (fail closed).
- */
-export function isKernelFile(repo: string, file: string): boolean {
-  if (isTrainSpecialPath(file)) return true
-  const manifest = JSON.parse(
-    readFileSync(join(repo, 'scripts', 'kernel-manifest.json'), 'utf8'),
-  ) as {
-    files?: unknown
-  }
-  if (!Array.isArray(manifest.files)) throw new Error('scripts/kernel-manifest.json has no files[]')
-  return manifest.files.includes(file)
 }
 
 /** The per-id dispatch log is append-only across attempts: one attempt owns only the bytes past its spawn offset. */
@@ -704,17 +689,25 @@ export async function dispatchOpenP0s(
     const chain = { chain: p0ChainOf(f, folded.findings), recorded: folded.chains.has(f.id) }
     return dispatchOne(f, members, folded.owners.get(f.id), chain, ctx)
   }
-  for (const { lead, members } of groupP0s(live, before.owners)) {
+  const sameKernelBranch = sameKernelBranchIn(repo)
+  for (const { lead, members } of groupP0s(live, before.owners, sameKernelBranch)) {
     const led = await solo(lead, members)
     out.push(led)
     const after = fold()
     for (const m of members) {
       const prior = after.groups.get(m.id)
+      const kernelSibling = sameKernelBranch(lead, m)
+      // The lead waits behind a holder: its kernel sibling waits too, even on a free file, so one stream fixes both.
+      const wait = after.coalesced.get(lead.id)
+      if (led.status === 'coalesced' && kernelSibling && wait) {
+        out.push(coalesceBehind(m, wait, after.coalesced.get(m.id), { stateDir, say }))
+        continue
+      }
       // A member folds into the lead's stream when a lead brief named it (this pass's dispatch, or the still-current
       // dispatch a prior p0_grouped row is bound to) or when the lead's live fix undoes the same `Revert-of:` landing
-      // on the same file (post-merge-p0-group.mts `foldLeadPid`: no second concurrent fix branch on those lines).
+      // on the same file or kernel branch (post-merge-p0-group.mts `foldLeadPid`: no second concurrent fix branch).
       // Otherwise (lead failed, or a disjoint target) it is dispatched on its own so the open P0 is never orphaned.
-      const pid = foldLeadPid(led, lead, m, groupBoundToLead(prior, after.owners))
+      const pid = foldLeadPid(led, lead, m, groupBoundToLead(prior, after.owners), kernelSibling)
       out.push(pid === null ? await solo(m, []) : groupOne(m, lead.id, pid, prior, ctx))
     }
   }
