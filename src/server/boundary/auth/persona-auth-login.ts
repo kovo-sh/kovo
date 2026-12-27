@@ -679,6 +679,7 @@ export async function browserLoginStrategy(
       ...{ settled, bearers: loginBearers, storageTokens, storageByOrigin },
       cookies: attestIssuedSameSite(cookieRecords, capture.exchanges, []),
       interceptedBearers: observer.snapshot().interceptedBearers,
+      exchanges: capture.exchanges,
       allowlist: persona.originAllowlist,
       fallbackOrigin: loginTarget.url.origin,
       custodyManifest: captureCustodyManifest(capture),

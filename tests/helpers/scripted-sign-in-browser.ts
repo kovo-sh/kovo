@@ -17,6 +17,7 @@ import { fakeRoleButtons } from './fake-sign-in-page.ts'
 import { evaluateFieldOf } from './auth-browser-driver-fake.ts'
 import { virtualHostRuntime } from './virtual-host-runtime.ts'
 
+/** One request of the app's script; `path` may be another origin's absolute URL. */
 export type Send = (
   method: string,
   path: string,
@@ -60,17 +61,18 @@ export function scriptedSignInBrowser(
     let signedIn = false
     let asksCode = false
     const send: Send = async (method, path, headers, body) => {
+      const url = new URL(path, origin).href
       const request = {
-        ...{ url: () => origin + path, method: () => method, resourceType: () => 'fetch' },
+        ...{ url: () => url, method: () => method, resourceType: () => 'fetch' },
         ...{ headers: () => headers, allHeaders: async () => headers },
         ...{ postData: () => body ?? null, isNavigationRequest: () => false, frame: () => null },
       }
       for (const listener of requestListeners) listener(request)
-      const res = await fetch(origin + path, { method, headers, ...(body ? { body } : {}) })
+      const res = await fetch(url, { method, headers, ...(body ? { body } : {}) })
       const text = await res.text()
       const respHeaders = Object.fromEntries(res.headers)
       const response = {
-        ...{ url: () => origin + path, status: () => res.status, request: () => request },
+        ...{ url: () => url, status: () => res.status, request: () => request },
         ...{ headers: () => respHeaders, allHeaders: async () => respHeaders },
         ...{ text: async () => text, frame: () => null },
       }

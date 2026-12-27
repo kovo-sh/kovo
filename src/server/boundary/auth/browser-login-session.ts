@@ -2,12 +2,14 @@
  * The session a completed browser sign-in leaves: its cookies, settled token headers, bearers and storage in one bundle,
  * or a plain bearer when that is all there is (no storage either), and when to sign in again.
  */
-import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { toCanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import type { MintedPersonaSession, PersonaCookieRecord } from '../custody/vault.ts'
-import { decodeJwtPayload } from './auth-credential-codec.ts'
+import { decodeJwtClaims, decodeJwtPayload } from './auth-credential-codec.ts'
+import { type CapturedExchange, exchangeCredentialMints } from './credential-provenance.ts'
 import type { SignInGeneration } from './issued-session-header-proof.ts'
 import {
+  allowlistOrigins,
   buildImportedBundle,
   isExactAllowlistedOrigin,
   isOriginInScope,
@@ -34,6 +36,29 @@ export interface SecondSignInNeeded {
   } | null
 }
 
+/**
+ * Whether a sign-in's one bearer is for `origin` too, though the page did not send it there yet. A token that names no
+ * audience is the account's on every allowlisted origin. One that does (RFC 7519 §4.1.3 `aud`) is only for an origin it
+ * names or one whose own answer issued it: another app of the same sign-in never gets it.
+ */
+function bearerServesOrigin(
+  bearer: string,
+  origin: string,
+  exchanges: readonly CapturedExchange[],
+): boolean {
+  const audience = decodeJwtClaims(bearer)?.aud
+  if (audience === undefined) return true
+  const names: readonly unknown[] = Array.isArray(audience) ? audience : [audience]
+  return (
+    names.some(name => typeof name === 'string' && toCanonicalOrigin(name) === origin) ||
+    exchanges.some(
+      exchange =>
+        toCanonicalOrigin(exchange.url) === origin &&
+        exchangeCredentialMints(exchange).mints.some(mint => mint.value === bearer),
+    )
+  )
+}
+
 export function browserLoginSession(input: {
   readonly settled: SettledSessionHeaders
   readonly cookies: PersonaCookieRecord[]
@@ -41,6 +66,8 @@ export function browserLoginSession(input: {
   readonly storageTokens: readonly string[]
   readonly storageByOrigin: Parameters<typeof buildImportedBundle>[0]['storageByOrigin']
   readonly interceptedBearers: ReadonlySet<string>
+  /** What the sign-in's pages sent and were answered: which origin issued the bearer. */
+  readonly exchanges: readonly CapturedExchange[]
   readonly allowlist: readonly string[]
   readonly fallbackOrigin: string
   readonly custodyManifest: NonNullable<MintedPersonaSession['custodyManifest']>
@@ -70,9 +97,15 @@ export function browserLoginSession(input: {
   )
   if (bearerOnly && !servesStorage)
     return { ...bearerOnly, adapterUsed: 'browser_session', scrubTokens: secrets, ...custody }
+  // The bundle's per-origin rules must not take the lone bearer from an API origin the sign-in made no call to.
+  const byOrigin = new Map(bearers.byOrigin)
+  if (bearerOnly)
+    for (const origin of allowlistOrigins(allowlist))
+      if (!byOrigin.has(origin) && bearerServesOrigin(bearerOnly.value, origin, input.exchanges))
+        byOrigin.set(origin, bearerOnly.value)
   const headersByOrigin = bindWireTruthBearers(
     settled.headersByOrigin,
-    bearers.byOrigin,
+    byOrigin,
     whenCanonicalOrigin(origin => isOriginInScope(origin, allowlist)),
   )
   const { session } = buildImportedBundle({
