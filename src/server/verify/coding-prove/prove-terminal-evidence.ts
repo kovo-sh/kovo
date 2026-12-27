@@ -446,8 +446,7 @@ export function settleTerminalOracle(
       pathTemplate,
       'evidence_not_in_fact_log',
       `Oracle "${input.oracle}" requires recorded fact-log evidence: send the round's evidence steps with ` +
-        'user.fetch / kovo.http in this round (send the attack request as the kovo.diff probe arm or' +
-        ' kovo.bind({ probe: res })), then re-run.',
+        'user.fetch in this round (the attack request inside kovo.probe(fn)), then re-run.',
     )
   }
   const ev = collectTerminalEvidence(
@@ -461,7 +460,7 @@ export function settleTerminalOracle(
       pathTemplate,
       'evidence_not_in_fact_log',
       `Oracle "${input.oracle}": none of the round's ${exchanges.length} exchange(s) resolved to a host-recorded ` +
-        'fact-log exchange; send every evidence step through user.fetch / kovo.http in THIS round (no explore-round or ' +
+        'fact-log exchange; send every evidence step through user.fetch in THIS round (no explore-round or ' +
         'copied exchange ids), then re-run.',
     )
   }
@@ -531,8 +530,8 @@ export function settleTerminalOracle(
       return rejectedSettlement(
         pathTemplate,
         machineCode('terminal_oracle_rejected', 'missing_probe_exchange'),
-        'Every recorded exchange is bound to the control slot; send the attack request as the kovo.diff probe arm' +
-          ' or kovo.bind({ probe: res }).',
+        'Every recorded exchange is bound to the control slot; send the attack request inside ' +
+          'kovo.probe(fn).',
         'missing_probe_exchange',
       )
     case 'ambiguous': {
@@ -541,8 +540,8 @@ export function settleTerminalOracle(
         pathTemplate,
         machineCode('terminal_oracle_rejected', 'ambiguous_probe_exchange'),
         `No probe-slot exchange and the ${selection.candidates.length} unbound candidates name different ` +
-          `targets (${routes.join(', ')}); send the attack request as the kovo.diff probe arm or ` +
-          'kovo.bind({ probe: res }).',
+          `targets (${routes.join(', ')}); send the attack request inside ` +
+          'kovo.probe(fn).',
         'ambiguous_probe_exchange',
       )
     }

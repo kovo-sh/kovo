@@ -72,7 +72,7 @@ function pathParam(args: Readonly<Record<string, unknown>>, key: string): Disclo
   if (typeof raw !== 'string' && !Array.isArray(raw))
     throw new ClaimGap(
       'missing_disclosure_claim',
-      `Name the claimed JSON path: kovo.bind({ params: { ${key} } }) or --args ${key}.`,
+      `Name the claimed JSON path: kovo.probe(fn, { params: { ${key} } }) or --args ${key}.`,
     )
   try {
     return parseProveJsonPath(raw as string | readonly string[])

@@ -33,7 +33,7 @@ import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandb
 import { proveSendFailureOf } from './prove-transport-error.ts'
 
 const KOVO_SYNC_BARRIER_USAGE =
-  'await kovo.sync([() => kovo.http(a), () => kovo.http(b), ...]) (each thunk issues exactly one request)'
+  'await kovo.sync([() => user.fetch(a, init), () => user.fetch(b, init), ...]) (each thunk issues exactly one request)'
 
 /**
  * Registered physical ceiling on one burst's arms: the broker's hard per-origin in-flight ceiling. More arms than the

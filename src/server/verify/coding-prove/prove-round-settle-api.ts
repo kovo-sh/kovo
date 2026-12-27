@@ -19,7 +19,7 @@ import type { SettleStopRule } from './prove-settle-poll.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const KOVO_SETTLE_USAGE =
-  'await kovo.settle(() => kovo.http(persona, url), ' +
+  'await kovo.settle(() => user.fetch(url), ' +
   '{ windowMs?: number, until?: async res => (await res.json()).state === "done" }) -> { outcome, budgetMs, reads }'
 const SETTLE_READ_SCOPE = { seriesRead: true } as const
 const UNTIL_SCOPE = { seriesRead: false } as const
@@ -102,7 +102,7 @@ export function roundSettleApi(deps: {
             deps.callScript(read as ScriptFn, []),
           )
           const last = run.recorded.at(-1)
-          if (last === undefined) throw settleMisuse('each read must await a kovo.http request')
+          if (last === undefined) throw settleMisuse('each read must await a user.fetch request')
           const sample = { status: last.status, body: last.responseBody }
           return { value: run.value, exchangeId: last.exchangeId, sample }
         },

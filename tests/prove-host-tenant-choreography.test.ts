@@ -163,7 +163,7 @@ describe('prove-host tenant persona choreography', () => {
     assert.match(out.hint ?? '', /never picks a settlement probe/)
     assert.match(
       out.hint ?? '',
-      /candidate steps: #4 \[-\] HTTP 200 org_b GET \/api\/notes\/[^;]+ — bind exactly ONE/,
+      /candidate steps: #4 \[-\] HTTP 200 org_b GET \/api\/notes\/[^;]+ — send exactly ONE/,
     )
     assert.doesNotMatch(
       out.hint ?? '',
@@ -501,7 +501,7 @@ describe('settlement probe and owner canary selectors', () => {
     )
     assert.match(
       hint,
-      /bind exactly ONE decisive exchange as the probe: the kovo\.diff probe arm \(or kovo\.bind\(\{ probe: res \}\)\)/,
+      /send exactly ONE decisive exchange as the probe, inside kovo\.probe\(fn\)\./,
     )
     assert.doesNotMatch(hint, /role:\s*['"]/)
     assert.match(

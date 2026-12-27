@@ -124,7 +124,7 @@ function isolatedAlternativeOf(fork: RefusedWriteForkFact): string {
       return 'open obligation: re-send it in an isolated kovo-run --prove round or kovo.fork().'
     case 'fork_unavailable':
       return (
-        `fork unavailable (${fork.reason}); open obligation: re-send it in an isolated kovo.prove(...) round ` +
+        `fork unavailable (${fork.reason}); open obligation: re-send it in an isolated kovo.probe(...) round ` +
         '(kovo-run --prove).'
       )
     default:

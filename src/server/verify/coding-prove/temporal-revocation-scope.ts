@@ -67,7 +67,7 @@ export function temporalRevocationScopeOf(
         return refused(
           'fresh_login_denied_missing',
           `a ${kind} needs the identical login granted before the baseline and denied after the revocation: ` +
-            'kovo.bind({ freshLoginGranted, freshLoginDenied }).',
+            "kovo.control('freshLoginGranted', fn), then kovo.control('freshLoginDenied', fn).",
         )
       const scope = {
         kind: 'credential_revoke',
@@ -83,8 +83,8 @@ export function temporalRevocationScopeOf(
       if (preGrantControl === undefined || grantEvent === undefined)
         return refused(
           'grant_witness_missing',
-          `a ${kind} needs the baseline request refused before the grant and the revoker's grant: ` +
-            'kovo.bind({ preGrantControl, grantEvent }).',
+          `a ${kind} needs the baseline request refused before the grant and the revoker's grant ` +
+            '(roles preGrantControl and grantEvent; no kovo.control slot fills either).',
         )
       return {
         kind: 'scoped',

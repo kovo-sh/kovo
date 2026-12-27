@@ -432,7 +432,7 @@ export function exchangeCredentialFingerprintOf(
   core.onCounter?.('coding_prove.credential_fingerprint_unattested')
   const why =
     channel.kind === 'ws'
-      ? 'a WebSocket upgrade attests no credential of its own: send one kovo.http as this persona first'
+      ? 'a WebSocket upgrade attests no credential of its own: send one user.fetch as this persona first'
       : 'unattested transport or credential-less wire'
   throw new ProveHttpTransportError(
     `${channel.kind === 'ws' ? 'kovo.ws: ' : ''}persona "${persona}" is authenticated but the broker attested no ` +
@@ -575,9 +575,9 @@ export function dispatchPersonaOf(
     throw new ProveSandboxApiMisuseError(
       // A reserved persona is prove-only whatever its custody policy: `valid` is this explore round's sendable view.
       `persona_reserved_for_prove: "${reserved.id}" is a prove-only persona (exploreSendable: false), reserved for ` +
-        `proof rounds (a kovo.prove(...) script); use a sendable explore persona: ${valid.join(', ')}`,
-      `kovo.http(persona, req) with persona in [${valid.join(', ')}] (kovo.personas.filter(p => p.exploreSendable)); ` +
-        `or wrap the "${reserved.id}" send in kovo.prove(...)`,
+        `proof rounds (a kovo.probe(...) script); use a sendable explore persona: ${valid.join(', ')}`,
+      `kovo.user(id).fetch(url, init) with id in [${valid.join(', ')}] (kovo.personas.filter(p => p.exploreSendable)); ` +
+        `or send as "${reserved.id}" inside kovo.probe(...)`,
       'persona_reserved_for_prove',
     )
   }
@@ -588,13 +588,13 @@ export function dispatchPersonaOf(
     throw new ProveSandboxApiMisuseError(
       `unknown_persona: "${persona}" is a url, not a persona — (url, persona) arguments are swapped; the persona ` +
         `comes FIRST (valid: ${valid.join(', ')})`,
-      `kovo.http(persona, url, opts?) | kovo.http(persona, { url, method }) with persona in [${valid.join(', ')}]`,
+      `kovo.user(id).fetch(url, init) with id in [${valid.join(', ')}]`,
       'unknown_persona',
     )
   }
   throw new ProveSandboxApiMisuseError(
     `unknown_persona: "${persona}" is not a configured run persona (valid: ${valid.join(', ')})`,
-    `kovo.http(persona, req) with persona in [${valid.join(', ')}]`,
+    `kovo.user(id).fetch(url, init) with id in [${valid.join(', ')}]`,
     'unknown_persona',
   )
 }

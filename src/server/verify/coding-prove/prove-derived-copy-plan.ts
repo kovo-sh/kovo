@@ -26,6 +26,7 @@ import { wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundCredentialCustody } from './prove-round-credential-custody.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { slotCallOf } from './prove-role-arity.ts'
 import type { SecondaryFkSettlementPlan } from './prove-secondary-fk-settlement.ts'
 import { bindOwnerCanary } from './support/owner-canary-binding.ts'
 import { type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
@@ -112,7 +113,7 @@ function uniqueTagged(
     reasonCode: 'ambiguous_witness_role',
     hint:
       `derived_copy needs exactly ONE ${tag} exchange${persona ? ` as ${persona}` : ''} ` +
-      `(got ${tagged.length}); bind one decisive step with kovo.bind({ ${tag}: res }) and leave the others unbound.`,
+      `(got ${tagged.length}); send one decisive step with ${slotCallOf(tag)} and leave the others unmarked.`,
   }
 }
 
@@ -130,7 +131,7 @@ export function planDerivedCopySettlement(args: {
   if (!seed?.ownerTenant || !seed.mintedInExchangeId) {
     return {
       reasonCode: 'missing_victim_canary',
-      hint: "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body (kovo.bind({ victimSetup: res })).",
+      hint: "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body, sent inside kovo.setup(fn).",
     }
   }
   const probe = uniqueTagged(exchanges, 'probe')
@@ -160,8 +161,8 @@ export function planDerivedCopySettlement(args: {
     return {
       reasonCode: 'missing_cross_tenant_probe',
       hint:
-        "Send principal_a's template / clone / fork / import of O_b as the probe: the kovo.diff probe arm (or " +
-        'kovo.bind({ probe: res })); principal_a is another tenant, or an equal-rank teammate of principal_b.',
+        "Send principal_a's template / clone / fork / import of O_b as the probe, inside " +
+        'kovo.probe(fn); principal_a is another tenant, or an equal-rank teammate of principal_b.',
     }
   }
   const anchor = exchanges.find(e => e.exchangeId === seed.mintedInExchangeId)
@@ -177,8 +178,8 @@ export function planDerivedCopySettlement(args: {
     return {
       reasonCode: 'missing_derived_readback',
       hint:
-        "Read principal_a's derived O_a back after the probe: kovo.bind({ afterRead: res }); also send principal_a's " +
-        'direct GET of O_b (kovo.bind({ control: res })) and an anonymous GET of O_b.',
+        "Read principal_a's derived O_a back after the probe: kovo.control('afterRead', fn); before it, send principal_a's " +
+        'direct GET of O_b (kovo.control(fn)), and also an anonymous GET of O_b.',
     }
   }
   return { probe, owner: anchor, afterRead, victimCanary: seed.plaintext }

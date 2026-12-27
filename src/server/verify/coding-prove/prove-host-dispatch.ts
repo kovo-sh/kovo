@@ -246,7 +246,7 @@ async function prepareHop(
   if (followRedirects && !state.explore) {
     throw new ProveSandboxApiMisuseError(
       "kovo.http: redirect: 'follow' is explore-only; a proof exchange pairs one request with its own response",
-      "kovo.http(persona, { url, method }) // follow a redirect with a second kovo.http on its 'location'",
+      "user.fetch(url, { method }) // follow a redirect with a second user.fetch of its 'location'",
     )
   }
   const persona = dispatchPersonaOf(core, state, requestedPersona, 'round_dial')

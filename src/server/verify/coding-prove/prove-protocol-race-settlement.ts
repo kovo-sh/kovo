@@ -284,8 +284,8 @@ function ownFreshStateOf(
 
 /** The one host twin custody that runs a race's twins (the host stamps every slot below itself). */
 const TWINS_RACE_FIX =
-  "await kovo.prove({ twins: 'race', setup: () => owner.fetch(createUrl, init), before: s => owner.fetch(readUrl), " +
-  'probe: s => kovo.sync([() => owner.fetch(opUrl, init), ...]), after: s => owner.fetch(readUrl) }) runs the burst ' +
+  'await kovo.setup(() => owner.fetch(createUrl, init)); await kovo.probe(s => kovo.sync([() => ' +
+  'owner.fetch(opUrl, init), ...]), { observe: s => owner.fetch(readUrl) }) runs the burst ' +
   'twin and its serial twin on fresh target copies'
 
 const FRESH_STATE_FIX =

@@ -183,7 +183,7 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
     throw wsMisuse('expected (persona, req) or a single request object')
   }
   if (Object.hasOwn(raw, 'role'))
-    throw wsMisuse('no role option: slot the conversation with kovo.bind({ <slot>: conv })')
+    throw wsMisuse("no role option: open the conversation inside kovo.probe(fn) or kovo.control('<slot>', fn)")
   const unknownKeys = Object.keys(raw).filter(k => !Object.hasOwn(KOVO_WS_KEYS, k))
   if (unknownKeys.length > 0) throw wsMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   if (typeof raw['url'] !== 'string' || raw['url'].trim().length === 0) {

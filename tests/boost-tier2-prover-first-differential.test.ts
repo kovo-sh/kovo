@@ -39,7 +39,7 @@ test('Step B runs the minimal two-persona differential before any complex premis
   assert.ok(STEP_B.startsWith('Step B, live proof: first write one minimal two-persona'))
   assertInOrder(STEP_B, [
     'control-vs-variant differential',
-    '`kovo.prove({ setup, control, probe })`',
+    '`await kovo.setup(fn)`, `await kovo.control(fn)` and `await kovo.probe(fn)`',
     'in setup, principal_b creates or reads an object',
     'in control, principal_a requests its own baseline object',
     "in probe, principal_a sends the same request with principal_b's object as the only variant_input",

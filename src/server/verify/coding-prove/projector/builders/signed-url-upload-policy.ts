@@ -140,7 +140,7 @@ function soleMintedUrl(read: MintedUrlRead): MintedUrlChoice {
       const buckets = [...new Set(read.all.map(c => c.object.bucket))].join(', ')
       return none(
         `minted_url_ambiguous: the mint response carries ${read.all.length} cloud-storage URLs (bucket ${buckets}); ` +
-          'pass the upload one as kovo.args.mintedUrl or kovo.bind({ params: { mintedUrl } })',
+          'pass the upload one as kovo.args.mintedUrl (--args mintedUrl) or kovo.probe(fn, { params: { mintedUrl } })',
       )
     }
     case 'explicit_invalid':
@@ -204,7 +204,7 @@ export const settle = ({
       rejectedSettlement(
         pathTemplate,
         'missing_probe_exchange',
-        'Send the upload-URL mint request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
+        'Send the upload-URL mint request inside kovo.probe(fn).',
         'signed_url_upload_policy',
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { probe }),

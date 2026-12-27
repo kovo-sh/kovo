@@ -98,25 +98,25 @@ describe('S3 settlement hints teach pure SDK v2', () => {
     assertPureV2Hint(out.hint)
   })
 
-  it('field_scope_rls: a missing baseline / probe names the baseline arm then the kovo.prove probe', async () => {
+  it('field_scope_rls: a missing baseline / probe names the baseline arm then the kovo.probe call', async () => {
     const out = await settlePrepared(core, roundOf([ex(1, 'tenant_a_mgr', 'baseline')]), {
       oracle: 'field_scope_rls',
       script: '',
     })
     assert.equal(out.reasonCode, 'missing_witness_role')
     assert.match(String(out.hint), /\/kovo-sdk\/oracles\/field_scope_rls\.md/)
-    assert.match(String(out.hint), /await kovo\.prove\(\{ probe: \(\) => low\.fetch\(/)
+    assert.match(String(out.hint), /await kovo\.probe\(\(\) => low\.fetch\(/)
     assertPureV2Hint(out.hint)
   })
 
-  it('field_scope_rls: a missing victim mint plants it from the owner kovo.prove setup', async () => {
+  it('field_scope_rls: a missing victim mint plants it from the owner kovo.setup', async () => {
     const arms = [ex(1, 'tenant_a_mgr', 'baseline'), ex(2, 'tenant_a_viewer', 'probe')]
     const out = await settlePrepared(core, roundOf(arms, { objectId: '7', fieldPath: 'notes' }), {
       oracle: 'field_scope_rls',
       script: '',
     })
     assert.equal(out.reasonCode, 'missing_victim_canary')
-    assert.match(String(out.hint), /kovo\.prove\(\{ setup: \(\) => owner\.fetch\(/)
+    assert.match(String(out.hint), /kovo\.setup\(\(\) => owner\.fetch\(/)
     assert.match(String(out.hint), /kovo\.mint\('victimCanary'\)/)
     assertPureV2Hint(out.hint)
   })

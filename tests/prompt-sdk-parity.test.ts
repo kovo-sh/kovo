@@ -85,7 +85,7 @@ describe('fan-out and first-proof wording', () => {
 
   it('the area worker proves on the first live 2xx candidate; the line rides its brief, never the shared head', () => {
     const early =
-      'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.prove` script on it'
+      'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.probe` script on it'
     assert.equal(AREA_WORKER_LINE.split(early).length, 2)
     assert.equal(
       split('https://app-a.test', 'alpha', 0, 'child_verify').prompt.includes(early),

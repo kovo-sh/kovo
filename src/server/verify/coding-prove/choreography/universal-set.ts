@@ -89,7 +89,7 @@ function ambiguousResult(
     reasonCode: AMBIGUOUS_MULTI_ORACLE,
     hint: [
       `${confirming.length} oracles confirmed the same transcript; a universal proof confirms only when exactly ONE`,
-      'does (re-run with --prove <oracle>, or narrow kovo.prove with a typed witness):',
+      'does (re-run with --prove <oracle>, or narrow kovo.probe with a typed witness):',
       ...confirming.map(c => JSON.stringify(c)),
     ].join('\n'),
     witness: { kind: 'ambiguous', confirming, candidates },
@@ -118,14 +118,14 @@ export async function settleUniversalSet(
     onCounter(`coding_prove.universal.${UNIVERSAL_NO_CANDIDATE}`)
     const why =
       facts.proveCalls === 0
-        ? 'no kovo.prove({ probe }) call marked the probe'
+        ? 'no kovo.probe(fn) call marked the probe'
         : `no oracle accepts this round (witnesses: ${[...facts.witnesses].join(', ') || 'none'}; ` +
           `mints: ${[...facts.mintKinds].join(', ') || 'none'}; probe: ${facts.probe.kind})`
     return {
       confirmed: false,
       failedStage: UNIVERSAL_NO_CANDIDATE,
       reasonCode: UNIVERSAL_NO_CANDIDATE,
-      hint: `${why}; mark it with kovo.prove({ probe, ... }) (a typed witness for physical / clean-twin families) or name --prove <oracle>`,
+      hint: `${why}; mark it with kovo.probe(fn, { witness? }) (a typed witness for physical / clean-twin families) or name --prove <oracle>`,
       witness: { kind: 'no_candidate', facts },
     }
   }

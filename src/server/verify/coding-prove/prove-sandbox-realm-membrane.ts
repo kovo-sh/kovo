@@ -34,7 +34,7 @@ import {
 } from './prove-sandbox-misuse.ts'
 
 const KOVO_FETCH_USAGE =
-  'await owner.fetch(url, init) (const { owner } = kovo.users) or kovo.http(persona, url, { method?, json?, form?, query?, headers? })'
+  'await owner.fetch(url, { method?, json?, form?, query?, headers? }) (const { owner } = kovo.users, or kovo.user(id))'
 
 /** Sandbox-realm toolkit, compiled inside each context. Everything the script can reach is built from the
  *  realm's OWN intrinsics, so `x.constructor.constructor` always lands on the realm `Function`, which
@@ -353,14 +353,14 @@ function createRealmMembrane(
 function responseViewMiss(v: object): UsersSlotMiss {
   const shape = responseViewShapeOf(v)
   return key => [
-    `kovo.http response has no member "${key}" (test presence with '${key}' in r)`,
+    `user.fetch response has no member "${key}" (test presence with '${key}' in r)`,
     shape,
   ]
 }
 
 function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
   return new ProveSandboxApiMisuseError(
-    `${name} is not available in proof scripts; send through kovo.users (owner.fetch) / kovo.http, sockets via kovo.ws`,
+    `${name} is not available in proof scripts; send through kovo.users (owner.fetch), sockets via kovo.ws`,
     KOVO_FETCH_USAGE,
   )
 }

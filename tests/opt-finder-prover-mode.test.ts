@@ -242,7 +242,7 @@ describe('spawn arguments and framing', () => {
     }
     assert.match(
       briefOf({}),
-      /^\[area worker\] .*kovo-board route.*kovo-board lead <area> --at <file:line>.*kovo-run.*kovo\.prove.*\nB$/,
+      /^\[area worker\] .*kovo-board route.*kovo-board lead <area> --at <file:line>.*kovo-run.*kovo\.probe.*\nB$/,
     )
     assert.match(briefOf({ lead }), /^\[area worker\] .*\n\[lead\] #\d+ lead .*\nB$/)
   })

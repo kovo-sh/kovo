@@ -196,12 +196,12 @@ export function missingProbeTagHint(
 ): string {
   const intro = 'No exchange fills the probe slot (the host never picks a settlement probe)'
   if (candidates.length === 0)
-    return `${intro} and no ${scope} exchange was recorded: send one as the kovo.diff probe arm (or kovo.bind({ probe: res })).`
+    return `${intro} and no ${scope} exchange was recorded: send one inside kovo.probe(fn).`
   const steps = candidates.map(
     e => `${stepOf(exchanges, e)} ${e.actorPersona} ${e.method} ${e.path}`,
   )
   return (
-    `${intro}. ${scope} candidate steps: ${steps.join('; ')} — bind exactly ONE decisive exchange ` +
-    'as the probe: the kovo.diff probe arm (or kovo.bind({ probe: res })).'
+    `${intro}. ${scope} candidate steps: ${steps.join('; ')} — send exactly ONE decisive exchange ` +
+    'as the probe, inside kovo.probe(fn).'
   )
 }

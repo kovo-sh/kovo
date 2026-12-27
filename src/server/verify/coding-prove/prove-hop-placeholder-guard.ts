@@ -33,5 +33,5 @@ export function refuseCredentialPlaceholders(
 export const httpMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(
     `kovo.http: ${problem}`,
-    'kovo.http(persona, { url, method?, headers?, json? })',
+    'user.fetch(url, { method?, headers?, json? })',
   )

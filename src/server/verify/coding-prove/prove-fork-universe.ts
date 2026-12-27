@@ -292,7 +292,7 @@ export async function pageHopDialOf(
 }
 
 const ROUND_FORK_USAGE =
-  'kovo.http(persona, req) in a round on a forkable lab dials one disposable fork of the booted target'
+  'user.fetch(url, init) in a round on a forkable lab dials one disposable fork of the booted target'
 
 /**
  * The dial of an explore hop to `origin` (DJBLH S1): on a `fork_on_first_hop` round, the first canonical-origin hop

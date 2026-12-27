@@ -232,8 +232,8 @@ export type WhiteboxRestrictionCitation =
   | { readonly kind: 'cited'; readonly evidence: DeclaredRestrictionEvidence }
 
 export const WHITEBOX_CITATION_HINT =
-  "or, with a mounted source repo, kovo.bind({ restrictionAnchor: 'relPath:line', restriction: '<declared " +
-  "restriction>' }) citing the source line that names the field's leaf and restricts its write"
+  "or, with a mounted source repo, kovo.probe(fn, { params: { restrictionAnchor: 'relPath:line', " +
+  "restriction: '<declared restriction>' } }) citing the source line that names the field's leaf and restricts its write"
 
 /** A 1-based decimal line number spelled canonically (no sign, exponent, padding or fraction). */
 const lineNumberOf = (text: string): number | null => {

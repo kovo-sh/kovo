@@ -283,7 +283,7 @@ function fileBoundaryCustodyOf({
     case 'out_of_root_write':
     case 'archive_slip':
       if (!benignControl || !variant || benignControl.exchangeId === variant.exchangeId) {
-        const why = `${mode} needs a benign control and a distinct variant probe: await kovo.prove({ control: a, probe: b }).`
+        const why = `${mode} needs a benign control and a distinct variant probe: await kovo.control(() => a); await kovo.probe(() => b).`
         return reject('missing_file_boundary_arms', why)
       }
       return writeModeCustody(core, state, mode, rec, benignControl, variant)

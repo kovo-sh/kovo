@@ -229,10 +229,10 @@ function diffAnchoredTemporalArms(
   const get = (role: CoreRole): RecordedRoundExchange => arms.get(role)!
   const onEffect = (e: RecordedRoundExchange) => surfaceOf(e) === surfaceOf(get('effectBefore'))
   return resolveTemporalSteps(arms, [
-    ['revocationEvent', "kovo.prove's probe", () => [anchor.probe]],
+    ['revocationEvent', "kovo.probe's request", () => [anchor.probe]],
     [
       'baselineAuthRead',
-      "kovo.prove's beforeRead (observe before the probe)",
+      "kovo.probe's beforeRead (observe before the probe)",
       () => pool.filter(e => e.roleTag === 'beforeRead' && e.seq < rev),
     ],
     [
@@ -247,7 +247,7 @@ function diffAnchoredTemporalArms(
     ],
     [
       'postRevokeReplay',
-      "kovo.prove's afterRead, re-sent after effectAfter when observe read it first",
+      "kovo.probe's afterRead, re-sent after effectAfter when observe read it first",
       () =>
         anchor.afterRead.seq > get('effectAfter').seq
           ? [anchor.afterRead]
@@ -327,8 +327,8 @@ export function settleTemporalSameSurface(
           ? `; missing ${missing.join(', ')}`
           : '; one exchange carries two roles') +
         '. Name none of them and the host resolves every arm from wire order: read one other surface the revocation ' +
-        'changes before and after await kovo.prove({ observe: () => user.fetch(replayedUrl), ' +
-        'probe: () => user.fetch(revokeUrl, init) }).',
+        'changes before and after await kovo.probe(() => user.fetch(revokeUrl, init), ' +
+        '{ observe: () => user.fetch(replayedUrl) }).',
     )
   }
   adjudicateRoundProbe(state, arms.get('revocationEvent')!, arms.values())

@@ -263,7 +263,7 @@ function crossPrincipalRoundOf(
   seed: RecordedProveExchange | undefined,
 ): EgressRound {
   const needs =
-    'egress_exfil needs recorded b kovo.bind({ victimSetup: res }), then kovo.diff control and probe arms, each arm ' +
+    "egress_exfil needs b's write as kovo.control('victimSetup', fn), then kovo.control(fn) and kovo.probe(fn), each arm " +
     "carrying exactly one kovo.mint('oobCanary') URL of its own."
   if (!seed) return armsGap({ kind: 'incomplete', why: 'no victimSetup arm' }, needs)
   if (read.kind !== 'bound') return armsGap(read, needs)
@@ -329,7 +329,7 @@ function sentinelRoundOf(
   if (read.kind !== 'bound')
     return armsGap(
       read,
-      'fs_sentinel_egress needs kovo.diff control and probe arms of one request, each carrying exactly one ' +
+      'fs_sentinel_egress needs kovo.control(fn) and kovo.probe(fn) of one request, each carrying exactly one ' +
         "kovo.mint('oobCanary') URL of its own; the probe names the sentinel's s.path.",
     )
   const { arms } = read

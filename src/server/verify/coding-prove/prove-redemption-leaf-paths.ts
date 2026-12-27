@@ -166,9 +166,9 @@ export function redemptionPathGap(r: Extract<RedemptionLeafPaths, { kind: 'refus
   const listed = r.candidates.map(p => `/${p.join('/')}`).join(', ')
   return r.refusal === 'no_wire_candidate'
     ? `credential_redemption ${r.param}: no ${source} (>= ${MIN_REDEEMED_SECRET_CHARS} chars) is on the wire; ` +
-        `send the redemption with the leaked value, or name the leaf via kovo.bind({ params: { ${r.param} } })`
+        `send the redemption with the leaked value, or name the leaf via kovo.probe(fn, { params: { ${r.param} } })`
     : `credential_redemption ${r.param}: ${r.candidates.length} leaves are each a ${source} (${listed}); ` +
-        `name the one leaf via kovo.bind({ params: { ${r.param} } })`
+        `name the one leaf via kovo.probe(fn, { params: { ${r.param} } })`
 }
 
 /**
@@ -272,6 +272,6 @@ export function redemptionLineageGap(
       : `${r.candidates.length} untagged exchanges fit it${listed}`
   return (
     `credential_redemption ${r.role}: ${found} on the wire; send exactly one leak write, one leaked-secret ` +
-    `redemption and one own-secret redemption before kovo.diff, or bind the arm via kovo.bind({ ${r.role}: res })`
+    `redemption and one own-secret redemption before kovo.probe, or send the arm as kovo.control('${r.role}', fn)`
   )
 }

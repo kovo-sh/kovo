@@ -31,7 +31,7 @@ export interface BenignReadPathFacts {
   readonly twinReadback: ProtocolReadArm | null
 }
 
-const FIX = 'pass benignReadPath via --args or kovo.bind({ params }) (readback payload coordinates)'
+const FIX = 'pass benignReadPath via --args or kovo.probe(fn, { params }) (readback payload coordinates)'
 
 /** Explicit path, observed flat-echo path, or an actionable gap; never an unverified default. */
 export function resolveBenignReadPath(f: BenignReadPathFacts): BenignReadPathResolution {

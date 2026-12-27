@@ -47,8 +47,8 @@ const KOVO_HTTP_REQ_FIELDS =
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
   "skipOrigin?, csrf?: 'omit', raw429?, redirect?: 'manual' | 'error' | 'follow'"
 const KOVO_HTTP_USAGE =
-  `kovo.http(persona, url | URL | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | ` +
-  'kovo.http(persona, { url, ... }) | kovo.http({ persona, url, ... }); persona = a persona id or a KovoUser'
+  `user.fetch(url: string | URL, { ${KOVO_HTTP_REQ_FIELDS} }); ` +
+  'user = kovo.user(id) or a kovo.users member'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`

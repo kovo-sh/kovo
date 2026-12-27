@@ -105,10 +105,10 @@ const assertForbiddenWithHint = (out: { reasonCode?: string; hint?: string }): v
   assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
   assert.ok(out.hint?.includes('forbidden_header'), JSON.stringify(out))
   assert.ok(
-    out.hint?.includes("kovo.bind({ params: { credentialPath: '/access_token' } })"),
+    out.hint?.includes("kovo.probe(fn, { params: { credentialPath: '/access_token' } })"),
     String(out.hint),
   )
-  assert.ok(out.hint?.includes('kovo.bind({ redeem: res })'), String(out.hint))
+  assert.ok(out.hint?.includes("kovo.control('redeem', fn)"), String(out.hint))
 }
 
 test('declared credentialPath: an anonymous 2xx redemption registers at commit, the Bearer probe is admitted', async t => {
@@ -269,7 +269,7 @@ test('seam port: a commit-registered credential is admitted on its own origin on
     err instanceof BrokerDenied &&
     err.reasonCode === 'forbidden_header' &&
     err.message.includes('credentialPath') &&
-    err.message.includes('kovo.bind({ redeem: res })')
+    err.message.includes("kovo.control('redeem', fn)")
   assert.equal((await send(MINTED)).status, 200)
   await assert.rejects(send(MINTED, { origin: OTHER }), forbiddenWithHint, 'cross-origin')
   await assert.rejects(send(VAULT_TOKEN), forbiddenWithHint, 'vault custody secret')

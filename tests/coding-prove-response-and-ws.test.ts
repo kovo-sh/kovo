@@ -116,7 +116,7 @@ test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with
   assert.equal(two.role, undefined)
   assert.throws(
     () => normalizeProveWsCall('alice', { url: '/ws', role: 'probe' }),
-    /kovo\.ws: no role option: slot the conversation with kovo\.bind/,
+    /kovo\.ws: no role option: open the conversation inside kovo\.probe\(fn\) or kovo\.control\('<slot>', fn\)/,
   )
   const one = normalizeProveWsCall({ ...two })
   assert.deepEqual(one, two)

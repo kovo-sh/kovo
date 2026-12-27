@@ -220,7 +220,7 @@ describe('S0 sandbox realm purity', () => {
       script: `await fetch('/x')`,
     })
     assert.equal(fetchOut.reasonCode, 'sandbox_api_misuse')
-    assert.match(fetchOut.hint ?? '', /kovo\.http\(persona, url/)
+    assert.match(fetchOut.hint ?? '', /await owner\.fetch\(url, \{ method\?/)
     const escape = await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `

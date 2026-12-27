@@ -194,7 +194,7 @@ type FieldScopeClaimParams =
   | { readonly kind: 'gap'; readonly hint: string }
 
 const CLAIM_SPELLING =
-  "kovo.prove({ params: id => ({ objectId: id, fieldPath: '<field>' }) }) (id: the setup thunk's value) or " +
+  "kovo.probe(fn, { params: id => ({ objectId: id, fieldPath: '<field>' }) }) (id: kovo.setup's value) or " +
   `--args '{"objectId":"<id>","fieldPath":"<field>"}'`
 
 /** True iff `node` is a record that directly carries `objectId` as a value. */
@@ -495,9 +495,9 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
         gap(
           pathTemplate,
           'missing_witness_role',
-          `Record p_priv's canonical read as the baseline arm (the control of kovo.prove; ${ORACLE_DOC} shows the ` +
-            "runnable round) and mark p_low's alternate op as the probe: await kovo.prove({ probe: () => low.fetch(altUrl, init), " +
-            'control: () => owner.fetch(docUrl) })',
+          `Record p_priv's canonical read as the baseline arm (${ORACLE_DOC} shows the runnable round) and mark ` +
+            "p_low's alternate op as the probe: await kovo.control(() => owner.fetch(docUrl)); " +
+            'await kovo.probe(() => low.fetch(altUrl, init))',
         ),
         roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
           baseline: priv,
@@ -522,8 +522,8 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
           pathTemplate,
           'missing_victim_canary',
           `${ownerCanaryGapText(selection)} Mint exactly one owner canary into that field in the owner's setup write: ` +
-            "await kovo.prove({ setup: () => owner.fetch(url, { method: 'POST', json: { field: kovo.mint('victimCanary') } }), " +
-            'probe: () => low.fetch(altUrl, init) })',
+            "await kovo.setup(() => owner.fetch(url, { method: 'POST', json: { field: kovo.mint('victimCanary') } })); " +
+            'await kovo.probe(() => low.fetch(altUrl, init))',
         ),
         binary,
       ),

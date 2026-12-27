@@ -267,7 +267,7 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
       return rejectedSettlement(
         pathTemplate,
         'missing_cors_canary_origin',
-        'Mint an external origin via kovo.mint("corsCanaryOrigin") and send an authenticated kovo.bind({ variant: res }) ' +
+        'Mint an external origin via kovo.mint("corsCanaryOrigin") and send an authenticated kovo.probe(fn) ' +
           'with Origin set to the canary; the host sends the anonymous control of the same surface itself.',
         STAGE,
       )
@@ -276,7 +276,7 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
     const { variant } = slots.arms
     if (!variant)
       return missingArms(
-        'cors_credentialed_read needs an authenticated kovo.bind({ variant: res }); the host sends the anonymous control itself.',
+        'cors_credentialed_read needs an authenticated kovo.probe(fn) request; the host sends the anonymous control itself.',
         { single: { variant }, controls: [] },
       )
     // The host's own anon arm was armed and still left no distinct anonymous control: the anon leg is missing.
@@ -294,7 +294,7 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
     return rejectedSettlement(
       pathTemplate,
       'missing_redirect_canary',
-      'Mint an external redirect canary via kovo.mint("redirectCanary") and send a kovo.bind({ variant: res }) carrying it in a ' +
+      'Mint an external redirect canary via kovo.mint("redirectCanary") and send a kovo.probe(fn) request carrying it in a ' +
         'query or form parameter; the host sends the benign "/" twin as the control.',
       STAGE,
     )
@@ -322,11 +322,11 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
       normalizePathTemplate(variant.path),
       'redirect_http_arms_side_page',
       `${roundScriptPagesNavigated(state)} root script page(s) navigated in this open_redirect round besides its ` +
-        'kovo.http arms; resend the arms in a fresh round without script pages.',
+        'user.fetch arms; resend the arms in a fresh round without script pages.',
       STAGE,
     )
   return missingArms(
-    'open_redirect needs a kovo.bind({ variant: res }) carrying the redirect canary in a query or form parameter (the host ' +
+    'open_redirect needs a kovo.probe(fn) request carrying the redirect canary in a query or form parameter (the host ' +
       'sends its benign "/" twin as the control), or a canary-entry script page then a benign same-path ' +
       'script page.',
     { single: { variant }, controls: [control] },

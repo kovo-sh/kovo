@@ -104,8 +104,8 @@ const STEP_UP_EFFECT_USAGE = `params.effect is one of: ${STEP_UP_EFFECT_VALUES.j
 
 export const CROSS_OP_FACTOR_GUARD_GAP =
   'the guardedFactorless slot (a refused factorless call on another operation) does not attest the factor gate on its ' +
-  "own: its refusal is not tied to the probe's effect, so it cannot stand in for wrongFactor. Bind " +
-  "kovo.bind({ wrongFactor: res }) to the probe's own request plus one wrong factor field (refused) for the " +
+  "own: its refusal is not tied to the probe's effect, so it cannot stand in for wrongFactor. Send " +
+  "kovo.control('wrongFactor', fn) with the probe's own request plus one wrong factor field (refused) for the " +
   `in-session step_up_bypass contract. ${STEP_UP_EFFECT_USAGE}`
 
 // ===== Shared variant kit of `projector/builders/protocol-state.ts` =====

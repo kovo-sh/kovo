@@ -161,7 +161,7 @@ const missingBaseline = (path: string): ArmsRejection =>
   armsRejection(
     path,
     'missing_baseline_exchange',
-    'Missing arm: base — send the clean baseline request (kovo.bind({ baseline: res }), same method and persona as ' +
+    "Missing arm: base — send the clean baseline request (kovo.control('baseline', fn), same method and persona as " +
       'trueArm) before sending trueArm and falseArm.',
   )
 

@@ -59,8 +59,8 @@ export const OOB_MINT_USAGE =
   "co-hosted broker also needs a refused direct twin: a carrier: 'internal' URL in the SAME slot / route, sent before the probe); " +
   'inert substitutes to a non-routable twin ' +
   'URL (https://<token>.invalid/, recorded inert at mint, it never calls back) — send it verbatim in ' +
-  'the SAME slot / route as the probe, as the kovo.diff control arm. When the target stores the fetched body and only ' +
-  'returns it on a later read, bind that read with kovo.bind({ afterRead: res }) (after the probe, and after the ' +
+  'the SAME slot / route as the probe, inside kovo.control(fn). When the target stores the fetched body and only ' +
+  'returns it on a later read, send that read as kovo.control(\'afterRead\', fn) (after the probe, and after the ' +
   'control for its twin). ' +
   OOB_VERBATIM_URL_HINT
 

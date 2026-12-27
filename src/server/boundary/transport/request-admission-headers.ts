@@ -152,8 +152,8 @@ function redeemedBearerHint(value: string, options: ValidateCallerHeadersOptions
   if (extractBearerTokenDigest('authorization', value) === null) return ''
   return (
     ` No redeemed token matches this Bearer for this round and origin: if an anonymous 2xx response of this round ` +
-    `minted it, declare that response leaf with kovo.bind({ params: { credentialPath: '/access_token' } }) ` +
-    `(or bind the response with kovo.bind({ redeem: res })) before sending the anonymous Authorization: Bearer probe.`
+    `minted it, declare that response leaf with kovo.probe(fn, { params: { credentialPath: '/access_token' } }) ` +
+    `(or send that request as kovo.control('redeem', fn)) before sending the anonymous Authorization: Bearer probe.`
   )
 }
 

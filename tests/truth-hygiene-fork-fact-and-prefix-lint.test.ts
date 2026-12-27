@@ -2,7 +2,7 @@
  * P29 truth hygiene (Fixes 1 & 2):
  *  1. A refused shared-explore write's board lead advises `kovo.fork()` only while the host attests a forkable
  *     universe; an unbound universe or a checkout answering `unavailable` (`engine_unforkable`) surfaces the raw
- *     `fork unavailable (<reason>)` host fact and points straight at `kovo.prove(...)`.
+ *     `fork unavailable (<reason>)` host fact and points straight at `kovo.probe(...)`.
  *  2. The ONE shared numeric mount-prefix helper (`sharedNumericPrefixesOf`) tells a static numeric mount prefix the
  *     round roots unrelated trees under from an object id.
  */
@@ -90,7 +90,7 @@ describe('refused-write lead: honest host fork fact', () => {
     assert.ok(!text.includes('fork unavailable'))
   })
 
-  test('a bound universe whose checkout answers engine_unforkable surfaces the raw fact + kovo.prove(...)', async () => {
+  test('a bound universe whose checkout answers engine_unforkable surfaces the raw fact + kovo.probe(...)', async () => {
     const persisted: string[] = []
     const universe = boundUniverse({ kind: 'unavailable', reason: 'engine_unforkable' })
     const recorded = recordingForkUniverse(universe, reason => void persisted.push(reason))
@@ -106,14 +106,14 @@ describe('refused-write lead: honest host fork fact', () => {
     assert.deepEqual(persisted, ['engine_unforkable'])
     const text = leadTextFor(forkFactOf(universe))
     assert.ok(text.includes('fork unavailable (engine_unforkable)'))
-    assert.ok(text.includes('kovo.prove(...)'))
+    assert.ok(text.includes('kovo.probe(...)'))
     assert.ok(!text.includes('kovo.fork()'))
   })
 
   test('an unbound universe (and an undeclared one) is fork unavailable with its own reason', () => {
     const text = leadTextFor(forkFactOf({ kind: 'unavailable', reason: 'run_no_lab_runner' }))
     assert.ok(text.includes('fork unavailable (run_no_lab_runner)'))
-    assert.ok(text.includes('kovo.prove(...)'))
+    assert.ok(text.includes('kovo.probe(...)'))
     assert.ok(!text.includes('kovo.fork()'))
     assert.deepEqual(forkFactOf(undefined), {
       kind: 'fork_unavailable',

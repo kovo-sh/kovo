@@ -262,7 +262,7 @@ function hardErrorTextOf(e: TsPreflightHardError): {
           '/kovo-sdk/kovo.d.ts; no timers, no DOM window, no Node modules)',
         repair:
           `remove the ${e.name} call (probe an optional global with \`typeof ${e.name}\`); to wait for state, ` +
-          '`await kovo.settle(() => kovo.http(persona, url))` re-runs the read on the host until it converges',
+          '`await kovo.settle(() => user.fetch(url))` re-runs the read on the host until it converges',
       }
     default:
       return assertNever(e)

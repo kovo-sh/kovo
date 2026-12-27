@@ -100,7 +100,7 @@ describe('uniform HTTP verb call forms', () => {
         () => normalizeProveHttpCall(...call),
         (err: unknown) =>
           err instanceof ProveSandboxApiMisuseError &&
-          /no role option: slots are kovo\.diff arms or kovo\.bind/.test(err.message),
+          /no role option: send the request inside kovo\.probe\(fn\), kovo\.control\(fn\) or kovo\.control\('<slot>', fn\)/.test(err.message),
       )
   })
 })

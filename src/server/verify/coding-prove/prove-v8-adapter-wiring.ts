@@ -180,7 +180,7 @@ export function personaBoundedClaimOf(
   }
   const raw = effectiveProveArgs(state.bindings)['fieldPath']
   const usage =
-    "Name the secret's JSON path in the probe's answer: kovo.bind({ params: { fieldPath } })."
+    "Name the secret's JSON path in the probe's answer: kovo.probe(fn, { params: { fieldPath } }) or --args fieldPath."
   if (typeof raw !== 'string' && !Array.isArray(raw)) return gap('missing_disclosure_claim', usage)
   let fieldPath: readonly string[]
   try {

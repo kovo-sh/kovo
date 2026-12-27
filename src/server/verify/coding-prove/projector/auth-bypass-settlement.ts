@@ -55,7 +55,7 @@ export function settleAuthBypassRound(
       pathTemplate,
       'evidence_not_in_fact_log',
       `Oracle "${AUTH_BYPASS_ORACLE}": ${recorded.length} of the round's ${evidenceSteps.length} exchange(s) ` +
-        'are in the host fact log; send every evidence step through user.fetch / kovo.http in this round.',
+        'are in the host fact log; send every evidence step through user.fetch in this round.',
     )
   const target = selectTerminalTarget(
     recorded,
@@ -71,7 +71,7 @@ export function settleAuthBypassRound(
       pathTemplate,
       'ambiguous_probe_exchange',
       `No probe-slot exchange and the ${target.candidates.length} unbound candidates name different targets; send ` +
-        'the bypassing request as the kovo.diff probe arm or kovo.bind({ probe: res }).',
+        'the bypassing request inside kovo.probe(fn).',
       FAILED_STAGE,
     )
   const taggedIds = (tag: string | undefined): readonly string[] =>

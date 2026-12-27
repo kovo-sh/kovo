@@ -97,7 +97,7 @@ test('a spawn on a lead opens on the same brief, then the lead: source triage, t
   assert.match(triage, /covers this route and oracle settles nothing yet/)
   assert.match(
     AREA_WORKER_LINE.slice(stepB),
-    /real HTTP verb, run it with `kovo-run`.*`kovo\.prove\(/,
+    /real HTTP verb, run it with `kovo-run`.*`await kovo\.setup\(fn\)`, `await kovo\.control\(fn\)` and `await kovo\.probe\(fn\)`/,
   )
 })
 

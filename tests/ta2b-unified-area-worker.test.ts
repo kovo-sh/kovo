@@ -107,7 +107,7 @@ describe('the unified area worker', () => {
       'Step A, source triage',
       'Step B, live proof',
       'run it with `kovo-run`',
-      '`kovo.prove({ setup, control, probe })`',
+      '`await kovo.setup(fn)`, `await kovo.control(fn)` and `await kovo.probe(fn)`',
       'read on until your area is covered',
     ]
     let from = 0

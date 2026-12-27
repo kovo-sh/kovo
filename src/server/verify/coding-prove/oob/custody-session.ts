@@ -547,7 +547,7 @@ export async function attestRoundOobCustody(args: {
           ? 'Send the inert control BEFORE the probe: the kernel credits only a control-first twin.'
           : reasonCode === OOB_CALLBACK_UNATTRIBUTED
             ? 'The broker saw a callback, so outbound reachability is real: send the request that carried the ' +
-              'live canary as the kovo.diff probe arm (or kovo.bind({ probe: res })) and re-run.'
+              'live canary inside kovo.probe(fn) and re-run.'
             : kernelCode === OOB_EXTERNAL_BLIND_WEBHOOK_ONLY
               ? internalSentinelFact(port.internalSentinel())
               : kernelCode === 'oob_internal_address_class_unattested'

@@ -59,10 +59,9 @@ async function startExports(t: TestContext, twin: Twin, format: Format): Promise
 
 const SCRIPT = `
   const title = kovo.mint('victimCanary')
-  const created = await kovo.http('ada', { method: 'POST', url: '/records', form: { title } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => kovo.user('ada').fetch('/records', { method: 'POST', form: { title } }))
   const { pathname } = new URL(created.headers.get('location'), kovo.origin)
-  kovo.bind({ probe: await kovo.http('bo', { method: 'GET', url: pathname + '/export' }) })
+  await kovo.probe(() => kovo.user('bo').fetch(pathname + '/export'))
 `
 
 describe('a foreign export read of a redirect-created object', () => {

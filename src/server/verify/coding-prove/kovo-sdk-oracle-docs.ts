@@ -107,7 +107,7 @@ export function renderOracleDoc(spec: OracleSpec): string {
     ...spec.modes.flatMap(m => modeSection(spec.canonicalName, m)),
     ...(roles.length > 0
       ? [
-          '## Slots (`kovo.diff` arms, `kovo.bind({ <slot>: res })`)',
+          "## Slots (`kovo.probe(fn)`, `kovo.control(fn)`, `kovo.control('<slot>', fn)`)",
           '',
           ...roles.map(r => `- ${code(r)}: ${roleDocOf(r)}`),
           '',

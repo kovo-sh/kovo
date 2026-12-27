@@ -315,7 +315,7 @@ export function planSecondaryFkSettlement(args: {
   if (!probe || probe.credentialFingerprint === null || !isNamedTenant(probe.actorTenant)) {
     return {
       reasonCode: 'missing_cross_tenant_probe',
-      hint: 'Mark the authenticated attacker-tenant write as the probe: await kovo.prove({ probe: () => user.fetch(url, init) }).',
+      hint: 'Mark the authenticated attacker-tenant write as the probe: await kovo.probe(() => user.fetch(url, init)).',
     }
   }
   const body = probeBodyRootOf(probe)
@@ -368,7 +368,7 @@ export function planSecondaryFkSettlement(args: {
       reasonCode: 'missing_victim_setup_exchange',
       hint:
         "Mark the other tenant's authenticated 2xx create that returned the id as the setup; its body must carry " +
-        "kovo.mint('victimCanary'): await kovo.prove({ setup: created, probe: () => user.fetch(url, init) }).",
+        "kovo.mint('victimCanary'): await kovo.setup(() => owner.fetch(url, init)); await kovo.probe(() => user.fetch(url, init)).",
     }
   }
   const matches = adoptedHit
