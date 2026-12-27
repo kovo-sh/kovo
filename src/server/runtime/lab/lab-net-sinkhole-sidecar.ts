@@ -9,7 +9,7 @@
  * stream to the host socket in the run's proxy handshake dir, prefixed by a 9-byte preamble (transport, the
  * kernel-observed peer IPv4 + port, the local port) the peer cannot forge. The host decodes (RFC 1035 DNS, TLS
  * ClientHello SNI, HTTP request head, SMTP command lines; `lab-net-sinkhole-codecs.ts`), answers, attests the peer to
- * one container of this run (`createLabNetworkPeerAttestor`: one cached, single-flight peer map per sinkhole) and seals one {@link NetSinkholeWitness} per observation, before
+ * one container of this run (`createLabPeerAttestor`: one cached, single-flight peer map per sinkhole; a snapshot-fork clone's own socket names it) and seals one {@link NetSinkholeWitness} per observation, before
  * any redaction, tagged with the watched run secrets whose exact bytes it carries. A DNS query of an attested peer is
  * also bridged to the canary broker that minted the token in its name (`canary-broker-lab-dns.ts`).
  *
@@ -48,8 +48,12 @@ import {
 import type { DnsSinkholeAnswer } from './lab-net-sinkhole-codecs.ts'
 import { writePaced } from './lab-paced-socket.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
-import { createLabNetworkPeerAttestor } from './lab-proxy-egress-sink.ts'
-import type { LabNetworkPeerAttestation } from './lab-proxy-egress-sink.ts'
+import { createLabPeerAttestor } from './lab-proxy-egress-sink.ts'
+import type {
+  LabNetworkPeerAttestation,
+  LabPeerAttributionSource,
+  VmCloneListener,
+} from './lab-proxy-egress-sink.ts'
 import {
   LAB_LABELS,
   SINKHOLE_SOCKET_FILE,
@@ -362,11 +366,9 @@ function serveClientFirst(conn: SinkholeConn, initial: Buffer): void {
 
 /** Bind the sinkhole's host stream: attest each stream's peer, then serve and seal it by transport and port. */
 async function startNetSinkholeHost(input: {
-  readonly runId: string
-  readonly networkName: string
+  readonly attribution: LabPeerAttributionSource
   readonly sinkholeIp: LabBridgeIpv4
   readonly socketPath: string
-  readonly docker: DockerRunner
   readonly onWitness: (witness: NetSinkholeWitness) => void
   /** Every DNS query of an attested peer, as spelled on the wire (pre-redaction; host memory only). */
   readonly onAttestedDnsQuery: (query: AttestedLabDnsQuery) => void
@@ -379,10 +381,8 @@ async function startNetSinkholeHost(input: {
     )
   }
   const scope = new RunScope()
-  const attestor = createLabNetworkPeerAttestor(input.docker, {
-    runId: input.runId,
-    networks: { kind: 'fixed', networks: [input.networkName] },
-  })
+  const { runId } = input.attribution
+  const attestor = createLabPeerAttestor(input.attribution)
   scope.defer(() => attestor.clear())
   const accept = (socket: Socket, preamble: Buffer, rest: Buffer): void => {
     const transport =
@@ -401,12 +401,12 @@ async function startNetSinkholeHost(input: {
           if (raw.kind === 'dns_query' && peer.kind === 'attested')
             input.onAttestedDnsQuery({
               ...dnsQnameForms(raw.qname),
-              peer: { runId: input.runId, containerId: peer.containerId, connId },
+              peer: { runId, containerId: peer.containerId, connId },
               ...{ peerIp, qtype: raw.qtype },
             })
-          const { event, watchedSecrets } = sealLabSensorEvent(input.runId, raw)
+          const { event, watchedSecrets } = sealLabSensorEvent(runId, raw)
           input.onWitness({
-            runId: input.runId,
+            runId,
             sinkholeIp: input.sinkholeIp,
             ...processHostOrderClock().stamp(),
             peerIp,
@@ -447,6 +447,50 @@ async function startNetSinkholeHost(input: {
   // The 0700 proxy handshake dir already confines the inode: 0666 lets the sinkhole's foreign uid dial it.
   chmodSync(input.socketPath, 0o666)
   return { close: () => scope.dispose() }
+}
+
+type SinkholeEmit = (kind: string, message: string, detail: Record<string, unknown>) => void
+
+/** Report a host stream's observations as run events and bridge its attested DNS queries to the canary broker. */
+function reportTo(
+  emit: SinkholeEmit,
+): Pick<Parameters<typeof startNetSinkholeHost>[0], 'onWitness' | 'onAttestedDnsQuery'> {
+  return {
+    onWitness: witness =>
+      emit('lab.net_sinkhole.witness', `Sinkhole ${witness.event.kind} from ${witness.peerIp}`, {
+        ...witness,
+      }),
+    onAttestedDnsQuery: query => {
+      try {
+        bridgeLabDnsQuery(query)
+      } catch (err) {
+        // A broker fault never costs the container its DNS answer or the run its sinkhole witness.
+        emit('lab.net_sinkhole.dns_bridge_failed', 'Lab DNS callback was not recorded.', {
+          connId: query.peer.connId,
+          error: err instanceof Error ? err.name : typeof err,
+        })
+      }
+    },
+  }
+}
+
+/**
+ * Bind one snapshot-fork clone's own sinkhole stream. The sinkhole container is already running inside the guest, so
+ * `sinkholeIp` is the frozen address it answers with, the same in every clone.
+ */
+export function bindVmCloneSinkholeHost(input: {
+  readonly clone: VmCloneListener
+  readonly sinkholeIp: LabBridgeIpv4
+  readonly socketPath: string
+  readonly emit: SinkholeEmit
+}): Promise<{ close(): Promise<void> }> {
+  const { clone, sinkholeIp, socketPath, emit } = input
+  return startNetSinkholeHost({
+    attribution: clone,
+    sinkholeIp,
+    socketPath,
+    ...reportTo(emit),
+  })
 }
 
 /** Pure builder for the sinkhole container argv (role `relay`). */
@@ -516,28 +560,15 @@ export async function startLabNetSinkhole(
     .slice(0, 12)
   const containerName = `kovo-lab-sinkhole-${suffix}`
   const host = await startNetSinkholeHost({
-    runId: input.runId,
-    networkName: input.networkName,
+    attribution: {
+      kind: 'docker_network_ip',
+      docker,
+      runId: input.runId,
+      networks: { kind: 'fixed', networks: [input.networkName] },
+    },
     sinkholeIp: ip,
     socketPath: join(input.sensorDir, SINKHOLE_SOCKET_FILE),
-    docker,
-    onWitness: witness =>
-      input.emit(
-        'lab.net_sinkhole.witness',
-        `Sinkhole ${witness.event.kind} from ${witness.peerIp}`,
-        { ...witness },
-      ),
-    onAttestedDnsQuery: query => {
-      try {
-        bridgeLabDnsQuery(query)
-      } catch (err) {
-        // A broker fault never costs the container its DNS answer or the run its sinkhole witness.
-        input.emit('lab.net_sinkhole.dns_bridge_failed', 'Lab DNS callback was not recorded.', {
-          connId: query.peer.connId,
-          error: err instanceof Error ? err.name : typeof err,
-        })
-      }
-    },
+    ...reportTo(input.emit),
   })
   try {
     input.onContainerNamed(containerName)

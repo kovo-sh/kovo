@@ -18,6 +18,9 @@
  * - Sign-in: a lab whose file has `signIn` gets {@link LabExternalServicesHost.applySignIn}: the OIDC listener then also
  *   answers for Google and Microsoft by `Host`, with the sign-in page (`lab-idp.ts`); the state file gains one key,
  *   `signIn`. Without it the file and the listener are unchanged.
+ * - Snapshot-fork clones: {@link LabExternalServicesHost.openCloneScope} gives a clone its own mail inbox, HTTP sink and
+ *   sensor journal behind its own sockets, so siblings that dial the same frozen address never see each other's captures.
+ *   Sign-in stays the one shared provider: a clone's sessions were issued by it. Clone captures are not persisted.
  * - Custody isolation: this module owns its own state file and imports nothing from Kovo's auth vault / persona
  *   custody, so no mutable state is shared with it.
  */
@@ -29,7 +32,9 @@ import { createServer as createNetServer } from 'node:net'
 import type { AddressInfo, Server as NetServer, Socket } from 'node:net'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { RunScope } from '../../core/fx/run-scope.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { listenDisposable, listenDisposableStream } from '../disposable-handles.ts'
 import { MockHttpSink } from './ext-mock-http.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
@@ -37,6 +42,7 @@ import type { LabIdpConfig } from './lab-idp-config.ts'
 import { LabIdp } from './lab-idp.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
 import { writePaced } from './lab-paced-socket.ts'
+import type { VmCloneListener } from './lab-proxy-egress-sink.ts'
 import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
@@ -101,6 +107,15 @@ export type LabExternalListenerFaults = Record<
   { count: number; lastMessage: string | null }
 >
 
+/** One snapshot-fork clone's own capture planes; `close` stops its listeners (idempotent) and keeps the captures. */
+export interface LabExtCloneScope {
+  readonly clone: VmCloneListener
+  readonly smtp: MockSmtpInbox
+  readonly http: MockHttpSink
+  readonly sensors: LabPhysicalSensorJournal
+  close(): Promise<void>
+}
+
 const stateFileSchema = z.strictObject({
   version: z.literal(1),
   issuer: z.url(),
@@ -126,6 +141,7 @@ export class LabExternalServicesHost {
   readonly #seed: LabExternalHostSeed
   readonly #runtime: LabExternalHostRuntime
   readonly #listeners: Listener[] = []
+  readonly #cloneScopes = new Set<LabExtCloneScope>()
   #signIn: LabIdp | null = null
   /** Called after every request or mail command that may have changed the state ({@link persistOnChange}). */
   #changed: () => void = () => {}
@@ -289,12 +305,58 @@ export class LabExternalServicesHost {
     if (this.#listeners.length > 0) throw new Error('lab external host: already started')
     const socketMode = await socketModeForDir(this.#runtime.socketDir)
     return {
-      oidc: await this.#bindHttp('oidc', socketMode, req =>
-        this.#signIn === null ? this.oidc.handle(req) : this.#signIn.handle(hostOf(req), req),
-      ),
+      oidc: await this.#bindHttp('oidc', socketMode, req => this.#handleOidc(req)),
       smtp: await this.#bindSmtp(socketMode),
       http: await this.#bindHttp('http', socketMode, (req, peer) => this.http.handle(req, peer)),
     }
+  }
+
+  #handleOidc(req: ExtHttpRequest): ExtHttpReply {
+    return this.#signIn === null ? this.oidc.handle(req) : this.#signIn.handle(hostOf(req), req)
+  }
+
+  /** Serve `clone` on its own `sockets` (owner-only) with empty capture planes until the scope or this host closes. */
+  async openCloneScope(
+    clone: VmCloneListener,
+    sockets: Readonly<Record<keyof LabExternalEndpoints, string>>,
+  ): Promise<LabExtCloneScope> {
+    const budget = this.#seed.captureBudgetBytes
+    const { nowMs } = this.#runtime
+    const sensors = new LabPhysicalSensorJournal(budget, nowMs, processHostOrderClock())
+    const smtp = MockSmtpInbox.create(budget, nowMs, sensors)
+    const http = MockHttpSink.create(budget, nowMs, sensors)
+    const listeners = new RunScope()
+    const scope: LabExtCloneScope = {
+      clone,
+      smtp,
+      http,
+      sensors,
+      close: () => {
+        this.#cloneScopes.delete(scope)
+        return listeners.dispose()
+      },
+    }
+    this.#cloneScopes.add(scope)
+    try {
+      await listenDisposable(
+        listeners,
+        (req, res) => this.#serveHttp('oidc', r => this.#handleOidc(r), http, req, res),
+        { socketPath: sockets.oidc },
+      )
+      await listenDisposable(
+        listeners,
+        (req, res) => this.#serveHttp('http', (r, peer) => http.handle(r, peer), http, req, res),
+        { socketPath: sockets.http },
+      )
+      await listenDisposableStream(listeners, socket => this.#serveSmtp(smtp, socket), {
+        socketPath: sockets.smtp,
+      })
+      await Promise.all(Object.values(sockets).map(path => chmod(path, 0o600)))
+    } catch (err) {
+      await scope.close()
+      throw err
+    }
+    return scope
   }
 
   /** Atomically writes the full state (`write tmp` -> `chmod 0600` -> `rename`). */
@@ -323,6 +385,7 @@ export class LabExternalServicesHost {
 
   /** Closes every listener, removes the sockets, and persists the final state. */
   async close(): Promise<void> {
+    await Promise.all([...this.#cloneScopes].map(scope => scope.close()))
     const listeners = this.#listeners.splice(0)
     await Promise.all(
       listeners.map(
@@ -357,7 +420,9 @@ export class LabExternalServicesHost {
     handler: (req: ExtHttpRequest, peer: LabSensorPeer) => ExtHttpReply,
   ): Promise<LabExternalEndpoint> {
     const make = (): HttpServer => {
-      const server = createHttpServer((req, res) => this.#serveHttp(service, handler, req, res))
+      const server = createHttpServer((req, res) =>
+        this.#serveHttp(service, handler, this.http, req, res),
+      )
       this.#listeners.push({ kind: 'http', server })
       return server
     }
@@ -370,21 +435,25 @@ export class LabExternalServicesHost {
       const server = createNetServer(socket => {
         sockets.add(socket)
         socket.on('close', () => sockets.delete(socket))
-        socket.on('error', err => this.#fault('smtp', err))
-        const session = this.smtp.openSession('lab-mock-smtp', sensorPeerOf(socket))
-        writePaced(socket, session.greeting())
-        // Pipelined commands never grow the write queue past one chunk's replies (`writePaced` stops reading).
-        socket.on('data', (chunk: Buffer) => {
-          const result = session.feed(chunk)
-          for (const reply of result.replies) writePaced(socket, reply)
-          this.#changed()
-          if (result.close) socket.end()
-        })
+        this.#serveSmtp(this.smtp, socket)
       })
       this.#listeners.push({ kind: 'net', server, sockets })
       return server
     }
     return this.#bind('smtp', socketMode, make)
+  }
+
+  #serveSmtp(inbox: MockSmtpInbox, socket: Socket): void {
+    socket.on('error', err => this.#fault('smtp', err))
+    const session = inbox.openSession('lab-mock-smtp', sensorPeerOf(socket))
+    writePaced(socket, session.greeting())
+    // Pipelined commands never grow the write queue past one chunk's replies (`writePaced` stops reading).
+    socket.on('data', (chunk: Buffer) => {
+      const result = session.feed(chunk)
+      for (const reply of result.replies) writePaced(socket, reply)
+      this.#changed()
+      if (result.close) socket.end()
+    })
   }
 
   async #bind(
@@ -414,12 +483,14 @@ export class LabExternalServicesHost {
   #serveHttp(
     service: 'oidc' | 'http',
     handler: (req: ExtHttpRequest, peer: LabSensorPeer) => ExtHttpReply,
+    /** Counts the requests refused before `handler` sees them. */
+    sink: MockHttpSink,
     req: IncomingMessage,
     res: ServerResponse,
   ): void {
     const budget = this.#seed.captureBudgetBytes
     const refuse = (): void => {
-      this.http.recordOversize()
+      sink.recordOversize()
       res.writeHead(413, { 'content-type': 'application/json', connection: 'close' })
       res.end(JSON.stringify({ error: 'capture_budget_exceeded' }), () => req.socket.destroy())
     }

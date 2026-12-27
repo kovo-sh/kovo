@@ -1,0 +1,246 @@
+/**
+ * Host side of the guest control protocol, over the VM's loopback `hostfwd` port. Any local process can dial that port, so
+ * both directions are authenticated with a per-snapshot key. One connection carries one operation:
+ *
+ *   guest -> host  {"v":1,"challenge":"<hex>"}
+ *   host  -> guest {"body":"<json>","mac":"<hex>"}   body = { op, nonce, ... }, mac over (request, challenge, body)
+ *   guest -> host  {"body":"<json>","mac":"<hex>"}   mac over (reply, challenge, nonce, body)
+ *
+ * Sibling clones share the frozen key and random state, so a guest's challenge may repeat; the host's nonce is fresh per
+ * operation and its reply MAC binds it, so a reply recorded from a sibling or an earlier call never verifies.
+ * After an accepted `docker_forward` the same connection is the raw stream of the guest's `docker.sock`.
+ */
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { chmodSync } from 'node:fs'
+import { maxHeaderSize } from 'node:http'
+import { connect } from 'node:net'
+import type { Socket } from 'node:net'
+import { z } from 'zod'
+import type { TeardownHost } from '../../../core/fx/run-scope.ts'
+import { listenDisposableStream } from '../../disposable-handles.ts'
+import { ENGINE_ENDPOINT } from '../lab-cgroup-resolver.ts'
+import type { VmGuestDockerRunner } from '../lab-cgroup-resolver.ts'
+import type { DockerRunner } from '../lab-proxy-spec.ts'
+
+export interface VmGuestAgentTarget {
+  /** The `127.0.0.1` port QEMU forwards to the guest agent. */
+  readonly hostPort: number
+  readonly key: Buffer
+}
+
+type VmGuestOperation =
+  | { readonly op: 'clock_step'; readonly realtimeNs: string }
+  | { readonly op: 'clock_read' }
+  | { readonly op: 'vmgenid_read' }
+  | { readonly op: 'docker_forward' }
+
+const helloSchema = z.strictObject({ v: z.literal(1), challenge: z.hex().min(32) })
+const sealedSchema = z.strictObject({ body: z.string(), mac: z.hex().length(64) })
+const nanoseconds = z.string().regex(/^[1-9][0-9]*$/)
+const clockReply = z.strictObject({ ok: z.literal(true), realtimeNs: nanoseconds })
+const generationReply = z.strictObject({ ok: z.literal(true), generationId: z.guid() })
+const acceptedReply = z.strictObject({ ok: z.literal(true) })
+
+/** The MAC both sides compute: JSON framing keeps the parts unambiguous. */
+export function vmGuestMac(
+  key: Buffer,
+  direction: 'request' | 'reply',
+  parts: readonly string[],
+): string {
+  return createHmac('sha256', key)
+    .update(JSON.stringify(['kovo-vm-guest/1', direction, ...parts]))
+    .digest('hex')
+}
+
+/** Reads newline-terminated frames and hands the untouched rest back; a frame is bounded by `http.maxHeaderSize`. */
+class LineReader {
+  readonly #socket: Socket
+  #buffer = Buffer.alloc(0)
+
+  constructor(socket: Socket) {
+    this.#socket = socket
+  }
+
+  async next(): Promise<unknown> {
+    for (;;) {
+      const lf = this.#buffer.indexOf(0x0a)
+      if (lf >= 0) {
+        const line = this.#buffer.toString('utf8', 0, lf)
+        this.#buffer = this.#buffer.subarray(lf + 1)
+        return JSON.parse(line) as unknown
+      }
+      if (this.#buffer.length > maxHeaderSize)
+        throw new Error(`vm guest agent: no frame within ${maxHeaderSize} bytes`)
+      this.#buffer = Buffer.concat([this.#buffer, await this.#chunk()])
+    }
+  }
+
+  rest(): Buffer {
+    return this.#buffer
+  }
+
+  #chunk(): Promise<Buffer> {
+    const socket = this.#socket
+    return new Promise((resolve, reject) => {
+      const settle = (act: () => void): void => {
+        socket.pause()
+        socket.off('data', onData).off('error', onError).off('close', onClose)
+        act()
+      }
+      const onData = (chunk: Buffer): void => settle(() => resolve(chunk))
+      const onError = (err: Error): void => settle(() => reject(err))
+      const onClose = (): void =>
+        settle(() => reject(new Error('vm guest agent: connection closed before its reply')))
+      if (socket.destroyed) return onClose()
+      socket.on('data', onData).on('error', onError).on('close', onClose)
+      socket.resume()
+    })
+  }
+}
+
+interface GuestExchange<T> {
+  readonly socket: Socket
+  readonly reply: T
+  /** Bytes the guest already sent after its reply. */
+  readonly rest: Buffer
+}
+
+/** Run one operation; the caller owns the returned socket. Any failure destroys it and rejects. */
+async function exchange<T>(
+  target: VmGuestAgentTarget,
+  operation: VmGuestOperation,
+  schema: z.ZodType<T>,
+  signal: AbortSignal,
+): Promise<GuestExchange<T>> {
+  signal.throwIfAborted()
+  const socket = connect({ host: '127.0.0.1', port: target.hostPort })
+  const onAbort = (): void => {
+    const { reason } = signal as { reason: unknown }
+    socket.destroy(reason instanceof Error ? reason : new Error(String(reason)))
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  // Kept for the socket's whole life: between two reads nothing else listens for its error.
+  socket.on('error', () => socket.destroy())
+  try {
+    const reader = new LineReader(socket)
+    const { challenge } = helloSchema.parse(await reader.next())
+    const nonce = randomBytes(32).toString('hex')
+    const body = JSON.stringify({ ...operation, nonce })
+    const mac = vmGuestMac(target.key, 'request', [challenge, body])
+    socket.write(`${JSON.stringify({ body, mac })}\n`)
+    const sealed = sealedSchema.parse(await reader.next())
+    const want = vmGuestMac(target.key, 'reply', [challenge, nonce, sealed.body])
+    if (!timingSafeEqual(Buffer.from(sealed.mac, 'hex'), Buffer.from(want, 'hex')))
+      throw new Error(`vm guest agent: ${operation.op} reply is not authentic`)
+    const reply = schema.parse(JSON.parse(sealed.body))
+    return { socket, reply, rest: reader.rest() }
+  } catch (err) {
+    socket.destroy()
+    throw err
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
+async function ask<T>(
+  target: VmGuestAgentTarget,
+  operation: VmGuestOperation,
+  schema: z.ZodType<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  const { socket, reply } = await exchange(target, operation, schema, signal)
+  socket.destroy()
+  return reply
+}
+
+/** A guest `CLOCK_REALTIME` reading between the two host readings that bracket it. */
+export interface VmGuestClockReading {
+  readonly guestRealtimeNs: bigint
+  readonly hostBeforeNs: bigint
+  readonly hostAfterNs: bigint
+}
+
+const hostRealtimeNs = (): bigint => BigInt(Date.now()) * 1_000_000n
+
+async function clock(
+  target: VmGuestAgentTarget,
+  operation: (hostBeforeNs: bigint) => VmGuestOperation,
+  signal: AbortSignal,
+): Promise<VmGuestClockReading> {
+  const hostBeforeNs = hostRealtimeNs()
+  const reply = await ask(target, operation(hostBeforeNs), clockReply, signal)
+  return {
+    guestRealtimeNs: BigInt(reply.realtimeNs),
+    hostBeforeNs,
+    hostAfterNs: hostRealtimeNs(),
+  }
+}
+
+/** Step the guest's `CLOCK_REALTIME` to the host's (a restored guest wakes at its capture time) and read it back. */
+export function stepVmGuestClock(
+  target: VmGuestAgentTarget,
+  signal: AbortSignal,
+): Promise<VmGuestClockReading> {
+  return clock(target, now => ({ op: 'clock_step', realtimeNs: now.toString() }), signal)
+}
+
+export function readVmGuestClock(
+  target: VmGuestAgentTarget,
+  signal: AbortSignal,
+): Promise<VmGuestClockReading> {
+  return clock(target, () => ({ op: 'clock_read' }), signal)
+}
+
+/** The generation id the guest kernel sees (lowercase): equal to the clone's own `vmgenid` once it has reseeded. */
+export async function readVmGuestGenerationId(
+  target: VmGuestAgentTarget,
+  signal: AbortSignal,
+): Promise<string> {
+  const reply = await ask(target, { op: 'vmgenid_read' }, generationReply, signal)
+  return reply.generationId.toLowerCase()
+}
+
+/**
+ * Serve the guest's `docker.sock` at `socketPath` (mode 0600) until `host` tears down. Each client gets its own
+ * authenticated guest connection; a refused one is dropped and told to `onRefused`.
+ */
+export async function forwardVmGuestDockerSocket(
+  host: TeardownHost,
+  input: {
+    readonly target: VmGuestAgentTarget
+    readonly socketPath: string
+    readonly signal: AbortSignal
+    readonly onRefused: (err: unknown) => void
+  },
+): Promise<void> {
+  const splice = async (client: Socket): Promise<void> => {
+    const gone = new AbortController()
+    client.once('close', () => gone.abort(new Error('docker client closed')))
+    const signal = AbortSignal.any([input.signal, gone.signal])
+    const opened = await exchange(input.target, { op: 'docker_forward' }, acceptedReply, signal)
+    const guest = opened.socket
+    if (client.destroyed) return void guest.destroy()
+    client.once('close', () => guest.destroy())
+    guest.once('close', () => client.destroy())
+    if (opened.rest.length > 0) client.write(opened.rest)
+    client.pipe(guest)
+    guest.pipe(client)
+  }
+  const onConnection = (client: Socket): void => {
+    client.on('error', () => client.destroy())
+    client.pause()
+    splice(client).catch((err: unknown) => {
+      client.destroy()
+      input.onRefused(err)
+    })
+  }
+  const { socketPath } = input
+  await listenDisposableStream(host, onConnection, { socketPath })
+  chmodSync(socketPath, 0o600)
+}
+
+/** Mark `run` (an engine CLI over a forwarded guest `docker.sock`) as the guest's: no host `/proc` lookup accepts it. */
+export function vmGuestDockerRunner(run: DockerRunner, forkId: string): VmGuestDockerRunner {
+  const guest: DockerRunner = (args, signal, role) => run(args, signal, role)
+  return Object.assign(guest, { [ENGINE_ENDPOINT]: { kind: 'vm_guest', forkId } as const })
+}
