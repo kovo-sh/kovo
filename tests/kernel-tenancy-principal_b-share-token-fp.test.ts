@@ -15,7 +15,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 interface CorpusEx {
   id: string
@@ -139,16 +139,16 @@ function input(s: Shape): TenancyCanaryInput {
     priorRunGrants: s.prior ?? [],
   }
 }
-const verdict = (s: Shape) => judgeRecordedTenancy(input(s))
+const verdict = (s: Shape) => judgeRecordedGrants(input(s))
 const assertRejects = (s: Shape, label: string): void => {
   const v = verdict(s)
   assert.equal(v.confirmed, false, `${label}: confirmed a victim-issued handle`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
   assert.equal(v.evidence.interveningShareFree, false, label)
 }
 const assertConfirms = (s: Shape, label: string): void => {
   const v = verdict(s)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const WS_SETUP = ex('setup', 1, 'owner_a', {
   method: 'POST',

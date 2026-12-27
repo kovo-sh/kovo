@@ -11,7 +11,7 @@ import test from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49413'
 const CANARY = 'kovo_tc_3c9e2b7d4a8c0e5f1b3d7a9c2e4f6a1f'
@@ -71,7 +71,7 @@ function verdict(transcript: TenancyCanaryExchange[], prior: TenancyCanaryExchan
     ],
     transcript,
   }
-  const v = judgeRecordedTenancy(i)
+  const v = judgeRecordedGrants(i)
   return v.confirmed ? 'confirmed' : String(v.rejectedBy)
 }
 
@@ -92,12 +92,12 @@ const filterListing = (over: Partial<TenancyCanaryExchange> = {}) =>
   })
 
 test('TP: a replay-safe GET filter listing every record echoes is not a share / grant (round + run-wide)', () => {
-  assert.equal(verdict([filterListing()]), 'effect_policy_open')
-  assert.equal(verdict([], [filterListing({ seq: 3 })]), 'effect_policy_open')
-  assert.equal(verdict([filterListing({ responseJson: { data: admins } })]), 'effect_policy_open')
+  assert.equal(verdict([filterListing()]), 'confirmed')
+  assert.equal(verdict([], [filterListing({ seq: 3 })]), 'confirmed')
+  assert.equal(verdict([filterListing({ responseJson: { data: admins } })]), 'confirmed')
   const active = admins.map(r => ({ ...r, status: 'active' }))
   const shares = { path: '/api/v1/shares', query: { status: 'active' }, responseJson: active }
-  assert.equal(verdict([], [filterListing({ seq: 3, ...shares })]), 'effect_policy_open')
+  assert.equal(verdict([], [filterListing({ seq: 3, ...shares })]), 'confirmed')
   assert.equal(
     verdict([
       filterListing({
@@ -105,7 +105,7 @@ test('TP: a replay-safe GET filter listing every record echoes is not a share / 
         responseJson: active,
       }),
     ]),
-    'effect_policy_open',
+    'confirmed',
   )
 })
 
@@ -137,10 +137,10 @@ test('FP twin 1: query-token redemption still vetoes as a share / grant', () => 
     }),
   }
   for (const [name, g] of Object.entries(twins)) {
-    assert.equal(verdict([g]), 'effect_policy_open', name)
+    assert.equal(verdict([g]), 'intervening_share_or_grant', name)
     assert.equal(
       verdict([], [{ ...g, seq: 3 }]),
-      'effect_policy_open',
+      'intervening_share_or_grant',
       `${name} (run-wide)`,
     )
   }
@@ -161,7 +161,7 @@ test('FP twin 2: Set-Cookie, single-grant object, unechoed filter and pagination
     pagination: filterListing({ path: '/api/v1/shares', query: { page: '2' } }),
   }
   for (const [name, g] of Object.entries(twins))
-    assert.equal(verdict([g]), 'effect_policy_open', name)
+    assert.equal(verdict([g]), 'intervening_share_or_grant', name)
 })
 
 test('host: run-wide priorRunGrants carry the sealed raw wire request body, never the pre-parsed decode', () => {

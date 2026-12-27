@@ -27,7 +27,7 @@ import {
   strictlyBeforeByHostOrder,
 } from '../src/server/kernel/support/host-order.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const REPO = join(import.meta.dirname, '..')
 
@@ -157,7 +157,7 @@ function tenancyVerdict(s: Spans) {
     }),
     credentialFingerprint: null,
   }
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: SETUP.title,
     hostMintLedger: [
@@ -184,16 +184,16 @@ function tenancyVerdict(s: Spans) {
 }
 
 describe('n11 tenancy-handle-veto publicBeforeIssue: host spans, not fact-log order (@kernel)', () => {
-  it('TP twin: a public render that completed before every issuer was sent stays public (confirms) (now an open policy, Tier 2)', () => {
+  it('TP twin: a public render that completed before every issuer was sent stays public (confirms)', () => {
     const v = tenancyVerdict({ pub: [1, 2], setup: [3, 4], shell: [5, 6], hop: [7, 8] })
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
   it('FP pin: a public render sent while the issuer was in flight (earlier fact-log stamp) rejects', () => {
     // Completion order p0_root (done 4) < setup (done 6) < owner_shell (done 7), yet owner_shell was sent at 2: its
     // authenticated response may have issued the chunk token before the "public" render was served.
     const v = tenancyVerdict({ pub: [3, 4], setup: [5, 6], shell: [2, 7], hop: [8, 9] })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
   it('FP pin: a stamped public render against an unstamped issuer never orders (mixed stamps fail closed)', () => {
     const v = tenancyVerdict({

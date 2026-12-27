@@ -32,7 +32,7 @@ import { sendablePersonasOf } from '../src/server/verify/coding-prove/prove-host
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CANARY = 'kovo_tc_9a4e2c7f1b3d8e6a0c5f2b9d4e1a7c38'
 const DOC_ID = 'ln_7Qx2mV9t'
@@ -214,7 +214,7 @@ async function settle(priorRunGrants: readonly TenancyCanaryExchange[]) {
   const probe = await hop('probe', 'prove_p1', 'GET', DOC_PATH)
   const anon = await hop('anon', null, 'GET', DOC_PATH)
   assert.equal(probe.status, 200)
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -235,7 +235,7 @@ async function settle(priorRunGrants: readonly TenancyCanaryExchange[]) {
 }
 
 describe('TP: interactive explore rides the recon lane and never poisons the prove lane', () => {
-  it('lists and sends as the shared_any admins only; a prove_lane send is refused before the wire (now an open policy, Tier 2)', async () => {
+  it('lists and sends as the shared_any admins only; a prove_lane send is refused before the wire', async () => {
     const { listed, direct, sent } = await interactiveExplore(GRANT)
     assert.deepEqual(listed, ['admin_c', 'admin_d', 'anonymous'])
     assert.equal(direct, 'persona_reserved_for_prove')
@@ -244,7 +244,7 @@ describe('TP: interactive explore rides the recon lane and never poisons the pro
       ['admin_c', 'admin_d'],
     )
     const v = await settle(sent)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 })
 
@@ -257,7 +257,7 @@ describe('clean twin: the prober own explore read or a real in-lane grant still 
     assert.ok(sent.some(e => e.actorPersona === 'prove_p1'))
     const v = await settle(sent)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('an in-lane POST /roles/1/assign naming the prober vetoes beside the recon reads', async () => {
@@ -267,14 +267,14 @@ describe('clean twin: the prober own explore read or a real in-lane grant still 
     })
     const v = await settle([...sent, assign])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 })
 
 // One recon lane on every shared target: an elevated `shared_any` admin explores only when the two-account
 // differential floor needs it, so its reads never become prior run grants of its own prove window.
 describe('an unforkable explore round reserves shared_any admins beside a full recon pair', () => {
-  it('explore lists and sends as the recon_only seats alone; the shared_any admin and a prove_lane send are refused (now an open policy, Tier 2)', async () => {
+  it('explore lists and sends as the recon_only seats alone; the shared_any admin and a prove_lane send are refused', async () => {
     const { listed, direct, sent } = await interactiveExplore(RECON, 'admin_c')
     assert.deepEqual([...listed].sort(), ['anonymous', 'recon_r1', 'recon_r2'])
     assert.equal(direct, 'persona_reserved_for_prove')
@@ -282,7 +282,7 @@ describe('an unforkable explore round reserves shared_any admins beside a full r
     const reserved = await interactiveExplore(RECON, 'prove_p1')
     assert.equal(reserved.direct, 'persona_reserved_for_prove')
     const v = await settle(sent)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 
   it('with no other recon actor the differential floor keeps the shared_any admins sendable in explore', async () => {

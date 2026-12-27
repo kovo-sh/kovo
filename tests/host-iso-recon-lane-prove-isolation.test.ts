@@ -21,7 +21,7 @@ import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-
 import { exploreReconPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CANARY = 'kovo_tc_5c1e8a3f7b2d9e4a6c0f1b8d3e7a2c94'
 const DOC_ID = 'ln_4Rw8pK2z'
@@ -158,7 +158,7 @@ async function settle(priorRunGrants: readonly TenancyCanaryExchange[]) {
   const probe = await hop('probe', 'prove_p1', 'GET', DOC_PATH)
   const anon = await hop('anon', null, 'GET', DOC_PATH)
   assert.equal(probe.status, 200)
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -179,13 +179,13 @@ async function settle(priorRunGrants: readonly TenancyCanaryExchange[]) {
 }
 
 describe('TP: shared_any admin recon reads ride the recon lane and never poison the prove lane', () => {
-  it('the boot sends as the shared_any admins only; their GET /roles/1 leaves the prove read confirmed (now an open policy, Tier 2)', async () => {
+  it('the boot sends as the shared_any admins only; their GET /roles/1 leaves the prove read confirmed', async () => {
     const booted = bootedAccounts(GRANT)
     assert.deepEqual(booted, ['admin_c', 'admin_d'])
     const prior = await reconReads(booted)
     assert.ok(prior.every(g => g.status === 200 && g.actorTenant !== 'tenant-a'))
     const v = await settle(prior)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 })
 
@@ -196,7 +196,7 @@ describe('clean twin: a prove actor own role read or a real in-lane grant still 
     assert.ok(booted.includes('prove_p1'), 'no reserved account: every persona boots')
     const v = await settle(await reconReads(booted))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('an in-lane POST /roles/1/assign naming the prober vetoes beside the recon reads', async () => {
@@ -206,6 +206,6 @@ describe('clean twin: a prove actor own role read or a real in-lane grant still 
     })
     const v = await settle([...prior, assign])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 })

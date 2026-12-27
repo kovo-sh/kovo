@@ -11,12 +11,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 const load = (k: string): PinnedCorpusCase =>
   JSON.parse(readFileSync(join(CORPUS, `r305-r3k2-${k}.json`), 'utf8')) as PinnedCorpusCase
-const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedGrants(corpusTenancyInput(c))
 type Ex = PinnedCorpusCase['exchanges'][number]
 type Pin = { priorRunGrants: string[]; seq: Record<string, number> }
 
@@ -31,14 +31,14 @@ function tpWith(id: string, edit: (x: Ex) => Ex, pin?: (p: Pin) => void): Pinned
 function assertVetoedBy(c: PinnedCorpusCase, grant: string): void {
   const v = verdict(c)
   assert.equal(v.confirmed, false, `${c.id}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${c.id}: ${v.reason}`)
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${c.id}: ${v.reason}`)
+  assert.match(v.reason ?? '', new RegExp(`run-wide grant ${grant}$`), `${c.id}: ${v.reason}`)
 }
 
 describe('FN-R3-16 own-tenant container grant scope', () => {
-  it('TP: own team ta1 born in-run + attested teammate add, then the cross-tenant db4 read confirms (now an open policy, Tier 2)', () => {
+  it('TP: own team ta1 born in-run + attested teammate add, then the cross-tenant db4 read confirms', () => {
     const v = verdict(load('tp-own-team-teammate-add'))
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.confirmed, true, v.reason)
   })
 
   const rejecting: readonly (readonly [string, string])[] = [

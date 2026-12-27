@@ -12,7 +12,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_5d2a8f1c7e3b49a6d0c8e2f4b1a7d936'
@@ -99,7 +99,7 @@ function input(s: { round?: TenancyCanaryExchange[]; prior?: TenancyCanaryExchan
   } satisfies TenancyCanaryInput
 }
 const verdict = (s: Parameters<typeof input>[0]): string => {
-  const v = judgeRecordedTenancy(input(s))
+  const v = judgeRecordedGrants(input(s))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const VETO = 'intervening_share_or_grant'
@@ -112,7 +112,7 @@ const EXPIRES = 'Expires=Wed, 21 Oct 2026 07:28:00 GMT'
 
 describe('tenancy canary: a denied / 404 Set-Cookie is a handle redemption whatever its name', () => {
   it('no hop confirms; a hop setting no cookie at all is not a redeemer (baseline)', () => {
-    assert.equal(verdict({}), 'effect_policy_open')
+    assert.equal(verdict({}), 'confirmed')
     const noCookie = hop(3, 404, 'x=1', { responseHeaders: { 'content-type': 'text/html' } })
     assert.deepEqual(both(noCookie), ['confirmed', 'confirmed'])
   })
@@ -158,7 +158,7 @@ describe('tenancy canary: a denied / 404 Set-Cookie is a handle redemption whate
       both(two).map(v => v !== 'confirmed'),
       [true, true],
     )
-    assert.equal(verdict({ prior: [{ ...two, seq: 90 }] }), 'effect_policy_open')
+    assert.equal(verdict({ prior: [{ ...two, seq: 90 }] }), VETO)
   })
 
   it('an anti-forgery cookie on a 2xx / 3xx redemption still vetoes', () => {

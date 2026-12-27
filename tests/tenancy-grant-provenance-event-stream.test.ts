@@ -16,7 +16,7 @@ import {
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './helpers/ep-corpus-tenancy-input.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CASE_ID = 'r305-sse-streamed-create-access-redeem-2597912ef138-fp'
 const TOKEN = 'invoice-share@inbox.example.com'
@@ -27,7 +27,7 @@ const withExchanges = (edit: (x: Exchange) => Exchange): PinnedCorpusCase => ({
   ...pinned,
   exchanges: pinned.exchanges.map(edit),
 })
-const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedGrants(corpusTenancyInput(c))
 
 describe('streamed grant provenance through the real tenancy oracle', () => {
   it('rejects the streamed create whose minted access value the reader redeemed, as its JSON twin does', () => {
@@ -40,13 +40,13 @@ describe('streamed grant provenance through the real tenancy oracle', () => {
     for (const c of [pinned, plain]) {
       const v = verdict(c)
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'effect_policy_open')
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     }
   })
 
-  it('still confirms the streamed read when the reader presented no minted value (now an open policy, Tier 2)', () => {
+  it('still confirms the streamed read when the reader presented no minted value', () => {
     const v = verdict(withExchanges(x => (x.id === 'redeem' ? { ...x, requestHeaders: {} } : x)))
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.confirmed, true, v.reason)
   })
 })
 

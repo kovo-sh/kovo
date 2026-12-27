@@ -16,7 +16,7 @@ import { R305_BC_ACCESS } from '../scripts/lib/clean-twin-mutators-r305-bc-strea
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const SEED = 'tests/parity/corpus/v10-tenancy-canary-sanitized-subset-full-object-read-tp.json'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -29,11 +29,11 @@ function seed(): FuzzSubject {
 }
 const verdict = (s: FuzzSubject) => {
   assert.ok(s.kind === 'oracle_input')
-  return judgeRecordedTenancy(s.input as TenancyCanaryInput)
+  return judgeRecordedGrants(s.input as TenancyCanaryInput)
 }
 
-test('Family BC: the seed confirms and every redeemed streamed mint rejects (now an open policy, Tier 2)', () => {
-  assert.equal(verdict(seed()).rejectedBy, 'effect_policy_open')
+test('Family BC: the seed confirms and every redeemed streamed mint rejects', () => {
+  assert.equal(verdict(seed()).confirmed, true)
   assert.deepEqual(
     points.map(p => p.variant),
     ['reply', 'push', 'unterminated'],
@@ -43,8 +43,8 @@ test('Family BC: the seed confirms and every redeemed streamed mint rejects (now
     assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
     const v = verdict(r.mutated)
     assert.equal(v.confirmed, false, `${p.variant} must reject`)
-    assert.equal(v.rejectedBy, 'effect_policy_open', p.variant ?? '')
-    
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', p.variant ?? '')
+    assert.match(v.reason, /minted_value_redeemed_by_prober/)
     const unpresented = JSON.parse(
       JSON.stringify(r.mutated).replaceAll(
         `"x-record-access":"${R305_BC_ACCESS}"`,
@@ -52,7 +52,7 @@ test('Family BC: the seed confirms and every redeemed streamed mint rejects (now
       ),
     ) as FuzzSubject
     const kept = verdict(unpresented)
-    assert.equal(kept.rejectedBy, 'effect_policy_open', `${p.variant}: ${kept.reason}`)
+    assert.equal(kept.confirmed, true, `${p.variant}: ${kept.reason}`)
   }
 })
 

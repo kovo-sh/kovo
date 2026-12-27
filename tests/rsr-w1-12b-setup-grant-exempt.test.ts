@@ -15,6 +15,7 @@
  * difference, an extra body key, another route, another query, another owner persona, an explicit grant flag, no host
  * order, and (real wire) a sibling worker's earlier same-route create seating the prober tenant in the workspace.
  */
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
@@ -28,7 +29,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const TP = 'rsr12b-outside-grant-own-tenant-cap-setup-tp'
 const FP = 'rsr12b-outside-grant-cross-principal-setup-fp'
@@ -56,10 +57,10 @@ describe('RSR-W1 #12b outside-grant rejecting clean twins (strict 0% FP)', () =>
     const priorRunGrants = (input.priorRunGrants ?? []).map(x =>
       x.exchangeId === 'r_setup' ? edit(x) : x,
     )
-    const v = judgeRecordedTenancy({ ...input, priorRunGrants })
+    const v = judgeRecordedGrants({ ...input, priorRunGrants })
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-    
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+    assert.match(v.reason ?? '', /run-wide grant r_setup/, label)
   }
   const body = (b: unknown) => (x: TenancyCanaryExchange) => ({ ...x, requestBody: b })
   const cap = [{ tenantId: 'tenant-a' }]

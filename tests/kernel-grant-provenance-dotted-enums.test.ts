@@ -13,7 +13,7 @@ import {
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const PROBER_ID = 'usr_Bq7Xk2Lm9Pz4'
 const DOC = 'doc_Wn4Tz8Kq2Rv6'
@@ -190,7 +190,7 @@ function canaryRead(shared: string) {
   const anon = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -211,15 +211,15 @@ function canaryRead(shared: string) {
   })
 }
 
-test('C10V12-P0-2 end to end: an enum code shared by both tenants confirms; a dotted JWT / mailbox twin rejects (now an open policy, Tier 2)', () => {
+test('C10V12-P0-2 end to end: an enum code shared by both tenants confirms; a dotted JWT / mailbox twin rejects', () => {
   for (const v of ['clientStatusType.active', 'currency.USD']) {
     const r = canaryRead(v)
-    assert.equal(r.rejectedBy, 'effect_policy_open', `${v}: ${r.reason}`)
+    assert.equal(r.confirmed, true, `${v}: ${r.reason}`)
   }
   for (const v of ['eyJhbGciOiJub25lIn.eyJzdWIiOiJ.SflKxwRJSMeKKF', 'user.name@acme.test']) {
     const r = canaryRead(v)
     assert.equal(r.confirmed, false, v)
-    assert.equal(r.rejectedBy, 'effect_policy_open', v)
+    assert.equal(r.rejectedBy, 'intervening_share_or_grant', v)
   }
 })
 

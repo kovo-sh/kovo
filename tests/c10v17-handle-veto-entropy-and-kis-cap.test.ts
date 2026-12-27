@@ -22,7 +22,7 @@ import {
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_3b8e1d6a9c2f7e4b0d5a8c1f6e9b2d47'
@@ -103,16 +103,16 @@ function input(
     priorRunGrants: prior,
   }
 }
-const verdict = (...args: Parameters<typeof input>) => judgeRecordedTenancy(input(...args))
+const verdict = (...args: Parameters<typeof input>) => judgeRecordedGrants(input(...args))
 type Verdict = ReturnType<typeof verdict>
 const notHandleVetoed = (label: string, v: Verdict) =>
   assert.notEqual(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: Verdict, from: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.ok(v.reason.includes(from), `${label}: ${v.reason}`)
 }
 
 /** principal_b's dashboard: an HTML shell loading the shared i18n catalog by a versioned URL. */
@@ -675,7 +675,7 @@ describe('KIS persist: no body is ever elided (large small-leaved capsules persi
         }
       },
     }
-    const v = judgeRecordedTenancy(inp)
+    const v = judgeRecordedGrants(inp)
     const snapshot = captureTenancyCanarySnapshot(inp, v)
     return { saved: saveKernelInputSnapshot(store, snapshot, { runId: 'run-kis' }), rows, snapshot }
   }

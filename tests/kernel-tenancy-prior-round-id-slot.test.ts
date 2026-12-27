@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4493'
 const C1 = 'kovo_tc_9d4b7e2a6c1f8e3b5a0d7c9e2f4b6a81'
@@ -73,7 +73,7 @@ function verdict(
   const obj = o.anchor ?? { id: vid, note: C2 }
   const path = `/api/docs/${vid}`
   const setup = create('setup', 20, obj)
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: C2,
     hostMintLedger: [
@@ -104,11 +104,12 @@ function verdict(
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 /** `handle`: the veto must be the victim-issued handle veto (not another rejecter masking the pin). */
 const vetoes = (label: string, v: Verdict, handle = false) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  if (handle) assert.ok(v.reason.includes('victim-issued handle'), `${label}: ${v.reason}`)
 }
 
 describe('a prior-round probe of a strictly earlier victim object is no grant (non-decimal ids)', () => {

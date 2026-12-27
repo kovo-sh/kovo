@@ -25,7 +25,7 @@ import {
   reachViaOf,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const FP = 'p28-k1-request-json-numeral-5c0bea370186-fp'
 const pin = loadInlineTenancyCorpus().find(x => x.id === FP)!
@@ -47,7 +47,7 @@ function withSearch(raw: string | null): PinnedCorpusCase {
     },
   }
 }
-const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedGrants(corpusTenancyInput(c))
 
 describe('5c0bea370186: a prober request numeral that parses to the route id is no victim-record echo', () => {
   it('the rejecting pin vetoes and its prober-request-free twin confirms (now an open policy, Tier 2)', () => {
@@ -78,13 +78,13 @@ describe('5c0bea370186: a prober request numeral that parses to the route id is 
     ]) {
       const v = verdict(withSearch(raw))
       assert.equal(v.confirmed, false, `${raw}: confirmed`)
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${raw}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${raw}: ${v.reason}`)
     }
   })
 
-  it('a request numeral of another scalar ties nothing: the echo exemption still confirms (now an open policy, Tier 2)', () => {
+  it('a request numeral of another scalar ties nothing: the echo exemption still confirms', () => {
     const v = verdict(withSearch('{"roleId": 2e0}'))
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 })
 
@@ -127,7 +127,7 @@ describe('P35 pin 2: a victim-record id on the owner-served target path is an ec
   const veto = (label: string, c: PinnedCorpusCase) => {
     const v = pinnedVerdict(c)
     assert.equal(v.confirmed, false, `${label}: confirmed`)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
   }
 
   it("FP: the prober's own `/me -> {id: 4}` keeps `/roles/4/permissions` linked (owner- or third-tenant reader)", () => {

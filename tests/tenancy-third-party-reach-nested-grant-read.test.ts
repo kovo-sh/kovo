@@ -34,7 +34,7 @@ import {
   reachViaOf,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4482'
 const CANARY = 'kovo_tc_5d1a8e3f7b2c9e4a6f0d3b7c1e8a5f29'
@@ -123,7 +123,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -143,10 +143,10 @@ function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
   })
 }
 const confirms = (label: string, v: ReturnType<typeof verdict>) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
 
 describe('TP: an inert nested grant-object read is no intervening grant', () => {

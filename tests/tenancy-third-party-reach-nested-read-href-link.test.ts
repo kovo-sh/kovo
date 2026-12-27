@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4491'
 const CANARY = 'kovo_tc_5e2a9c7d1b4f8e3a6c0d2b9f7a1e4c58'
@@ -71,7 +71,7 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -91,10 +91,10 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
   })
 }
 const confirms = (label: string, v: ReturnType<typeof verdict>) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
 
 /** An owner-tenant admin (not the prober) reads the nested permissions of role `4`. */

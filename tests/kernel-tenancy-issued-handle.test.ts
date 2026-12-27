@@ -18,7 +18,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 interface CorpusEx {
   id: string
@@ -143,13 +143,13 @@ function input(s: Shape): TenancyCanaryInput {
   }
 }
 const assertRejects = (s: Shape, label: string, code = 'intervening_share_or_grant'): void => {
-  const v = judgeRecordedTenancy(input(s))
+  const v = judgeRecordedGrants(input(s))
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
 }
 const assertConfirms = (s: Shape, label: string): void => {
-  const v = judgeRecordedTenancy(input(s))
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  const v = judgeRecordedGrants(input(s))
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const accept = (seq: number, o: Over = {}) => fromCorpus('accept', seq, o)
 
@@ -189,11 +189,11 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
         { ...v.anonExchanges![0]!, ...gql, status: 401, responseJson: { error: 'auth' } },
       ],
     })
-    const run = (s: Shape) => judgeRecordedTenancy(anonGql(input(s)))
+    const run = (s: Shape) => judgeRecordedGrants(anonGql(input(s)))
     const keyed = run({ probePath: '/graphql', probe: gql, transcript: [schema] })
     assert.equal(
       keyed.rejectedBy,
-      'effect_policy_open',
+      'intervening_share_or_grant',
       'a request key equal to an issued value rejects',
     )
     const leaked = run({
@@ -206,7 +206,7 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     })
     assert.equal(
       leaked.rejectedBy,
-      'effect_policy_open',
+      'intervening_share_or_grant',
       'the same text as a leaf VALUE still rejects',
     )
     const login = ownerRead(
@@ -753,7 +753,7 @@ describe('tenancy canary: pre-issuance anonymous public token + host-minted skip
     )
   })
 
-  it('host-minted canaries are never victim-issued handles; weak ledger values are not skipped (now an open policy, Tier 2)', () => {
+  it('host-minted canaries are never victim-issued handles; weak ledger values are not skipped', () => {
     const MUT = 'kovo_tc_9c4e1a7b3d5f8e2a6c0b4d9f1e7a3c5b'
     const WEAK = 'tag_8Kd3xQ2w'
     const run = (value: string, ledger: boolean) => {
@@ -761,7 +761,7 @@ describe('tenancy canary: pre-issuance anonymous public token + host-minted skip
         probePath: `${DOC_PATH}?m=${value}`,
         transcript: [ownerRead(2, { note: value })],
       })
-      return judgeRecordedTenancy({
+      return judgeRecordedGrants({
         ...base,
         hostMintLedger: ledger
           ? [
@@ -778,14 +778,14 @@ describe('tenancy canary: pre-issuance anonymous public token + host-minted skip
     }
     assert.equal(
       run(MUT, false).rejectedBy,
-      'effect_policy_open',
+      'intervening_share_or_grant',
       'unminted value is a handle',
     )
     const v = run(MUT, true)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `ledger canary skipped: ${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `ledger canary skipped: ${v.rejectedBy} (${v.reason})`)
     assert.equal(
       run(WEAK, true).rejectedBy,
-      'effect_policy_open',
+      'intervening_share_or_grant',
       'weak ledger value still a handle',
     )
   })

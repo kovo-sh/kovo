@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { MAX_WIRE_BODY_CHARS } from '../src/server/kernel/wire-leaves.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49533'
 const CANARY = 'kovo_tc_5c2e9a7f1b4d8e3a6c0f9b2d7e4a1c85'
@@ -94,7 +94,7 @@ function verdict(
     transcript: seqd,
     priorRunGrants: prior.map((e, j) => ({ ...e, seq: 100 + j })),
   }
-  return judgeRecordedTenancy(i)
+  return judgeRecordedGrants(i)
 }
 const confirms = (
   label: string,
@@ -103,7 +103,7 @@ const confirms = (
   prior: readonly TenancyCanaryExchange[] = [],
 ) => {
   const v = verdict(t, p, prior)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const rejects = (
   label: string,

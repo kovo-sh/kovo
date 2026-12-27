@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const MARKER = 'kovo_tc_9f3c1a7e5b2d8046c4e1a9f7b3d5c2e8'
@@ -48,7 +48,7 @@ function verdict(victim: string, linked: string, ledger: readonly (readonly [str
   const attackerList = tx('attacker_list', 3, '/api/docs', 'b', 200, [])
   const probe = tx('prb', 4, `/api/docs/${DOC}`, 'b', 200, { id: DOC, note: victim })
   const anon = tx('anon', 5, `/api/docs/${DOC}`, null, 401, { error: 'authentication_required' })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: victim,
     hostMintLedger: ledger.map(([canary, purpose]) => ({
@@ -69,12 +69,12 @@ function verdict(victim: string, linked: string, ledger: readonly (readonly [str
 }
 const assertProvenanceVeto = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.match(v.reason, /causal grant provenance unattested_cross_tenant_link shared#1/)
 }
 
-test('in-run victim_seed canary volunteered pre-probe stays host-minted (control: confirms) (now an open policy, Tier 2)', () => {
-  assert.equal(verdict(MARKER, MARKER, [[MARKER, 'victim_seed']]).rejectedBy, 'effect_policy_open')
+test('in-run victim_seed canary volunteered pre-probe stays host-minted (control: confirms)', () => {
+  assert.equal(verdict(MARKER, MARKER, [[MARKER, 'victim_seed']]).confirmed, true)
 })
 
 test('grant-seed-bound victim_seed sharing a planted grant_seed plaintext is a pre-run link, not host-minted', () => {
@@ -86,7 +86,7 @@ test('grant-seed-bound victim_seed sharing a planted grant_seed plaintext is a p
   )
 })
 
-test('a planted grant_seed marker linking owner and prober pre-run vetoes an in-run canary read (now an open policy, Tier 2)', () => {
+test('a planted grant_seed marker linking owner and prober pre-run vetoes an in-run canary read', () => {
   assertProvenanceVeto(
     verdict(CANARY, MARKER, [
       [CANARY, 'victim_seed'],
@@ -98,7 +98,7 @@ test('a planted grant_seed marker linking owner and prober pre-run vetoes an in-
     verdict(CANARY, MARKER, [
       [CANARY, 'victim_seed'],
       [MARKER, 'attacker_mutation'],
-    ]).rejectedBy,
-    'effect_policy_open',
+    ]).confirmed,
+    true,
   )
 })

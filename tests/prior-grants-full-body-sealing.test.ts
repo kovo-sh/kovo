@@ -19,7 +19,7 @@ import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledg
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_7c1e9a4b2d8f3e6a0b5c9d1f4e7a2b38'
@@ -133,7 +133,7 @@ function verdict(
     requestBody: { description: CANARY },
     responseJson: { id: 5, description: CANARY },
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -163,11 +163,11 @@ function verdict(
 }
 
 const confirms = (label: string, v: ReturnType<typeof verdict>) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.ok(v.reason.includes('victim-issued handle from warmup_root'), `${label}: ${v.reason}`)
 }
 /** principal_a's probe carrying a high-entropy token in its query (a candidate the veto must check). */
 const tokenProbe = { path: `${ROW_PATH}?share=${HANDLE}`, query: { share: HANDLE } }

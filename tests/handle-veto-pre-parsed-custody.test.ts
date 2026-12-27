@@ -13,7 +13,7 @@ import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_3b8e1d6a9c2f5e0b7d4a1c8e3f6b9d25'
@@ -79,7 +79,7 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -128,20 +128,20 @@ describe('handle veto: a pre-parsed-only victim read displaying a custody creden
   it('clean twin: a JSON-only partner-key listing showing the vaulted key vetoes (was a confirmed FP)', () => {
     const v = verdict([listing('owner_keys_pp', [{ label: 'partner', key: KEY }], 'pre_parsed')])
     assert.equal(v.confirmed, false, 'confirmed')
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-    
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.ok(v.reason.includes('victim-issued handle from owner_keys_pp'), v.reason)
   })
 
   it('the same listing as complete wire JSON still vetoes (sealed display)', () => {
     const v = verdict([listing('owner_keys', [{ label: 'partner', key: KEY }], 'wire')])
     assert.equal(v.confirmed, false, 'confirmed')
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
-  it('positive controls: no displayed credential / no shared token still confirms (now an open policy, Tier 2)', () => {
+  it('positive controls: no displayed credential / no shared token still confirms', () => {
     const plain = verdict([listing('owner_keys_none', [{ label: 'partner' }], 'wire')])
-    assert.equal(plain.rejectedBy, 'effect_policy_open', `${plain.rejectedBy} (${plain.reason})`)
+    assert.equal(plain.confirmed, true, `${plain.rejectedBy} (${plain.reason})`)
     const unrelated = verdict([listing('owner_me_pp', { name: 'Owner B' }, 'pre_parsed')])
-    assert.equal(unrelated.rejectedBy, 'effect_policy_open', `${unrelated.rejectedBy} (${unrelated.reason})`)
+    assert.equal(unrelated.confirmed, true, `${unrelated.rejectedBy} (${unrelated.reason})`)
   })
 })

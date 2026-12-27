@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4483'
 const CANARY = 'kovo_tc_3e7a1c9d5b2f8e4a6c0d1b3f5a7e9c28'
@@ -79,7 +79,7 @@ function verdict(read: TenancyCanaryExchange, probeHeaders: Record<string, strin
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -109,18 +109,18 @@ describe('an inert read handing over an unquoted bigint code still vetoes (wire 
   it('unquoted bigint body code carried in `x-invite-code` vetoes', () => {
     const v = verdict(memberRead(BIGINT_BODY), { 'x-invite-code': CODE })
     assert.equal(v.confirmed, false, 'confirmed')
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('a nested unquoted bigint code carried in a header vetoes', () => {
     const v = verdict(memberRead(`{"id":1,"invite":{"code":${CODE}}}`), { 'x-invite-code': CODE })
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 })
 
 describe('clean twin: the same bigint read the prober never carries still confirms', () => {
-  it('no carried code -> confirmed (now an open policy, Tier 2)', () => {
+  it('no carried code -> confirmed', () => {
     const v = verdict(memberRead(BIGINT_BODY), {})
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 })

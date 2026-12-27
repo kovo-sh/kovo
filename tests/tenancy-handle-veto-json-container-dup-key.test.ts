@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4497'
 const CANARY = 'kovo_tc_8c1e4a7f2b9d5e3a6c0f7b2d4e8a1c39'
@@ -62,7 +62,7 @@ function verdict(payload: string) {
   const obj = { id: 1, parentId: 7, note: CANARY }
   const path = '/api/parents/7/children/1'
   const setup = ex('setup', 20, 'principal_b', { path, responseJson: obj })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -93,8 +93,8 @@ function verdict(payload: string) {
 
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.ok(v.reason.includes('victim-issued handle from r1_create'), `${label}: ${v.reason}`)
 }
 
 describe('sibling-slot read: a stringified JSON container repeating a key is still a container (0 FP)', () => {
@@ -103,9 +103,9 @@ describe('sibling-slot read: a stringified JSON container repeating a key is sti
     vetoes('repeated-key nested in a list', verdict(`[{"id":1,"note":"${CANARY}","id":2}]`))
   })
 
-  it('confirms: a plain canary string member stays a sibling-owned mark (the exemption path is reached) (now an open policy, Tier 2)', () => {
+  it('confirms: a plain canary string member stays a sibling-owned mark (the exemption path is reached)', () => {
     const v = verdict(CANARY)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `plain canary member: ${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `plain canary member: ${v.rejectedBy} (${v.reason})`)
   })
 
   it('vetoes: a re-stringified, prefixed or clipped principal_b record (JSON.parse of the member is no container)', () => {

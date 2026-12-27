@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4463'
 const CANARY = 'kovo_tc_5d2a8c1e7b4f9a3c6e0d1b8f2a7c4e95'
@@ -74,7 +74,7 @@ function verdict(hop: TenancyCanaryExchange, probeQuery: string) {
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -107,7 +107,7 @@ describe('refused safe-read echo: a response-spelt mixed-case handle is never su
     for (const [label, body, json] of bodies) {
       const v = verdict(refusal(url, body, json), 'ref=KxPmQrLwZt')
       assert.equal(v.confirmed, false, `${label}: confirmed`)
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
     }
   })
   it('clean_twin_negative_control: a floor-grade (not random mixed-case) body variant still vetoes', () => {
@@ -121,14 +121,14 @@ describe('refused safe-read echo: a response-spelt mixed-case handle is never su
     for (const [label, body, json] of bodies) {
       const v = verdict(refusal(url, body, json), 'ref=kXpmqrlwzt')
       assert.equal(v.confirmed, false, `${label}: confirmed`)
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
     }
   })
-  it('control: a byte-exact echo of the URL spelling is still subtracted (the read confirms) (now an open policy, Tier 2)', () => {
+  it('control: a byte-exact echo of the URL spelling is still subtracted (the read confirms)', () => {
     const v = verdict(
       refusal('/api/clients?orderBy=1', '{"errors":[{"parameterName":"orderBy"}]}', true),
       'orderBy=1',
     )
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 })

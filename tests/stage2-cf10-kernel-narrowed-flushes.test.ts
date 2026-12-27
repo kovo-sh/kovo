@@ -30,7 +30,7 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const corpus = (id: string) =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'))
@@ -271,7 +271,7 @@ describe('S1-RK4: in-window inert grant-object read', () => {
       responseJson: { error: 'authentication_required' },
       factLogSeq: 21,
     })
-    return judgeRecordedTenancy({
+    return judgeRecordedGrants({
       mode: 'read',
       victimCanary: CANARY,
       hostMintLedger: [
@@ -292,13 +292,13 @@ describe('S1-RK4: in-window inert grant-object read', () => {
   }
   const vetoes = (v: ReturnType<typeof verdict>) => {
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   }
 
-  it('TP: an in-window owner-tenant or third-tenant admin role read confirms the cross-tenant read (now an open policy, Tier 2)', () => {
+  it('TP: an in-window owner-tenant or third-tenant admin role read confirms the cross-tenant read', () => {
     for (const who of ['admin_b', 'admin_c'] as const) {
       const v = verdict([roleRead(who)])
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${who}: ${v.rejectedBy} ${v.reason}`)
+      assert.equal(v.confirmed, true, `${who}: ${v.rejectedBy} ${v.reason}`)
     }
   })
 

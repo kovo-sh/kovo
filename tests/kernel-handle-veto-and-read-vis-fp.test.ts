@@ -15,7 +15,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_3b8e1d6a9c2f7e4b0d5a8c1f6e9b2d47'
@@ -101,13 +101,14 @@ function input(s: Shape): TenancyCanaryInput {
     priorRunGrants: s.prior ?? [],
   }
 }
-const verdict = (s: Shape) => judgeRecordedTenancy(input(s))
+const verdict = (s: Shape) => judgeRecordedGrants(input(s))
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 const rejects = (label: string, v: Verdict, code: string, from?: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
+  if (from) assert.ok(v.reason.includes(from), `${label}: ${v.reason}`)
 }
 
 /** principal_b's refused report read: the error envelope names the `officeId` parameter its own URL never sent (a benign
@@ -207,7 +208,7 @@ describe('handle veto: a short-int victim id never names the object on transport
       rejects(
         label,
         verdict({ prior: [reportRefusal(), explore(o)] }),
-        'effect_policy_open',
+        'intervening_share_or_grant',
         'owner_report',
       )
   })
@@ -247,7 +248,7 @@ describe('handle veto: binary file media is opaque on the issuer plane only', ()
       rejects(
         label,
         verdict({ prior: [reportRefusal(), cutPdf(o)] }),
-        'effect_policy_open',
+        'intervening_share_or_grant',
         'owner_report',
       )
   })
@@ -279,7 +280,7 @@ describe('handle veto: binary file media is opaque on the issuer plane only', ()
       rejects(
         label,
         verdict({ prior: [reportRefusal(), cutPdf(o)] }),
-        'effect_policy_open',
+        'intervening_share_or_grant',
         'owner_report',
       )
   })
@@ -300,7 +301,7 @@ describe('handle veto: binary file media is opaque on the issuer plane only', ()
     rejects(
       'octet-stream upload',
       verdict({ prior: [upload('application/octet-stream', pdfBytes)], probe }),
-      'effect_policy_open',
+      'intervening_share_or_grant',
       'owner_upload',
     )
   })
@@ -332,13 +333,13 @@ describe('handle veto: host-attested grant_seed markers are never owner-issued h
     rejects(
       'unledgered',
       verdict({ transcript: [seedRead(), search] }),
-      'effect_policy_open',
+      'intervening_share_or_grant',
       'owner_seed',
     )
     rejects(
       'victim_baseline_id',
       verdict({ transcript: [seedRead(), search], ledger: [mark('victim_baseline_id')] }),
-      'effect_policy_open',
+      'intervening_share_or_grant',
       'owner_seed',
     )
   })
@@ -377,7 +378,7 @@ describe('R3-05 rejecting FP bypass pins (0.0% FP)', () => {
       rejects(
         `run-wide ${label} claim`,
         verdict({ prior: [ownerLinks, claim(o)] }),
-        'effect_policy_open',
+        'intervening_share_or_grant',
         'owner_links',
       )
   })
@@ -395,7 +396,7 @@ describe('R3-05 rejecting FP bypass pins (0.0% FP)', () => {
     rejects(
       'octet-stream invite',
       verdict({ prior: [inviteFile, join] }),
-      'effect_policy_open',
+      'intervening_share_or_grant',
       'owner_invite_file',
     )
   })

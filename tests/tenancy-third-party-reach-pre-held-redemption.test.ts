@@ -14,7 +14,7 @@ import {
   pinSignature,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const FP = 'r305-p46-pre-held-join-code-redeemed-7f7812cf0540-fp'
 const LINK = 'r305-review-pre-held-code-magic-link-redirect-6d7b788f41-fp'
@@ -62,7 +62,7 @@ function hop(
 
 function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
   const doc = { id: 'doc_Rk4TwNpQe', title: CANARY }
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -88,10 +88,10 @@ function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
   })
 }
 const confirms = (label: string, v: ReturnType<typeof verdict>): void =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
 const inbox = (who: Who, v: string) => hop(5, who, '/api/v1/notices', { note: v })
 const role = (who: Who, v: string) =>

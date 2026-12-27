@@ -14,7 +14,7 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
 type Universe = Hop['stateUniverse']
@@ -109,14 +109,14 @@ function round({ prior = [], transcript = [], probe, setup, at = FORK_B }: Round
   } satisfies TenancyCanaryInput
 }
 const confirms = (label: string, r: Round): void => {
-  const v = judgeRecordedTenancy(round(r))
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  const v = judgeRecordedGrants(round(r))
+  assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
 }
 const vetoes = (label: string, r: Round, reason = /./): void => {
-  const v = judgeRecordedTenancy(round(r))
+  const v = judgeRecordedGrants(round(r))
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.match(v.reason, reason, label)
 }
 const sent = (code: string): Partial<Hop> => ({ requestHeaders: { 'x-access-code': code } })
 

@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 // ---- Run-wide prior grants: fail-closed projection --------------------------------------------------------------
 
@@ -106,7 +106,7 @@ function verdict(issued: Record<string, unknown>) {
     [{ exchangeId: 'round_probe' }],
     dir,
   )
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -153,12 +153,12 @@ describe('run-wide prior grants keep sibling read-only hops (fail closed)', () =
     assert.deepEqual(unbound.priorRunGrants, [])
   })
 
-  it('a sibling read that issued the handle the probe carries still vetoes; its clean twin confirms (now an open policy, Tier 2)', () => {
+  it('a sibling read that issued the handle the probe carries still vetoes; its clean twin confirms', () => {
     const issued = verdict({ invite: { code: TOKEN } })
     assert.equal(issued.confirmed, false, `${issued.rejectedBy}: ${issued.reason}`)
-    assert.equal(issued.rejectedBy, 'effect_policy_open')
-    
+    assert.equal(issued.rejectedBy, 'intervening_share_or_grant')
+    assert.match(issued.reason ?? '', /run-wide grant sibling_read/)
     const clean = verdict({})
-    assert.equal(clean.rejectedBy, 'effect_policy_open', `${clean.rejectedBy}: ${clean.reason}`)
+    assert.equal(clean.confirmed, true, `${clean.rejectedBy}: ${clean.reason}`)
   })
 })

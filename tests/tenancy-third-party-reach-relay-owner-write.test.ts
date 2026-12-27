@@ -4,6 +4,7 @@
  * through a plain read on fork C, is shown a team reference there, and principal_b then addresses the fork B record to that
  * team. The authorized read must stay vetoed (clean-twin Family BC `relayed_read` replays the class). Real `evaluateTenancyCanary`, no network.
  */
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
@@ -19,7 +20,7 @@ import {
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const PIN = 'r305-relay-owner-write-ce30f7346e6d-fp'
 const TEAM = 'team_Hn5Vx2Kq8R'
@@ -44,14 +45,14 @@ const input = (
     }),
   )
 const confirms = (patches: Patches, drop?: readonly string[]): void => {
-  const v = judgeRecordedTenancy(input(patches, drop))
-  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+  const v = judgeRecordedGrants(input(patches, drop))
+  assert.equal(v.confirmed, true, v.reason)
 }
 const vetoes = (patches: Patches): void => {
-  const v = judgeRecordedTenancy(input(patches))
+  const v = judgeRecordedGrants(input(patches))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.match(v.reason, /run-wide grant catalog/)
 }
 const addressedTo =
   (team: string | null) =>

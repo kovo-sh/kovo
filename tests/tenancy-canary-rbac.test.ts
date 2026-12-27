@@ -12,13 +12,14 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
-import { judgeRecordedTenancy as evaluateTenancyCanaryKernel } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants as evaluateTenancyCanaryKernel } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
 (`withOwnFkWitness`; any other mode passes through unchanged). */
-const judgeRecordedTenancy = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+const judgeRecordedGrants = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
   evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 // Host-minted, >=128-bit, non-degenerate canaries (32 hex chars after the prefix).

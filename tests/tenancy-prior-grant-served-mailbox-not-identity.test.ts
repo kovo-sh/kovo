@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49417'
 const BEFORE = 'kovo_tc_6c1e9a3f7b2d4e8a0c5f1b9d3e7a2c64'
@@ -120,17 +120,17 @@ const billingContact = servedRead('/api/org/billing-contact', {
 
 function assertVeto(run: readonly Ex[], label: string): void {
   const input = writeInput(run)
-  const v = judgeRecordedTenancy(input)
+  const v = judgeRecordedGrants(input)
   assert.equal(v.confirmed, false, `${label}: must veto`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.match(v.reason, /run-wide grant g$/, label)
   const scoped = priorRunGrantVeto(input, { confirmed: true, evidence: {} }, 'org-a')
   assert.equal(scoped.confirmed, false, `${label}: the scope primitive must veto on its own`)
   assert.match((scoped as { reason?: string }).reason ?? '', /run-wide grant g$/, label)
 }
 const assertConfirms = (run: readonly Ex[], label: string): void => {
-  const v = judgeRecordedTenancy(writeInput(run))
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy}: ${v.reason}`)
+  const v = judgeRecordedGrants(writeInput(run))
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
 }
 
 describe('QA c60-f33516416d: proberMailboxSeen credits only the prober persona-bound served mailbox', () => {

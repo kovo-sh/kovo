@@ -16,6 +16,7 @@ import type {
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
@@ -103,14 +104,14 @@ const verdict = (
     transcript: [],
     priorRunGrants: prior,
   }
-  return judgeRecordedTenancy(input)
+  return judgeRecordedGrants(input)
 }
 type Verdict = ReturnType<typeof verdict>
-const confirms = (v: Verdict): void => assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+const confirms = (v: Verdict): void => assert.equal(v.confirmed, true, v.reason)
 const vetoes = (v: Verdict): void => {
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.match(v.reason, /run-wide grant h5/)
 }
 /** A grant-shaped route read on fork A. */
 const catalog = (json: unknown, o: Partial<Hop> = {}, who = 'admin_c'): Hop =>

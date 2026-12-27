@@ -28,7 +28,7 @@ import {
   type FreshTenantAttestation,
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_3d8b1f6a9c2e7d4b0a5f8c3e6b1d9a72'
@@ -92,7 +92,7 @@ function verdict(
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -114,11 +114,11 @@ function verdict(
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: Verdict, from: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.ok(v.reason.includes(from), `${label}: ${v.reason}`)
 }
 
 const invites = (fl = 1) =>

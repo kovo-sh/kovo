@@ -12,7 +12,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
-import { judgeRecordedTenancy as evaluateTenancyCanaryKernel } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants as evaluateTenancyCanaryKernel } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
@@ -24,7 +25,7 @@ import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
 (`withOwnFkWitness`; any other mode passes through unchanged). */
-const judgeRecordedTenancy = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+const judgeRecordedGrants = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
   evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 const ORIGIN = 'http://127.0.0.1:49411'
@@ -172,26 +173,30 @@ function writeInput(over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput 
   }
 }
 
-test('kernel tenancy_canary read: a run-wide owner-issued org invite rejects the clean-twin read (intervening_share_or_grant) (now an open policy, Tier 2)', () => {
-  const tp = judgeRecordedTenancy(readInput())
-  assert.equal(tp.rejectedBy, 'effect_policy_open', `recall baseline: ${tp.reason}`)
-  const fp = judgeRecordedTenancy(readInput({ priorRunGrants: [ownerInvite()] }))
+test('kernel tenancy_canary read: a run-wide owner-issued org invite rejects the clean-twin read (intervening_share_or_grant)', () => {
+  const tp = judgeRecordedGrants(readInput())
+  assert.equal(tp.confirmed, true, `recall baseline: ${tp.reason}`)
+  const fp = judgeRecordedGrants(readInput({ priorRunGrants: [ownerInvite()] }))
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(fp.rejectedBy, 'intervening_share_or_grant')
+  assert.match(fp.reason, /^intervening_share_or_grant: run-wide grant w10_invite$/)
   assert.equal(fp.evidence.interveningShareFree, false)
-  
+  assert.equal(
+    fp.evidence.victimTenant,
+    'org-a',
+    'evidence keeps the attribution of the vetoed proof',
+  )
 })
 
-test('kernel tenancy_canary write: a run-wide owner-issued org invite rejects the clean-twin write (now an open policy, Tier 2)', () => {
-  const tp = judgeRecordedTenancy(writeInput())
-  assert.equal(tp.rejectedBy, 'effect_policy_open', `recall baseline: ${tp.reason}`)
-  const fp = judgeRecordedTenancy(writeInput({ priorRunGrants: [ownerInvite()] }))
-  assert.equal(fp.rejectedBy, 'effect_policy_open')
+test('kernel tenancy_canary write: a run-wide owner-issued org invite rejects the clean-twin write', () => {
+  const tp = judgeRecordedGrants(writeInput())
+  assert.equal(tp.confirmed, true, `recall baseline: ${tp.reason}`)
+  const fp = judgeRecordedGrants(writeInput({ priorRunGrants: [ownerInvite()] }))
+  assert.equal(fp.rejectedBy, 'intervening_share_or_grant')
   assert.equal(fp.confirmed, false)
 })
 
-test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issued an effective grant (now an open policy, Tier 2)', () => {
+test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issued an effective grant', () => {
   const recallTwins: ReadonlyArray<[string, TenancyCanaryExchange[]]> = [
     ['no run-wide exchanges', []],
     [
@@ -237,15 +242,15 @@ test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issue
   ] as const) {
     for (const [label, grants] of [...recallTwins, mirrored(anchorOf(build()))]) {
       const input = build({ priorRunGrants: grants })
-      const v = judgeRecordedTenancy(input)
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${mode} / ${label}: ${v.rejectedBy}: ${v.reason}`)
+      const v = judgeRecordedGrants(input)
+      assert.equal(v.confirmed, true, `${mode} / ${label}: ${v.rejectedBy}: ${v.reason}`)
     }
     // R3-05 review: an owner grant that merely reuses a proof exchange id (different content) is NOT the proof's own.
-    const collided = judgeRecordedTenancy(
+    const collided = judgeRecordedGrants(
       build({ priorRunGrants: [ownerInvite({ exchangeId: anchorOf(build()).exchangeId })] }),
     )
     assert.equal(collided.confirmed, false, `${mode} / proof-id collision must veto`)
-    assert.equal(collided.rejectedBy, 'effect_policy_open')
+    assert.equal(collided.rejectedBy, 'intervening_share_or_grant')
     // BH95: one classifier with the in-window pre-anchor scan; prober-side / third-tenant / anonymous grants veto.
     for (const g of [
       ownerInvite({ ...ownerB, exchangeId: 'self_invite' }),
@@ -253,8 +258,8 @@ test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issue
       ownerInvite({ ...ownerC, exchangeId: 'c_invite' }),
       ownerInvite({ actorPersona: null, actorTenant: null, actorRole: null, exchangeId: 'anon' }),
     ]) {
-      const v = judgeRecordedTenancy(build({ priorRunGrants: [g] }))
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${mode} / ${g.exchangeId}`)
+      const v = judgeRecordedGrants(build({ priorRunGrants: [g] }))
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${mode} / ${g.exchangeId}`)
     }
   }
 })
@@ -268,7 +273,7 @@ test('kernel tenancy_canary: the run-wide veto never turns a rejection into a co
   assert.equal(withGrant.rejectedBy, base.rejectedBy, 'an earlier rejection code is preserved')
 })
 
-test('kernel tenancy_canary secondary_fk_write: the owner-tenant run-wide grant veto covers the FK-write dispatch too (now an open policy, Tier 2)', () => {
+test('kernel tenancy_canary secondary_fk_write: the owner-tenant run-wide grant veto covers the FK-write dispatch too', () => {
   const VICTIM_FK = 'team_a_9f3c2a1b',
     ATT_FK = 'team_b_own_4410'
   const attTeams = ex({
@@ -358,13 +363,13 @@ test('kernel tenancy_canary secondary_fk_write: the owner-tenant run-wide grant 
     transcript: [attTeams],
     priorRunGrants,
   })
-  const tp = judgeRecordedTenancy(input([]))
-  assert.equal(tp.rejectedBy, 'effect_policy_open', `recall twin (no run-wide grant): ${tp.reason}`)
-  const self = judgeRecordedTenancy(input([ownerInvite({ ...ownerB, exchangeId: 'self_invite' })]))
-  assert.equal(self.rejectedBy, 'effect_policy_open', 'BH95: prober self-invite vetoes')
-  const fp = judgeRecordedTenancy(input([ownerInvite()]))
+  const tp = judgeRecordedGrants(input([]))
+  assert.equal(tp.confirmed, true, `recall twin (no run-wide grant): ${tp.reason}`)
+  const self = judgeRecordedGrants(input([ownerInvite({ ...ownerB, exchangeId: 'self_invite' })]))
+  assert.equal(self.rejectedBy, 'intervening_share_or_grant', 'BH95: prober self-invite vetoes')
+  const fp = judgeRecordedGrants(input([ownerInvite()]))
   assert.equal(fp.mode, 'secondary_fk_write')
-  assert.equal(fp.rejectedBy, 'effect_policy_open')
+  assert.equal(fp.rejectedBy, 'intervening_share_or_grant')
   assert.equal(fp.evidence.interveningShareFree, false)
 })
 

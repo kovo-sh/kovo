@@ -14,6 +14,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -113,7 +114,7 @@ function crossTenantRead(
   }
 }
 const verdict = (input: TenancyCanaryInput): string => {
-  const v = judgeRecordedTenancy(input)
+  const v = judgeRecordedGrants(input)
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
 }
 
@@ -124,19 +125,19 @@ test('positive TP: persona-handle / members / roles URL words on a safe-read anc
     `/api/roles/${ID}`,
     `/api/access/${ID}`,
   ]) {
-    assert.equal(verdict(crossTenantRead(path)), 'effect_policy_open: effect_policy_open: no_owner_canary_in_probe', path)
+    assert.equal(verdict(crossTenantRead(path)), 'confirmed', path)
   }
 })
 
 test('negative FP: a safe-read GET redemption hop in the window keeps its route-word grant veto', () => {
   const path = `/api/records/${ID}`
-  assert.equal(verdict(crossTenantRead(path)), 'effect_policy_open: effect_policy_open: no_owner_canary_in_probe', 'clean twin')
+  assert.equal(verdict(crossTenantRead(path)), 'confirmed', 'clean twin')
   for (const hop of ['/join/k7Qm2Xv9Rp4L', '/t/k7Qm2Xv9Rp4L/accept', '/api/team-members/redeem']) {
-    const v = judgeRecordedTenancy(
+    const v = judgeRecordedGrants(
       crossTenantRead(path, { window: s => [ex('hop', s, 'GET', hop, prober, 200, { ok: true })] }),
     )
     assert.equal(v.confirmed, false, hop)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${hop}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${hop}: ${v.reason}`)
   }
 })
 
@@ -154,16 +155,16 @@ test('negative FP (QA-5F6F-N4): an inflected share path noun on a safe-read hop 
     '/api/invitation_links/k7Qm2Xv9Rp4L',
     '/api/workspace-members/k7Qm2Xv9Rp4L',
   ]) {
-    const v = judgeRecordedTenancy(
+    const v = judgeRecordedGrants(
       crossTenantRead(path, { window: s => [ex('hop', s, 'GET', hop, prober, 200, { ok: true })] }),
     )
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${hop}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${hop}: ${v.reason}`)
   }
   // A persona handle token inside a segment is not a share path segment.
   const handle = (s: number) => [
     ex('hop', s, 'GET', '/api/profile/member_b', prober, 200, { ok: true }),
   ]
-  assert.equal(verdict(crossTenantRead(path, { window: handle })), 'effect_policy_open: effect_policy_open: no_owner_canary_in_probe', 'handle twin')
+  assert.equal(verdict(crossTenantRead(path, { window: handle })), 'confirmed', 'handle twin')
 })
 
 test('negative FP: a state-changing anchor or window hop keeps its membership / role route-token veto', () => {

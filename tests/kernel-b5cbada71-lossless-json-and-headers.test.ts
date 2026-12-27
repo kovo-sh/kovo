@@ -37,7 +37,7 @@ import {
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -263,21 +263,21 @@ describe('n10 prior-grant sideOf: a sibling id in a query / encoded form KEY lin
     ],
     transcript: [],
   })
-  const vetoed = (v: ReturnType<typeof judgeRecordedTenancy>) =>
+  const vetoed = (v: ReturnType<typeof judgeRecordedGrants>) =>
     v.confirmed === false && v.rejectedBy === 'intervening_share_or_grant'
   const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
 
-  test('TP twins: an unlinked sibling grant (plain query / plain form pair) still confirms (now an open policy, Tier 2)', () => {
-    assert.equal(judgeRecordedTenancy(input({}, { k: '1' })).rejectedBy, 'effect_policy_open')
+  test('TP twins: an unlinked sibling grant (plain query / plain form pair) still confirms', () => {
+    assert.equal(judgeRecordedGrants(input({}, { k: '1' })).confirmed, true)
     const form = { requestHeaders: FORM, requestBody: `name=${MUTATION}&k=1` }
-    assert.equal(judgeRecordedTenancy(input(form)).rejectedBy, 'effect_policy_open')
+    assert.equal(judgeRecordedGrants(input(form)).confirmed, true)
   })
   test('FP: the sibling id held only in a query key vetoes', () => {
-    assert.ok(vetoed(judgeRecordedTenancy(input({}, { 'grants[4]': '1' }))))
+    assert.ok(vetoed(judgeRecordedGrants(input({}, { 'grants[4]': '1' }))))
   })
   test('FP: the sibling id held only in a percent-encoded bracket form key vetoes', () => {
     const form = { requestHeaders: FORM, requestBody: `name=${MUTATION}&grants%5B4%5D=1` }
-    assert.ok(vetoed(judgeRecordedTenancy(input(form))))
+    assert.ok(vetoed(judgeRecordedGrants(input(form))))
   })
 })
 

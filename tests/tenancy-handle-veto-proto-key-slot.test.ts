@@ -10,13 +10,14 @@
  * too; equal kind codes under `__proto__` keep confirming (the key itself never vetoes); and every Family L clean-twin
  * mutator point over the sibling-write-slot TP rejects on the real kernel.
  */
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const FP = 'r305-tenancy-sibling-write-slot-proto-key-discriminator-f2765f8caf24-fp'
 const TP = 'tenancy-sibling-write-slot-round1-same-op-tp'
@@ -27,7 +28,7 @@ const pin = (id: string) => {
   return c
 }
 type Case = ReturnType<typeof pin>
-type Verdict = ReturnType<typeof judgeRecordedTenancy>
+type Verdict = ReturnType<typeof judgeRecordedGrants>
 
 /** `c` with both sibling mints' bodies rebuilt as `{"<key>": <value>, "id": <id>, "title": <title>}`. */
 function withMintKey(c: Case, key: string, x: string, vid: string): Case {
@@ -46,10 +47,10 @@ function withMintKey(c: Case, key: string, x: string, vid: string): Case {
 }
 const vetoes = (label: string, v: Verdict) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy}: ${v.reason}`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
 
 describe('sibling-write slot shape keeps an own `__proto__` member of a parsed reading', () => {
   it('the rejecting corpus pin vetoes and carries its signature', () => {
@@ -71,17 +72,17 @@ describe('sibling-write slot shape keeps an own `__proto__` member of a parsed r
       ] as const)
         vetoes(
           `${key}: ${x} vs ${vid}`,
-          judgeRecordedTenancy(corpusTenancyInput(withMintKey(tp, key, x, vid))),
+          judgeRecordedGrants(corpusTenancyInput(withMintKey(tp, key, x, vid))),
         )
   })
 
   it('equal kind codes under `__proto__` keep one slot shape and confirm', () => {
     const tp = pin(TP)
-    confirms('recorded TP', judgeRecordedTenancy(corpusTenancyInput(tp)))
+    confirms('recorded TP', judgeRecordedGrants(corpusTenancyInput(tp)))
     for (const k of ['{"kind": 1}', '1'])
       confirms(
         `__proto__: ${k} on both mints`,
-        judgeRecordedTenancy(corpusTenancyInput(withMintKey(tp, '__proto__', k, k))),
+        judgeRecordedGrants(corpusTenancyInput(withMintKey(tp, '__proto__', k, k))),
       )
   })
 
@@ -102,7 +103,7 @@ describe('sibling-write slot shape keeps an own `__proto__` member of a parsed r
       if (r.mutated.kind !== 'oracle_input') continue
       vetoes(
         p.variant,
-        judgeRecordedTenancy(r.mutated.input as Parameters<typeof judgeRecordedTenancy>[0]),
+        judgeRecordedGrants(r.mutated.input as Parameters<typeof judgeRecordedGrants>[0]),
       )
     }
   })

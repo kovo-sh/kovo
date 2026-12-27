@@ -17,7 +17,7 @@ import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
 type Who = keyof typeof WHO
@@ -91,7 +91,7 @@ const upload = (
 function verdict(prior: readonly Hop[], round?: EgressUniverse, probe: Partial<Hop> = {}) {
   const doc = { id: 'doc_Rk4TwNpQe', title: CANARY }
   const at = on(round)
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -119,10 +119,10 @@ function verdict(prior: readonly Hop[], round?: EgressUniverse, probe: Partial<H
 }
 type V = ReturnType<typeof verdict>
 const confirms = (label: string, v: V): void =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
 const vetoes = (label: string, v: V, kind?: 'token' | 'blind_redeemer'): void => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, GRANT, `${label}: ${v.reason}`)
   if (kind) assert.equal(v.handleCollision?.kind, kind, `${label}: ${v.reason}`)
 }
 const sent = (code: string): Partial<Hop> => ({ requestHeaders: { 'x-share-token': code } })

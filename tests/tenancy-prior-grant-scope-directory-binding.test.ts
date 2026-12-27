@@ -17,7 +17,7 @@ import {
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ROW_PIN = 'r305-p50dib-directory-row-binds-assignee-02a1fd0e5132-fp'
 const KEYED_PIN = 'r305-p50dib-directory-id-keyed-map-02a1fd0e5132-fp'
@@ -62,13 +62,13 @@ const inputOf = (pin: string, s: Shape = {}) => {
     }),
   )
 }
-const verdict = (pin: string, s: Shape = {}) => judgeRecordedTenancy(inputOf(pin, s))
+const verdict = (pin: string, s: Shape = {}) => judgeRecordedGrants(inputOf(pin, s))
 const vetoes = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.match(v.reason, /run-wide grant directory/)
 }
-const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirmed, true, v.reason)
 
 describe('a foreign-fork read that names principal_a', () => {
   it('the pins reject with their signed signature, unstamped and across forks', () => {

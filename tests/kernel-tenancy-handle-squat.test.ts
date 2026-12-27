@@ -19,6 +19,7 @@ import {
   type PreRegistrationInput,
   type SequentialPredictionInput,
 } from '../src/server/kernel/oracles/tenancy-handle-squat.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'

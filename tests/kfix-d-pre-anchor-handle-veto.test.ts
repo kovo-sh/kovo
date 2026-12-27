@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4482'
 const CANARY = 'kovo_tc_5b2e8d1f4a7c9e3b6d0f2a8c5e1b7d49'
@@ -72,7 +72,7 @@ function verdict(
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -113,7 +113,7 @@ const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(
     v.rejectedBy,
-    'effect_policy_open',
+    'intervening_share_or_grant',
     `${label}: ${v.rejectedBy} (${v.reason})`,
   )
 }
@@ -121,10 +121,10 @@ const notHandleVeto = (label: string, v: ReturnType<typeof verdict>) =>
   assert.notEqual(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 
 describe('positive: a pre-anchor read naming the same small integer before a fresh 201 create', () => {
-  it('an unrelated principal_a read naming 7 before `POST /api/docs` -> 201 {id:7} does not veto (now an open policy, Tier 2)', () => {
+  it('an unrelated principal_a read naming 7 before `POST /api/docs` -> 201 {id:7} does not veto', () => {
     const v = verdict(create(7), [me, stats(4)], '7')
     notHandleVeto('fresh create', v)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 })
 
@@ -187,7 +187,7 @@ describe('rejecting clean-twin FP pins (`intervening_share_or_grant`)', () => {
     const nine = stats(5, { responseJson: { team: TEAM, open: 9 } })
     const v = verdict(create(9, '/api/orgs/7/docs'), [invite, me, accept, nine], '9')
     vetoes('shared org', v)
-    
+    assert.ok(v.reason.includes('victim-issued handle from owner_invite'), v.reason)
   })
   it('pre-existing object shared before a read anchor: share -> accept -> principal_b reads -> prober reads', () => {
     const share = ex('owner_share', 2, 'owner_b', {

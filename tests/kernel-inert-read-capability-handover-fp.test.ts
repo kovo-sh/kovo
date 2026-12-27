@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4482'
 const CANARY = 'kovo_tc_9d2c4e6a8b1f3d5e7a9c0b2d4f6e8a17'
@@ -78,7 +78,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], probeHeaders: Record<s
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -99,7 +99,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], probeHeaders: Record<s
 }
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
 
 describe('an inert-shaped grant-object read that hands the prober a capability still vetoes', () => {
@@ -148,8 +148,8 @@ describe('an inert-shaped grant-object read that hands the prober a capability s
 })
 
 describe('positive control: the inert read without a handed-over capability still confirms', () => {
-  it('third-tenant read of a token the prober never carries confirms (now an open policy, Tier 2)', () => {
+  it('third-tenant read of a token the prober never carries confirms', () => {
     const v = verdict([memberRead('admin_c')], {})
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 })

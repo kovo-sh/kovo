@@ -14,7 +14,7 @@ import {
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4472'
 const CANARY = 'kovo_tc_9c2e7a4b1d8f3e6a0b5c2d9f4e1a7b38'
@@ -111,26 +111,26 @@ function input(transcript: readonly TenancyCanaryExchange[]) {
   }
 }
 const verdict = (transcript: readonly TenancyCanaryExchange[]) =>
-  judgeRecordedTenancy(input(transcript))
+  judgeRecordedGrants(input(transcript))
 
 describe('P0 fix-forward: file-media issuer widening never exempts a redeemer hop', () => {
   it('a server-made file body sharing a token with the redeem response still vetoes the redeemed invite', () => {
     for (const ct of ['application/pdf', 'image/png', 'font/woff2']) {
       const v = verdict([invite(2), report(3, ct), redeem(4)])
       assert.equal(v.confirmed, false, `${ct}: confirmed`)
-      assert.equal(v.rejectedBy, 'effect_policy_open', `${ct}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${ct}: ${v.reason}`)
     }
   })
 
   it('baseline: the same redeem without the file body vetoes too (the widening adds no exemption)', () => {
     const v = verdict([invite(2), redeem(3)])
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
-  it('clean twin: no invite redeemed still confirms with the server-made file body present (now an open policy, Tier 2)', () => {
+  it('clean twin: no invite redeemed still confirms with the server-made file body present', () => {
     const v = verdict([report(2, 'application/pdf')])
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 
   it('clean-twin mutator `injectPreWindowOwnerWriteWithOpaqueToken(file_media_echoed_redeem_reply)` rejects on a tenancy seed (now an open policy, Tier 2)', () => {

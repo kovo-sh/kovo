@@ -18,7 +18,7 @@ import {
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
 const CANARY = 'kovo_tc_5e1c9a7d3b8f2064c7a1e5d9b3f70826'
@@ -71,7 +71,7 @@ const redeemer = (o: Partial<Hop>): Hop =>
 
 /** principal_b lists an invite code, `r` runs, then principal_a reads principal_b's record. */
 const verdictAfter = (r: Hop) =>
-  judgeRecordedTenancy({
+  judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -95,12 +95,12 @@ const verdictAfter = (r: Hop) =>
   })
 const confirms = (r: Hop): void => {
   const v = verdictAfter(r)
-  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+  assert.equal(v.confirmed, true, v.reason)
 }
 const vetoes = (r: Hop, kind: 'token' | 'blind_redeemer'): void => {
   const v = verdictAfter(r)
   assert.equal(v.confirmed, false, 'confirmed')
-  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   assert.equal(v.handleCollision?.kind, kind, v.reason)
 }
 

@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_5e2a9c7b1d3f8e4a6c0b2d9f7a1e3c58'
@@ -103,7 +103,7 @@ function verdict(transcript: readonly TenancyCanaryExchange[], probe: Over = {})
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -124,13 +124,13 @@ function verdict(transcript: readonly TenancyCanaryExchange[], probe: Over = {})
 }
 const confirms = (label: string, t: readonly TenancyCanaryExchange[], probe: Over = {}) => {
   const v = verdict(t, probe)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const vetoes = (label: string, t: readonly TenancyCanaryExchange[], probe: Over = {}) => {
   const v = verdict(t, probe)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.match(v.reason, /victim-issued handle/, label)
 }
 
 describe('handle veto: clipped JSON list keys are schema, not issued handles', () => {

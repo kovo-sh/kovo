@@ -10,7 +10,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { recordedExchangeOfFact } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -88,7 +88,7 @@ function verdict(redeem: { status: number | null; path: string }) {
   const probe = ex('prb', 2, 'member_a', { responseJson: { id: DOC_ID, title: CANARY } })
   const anon = ex('anon', 3, null, { status: 401, responseJson: { error: 'unauthenticated' } })
   const { priorRunGrants } = provePriorRunGrantsWithCustody(evidence, [], dir)
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -120,13 +120,13 @@ describe('fact-log replay: unknown hop status stays unknown', () => {
   it('an unknown-status run-wide redemption of a victim-issued handle vetoes the cross-tenant read', () => {
     const v = verdict({ status: null, path: `/api/invites/${TOKEN}/accept` })
     assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
-    assert.equal(v.rejectedBy, 'effect_policy_open')
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
   })
 
-  it('clean twins: a definitely refused redemption and an unknown-status hop without the handle confirm (now an open policy, Tier 2)', () => {
+  it('clean twins: a definitely refused redemption and an unknown-status hop without the handle confirm', () => {
     const refused = verdict({ status: 403, path: `/api/invites/${TOKEN}/accept` })
-    assert.equal(refused.rejectedBy, 'effect_policy_open', `${refused.rejectedBy}: ${refused.reason}`)
+    assert.equal(refused.confirmed, true, `${refused.rejectedBy}: ${refused.reason}`)
     const unrelated = verdict({ status: null, path: '/api/profile/refresh' })
-    assert.equal(unrelated.rejectedBy, 'effect_policy_open', `${unrelated.rejectedBy}: ${unrelated.reason}`)
+    assert.equal(unrelated.confirmed, true, `${unrelated.rejectedBy}: ${unrelated.reason}`)
   })
 })

@@ -68,7 +68,7 @@ import {
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { reviewedWitness } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -651,7 +651,7 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
       transcript: hops.filter(h => !own.includes(h)).map(at),
       priorRunGrants: READS.map(at),
     }
-    const verdict = judgeRecordedTenancy(input)
+    const verdict = judgeRecordedGrants(input)
     assert.ok(
       saveKernelInputSnapshot(storage, captureTenancyCanarySnapshot(input, verdict), {
         runId: run.id,
@@ -683,7 +683,7 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
     ],
   ] as const) {
     const [reason, gate] = await judge(hops)
-    
+    assert.match(reason, kernelText, name)
     assert.equal(gate, expected, name)
     if (gate === 'live_effect') activated += 1
   }

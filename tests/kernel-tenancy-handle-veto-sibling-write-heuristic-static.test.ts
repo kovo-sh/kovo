@@ -13,7 +13,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const PERSONAS = {
@@ -42,15 +42,15 @@ function ex(id: string, fl: number, persona: Persona | null, o: Over): TenancyCa
     requestHeaders: { ...(p ? { authorization: p.cred } : {}), ...o.requestHeaders },
   }
 }
-const verdict = (i: TenancyCanaryInput) => judgeRecordedTenancy(i)
+const verdict = (i: TenancyCanaryInput) => judgeRecordedGrants(i)
 const assertConfirms = (i: TenancyCanaryInput, label: string) => {
   const v = verdict(i)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const assertGrantVeto = (i: TenancyCanaryInput, label: string) => {
   const v = verdict(i)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

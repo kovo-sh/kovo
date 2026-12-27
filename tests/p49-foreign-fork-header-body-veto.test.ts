@@ -13,6 +13,7 @@ import type {
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
@@ -105,13 +106,13 @@ const verdict = (
     transcript: [],
     priorRunGrants: prior,
   }
-  return judgeRecordedTenancy(input)
+  return judgeRecordedGrants(input)
 }
-const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirmed, true, v.reason)
 const vetoes = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.match(v.reason, /run-wide grant h5/)
 }
 
 const LITERAL = 'workspace-documents-read'

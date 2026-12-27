@@ -41,7 +41,7 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -175,7 +175,7 @@ function verdict(hops: readonly TenancyCanaryExchange[], probe: Over = {}) {
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -196,12 +196,12 @@ function verdict(hops: readonly TenancyCanaryExchange[], probe: Over = {}) {
 }
 const confirms = (label: string, hops: readonly TenancyCanaryExchange[], probe: Over = {}) => {
   const v = verdict(hops, probe)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const vetoes = (label: string, hops: readonly TenancyCanaryExchange[], probe: Over = {}) => {
   const v = verdict(hops, probe)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, VETO, `${label}: ${v.reason}`)
 }
 const Q = { path: `${LOAN}?orderBy=1` }
 
@@ -362,8 +362,8 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
 }
 /** The verdict of `i` and of its JSON-sealed replay (the KIS capsule round trip), asserted identical. */
 const replayed = (i: TenancyCanaryInput) => {
-  const v = judgeRecordedTenancy(i)
-  const r = judgeRecordedTenancy(JSON.parse(JSON.stringify(i)) as TenancyCanaryInput)
+  const v = judgeRecordedGrants(i)
+  const r = judgeRecordedGrants(JSON.parse(JSON.stringify(i)) as TenancyCanaryInput)
   assert.deepEqual([r.confirmed, r.rejectedBy], [v.confirmed, v.rejectedBy], 'replay parity')
   return v
 }

@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4493'
 const CANARY = 'kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25'
@@ -73,7 +73,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], victimId = '1') {
   const obj = { id: Number(victimId), parentId: 7, note: CANARY }
   const path = `/api/parents/7/children/${victimId}`
   const setup = ex('setup', 20, 'principal_b', { path, responseJson: obj })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -103,12 +103,13 @@ function verdict(prior: readonly TenancyCanaryExchange[], victimId = '1') {
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 /** `handle`: the veto must be the victim-issued handle of the child create (not another rejecter masking the pin). */
 const vetoes = (label: string, v: Verdict, handle = false) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  if (handle)
+    assert.ok(v.reason.includes('victim-issued handle from r1_create'), `${label}: ${v.reason}`)
 }
 
 describe('a victim prior-round self-owned child create is no grant to the prober', () => {
@@ -323,7 +324,7 @@ describe('genuine grants and sibling-read bypasses still veto (0 FP)', () => {
     const dupSetup = ex('setup', 20, 'principal_b', { path: dupPath, responseJson: dupObj })
     vetoes(
       'duplicate vid segment in probe path with parent slot swapped',
-      judgeRecordedTenancy({
+      judgeRecordedGrants({
         mode: 'read',
         victimCanary: CANARY,
         hostMintLedger: [

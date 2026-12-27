@@ -65,6 +65,7 @@ import {
   setText,
   settleBuilt,
 } from './helpers/algebraic-eval-round-kit.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const kernel = createKernel()
@@ -198,9 +199,9 @@ function crossTenantWrite(afterTitle: string): TenancyCanaryInput {
   }
 }
 
-test('cross_tenant_read: anon-denied cross-tenant canary read confirms (discriminating baseline) (now an open policy, Tier 2)', () => {
-  const tp = judgeRecordedTenancy(crossTenantRead())
-  assert.equal(tp.rejectedBy, 'effect_policy_open', tp.reason)
+test('cross_tenant_read: anon-denied cross-tenant canary read confirms (discriminating baseline)', () => {
+  const tp = judgeRecordedGrants(crossTenantRead())
+  assert.equal(tp.confirmed, true, tp.reason)
 })
 
 test('#3 cross_tenant_read: a public route whose anonymous control also reads the canary is rejected', () => {
@@ -242,8 +243,8 @@ test('#10a cross_tenant_read: a victim share/grant between seeding and the probe
     { ok: true },
     { grantee: OWNER_B.tenant, permission: 'read' },
   )
-  const v = judgeRecordedTenancy(crossTenantRead({ extra: [grant] }))
-  assertRejected(v, 'effect_policy_open', 'intervening share grant')
+  const v = judgeRecordedGrants(crossTenantRead({ extra: [grant] }))
+  assertRejected(v, 'intervening_share_or_grant', 'intervening share grant')
   assert.equal(v.evidence.interveningShareFree, false)
 })
 

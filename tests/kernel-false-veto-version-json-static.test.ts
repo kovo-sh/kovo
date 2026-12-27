@@ -20,16 +20,16 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Over = Partial<TenancyCanaryExchange>
 const JSON_HDR = { 'content-type': 'application/json' }
-const vetoes = (label: string, v: ReturnType<typeof judgeRecordedTenancy>) => {
+const vetoes = (label: string, v: ReturnType<typeof judgeRecordedGrants>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
-const confirms = (label: string, v: ReturnType<typeof judgeRecordedTenancy>) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+const confirms = (label: string, v: ReturnType<typeof judgeRecordedGrants>) =>
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 1. bareObjectActionGet
@@ -160,7 +160,7 @@ function readVerdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) 
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -356,13 +356,13 @@ const staticVerdict = (bundle: Over): TenancyCanaryInput => {
 
 describe('3. heuristic shared static bundle: a chance short-decimal match is no victim tie', () => {
   it('clean twin: a ~500 KB minified bundle holding an incidental `14` is a static hop', () => {
-    confirms('minified bundle', judgeRecordedTenancy(staticVerdict({})))
+    confirms('minified bundle', judgeRecordedGrants(staticVerdict({})))
   })
 
   it('rejecting FP pin: a bundle that points at the host-minted canary still vetoes', () => {
     vetoes(
       'bundle embeds the canary',
-      judgeRecordedTenancy(staticVerdict({ responseBody: minified(`var t="${S_CANARY}";`) })),
+      judgeRecordedGrants(staticVerdict({ responseBody: minified(`var t="${S_CANARY}";`) })),
     )
   })
 })

@@ -17,7 +17,7 @@ import { describe, it } from 'node:test'
 import { type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49437'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -88,7 +88,7 @@ const SINGLE_PRIVATE = `{"visibility":"private","email":"${COLLEAGUE}"}`
 const DUP_VISIBILITY = `{"visibility":"public","visibility":"private","email":"${COLLEAGUE}"}`
 const DUP_EMAIL = `{"email":"${PROBER_MAIL}","email":"${COLLEAGUE}"}`
 
-function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof judgeRecordedTenancy> {
+function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof judgeRecordedGrants> {
   const input: TenancyCanaryInput = {
     mode: 'read',
     priorRunGrants: run,
@@ -107,7 +107,7 @@ function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof judgeRe
     anonExchanges: [anon(anonStatus)],
     transcript: [anon(anonStatus)],
   }
-  return judgeRecordedTenancy(input)
+  return judgeRecordedGrants(input)
 }
 function vetoes(run: readonly Ex[]): boolean {
   const v = { confirmed: true, evidence: {}, oracleId: 'tenancy_canary', mode: 'read' }
@@ -120,14 +120,14 @@ function vetoes(run: readonly Ex[]): boolean {
 }
 
 describe('P0 c60-8b0e09c90d: a prior-run grant body repeating a JSON key fails closed', () => {
-  it('TP: a single-key private grant to an unrelated colleague does not veto the read (now an open policy, Tier 2)', () => {
+  it('TP: a single-key private grant to an unrelated colleague does not veto the read', () => {
     assert.equal(vetoes([me, invite(SINGLE_PRIVATE)]), false)
-    assert.equal(canary([me, invite(SINGLE_PRIVATE)]).rejectedBy, 'effect_policy_open')
+    assert.equal(canary([me, invite(SINGLE_PRIVATE)]).confirmed, true)
   })
   it('FP: a repeated `visibility` key (public shadowed by private) vetoes end to end', () => {
     const v = canary([me, invite(DUP_VISIBILITY)])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'effect_policy_open')
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     assert.equal(vetoes([me, invite(DUP_VISIBILITY)]), true)
   })
   it('FP: a repeated `email` key (prober shadowed by a colleague) is never exempted', () => {

@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-cad31cdcf42c-fp.json'
@@ -40,9 +41,9 @@ describe('owner-sent capability carried only as a JSON object key vetoes derived
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('recall: the keyless clone of the key-carrying owner create still confirms (now an open policy, Tier 2)', () => {
-    const v = judgeRecordedTenancy(corpusTenancyInput(keyless(keyCarried())))
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+  it('recall: the keyless clone of the key-carrying owner create still confirms', () => {
+    const v = judgeRecordedGrants(corpusTenancyInput(keyless(keyCarried())))
+    assert.equal(v.confirmed, true, v.reason)
   })
 
   it('the clone presenting a JSON-key-carried owner clone key rejects (0 FP)', () => {

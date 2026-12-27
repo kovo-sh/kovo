@@ -17,7 +17,7 @@ import {
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const C1 = 'kovo_tc_9a1e7c3b5d0f2a8e6c4b1d9f7a3e5c02'
 const C2 = 'kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91'
@@ -121,8 +121,8 @@ describe('R3-05 P0 parity capsule (tenancy kernel end to end)', () => {
   })
   for (const c of cases)
     it(`${c.id}: rejects`, () => {
-      const v = judgeRecordedTenancy(corpusTenancyInput(c))
+      const v = judgeRecordedGrants(corpusTenancyInput(c))
       assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
-      assert.equal(v.rejectedBy, 'effect_policy_open')
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     })
 })

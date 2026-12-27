@@ -25,6 +25,7 @@ import type {
   RejectedRoundResult,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
@@ -136,9 +137,9 @@ describe('kernel producers: additive typed citations beside the byte-identical r
     for (const id of [null, undefined, '']) assert.equal(citationOf('grant', id), undefined)
   })
 
-  it('the grant-free twin confirms with none of the additive fields (now an open policy, Tier 2)', () => {
-    const v = judgeRecordedTenancy(derived())
-    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+  it('the grant-free twin confirms with none of the additive fields', () => {
+    const v = judgeRecordedGrants(derived())
+    assert.equal(v.confirmed, true, v.reason)
     assert.ok(!('citations' in v) && !('subReason' in v), JSON.stringify(v))
   })
 

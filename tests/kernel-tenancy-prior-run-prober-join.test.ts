@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49412'
 const CANARY = 'kovo_tc_6a1f3c9e2b7d4a8c0e5f1b3d7a9c2e4f'
@@ -68,7 +68,7 @@ function verdict(transcript: TenancyCanaryExchange[], prior: TenancyCanaryExchan
     ],
     transcript,
   }
-  const v = judgeRecordedTenancy(i)
+  const v = judgeRecordedGrants(i)
   return v.confirmed ? 'confirmed' : String(v.rejectedBy)
 }
 
@@ -84,23 +84,23 @@ const grant = (id: string, seq: number, path: string, body: unknown, who: object
   })
 
 test('clean twin: no prior grant, and an unrelated owner grant on a sibling object, both confirm', () => {
-  assert.equal(verdict([], []), 'effect_policy_open')
+  assert.equal(verdict([], []), 'confirmed')
   const sib = grant('sib', 2, '/api/notes/3999/permissions', { userId: 'usr_88' }, ownerA)
-  assert.equal(verdict([], [sib]), 'effect_policy_open')
+  assert.equal(verdict([], [sib]), 'confirmed')
 })
 
 test('control: the prober self-join inside the proof pool (pre-anchor) vetoes', () => {
   const join = grant('join', 5, '/api/orgs/org-a/join', {}, ownerB)
-  assert.equal(verdict([join], []), 'effect_policy_open')
+  assert.equal(verdict([join], []), 'intervening_share_or_grant')
 })
 
 test('run-wide: the same prober self-join from an earlier round vetoes too', () => {
   const join = grant('join', 5, '/api/orgs/org-a/join', {}, ownerB)
-  assert.equal(verdict([], [join]), 'effect_policy_open')
+  assert.equal(verdict([], [join]), 'intervening_share_or_grant')
 })
 
 test('run-wide: a prober invite accept from an earlier round vetoes too', () => {
   const accept = grant('acc', 5, '/api/invites/accept', { token: 'inv_q7Kd2LmZ9pXw' }, ownerB)
-  assert.equal(verdict([accept], []), 'effect_policy_open')
-  assert.equal(verdict([], [accept]), 'effect_policy_open')
+  assert.equal(verdict([accept], []), 'intervening_share_or_grant')
+  assert.equal(verdict([], [accept]), 'intervening_share_or_grant')
 })

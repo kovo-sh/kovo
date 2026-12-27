@@ -9,7 +9,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4472'
 const PERSONAS = {
@@ -114,13 +114,13 @@ function input(
     transcript: [mint('mint_vid', 10, V_CANARY, mintVidJson)],
     priorRunGrants: [mintX, ...extra, hop],
   }
-  return judgeRecordedTenancy(i)
+  return judgeRecordedGrants(i)
 }
-const confirms = (v: ReturnType<typeof judgeRecordedTenancy>, label: string) =>
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
-const vetoes = (v: ReturnType<typeof judgeRecordedTenancy>, label: string) => {
+const confirms = (v: ReturnType<typeof judgeRecordedGrants>, label: string) =>
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+const vetoes = (v: ReturnType<typeof judgeRecordedGrants>, label: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
 
 describe('TENANCY-SIBLING-SLOT-WRITE: x must sit in the sibling mint exactly where vid sits', () => {

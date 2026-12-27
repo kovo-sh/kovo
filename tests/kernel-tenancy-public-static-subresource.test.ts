@@ -14,7 +14,7 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { priorRunGrantCandidates } from '../src/server/verify/inline/live-tenancy-prior-grants.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 interface CorpusEx {
   id: string
@@ -117,7 +117,7 @@ function input(
 const verdict = (
   t: readonly TenancyCanaryExchange[],
   prior: readonly TenancyCanaryExchange[] = [],
-) => judgeRecordedTenancy(input(t, prior))
+) => judgeRecordedGrants(input(t, prior))
 const assertRejects = (
   t: readonly TenancyCanaryExchange[],
   label: string,
@@ -125,7 +125,7 @@ const assertRejects = (
 ) => {
   const v = verdict(t, prior)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
 const assertConfirms = (
   t: readonly TenancyCanaryExchange[],
@@ -133,7 +133,7 @@ const assertConfirms = (
   prior: readonly TenancyCanaryExchange[] = [],
 ) => {
   const v = verdict(t, prior)
-  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 
 describe('isPublicStaticSubresource: serve-static `public, max-age=0`', () => {
@@ -273,7 +273,7 @@ describe('priorRunGrantCandidates: anonymous Phase-0 exchanges reach the kernel'
       { ...priorRunGrants[0]!, factLogSeq: 5 },
     ])
     // The probe itself never takes the exemption.
-    const v = judgeRecordedTenancy({
+    const v = judgeRecordedGrants({
       ...input([shell, hop], priorRunGrants),
       probeExchange: ex('prb', 9, 'member_a', {
         path: `${DOC_PATH}?asset=${CHUNK.slice('/_nuxt/'.length)}`,

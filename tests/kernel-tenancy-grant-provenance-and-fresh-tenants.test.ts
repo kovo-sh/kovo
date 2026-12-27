@@ -12,6 +12,7 @@ import {
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PROBER_ID = 'usr_Bq7Xk2Lm9Pz4'
@@ -332,7 +333,7 @@ function canaryRead(anchorBody: Record<string, unknown>) {
   const anon = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  return judgeRecordedTenancy({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -353,13 +354,13 @@ function canaryRead(anchorBody: Record<string, unknown>) {
   })
 }
 
-test('tenancy canary end to end: a neutral-key prober identity in the anchor rejects; the clean twin confirms (now an open policy, Tier 2)', () => {
+test('tenancy canary end to end: a neutral-key prober identity in the anchor rejects; the clean twin confirms', () => {
   const vuln = canaryRead({ title: CANARY })
-  assert.equal(vuln.rejectedBy, 'effect_policy_open', vuln.reason)
+  assert.equal(vuln.confirmed, true, vuln.reason)
   const granted = canaryRead({ title: CANARY, reviewer: PROBER_ID })
   assert.equal(granted.confirmed, false)
-  assert.equal(granted.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(granted.rejectedBy, 'intervening_share_or_grant')
+  assert.match(granted.reason, /causal grant provenance prober_identity_in_anchor/)
 })
 
 test('R3-05 review: H2 issuedInRun requires causal first-sighting before the prober hop and a readable request', () => {
@@ -440,7 +441,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
   const anon = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const pctVerdict = judgeRecordedTenancy({
+  const pctVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -460,7 +461,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     priorRunGrants: [],
   })
   assert.equal(pctVerdict.confirmed, false)
-  assert.equal(pctVerdict.rejectedBy, 'effect_policy_open')
+  assert.equal(pctVerdict.rejectedBy, 'intervening_share_or_grant')
 
   // End-to-end: JSON unicode-escaped prober id in wire body (non-echoing 201 response) rejects.
   const escapedBody = `{"title":"${CANARY}","reviewer":"\\u0075${PROBER_ID.slice(1)}"}`
@@ -472,7 +473,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     },
     requestBody: escapedBody,
   }
-  const escVerdict = judgeRecordedTenancy({
+  const escVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -492,7 +493,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     priorRunGrants: [],
   })
   assert.equal(escVerdict.confirmed, false)
-  assert.equal(escVerdict.rejectedBy, 'effect_policy_open')
+  assert.equal(escVerdict.rejectedBy, 'intervening_share_or_grant')
 
   // End-to-end: colliding exchangeId#seq in priorRunGrants is kept (never silently dropped) and rejects.
   const collidingGrant = tx(
@@ -505,7 +506,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     { ok: true },
     { user: PROBER_ID },
   )
-  const collideVerdict = judgeRecordedTenancy({
+  const collideVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -534,7 +535,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     priorRunGrants: [collidingGrant],
   })
   assert.equal(collideVerdict.confirmed, false)
-  assert.equal(collideVerdict.rejectedBy, 'effect_policy_open')
+  assert.equal(collideVerdict.rejectedBy, 'intervening_share_or_grant')
 
   // End-to-end write mode: beforeReadExchange (no victimSetupExchange) serves as anchor and vetoes prober identity.
   const MUT = 'kovo_tc_8b1e4d6a2f9c3e7b5a0d8f2c4e6a9b17'
@@ -566,7 +567,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     },
     { title: MUT },
   )
-  const writeVerdict = judgeRecordedTenancy({
+  const writeVerdict = judgeRecordedGrants({
     mode: 'write',
     victimCanary: CANARY,
     mutationCanary: MUT,
@@ -595,8 +596,8 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     priorRunGrants: [],
   })
   assert.equal(writeVerdict.confirmed, false)
-  assert.equal(writeVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(writeVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(writeVerdict.reason, /causal grant provenance prober_identity_in_anchor/)
 })
 
 test('R3-05 review round 2: run-scope discovery, prober-own doc read, read-only anchor, cross-scope seq, refused outsider, opaque write response, and wide JSON ceiling all fail closed', () => {
@@ -728,7 +729,7 @@ test('R3-05 review round 2: run-scope discovery, prober-own doc read, read-only 
     { ok: true },
     { user: PROBER_ID },
   )
-  const crossSeqVerdict = judgeRecordedTenancy({
+  const crossSeqVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -748,8 +749,8 @@ test('R3-05 review round 2: run-scope discovery, prober-own doc read, read-only 
     priorRunGrants: [siblingGrant],
   })
   assert.equal(crossSeqVerdict.confirmed, false)
-  assert.equal(crossSeqVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(crossSeqVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(crossSeqVerdict.reason, /causal grant provenance prober_identity_in_window_write/)
 })
 
 test('R3-05 review round 3: statusless responses, shared-workspace collection/body-REST listings, post-setup session workspace echo, and pre-anchor run seat all fail closed', () => {
@@ -769,7 +770,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
   const anon = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const sessWsVerdict = judgeRecordedTenancy({
+  const sessWsVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -789,8 +790,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [],
   })
   assert.equal(sessWsVerdict.confirmed, false)
-  assert.equal(sessWsVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(sessWsVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(sessWsVerdict.reason, /unattested_cross_tenant_link/)
 
   // 2. Pre-anchor host-stamped run-scope owner write seating PROBER_ID under neutral route/key must veto.
   const meStamped: TenancyCanaryExchange = {
@@ -827,7 +828,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     sentOrder: 9,
     doneOrder: 10,
   }
-  const seatVerdict = judgeRecordedTenancy({
+  const seatVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -847,8 +848,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [preAnchorSeat],
   })
   assert.equal(seatVerdict.confirmed, false)
-  assert.equal(seatVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(seatVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(seatVerdict.reason, /prober_identity_in_window_write/)
 
   // 3. Statusless in-window owner write acting on DOC in priorRunGrants (response unobserved) fails closed on post-write prober hop.
   const statuslessMint: TenancyCanaryExchange = {
@@ -877,7 +878,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
   const anonDrop = tx('anon', 5, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const dropVerdict = judgeRecordedTenancy({
+  const dropVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -906,8 +907,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [statuslessMint],
   })
   assert.equal(dropVerdict.confirmed, false)
-  assert.equal(dropVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(dropVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(dropVerdict.reason, /minted_value_redeemed_by_prober/)
 
   // 4. Run-scope collection listing (GET /api/docs) returning prober's own doc in shared workspace WS must veto H2
   //    even when both owner and prober called GET /api/docs (`sameConcreteTarget` true) and the probe echoes WS.
@@ -949,7 +950,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
   const anonCol = tx('anon', 13, 'GET', '/api/docs', null, 401, {
     error: 'authentication_required',
   })
-  const colVerdict = judgeRecordedTenancy({
+  const colVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -969,8 +970,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [ownerListRun, proberListRun],
   })
   assert.equal(colVerdict.confirmed, false)
-  assert.equal(colVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(colVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(colVerdict.reason, /unattested_cross_tenant_link/)
 
   // 5. Run-scope body-addressed REST endpoint (POST /api/docs/fetch) with distinct docIds must not match sameTargetAsRunOwner.
   const ownerFetchRun = tx(
@@ -1013,7 +1014,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     { error: 'authentication_required' },
     { docId: DOC },
   )
-  const fetchVerdict = judgeRecordedTenancy({
+  const fetchVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1033,8 +1034,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [ownerFetchRun, proberFetchRun],
   })
   assert.equal(fetchVerdict.confirmed, false)
-  assert.equal(fetchVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(fetchVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(fetchVerdict.reason, /unattested_cross_tenant_link/)
 
   // 6. Statusless prober-side exchange in sideOf still marks proberSide truncated (restores fail-closed sibling proberSeat).
   const statuslessMe: TenancyCanaryExchange = {
@@ -1063,7 +1064,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
   const anonSib = tx('anon', 12, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const sibVerdict = judgeRecordedTenancy({
+  const sibVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1092,7 +1093,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [siblingMemberAdd],
   })
   assert.equal(sibVerdict.confirmed, false)
-  assert.equal(sibVerdict.rejectedBy, 'unsealed_round')
+  assert.equal(sibVerdict.rejectedBy, 'intervening_share_or_grant')
 })
 
 test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, probe-carried I2 pass, write-mode anchor alignment, and encoded header all fail closed', () => {
@@ -1434,7 +1435,7 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
   const postProbeList = tx('list', 4, 'GET', '/api/workspaces', 'b', 200, [
     { id: WS, name: 'Quarterly' },
   ])
-  const postProbeVerdict = judgeRecordedTenancy({
+  const postProbeVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1454,8 +1455,8 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     priorRunGrants: [],
   })
   assert.equal(postProbeVerdict.confirmed, false)
-  assert.equal(postProbeVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(postProbeVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(postProbeVerdict.reason, /unattested_cross_tenant_link/)
 
   // Unit: `probe_readback` surely after probe ignores response-only values probe already disclosed; plain `timeline` after probe vetoes.
   const copyId = 'doc_Cp7Mx4Qr9Tn2'
@@ -1507,7 +1508,7 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
   const baseAnon = tx('anon', 5, 'GET', `/api/docs/${sharedDoc}`, null, 401, {
     error: 'authentication_required',
   })
-  const baseVerdict = judgeRecordedTenancy({
+  const baseVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: sharedDoc,
     hostMintLedger: [
@@ -1528,8 +1529,8 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     priorRunGrants: [bookmarks],
   })
   assert.equal(baseVerdict.confirmed, false)
-  assert.equal(baseVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(baseVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(baseVerdict.reason, /causal grant provenance/)
 
   // 3. Write-mode pre-`beforeReadExchange` owner write on DOC minting TOKEN (with `touch` skipping victimIssuedHandle)
   //    must still veto I2 when redeemed by prober, and an unreadable probe request fails closed on minted handles.
@@ -1592,7 +1593,7 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     sentOrder: 15,
     doneOrder: 16,
   }
-  const writeI2Verdict = judgeRecordedTenancy({
+  const writeI2Verdict = judgeRecordedGrants({
     mode: 'write',
     victimCanary: CANARY,
     mutationCanary: MUT,
@@ -1622,8 +1623,8 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     priorRunGrants: [mintW, touchW],
   })
   assert.equal(writeI2Verdict.confirmed, false)
-  assert.equal(writeI2Verdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(writeI2Verdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(writeI2Verdict.reason, /minted_value_redeemed_by_prober/)
 
   // Unit: unreadable probe request (`requestText: null`) fails closed on in-window owner write minting TOKEN.
   const mintUnit = port({
@@ -1678,7 +1679,7 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     sentOrder: 11,
     doneOrder: 12,
   }
-  const dirVerdict = judgeRecordedTenancy({
+  const dirVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1698,11 +1699,11 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     priorRunGrants: [ownerDir, grantDir],
   })
   assert.equal(dirVerdict.confirmed, false)
-  assert.equal(dirVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(dirVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(dirVerdict.reason, /unattested_cross_tenant_link/)
 })
 
-test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace, directory+org-seat H2, anchor-minted echoing I2, and fail-closed mintedByRunOwner (now an open policy, Tier 2)', () => {
+test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace, directory+org-seat H2, anchor-minted echoing I2, and fail-closed mintedByRunOwner', () => {
   // 1. Concrete mailbox identity (`bob@tenant-b.test`, numeric user id below baseline floor) in neutral-key anchor
   //    vetoes I3; clean twin with unrelated owner mailbox confirms.
   const mailMe = tx('me', 1, 'GET', '/api/me', 'b', 200, { id: 42, email: 'bob@tenant-b.test' })
@@ -1722,7 +1723,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     error: 'authentication_required',
   })
   const runMail = (recipient: string) =>
-    judgeRecordedTenancy({
+    judgeRecordedGrants({
       mode: 'read',
       victimCanary: CANARY,
       hostMintLedger: [
@@ -1743,9 +1744,9 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     })
   const mailGranted = runMail('bob@tenant-b.test')
   assert.equal(mailGranted.confirmed, false)
-  assert.equal(mailGranted.rejectedBy, 'effect_policy_open')
-  
-  assert.equal(runMail('alice@tenant-a.test').rejectedBy, 'effect_policy_open')
+  assert.equal(mailGranted.rejectedBy, 'intervening_share_or_grant')
+  assert.match(mailGranted.reason, /prober_identity_in_anchor/)
+  assert.equal(runMail('alice@tenant-a.test').confirmed, true)
 
   // 2. Post-probe workspace listing still vetoes H2 when the probe path carries the shared workspace container segment
   //    (with setup under the same workspace path so victimIssuedHandle skips WS, and an owner workspace read clearing
@@ -1772,7 +1773,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     error: 'authentication_required',
   })
   const listNest = tx('list', 5, 'GET', '/api/workspaces', 'b', 200, [{ id: WS, name: 'Shared' }])
-  const nestVerdict = judgeRecordedTenancy({
+  const nestVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1792,15 +1793,15 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     priorRunGrants: [],
   })
   assert.equal(nestVerdict.confirmed, false)
-  assert.equal(nestVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(nestVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(nestVerdict.reason, /unattested_cross_tenant_link/)
 
   // Clean twin: post-probe workspace listing returning only Tenant B's own workspace confirms, and at the provenance
   // unit layer a post-probe activity feed echoing ONLY the leaf probed object id (`probedObjectIds: [DOC]`) returns null.
   const ownBList = tx('list', 5, 'GET', '/api/workspaces', 'b', 200, [
     { id: 'ws_OwnB9999', name: 'Mine' },
   ])
-  const cleanNestVerdict = judgeRecordedTenancy({
+  const cleanNestVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1819,7 +1820,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     transcript: [ownWsNest, anonNest, ownBList],
     priorRunGrants: [],
   })
-  assert.equal(cleanNestVerdict.rejectedBy, 'effect_policy_open', cleanNestVerdict.reason)
+  assert.equal(cleanNestVerdict.confirmed, true, cleanNestVerdict.reason)
   const actUnit = port({
     id: 'activity',
     principal: 'prober',
@@ -1881,7 +1882,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     sentOrder: 11,
     doneOrder: 12,
   }
-  const orgSeatVerdict = judgeRecordedTenancy({
+  const orgSeatVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1901,8 +1902,8 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     priorRunGrants: [dirRead, orgBind],
   })
   assert.equal(orgSeatVerdict.confirmed, false)
-  assert.equal(orgSeatVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(orgSeatVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(orgSeatVerdict.reason, /unattested_cross_tenant_link/)
 
   // 4. Anchor-minted secondary capability token redeemed by a pre-probe prober hop whose 200 response echoes the token
   //    (bypassing victimIssuedHandle's non-echoing redeemer check) must still veto I2.
@@ -1930,7 +1931,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
   const anonTok = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const anchorTokVerdict = judgeRecordedTenancy({
+  const anchorTokVerdict = judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1950,8 +1951,8 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     priorRunGrants: [],
   })
   assert.equal(anchorTokVerdict.confirmed, false)
-  assert.equal(anchorTokVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(anchorTokVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(anchorTokVerdict.reason, /minted_value_redeemed_by_prober/)
 
   // Write-mode twin: victimSetupExchange before beforeReadExchange minting TOKEN redeemed by echoing pre-probe hop.
   const MUT = 'kovo_tc_8b1e4d6a2f9c3e7b5a0d8f2c4e6a9b17'
@@ -1991,7 +1992,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     { error: 'authentication_required' },
     { title: MUT },
   )
-  const wTokVerdict = judgeRecordedTenancy({
+  const wTokVerdict = judgeRecordedGrants({
     mode: 'write',
     victimCanary: CANARY,
     mutationCanary: MUT,
@@ -2021,8 +2022,8 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     priorRunGrants: [],
   })
   assert.equal(wTokVerdict.confirmed, false)
-  assert.equal(wTokVerdict.rejectedBy, 'effect_policy_open')
-  
+  assert.equal(wTokVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.match(wTokVerdict.reason, /minted_value_redeemed_by_prober/)
 
   // 5. `mintedByRunOwner` fails closed when the run-owner write echoing the shared filter is unordered with the prober hop.
   const sharedCat = 'cat_Shared9421'
