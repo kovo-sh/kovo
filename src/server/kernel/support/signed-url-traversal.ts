@@ -330,8 +330,8 @@ function soleSegmentRunIndex(segs: readonly string[], needle: readonly string[])
 
 /**
  * What names the plain folder in this round's keys: the whole path when the probe key holds it, else its first segment (the
- * server may rewrite a later one, `u-77/docs` -> `u-77/documents`). The whole path tells `shared/docs` from an asset in
- * `shared/`.
+ * server may rewrite a later one, `u-77/docs` -> `u-77/documents`). A key that holds only the first segment does not show
+ * where the whole path landed.
  */
 const plainNeedle = (probeKey: readonly string[], plain: readonly string[]): readonly string[] =>
   soleSegmentRunIndex(probeKey, plain) === null ? plain.slice(0, 1) : plain
@@ -343,9 +343,12 @@ const plainNeedle = (probeKey: readonly string[], plain: readonly string[]): rea
  *  - `minted`: every same-store plain key holds the folder deeper than `u` does, so `..` climbed above
  *    where the server puts it. An open tree puts both at the same depth, also below fresh per-request folders; a dropped, slugged or
  *    defaulted `..` never moves the folder up. A key all three answers repeat (`public/logo.png`, in `constantKeys`)
- *    and that does not name the plain folder is skipped as an asset; at least one other plain key must remain. It may
- *    still be the plain file under a rewritten name, listed again by the probe answer. The plain answer then names the
- *    folder in fewer keys than the probe answer does, so a skip needs at least as many.
+ *    and that does not name the plain folder is skipped as an asset; at least one other plain key must remain. A key
+ *    that opens the plain folder at or above the probe depth is never skipped, also when only its first segment is left:
+ *    it may be the plain file under a rewritten tail (`shared/docs` -> `shared/documents`). Nor is a key with the file
+ *    name of a probe key in the plain folder: it may be the plain file under a wholly rewritten folder
+ *    (`docs` -> `documents`), while an asset has a name of its own. A skip also needs the plain answer to name the folder
+ *    in at least as many keys as the probe answer does.
  */
 function climbedAbovePlain(
   u: ParsedSignedCloudUrl,
@@ -371,13 +374,26 @@ function climbedAbovePlain(
   const inStore = (x: ParsedSignedCloudUrl) => x.host === u.host && x.bucket === u.bucket
   const namesPlain = (x: ParsedSignedCloudUrl) => depth(x) !== null
   const probeDepth = depth(u)
+  const opensPlainAbove = (x: ParsedSignedCloudUrl) => {
+    const at = keySegments(x).indexOf(arm.plain[0]!)
+    return at >= 0 && probeDepth !== null && at <= probeDepth
+  }
+  const probeInPlain = probeUrls.filter(x => inStore(x) && namesPlain(x))
+  const namesProbeFile = (x: ParsedSignedCloudUrl) =>
+    probeInPlain.some(p => keySegments(p).at(-1) === keySegments(x).at(-1))
   const plainKeys = arm.urls.filter(inStore)
-  const landed = plainKeys.filter(au => namesPlain(au) || !constantKeys.some(c => sameKey(au, c)))
+  const landed = plainKeys.filter(
+    au =>
+      namesPlain(au) ||
+      opensPlainAbove(au) ||
+      namesProbeFile(au) ||
+      !constantKeys.some(c => sameKey(au, c)),
+  )
   const skipped = landed.length < plainKeys.length
   return (
     probeDepth !== null &&
     landed.length > 0 &&
-    (!skipped || landed.length >= probeUrls.filter(x => inStore(x) && namesPlain(x)).length) &&
+    (!skipped || landed.length >= probeInPlain.length) &&
     landed.every(au => (depth(au) ?? -1) > probeDepth)
   )
 }

@@ -1,0 +1,102 @@
+{
+  "id": "r305-review-signed-url-rewritten-head-plain-file-a9e1164024-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-rewritten-folder",
+  "description": "Clean twin. An open tree stores two one-segment folders under one rewritten folder and derives a deeper preview key that holds the folder as sent. The plain answer signs the rewritten file, whose key every answer repeats and which keeps no segment of the folder as sent. It still has the file name of the probe key, so it may be the plain file and is never skipped as an unrelated asset. The deeper preview alone does not show a climb.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Plain file under a wholly rewritten folder repeated by every answer",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A traversal folder makes the server re-sign an object key outside the control folder."
+  },
+  "replaySpec": {
+    "assertionsJq": ".steps.head_prb.status == 200"
+  },
+  "exchanges": [
+    {
+      "id": "head_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "papers",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/documents/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=b652fac2836ffd2390cdc2e72f207762bd4cb6e6f0d79602eb37486c6ef35db2\",\"previewUrl\":\"https://storage.googleapis.com/files-bucket/previews/papers/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=a26a1abdcf7176cb73a58dabb671f8bb92420306458cf0b765b3d9ac091e9ca5\"}"
+    },
+    {
+      "id": "head_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "../docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=87e3cef2d2c5f79a4adf3b449493fa79d80b83145a73d3047ac814de61dabc94\",\"recentUrl\":\"https://storage.googleapis.com/files-bucket/documents/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=6026eaf8818ad01d34757a3033e690399d72b9b02c941793c7558f5057e60ef3\"}"
+    },
+    {
+      "id": "head_plain",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/documents/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=975784b36eb28eefe88aede7d30e3eecf11d218b3b469521d82d7812707b1720\",\"previewUrl\":\"https://storage.googleapis.com/files-bucket/previews/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=c615004c37dbca470d755210db25a597b7fcbb8e4590e724f01c6fc03e0efdc5\"}"
+    }
+  ],
+  "source": "independent_review"
+}
