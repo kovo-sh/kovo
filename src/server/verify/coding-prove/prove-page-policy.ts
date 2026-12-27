@@ -363,9 +363,10 @@ const ROUTE = {
   fulfill: {
     deny:
       'a script never forges a response into the page; change the request instead: ' +
-      "`await page.route('**/api/**', route => route.continue({ headers }))`, or drop it with `route.abort()`",
+      "`await page.route('**/api/**', route => route.continue({ headers }))`, or drop it with `route.abort()`; " +
+      'an SSO callback must reach the app: `await page.goto(callbackUrl)` lets the app swap the code and set its session',
     dts: '(response?: unknown): Promise<never>',
-    doc: 'Always rejects with `route_fulfill_forbidden` (no forged responses).',
+    doc: 'Always rejects with `route_fulfill_forbidden` (no forged responses): an SSO callback runs for real.',
   },
   fetch: {
     deny:

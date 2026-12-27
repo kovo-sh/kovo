@@ -388,8 +388,21 @@ export function noHitCallbackBaseDiagnostic(
   return `${probeRejectionFact(live, probe)}${baseFact} ${internalSentinelFact(sentinel)}`
 }
 
-export const internalSentinelFact = (sentinel: InternalSentinelPort): string =>
+const internalSentinelFact = (sentinel: InternalSentinelPort): string =>
   `internalSentinelAvailable=${sentinel.kind === 'bound'}.`
+
+/** The one arm shape that separates an internal boundary hit from the control's own watch. */
+const SEPARATE_OOB_ARMS =
+  'Keep the external control and the internal probe in separate blocks, one state-changing request each: ' +
+  "await kovo.control(() => send(kovo.mint('oobCanary', { carrier: 'inert' }))), then " +
+  "await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'internal' }))); never send both from one kovo.probe."
+
+/** Fix of a control watch that also holds an internal-service receipt (`oob_internal_control_overlap`). */
+export const INTERNAL_CONTROL_OVERLAP_HINT = `An internal-service hit landed inside the control's watch. ${SEPARATE_OOB_ARMS}`
+
+/** Fix of a callback only an external listener saw; the internal carrier is named only where this run can mint it. */
+export const externalOnlyHint = (sentinel: InternalSentinelPort): string =>
+  internalSentinelFact(sentinel) + (sentinel.kind === 'bound' ? ` ${SEPARATE_OOB_ARMS}` : '')
 
 /** The host-verified address class the kernel read (`oob_internal_address_class_unattested`), as raw facts. */
 export const addressClassFact = (c: OobAddressClass | null | undefined): string =>

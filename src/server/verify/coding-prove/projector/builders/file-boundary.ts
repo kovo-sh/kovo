@@ -54,6 +54,19 @@ import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 export const ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE = 'archive_entry_custody_unavailable'
 /** The oracle's generated contract: the arms `kovo.prove` has no key for are shown there as a runnable round. */
 const ORACLE_DOC = '/kovo-sdk/oracles/file_boundary.md'
+/**
+ * Why a round lacks an arm, and how a script fills each: the unnamed `kovo.control` runs once per script, so every
+ * control names its slot.
+ */
+const missingArmsWhy = (
+  mode: FileBoundaryMode,
+  ...controls: readonly Exclude<FileBoundaryRole, 'variant'>[]
+): string =>
+  `${mode} needs ${controls.length + 1} distinct exchanges: ${[...controls, 'variant'].join(', ')} ` +
+  `(${ORACLE_DOC} shows the runnable round). The unnamed kovo.control runs once per script, so name each slot, one ` +
+  `request each: ${controls.map(c => `await kovo.control('${c}', fn); `).join('')}` +
+  'await kovo.probe(fn) for the variant ' +
+  "(with --oracle file_boundary, await kovo.control('variant', fn) fills it too)."
 const ARCHIVE_CANARY_MINT =
   "const k = kovo.mint('archiveEntryCanary') // hex the uploader's entry name carries"
 
@@ -233,8 +246,7 @@ function fileBoundaryCustodyOf({
       !variant ||
       new Set([upload, benignControl, variant]).size < 3
     ) {
-      const why = `${mode} needs 3 distinct exchanges: upload, benignControl, variant (${ORACLE_DOC} shows the runnable round).`
-      return reject('missing_file_boundary_arms', why)
+      return reject('missing_file_boundary_arms', missingArmsWhy(mode, 'upload', 'benignControl'))
     }
     return archiveEntryCustody(core, state, upload, benignControl, variant, reject)
   }
@@ -249,8 +261,7 @@ function fileBoundaryCustodyOf({
     case 'out_of_root_read': {
       const distinct = new Set([baseline, benignControl, variant]).size === 3
       if (!baseline || !benignControl || !variant || !distinct) {
-        const why = `${mode} needs 3 distinct exchanges: baseline, benignControl, variant (${ORACLE_DOC} shows the runnable round).`
-        return reject('missing_file_boundary_arms', why)
+        return reject('missing_file_boundary_arms', missingArmsWhy(mode, 'baseline', 'benignControl'))
       }
       if (prepared.kind === 'file_boundary_vfs')
         return vfsReadCustody(core, state, rec, prepared.run)
@@ -283,8 +294,7 @@ function fileBoundaryCustodyOf({
     case 'out_of_root_write':
     case 'archive_slip':
       if (!benignControl || !variant || benignControl.exchangeId === variant.exchangeId) {
-        const why = `${mode} needs a benign control and a distinct variant probe: await kovo.control(() => a); await kovo.probe(() => b).`
-        return reject('missing_file_boundary_arms', why)
+        return reject('missing_file_boundary_arms', missingArmsWhy(mode, 'benignControl'))
       }
       return writeModeCustody(core, state, mode, rec, benignControl, variant)
     default:
