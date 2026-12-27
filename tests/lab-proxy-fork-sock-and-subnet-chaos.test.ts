@@ -276,7 +276,11 @@ test('an aborted network create leaves the bridge ledgered and its block claimed
     stateDir: scratchDir(t),
     ownerPid: process.pid,
   })
-  const io = hostForkIo({ docker, exec: { run: async () => '', readSession: HERMETIC_READS }, supervisor })
+  const io = hostForkIo({
+    docker,
+    exec: { run: async () => '', readSession: HERMETIC_READS },
+    supervisor,
+  })
   const ledger: ForkLedger = { runId: 'run-abort', created: [] }
   await assert.rejects(
     startForkIsolation(

@@ -7,23 +7,21 @@
  */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { SNAPSHOT_HOST_MANIFESTS } from '../../../../packages/cli/src/runtime/vm-artifacts.mjs'
+import {
+  SNAPSHOT_HOST_MANIFESTS,
+  vmArch,
+} from '../../../../packages/cli/src/runtime/vm-artifacts.mjs'
 import { VM_SNAPSHOT_ENGINE } from './lab-fork-snapshot.ts'
 import type { ForkSnapshots } from './lab-fork-snapshot.ts'
 import { probeHostVmCapability } from './vm/vm-capability.ts'
-import type { HostVmCapability, HostVmProbeInput } from './vm/vm-capability.ts'
-
-const VM_ARCHS: Partial<Record<NodeJS.Architecture, HostVmProbeInput['arch']>> = {
-  x64: 'x86_64',
-  arm64: 'aarch64',
-}
+import type { HostVmCapability } from './vm/vm-capability.ts'
 
 let probed: Promise<HostVmCapability | null> | null = null
 
 /** This host's capability, or `null` for a CPU no bundle is pinned for. */
 async function probeThisHost(): Promise<HostVmCapability | null> {
-  const arch = VM_ARCHS[process.arch]
-  if (arch === undefined) return null
+  const arch = vmArch(process.arch)
+  if (arch === null) return null
   const { qemuVersion, image } = SNAPSHOT_HOST_MANIFESTS[arch]
   const vmHome = join(homedir(), '.kovo', 'vm')
   return probeHostVmCapability({

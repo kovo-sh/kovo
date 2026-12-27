@@ -263,7 +263,7 @@ function failed(reason) {
 }
 
 /** @param {string} nodeArch @returns {VmArch | null} */
-function vmArch(nodeArch) {
+export function vmArch(nodeArch) {
   if (nodeArch === 'x64') return 'x86_64'
   if (nodeArch === 'arm64') return 'aarch64'
   return null

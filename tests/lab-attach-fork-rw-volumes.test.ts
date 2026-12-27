@@ -180,7 +180,9 @@ async function health(t: TestContext, status: number): Promise<number> {
 test("attach fork clones every writable app volume and bind with the primary's access, preserves every tmpfs", async t => {
   const engine = fakeEngine(t, await health(t, 200))
   const h = harness(t, engine, 3_000)
-  const outcome = await h.router.portFor('run-rw', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor('run-rw', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   const run = forkRunOf(engine.calls)

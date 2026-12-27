@@ -180,7 +180,9 @@ for (const user of ['postgres', 'app']) {
         [ENV_BASE, { ...extra }],
       ] as const) {
         const h = await bootedRun(t, { user, env: { ...env }, extraEnv: { ...extraEnv } })
-        const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+        const outcome = await h.router
+          .portFor('run-pf')
+          .fork(AbortSignal.timeout(4_000), FRESH_STATE)
         assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
         if (outcome.kind !== 'forked') return
         assert.equal(outcome.fork.backend, 'cloned_server')

@@ -117,13 +117,13 @@ async function freeze(
     pod: {
       ...h.io.pod,
       docker: async (args, signal, role) => {
-      if (args[0] === 'run' && nameOf(args).startsWith('kovo-lab-mys0init-'))
-        for (const bind of flagValues(args, '--mount').filter(m => m.startsWith('type=bind'))) {
-          const fields = Object.fromEntries(bind.split(',').map(f => f.split('=')))
-          staged.set(String(fields.target), readFileSync(String(fields.source), 'utf8'))
-        }
-      return docker(args, signal, role)
-    },
+        if (args[0] === 'run' && nameOf(args).startsWith('kovo-lab-mys0init-'))
+          for (const bind of flagValues(args, '--mount').filter(m => m.startsWith('type=bind'))) {
+            const fields = Object.fromEntries(bind.split(',').map(f => f.split('=')))
+            staged.set(String(fields.target), readFileSync(String(fields.source), 'utf8'))
+          }
+        return docker(args, signal, role)
+      },
     },
   }
   const [live] = identities

@@ -18,7 +18,14 @@ import { after, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import { freezeServerS0, inspectClonedServerSpec, type ForkLedger, startForkIsolation, stopForkIsolation, hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import {
+  freezeServerS0,
+  inspectClonedServerSpec,
+  type ForkLedger,
+  startForkIsolation,
+  stopForkIsolation,
+  hostForkIo,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import {

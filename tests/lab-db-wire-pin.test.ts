@@ -339,7 +339,6 @@ describe('read sessions are gone before their database is removed', () => {
     assert.equal(drained.length, 2, 'the teardown drained before it reaped')
     assert.ok(atReap.length >= probes + 2)
   })
-
 })
 
 /**

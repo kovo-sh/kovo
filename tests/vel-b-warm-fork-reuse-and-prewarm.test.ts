@@ -117,14 +117,20 @@ describe('claiming a ready standby boots its replacement at once', () => {
     assert.equal(p.launched(), 2, 'its delivery boots nothing more')
     await p.boot(2)
     // `f1` was never released: the next round already has a warm fork.
-    assert.equal(forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000), FRESH_STATE)).forkId, 'f2')
+    assert.equal(
+      forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000), FRESH_STATE)).forkId,
+      'f2',
+    )
   })
 
   it('held demand never keeps more idle forks than the host memory left beside them fits', async t => {
     const p = pool(t, 4 * GIB, 32 * GIB)
     await p.prewarm()
     for (let at = 1; at <= 4; at++) {
-      assert.equal(forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000), FRESH_STATE)).forkId, `f${at}`)
+      assert.equal(
+        forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000), FRESH_STATE)).forkId,
+        `f${at}`,
+      )
       const idle = p.launched() - at
       assert.ok((idle + at) * 4 <= 32, `${idle} idle after ${at} checkouts`)
       await p.boot(at + 1)

@@ -443,7 +443,10 @@ test('booted SQLite: disposeRun mid standby launch leaks nothing and the same ru
   const prewarmed = h.port.prewarm(new AbortController().signal)
   await until(() => h.gate.parked === 1, 'the standby launch parked')
   const disposed = h.router.disposeRun(RUN)
-  assert.deepEqual(await h.port.fork(SIGNAL(), FRESH_STATE), { kind: 'unavailable', reason: 'run_disposed' })
+  assert.deepEqual(await h.port.fork(SIGNAL(), FRESH_STATE), {
+    kind: 'unavailable',
+    reason: 'run_disposed',
+  })
   assert.deepEqual(
     await h.port.prewarm(new AbortController().signal), // returns at once while disposing
     { kind: 'unavailable', reason: 'run_disposed' },

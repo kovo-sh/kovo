@@ -58,7 +58,14 @@ import {
   S0Ledger,
   unsettled,
 } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { testForkSizing, boundForkUniverse, pooledLaunch, hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import {
+  testForkSizing,
+  boundForkUniverse,
+  pooledLaunch,
+  hostAttachForks,
+  hostBootedForks,
+  FRESH_STATE,
+} from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
@@ -164,7 +171,8 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
       return { kind: 'ready' }
     },
     exec: { run },
-    survey: (_runId, _started, exec, signal) => findForkIsolation({ live: { ...io.live, exec } }, admission(signal)),
+    survey: (_runId, _started, exec, signal) =>
+      findForkIsolation({ live: { ...io.live, exec } }, admission(signal)),
     originOf: () => template.origin,
     primaryIdOf: () => undefined,
     keyOf: () => (template.present ? { id: 'template' } : undefined),
@@ -409,7 +417,11 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     assert.equal(log.at(-1), 'drop')
     template.origin = ORIGIN
     assert.equal(await state.forkability(RUN, t.signal), first, 'the frozen reading still answers')
-    assert.deepEqual(await state.fork(RUN, t.signal, FRESH_STATE), refused, 'no fork joins a dropped universe')
+    assert.deepEqual(
+      await state.fork(RUN, t.signal, FRESH_STATE),
+      refused,
+      'no fork joins a dropped universe',
+    )
     dropping.resolve()
     assert.deepEqual(bareRefusal(await retiring), refused)
     template.origin = 'http://127.0.0.1:3001'

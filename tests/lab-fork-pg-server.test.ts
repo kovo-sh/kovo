@@ -302,7 +302,11 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
   assert.match(script, /cp \/kovo-pg-hba\.conf "\$KOVO_PGDATA\/pg_hba\.conf"/)
   assert.ok(script.indexOf('cp /kovo-pg-hba.conf') < script.indexOf('--mode=fast stop'))
   assert.match(script, /--set=ON_ERROR_STOP=1/)
-  assert.doesNotMatch(script, /reset/i, 'S_0 stages no reset script: every fork is a clone of its own')
+  assert.doesNotMatch(
+    script,
+    /reset/i,
+    'S_0 stages no reset script: every fork is a clone of its own',
+  )
   // The live pg_hba.conf verbatim; the dump keeps its own hashes (no attested password) minus the one roles-section
   // `CREATE ROLE postgres;` the clone's initdb already made (a same-text line past `\connect` is data: kept).
   assert.ok(staged)

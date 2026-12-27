@@ -21,7 +21,10 @@ import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import type { ForkNeed } from '../src/server/core/ports/fork-entropy.ts'
-import { labForkDbSnapshots, runForkUniverseBinding } from '../src/server/orchestration/run-fork-prewarm.ts'
+import {
+  labForkDbSnapshots,
+  runForkUniverseBinding,
+} from '../src/server/orchestration/run-fork-prewarm.ts'
 import type { LabUniverseMembers } from '../src/server/runtime/lab/lab-runner-types.ts'
 import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { vmGuestDockerRunner } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
@@ -66,9 +69,7 @@ function sequentialApp(): RequestListener {
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
       const answer = (status: number, body: unknown): void =>
-        void res
-          .writeHead(status, { 'content-type': 'application/json' })
-          .end(JSON.stringify(body))
+        void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       if (SESSIONS[String(req.headers['x-session'] ?? '')] === undefined)
         return answer(401, { error: 'unauthorized' })
       if (req.method === 'POST') {
@@ -94,7 +95,9 @@ function kvmHost(t: TestContext, fault: Fault = 'none') {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'pod.sqlite')
   const db = new DatabaseSync(file)
-  db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 's0')")
+  db.exec(
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 's0')",
+  )
   db.close()
   const bin = join(dir, 'bin')
   const log = join(dir, 'dialed')
@@ -127,7 +130,8 @@ function kvmHost(t: TestContext, fault: Fault = 'none') {
   const engine: SnapshotEngine = {
     capture: async input => {
       calls.captured += 1
-      if (fault === 'capture') return { kind: 'cold_docker_only', detail: 'scripted capture refusal' }
+      if (fault === 'capture')
+        return { kind: 'cold_docker_only', detail: 'scripted capture refusal' }
       const up = new AbortController()
       const { frozenDbDigest } = await input.bringUpS0(
         guestEngine('template', up.signal),
@@ -152,7 +156,8 @@ function kvmHost(t: TestContext, fault: Fault = 'none') {
     restore: async ({ forkId, template: { identity }, binding }) => {
       calls.restored += 1
       calls.bindings.push(binding)
-      if (fault === 'restore') return { kind: 'cold_docker_only', detail: 'scripted restore refusal' }
+      if (fault === 'restore')
+        return { kind: 'cold_docker_only', detail: 'scripted restore refusal' }
       live.clones.add(forkId)
       const up = new AbortController()
       const app = await listenDisposable(t, sequentialApp())
@@ -333,7 +338,10 @@ describe('a kvm_snapshot host', () => {
         assert.equal(out.kind === 'forked' && out.fork.entropy.kind, 'independent_boot')
       }
       assert.equal(cold.length, 1, JSON.stringify(cold))
-      assert.match(String(cold[0]?.detail), fault === 'gate' ? /generation_not_observed/ : /scripted/)
+      assert.match(
+        String(cold[0]?.detail),
+        fault === 'gate' ? /generation_not_observed/ : /scripted/,
+      )
       assert.equal(kvm.calls.captured, 1)
       assert.equal(kvm.live.clones.size, 0)
       const { restored } = kvm.calls

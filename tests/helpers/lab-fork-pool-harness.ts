@@ -111,7 +111,8 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
   return {
     ...{ sim, pool, booting, running, cancelled, droppedWith },
     launched: () => boots.length,
-    fork: (signal: AbortSignal = AbortSignal.timeout(4_000)) => pool.fork(POOL_RUN, signal, FRESH_STATE),
+    fork: (signal: AbortSignal = AbortSignal.timeout(4_000)) =>
+      pool.fork(POOL_RUN, signal, FRESH_STATE),
     /** Boot the `at`-th launch (1-based) after `ms` more on the engine clock. */
     async boot(at: number, ms: number): Promise<void> {
       sim.clock += ms

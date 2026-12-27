@@ -314,7 +314,9 @@ for (const [label, env] of [
       discovery: { kind: 'discovered', conns: [LIVE_SQLITE] },
       template: templateOf(env, ['--mount', LIVE_MOUNT], VOLUME),
     })
-    const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+    const outcome = await h.router
+      .portFor('run-fork-a')
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
     if (outcome.kind !== 'forked') return
     const helpers = h.calls.filter(argv => argv[0] === 'run' && argv.includes('--rm'))
@@ -456,7 +458,9 @@ test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) ont
       template: templateOf(env, [], { kind: 'none' }),
       mysql: flavor,
     })
-    const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+    const outcome = await h.router
+      .portFor('run-fork-a')
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', `${flavor}: ${JSON.stringify(outcome)}`)
     if (outcome.kind !== 'forked') return
     assert.equal(outcome.fork.backend, 'cloned_server')
@@ -490,10 +494,13 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
       { kind: 'none' },
     ),
   })
-  assert.deepEqual(await refused.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE), {
-    kind: 'unavailable',
-    reason: 'live_mount_shared',
-  })
+  assert.deepEqual(
+    await refused.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE),
+    {
+      kind: 'unavailable',
+      reason: 'live_mount_shared',
+    },
+  )
   assert.ok(!refused.calls.some(argv => argv[0] === 'run' && argv[1] === '-d'), 'nothing launched')
   assert.deepEqual(refused.engine.networks, [], 'no fork bridge')
   const gap = await routerHarness(t, {
@@ -505,7 +512,9 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
     template: templateOf({ DATABASE_URL: 'postgres://app:pw@db/appdb' }, [], { kind: 'none' }),
   })
   assert.deepEqual(
-    bareRefusal(await gap.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)),
+    bareRefusal(
+      await gap.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE),
+    ),
     {
       kind: 'unavailable',
       reason: 'db_sibling_discovery_gap',

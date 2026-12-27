@@ -90,7 +90,6 @@ describe('one frozen SQLite S_0', () => {
     await h.router.disposeRun(runId)
     assert.deepEqual(h.leaks(), NOTHING)
   })
-
 })
 
 describe('one launch pipeline', () => {
@@ -128,7 +127,10 @@ describe('one launch pipeline', () => {
       }
       channel('lab.fork.phase_ms').subscribe(onPhase)
       t.after(() => void channel('lab.fork.phase_ms').unsubscribe(onPhase))
-      const [forked] = await Promise.allSettled([h.port.fork(signal(), FRESH_STATE), cut.promise.then(p => p)])
+      const [forked] = await Promise.allSettled([
+        h.port.fork(signal(), FRESH_STATE),
+        cut.promise.then(p => p),
+      ])
       assert.ok(forked.status === 'rejected' || forked.value.kind === 'unavailable')
       assert.deepEqual(h.leaks(), NOTHING)
     })

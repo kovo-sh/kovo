@@ -5,3 +5,6 @@ export interface SnapshotHostPins {
 }
 
 export const SNAPSHOT_HOST_MANIFESTS: Readonly<Record<'x86_64' | 'aarch64', SnapshotHostPins>>
+
+/** `process.arch` as the artifacts spell it; `null` for a CPU nothing is pinned for. */
+export function vmArch(nodeArch: string): 'x86_64' | 'aarch64' | null

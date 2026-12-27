@@ -35,9 +35,7 @@ import {
   startForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
-import {
-  type LabForkTemplate,
-} from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import { type LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import {
   copyIntoLabVolumeClone,
   LabVolumeCloneError,
@@ -344,7 +342,11 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
     const resolver = { kind: 'engine_internal' } as const
     const input = { runId: RUN, servers, peers: [], resolver, readyTimeoutMs: 3_000 }
     const ledger: ForkLedger = { runId: RUN, created: [] }
-    return startForkIsolation(hostForkIo({ docker, exec, supervisor }), { ...input, signal: signal() }, ledger)
+    return startForkIsolation(
+      hostForkIo({ docker, exec, supervisor }),
+      { ...input, signal: signal() },
+      ledger,
+    )
   }
   assert.equal((await start([])).clones.length, 1, 'an undisturbed clone starts')
   for (const file of SIDECARS) await assert.rejects(start([file]), LabVolumeCloneError, file)

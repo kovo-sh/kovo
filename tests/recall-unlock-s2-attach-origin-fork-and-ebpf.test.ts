@@ -36,9 +36,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, LabRunner, readLabRunRecord } from '../src/server/lab-runner.ts'
 import { recordOriginBootFacts } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import {
-  labRunAttachScope,
-} from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import {
   forkDbPairs,
@@ -372,7 +370,9 @@ test('attach fork (Postgres) fails closed on a primary sharing a socket dir or m
     const engine = fakeEngine(t, { env, user: 'node', mounts: [mount], networks: ['n'] }, 1)
     const h = harness(t, engine, LIVE_PG)
     assert.deepEqual(
-      bareRefusal(await h.router.portFor('run-sock', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE)),
+      bareRefusal(
+        await h.router.portFor('run-sock', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+      ),
       {
         kind: 'unavailable',
         reason,
@@ -399,7 +399,9 @@ test('attach fork (Postgres) never bridges a live compose sibling: pooler / work
     const engine = fakeEngine(t, shape, await healthServer(t), { peers: [peer] })
     const h = harness(t, engine, LIVE_PG)
     assert.deepEqual(
-      bareRefusal(await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)),
+      bareRefusal(
+        await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE),
+      ),
       { kind: 'unavailable', reason: 'fork_peers_unattested' },
       peer.container,
     )
@@ -421,7 +423,9 @@ test("attach fork (Postgres) refuses a stack whose network holds another Kovo ru
   const engine = fakeEngine(t, { env, user: 'node', mounts: [], networks: ['n'] }, 1, { peers })
   const h = harness(t, engine, LIVE_PG)
   assert.deepEqual(
-    bareRefusal(await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE)),
+    bareRefusal(
+      await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    ),
     {
       kind: 'unavailable',
       reason: 'fork_peers_unattested',
@@ -454,7 +458,9 @@ test("attach fork probes the attached origin's recorded health path, not the roo
     port,
   )
   const h = harness(t, engine, LIVE_PG)
-  const outcome = await h.router.portFor('run-health-path', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor('run-health-path', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   assert.deepEqual(probed, ['/readyz'])
   await h.router.disposeRun('run-health-path')
@@ -511,7 +517,9 @@ test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap
     )
     const h1 = harness(t, gapped, { kind: 'gaps', reason, gaps: [`${DB_ID}: permission denied`] })
     assert.deepEqual(
-      bareRefusal(await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE)),
+      bareRefusal(
+        await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+      ),
       {
         kind: 'unavailable',
         reason,
@@ -603,7 +611,9 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
     await healthServer(t),
   )
   const h = harness(t, engine, live)
-  const outcome = await h.router.portFor('run-nested', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor('run-nested', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   const s0 = sqliteS0Of(h, '/var/lib/app/sub')
@@ -691,10 +701,13 @@ test('attach fork (SQLite named volume) fails closed: a more specific bind shado
     { snapshot: sqliteImage() },
   )
   const h = harness(t, engine, LIVE_SQLITE)
-  assert.deepEqual(await h.router.portFor('run-shadow', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE), {
-    kind: 'unavailable',
-    reason: 'db_env_unrewritable',
-  })
+  assert.deepEqual(
+    await h.router.portFor('run-shadow', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    {
+      kind: 'unavailable',
+      reason: 'db_env_unrewritable',
+    },
+  )
   assert.ok(!engine.calls.some(a => a[0] === 'volume'), 'no clone of a volume the file is not on')
   assert.ok(!engine.calls.some(a => a[0] === 'run'), 'never launched beside the live file')
 })
@@ -720,7 +733,9 @@ test('attach fork (MySQL / MariaDB): each attached server forks onto its own clo
     }
     const h = harness(t, engine, live)
     const runId = `run-${flavor}`
-    const outcome = await h.router.portFor(runId, ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+    const outcome = await h.router
+      .portFor(runId, ORIGIN)
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', `${flavor}: ${JSON.stringify(outcome)}`)
     if (outcome.kind !== 'forked') return
     assert.equal(outcome.fork.backend, 'cloned_server')
@@ -766,10 +781,13 @@ test('attach fork fails closed: root-owned SQLite and a primary docker.sock bind
     port,
   )
   const h2 = harness(t, rootSqlite, LIVE_SQLITE)
-  assert.deepEqual(await h2.router.portFor('run-r', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE), {
-    kind: 'unavailable',
-    reason: 'sqlite_root_owned',
-  })
+  assert.deepEqual(
+    await h2.router.portFor('run-r', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    {
+      kind: 'unavailable',
+      reason: 'sqlite_root_owned',
+    },
+  )
 
   const sock = fakeEngine(
     t,
@@ -788,10 +806,13 @@ test('attach fork fails closed: root-owned SQLite and a primary docker.sock bind
     port,
   )
   const h3 = harness(t, sock, LIVE_PG)
-  assert.deepEqual(await h3.router.portFor('run-s', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE), {
-    kind: 'unavailable',
-    reason: 'fork_volume_clone_failed',
-  })
+  assert.deepEqual(
+    await h3.router.portFor('run-s', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    {
+      kind: 'unavailable',
+      reason: 'fork_volume_clone_failed',
+    },
+  )
   assert.equal(forkRunOf(sock.calls), undefined, 'a docker.sock bind is refused before docker run')
   assert.ok(
     !sock.calls.some(a => a[0] === 'run' && a.some(v => v.includes('docker.sock'))),
@@ -820,7 +841,9 @@ test('LabRunner: attach scope rides the attach forks and binds eBPF sensors to t
 
   assert.deepEqual(
     bareRefusal(
-      await runner.forkPortFor('run-a', { kind: 'lab' }).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+      await runner
+        .forkPortFor('run-a', { kind: 'lab' })
+        .fork(AbortSignal.timeout(2_000), FRESH_STATE),
     ),
     {
       kind: 'unavailable',
@@ -829,13 +852,17 @@ test('LabRunner: attach scope rides the attach forks and binds eBPF sensors to t
   )
   // A remote target's binding is the run's own: standing, whatever the engine answers.
   assert.deepEqual(
-    await runner.forkPortFor('run-a', { kind: 'no_lab' }).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    await runner
+      .forkPortFor('run-a', { kind: 'no_lab' })
+      .fork(AbortSignal.timeout(2_000), FRESH_STATE),
     { kind: 'unavailable', reason: 'run_has_no_lab' },
   )
   // The fake engine answers no compose DB listing: the attach path reached the live `attach_origin` DB discovery
   // (resolver + primary inspect ran), never the booted-lab `template_retargeting` refusal.
   await assert.rejects(
-    runner.forkPortFor('run-a', labRunAttachScope(false, ORIGIN)).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    runner
+      .forkPortFor('run-a', labRunAttachScope(false, ORIGIN))
+      .fork(AbortSignal.timeout(2_000), FRESH_STATE),
     /lab db discovery/,
   )
   assert.ok(
@@ -880,7 +907,9 @@ const stagedDirs = (stateDir: string): string[] =>
 test('attach fork (SQLite, tmpfs/rootfs primary): exec base64 stream into a private 0o700 state dir, bind-mounted', async t => {
   const engine = fakeEngine(t, TMPFS_SQLITE, await healthServer(t), { snapshot: sqliteImage() })
   const h = harness(t, engine, LIVE_SQLITE)
-  const outcome = await h.router.portFor('run-stage', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor('run-stage', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   const s0 = sqliteS0Of(h, '/data')
@@ -916,7 +945,9 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
   const port = await healthServer(t)
   const ok = fakeEngine(t, TMPFS_SQLITE, port, { snapshot: sqliteImage() })
   const h1 = harness(t, ok, LIVE_SQLITE)
-  const forked = await h1.router.portFor('run-d', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const forked = await h1.router
+    .portFor('run-d', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(forked.kind, 'forked')
   if (forked.kind !== 'forked') return
   const { name } = sqliteS0Of(h1, '/data')
@@ -957,10 +988,13 @@ test('attach fork (SQLite staged) fails closed: truncated stream, foreign contai
   const foreignLive: DbConnection = { ...LIVE_SQLITE, container: DB_ID }
   const foreign = fakeEngine(t, TMPFS_SQLITE, port, { snapshot: sqliteImage() })
   const h2 = harness(t, foreign, foreignLive)
-  assert.deepEqual(await h2.router.portFor('run-x', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE), {
-    kind: 'unavailable',
-    reason: 'sqlite_tmpfs_unshareable',
-  })
+  assert.deepEqual(
+    await h2.router.portFor('run-x', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    {
+      kind: 'unavailable',
+      reason: 'sqlite_tmpfs_unshareable',
+    },
+  )
   assert.ok(!foreign.calls.some(a => a[0] === 'exec' && a[2] === 'base64'))
 
   // No env value names the live file AND a primary mount shares its dir: `db_env_unrewritable` before any stream.
@@ -971,10 +1005,13 @@ test('attach fork (SQLite staged) fails closed: truncated stream, foreign contai
     { snapshot: sqliteImage() },
   )
   const h3 = harness(t, unnamed, LIVE_SQLITE)
-  assert.deepEqual(await h3.router.portFor('run-n', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE), {
-    kind: 'unavailable',
-    reason: 'db_env_unrewritable',
-  })
+  assert.deepEqual(
+    await h3.router.portFor('run-n', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    {
+      kind: 'unavailable',
+      reason: 'db_env_unrewritable',
+    },
+  )
   assert.ok(!unnamed.calls.some(a => a[0] === 'exec' && a[2] === 'base64'))
   assert.deepEqual(stagedDirs(h3.stateDir), [])
 })
@@ -992,7 +1029,9 @@ test('attach fork (SQLite, code-configured path): the staged file is bind-mounte
     snapshot: sqliteImage(),
   })
   const h = harness(t, engine, LIVE_SQLITE)
-  const outcome = await h.router.portFor('run-exact', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor('run-exact', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   const run = engine.calls.find(a => a[0] === 'run')
@@ -1049,7 +1088,9 @@ test('attach fork (multi-DB Postgres): each server forks onto its own clone; a m
   const port = await healthServer(t)
   const one = fakeEngine(t, PG_SHAPE, port)
   const h1 = harness(t, one, [OTHER_PG, LIVE_PG])
-  const forked = await h1.router.portFor('run-m1', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const forked = await h1.router
+    .portFor('run-m1', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(forked.kind, 'forked', JSON.stringify(forked))
   if (forked.kind !== 'forked') return
   const run = forkRunOf(one.calls)
@@ -1068,7 +1109,9 @@ test('attach fork (multi-DB Postgres): each server forks onto its own clone; a m
   const twin: DbConnection = { ...LIVE_PG, container: 'f'.repeat(64) }
   const both = fakeEngine(t, PG_SHAPE, port)
   const h2 = harness(t, both, [LIVE_PG, twin])
-  const forked2 = await h2.router.portFor('run-m2', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const forked2 = await h2.router
+    .portFor('run-m2', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(forked2.kind, 'forked', JSON.stringify(forked2))
   assert.equal(both.pg.clones.length, 2)
   assert.deepEqual(
@@ -1080,7 +1123,9 @@ test('attach fork (multi-DB Postgres): each server forks onto its own clone; a m
   const mixed = fakeEngine(t, PG_SHAPE, port)
   const h4 = harness(t, mixed, [LIVE_PG, LIVE_SQLITE])
   assert.deepEqual(
-    bareRefusal(await h4.router.portFor('run-m4', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE)),
+    bareRefusal(
+      await h4.router.portFor('run-m4', ORIGIN).fork(AbortSignal.timeout(2_000), FRESH_STATE),
+    ),
     {
       kind: 'unavailable',
       reason: 'db_discovery_incomplete', // the server's container is no attested compose service

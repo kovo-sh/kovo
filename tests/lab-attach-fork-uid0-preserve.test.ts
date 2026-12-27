@@ -113,7 +113,9 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     env: {},
   }
   const router = hostAttachForks(deps)
-  const outcome = await router.portFor('run-user', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await router
+    .portFor('run-user', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   await router.disposeRun('run-user')
   const run = calls.find(
     a => a[0] === 'run' && flagValues(a, '--name').some(n => n.startsWith('kovo-lab-fork-')),

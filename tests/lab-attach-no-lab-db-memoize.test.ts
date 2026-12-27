@@ -34,7 +34,8 @@ describe('settled "no database" of an attached stack', { concurrency: true }, ()
 
   test('an unchanged topology is discovered once, however many forks ask', async t => {
     const h = attached(t, STATELESS)
-    for (let i = 0; i < 6; i += 1) assert.deepEqual(await h.port.fork(t.signal, FRESH_STATE), REFUSED)
+    for (let i = 0; i < 6; i += 1)
+      assert.deepEqual(await h.port.fork(t.signal, FRESH_STATE), REFUSED)
     assertNoDb(await h.port.forkability(t.signal))
     assert.equal(h.state.discoveries, 1)
     // Neither the engine's listing order nor a container of another stack is a change of this one.

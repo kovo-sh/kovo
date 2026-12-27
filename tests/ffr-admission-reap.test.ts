@@ -25,7 +25,10 @@ import type {
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { reapForkClones } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
-import { stopForkIsolation, forkVolumeIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import {
+  stopForkIsolation,
+  forkVolumeIo,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { writerFreeVolumes } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
@@ -123,14 +126,11 @@ function engineOf(t: TestContext, ...containers: readonly FakeContainer[]) {
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const mountCache = new LabForkMountCache()
   const admit = () =>
-    admitIsolatedFork(
-      hostForkIo({ docker, exec, supervisor }),
-      {
-        ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
-        ...{ primaryMounts: WEB.mounts, replacedMounts: [], mountCache, signal: signal() },
-        externalBridgePeerIds: new Set<string>(),
-      },
-    )
+    admitIsolatedFork(hostForkIo({ docker, exec, supervisor }), {
+      ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
+      ...{ primaryMounts: WEB.mounts, replacedMounts: [], mountCache, signal: signal() },
+      externalBridgePeerIds: new Set<string>(),
+    })
   /** The argvs since the last drain. */
   const drain = (): string[][] => {
     const drained = calls

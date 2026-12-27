@@ -10,9 +10,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
-import {
-  discoverAttachLiveDbs,
-} from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { discoverAttachLiveDbs } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
 import type { ShimContainer, ShimTopology } from './sealed-egress-docker-shim.ts'

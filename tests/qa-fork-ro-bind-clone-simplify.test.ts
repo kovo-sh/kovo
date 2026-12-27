@@ -133,7 +133,12 @@ test('an engine-socket bind is the typed clone refusal: no helper ever mounts it
   const mounts = [{ kind: 'bind', source: sock, target: sock, readOnly: true }] as const
   const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
   await assert.rejects(
-    cloneForkAppMounts(forkVolumeIo(h.io), { ...app, mounts, mountCache: h.input.mountCache }, [], signal()),
+    cloneForkAppMounts(
+      forkVolumeIo(h.io),
+      { ...app, mounts, mountCache: h.input.mountCache },
+      [],
+      signal(),
+    ),
     (err: unknown) =>
       err instanceof LabVolumeCloneError && /container-engine socket/.test(err.message),
   )
