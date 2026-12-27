@@ -229,21 +229,28 @@ test('R3-05 review: confirm-direction traversal differential ignores HTML charac
     hasTraversalOrSeparatorDifferential(ctlQuery, prbQueryEntity, 'any_component'),
     false,
   )
-  // Genuine wire-level encodings still confirm.
-  for (const wireTraversal of ['../archive', 'archive%2f2026', 'archive\\u002f2026']) {
+  // Genuine wire-level traversal still confirms, however its dots and separators are encoded.
+  // c60-f24963b2a1: a separator with no `..`, encoded or not, only names a nested folder.
+  for (const [folder, expected] of [
+    ['../archive', true],
+    ['..%2farchive', true],
+    ['%2e%2e%2farchive', true],
+    ['\\u002e\\u002e\\u002farchive', true],
+    ['．．/archive', true],
+    ['archive/2026', false],
+    ['archive\\2026', false],
+    ['archive%2f2026', false],
+    ['archive\\u002f2026', false],
+  ] as const) {
     const prb = normalizeRequestCarrier({
       pathAndQuery: '/api/presign',
-      requestJson: { folder: wireTraversal },
+      requestJson: { folder },
     })
-    assert.equal(
-      hasTraversalOrSeparatorDifferential(ctlJson, prb, 'single_param'),
-      true,
-      wireTraversal,
-    )
-    assert.equal(
-      hasTraversalOrSeparatorDifferential(ctlJson, prb, 'any_component'),
-      true,
-      wireTraversal,
-    )
+    for (const mode of ['single_param', 'any_component'] as const)
+      assert.equal(
+        hasTraversalOrSeparatorDifferential(ctlJson, prb, mode),
+        expected,
+        `${mode}: ${folder}`,
+      )
   }
 })
