@@ -1,7 +1,10 @@
 /**
- * One durable `fork_launch.settled` run event per fork launch (`layer: orchestration`): how it ended and how long each
- * stage took, from the lab's `lab.fork.launch_settled` channel. `forkId` joins it to the `fork_checkout.settled` event of
- * the checkout it served; a standby nobody took has none.
+ * The run's durable record of how its forks came up (`layer: orchestration`): one `fork_launch.settled` event per fork
+ * launch, from the lab's `lab.fork.launch_settled` channel, with how it ended and how long each stage took. `forkId` joins
+ * it to the `fork_checkout.settled` event of the checkout it served; a standby nobody took has none.
+ *
+ * The VM snapshot path adds one event per captured template, per served clone, and one when the run falls back to cold
+ * Docker boots, each under its channel's own name.
  */
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import {
@@ -9,25 +12,84 @@ import {
   type ForkLaunchSettled,
 } from '../runtime/lab/lab-fork-launch-pipeline.ts'
 
-/** Record `runId`'s launches until the answered function is called. */
+const VM_TEMPLATE_CAPTURED = 'lab.fork.vm_template_captured'
+const VM_CLONE_SERVED = 'lab.fork.vm_clone_served'
+const SNAPSHOT_COLD_DOCKER_ONLY = 'lab.fork.snapshot_cold_docker_only'
+
+// What each VM snapshot channel's one publisher sends.
+type VmTemplateCaptured = {
+  readonly runId: string
+  readonly templateId: string
+  readonly storage: string
+  readonly ramBytes: number
+  readonly captureMs: number
+}
+type VmCloneServed = {
+  readonly runId: string
+  readonly forkId: string
+  readonly templateId: string
+  readonly restoreMs: number
+}
+type SnapshotColdDockerOnly = { readonly runId: string; readonly detail: string }
+
+/** Record `runId`'s launches and VM snapshot steps until the answered function is called. */
 export function recordRunForkLaunches(
   runId: string,
   event: (kind: string, message: string, detail: Record<string, unknown>) => void,
 ): () => void {
-  const onSettled = (message: unknown): void => {
-    const launch = message as ForkLaunchSettled // the channel's one publisher
-    if (launch.runId !== runId) return
-    const { forkId, mode, backend, outcome, launchMs } = launch
-    const phases = launch.phases.map(({ phase, startMs, ms }) => ({ phase, startMs, ms }))
-    try {
-      const detail = { forkId, mode, backend, outcome, launchMs, phases }
-      event('fork_launch.settled', 'Fork launch settled.', detail)
-    } catch (err) {
-      // A throwing subscriber would end the process; the store may already be closed.
-      const why = err instanceof Error ? err.message : String(err)
-      console.warn(`[run-fork-launch-log] fork_launch.settled event dropped: ${why}`)
+  /** Write each of the run's messages on `channel` as one `kind` event; answers its unsubscribe. */
+  const record = <M extends { readonly runId: string }>(
+    channel: string,
+    kind: string,
+    text: string,
+    detailOf: (message: M) => Record<string, unknown>,
+  ): (() => void) => {
+    const onMessage = (raw: unknown): void => {
+      const message = raw as M // the channel's one publisher
+      if (message.runId !== runId) return
+      try {
+        event(kind, text, detailOf(message))
+      } catch (err) {
+        // A throwing subscriber would end the process; the store may already be closed.
+        const why = err instanceof Error ? err.message : String(err)
+        console.warn(`[run-fork-launch-log] ${kind} event dropped: ${why}`)
+      }
     }
+    subscribe(channel, onMessage)
+    return () => void unsubscribe(channel, onMessage)
   }
-  subscribe(FORK_LAUNCH_SETTLED, onSettled)
-  return () => void unsubscribe(FORK_LAUNCH_SETTLED, onSettled)
+  const stops = [
+    record<ForkLaunchSettled>(
+      FORK_LAUNCH_SETTLED,
+      'fork_launch.settled',
+      'Fork launch settled.',
+      ({ forkId, mode, backend, outcome, launchMs, phases }) => ({
+        ...{ forkId, mode, backend, outcome, launchMs },
+        phases: phases.map(({ phase, startMs, ms }) => ({ phase, startMs, ms })),
+      }),
+    ),
+    record<VmTemplateCaptured>(
+      VM_TEMPLATE_CAPTURED,
+      VM_TEMPLATE_CAPTURED,
+      'VM template captured.',
+      ({ templateId, storage, ramBytes, captureMs }) => ({
+        ...{ templateId, storage, ramBytes, captureMs },
+      }),
+    ),
+    record<VmCloneServed>(
+      VM_CLONE_SERVED,
+      VM_CLONE_SERVED,
+      'VM clone served.',
+      ({ forkId, templateId, restoreMs }) => ({ forkId, templateId, restoreMs }),
+    ),
+    record<SnapshotColdDockerOnly>(
+      SNAPSHOT_COLD_DOCKER_ONLY,
+      SNAPSHOT_COLD_DOCKER_ONLY,
+      'VM snapshot fallback to cold Docker.',
+      ({ detail }) => ({ reason: detail, detail }),
+    ),
+  ]
+  return () => {
+    for (const stop of stops) stop()
+  }
 }

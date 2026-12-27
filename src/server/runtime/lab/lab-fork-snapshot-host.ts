@@ -158,15 +158,17 @@ export async function eligibleOn(
 
 /**
  * The snapshots of a host whose artifacts are in `kovoHome`, for the runs whose relays `relays` finds. The host is probed
- * once, for the first run that forks, whoever looks its relays up.
+ * (and a named home read) once, for the first run that forks, whoever looks its relays up.
  */
-export function hostForkSnapshots(kovoHome: string): (relays: RunRelayLookup) => ForkSnapshots {
+export function hostForkSnapshots(
+  kovoHome: string | (() => string),
+): (relays: RunRelayLookup) => ForkSnapshots {
   let probed: ReturnType<typeof probeCloningHost> | null = null
   return relays => ({
     engine: VM_SNAPSHOT_ENGINE,
     eligibilityOf: async candidate => {
-      probed ??= probeCloningHost(kovoHome).catch((err: unknown) =>
-        cold(`probe: ${errorText(err)}`),
+      probed ??= probeCloningHost(typeof kovoHome === 'string' ? kovoHome : kovoHome()).catch(
+        (err: unknown) => cold(`probe: ${errorText(err)}`),
       )
       const host = await probed
       return host.kind === 'cold_docker_only' ? host : eligibleOn(host, candidate, relays)
@@ -174,4 +176,4 @@ export function hostForkSnapshots(kovoHome: string): (relays: RunRelayLookup) =>
   })
 }
 
-export const HOST_FORK_SNAPSHOTS = hostForkSnapshots(join(homedir(), '.kovo'))
+export const HOST_FORK_SNAPSHOTS = hostForkSnapshots(() => join(homedir(), '.kovo'))

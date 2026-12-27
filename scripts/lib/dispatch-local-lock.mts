@@ -1,11 +1,11 @@
 /**
  * NO-DEVBOX-WORK a: a compute-pool registry that parks `local` (`disabled: true`, or no `local` entry) is a hard
- * lock for scripts/kovo-dispatch.mjs. `--pool local`, `KOVO_POOL_OFF=1` / CI (both resolve to pool `local`), and any
+ * lock for scripts/kovo-dispatch.mjs. `--pool local`, `KOVO_POOL_OFF=1` (resolves to pool `local`), and any
  * job whose placement resolves to local-only (a dirty resume, a `--target-mirror` / `--audit-branch` mirror, a local
  * CLI pin) fail closed with LOCAL_POOL_DISABLED (exit 2) before any lease, lock, or worker exists.
  *
  * The registry alone decides, through post-job-remote-offload `isLocalNodeDisabled` (the one owner of that answer),
- * read with the pool-off env stripped so `KOVO_POOL_OFF=1` / `CI` can never re-open a parked `local`. The only
+ * read with the pool-off env stripped so `KOVO_POOL_OFF=1` can never re-open a parked `local`. The only
  * opening is the human emergency env `KOVO_ALLOW_DEVBOX_LOCAL_EMERGENCY=1`: no CLI flag reaches it.
  */
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
@@ -29,7 +29,7 @@ export function readLocalPoolLock(
   parked: (registryEnv: Record<string, string | undefined>) => boolean = e =>
     isLocalNodeDisabled(undefined, e),
 ): LocalPoolLock {
-  if (!parked({ ...env, KOVO_POOL_OFF: undefined, CI: undefined })) return { kind: 'open' }
+  if (!parked({ ...env, KOVO_POOL_OFF: undefined })) return { kind: 'open' }
   return env[LOCAL_EMERGENCY_ENV] === '1' ? { kind: 'emergency' } : { kind: 'locked' }
 }
 

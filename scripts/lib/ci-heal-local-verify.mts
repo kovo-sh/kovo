@@ -582,7 +582,7 @@ const HEAL_VERIFY_RESULT_MARKER = 'KOVO_HEAL_VERIFY_RESULT'
 const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
 
 /**
- * Where heal verification runs its test commands. `local`: this host (pool off / CI, or the registry enables
+ * Where heal verification runs its test commands. `local`: this host (pool off, or the registry enables
  * `local`). `remote`: a pool node picked off `local` (`pick --exclude-node local`), each command run there at the run
  * head through `pool-scheduler.mjs remote-exec`; `transportTimeoutMs` bounds the bundle-ship / ssh round trip on top
  * of the command's own budget, and `env` is the scheduler env whose lease ledger holds the pick's lease.
@@ -599,7 +599,7 @@ export type HealPlacement =
 type Placed = Exclude<HealPlacement, { kind: 'unplaced' }>
 
 /**
- * The pool registry alone decides (post-job-remote-offload `isLocalNodeDisabled`; `KOVO_POOL_OFF=1` / CI keep this
+ * The pool registry alone decides (post-job-remote-offload `isLocalNodeDisabled`; `KOVO_POOL_OFF=1` keeps this
  * host). Under the `node --test` runner only an explicit KOVO_COMPUTE_POOL decides, so a test never reads the
  * operator's registry. A malformed registry is `unplaced`: fail closed, never a guessed local run.
  */

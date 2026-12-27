@@ -4,8 +4,9 @@
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode (checkpoint
  *     resets re-deliver the brief verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
- *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
- *     no lens, lane or class cue and no Turn-0 fan-out imperative, only the timing fact that initial spawns made before
+ *     run-shared wire index. The Root owns the full loop (read, explore, prove) and is
+ *     told to fan out over disjoint unvisited areas before its own deep-dives; how many workers and which areas stay
+ *     its judgment (no lens, lane, class cue or worker count), beside the timing fact that initial spawns made before
  *     the first `kovo-run` overlap the host's fork prewarm. On a `--focus-report` run 2 factual lines name the
  *     staged report doc; on a dev-only
  *     `--focus-endpoint` run 1 line naming the operator endpoints to explore and verify first.
@@ -96,8 +97,9 @@ function planePointersLine(mode: TargetMode): string {
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
-      'target with kovo-run, and prove each differential with a kovo.prove script; spawn_worker delegates an ' +
-      'independent source area, route family or role to a parallel sub-worker while you investigate another, ' +
+      'target with kovo-run, and prove each differential with a kovo.prove script. Fan-out over disjoint ' +
+      'unvisited areas comes before your own deep-dives: spawn_worker delegates an independent source area, route ' +
+      'family or role to a parallel sub-worker while you investigate another, ' +
       'wait_for_workers joins its report, message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children minus the ` +

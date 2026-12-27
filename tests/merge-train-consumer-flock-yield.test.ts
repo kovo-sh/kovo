@@ -44,6 +44,8 @@ function fixture(t: TestContext) {
     KOVO_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(dir, 'tmp'),
+    // No real worker: without a registry of its own the drain probes the default pool over ssh.
+    KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }),
     KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
     KOVO_MERGE_NO_PUSH: '1',
     GIT_CONFIG_GLOBAL: '/dev/null',
