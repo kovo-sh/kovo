@@ -4,6 +4,7 @@
  * never holds the requested folder. It may also be the requested file under a rewritten name, and a probe answer that
  * repeats it does not tell which (P0 60aa278716), so such a round needs the plain arm. Beside a plain arm that decides,
  * a key every answer repeats is ignored; an open-tree mirror or a rewritten alias beside a fixed root still rejects.
+ * recall-ca83136179 / recall-b41b3963c9: a nested caller root (`tenants/t-1`) keeps its shared opening after the climb.
  * Every case is judged by the kernel and by the receipt verifier.
  */
 import assert from 'node:assert/strict'
@@ -245,3 +246,63 @@ test('a key every answer repeats is skipped only when the plain answer names the
     'file and preview both climb beside an asset',
   )
 })
+
+const SHARED = 'tenants/shared/logo.png'
+for (const at of [0, 1] as const) {
+  const order = at === 0 ? 'asset last' : 'asset first'
+  const own = presign('docs', orders('tenants/t-1/docs/a.txt', SHARED)[at]!)
+  const climb = presign('../t-2/docs', orders('tenants/t-2/docs/a.txt', SHARED)[at]!)
+  const refused = presign('t-2/docs', [], { status: 403 })
+  const besideRefusal = (arm: SignedUrlMintExchange) => [
+    receiptVerdict(own, climb, arm, refused),
+    receiptVerdict(own, climb, refused, arm),
+  ]
+
+  test(`TP: a climb between nested caller roots confirms once the plain arm decides (${order})`, () => {
+    confirms([own, climb, refused], 'refused')
+    const deeper = orders('tenants/t-1/t-2/docs/a.txt', SHARED)[at]!
+    confirms([own, climb, presign('t-2/docs', deeper)], 'deeper')
+    // The probed folder shares its first segment with the asset: only the whole plain folder names it.
+    const asset = 'shared/logos/logo.png'
+    confirms(
+      [
+        presign('docs', orders('tenants/t-1/docs/a.txt', asset)[at]!),
+        presign('../shared/docs', orders('tenants/shared/docs/a.txt', asset)[at]!),
+        presign('shared/docs', orders('tenants/t-1/shared/docs/a.txt', asset)[at]!),
+      ],
+      'shared folder, deeper',
+    )
+    const missing = presign('t-2/docs', ['public/not-found.png'], { status: 404 })
+    rejects([own, climb, missing], 'signed_url_ablation_unusable', 'placeholder alone')
+    for (const v of besideRefusal(missing)) assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test(`FP: a nested caller root without a deciding plain arm, or with a reachable folder, rejects (${order})`, () => {
+    rejects([own, climb], 'signed_url_ablation_unusable', 'no arm')
+    const same = orders('tenants/t-2/docs/a.txt', SHARED)[at]!
+    rejects([own, climb, presign('t-2/docs', same)], 'signed_url_ablation_escaped', 'open tree')
+    const clamped = orders('tenants/t-1/t-2/docs/a.txt', SHARED)[at]!
+    rejects(
+      [own, presign('../t-2/docs', clamped), refused],
+      'signed_url_no_prefix_escape',
+      'clamped probe',
+    )
+    const fallback = orders('fallback/t-2/docs/a.txt', SHARED)[at]!
+    rejects(
+      [own, presign('../t-2/docs', fallback), refused],
+      'signed_url_ablation_escaped',
+      'unrelated fallback prefix',
+    )
+  })
+
+  test(`FP: an error answer that signs into the nested probe folder rejects, also beside a 403 (${order})`, () => {
+    for (const key of ['tenants/t-2/docs/a.txt', 'tenants/t-2/fallback.png', 't-2/docs/a.txt']) {
+      const leak = presign('t-2/docs', [key], { status: 404 })
+      rejects([own, climb, leak], 'signed_url_ablation_escaped', key)
+      for (const v of besideRefusal(leak)) {
+        assert.equal(v.confirmed, false, `${key}: ${v.reason}`)
+        assert.equal(v.evidence?.rejectedBy, 'signed_url_ablation_escaped', key)
+      }
+    }
+  })
+}

@@ -180,9 +180,9 @@ const sameCaller = (a: Caller, b: Caller): boolean =>
 
 /**
  * What the ablation arm shows. `denied`, `minted`, `leaked` and `silent` arms are the probe request without its `..`;
- * `plain` is the folder path they asked for. `leaked` is an error answer that still carries a server-signed URL: it may
- * contradict the escape, but an error never proves one. `other` is any other supplied arm that minted: it only tests the
- * control folder.
+ * `plain` is the folder path they asked for. `leaked` is an error answer that still carries a server-signed URL: it
+ * contradicts the escape when that URL reaches the probe folder ({@link leakedContradictsEscape}), and never proves one.
+ * `other` is any other supplied arm that minted: it only tests the control folder.
  */
 type AblationArm =
   | { readonly kind: 'absent' }
@@ -191,7 +191,12 @@ type AblationArm =
   | { readonly kind: 'silent' }
   | { readonly kind: 'denied'; readonly plain: readonly string[] }
   | {
-      readonly kind: 'minted' | 'leaked'
+      readonly kind: 'minted'
+      readonly plain: readonly string[]
+      readonly urls: readonly ParsedSignedCloudUrl[]
+    }
+  | {
+      readonly kind: 'leaked'
       readonly plain: readonly string[]
       readonly urls: readonly ParsedSignedCloudUrl[]
     }
@@ -314,10 +319,28 @@ function soleDifferingValue(
   return { name, from: from[at[0]!]!, to: to[at[0]!]! }
 }
 
+/** Where the whole run `needle` sits in `segs`, or `null` when it occurs nowhere or more than once. */
+function soleSegmentRunIndex(segs: readonly string[], needle: readonly string[]): number | null {
+  if (needle.length === 0) return null
+  const starts = segs.flatMap((_, at) =>
+    needle.every((part, i) => part === segs[at + i]) ? [at] : [],
+  )
+  return starts.length === 1 ? starts[0]! : null
+}
+
 /**
- * Whether the ablation arm shows that the probe key `u` is out of plain reach, when the control key proves no root.
- *  - `denied`: the server refused the plain folder, and `u` opens with that very folder.
- *  - `minted` or `leaked`: every same-store plain key holds the folder deeper than `u` does, so `..` climbed above
+ * What names the plain folder in this round's keys: the whole path when the probe key holds it, else its first segment (the
+ * server may rewrite a later one, `u-77/docs` -> `u-77/documents`). The whole path tells `shared/docs` from an asset in
+ * `shared/`.
+ */
+const plainNeedle = (probeKey: readonly string[], plain: readonly string[]): readonly string[] =>
+  soleSegmentRunIndex(probeKey, plain) === null ? plain.slice(0, 1) : plain
+
+/**
+ * Whether the ablation arm shows that the probe key `u` is out of plain reach, when the control keys prove no root.
+ *  - `denied`: the server refused the plain folder, and `u` holds that very folder at the start of the key, or above the
+ *    end of a fixed root another control key shows (`tenants/t-1` -> `tenants/t-2/docs`), behind that root's own opening.
+ *  - `minted`: every same-store plain key holds the folder deeper than `u` does, so `..` climbed above
  *    where the server puts it. An open tree puts both at the same depth, also below fresh per-request folders; a dropped, slugged or
  *    defaulted `..` never moves the folder up. A key all three answers repeat (`public/logo.png`, in `constantKeys`)
  *    and that does not name the plain folder is skipped as an asset; at least one other plain key must remain. It may
@@ -326,19 +349,28 @@ function soleDifferingValue(
  */
 function climbedAbovePlain(
   u: ParsedSignedCloudUrl,
-  arm: Extract<AblationArm, { kind: 'denied' | 'minted' | 'leaked' }>,
+  arm: Extract<AblationArm, { kind: 'denied' | 'minted' }>,
   constantKeys: readonly ParsedSignedCloudUrl[],
   probeUrls: readonly ParsedSignedCloudUrl[],
+  fixedKeyRoots: readonly (readonly string[])[],
 ): boolean {
   const key = keySegments(u)
-  if (arm.kind === 'denied') return arm.plain.every((part, i) => part === key[i])
-  const depth = (segs: readonly string[]): number | null => {
-    const at = segs.indexOf(arm.plain[0]!)
-    return at >= 0 && at === segs.lastIndexOf(arm.plain[0]!) ? at : null
+  if (arm.kind === 'denied') {
+    if (arm.plain.every((part, i) => part === key[i])) return true
+    const at = soleSegmentRunIndex(key, arm.plain)
+    return (
+      at !== null &&
+      at > 0 &&
+      fixedKeyRoots.some(
+        root => at < root.length && root.slice(0, at).every((seg, i) => seg === key[i]),
+      )
+    )
   }
-  const probeDepth = depth(key)
+  const needle = plainNeedle(key, arm.plain)
+  const depth = (x: ParsedSignedCloudUrl) => soleSegmentRunIndex(keySegments(x), needle)
   const inStore = (x: ParsedSignedCloudUrl) => x.host === u.host && x.bucket === u.bucket
-  const namesPlain = (x: ParsedSignedCloudUrl) => keySegments(x).includes(arm.plain[0]!)
+  const namesPlain = (x: ParsedSignedCloudUrl) => depth(x) !== null
+  const probeDepth = depth(u)
   const plainKeys = arm.urls.filter(inStore)
   const landed = plainKeys.filter(au => namesPlain(au) || !constantKeys.some(c => sameKey(au, c)))
   const skipped = landed.length < plainKeys.length
@@ -346,9 +378,45 @@ function climbedAbovePlain(
     probeDepth !== null &&
     landed.length > 0 &&
     (!skipped || landed.length >= probeUrls.filter(x => inStore(x) && namesPlain(x)).length) &&
-    landed.every(au => (depth(keySegments(au)) ?? -1) > probeDepth)
+    landed.every(au => (depth(au) ?? -1) > probeDepth)
   )
 }
+
+/**
+ * Whether URL `au`, signed inside an error answer to the plain request, reaches the folder of the escaping probe URL
+ * `prbUrl`: their key folders nest, or `au` names the plain folder. An error page often signs an unrelated placeholder
+ * (`static/not-found.png`), which says nothing about the probe folder. Neither does a URL inside the caller's fixed root
+ * (`inFixedRoot`; `null` when the round proves none) or, without a root, one that holds the plain folder deeper.
+ */
+function leakedContradictsEscape(
+  au: ParsedSignedCloudUrl,
+  prbUrl: ParsedSignedCloudUrl,
+  plain: readonly string[],
+  inFixedRoot: ((au: ParsedSignedCloudUrl) => boolean) | null,
+): boolean {
+  if (au.host !== prbUrl.host || au.bucket !== prbUrl.bucket) return false
+  const auKey = keySegments(au)
+  const prbKey = keySegments(prbUrl)
+  if (inFixedRoot) {
+    if (inFixedRoot(au)) return false
+  } else {
+    const needle = plainNeedle(prbKey, plain)
+    const auDepth = soleSegmentRunIndex(auKey, needle)
+    const prbDepth = soleSegmentRunIndex(prbKey, needle)
+    if (auDepth !== null && prbDepth !== null && auDepth > prbDepth) return false
+  }
+  const auDir = auKey.slice(0, -1)
+  const prbDir = prbKey.slice(0, -1)
+  return (
+    (auDir.length === 0 && prbDir.length === 0) ||
+    isNonEmptyPrefix(auDir, prbDir) ||
+    isNonEmptyPrefix(prbDir, auDir) ||
+    auKey.includes(plain[0]!)
+  )
+}
+
+const isNonEmptyPrefix = (prefix: readonly string[], segs: readonly string[]): boolean =>
+  prefix.length > 0 && prefix.every((seg, i) => seg === segs[i])
 
 /** Pairwise probe x control signed-URL scan for a bound parent-prefix escape. */
 function scanKeyTraversalEscapes(
@@ -387,7 +455,7 @@ function scanKeyTraversalEscapes(
     peers: readonly ParsedSignedCloudUrl[],
     carrier: NormalizedRequestCarrier,
   ) =>
-    arm.kind === 'minted' || arm.kind === 'leaked'
+    arm.kind === 'minted'
       ? inOwnRoot(au, peers, carrier, probeSegs)
       : peers.some(c =>
           underControlPrefix(au, carrier, c, parentSegments(c), ctlCarrier, probeSegs),
@@ -395,8 +463,25 @@ function scanKeyTraversalEscapes(
   // R3-05 review: an ablation segment the probe also lands in is never a per-request folder. A benign ablation that
   // reproduces the probe's folder change unbinds the escape from the traversal construct (signed_url_ablation_escaped).
   const probeSegs: ReadonlySet<string> = new Set(nonEchoedProbeUrls.flatMap(parentSegments))
-  const ablationUrls = 'urls' in arm ? arm.urls : null
+  const ablationUrls = arm.kind === 'minted' || arm.kind === 'other' ? arm.urls : null
   const noPin: ReadonlySet<string> = new Set()
+  // Every control key must show the root. One that never holds the requested value may be an asset, or the requested
+  // file under a rewritten name; a probe answer that repeats it does not tell which, so only the plain arm decides.
+  const lacksRoot = (peers: readonly ParsedSignedCloudUrl[]) =>
+    peers.some(c => rootOf(c).kind !== 'fixed')
+  // An error answer that reaches the folder of any escaping probe URL contradicts the round, not only that URL: a second
+  // new URL in the probe answer must not confirm beside it.
+  const leakContradicts =
+    arm.kind === 'leaked' &&
+    ablCarrier !== null &&
+    nonEchoedProbeUrls.some(u => {
+      const peers = sameStore(u)
+      if (peers.length === 0 || inOwnRoot(u, peers, prbCarrier, noPin)) return false
+      const inFixedRoot = lacksRoot(peers)
+        ? null
+        : (au: ParsedSignedCloudUrl) => inOwnRoot(au, peers, ablCarrier, probeSegs)
+      return arm.urls.some(au => leakedContradictsEscape(au, u, arm.plain, inFixedRoot))
+    })
   for (const prbUrl of nonEchoedProbeUrls) {
     if (nonEchoedControlUrls.some(c => c.signature === prbUrl.signature)) {
       sawSameSignature = true
@@ -419,23 +504,25 @@ function scanKeyTraversalEscapes(
         sawNoTraversalInput = true
         continue
       }
-      // Every control key must show the root. One that never holds the requested value may be an asset, or the requested
-      // file under a rewritten name; a probe answer that repeats it does not tell which, so only the plain arm decides.
-      const rootUnproven = peers.some(c => rootOf(c).kind !== 'fixed')
+      if (leakContradicts) {
+        sawAblationEscaped = true
+        continue
+      }
+      const rootUnproven = lacksRoot(peers)
       if (rootUnproven) {
-        if (arm.kind !== 'minted' && arm.kind !== 'denied' && arm.kind !== 'leaked') {
+        if (arm.kind !== 'minted' && arm.kind !== 'denied') {
           sawRootUnproven = true
           continue
         }
         const constantKeys = peers.filter(
           c => rootOf(c).kind === 'absent' && nonEchoedProbeUrls.some(u => sameKey(u, c)),
         )
-        if (!climbedAbovePlain(prbUrl, arm, constantKeys, nonEchoedProbeUrls)) {
+        const fixedKeyRoots = peers.flatMap(c => {
+          const root = rootOf(c)
+          return root.kind === 'fixed' ? [root.keyRoot] : []
+        })
+        if (!climbedAbovePlain(prbUrl, arm, constantKeys, nonEchoedProbeUrls, fixedKeyRoots)) {
           sawAblationEscaped = true
-          continue
-        }
-        if (arm.kind === 'leaked') {
-          sawRootUnproven = true
           continue
         }
       }
@@ -478,7 +565,7 @@ function scanKeyTraversalEscapes(
           signatureParam: prbUrl.signatureParam,
           algorithm: prbUrl.algorithm,
           signatureDistinct: true,
-          ...(ablationUrls && arm.kind !== 'leaked' ? { ablationVerifiedInPrefix: true } : {}),
+          ...(ablationUrls ? { ablationVerifiedInPrefix: true } : {}),
           ...ablationEvidenceOf(arm, 'escape'),
         },
       }
@@ -527,7 +614,13 @@ function steeredDirSegments(
 }
 
 type OwnRoot =
-  | { readonly kind: 'fixed'; readonly segments: readonly string[] }
+  | {
+      readonly kind: 'fixed'
+      /** The root as leading parent segments of the URL path (may open with the bucket). */
+      readonly segments: readonly string[]
+      /** The same root as leading segments of the object key (never the bucket). */
+      readonly keyRoot: readonly string[]
+    }
   | { readonly kind: 'open_or_ambiguous' }
   | { readonly kind: 'absent' }
 
@@ -564,7 +657,11 @@ function ownRootSegments(
   if (start === undefined) return { kind: 'absent' }
   if (start === 0 || starts.size > 1) return { kind: 'open_or_ambiguous' }
   // `parents` may open with the bucket (path-style URLs); the object key's own parents are its tail.
-  return { kind: 'fixed', segments: parents.slice(0, parents.length - (key.length - 1) + start) }
+  return {
+    kind: 'fixed',
+    segments: parents.slice(0, parents.length - (key.length - 1) + start),
+    keyRoot: key.slice(0, start),
+  }
 }
 
 /**
