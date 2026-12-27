@@ -43,7 +43,7 @@ const READS: Readonly<Record<string, PinnedRead>> = {
   readRunEvidence: inSrc(`${ORCHESTRATION}/run-session-close.ts#closeRunSession`),
   settleWitnessEffect: inSrc(
     `${REVIEW}/thin-wire-effect.ts#thinWireEffectOf`,
-    `${REVIEW}/unified-intake.ts#decideLead`,
+    `${REVIEW}/unified-intake.ts#chooseWitness`,
   ),
   statePollutionOf: inSrc(
     `${LEADS}/run-wire-dominance.ts#withRunDominance`,
