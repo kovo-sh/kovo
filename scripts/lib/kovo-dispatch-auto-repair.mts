@@ -1,6 +1,6 @@
 /**
  * kovo-dispatch hot-resume merge repair (`--auto-repair <N>`): the attempt loop of one merge-failed row
- * (`runAutoRepair`), the rebase it starts from and the re-dispatch pool. `repairMergeFailedRow` (kovo-dispatch-dag.mjs)
+ * (`runAutoRepair`), the rebase it starts from and the re-dispatch pool. `repairMergeFailedRow` (kovo-dispatch-dag-repair.mts)
  * wires it to the plan, the landing gate and the repair worker.
  *
  * Auto-repair: a mechanical merge bounce (see `classifyMergeFailure`) rebases `agents/<stream>` onto

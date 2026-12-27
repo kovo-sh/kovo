@@ -134,7 +134,7 @@ const repairBrief = (text: string): { readonly kind: 'brief'; readonly text: str
 })
 
 /**
- * The auto-repair brief as dispatched (kovo-dispatch-dag.mjs `repairMergeFailedRow` redispatch): any repair prompt
+ * The auto-repair brief as dispatched (kovo-dispatch-dag-repair.mts `repairMergeFailedRow` redispatch): any repair prompt
  * (mechanical, bounded, opus-review, escalated) plus the stream's `## Deliverable Check`. The job's own brief section
  * rides verbatim for every stream (deliverable-check-carry.mts; an unreadable original brief escalates, since the
  * repair cannot know its rules). A cutover-shaped stream whose original carried none gets the branch-path manifest over
