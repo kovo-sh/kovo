@@ -276,10 +276,11 @@ function itemPathOf(
 /**
  * `w` is an accepted write naming `readback`'s object: the readback's own REST path, an item path below it that the
  * probe wrote or that names the target's id there ({@link itemPathOf}; never a sub-resource of the object itself), a
- * `DELETE` of the row the probe created, or that id as an argument of the probe's own operation or of a non-REST call
- * (one endpoint names every object). A write to the readback's path under a query neither the readback nor the probe sent
- * may address a sibling, and never names it ({@link sameResource}). The id is `targetId` as the wire spells it ({@link wireTargetId}). A write that adds
- * another row beside the target never names it: the create the probe ran, run again, or a `POST` to the item's collection.
+ * `DELETE` of the row the probe created, or that id as an argument of the probe's own REST endpoint or of a non-REST call
+ * (one endpoint names every object; at another REST path the argument may only refer to it). A REST write under a query
+ * neither the readback nor the probe sent may address a sibling, whatever its path, and never names it
+ * ({@link sameResource}). The id is `targetId` as the wire spells it ({@link wireTargetId}). A write that adds another row
+ * beside the target never names it: the create the probe ran, run again, or a `POST` to the item's collection.
  * A `PUT` that replaced a singleton in place adds none, whatever row id it minted ({@link replacedInPlace}).
  */
 function writesReadbackTarget(
@@ -297,10 +298,12 @@ function writesReadbackTarget(
   if (created !== null && !replacedInPlace(created, readback, probe, before)) return false
   const target = wireTargetId(targetId, probe, readback)
   if (w.transport === 'rest') {
+    const cited = [readback, probe]
+    if (!cited.some(c => sameQueryReading(w.pathAndQuery, c.pathAndQuery))) return false
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const item = target === null ? null : itemPathOf(target, readback, probe)
     if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
-      if (![readback, probe].some(cited => sameResource(w, cited))) return false
+      if (!cited.some(c => sameResource(w, c))) return false
       const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
       return !(w.method === 'POST' && listsItem)
     }
@@ -308,7 +311,7 @@ function writesReadbackTarget(
     if (item !== null && isPrefix(item, at)) return true
     if (deletesCreatedRow(w, readback, probe, before)) return true
   }
-  const byArgument = w.transport !== 'rest' || probesOperation
+  const byArgument = w.transport !== 'rest' || (probesOperation && sameResource(w, probe))
   if (!byArgument || target === null || !w.decodeSucceeded) return false
   return leafSpellings(w.args, target)?.has(target) === true
 }

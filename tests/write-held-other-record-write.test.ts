@@ -5,9 +5,12 @@
  * run again each name another record, so a value dropped beside them still rejects. Synthetic apps only.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import type { CausalSealerPin } from '../scripts/lib/clean-twin-noise-lane.mts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 import { transcriptWriteHeld } from '../src/server/kernel/support/write-held.ts'
 
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
@@ -99,4 +102,49 @@ describe('a row the probe created', () => {
       true,
     )
   })
+})
+
+describe('the id as an argument of a REST write', () => {
+  const item = (text: string) => send('GET', '/api/notes/12', { id: '12', text })
+  const put = (path: string, body: unknown) => send('PUT', path, { ok: true }, body)
+  const edit = [item('old'), put('/api/notes/12', { text: 'mark' }), item('mark')] as const
+
+  test('FP: another item whose body only refers to the target explains nothing', () => {
+    for (const body of [{ parent_id: '12' }, { id: '12', text: 'x' }])
+      assert.equal(held('12', edit, put('/api/notes/80', body), item('old')), false)
+  })
+  test('one endpoint names every object: its own path and query end the window, a sibling query does not', () => {
+    const save = (query: string, id: string, text: string) =>
+      put(`/api/notes/save${query}`, { id, text })
+    const round = [item('old'), save('?env=prod', '12', 'mark'), item('mark')] as const
+    assert.equal(held('12', round, save('?env=prod', '12', 'x'), item('old')), true)
+    assert.equal(held('12', round, save('?env=staging', '12', 'x'), item('old')), false)
+    assert.equal(held('12', round, save('?env=prod', '80', 'x'), item('old')), false)
+  })
+  test('an item below a list readback is a sibling under another query', () => {
+    const list = (text: string) =>
+      send('GET', '/api/notes?env=prod', { items: [{ id: '12', text }] })
+    const at = (query: string) => put(`/api/notes/12${query}`, { text: query === '' ? 'y' : 'x' })
+    const mark = put('/api/notes/12?env=prod', { text: 'mark' })
+    const round = [list('old'), mark, list('mark')] as const
+    assert.equal(held('12', round, at('?env=prod'), list('old')), true)
+    for (const query of ['', '?env=staging'])
+      assert.equal(held('12', round, at(query), list('old')), false, query)
+  })
+})
+
+test('both sealer pins of the recorded counterexample reach their verdict', () => {
+  const file = './parity/corpus/r305-write-held-other-item-argument-57066796dacb-fp.json'
+  const { causalSealerPins } = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
+    readonly causalSealerPins: readonly CausalSealerPin[]
+  }
+  assert.deepEqual(
+    causalSealerPins.map(p => p.side),
+    ['tp', 'fp'],
+  )
+  for (const pin of causalSealerPins) {
+    const r = createKernel().evaluateCausalProof(pin.request)
+    assert.equal(r.ok, pin.side === 'tp', JSON.stringify(r))
+    if (!r.ok) assert.match(JSON.stringify(r.unsat), /"readback_unstable"/)
+  }
 })
