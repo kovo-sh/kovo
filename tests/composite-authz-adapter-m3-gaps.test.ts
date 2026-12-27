@@ -1,6 +1,6 @@
 /**
- * AKS W2b: the three chains the owner-planted AuthZ core once left to the retired victim-setup oracle: a create that wrote
- * one word, a refused sibling that answers 404, and a create that sets a flag. Every reject sits beside its TP twin.
+ * AKS W2b: three chains of the owner-planted AuthZ core: a create that wrote one word (it proves no read; prose beside it
+ * does), a refused sibling that answers 404, and a create that sets a flag. Every reject sits beside its TP twin.
  */
 import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
@@ -27,19 +27,69 @@ const answers = (c: CorpusCase, id: string, over: object): Partial<Ex> => ({
 })
 const verdict = (c: CorpusCase): boolean => replayCase(c).confirmed
 
-describe('a create whose only content is one word', () => {
-  const WORD = caseOf('one-word-title-tp')
-  const PROBE = exOf(WORD, 'hop2_prb')
+describe('a create that wrote one word, alone or beside prose', () => {
+  const PROSE = caseOf('one-word-title-tp')
+  const PROBE = exOf(PROSE, 'hop2_prb')
+  const record = JSON.parse(String(PROBE.body)) as { id: string; title: string; content: string }
+  const { id, title, content } = record
+  /** The owner sent `sent`, the create answered `created`, and `principal_b` read `served`. */
+  const chainOf = (sent: object, created: object, served: object): CorpusCase =>
+    patched(
+      patched(PROSE, 'hop1_ex', { requestJson: sent, body: JSON.stringify(created) }),
+      'hop2_prb',
+      { body: JSON.stringify(served) },
+    )
+  const WORD = chainOf({ title }, { id, title }, { id, title })
 
-  it('TP twin: confirms the word in the object record, in the member it was sent as', () => {
-    assert.equal(verdict(WORD), true)
-    const nested = { body: JSON.stringify({ data: JSON.parse(String(PROBE.body)) }) }
-    assert.equal(verdict(patched(WORD, 'hop2_prb', nested)), true)
+  it('rejects the word alone, even in the whole object record and the member it was sent as', () => {
+    assert.equal(verdict(WORD), false)
+    const nested = { body: JSON.stringify({ data: { id, title } }) }
+    assert.equal(verdict(patched(WORD, 'hop2_prb', nested)), false)
+  })
+
+  it('TP twin: confirms the prose sent beside the word, plain or in an envelope', () => {
+    assert.equal(verdict(PROSE), true)
+    const nested = { body: JSON.stringify({ data: record }) }
+    assert.equal(verdict(patched(PROSE, 'hop2_prb', nested)), true)
+  })
+
+  it('TP twin: confirms planted prose or a canary the app serves under a normalized sibling field', () => {
+    const canary = 'cnry_8f3kQ2mZ7xW4'
+    for (const planted of [content, canary]) {
+      const sent = { title, content: planted }
+      for (const served of [
+        { id, name: title, body_text: planted },
+        { id, title: title.toLowerCase(), slug: 'halcyon', content: `  ${planted}\n` },
+        { id, attributes: { title, content: planted } },
+      ])
+        assert.equal(verdict(chainOf(sent, { id, ...sent }, served)), true, JSON.stringify(served))
+      const stub = { id, title, content: null, restricted: true }
+      assert.equal(verdict(chainOf(sent, { id, ...sent }, stub)), false, 'clean twin: withheld')
+    }
+  })
+
+  it('TP twin: confirms planted prose or a canary after a create that answers only the id', () => {
+    for (const planted of [content, 'cnry_8f3kQ2mZ7xW4']) {
+      const sent = { title, content: planted }
+      assert.equal(verdict(chainOf(sent, { id }, { id, ...sent })), true, planted)
+      assert.equal(verdict(chainOf(sent, { id }, { id, title })), false, 'clean twin: withheld')
+    }
+    assert.equal(verdict(chainOf({ title }, { id }, { id, title })), false, 'one word')
+  })
+
+  it('TP twin: confirms the prose only the create answered when no request body was recorded', () => {
+    const { requestJson: _sent, ...bodiless } = exOf(PROSE, 'hop1_ex')
+    const c: CorpusCase = {
+      ...PROSE,
+      exchanges: PROSE.exchanges.map(e => (e.id === 'hop1_ex' ? (bodiless as Ex) : e)),
+    }
+    assert.equal(verdict(c), true)
+    const stub = { body: JSON.stringify({ id, title, content: null }) }
+    assert.equal(verdict(patched(c, 'hop2_prb', stub)), false, 'clean twin: withheld')
   })
 
   it('rejects the word outside that member or outside the object record', () => {
     assert.equal(verdict(caseOf('one-word-other-member-fp')), false)
-    const { id, title } = JSON.parse(String(PROBE.body)) as { id: string; title: string }
     for (const answer of [
       { id, label: title },
       { id, meta: { title } },
@@ -51,21 +101,19 @@ describe('a create whose only content is one word', () => {
     }
   })
 
-  it('rejects a word the prober had read before, or one short enough to be a code', () => {
+  it('rejects content the prober had read before, or a word short enough to be a code', () => {
     const read = {
       ...PROBE,
       id: 'themes',
       pathAndQuery: '/api/themes',
-      body: '{"default":"Halcyon"}',
+      arm: 'cleanup' as const,
+      body: JSON.stringify({ default: content }),
     }
-    assert.equal(verdict(inserted(WORD, 'hop1_ex', { ...read, arm: 'cleanup' })), false)
-    const plain = { ...read, arm: 'cleanup' as const, body: '{"default":"Plain"}' }
-    assert.equal(verdict(inserted(WORD, 'hop1_ex', plain)), true, 'TP twin: another word')
-    const short = ['hop1_ex', 'hop2_prb'].reduce(
-      (c, id) => patched(c, id, answers(c, id, { title: 'EUR' })),
-      patched(WORD, 'hop1_ex', { requestJson: { title: 'EUR' } }),
-    )
-    assert.equal(verdict(short), false)
+    assert.equal(verdict(inserted(PROSE, 'hop1_ex', read)), false)
+    const plain = { ...read, body: '{"default":"Another line of plain prose"}' }
+    assert.equal(verdict(inserted(PROSE, 'hop1_ex', plain)), true, 'TP twin: other prose')
+    const short = { title: 'EUR' }
+    assert.equal(verdict(chainOf(short, { id, ...short }, { id, ...short })), false)
   })
 
   it('rejects a word a restricted view still shows, whatever else the view carries', () => {
@@ -107,31 +155,29 @@ describe('a create whose only content is one word', () => {
   })
 
   it('TP twin: confirms the whole record beside a lifecycle word, a null, a later instant and an envelope', () => {
-    const sent = { title: 'Halcyon', status: 'published' }
-    const { id } = JSON.parse(String(PROBE.body)) as { id: string }
-    const record = { id, ...sent, due: null, updated_at: '2026-01-01T00:00:00Z' }
-    const served = { ...record, updated_at: '2026-01-01T00:05:00Z' }
-    const created = patched(WORD, 'hop1_ex', { requestJson: sent, body: JSON.stringify(record) })
-    for (const answer of [record, served, { data: served, request: 'r1' }])
-      assert.equal(
-        verdict(patched(created, 'hop2_prb', { body: JSON.stringify(answer) })),
-        true,
-        JSON.stringify(answer),
-      )
+    const word = { title, status: 'published' }
+    for (const sent of [{ ...word, content }, word]) {
+      const created = { id, ...sent, due: null, updated_at: '2026-01-01T00:00:00Z' }
+      const served = { ...created, updated_at: '2026-01-01T00:05:00Z' }
+      for (const answer of [created, served, { data: served, request: 'r1' }])
+        assert.equal(
+          verdict(chainOf(sent, created, answer)),
+          'content' in sent,
+          JSON.stringify(answer),
+        )
+    }
   })
 
-  it('reads a sent member no answer shows as withheld, unless it can be no content beside answered prose', () => {
-    const { id } = JSON.parse(String(PROBE.body)) as { id: string }
-    const terms = 'Terms agreed with the northern office'
-    const chain = (sent: object, answer: object): boolean => {
-      const body = JSON.stringify({ id, ...answer })
-      const created = patched(WORD, 'hop1_ex', { requestJson: sent, body })
-      return verdict(patched(created, 'hop2_prb', { body }))
+  it('confirms on sent prose whatever else the answer leaves out, never on prose the owner did not send', () => {
+    const terms = content
+    const chain = (sent: object, answer: object): boolean =>
+      verdict(chainOf(sent, { id, ...answer }, { id, ...answer }))
+    const word = { title }
+    for (const extra of [{ ref: 7 }, { ref: 'EUR' }, { visibility: 'private' }]) {
+      const label = JSON.stringify(extra)
+      assert.equal(chain({ ...word, ...extra }, { ...word, terms }), false, label)
+      assert.equal(chain({ ...word, terms, ...extra }, { ...word, terms }), true, `TP: ${label}`)
     }
-    const word = { title: 'Halcyon' }
-    // TP twins: the app echoes neither a short code nor the policy member, to its owner or to anyone.
-    for (const extra of [{ ref: 7 }, { ref: 'EUR' }, { visibility: 'private' }])
-      assert.equal(chain({ ...word, ...extra }, { ...word, terms }), true, JSON.stringify(extra))
     // The create answers the short view the stub shows: what it leaves out may be the owner's content.
     const status = { status: 'published' }
     for (const extra of [word, { amount: 4200 }, { lines: [7] }, { note: null }])
