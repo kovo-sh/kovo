@@ -89,6 +89,20 @@ export function loadCorpusFiles(): CorpusFile[] {
     .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as CorpusFile)
 }
 
+/**
+ * Real flaws the AuthZ core leaves open for Tier 2 (AKS-M4-READ-IDOR: a, AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a), so
+ * their record sits on the non-confirming side. The generic single-hop lane still proves these six under an access
+ * label, as it did while they were TPs: a true confirmation, not a false one.
+ */
+const OPEN_REAL_FLAWS: ReadonlySet<string> = new Set([
+  'b1-tenancy-anon-exact-replay-400-denial-read-tp',
+  'r305-cfvc-anon-json-escaped-url-fresh-tp',
+  'r305-cfvc-get-post-email-fresh-tp',
+  'r305-cfvc-pct40-email-form-create-tp',
+  'r305-qa-write-held-tenancy-canary-tp',
+  'r305-wcc05settle-nested-shared-error-member-tp',
+])
+
 /** Every single-hop FP corpus case with recorded exchanges the lateral sweep relabels (corpus order). */
 export function lateralFpCases(corpus: readonly CorpusFile[]): CorpusFile[] {
   // v10 tenancy-canary / intra-tenant-RBAC cases are specialized kernel oracles, not single-hop receipt
@@ -107,6 +121,7 @@ export function lateralFpCases(corpus: readonly CorpusFile[]): CorpusFile[] {
       c.expected.confirmed === false &&
       c.exchanges.length > 0 &&
       !specializedKernelCase(c) &&
+      !OPEN_REAL_FLAWS.has(c.id) &&
       (!c.paths.composite ||
         Boolean(c.paths.proofReceipt || c.paths.replay || c.paths.floorReceipt)),
   )
