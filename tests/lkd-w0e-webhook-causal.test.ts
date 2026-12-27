@@ -554,7 +554,6 @@ describe('clean-twin negative controls', () => {
       ['separated hex bytes', secret(HEX_KEY.match(/../g)!.join(':'))],
       ['a decimal byte array', secret([...RAW])],
       ['broker-cut request', { ...UNRELATED, requestHeaders: { 'X-Kovo-Truncated': '1' } }],
-      ['request body lost to a lossy record', { requestJson: { name: 'billing', seat: 2 ** 60 } }],
       ['unrecorded header plane', { ...UNRELATED, requestHeaders: undefined }],
     ]
 
@@ -573,6 +572,21 @@ describe('clean-twin negative controls', () => {
         for (const at of [BEFORE_MINT, 300]) assertConfirmed(withSetup(sent, at), 'ctl', 'prb')
       })
     }
+
+    test('FP: a request whose body was lost vetoes between the arms; before the control it may be the delivery', () => {
+      // An integer past 2^53 re-serializes to other bytes, so the record is no reading of the sent body.
+      const lost: Sent = { requestJson: { name: 'billing', seat: 2 ** 60 } }
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'GET'])
+        for (const status of [201, 302, 409, 500, null])
+          assertRejected(
+            withSetup({ ...lost, method, status }, 50),
+            'webhook_key_registration_possible',
+          )
+      assertRejected(withSetup(lost), 'webhook_prior_delivery_possible')
+      for (const status of [400, 403])
+        assertConfirmed(withSetup({ ...lost, status }, 50), 'ctl', 'prb')
+      assertConfirmed(withSetup(lost, 300), 'ctl', 'prb')
+    })
 
     test('TP twin: a readable request that did not send the key never vetoes, whatever its method', () => {
       const other = createHash('sha256').update('another value').digest('hex')
