@@ -42,7 +42,7 @@ node scripts/recall-death-map.mjs --runs-dir <latest-warm-farm-runs-dir> \
   --ub-json <oracle-upper-bound-scorecard.json>
 ```
 
-(`--sqlite <name>=<path>` adds explicit DBs; `--json` emits machine output.) Paste the resulting <= 40-line funnel table + `Triggers` block **verbatim** into Brief Section 1. A recall brief without the death-map table is a draft — do not dispatch it.
+(`--sqlite <name>=<path>` adds explicit DBs; `--json` emits machine output.) Paste the resulting funnel table + `Triggers` block **verbatim** into Brief Section 1. A recall brief without the death-map table is a draft — do not dispatch it.
 
 ### 3. Shared Defensive Framing & Brief Anonymization
 
@@ -90,7 +90,6 @@ Every seat MUST open its proposal with a **Bitter-Lesson Sniff Test** table clas
 | `M1` | `Deletes Heuristic/Cage`                                                 | Deletes `<file:fn>` wordlist via `<host custody / runtime invariant>` |
 | `M2` | `Residual Heuristic (Debt)`                                              | Expands `<list/threshold>` — why no invariant yet + deletion trigger  |
 
-- If a move _deletes_ a wordlist, heuristic, or cage via a real host custody or runtime invariant, name both the deleted code and the invariant.
 - If a move _adds or expands_ a list, key-name pattern, or threshold, it MUST be flagged as `Residual Heuristic (Debt)` and explicitly challenged.
 
 ## Step 1–5 Execution Templates

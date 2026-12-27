@@ -45,7 +45,7 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
    On Ubuntu 24.04, apply the AppArmor unprivileged-userns note in `docs/DOCKER.md` if needed.
 3. **Tailscale & Coordinator SSH alias:** Join Tailscale (`sudo tailscale up`), copy SSH key, add a
    `Host kovo-worker-<N>` block with `User <remote-user>` in coordinator `~/.ssh/config`
-   (`scripts/pool-join.sh` forbids `user@` in `<ssh-target>`); `scripts/pool-join.sh` step 1 then re-probes Docker/KVM/QEMU/linger over BatchMode SSH and prints one `REMEDIATE` line per gap. It also prints one advisory `SANDBOX runtime=<...>` line (rootless Podman, cgroup v2 delegation, user namespaces, subuid/subgid) with a `REMEDIATE` line per gap, and pool-join step 3 places rootless Podman in `kovo-bench.slice` (`scripts/lib/kovo-bench-slice.sh`), the `SANDBOX-RULE` runtime for benchmark targets.
+   (`scripts/pool-join.sh` forbids `user@` in `<ssh-target>`); `scripts/pool-join.sh` step 1 then re-probes Docker/KVM/QEMU/linger over BatchMode SSH and prints one combined `REMEDIATE` command for all root-only gaps (a missing system QEMU is only a `WARN`). It also prints one advisory `SANDBOX runtime=<...>` line (rootless Podman, cgroup v2 delegation, user namespaces, subuid/subgid) with one more `REMEDIATE` line for all its gaps, and pool-join step 3 places rootless Podman in `kovo-bench.slice` (`scripts/lib/kovo-bench-slice.sh`), the `SANDBOX-RULE` runtime for benchmark targets.
 
 ### Phase 1 — User Toolchain, Dev-Safety & Claude Auth (on the worker)
 

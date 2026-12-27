@@ -112,4 +112,3 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 6. Batch running → ~30m pulse, hourly consult, Proactive Reflexes, `run-babysitter.mjs` on long runs.
 7. Nothing actionable → backfill check, then `swarm_wait(since=<last_seq>)` ([`rules/quiet-turns-and-memory.md`](rules/quiet-turns-and-memory.md)).
 8. Neutral/diagnostic question → answer factually and stop; card any direction change (omitting `recommended` on [`rules/human-only-decisions.md`](rules/human-only-decisions.md)).
-9. Reply carries a card → follow **Once** in [Write for Pino](#write-for-pino) (update, result, incident and launch cards get no prose unless the user asked a question); never restate the card.

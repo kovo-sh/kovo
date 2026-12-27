@@ -117,7 +117,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
   gate: runs=<n> pass=<n> static=<n> test=<n> live flaky files=<n> flake rows/100 gates=<x>
   kernel post-review pending=<n> open P0=<n> reviewer outage=<no|yes> · unwired-baseline delta=<d> · unjustified_gemini_spawns=<0|n/a>
   transcript: <top 3 event types with counts, or "n/a">
-  nightly A–G: A=ok B=ok C=ok D=ok E=ok F=ok G=ok · C2 isolated=<n>/<fast> · F GC=<GB> local/w1 · G farm=<up>/3 cassettes=<pass>/<n>
+  nightly A–G: A=ok B=ok C=ok D=ok E=ok F=ok G=ok · C2 isolated=<n>/<fast> · F GC=<GB> per node · G farm=<up>/<total> cassettes=<pass>/<n>
   next: <Playbook B due date | deferred (P0 busy)>
 ```
 
@@ -157,7 +157,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
    - **Tier C — dead flags / docs** → always-on/off flags, unread defaults, retired doc/prompt descriptions.
      Return `{tier, symbol, file:line, proof, est LOC}` with no code bodies.
 3. **Update `~/.config/kovo/vestigial-ledger.md`** (deduped rows: `id · tier · file:line · proof cmd · first-seen · status (open | batched | deleted | rejected: <why>)`). Re-verify every `open` row each sweep and close stale rows.
-4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, and validate (`targeted tests`, `npx tsc --noEmit --incremental`, `bash scripts/worker-gate.sh --preflight`, `bash scripts/sim-gate.sh`). Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs: hand off to `@meta-agent-docs-skills` per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Kernel/telemetry stays report-only.
+4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, and validate (`bash scripts/worker-self-check.sh --fix`, plus `bash scripts/sim-gate.sh` only when the diff touches sim, chaos, kernel, transport or coding-prove paths). Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs: hand off to `@meta-agent-docs-skills` per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Kernel/telemetry stays report-only.
 5. **Weekly stale-script sweep (`~/guardian`, `~/foundry`, `~/dev-aux`; standing approval, so no step 4 card):** `@qa-bug-hunt-hygiene-ops` keeps the script invocation ledger and opens the sweep PRs, one per repo, landing through each repo's owner room.
    - **Delete** a script with 0 static callers (`package.json`, `worker-gate.sh`, `systemd`, `cron`, imports or spawns) and 0 recorded runs in 14 days (7 days for an unreferenced one-off). Missing or shorter ledger history is not proof of 0 runs: keep the script.
    - **Index** each deletion as one line with its last SHA in that repo's own `scripts/archived-scripts.md`; private foundry names never go in the public guardian file.
@@ -199,7 +199,7 @@ Tighten baselines removal-only on one `agents/ratchet-<date>` branch after delet
 - `scripts/unwired-baseline.json`: `node scripts/check-unwired.ts --write-baseline` (entry count drops; `check-unwired.ts` green).
 - `scripts/check-empty-catch.ts` `BASELINE_EMPTY_CATCH_BY_FILE`: lower per-file counts to retired counts printed by `node scripts/check-empty-catch.ts`; drop zeroed keys (`BASELINE_EMPTY_CATCH_TOTAL` drops; check green).
 
-Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to feature streams). Record moved files as a `scripts/path-moves.d/<slug>.json` drop-in. Log before/after totals; validate with `bash scripts/worker-gate.sh --preflight`.
+Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to feature streams). Record moved files as a `scripts/path-moves.d/<slug>.json` drop-in. Log before/after totals; validate with `bash scripts/worker-self-check.sh --fix`.
 
 ## Playbook E — Prompt ↔ runtime ↔ skill drift audit
 
