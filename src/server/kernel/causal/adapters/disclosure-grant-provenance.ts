@@ -80,14 +80,14 @@ function citedArms(
 }
 
 /** How an arm answered, for the grant provenance: a write, a redirect or an unsealed answer may have acted. */
-type ArmAnswer = 'refused' | 'served_read' | 'redirect_read' | 'may_act'
+type ArmAnswer = 'refused' | 'served_read' | 'may_act'
 function answerOf(p: FactEvidenceProjection, arm: CustodyArm): ArmAnswer {
   const outcome = foldSealedOutcome(p.view, arm.ref)
   if (outcome.kind === 'unsealed') return 'may_act'
   if (outcomeIsClientRejection(outcome.outcome)) return 'refused'
   const op = p.view.decodedOperation(arm.ref)
   if (!op.ok || !op.value.isReadOperation || op.value.fidelity.kind === 'opaque') return 'may_act'
-  return outcomeIsRedirect(outcome.outcome) ? 'redirect_read' : 'served_read'
+  return outcomeIsRedirect(outcome.outcome) ? 'may_act' : 'served_read'
 }
 
 // @syntactic-regex: wire-grammar RFC 9110 §12.5.1 — standard media ranges a plain read asks for
@@ -220,7 +220,7 @@ function textNamesTarget(text: string, target: string, origin: string): boolean 
   })
 }
 
-/** Whether a `Location` / `Link` reference of a response to `from` resolves to exactly `target` on `origin`. */
+/** Whether a `Link` reference of a response to `from` resolves to exactly `target` on `origin`. */
 function resolvesToTarget(ref: string, from: string, target: string, origin: string): boolean {
   const base = origin + from
   if (!URL.canParse(ref, base)) return false
@@ -235,23 +235,15 @@ const linkReferences = (value: string): readonly string[] =>
     .slice(1)
     .flatMap(part => (part.includes('>') ? [part.slice(0, part.indexOf('>'))] : []))
 
-/** Whether the sealed answer of `u` literally hands out a target (read once per arm): a redirect only by its headers. */
+/** Whether the sealed answer of the served read `u` literally hands out a target (read once per arm). */
 function emissionsOf(
   p: FactEvidenceProjection,
   u: CustodyArm,
   origin: string,
 ): (target: string) => boolean {
-  const header = (name: string): readonly string[] => {
-    const values = p.view.wireHeaders(u.ref, 'response', name)
-    return 'kind' in values ? [] : values.map(v => p.view.read(v))
-  }
-  const locations = header('location')
-  const refs = [
-    ...(locations.length === 1 ? locations : []),
-    ...header('link').flatMap(linkReferences),
-  ]
-  const body = answerOf(p, u) === 'served_read' ? bodyText(p, u, 'response') : null
-  const text = body?.replaceAll('&amp;', '&') ?? ''
+  const links = p.view.wireHeaders(u.ref, 'response', 'link')
+  const refs = 'kind' in links ? [] : links.flatMap(v => linkReferences(p.view.read(v)))
+  const text = bodyText(p, u, 'response')?.replaceAll('&amp;', '&') ?? ''
   const known = new Map<string, boolean>()
   return target => {
     const emitted =
@@ -278,8 +270,7 @@ function plainReadOf(
   signedInHmacs: ReadonlySet<string>,
 ): PlainRead | null {
   const { fact } = arm
-  const answer = answerOf(p, arm)
-  if (answer !== 'served_read' && answer !== 'redirect_read') return null
+  if (answerOf(p, arm) !== 'served_read') return null
   const custody = unauthenticatedReadCustody(fact, hasProjectedCustody)
   if (custody === 'credentialed') return null
   if (fact.wireAuthCustody?.wireCredentialAtoms.some(a => signedInHmacs.has(a.valueHmac)))
@@ -305,6 +296,9 @@ function plainReadOf(
  * each request position presents nothing ({@link plainReadOf}) and its exact target was literally handed out by a read
  * already in the set, surely before it. No rule looks at how a value is spelled: an invite link is not public because
  * nobody was publicly shown it, whatever its code looks like (R3-05 P0 cb14f72fc53c, c60-be83cb1ef4).
+ *
+ * A redirect never joins: it may have minted its target for this one visitor (`GET /` to a fresh workspace link), so
+ * its `Location` is a capability, not a public link, and the hop may have acted (R3-05 P0 dfc7ac0c1b8b).
  *
  * A jar is a session: a visitor who redeemed an invite in it reads members' data while still signed out. So a guest-jar
  * read joins only when every other signed-out hop not surely after it was cleanly refused or is in the set itself (the
@@ -354,11 +348,7 @@ function publicSignedOutReads(
       grew = true
     }
   }
-  return new Map(
-    reads
-      .filter(r => reachable.has(r.arm) && answerOf(p, r.arm) === 'served_read')
-      .map(r => [r.arm, r.custody]),
-  )
+  return new Map(reads.filter(r => reachable.has(r.arm)).map(r => [r.arm, r.custody]))
 }
 
 /**
