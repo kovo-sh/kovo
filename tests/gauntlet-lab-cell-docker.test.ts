@@ -223,9 +223,16 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
   })
 })
 
-/** The id of the one container publishing `origin`'s port. */
+/**
+ * The id of the one gauntlet cell publishing `origin`'s port. Read from one `ps` listing: rootless Podman refuses the
+ * `publish` filter, and a cell another case closes meanwhile would fault an `inspect` of every listed id.
+ */
 async function holderOf(origin: string): Promise<string> {
-  const ids = (await docker('ps', '-q', '--filter', `publish=${new URL(origin).port}`)).trim()
-  assert.match(ids, /^[0-9a-f]+$/)
-  return ids
+  const format = '{{.ID}} {{.Ports}}'
+  const cells = await docker('ps', '--filter', 'name=kovo-gauntlet-', '--format', format)
+  const holders = cells.split('\n').filter(line => line.includes(`:${new URL(origin).port}->`))
+  assert.equal(holders.length, 1, `one cell publishes ${origin}:\n${cells}`)
+  const id = holders[0]!.split(' ')[0]!
+  assert.match(id, /^[0-9a-f]+$/)
+  return id
 }

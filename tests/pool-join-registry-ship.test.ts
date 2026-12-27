@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -132,6 +133,7 @@ async function liveJoin(
   t: TestContext,
   label: string,
   shipMode: 'real' | 'unreachable' | 'mode-644',
+  extraFacts: string[] = [],
 ) {
   const sb = sandbox(label)
   const liveBin = join(sb.dir, 'live-bin')
@@ -165,6 +167,7 @@ async function liveJoin(
       'npmrc=ok',
       'uvtoml=ok',
       'pkg=pacman',
+      ...extraFacts,
       '',
     ].join('\n'),
   )
@@ -303,6 +306,50 @@ describe('pool-join registry ship (real process)', { concurrency: true }, () => 
         /^pool-join: FAILED node=test-worker-9 step=registry-ship reason=unverified$/m,
       )
       assert.doesNotMatch(badMode.stdout, /^pool-join: READY /m)
+    })
+  })
+
+  describe('pool-join preflight checks kernel.keys.maxkeys', { concurrency: true }, () => {
+    it('below 2000: fails the preflight and prints the root-only fix, never running it', async t => {
+      const low = await liveJoin(t, 'maxkeys-low', 'real', ['maxkeys=1999'])
+      assert.equal(low.code, 1, `${low.stdout}\n${low.stderr}`)
+      assert.match(low.stdout, /^pool-join: PREFLIGHT node=test-worker-9 .* maxkeys=1999$/m)
+      const fix =
+        `ssh -t ${NODE} 'printf "kernel.keys.maxkeys=2000\\n" | ` +
+        `sudo tee /etc/sysctl.d/90-kovo-keys.conf >/dev/null && sudo sysctl -e --system >/dev/null'`
+      assert.ok(low.stdout.split('\n').includes(fix), low.stdout)
+      assert.match(
+        low.stdout,
+        /^pool-join: FAILED node=test-worker-9 step=preflight reason=maxkeys-1999-below-2000$/m,
+      )
+      assert.equal(low.sshLog.length, 1, 'only the probe reached the node')
+      assert.doesNotMatch(low.sshLog[0]!, /\bsudo\b/)
+
+      // The probe itself, run for real: it reports this host's value, empty where the kernel exposes none.
+      const podman = join(low.sb.dir, 'stub-bin', 'podman')
+      writeFileSync(podman, '#!/bin/sh\nexit 1\n')
+      chmodSync(podman, 0o755)
+      const path = `${join(low.sb.dir, 'stub-bin')}:${low.sb.env.PATH}`
+      const env = { ...low.sb.env, HOME: low.sb.remoteHome, PATH: path }
+      const probe = await runAsync(t, 'bash', ['-c', low.sshLog[0]!], env)
+      const sysctl = '/proc/sys/kernel/keys/maxkeys'
+      const own = existsSync(sysctl) ? readFileSync(sysctl, 'utf8').trim() : ''
+      assert.ok(probe.stdout.split('\n').includes(`maxkeys=${own}`), probe.stdout + probe.stderr)
+    })
+
+    it('at 2000, or unreadable: no problem and no fix', async t => {
+      const [atFloor, unknown] = await Promise.all([
+        liveJoin(t, 'maxkeys-floor', 'real', ['maxkeys=2000']),
+        liveJoin(t, 'maxkeys-unknown', 'real', ['maxkeys=']),
+      ])
+      for (const [joined, shown] of [
+        [atFloor, '2000'],
+        [unknown, 'unknown'],
+      ] as const) {
+        assert.equal(joined.code, 0, `${joined.stdout}\n${joined.stderr}`)
+        assert.match(joined.stdout, new RegExp(`^pool-join: PREFLIGHT .* maxkeys=${shown}$`, 'm'))
+        assert.doesNotMatch(joined.stdout, /^pool-join: REMEDIATE /m)
+      }
     })
   })
 
