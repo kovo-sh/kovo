@@ -39,7 +39,11 @@ export function kernelManifestAt(rootDir: string, ref: string): ReadonlySet<stri
 
 export type Git = (args: readonly string[]) => { ok: boolean; out: string }
 
-/** `M^1..M` of the oldest first-parent merge M of `landing` among `after` (the commits that contain `pending`). */
+/**
+ * `M^1..M` of the oldest first-parent merge M of `landing` among `after` (the commits that contain `pending`). A
+ * `pending` that landed as a fast-forward is itself on that line, so M^1 is `pending` and the range would leave it out:
+ * only a stamp can bound such a landing.
+ */
 function parentLandingRange(
   git: Git,
   pending: string,
@@ -56,6 +60,8 @@ function parentLandingRange(
   const second = git(['rev-parse', '--verify', '--quiet', `${head}^2`])
   if (!base.ok || !second.ok)
     return `landing commit ${head.slice(0, 12)} is not a merge of the pending branch`
+  if (base.out === pending)
+    return `fast-forward landing of ${pending.slice(0, 12)}: no stamped main tip bounds the branch`
   return { base: base.out, head }
 }
 
@@ -65,7 +71,7 @@ function parentLandingRange(
  * (.githooks/reference-transaction) and contains the one before it, whatever its parents look like: a branch that had
  * merged main in and landed as it was makes main's first-parent line the branch's own, so parents never name a landing.
  * A checkout without the stamps (a pool node's bundle, a scratch repo) reads the oldest first-parent merge of `landing`
- * that contains `pending` instead. Fails closed when neither names the landing.
+ * that brought `pending` in instead. Fails closed when neither names the landing.
  */
 export function landingRange(
   git: Git,
