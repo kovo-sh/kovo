@@ -599,9 +599,18 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
   const slug: ProveCanaryMint[] = [
     { handle: uuid, kind: 'victimCanary', plaintext: uuid, format: 'uuid' },
   ]
+  const prgSetup = ex({
+    ...owner,
+    roleTag: 'victimSetup',
+    method: 'POST',
+    status: 303,
+    responseHeaders: { location: '/n/created-1' },
+    usedHandles: ['h1'],
+  })
   const rows: ReadonlyArray<readonly [ProveCanaryMint[], RecordedProveExchange[]]> = [
     [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 503, usedHandles: ['h1'] })]],
     [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 429, usedHandles: ['h1'] })]],
+    [seed, [prgSetup]],
     [seed, [ex({})]],
     [seed, [ex({ usedHandles: ['h1'] })]],
     [seed, [ex({ actorPersona: 'svc', credentialFingerprint: 'fs', usedHandles: ['h1'] })]],
@@ -619,6 +628,7 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
   assert.deepEqual([...new Set(codes)].sort(), [
     'missing_host_victim_canary',
     'settlement_transport_error',
+    'setup_prg_readback_missing',
     'setup_rejected_non2xx',
     'victim_canary_handle_not_transmitted',
     'victim_canary_not_owner_sent',

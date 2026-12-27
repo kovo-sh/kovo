@@ -161,7 +161,9 @@ export interface ProbeSteps {
 
 const PROBE_NOT_FIRST =
   'probe sent a preparation request before its attributed request; the host arms its pre-probe negative ' +
-  "controls on the probe phase's first request: move preparation into setup"
+  "controls on the probe phase's first request: move preparation into setup, e.g. " +
+  "const csrf = await kovo.setup(async () => (await (await user.fetch('/csrf')).json()).token); " +
+  "await kovo.probe(() => user.fetch('/items', { method: 'POST', headers: { 'x-csrf-token': csrf }, json: {} }))"
 
 /** Run `before? > probe > after?`. A cross-site probe is recorded with its window (`recordCrossSiteDiffInput`). */
 export async function runProbePhase<R extends PhaseRun>(

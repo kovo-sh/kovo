@@ -1,8 +1,9 @@
 /**
  * The no-anchor tenancy settlement diagnostic (`layer: verify`, pure): when settlement bound no owner anchor it names
- * the ONE hop that broke as a reason code plus the recorded steps it was read from. Facts only, no advice.
+ * the ONE hop that broke as a reason code plus the recorded steps it was read from. Only an accepted redirect create
+ * (`setup_prg_readback_missing`) adds a sentence: its status shows no failure, so the missing readback is spelled out.
  */
-import { redirectCreatedSetupOf } from './prove-redirect-create.ts'
+import { prgSetupsOf, redirectCreatedSetupOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   isAuthenticatedActor,
@@ -18,12 +19,19 @@ import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts
 export type MissingOwnerCanaryCode =
   | 'victim_canary_handle_not_transmitted'
   | 'setup_rejected_non2xx'
+  | 'setup_prg_readback_missing'
   | 'victim_owner_not_tenant_attributed'
   | 'victim_canary_not_owner_sent'
   | 'missing_host_victim_canary'
 
 /** Case-folded stem of the host's opaque `__KOVO_MINT_<hex>__` handle (the host's own token, never target vocabulary). */
 const MINT_HANDLE_STEM = 'kovo_mint_'
+
+/** What a redirect create still needs. The redirect itself is no proof: a failed create can bounce to its form too. */
+const PRG_READBACK_NEEDED =
+  'a 302 / 303 redirect alone does not show the create was stored; a later owner GET must return the canary ' +
+  '(plant -> owner readback -> probe, or plant -> probe -> owner readback). For an HTML form, follow the Location ' +
+  'once, then read again: the first page after a redirect can be a one-shot flash of the submitted input'
 
 const countStem = (text: string): number => text.toLowerCase().split(MINT_HANDLE_STEM).length - 1
 
@@ -41,6 +49,8 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
  *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): only `victimSetup` steps are
  *     named when any exist, so an unrelated 500 never masks the setup's own status; a 302 / 303 PRG create a later
  *     owner readback proves is an accepted send, never a rejected one;
+ *   - the same, but a setup was answered by a Post-Redirect-Get bounce ({@link prgSetupsOf}: never a login sink, a
+ *     cross-origin or canonical-path move) that no owner readback proved (`setup_prg_readback_missing`);
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
@@ -70,6 +80,12 @@ export function missingOwnerCanaryDiagnostic(
   if (ownerSends.length > 0 && ownerSends.every(e => !isHttp2xx(e.status) && !provenPrg.has(e))) {
     const tagged = ownerSends.filter(e => e.roleTag === 'victimSetup')
     const setups = tagged.length > 0 ? tagged : ownerSends
+    const prg = new Set(seeds.flatMap(m => prgSetupsOf(exchanges, m)))
+    const prgSetups = setups.filter(e => prg.has(e))
+    if (prgSetups.length > 0) {
+      const { reasonCode, hint } = broken('setup_prg_readback_missing', prgSetups)
+      return { reasonCode, hint: `${hint}: ${PRG_READBACK_NEEDED}` }
+    }
     return broken('setup_rejected_non2xx', setups)
   }
   if (seedSends.length > 0 && ownerSends.length === 0) {

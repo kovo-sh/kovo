@@ -135,6 +135,7 @@ describe('PRG create + owner readback binds the seed (kernel judges)', () => {
       const clean = await prove(t, 'clean', 'write', prgWriteScript(status))
       assert.equal(clean.confirmed, false, JSON.stringify(clean))
       assert.notEqual(clean.reasonCode, 'setup_rejected_non2xx', JSON.stringify(clean))
+      assert.notEqual(clean.reasonCode, 'setup_prg_readback_missing', JSON.stringify(clean))
     })
   }
 })
@@ -154,7 +155,7 @@ describe('fail closed: a 302 with no readback proving the created canary never b
       `{ method: 'POST', url: '/form/notes', form: { body: v } }`,
       `await kovo.user('org_a').fetch(created.headers['location']);
        await kovo.user('org_a').fetch('/form/new');`,
-      'setup_rejected_non2xx',
+      'setup_prg_readback_missing',
     ],
     [
       'failed create, Location reflects the input',

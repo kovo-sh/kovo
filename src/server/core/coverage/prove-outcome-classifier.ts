@@ -213,6 +213,7 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, ReasonClass>> = Obj
   // Pre-kernel host glue (`verify/leads/reject-codes/host.ts`): no kernel judged the round's claim.
   victim_canary_handle_not_transmitted: 'host_unarmed',
   setup_rejected_non2xx: 'host_unarmed',
+  setup_prg_readback_missing: 'host_unarmed',
   victim_owner_not_tenant_attributed: 'host_unarmed',
   victim_canary_not_owner_sent: 'host_unarmed',
   missing_host_victim_canary: 'host_unarmed',

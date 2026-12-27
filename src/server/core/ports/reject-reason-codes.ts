@@ -77,6 +77,7 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   // transport, the quiet window or a throttle broke the round before a kernel could judge its claim.
   victim_canary_handle_not_transmitted: true,
   setup_rejected_non2xx: true,
+  setup_prg_readback_missing: true,
   victim_owner_not_tenant_attributed: true,
   victim_canary_not_owner_sent: true,
   missing_host_victim_canary: true,

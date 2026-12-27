@@ -1,8 +1,10 @@
 /**
  * Rung-1 guard (<5s) for two tenancy settlement diagnostics (verdicts unchanged, 0 clean-twin FP):
- *   a) an owner setup answered only by 3xx (PRG / redirect) settles the bare `setup_rejected_non2xx` reason code
+ *   a) an owner setup answered by a same-origin, non-login 302 / 303 with no owner readback settles
+ *      `setup_prg_readback_missing`; every other non-2xx answer settles the bare `setup_rejected_non2xx` reason code
  *      (prove-mode `user.fetch` never follows redirects);
- *   b) a round with no `victimCanary` is the bare `missing_host_victim_canary` code, whatever else it minted.
+ *   b) a round with no `victimCanary` is the bare `missing_host_victim_canary` code, whatever else it minted;
+ *   c) the worked CSRF example in the "probe not first" refusal runs verbatim.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -26,13 +28,25 @@ function send(res: ServerResponse, status: number, value: unknown, headers = {})
 }
 
 /** Notes app: `/form/notes` answers a form POST with 303 (PRG); `/api/notes` is the JSON API. */
-async function startNotesApp(): Promise<{ origin: string; setClean: () => void }> {
+async function startNotesApp(): Promise<{
+  origin: string
+  setClean: () => void
+  /** The status of each `POST /items`, which needs the token `GET /csrf` serves. */
+  itemPosts: number[]
+}> {
   let clean = false
+  const itemPosts: number[] = []
   const notes = new Map<string, { id: string; tenant: string; body: string }>()
   const handle = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
     const tenant = SESSIONS[String(req.headers['x-session'] ?? '')]
     if (!tenant) return send(res, 401, { error: 'unauthorized' })
     const url = new URL(req.url ?? '/', 'http://loopback')
+    if (url.pathname === '/csrf') return send(res, 200, { token: `csrf-${tenant}` })
+    if (url.pathname === '/items' && req.method === 'POST') {
+      const valid = req.headers['x-csrf-token'] === `csrf-${tenant}`
+      itemPosts.push(valid ? 201 : 403)
+      return send(res, valid ? 201 : 403, {})
+    }
     if (url.pathname === '/form/notes' && req.method === 'POST') {
       const note = { id: randomUUID(), tenant, body: new URLSearchParams(raw).get('body') ?? '' }
       notes.set(note.id, note)
@@ -59,7 +73,7 @@ async function startNotesApp(): Promise<{ origin: string; setClean: () => void }
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  return { origin: `http://127.0.0.1:${addr.port}`, setClean: () => (clean = true) }
+  return { origin: `http://127.0.0.1:${addr.port}`, setClean: () => (clean = true), itemPosts }
 }
 
 async function harness() {
@@ -108,8 +122,8 @@ const mutationOnly: ProveCanaryMint[] = [
   { handle: 'm1', kind: 'mutationCanary', plaintext: 'kovo_tc_m' },
 ]
 
-describe('a) a 3xx-only owner setup settles setup_rejected_non2xx', () => {
-  it('every setup 3xx or a mixed 3xx / 4xx setup -> setup_rejected_non2xx', () => {
+describe('a) an owner setup answered by a non-2xx', () => {
+  it('every Location-less 3xx or a mixed 3xx / 4xx setup -> setup_rejected_non2xx', () => {
     for (const status of [301, 302, 303, 307, 308]) {
       const setup = ex({ roleTag: 'victimSetup', status, usedHandles: ['h1'] })
       const out = missingOwnerCanaryDiagnostic(seed, [setup])
@@ -126,7 +140,61 @@ describe('a) a 3xx-only owner setup settles setup_rejected_non2xx', () => {
     )
   })
 
-  it('loopback: a 303 form POST setup settles setup_rejected_non2xx (vulnerable + clean twin both reject)', async () => {
+  const answered = (status: number, location: string | null, over = {}) =>
+    ex({
+      roleTag: 'victimSetup',
+      status,
+      usedHandles: ['h1'],
+      responseHeaders: location === null ? {} : { location },
+      ...over,
+    })
+
+  it('a same-origin non-login 302 / 303 create with no readback -> setup_prg_readback_missing', () => {
+    for (const status of [302, 303])
+      for (const location of ['/n/42', 'http://o/n/42']) {
+        const out = missingOwnerCanaryDiagnostic(seed, [answered(status, location)])
+        assert.equal(out.reasonCode, 'setup_prg_readback_missing', `${status} ${location}`)
+        assert.ok(
+          out.hint.startsWith(`setup_prg_readback_missing: #1 [victimSetup] HTTP ${status}: `),
+          out.hint,
+        )
+        assert.match(out.hint, /plant -> owner readback -> probe, or plant -> probe -> owner readback/)
+      }
+    // Beside a refused setup only the redirect create is named.
+    const mixed = [answered(422, null, { exchangeId: 'a' }), answered(303, '/n/42', { seq: 2 })]
+    assert.match(
+      missingOwnerCanaryDiagnostic(seed, mixed).hint,
+      /^setup_prg_readback_missing: #2 \[victimSetup\] HTTP 303: /,
+    )
+  })
+
+  it('a login, method-preserving, cross-origin or canonical redirect and a 4xx / 5xx stay rejected', () => {
+    const rows: ReadonlyArray<readonly [number, string | null]> = [
+      [302, '/login'],
+      [301, '/n/42'],
+      [307, '/n/42'],
+      [308, '/n/42'],
+      [302, null],
+      [302, 'http://elsewhere/n/42'],
+      [302, '/n/'],
+      [422, null],
+      [500, null],
+    ]
+    for (const [status, location] of rows) {
+      const { reasonCode, hint } = missingOwnerCanaryDiagnostic(seed, [answered(status, location)])
+      const code = 'setup_rejected_non2xx'
+      assert.deepEqual(
+        { reasonCode, hint },
+        { reasonCode: code, hint: `${code}: #1 [victimSetup] HTTP ${status}` },
+        `${status} ${location}`,
+      )
+    }
+    // A read operation creates nothing, whatever it redirects to.
+    const read = answered(302, '/n/42', { method: 'GET' })
+    assert.equal(missingOwnerCanaryDiagnostic(seed, [read]).reasonCode, 'setup_rejected_non2xx')
+  })
+
+  it('loopback: a 303 form POST setup settles setup_prg_readback_missing (vulnerable + clean twin both reject)', async () => {
     const { app, prove } = await harness()
     const script = `
       const c = kovo.mint('victimCanary');
@@ -137,7 +205,11 @@ describe('a) a 3xx-only owner setup settles setup_rejected_non2xx', () => {
       if (twin === 'clean') app.setClean()
       const out = await prove(script, 'read')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-      assert.equal(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
+      assert.equal(
+        out.reasonCode,
+        'setup_prg_readback_missing',
+        `${twin}: ${JSON.stringify(out)}`,
+      )
     }
   })
 })
@@ -169,5 +241,26 @@ describe('b) no victimCanary is the bare reason code', () => {
       assert.equal(out.reasonCode, 'missing_host_victim_canary', `${twin}: ${JSON.stringify(out)}`)
       assert.doesNotMatch(out.hint ?? '', /Recipe/, twin)
     }
+  })
+})
+
+describe('c) the worked CSRF example of the probe-not-first refusal', () => {
+  it('loopback: a token read inside the probe is refused, and the example it prints runs verbatim', async () => {
+    const { app, prove } = await harness()
+    const refused = await prove(
+      `const user = kovo.user('org_a');
+       await kovo.probe(async () => {
+         await user.fetch('/csrf');
+         return user.fetch('/items', { method: 'POST', json: {} });
+       });`,
+      'write',
+    )
+    const example = /const csrf = await kovo\.setup.*json: \{\} \}\)\)/.exec(refused.hint ?? '')?.[0]
+    assert.ok(example, JSON.stringify(refused))
+    app.itemPosts.length = 0
+    const out = await prove(`const user = kovo.user('org_a'); ${example}`, 'write')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(app.itemPosts[0], 201, JSON.stringify(out))
+    assert.doesNotMatch(JSON.stringify(out), /sandbox_api_misuse|probe sent a preparation request/)
   })
 })

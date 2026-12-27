@@ -159,6 +159,10 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     module: 'src/server/verify/coding-prove/support/owner-canary-binding.ts',
     mechanism: 'tenant setup choreography',
   },
+  setup_prg_readback_missing: {
+    module: 'src/server/verify/coding-prove/support/owner-canary-binding.ts',
+    mechanism: 'tenant setup choreography',
+  },
 }
 
 export interface ProofGtCluster {
