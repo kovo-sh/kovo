@@ -108,7 +108,15 @@ async function openLoopbackCrossSite() {
     hasPersona: () => false,
     custody: { resolveUrl: (u: string) => u, resolveText: (t: string) => t },
     mask: (t: string) => t,
-    secrets: {},
+    secrets: {
+      placeholders: new Map(),
+      port: {
+        allowedOrigins: new Set<string>(),
+        personaLoginOrigins: () => new Set<string>(),
+        vaultSecret: () => null,
+        stepUpFactorCode: () => null,
+      },
+    },
     signal: controller.signal,
     emitCounter: () => undefined,
     onOriginOpened: () => undefined,
