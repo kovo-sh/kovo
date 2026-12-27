@@ -90,6 +90,8 @@
  * economic_conservation, the rest of each spec byte-identical.
  * The LKD W1a move of auth_bypass from the `terminal` settlement to the `missing_authentication` arm re-pinned
  * auth_bypass, the rest of its spec byte-identical.
+ * The SDK v2 phase blocks (`kovo.setup` / `kovo.control` / `kovo.probe`) in the example scripts re-pinned compute_expr,
+ * xss_stored and economic_conservation (its note too), the rest of each spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -116,7 +118,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:field_scope_rls', 'cd10298c8e52af4c'],
   ['route:sensitive_disclosure', '967e2efd4c397dcd'],
   ['route:query_differential', 'fab228d53d356b2f'],
-  ['route:compute_expr', 'ff3f5a7caed0b371'],
+  ['route:compute_expr', '1e660ce031c0531c'],
   ['route:oob_custody', '0c5a75342144af3a'],
   ['route:file_boundary', 'd94d067a4395b06d'],
   ['route:auth_state_machine', '9bc690cdfe11970d'],
@@ -138,15 +140,15 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_clickjacking', '3cd7eea73d5b0c26'],
   ['route:browser_sso', 'c4e98674870920d4'],
   ['route:browser_cswsh', 'f3425459aa35a64c'],
-  ['route:xss_stored', 'b5114529e26198da'],
-  ['route:economic_conservation', '630091a8596ec104'],
+  ['route:xss_stored', '4c6f18e85bb1b02c'],
+  ['route:economic_conservation', 'a7051882516353b8'],
   ['v8_family:dual_tenant_abac', '8371ea1f5f58fa25'],
   ['v8_family:temporal_revocation', '1356fa041c8af97b'],
   ['v8_family:cryptographic_scope_replay', '9ffeb3a74f69394e'],
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '3f15241346537e02b77eda0943566a9a6e2e9ac08edeb675dae5c2998b83d5bc'
+const PRE_SPLIT_REGISTRY_SHA256 = 'd9d9f67e54a9fdae4732ebd8908ea044d26b6ae84bb589af3379d7672350f56d'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
