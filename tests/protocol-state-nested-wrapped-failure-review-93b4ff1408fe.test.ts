@@ -11,7 +11,10 @@ import {
   evaluateForcedSessionInvalidation,
   type ForcedSessionInvalidationInput,
 } from '../src/server/kernel/oracles/protocol-state-reauth.ts'
-import { readEnvelope } from '../src/server/kernel/support/protocol-state-arms-view.ts'
+import {
+  readEnvelope,
+  wireResponseContinued,
+} from '../src/server/kernel/support/protocol-state-arms-view.ts'
 
 const CASE_ID = 'r305-fsi-nested-wrapped-failure-review-93b4ff1408fe-fp'
 const { publicDataPins: pins } = JSON.parse(
@@ -44,4 +47,18 @@ test('a deeply nested wrapper reads without exhausting the stack', () => {
   let body: unknown = { code: 401, error: 'unauthenticated' }
   for (let i = 0; i < 50_000; i++) body = { data: body }
   assert.equal(readEnvelope(body, 'single_read'), 'ambiguous')
+})
+test('deeply nested bodies compare without exhausting the stack', () => {
+  const nest = (leaf: unknown, wrap: (v: unknown) => unknown) => {
+    let body = leaf
+    for (let i = 0; i < 50_000; i++) body = wrap(body)
+    return { response: body, responseText: '' }
+  }
+  const failure = { code: 401, error: 'unauthenticated' }
+  for (const wrap of [(v: unknown) => ({ data: v }), (v: unknown) => [v]]) {
+    const live = nest({ id: 7 }, wrap)
+    assert.equal(wireResponseContinued(live, nest({ id: 7 }, wrap)), true)
+    assert.equal(wireResponseContinued(live, nest({ id: 8 }, wrap)), false)
+    assert.equal(wireResponseContinued(live, nest(failure, wrap)), false)
+  }
 })
