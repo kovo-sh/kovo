@@ -142,6 +142,19 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
   )
   assert.doesNotMatch(root, /fan them out to parallel sub-workers/)
   assert.match(root, /you own the full loop/)
+  // Fan-out comes before solo work, conditional on the raw host facts and with no worker count.
+  assert.match(
+    root,
+    /while idle_worker_slots > 0 and disjoint unvisited areas remain, hand them out in parallel with spawn_worker/,
+  )
+  assert.match(
+    root,
+    /one area each, before you deep-dive an area alone with bash or run a kovo\.prove script/,
+  )
+  assert.match(
+    brief,
+    /Fan-out over disjoint unvisited areas comes before your own deep-dives: spawn_worker/,
+  )
   assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas and idle_worker_slots > 0/)
   assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/)
 })

@@ -2,9 +2,9 @@
  * `spawn_worker` focus arguments (`lead`, `attempt`) as one parsed host value, split out of `root-orchestration.ts`: the
  * pass@k attempt slot (`SwarmBoard.claimAttempt`) and the focus lines that open the worker brief
  * (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed argument is a usage string; `lead: 0`
- * (board seqs start at 1) means omitted, like `null`; any other seq that is not a board lead is a raw `[host facts]`
- * refusal naming the plain-spawn recovery and the board's lead seqs. Every spawn is the same area worker
- * (`worker-mode.ts`).
+ * (board seqs start at 1) and an empty or single-attempt `attempt` (`{}`, `k <= 1`) mean omitted,
+ * like `null`; any other seq that is not a board lead is a raw `[host facts]` refusal naming the plain-spawn recovery
+ * and the board's lead seqs. Every spawn is the same area worker (`worker-mode.ts`).
  */
 import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
@@ -34,7 +34,8 @@ export interface SpawnFocus {
 
 const USAGE =
   'spawn_worker: lead (an existing kovo-board lead seq >= 1) and attempt ({ group: non-empty string, k: integer >= 2 }) ' +
-  'are optional; there is no mode: every spawned worker explores its area, posts its leads and proves them itself'
+  'are optional: omit both attempt and lead for a normal area spawn; there is no mode: every spawned worker ' +
+  'explores its area, posts its leads and proves them itself'
 
 /** Parse the focus arguments against the board (`string` = the refusal text to return as the tool output). */
 export function parseSpawnFocus(
@@ -54,11 +55,15 @@ export function parseSpawnFocus(
   return { attempt: parsedAttempt, lead: leadEvent, packet }
 }
 
+/** `null` = omitted: `{}` and an integer `k <= 1` ask for no parallel attempts, so they are a plain spawn. */
 function attemptOf(raw: unknown): SpawnFocus['attempt'] | 'invalid' {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'invalid'
+  if (Object.keys(raw).length === 0) return null
   const { group, k } = Object.fromEntries(Object.entries(raw))
+  const plainGroup = group === undefined || typeof group === 'string'
+  if (plainGroup && typeof k === 'number' && Number.isInteger(k) && k <= 1) return null
   if (typeof group !== 'string' || group.trim() === '') return 'invalid'
-  if (typeof k !== 'number' || !Number.isInteger(k) || k < 2) return 'invalid'
+  if (typeof k !== 'number' || !Number.isInteger(k)) return 'invalid'
   return { group: group.trim(), k }
 }
 
