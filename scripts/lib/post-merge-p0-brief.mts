@@ -155,7 +155,8 @@ function chainTemplate({ predecessorId, predecessor }: P0Chain): string[] {
 const groupTemplate = (ids: readonly string[]): string[] => [
   '',
   '## Grouped findings (one stream per shared root)',
-  `This stream owns ${ids.length} findings from one review that share a file or an edge function:`,
+  `This stream owns ${ids.length} findings that share a file or an edge function, or that one review`,
+  'filed against one kernel branch:',
   ids.map(id => `\`${id}\``).join(', ') +
     '. Fix them together in one change; the other ids are claimed by',
   'this stream and are never dispatched separately. Each quoted evidence entry below is prefixed with its id.',
