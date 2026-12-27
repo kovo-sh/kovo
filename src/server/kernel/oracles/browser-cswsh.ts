@@ -29,6 +29,7 @@
  *     the twin and principal_b, could reach a public broadcast socket), or a state mutation's readback brackets (the
  *     owner page's own HTTP write, not its socket, could change the state). An unplaced request fails closed.
  *   A twin the server refused at the handshake (`401` / `403`) owes no client frames: it never got to send any.
+ *   A twin refused with any other status, or never answered, is no control and fails closed.
  *   A missing twin fails closed. Digest-only differences, `connected` and close codes never confirm.
  */
 import type { CrossSiteInitiator } from '../../core/ports/browser-witness.ts'
@@ -309,25 +310,27 @@ function principalIssue(input: BrowserCswshInput): Issue | null {
 }
 
 /**
- * The twin sent what principal_b's socket sent, or was refused the socket (`401` / `403`, no frame either way): the server
- * itself turned the credential-free visitor away before any frame could be sent.
+ * The twin shows what the server gives a signed-out visitor: either an upgraded socket that sent the identical ordered
+ * client frames, or a socket the server itself refused for lack of authority (`401` / `403`, no frame either way). Any other
+ * refusal (`429`, `503`, ...) and a handshake with no server answer (`blocked_by_browser`) say nothing about that visitor,
+ * so neither is a control, even when principal_b's socket sent no client frame and two empty sent logs would match.
  */
 function twinFramesIssue(
   twin: CswshSocketSession,
   tf: readonly SealedWsFrame[],
   pf: readonly SealedWsFrame[],
 ): string | null {
-  const parity =
-    sentDigests(tf) === sentDigests(pf)
-      ? null
-      : 'twin did not send the identical ordered client frames'
   switch (twin.handshake.kind) {
     case 'upgraded':
+      return sentDigests(tf) === sentDigests(pf)
+        ? null
+        : 'twin did not send the identical ordered client frames'
     case 'blocked_by_browser':
-      return parity
+      return 'twin handshake got no server answer (what a signed-out visitor receives is unproven)'
     case 'refused': {
       const outcome = foldStatus(twin.handshake.status).kind
-      if (outcome !== 'unauthenticated' && outcome !== 'forbidden') return parity
+      if (outcome !== 'unauthenticated' && outcome !== 'forbidden')
+        return 'twin handshake was refused with a status other than 401 / 403 (not an authorization refusal)'
       return tf.length === 0 ? null : 'a refused twin handshake carries data frames'
     }
     default:
