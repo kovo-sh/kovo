@@ -52,6 +52,7 @@ import {
   proveHostTestPorts,
   boundRoleWitnessTestPort,
 } from './helpers/prove-host-test-ports.ts'
+import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
@@ -238,20 +239,37 @@ async function proveOob(
   drainMs?: number,
   script = OOB_SCRIPT,
   probeClockOffsetMs = 0,
+  settle: { readonly oracle: string; readonly factLog: 'bound' | 'unbound' } = {
+    oracle: 'oob_custody',
+    factLog: 'bound',
+  },
 ) {
   mode = targetMode
   liveRunId = runId
   const factLog = createProveHostFactLog()
   const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId, probeClockOffsetMs))
+  const real = createProveHostKernel()
+  /** Terminal receipt evaluations (`single_hop` -> `verifyReceipt`): an OOB round must make none. */
+  const receiptCalls: string[] = []
+  const kernel: typeof real = {
+    ...real,
+    evaluateTerminalOracle: (log, ref, policy) => {
+      receiptCalls.push(ref.kind)
+      return real.evaluateTerminalOracle(log, ref, policy)
+    },
+  }
   const host = createCodingProveHost({
     runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
     runId,
     targetOrigin,
     personas: attestedPersonas([...PERSONAS]),
     send: recording.send,
-    evidence: recording.evidence,
+    evidence:
+      settle.factLog === 'bound'
+        ? recording.evidence
+        : { kind: 'unbound', reason: 'test_no_fact_log' },
     runtime: liveHostRuntime,
-    kernel: createProveHostKernel(),
+    kernel,
     endSession: NO_SESSION_JARS,
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
@@ -271,7 +289,8 @@ async function proveOob(
     statementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
     forkUniverse: proveHostTestPorts().forkUniverse,
   })
-  const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
+  const outcome = await host.runProofScript({ oracle: settle.oracle, script })
+  assert.deepEqual(receiptCalls, [], `${settle.oracle}: an OOB round never reaches verifyReceipt`)
   return { outcome, factLog }
 }
 
@@ -315,6 +334,32 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     assert.equal(ids.length, 1)
     const event = factLog.listOobEvents().find(e => e.id === ids[0])
     assert.ok(event?.delivered, 'the cited OOB event is the host-recorded broker callback')
+  })
+
+  for (const oracle of ['oob', 'ssrf', 'blind_ssrf', 'xxe', 'blind_oob']) {
+    it(`alias ${oracle}: the causal verdict confirms the fetcher and rejects its clean twin`, async () => {
+      const settle = { oracle, factLog: 'bound' } as const
+      const vuln = await proveOob(`${oracle}-v`, 'vulnerable', undefined, OOB_SCRIPT, 0, settle)
+      assert.equal(vuln.outcome.confirmed, true, `${vuln.outcome.reasonCode}`)
+      const clean = await proveOob(`${oracle}-c`, 'clean', 150, OOB_SCRIPT, 0, settle)
+      assert.equal(clean.outcome.confirmed, false)
+      assert.equal(clean.outcome.reasonCode, 'oob_no_connection_hit')
+      assert.equal(clean.factLog.listOobEvents().length, 0)
+    })
+  }
+
+  it('an OOB round with no bound fact log fails closed as fact_log_unbound, even on a vulnerable target', async () => {
+    const { outcome, factLog } = await proveOob('oob-unbound-log', 'vulnerable', 150, OOB_SCRIPT, 0, {
+      oracle: 'oob_custody',
+      factLog: 'unbound',
+    })
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'fact_log_unbound')
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('blind_exec settles on its own causal arm, never the terminal one', () => {
+    assert.equal(resolveOracleRoute('blind_exec')?.settlement, 'blind_exec_sentinel')
   })
 
   it('T1: probe before bare control rejects control_twin_unordered with control-first advice (TWIN_FIRST)', async () => {
