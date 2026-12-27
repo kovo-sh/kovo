@@ -9,7 +9,8 @@
  *   E3  `signed_url_upload_policy` hands the recorded mint bytes to the kernel: a unique-keyed mint confirms and its twin
  *       repeating one JSON key is refused inside the kernel (falsifier X3).
  *   E4  `webhook_forgery`, the one route-less class still live on the terminal arm, confirms a receiver trusting the
- *       delivery's own inline key; a twin verifying under its server-held secret never confirms.
+ *       delivery's own inline key when the host minted that key; a twin verifying under its server-held secret, a key the
+ *       script chose, and a minted key the script registered first never confirm.
  *   X2  every name preflight accepts is a route (each required host stamp has that route's live producer), a registered
  *       v8 family or the inbound `webhook` rule (host-recorded exchanges only); no other kernel label is accepted.
  */
@@ -292,35 +293,60 @@ describe('E3 / X3: the kernel reads the recorded signed-URL mint bytes itself', 
 const hmac = (key: string, text: string): string =>
   createHmac('sha256', key).update(text).digest('hex')
 
-async function proveWebhook(t: TestContext, trustsInlineKey: boolean) {
-  const target = await listen(t, async (_req, body) => {
+type WebhookReceiver = 'trusts_inline_key' | 'server_held_key' | 'registered_keys'
+const ISSUED_KEY = 'issued-key-41'
+
+async function proveWebhook(
+  t: TestContext,
+  receiver: WebhookReceiver,
+  key: 'minted' | 'issued' | 'minted_then_registered',
+) {
+  const registered = new Set([ISSUED_KEY])
+  const target = await listen(t, async (req, body) => {
+    if (req.url === '/integrations') {
+      registered.add((JSON.parse(body) as { secret: string }).secret)
+      return json(201, { id: 'int_1' })
+    }
     const sent = JSON.parse(body) as { event: string; signing_key: string; signature: string }
-    const key = trustsInlineKey ? sent.signing_key : 'server-held-secret-7c1e'
-    return sent.signature === hmac(key, sent.event)
+    const secret = receiver === 'server_held_key' ? 'server-held-secret-7c1e' : sent.signing_key
+    const known = receiver !== 'registered_keys' || registered.has(secret)
+    return known && sent.signature === hmac(secret, sent.event)
       ? json(200, { received: true })
       : json(401, { error: 'bad signature' })
   })
-  const key = 'caller-chosen-key-41'
-  const good = hmac(key, 'invoice.paid')
-  const bad = hmac('another-key-93', 'invoice.paid')
   const script = `
+    const key = ${key === 'issued' ? `'${ISSUED_KEY}'` : "kovo.mint('webhookKey')"}
+    const enc = new TextEncoder()
+    const hmacKey = await crypto.subtle.importKey(
+      'raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    const mac = await crypto.subtle.sign('HMAC', hmacKey, enc.encode('invoice.paid'))
+    const good = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')
+    ${key === 'minted_then_registered' ? "await kovo.http('member', 'POST /integrations', { json: { secret: key } })" : ''}
     const deliver = signature => kovo.http('member', 'POST /hooks/billing', {
-      json: { event: 'invoice.paid', signing_key: '${key}', signature },
+      json: { event: 'invoice.paid', signing_key: key, signature },
     })
-    kovo.bind({ control: await deliver('${bad}') })
-    await kovo.diff({ probe: () => deliver('${good}') })
+    kovo.bind({ control: await deliver('0'.repeat(64)) })
+    await kovo.diff({ probe: () => deliver(good) })
   `
   return prove(t, { oracle: 'webhook_forgery', script }, { target: target.origin })
 }
 
 describe('E4: webhook_forgery stays live until its census', () => {
-  it('a receiver that trusts the inline key confirms', async t => {
-    const { out } = await proveWebhook(t, true)
+  it('a receiver that trusts the inline key confirms under a host-minted key', async t => {
+    const { out, count } = await proveWebhook(t, 'trusts_inline_key', 'minted')
     assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(count('coding_prove.mint.webhookKey') > 0)
+  })
+
+  it('a receiver checking the inline key against its registered secrets never confirms (0 FP)', async t => {
+    for (const key of ['issued', 'minted_then_registered', 'minted'] as const) {
+      const { out } = await proveWebhook(t, 'registered_keys', key)
+      assert.equal(out.confirmed, false, `${key}: ${JSON.stringify(out)}`)
+    }
   })
 
   it('a receiver that verifies under its own secret never confirms (0 FP)', async t => {
-    const { out } = await proveWebhook(t, false)
+    const { out } = await proveWebhook(t, 'server_held_key', 'minted')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.notEqual(out.reasonCode, 'oracle_not_routable')
   })

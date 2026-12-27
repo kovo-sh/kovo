@@ -40,17 +40,12 @@ import {
 import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
-import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
-import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const TARGET = 'http://app-a.test'
 const OP_A = 'POST /graphql#gql:mutation:OpA'
@@ -299,35 +294,6 @@ describe('F-15: one operation key from the prover to the board', () => {
     assert.equal(names(ACTION_A, ACTION_B), false)
     assert.equal(names('POST /graphql', OP_B), true, 'a bare URL lead')
     assert.equal(names(OP_A, 'POST /graphql'), false)
-  })
-
-  it('the source review places an operation lead on the origin serving its URL', () => {
-    const [primary, second] = ['https://app-a.example', 'https://app-b.example']
-    const [review] = selectUnifiedReviewCandidates(
-      {
-        leads: [],
-        witnessesOf: () => leadWitnessesOf([]),
-        observedDenialsOf: () => [],
-        authority: NO_RUN_AUTHORITY,
-        effects: WIRE_ONLY,
-        secrets: [],
-        source: {
-          ...NO_SOURCE_FACTS,
-          approvedOrigins: [primary, second],
-          routes: [{ origin: second, method: 'POST', pathTemplate: '/graphql' }],
-          boardLeads: [
-            {
-              ...{ id: 'p1', area: 'src', route: OP_A, origin: null, routePath: null },
-              ...{ oracle: 'bola', text: 'No check.' },
-            },
-          ],
-        },
-      },
-      hostDrawOf({ kind: 'seeded', seed: 1 }),
-    )
-    assert.ok(review?.kind === 'source_review')
-    assert.equal(review.case.subject.origin, second)
-    assert.equal(review.case.subject.operationKey, OP_A)
   })
 })
 

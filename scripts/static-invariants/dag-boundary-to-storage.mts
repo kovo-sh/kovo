@@ -9,7 +9,10 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 
 const PORT = 'src/server/core/ports/boundary-storage.ts'
 const FAMILIES: ReadonlyArray<readonly [string, RegExp]> = [
-  ['src/server/boundary/auth', /^(?:browser-session-auth|persona-auth)[\w-]*\.ts$/],
+  [
+    'src/server/boundary/auth',
+    /^(?:browser-session-auth|broker-session-keys|persona-auth)[\w-]*\.ts$/,
+  ],
   ['src/server/boundary/custody', /^vault[\w-]*\.ts$/],
   ['src/server/boundary/transport', /^canary-broker[\w-]*\.ts$/],
 ]

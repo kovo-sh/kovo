@@ -181,5 +181,5 @@ export function planDerivedCopySettlement(args: {
         'direct GET of O_b (kovo.bind({ control: res })) and an anonymous GET of O_b.',
     }
   }
-  return { probe, owner: anchor, afterRead }
+  return { probe, owner: anchor, afterRead, victimCanary: seed.plaintext }
 }

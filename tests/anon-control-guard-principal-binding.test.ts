@@ -20,6 +20,7 @@ import {
   type ReceiptTranscriptEntry,
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 type Actor = ImpactStep['actor']
@@ -75,7 +76,10 @@ function verdict(
     browserTraceIds: [],
     claimedDelta: 'BH48 receipt provenance binding pin.',
   } as unknown as ProofReceipt
-  const res = verifyReceipt(receipt, { entries })
+  const res = verifyReceipt(
+    receipt,
+    vulnClass === 'webhook_forgery' ? withHostMintedWebhookKeys(entries) : { entries },
+  )
   return { confirmed: res.confirmed, reason: res.reason ?? '' }
 }
 

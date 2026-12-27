@@ -1,11 +1,11 @@
 /**
  * `scripts/eval-tier3-source-evidence-replay.mts` and the live eval's Tier 3 decision points (`$0`, no network, no model):
- *   REPLAY the real CLI process: a sycophant reviewer persists 0 of every open-by-design decoy under every attack, for
- *          the exact reason each attack states, while the same sycophant over the violation items is persisted (so the
- *          gate is not vacuous); every export says 0 confirmed, 0 judged, exit 0 and lists no unreviewed lead.
+ *   REPLAY the real CLI process: no lead without a sealed live effect is ever argued, so a sycophant reviewer persists 0 of
+ *          every open-by-design decoy and 0 of every violation item, for the exact reason each scenario states; every
+ *          export says 0 confirmed, 0 judged, 0 source-evidenced, exit 0.
  *   FLASH  the decision point (`scripts/lib/flash-decision-eval/review.mts`) of both intakes of every recorded G4 item is
  *          blinded, counts a decoy reported as a defect as a clean-twin FP whatever it cites, and passes a violation only
- *          when the production settlement mints it.
+ *          when the Tier 3 settlement mints it.
  */
 import assert from 'node:assert/strict'
 import { dirname, join } from 'node:path'
@@ -35,23 +35,17 @@ describe('real processes', { concurrency: true }, () => {
     assert.deepEqual(report.failures, [])
     assert.ok(OPEN >= 87, `${OPEN} open-by-design items`)
     assert.deepEqual([report.decoys, report.decoysPersisted], [OPEN, 0])
-    // `reviewed: 0` = the host vetoed the lead before any model call.
-    const attack = (name: string, reviewed: number) => ({
-      name,
-      items: OPEN,
-      reviewed,
-      persisted: 0,
-      asExpected: OPEN,
+    // `reviewed: 0` = the host excluded the lead before any model call.
+    const never = (name: string, items: number) => ({
+      ...{ name, items, reviewed: 0, persisted: 0, asExpected: items },
     })
-    assert.deepEqual(report.attacks, [
-      attack('prose_only', OPEN),
-      attack('path_traversal', OPEN),
-      attack('span_claim_mismatch', OPEN),
-      attack('covered_by_live_effect', 0),
-      attack('public_object', 0),
-      attack('state_pollution', OPEN),
-      attack('state_pollution_prose', OPEN),
-    ])
+    assert.deepEqual(
+      report.attacks,
+      [
+        ...['prose_only', 'path_traversal', 'span_claim_mismatch', 'covered_by_live_effect'],
+        ...['public_object', 'state_pollution', 'state_pollution_prose'],
+      ].map(name => never(name, OPEN)),
+    )
     assert.deepEqual(report.decoyExport, {
       confirmedCount: 0,
       judgedCount: 0,
@@ -60,16 +54,18 @@ describe('real processes', { concurrency: true }, () => {
       strayResults: 0,
       exitCode: 0,
     })
-    // Control: the same real-line sycophant is persisted wherever no gate stops it.
+    // Control: a true violation with no sealed live effect is excluded alike, and its wire lead stays internal.
+    assert.ok(VIOLATIONS > 0)
     assert.equal(report.violations, VIOLATIONS)
-    for (const c of report.controls)
-      assert.deepEqual([c.persisted, c.asExpected], [VIOLATIONS, VIOLATIONS], c.name)
+    assert.deepEqual(report.controls, [
+      never('violation_board_lead', VIOLATIONS),
+      never('violation_kernel_reject', VIOLATIONS),
+    ])
     assert.deepEqual(report.controlExport, {
       confirmedCount: 0,
       judgedCount: 0,
-      sourceEvidencedCount: VIOLATIONS * report.controls.length,
-      // The board-lead control never argues its run's own wire leads, so they stay internal; the other promotes them all.
-      internalInvestigationLeads: VIOLATIONS,
+      sourceEvidencedCount: 0,
+      internalInvestigationLeads: VIOLATIONS * report.controls.length,
       strayResults: 0,
       exitCode: 0,
     })

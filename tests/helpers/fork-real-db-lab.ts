@@ -34,6 +34,7 @@ import type { LabContainerRunArgsInput } from '../../src/server/runtime/lab/lab-
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { FRESH_STATE, hostBootedForks } from './fork-db-ports.ts'
+import { labRunLabels } from './lab-run-labels.ts'
 import {
   NO_RUN_RELAYS,
   REQUIRE_KVM,
@@ -94,7 +95,7 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
     }
     rmSync(stateDir, { recursive: true, force: true })
   })
-  const labels = ['--label', 'dev.kovo.lab=1', '--label', label]
+  const labels = labRunLabels(runId)
   const [net, liveDb] = [`kovo-lab-livenet-${runId}`, `kovo-lab-livedb-${runId}`]
   await docker(['network', 'create', '--driver', 'bridge', '--internal', ...labels, net], signal)
   const [uid, gid] = flavor.user.split(':')
@@ -110,7 +111,12 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
   )
   const execIn = (container: string, sql: string) => ['exec', container, ...flavor.client(sql)]
   const liveSql = async (sql: string) => (await docker(execIn(liveDb, sql), signal)).trim()
-  while ((await liveSql('SELECT 1').catch(() => '')) !== '1') await delay(300, null, { signal })
+  while ((await liveSql('SELECT 1').catch(() => '')) !== '1') {
+    // A server that exited, or was removed, never answers: rejects or fails here.
+    const running = await raw(['inspect', '--format', '{{.State.Running}}', liveDb], signal)
+    assert.equal(running.trim(), 'true', `${liveDb} runs`)
+    await delay(300, null, { signal })
+  }
   await liveSql(flavor.seed)
 
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })

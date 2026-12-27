@@ -199,7 +199,7 @@ describe('footer segments', () => {
     const footer = renderRootFooter(ZERO)
     for (const seg of [
       'proves_run=0 (authz=0 non_authz=0)',
-      'anchored_dirs=0/0',
+      'anchored_dirs=0/0 unvisited_dirs=0',
       'route_ledger=0d/0s',
       'unsent_operations=0',
       'live_routes=0',
@@ -289,9 +289,11 @@ describe('Root and worker doctrine', () => {
   test('the Root opening carries no stay-solo cue', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
-      'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-        '(one disjoint area each: one cohesive module or directory, from unvisited_graph_dirs and route-coverage.json); ' +
-        'each worker proves its own leads.',
+      'If the target has multiple disjoint areas and idle_worker_slots > 0, fan out with parallel spawn_worker calls in one ' +
+        'turn across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget ' +
+        '(one disjoint area each: one cohesive module or directory, or one controller family, from unvisited_graph_dirs and ' +
+        'route-coverage.json). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
+        'As workers exit, refill their slots while unvisited directories and budget remain; each worker proves its own leads.',
     )
   })
 })

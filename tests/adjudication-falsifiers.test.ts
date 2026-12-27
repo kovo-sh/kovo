@@ -74,6 +74,7 @@ import {
   LIVE_EFFECT,
   NO_SOURCE_FACTS,
   offerOf,
+  SENSOR_SAW_MUTATION,
   WIRE_ONLY,
   WRITE_PREMISE,
 } from './helpers/review-offer.ts'
@@ -363,7 +364,7 @@ before(async () => {
   repo = pin.repo
 })
 
-/** The brief the production pass hands the reviewer for the promotion round. */
+/** The brief the production pass hands the reviewer for the promotion round, whose row change a sensor attested. */
 async function promotionBrief(): Promise<AttorneyBrief> {
   const snapshot = promotion()
   const { leads } = selectWireLeads({ rows: [{ id: 'kis-1', snapshot }], confirmed: [] })
@@ -373,7 +374,7 @@ async function promotionBrief(): Promise<AttorneyBrief> {
     timeline: UNRECORDED_REVIEW,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,
-    effects: WIRE_ONLY,
+    effects: SENSOR_SAW_MUTATION,
     lanes: 1,
     onProviderStrain: () => () => undefined,
     repo,
@@ -455,7 +456,7 @@ lands(
 
 lands(
   'casefile_cutover',
-  "G2: a source-only review shows the request and the actor's own refusal",
+  "G2: a sealed review shows the request and the actor's own refusal",
   async () => {
     const { caseFile } = await promotionBrief()
     assert.match(caseFile, PROMOTE_SHOWN)

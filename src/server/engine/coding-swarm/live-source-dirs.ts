@@ -90,3 +90,7 @@ export function anchoredDirShareOf(
 /** `anchored_dirs=<n>/<total>` (`/unknown`: no file in the checkout). */
 export const renderAnchoredDirs = ({ anchored, total }: AnchoredDirShare): string =>
   `anchored_dirs=${anchored}/${total ?? 'unknown'}`
+
+/** `unvisited_dirs=<total - anchored>`, floored at 0 (`unknown`: no file in the checkout; `0` on a black-box run). */
+export const renderUnvisitedDirs = ({ anchored, total }: AnchoredDirShare): string =>
+  `unvisited_dirs=${total === null ? 'unknown' : Math.max(0, total - anchored)}`

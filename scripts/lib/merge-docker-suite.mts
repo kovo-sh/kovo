@@ -13,6 +13,8 @@
  * The image `kovo-worker:tree` is the worker image of the tree under test, handed to the suite as `KOVO_WORKER_IMAGE`: the
  * node's `kovo-worker:v4` when its source hash is this tree's `worker/`, else one built here under a tag of its own.
  * `kovo-worker:v4` serves the node's live jobs and is never retagged from an unlanded tree. A failed build is no verdict.
+ * Every run holds the node's image lock shared until its suite ends. Other trees' images are removed only by a run that
+ * gets it alone, so never while a suite that resolved one has yet to start its container.
  */
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -26,18 +28,26 @@ const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
 /** `$1` the suite, `$2` whether it needs KVM (0 / 1), `$3..` its images. */
 const RUN_SUITE = [
   'worker_image() {',
-  '  local want tag old',
+  '  local want tag',
   `  want="$(bash scripts/worker-source-hash.sh --print-hash)" || return ${INFRA_FAULT_EXIT}`,
-  '  for tag in kovo-worker:v4 "kovo-worker:src-${want:0:12}"; do',
-  `    [ "$(docker image inspect -f '${SOURCE_HASH_LABEL}' "$tag" 2>/dev/null)" = "$want" ] || continue`,
-  '    echo "$tag"; return 0',
+  '  tag="kovo-worker:src-${want:0:12}"',
+  '  drop_other_images "$tag"',
+  '  flock --shared 9 || return',
+  '  local have',
+  '  for have in kovo-worker:v4 "$tag"; do',
+  `    [ "$(docker image inspect -f '${SOURCE_HASH_LABEL}' "$have" 2>/dev/null)" = "$want" ] || continue`,
+  '    echo "$have"; return 0',
   '  done',
   `  bash scripts/worker-source-hash.sh --tag "$tag" >&2 || return ${INFRA_FAULT_EXIT}`,
+  '  echo "$tag"',
+  '}',
+  'drop_other_images() {',
+  '  flock --exclusive --nonblock 9 || return 0',
+  '  local old',
   '  for old in $(docker images kovo-worker --format "{{.Repository}}:{{.Tag}}"); do',
   // A container still using an older tree's image keeps it: the removal is refused.
-  '    case "$old" in "$tag") ;; kovo-worker:src-*) docker image rm "$old" >&2 || true ;; esac',
+  '    case "$old" in "$1") ;; kovo-worker:src-*) docker image rm "$old" >&2 || true ;; esac',
   '  done',
-  '  echo "$tag"',
   '}',
   'suite="$1" kvm="$2"; shift 2',
   `docker info >/dev/null 2>&1 || { echo "no Docker daemon on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
@@ -47,6 +57,7 @@ const RUN_SUITE = [
   'fi',
   'for image in "$@"; do',
   `  if [ "$image" = ${TREE_IMAGE} ]; then`,
+  '    mkdir -p ~/.cache/kovo && exec 9>>~/.cache/kovo/worker-src-images.lock',
   `    KOVO_WORKER_IMAGE="$(worker_image)" || { echo "no worker image of this tree on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   '    export KOVO_WORKER_IMAGE; continue',
   '  fi',
@@ -54,7 +65,11 @@ const RUN_SUITE = [
   `    { echo "image $image is missing on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   'done',
   // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
-  'exec env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test "$suite"',
+  'out="$(env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test "$suite" 2>&1)"; rc=$?',
+  'printf "%s\\n" "$out" >&2',
+  // The caller keeps the last lines only: the failing cases and their errors become one of them.
+  '[ "$rc" = 0 ] || printf "%s\\n" "${out##*failing tests:}" | grep -vE "^ +at |^$" | paste -sd "|" - >&2',
+  'exit "$rc"',
 ].join('\n')
 
 function main(argv: readonly string[]): number {
@@ -82,8 +97,9 @@ function main(argv: readonly string[]): number {
   const fail = toolFail(runRowTool(tool, resolve(root), process.env))
   if (fail === null) return 0
   const isVerdict = fail.kind === 'violation'
+  const why = (isVerdict ? fail.note : fail.detail).replace(tool.argv.join(' '), 'the suite')
   process.stderr.write(
-    `merge-docker-suite: ${test} ${isVerdict ? `failed: ${fail.note}` : `no verdict: ${fail.detail}`}\n`,
+    `merge-docker-suite: ${test} ${isVerdict ? 'failed' : 'no verdict'}: ${why}\n`,
   )
   return isVerdict ? 1 : INFRA_FAULT_EXIT
 }

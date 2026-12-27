@@ -128,7 +128,7 @@ describe('kovo-board lead --route is one exact endpoint', () => {
   })
 })
 
-describe('Tier 3 intake', () => {
+describe('review intake', () => {
   const intakeOf = (route: string | null) =>
     selectUnifiedReviewCandidates(
       {
@@ -140,7 +140,6 @@ describe('Tier 3 intake', () => {
         secrets: [],
         source: {
           ...NO_SOURCE_FACTS,
-          approvedOrigins: [ORIGIN],
           boardLeads: [
             {
               ...{ id: 'post-1', area: 'src', route, origin: null, routePath: null },
@@ -152,23 +151,17 @@ describe('Tier 3 intake', () => {
       hostDrawOf({ kind: 'seeded', seed: 1 }),
     )
 
-  it('excludes a stored lead with no exact route and reviews a routed one', () => {
-    for (const route of [null, '', '*', '* /api/items', 'ANY /api/items', 'GET /*'])
+  it('excludes every stored lead, routed or not', () => {
+    for (const route of [null, '', '*', '* /api/items', 'GET api/items', 'GET /api/items/:id'])
       assert.deepEqual(
         intakeOf(route),
         [
           {
-            ...{ kind: 'excluded', sourceLeadRef: 'post-1', reason: 'unrouted_board_lead' },
+            ...{ kind: 'excluded', sourceLeadRef: 'post-1', reason: 'unwitnessed_source_only' },
             absorbed: [],
           },
         ],
         String(route),
       )
-    // A stored route declared without its leading slash still names one endpoint.
-    assert.equal(intakeOf('GET api/items')[0]?.kind, 'source_review')
-    const [routed] = intakeOf('GET /api/items/:id')
-    assert.ok(routed?.kind === 'source_review')
-    const { method, pathTemplate } = routed.case.subject
-    assert.deepEqual([method, pathTemplate], ['GET', '/api/items/:id'])
   })
 })

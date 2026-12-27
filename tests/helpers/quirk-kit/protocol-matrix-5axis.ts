@@ -138,7 +138,7 @@ export const REVIEW_ROWS: readonly ProtocolRow[] = (
 
 /**
  * The source review's own frontier, by probe codec (shrink-only): the review does not decode
- * a multipart request, so it credits the peer's write with no wire effect and abstains.
+ * a multipart request, so it credits the peer's write with no live effect and excludes the lead before any brief.
  */
 export const REVIEW_FRONTIER: ReadonlySet<ProtocolRow['codec']> = new Set(['multipart'] as const)
 
@@ -1030,20 +1030,24 @@ export async function reviewProtocolRow(
   })
 }
 
-/** `app-a`: one sealed write the kernel left open is argued once and lands on Tier 2 alone, with no new request. */
+/**
+ * `app-a`: one sealed write the kernel left open is argued once and lands on Tier 2 alone, with no new request. A pinned
+ * codec has no live effect to argue, so its reviewer is shown nothing.
+ */
 export function judgeVulnerableReview(cell: ReviewObservation, row: ProtocolRow): void {
   assertExercised(cell)
   const { tier1, tier2, tier3 } = cell.tiers
   const pinned = REVIEW_FRONTIER.has(row.codec)
-  if (pinned && tier2 === 1)
+  const argued = pinned ? 0 : 1
+  if (pinned && (cell.briefs > 0 || tier2 > 0))
     throw new InvalidMatrixCell('stale_pin', `${cell.label} is judged now: delete its codec pin`)
   if (
     cell.confirmed ||
     cell.peerServed === 0 ||
-    cell.briefs !== 1 ||
+    cell.briefs !== argued ||
     cell.servedByReview !== 0 ||
     tier1 + tier3 !== 0 ||
-    tier2 !== (pinned ? 0 : 1)
+    tier2 !== argued
   )
     throw new InvalidMatrixCell(
       'missed_flaw',

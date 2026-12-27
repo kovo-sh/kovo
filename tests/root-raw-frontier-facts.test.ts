@@ -121,7 +121,7 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
     })
     const expected =
       'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
-      'confirmed=3 (authz=1 non_authz=2) refused_writes=3 anchored_dirs=1/2 ' +
+      'confirmed=3 (authz=1 non_authz=2) refused_writes=3 anchored_dirs=1/2 unvisited_dirs=1 ' +
       'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) ' +
       'declared_spec_ops=0'
     assert.equal(root.hostFacts(), expected)
@@ -169,7 +169,7 @@ describe('C49 6A (b) / C87 M2: raw open-work facts ride the footer and the spill
   it('elides an empty refused-write list from the footer and spills it empty', async () => {
     const h = orchestrator({ refused: [], anchoredDirs: ['lib/', 'src/'] })
     const footer = h.root.hostFacts()
-    assert.match(footer, / anchored_dirs=2\/2 route_ledger=0d\/0s /)
+    assert.match(footer, / anchored_dirs=2\/2 unvisited_dirs=0 route_ledger=0d\/0s /)
     assert.doesNotMatch(footer, /refused_writes=/)
     assert.deepEqual(await acceptAndSpill(h), [])
   })

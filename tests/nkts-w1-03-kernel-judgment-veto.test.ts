@@ -3,8 +3,8 @@
  * safe is vetoed whether it served the probe or blocked it.
  *   - custody: every `NonCodecCustody` arm reads as its own `KernelJudgment`; only a host gap is unjudged;
  *   - persistence: a kernel capsule the real KIS port fails to save seals its round as `kernel_capsule_lost`;
- *   - veto: an access-control probe the target refused (`403` / `404` / `423`) with a safe-target refutation excludes the
- *     matching board post; a throttled probe, or a sink the probe never reached, excludes nothing.
+ *   - veto: an access-control probe the target refused (`403` / `404` / `423`) with a safe-target refutation vetoes the
+ *     object it probed; a throttled probe, or a sink the probe never reached, vetoes nothing.
  * Each refusal is paired with the attempt it must leave open.
  */
 import assert from 'node:assert/strict'
@@ -30,7 +30,7 @@ import {
 } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
-import { boardOf, ORIGIN, post } from './helpers/wire-veto-intake.ts'
+import { ORIGIN } from './helpers/wire-veto-intake.ts'
 
 const ITEM = '/api/items/7'
 const ORACLE = 'tenancy_canary'
@@ -216,16 +216,15 @@ test('persistV11Kis returns its result and names the lost probe', () => {
   )
 })
 
-test('clean twin: a blocked probe the kernel judged safe vetoes, and its board post is excluded', () => {
+test('clean twin: a blocked probe the kernel judged safe vetoes the object it probed', () => {
   for (const status of [403, 404, 423]) {
     const { leads, drops, wireVetoes } = select(replayable({ status }))
     assert.deepEqual(leads, [])
     assert.deepEqual(Object.fromEntries(drops), { probe_not_live_2xx: 1 }, String(status))
-    const onItem = { ...post(`GET ${ITEM}`, ITEM), oracle: ORACLE }
-    assert.deepEqual(boardOf({ wireVetoes, boardLeads: [onItem] }), ['refuted_on_wire'])
-    // TP twin: a post about another object stays argued.
-    const other = { ...post('GET /api/items/8', '/api/items/8'), oracle: ORACLE }
-    assert.deepEqual(boardOf({ wireVetoes, boardLeads: [other] }), [[other.text]])
+    assert.deepEqual(
+      wireVetoes.map(v => [v.vulnClass, v.target.path]),
+      [[ORACLE, ITEM]],
+    )
   }
 })
 
@@ -243,19 +242,16 @@ test('TP twins: a blocked probe that shows nothing safe vetoes nothing', () => {
     assert.deepEqual(select(snapshot).wireVetoes, [], why)
 })
 
-test('TP twin: a sink the probe never reached is not refuted, and its board post is still argued', () => {
+test('TP twin: a sink the probe never reached is not refuted', () => {
   const sink = { oracle: 'oob_custody', code: 'oob_no_connection_hit' }
-  const onItem = { ...post(`GET ${ITEM}`, ITEM), oracle: sink.oracle }
   for (const persona of ['member_a', null])
     for (const status of [401, 403, 404, 405, 429]) {
       const { leads, wireVetoes } = select(replayable({ ...sink, status, persona }))
       assert.deepEqual([leads, wireVetoes], [[], []], `${persona} ${status}`)
-      assert.deepEqual(boardOf({ wireVetoes, boardLeads: [onItem] }), [[onItem.text]])
     }
-  // Clean twin: the same round served, with no callback, refutes the sink and excludes the post.
+  // Clean twin: the same round served, with no callback, refutes the sink.
   const { wireVetoes } = select(replayable({ ...sink, status: 200 }))
   assert.equal(wireVetoes.length, 1)
-  assert.deepEqual(boardOf({ wireVetoes, boardLeads: [onItem] }), ['refuted_on_wire'])
 })
 
 test('a blocked refutation never vetoes a proved operation', () => {

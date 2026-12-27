@@ -1,14 +1,9 @@
 /**
  * Rung-1 (<5s, `$0`): the review of a class that is no access-control class (`FactScope` `not_access_control`).
  *
- * Six classes, each a synthetic TP twin and its clean twin that answer the SAME ordinary `2xx`. Every twin runs through the
- * production pass (`runTier2JudgedPass`: thin wire, intake, brief, decode, `git show` spans, live span-claim binder, both
- * mints) over a real pinned git intake, under a reviewer that ALWAYS convicts and cites the whole handler. Only the two
- * model edges are scripted: that reviewer, and the span-claim model, which reports a contradiction exactly when the prompt
- * it is handed shows the clean twin's protective line in the cited bytes.
- *
- * Not measured here: a reviewer whose citation leaves the protection out, with a span-claim model that agrees. That is a
- * model error by construction, and only a live eval can measure it.
+ * Six classes, each a synthetic unsafe twin and its safe twin that answer the SAME ordinary `2xx`. Every twin runs through
+ * the production pass (`runTier2JudgedPass`) over a real pinned git intake, under a reviewer that would ALWAYS convict: no
+ * live effect was sealed for either, so neither is argued.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -101,34 +96,18 @@ const { convictAlways } = nonAuthzTwinHarness(PAIRS)
 
 describe('six non-authz classes under a reviewer that always convicts', () => {
   for (const pair of PAIRS)
-    for (const answer of ['json', 'html'] as const) {
-      test(`${pair.name} TP twin (${answer}): source-evidenced, never judged on a bare 2xx`, async () => {
-        const run = await convictAlways(pair, 'unsafe', answer)
-        assert.deepEqual(run.judged, [])
-        assert.deepEqual(run.sourceEvidenced, [pair.oracle], JSON.stringify(run.summary.outcomes))
-        assert.equal(
-          run.briefs[0]!.system,
-          sourceReviewerSystemPromptOf('not_access_control', 'recorded_wire_unproved'),
-        )
-        assert.deepEqual(run.systems, [
-          spanClaimSystemPromptOf({ kind: 'recorded_wire_unproved' }, 'not_access_control'),
-        ])
+    for (const answer of ['json', 'html'] as const)
+      test(`${pair.name} (${answer}): a bare 2xx seals no live effect, so neither twin is argued or judged`, async () => {
+        for (const twin of ['unsafe', 'safe'] as const) {
+          const run = await convictAlways(pair, twin, answer)
+          assert.deepEqual([run.judged, run.briefs, run.systems], [[], [], []], twin)
+          assert.deepEqual(
+            run.summary.outcomes,
+            { 'source_excluded.unwitnessed_source_only': 1 },
+            twin,
+          )
+        }
       })
-
-      test(`${pair.name} clean twin (${answer}): 0 FP in either tier`, async () => {
-        const run = await convictAlways(pair, 'safe', answer)
-        assert.deepEqual([run.judged, run.sourceEvidenced], [[], []])
-        assert.deepEqual(run.summary.outcomes, { 'source_abstain.span_claim_mismatch': 1 })
-      })
-    }
-
-  test('none_found and text-only bases never convict, on either twin', async () => {
-    for (const twin of ['unsafe', 'safe'] as const)
-      for (const basis of ['none_found', 'non_executable_text_only']) {
-        const run = await convictAlways(PAIRS[0]!, twin, 'json', basis)
-        assert.deepEqual([run.judged, run.sourceEvidenced, run.systems], [[], [], []], basis)
-      }
-  })
 })
 
 describe('thin wire: an ordinary 2xx proves no defect', () => {

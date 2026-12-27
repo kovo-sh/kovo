@@ -275,7 +275,7 @@ test('a new Tier 3 verdict replaces an orphaned row, never a standing or a dismi
   assert.deepEqual(h.surfaces().tier3, ['/kept', '/refuted', '/related'])
 })
 
-test('the live review: only a standing row settles its question; a retracted one is argued again', async t => {
+test('the live close: board posts change no stored row, standing or retracted, and open no review', async t => {
   const h = await harness(t)
   const { storage, runId } = h
   const repo = join(projectReposDir(storage.directory, storage.run(runId).projectId), 'acme', 'app')
@@ -338,7 +338,7 @@ test('the live review: only a standing row settles its question; a retracted one
       ...{ boardSeq: 1, attachedFrom: null, origin: null, routePath: null, oracle: 'bola' },
       ...{ route: `GET /${name}`, text: `claim ${name}` },
     })
-  const cite = { path: 'src/docs.js', startLine: 1, endLine: 1, role: 'unguarded_path' }
+  const before = h.surfaces()
   const review = startPostLoopReview(
     session,
     {
@@ -347,44 +347,13 @@ test('the live review: only a standing row settles its question; a retracted one
       evidence: readRunEvidence(session.graph, runId, session.confirmedOperations),
     },
     (s, plan, intake, wall) =>
-      startTier2JudgedPass(s, plan, intake, wall, () => ({
-        kind: 'bound',
-        model: 'scripted',
-        port: {
-          argue: async () => ({
-            kind: 'submitted',
-            args: {
-              violationCase: 'The handler reads any id.',
-              steelmanDefense: 'A router could check first.',
-              platformGlobalAuthority: 'none',
-              executedBranchData: 'tenant_private_or_state_change',
-              executedBranchPolicy: 'restricted_or_bypassed',
-              restrictionBasis: 'same_entity_read_restricted',
-              requirementBasis: 'executable_production_code',
-              label: 'EXPLICIT_RESTRICTION_VIOLATED',
-              citations: [cite, { ...cite, startLine: 2, endLine: 2, role: 'restriction' }],
-            },
-          }),
-          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
-        },
-        close: async () => undefined,
-        spendUsd: () => 0,
-      })),
+      startTier2JudgedPass(s, plan, intake, wall, () => assert.fail('no reviewer is bound')),
     brandPhase2AbortSignal(graph.signal),
     Promise.resolve(),
   )
-  assert.ok(review !== null)
-  await review
-  const settled = storage.eventsAfter(runId, 0).find(e => e.kind === 'policy.tier2_judged.settled')
-  assert.deepEqual((settled?.detail as { outcomes: unknown }).outcomes, {
-    source_evidenced: 2,
-    'source_excluded.already_proved': 1,
-    'source_excluded.already_corroborated': 1,
-    'source_excluded.already_source_reviewed': 2,
-  })
-  assert.deepEqual(h.surfaces(), {
-    tier2: ['/t2-kept'],
-    tier3: ['/t2-refuted', '/t3-kept', '/t3-refuted'],
-    internal: 0,
-  })
+  assert.equal(review, null)
+  const skip = storage.eventsAfter(runId, 0).find(e => e.kind === 'policy.tier2_judged.skipped')
+  assert.deepEqual(skip?.detail, { reason: 'no_open_leads' })
+  assert.deepEqual(h.surfaces(), before)
+  assert.deepEqual(before, { tier2: ['/t2-kept'], tier3: ['/t3-kept'], internal: 0 })
 })

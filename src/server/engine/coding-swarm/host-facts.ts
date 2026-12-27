@@ -30,6 +30,7 @@ export type RootFooterKey =
   | 'board_leads'
   | 'refused_writes'
   | 'anchored_dirs'
+  | 'unvisited_dirs'
   | 'route_ledger'
   | 'unsent_operations'
   | 'live_routes'
@@ -71,6 +72,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   anchored_dirs:
     'source directories a verified file:line names (kovo-board route, lead --at) / all checkout directories with ' +
     'live code',
+  unvisited_dirs: 'the rest of those directories: no verified file:line names one yet',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unsent_operations: 'discovered operations no request has reached',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx or 3xx',

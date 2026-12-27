@@ -1,7 +1,6 @@
 /**
- * Rung-1 (<1s, pure): a sealed live effect argued on an operation never drops a board lead at intake; the pass excludes a
- * same-question post once that review settled (`sealedExclusionOf`). A lead for an unrelated class (a query differential on an operation
- * whose access-control effect is argued) is its own source review, never silently dropped before that review abstains.
+ * Rung-1 (<1s, pure): a sealed live effect is argued whatever board post stands on its operation, and the post, of its
+ * class or any other, is excluded beside it with its own reason, never silently dropped.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -66,13 +65,11 @@ function intakeKinds(post: BoardLeadPost): string[] {
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], boardLeads: [post] },
+      source: { ...NO_SOURCE_FACTS, boardLeads: [post] },
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   ).map(e => {
     switch (e.kind) {
-      case 'source_review':
-        return `${e.case.origin.kind}:${e.case.vulnClass}`
       case 'excluded':
         return e.reason
       case 'refused':
@@ -84,32 +81,14 @@ function intakeKinds(post: BoardLeadPost): string[] {
   })
 }
 
-test('a board lead of another contract on a live-effect operation is still source-reviewed', () => {
-  assert.deepEqual(intakeKinds(postOf('query_differential')), [
-    'review',
-    'board_lead:query_differential',
+test('a board lead beside a live effect is excluded whatever question it asks; the effect is still argued', () => {
+  for (const oracle of [
+    ...['query_differential', 'xss_stored', 'intra_tenant_rbac', 'bfla'],
+    ...['bola', 'cross_tenant_read', 'unspecified', null],
   ])
-  assert.deepEqual(intakeKinds(postOf('xss_stored')), ['review', 'board_lead:xss_stored'])
-})
-
-test('a same-question board lead stays open at intake: only the settled sealed review may exclude it', () => {
-  for (const oracle of ['intra_tenant_rbac', 'bfla', 'unspecified', null])
     assert.deepEqual(
       intakeKinds(postOf(oracle)),
-      [
-        'review',
-        `board_lead:${oracle ?? 'unspecified'}`,
-        // An untyped claim is argued as a defect too.
-        ...(oracle === null || oracle === 'unspecified'
-          ? ['board_lead:unspecified_input_handling']
-          : []),
-      ],
+      ['review', 'unwitnessed_source_only'],
       String(oracle),
     )
-})
-
-test('a cross-tenant board lead is not the sealed RBAC review: it is its own source review', () => {
-  // The native RBAC capsule persists under `access_control`; its actors are the same-tenant role pairing.
-  for (const oracle of ['bola', 'cross_tenant_read'])
-    assert.deepEqual(intakeKinds(postOf(oracle)), ['review', `board_lead:${oracle}`], oracle)
 })

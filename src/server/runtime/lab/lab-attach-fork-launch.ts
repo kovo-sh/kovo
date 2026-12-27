@@ -126,15 +126,39 @@ export interface AttachForkTemplate {
   readonly originBase: ForkOriginBase
 }
 
+/** The bare flags Docker's `run --tmpfs` takes. */
+// @syntactic-regex: wire-grammar OCI engine CLI `--tmpfs` mount flags
+const GUEST_TMPFS_FLAGS: ReadonlySet<string> = new Set([
+  'rw',
+  'ro',
+  'nosuid',
+  'nodev',
+  'noexec',
+  'exec',
+])
+/** Its options that need a value. */
+// @syntactic-regex: wire-grammar OCI engine CLI `--tmpfs` mount `key=value` options
+const GUEST_TMPFS_KEYS: ReadonlySet<string> = new Set([
+  'size',
+  'nr_inodes',
+  'nr_blocks',
+  'mode',
+  'uid',
+  'gid',
+])
+
 /**
- * A primary tmpfs's comma-separated options as the fork's: verbatim (the primary already ran with them; the engine
- * validates each), except that `suid` / `dev` are dropped and `nosuid,nodev` always ride.
+ * A primary tmpfs's comma-separated options as the fork's: only those Docker's `--tmpfs` accepts, in their order, and
+ * `nosuid,nodev` always ride. The primary's engine may not be the fork's: rootless Podman reports options of its own
+ * (`tmpcopyup`), and one that a guest's Docker does not know fails the whole `run`.
  */
-function safeTmpfsOptions(raw: string): string[] {
-  const kept = new Set(raw.split(',').filter(o => o !== '' && o !== 'suid' && o !== 'dev'))
-  kept.add('nosuid')
-  kept.add('nodev')
-  return [...kept]
+export function sanitizeGuestTmpfsOptions(raw: string): string[] {
+  const accepted = raw.split(',').filter(option => {
+    const eq = option.indexOf('=')
+    if (eq === -1) return GUEST_TMPFS_FLAGS.has(option)
+    return GUEST_TMPFS_KEYS.has(option.slice(0, eq)) && eq < option.length - 1
+  })
+  return [...new Set(accepted).add('nosuid').add('nodev')]
 }
 
 /**
@@ -155,7 +179,7 @@ export function attachTmpfsMounts(
       )
     const normalized = posix.normalize(target)
     if (!byTarget.has(normalized))
-      byTarget.set(normalized, { target: normalized, options: safeTmpfsOptions(options) })
+      byTarget.set(normalized, { target: normalized, options: sanitizeGuestTmpfsOptions(options) })
   }
   const host = hostTmpfs ?? {}
   if (typeof host !== 'object' || Array.isArray(host))

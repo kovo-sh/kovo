@@ -422,10 +422,10 @@ export async function runRoundInQuietWindow(
 }
 
 /**
- * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on the live target when the
- * auto-forked round needed a plane no fork serves (its writes went with the fork), one on an independent boot when its
- * mints need a host-bound sensor that never reached the template clone it ran on, one on two fresh forks (burst twin,
- * serial twin) when it met a race on its own fork, and one quiet-window replay.
+ * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on an independent boot when
+ * its mints need a host-bound sensor that never reached the template clone it ran on, unless it already demanded the live
+ * target; one on the live target when the auto-forked round needed a plane no fork serves (its writes went with the
+ * fork); one on two fresh forks (burst twin, serial twin) when it met a race on its own fork; and one quiet-window replay.
  */
 async function quietWindowAttempt(
   runner: ProveRoundRunner,
@@ -458,7 +458,10 @@ async function quietWindowAttempt(
     return { ...closed, notes, exchanges: out.transcript, out }
   }
   let first = await attempt(earlier)
-  if (!first.result.confirmed && outgrewClone(first.out) && !cancel?.aborted) {
+  // A demanded live replay needs no fork, so it never waits on a boot that may fail. An independent boot may still reach
+  // the first hop only the live target serves, so the live replay is asked for after it too.
+  const outgrown = !first.out.canonicalDemanded && outgrewClone(first.out)
+  if (!first.result.confirmed && outgrown && !cancel?.aborted) {
     core.onCounter?.('coding_prove.fork.independent_boot_replay')
     universe = replayPlanOf('auto_fork', first.out)
     first = supersedeAttempt(first, await attempt(first.out.attempts))

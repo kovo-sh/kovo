@@ -37,6 +37,8 @@
  *    replay's fresh login is granted strictly before G0's own baseline read (`fresh_login_after_baseline`), and a
  *    denied-redirect effect lands on the anonymous control's auth sink (same origin, normalized path and protocol
  *    request kind, when the anonymous control is redirected too; `revocation_effect_redirect_unlike_anon`).
+ *  - `c60-50098b58e6`: a read replay served, then refused on the same credential and surface strictly later in the
+ *    sealed ledger (cited or not), was a stale copy of a revocation still propagating (`revocation_denied_after_replay`).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { CodesOf } from '../../primitives/obligation-types.ts'
@@ -74,6 +76,12 @@ import {
   isSingleLocationUri,
   normalizedRedirectPath,
 } from '../../support/redirect-target-grammar.ts'
+import {
+  credentialFreeDenial,
+  mayRelate,
+  OWNER_AXIS,
+  TARGET_AXIS,
+} from '../../support/delete-held.ts'
 import { idTokens } from '../../support/shared-authz-bedrock.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 
@@ -417,6 +425,7 @@ type TemporalRevocationMiss =
   | 'host_order_partially_stamped'
   | 'pre_grant_control_not_refused'
   | 'revocation_deleted_revoked_target'
+  | 'revocation_denied_after_replay'
   | 'revocation_effect_authz_only'
   | 'revocation_effect_not_account_scoped'
   | 'revocation_effect_on_replayed_surface'
@@ -573,6 +582,28 @@ function selfServiceGate(
       )
 }
 
+/**
+ * `c60-50098b58e6`: some sealed exchange strictly after the served read `replay` refuses that same read of G0, so the
+ * revocation was still propagating when the replay was served (a stale per-route cache, a lagging node). Veto polarity
+ * (`mayRelate`): only a wire contradiction on the surface or the credential, or an attested credential-free request, rules
+ * a refusal out; its other headers never do (a `Cache-Control: no-cache` re-read is the same read). A `5xx` or an
+ * exchange not provably later is no later refusal, and a write replay is never judged here (its repeat is refused for its
+ * own reasons, as a consumed token is). A grant / share read replay never confirms at all (`read_replay_unrevoked`).
+ */
+function deniedAfterReplay(p: FactEvidenceProjection, replay: CustodyArm): boolean {
+  if (!servedOk(p, replay) || !decodedRead(p, replay)) return false
+  return p.facts.some(f => {
+    const later = p.arm(f)
+    if (later === null || p.view.order(replay.ref, later.ref) !== 'before') return false
+    return (
+      foldSealedOutcome(p.view, later.ref).kind === 'denied' &&
+      mayRelate(p, TARGET_AXIS, replay, later) &&
+      mayRelate(p, OWNER_AXIS, replay, later) &&
+      !credentialFreeDenial(p, replay, later)
+    )
+  })
+}
+
 export function adaptTemporalRevocation(
   e: TemporalRevocationEvidence,
   p: FactEvidenceProjection,
@@ -597,6 +628,8 @@ export function adaptTemporalRevocation(
     )
     if (late !== null) return late
   }
+  if (deniedAfterReplay(p, e.postRevokeReplay))
+    return revocationMiss('revocation_denied_after_replay')
   // C104a W1: G0 is host-issued; the evaluator re-derives that from the replay's wire custody and re-checks the witness.
   const kind =
     e.revocationScope.kind === 'grant_or_share_revoke' ? 'revoked_access_grant' : 'revoked_grant'

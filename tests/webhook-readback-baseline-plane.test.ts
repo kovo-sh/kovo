@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 
 const CASE_ID = 'r305-c60-08da60764a-review-webhook-nonjson-baseline-fk-fp'
@@ -103,7 +104,7 @@ const verdict = (entries: ReceiptTranscriptEntry[]) =>
       oobEventIds: [],
       claimedDelta: corpus.proofReceipt.claimedDelta,
     },
-    { entries },
+    withHostMintedWebhookKeys(entries),
   )
 
 const JSON_ABSENT = { body: '{"data":[]}', contentType: 'application/json' }

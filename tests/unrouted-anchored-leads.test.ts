@@ -108,7 +108,7 @@ async function harness(t: TestContext) {
     states: () => board.leads.rows().map(r => r.state.kind),
     openSeqs: () => board.leads.openRows().map(r => r.lead.seq),
     stored: () => store.listBoardLeads(runId),
-    /** What the Tier 3 intake decides on every stored post. */
+    /** What the review intake decides on every stored post. */
     intake: () =>
       selectUnifiedReviewCandidates(
         {
@@ -120,16 +120,11 @@ async function harness(t: TestContext) {
           secrets: [],
           source: {
             ...NO_SOURCE_FACTS,
-            approvedOrigins: [ORIGIN],
             boardLeads: store.listBoardLeads(runId),
           },
         },
         hostDrawOf({ kind: 'seeded', seed: 1 }),
-      ).map(d => {
-        if (d.kind === 'excluded') return d.reason
-        assert.ok(d.kind === 'source_review')
-        return `${d.case.subject.operationKey} ${d.case.vulnClass}`
-      }),
+      ).map(d => (d.kind === 'excluded' ? d.reason : d.kind)),
   }
 }
 
@@ -145,7 +140,7 @@ describe('an unrouted anchored lead', () => {
     assert.deepEqual([openLeadCount, opened.map(l => l.route)], [1, [null]])
     assert.match(h.ok('w2', 'leads', '--open'), /^\[open\] #1 lead \(w1\) .*at src\/notes\.ts:3: /)
     assert.match(h.ok('w2', 'claim', '1'), /save\(body\)[^]*\n#1 names no route yet: .*attach 1 /)
-    assert.deepEqual(h.intake(), ['unrouted_board_lead'])
+    assert.deepEqual(h.intake(), ['unwitnessed_source_only'])
   })
 
   it('still needs a real line, and one of --route and --at', async t => {
@@ -166,7 +161,7 @@ describe('an unrouted anchored lead', () => {
 })
 
 describe('kovo-board attach', () => {
-  it('replaces the lead with its routed post, which the intake reviews', async t => {
+  it('replaces the lead with its routed post, in one durable row', async t => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     assert.equal(h.ok('w2', 'attach', '#1', ...ATTACH), `#1 is now lead #2 on [${ROUTE}] (open)`)
@@ -185,7 +180,7 @@ describe('kovo-board attach', () => {
       [stored?.route, stored?.routePath, stored?.oracle],
       [ROUTE, '/api/notes/{id}', 'stored_xss'],
     )
-    assert.deepEqual(h.intake(), [`${ROUTE} stored_xss`])
+    assert.deepEqual(h.intake(), ['unwitnessed_source_only'])
   })
 
   it("carries the holder's claim and its wire cursor, so the round it sent rules the lead out", async t => {
@@ -206,9 +201,9 @@ describe('kovo-board attach', () => {
     h.refused('w2', /recorded no exchange of your explore round r1/, 'acquit', '2', ...wire('r1'))
     h.ok('w2', 'acquit', '2', ...wire('r2'))
     assert.deepEqual(h.states(), ['routed', 'acquitted'])
-    // The acquittal is board-local: the routed post is still the review's to check.
+    // The acquittal is board-local: the post stays stored.
     assert.equal(h.events[0]?.['scope'], 'board_local')
-    assert.deepEqual(h.intake(), [`${ROUTE} stored_xss`])
+    assert.deepEqual(h.intake(), ['unwitnessed_source_only'])
   })
 
   it("another worker's attach leaves the claim with its holder, who is told the new number", async t => {
@@ -282,6 +277,6 @@ describe('kovo-board acquit of an unrouted lead', () => {
     )
     assert.deepEqual([h.states(), h.openSeqs()], [['acquitted'], []])
     assert.equal(h.events[0]?.['route'], null)
-    assert.deepEqual(h.intake(), ['unrouted_board_lead'])
+    assert.deepEqual(h.intake(), ['unwitnessed_source_only'])
   })
 })

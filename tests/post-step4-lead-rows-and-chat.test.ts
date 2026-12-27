@@ -47,9 +47,8 @@ import {
   turnBlocks,
 } from '../tools/run-viewer/ui/run-timeline/model.ts'
 import { leadResult, leadStatus } from '../tools/run-viewer/ui/run-timeline/post-loop-rows.ts'
-import { ACQUITS, closeScan, REVOKE, stripped } from './helpers/close-scan.ts'
+import { ACQUITS, REVOKE, closeScan, onPath, stripped } from './helpers/close-scan.ts'
 import {
-  board,
   close,
   CONVICTS,
   liveBinder,
@@ -395,7 +394,7 @@ test('the side chat shows the case file, turns, a corrected verdict, its fact ch
   const s = await closeScan(t, {
     personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
   })
-  board(s, 1, REVOKE, `No role check. ${SECRET}`)
+  const attempt = s.seal(onPath(stripped(), REVOKE))
   await close(
     s,
     liveBinder(model.profile, () => `const key = '${SECRET}'`),
@@ -422,14 +421,10 @@ test('the side chat shows the case file, turns, a corrected verdict, its fact ch
   const text = html.replace(/<[^>]*>/g, '')
   assert.ok(text.includes(REVOKE), 'the case file')
   for (const expected of [
-    ...[
-      'Verdict sent back for correction',
-      'flaw, source only',
-      'Kovo did not prove it in the loop',
-    ],
+    ...['Verdict sent back for correction', 'Kovo did not prove it in the loop'],
     ...['Nothing checks the role.', 'src/keys.js:1', 'src/keys.js:2', 'The best defence'],
     ...['The cited lines support the claims.', 'For the team only', 'The reviewer never saw this.'],
-    ...['Agent: w1 (root)', 'Posted on the leads board.'],
+    attempt,
   ])
     assert.ok(text.includes(expected), expected)
   assert.equal(JSON.stringify([timeline, chat, call.data, html, call.html]).includes(SECRET), false)
@@ -453,7 +448,7 @@ test('the origin of a rejected attempt links to the attempts page', async t => {
 
 test('an older review without these records says "not recorded"', async t => {
   const s = await closeScan(t)
-  board(s, 1, REVOKE, 'No role check.')
+  s.seal(onPath(stripped(), REVOKE))
   await close(
     s,
     scripted(async () => CONVICTS, { verify: async () => ({ kind: 'consistent' }) }),

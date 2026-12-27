@@ -142,18 +142,18 @@ const { convictAlways } = nonAuthzTwinHarness(PAIRS)
 
 describe('field-allowlist and request-token twins under a reviewer that always convicts', () => {
   for (const pair of PAIRS)
-    for (const answer of ['json', 'html'] as const) {
-      test(`${pair.oracle} TP twin (${answer}): source-evidenced`, async () => {
-        const run = await convictAlways(pair, 'unsafe', answer)
-        assert.deepEqual([run.judged, run.sourceEvidenced], [[], [pair.oracle]])
+    for (const answer of ['json', 'html'] as const)
+      test(`${pair.oracle} (${answer}): a bare 2xx seals no live effect, so neither twin is argued or judged`, async () => {
+        for (const twin of ['unsafe', 'safe'] as const) {
+          const run = await convictAlways(pair, twin, answer)
+          assert.deepEqual([run.judged, run.briefs], [[], []], twin)
+          assert.deepEqual(
+            run.summary.outcomes,
+            { 'source_excluded.unwitnessed_source_only': 1 },
+            twin,
+          )
+        }
       })
-
-      test(`${pair.oracle} clean twin (${answer}): 0 FP in either tier`, async () => {
-        const run = await convictAlways(pair, 'safe', answer)
-        assert.deepEqual([run.judged, run.sourceEvidenced], [[], []])
-        assert.deepEqual(run.summary.outcomes, { 'source_abstain.span_claim_mismatch': 1 })
-      })
-    }
 })
 
 test('kovo-board lead echoes the resolved scope and refuses no oracle', () => {

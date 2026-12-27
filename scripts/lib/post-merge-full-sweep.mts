@@ -633,7 +633,7 @@ async function sweepOnce(
         openFlakyTests: () => openFlakyTests(stateDir),
         rerunChecksOnBase,
       })
-      const red = await classifier.classify({ baseSha: sha, logPath })
+      const red = await classifier.classify({ baseSha: sha, logPath, typecheck: 'not_asked' })
       if (red.tests.length) {
         const lock = stampSweptRedLock({
           lockFile: join(stateDir, 'main-red.lock'),
@@ -655,7 +655,7 @@ async function sweepOnce(
         latchConsult(process.env, { reason: 'full_sweep_regression', sha }, say)
         return 'regression'
       }
-      if (red.inconclusive) {
+      if (red.unknown !== null) {
         appendSweepRow(stateDir, sha, { event: 'inconclusive', detail: red.note })
         return 'inconclusive'
       }

@@ -607,7 +607,7 @@ function passOver(
   return summary.then(s => ({ summary: s, recorded }))
 }
 
-test('the pass: a served-only write settles only as a source review; a sensor-attested one settles on the same reply', async () => {
+test('the pass: a served-only write is never argued; a sensor-attested one settles on the same reply', async () => {
   const violation = loadG4Cases().find(c => c.id === 'notes-delete-project')!
   const snapshot = g4SnapshotOf(violation)
   const lead = leadOf(violation.id, snapshot)
@@ -618,9 +618,9 @@ test('the pass: a served-only write settles only as a source review; a sensor-at
     spanClaims: { verify: async () => ({ kind: finding, detail: 'why' }) },
   })
   const served = await passOver(repo, [lead], snapshot, attorney('consistent'))
-  assert.deepEqual(served.summary.sourceOnly, [lead.id])
+  assert.equal(served.summary.argued, 0)
   assert.deepEqual([served.summary.judged, served.recorded], [0, []])
-  assert.deepEqual(served.summary.outcomes, { source_evidenced: 1 })
+  assert.deepEqual(served.summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
 
   const effects = SENSOR_SAW_MUTATION
   const attested = await passOver(repo, [lead], snapshot, attorney('consistent'), { effects })

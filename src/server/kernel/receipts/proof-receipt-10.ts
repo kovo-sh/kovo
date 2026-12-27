@@ -5,7 +5,11 @@ import {
   type BooleanDifferentialArm,
   type BooleanDifferentialRound,
 } from '../../proof-kernel/boolean-differential.ts'
-import { adaptWebhookForgery } from '../causal/adapters/webhook-causal-adapter.ts'
+import {
+  adaptWebhookForgery,
+  type WebhookKeyMint,
+} from '../causal/adapters/webhook-causal-adapter.ts'
+import { exactPathnameOf } from '../support/origin-and-body-primitives.ts'
 import { verifyHostRecordSignature } from '../invariants/crypto-forgery.ts'
 import { deriveBooleanRemediationCode } from '../../retry-governor.ts'
 import {
@@ -477,6 +481,20 @@ export function verifyStatusDifferentialRule(ctx: ReceiptRuleContext): ReceiptVe
   }
 }
 
+/** The host mint verdict on one exchange's inline webhook key: its stamp must verify for this run, target and exchange. */
+function webhookKeyMintOf(ctx: ReceiptRuleContext, exchangeId: string): WebhookKeyMint {
+  const entry = ctx.entriesById.get(exchangeId)
+  if (!entry?.origin || !ctx.effectiveRunId) return { kind: 'unminted' }
+  const key = ctx.oracle.verifyWebhookKey(entry.hostWebhookKey, {
+    runId: ctx.effectiveRunId,
+    origin: entry.origin,
+    method: entry.step.method,
+    route: exactPathnameOf(entry.step.pathAndQuery ?? entry.step.route ?? '/'),
+    exchangeId: entry.exchangeId,
+  })
+  return key === null ? { kind: 'unminted' } : { kind: 'host_minted', key }
+}
+
 /**
  * The `webhook` rule: an altered-signature control refused while the inline-key-signed delivery is accepted, judged by
  * the webhook causal adapter over the whole host transcript (a cited id recorded twice is ambiguous and rejects).
@@ -487,6 +505,7 @@ export function verifyWebhookRule(ctx: ReceiptRuleContext): ReceiptVerification 
     entries: ctx.entries,
     citedExchangeIds: receipt.exchangeIds,
     target: receipt.target,
+    keyMintOf: exchangeId => webhookKeyMintOf(ctx, exchangeId),
   })
   if (!verdict.confirmed)
     return {

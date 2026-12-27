@@ -50,7 +50,6 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
-  g4OriginOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -202,10 +201,13 @@ describe('2. one settlement per witness', () => {
         witnessesOf: () =>
           leadWitnessesOf(witnesses.map((s, i) => leadWitness(lead, s, `k${i + 1}`))),
         ...{ observedDenialsOf: () => [], authority, effects: WIRE_ONLY, secrets: [] },
-        source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
+        source: NO_SOURCE_FACTS,
       },
       hostDrawOf({ kind: 'seeded', seed: 1 }),
     )[0]
+
+  const exclusionOf = (entry: ReturnType<typeof decide>) =>
+    entry?.kind === 'excluded' ? entry.reason : entry?.kind
 
   test('CLEAN: a witness refused as its own object still reports the pollution beside it', () => {
     const { wire, pollution } = settleWitnessEffect(own, WIRE_ONLY, NO_RUN_AUTHORITY)
@@ -215,28 +217,24 @@ describe('2. one settlement per witness', () => {
       [own, clean],
       [clean, own],
     ])
-      assert.equal(decide(witnesses)?.kind, 'source_review')
+      assert.equal(exclusionOf(decide(witnesses)), 'unwitnessed_source_only')
     assert.equal(decide([clean])?.kind, 'review', 'TP twin: the clean witness alone is argued live')
   })
 
-  test('CLEAN: a run flip demotes the lead, names the raw event and never marks the capsule', () => {
+  test('CLEAN: a run flip keeps the lead out of review, names the raw event and never marks the capsule', () => {
     const before = JSON.stringify(clean)
-    const entry = decide(
-      [clean],
-      flippedOn(
-        recorded('member_a', 'GET', DOC, 403),
-        WRITE,
-        recorded('member_a', 'GET', DOC, 200),
-      ),
+    const flipped = flippedOn(
+      recorded('member_a', 'GET', DOC, 403),
+      WRITE,
+      recorded('member_a', 'GET', DOC, 200),
     )
-    assert.ok(entry?.kind === 'source_review' && entry.case.origin.kind === 'kernel_reject')
-    const { interference, snapshot } = entry.case.origin
-    assert.ok(interference.kind === 'state_changed')
-    assert.deepEqual(interference.events, [
+    assert.equal(exclusionOf(decide([clean], flipped)), 'unwitnessed_source_only')
+    const { pollution } = settleWitnessEffect(clean, WIRE_ONLY, flipped)
+    assert.equal(pollution?.code, PERSONA_AUTHORITY_CHANGED)
+    assert.deepEqual(pollution?.events, [
       `GET ${DOC} answered one persona 403, then 200, across a served write`,
     ])
-    assert.ok(entry.case.unproved.includes(PERSONA_AUTHORITY_CHANGED))
-    assert.equal(JSON.stringify(snapshot), before)
+    assert.equal(JSON.stringify(clean), before)
   })
 
   test('an alternate carries the provenance of its own attempt; a row without one lends its own', () => {
@@ -327,7 +325,7 @@ describe('3. calls and objects stay apart', () => {
   })
 })
 
-test('4. two source-only cases of one operation and question are argued once', async t => {
+test('4. leads no live effect was sealed for are excluded one by one, on any lane count', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-run-evidence-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
@@ -343,7 +341,7 @@ test('4. two source-only cases of one operation and question are argued once', a
       leads: classes.map((vulnClass, i) => ({ ...base, id: `lead-${i}`, vulnClass })),
       snapshotOf: () => servedOnlyCapsule(snapshot),
       ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(item.app)] },
+      source: NO_SOURCE_FACTS,
       attorney: {
         spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async () => ({
@@ -361,14 +359,16 @@ test('4. two source-only cases of one operation and question are argued once', a
       ...{ lanes, signal: new AbortController().signal },
       onProviderStrain: () => () => undefined,
     })
-    return [summary.argued, summary.outcomes['source_excluded.already_source_reviewed'] ?? 0]
+    return [summary.argued, summary.outcomes]
   }
   const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
-  const same = ['access_control', 'intra_tenant_rbac']
-  for (const lanes of [1, 4]) {
-    assert.deepEqual(await argue(same, OPEN, lanes), [1, 1])
-    // TP twins: an undecided review settles nothing, and a cross-tenant question is its own.
-    assert.deepEqual(await argue(same, 'INSUFFICIENT_EVIDENCE', lanes), [2, 0])
-    assert.deepEqual(await argue(['bola', 'intra_tenant_rbac'], OPEN, lanes), [2, 0])
-  }
+  for (const lanes of [1, 4])
+    for (const classes of [
+      ['access_control', 'intra_tenant_rbac'],
+      ['bola', 'intra_tenant_rbac'],
+    ])
+      assert.deepEqual(await argue(classes, OPEN, lanes), [
+        0,
+        { 'source_excluded.unwitnessed_source_only': 2 },
+      ])
 })

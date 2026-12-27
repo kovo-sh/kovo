@@ -4,7 +4,7 @@
  * asserted; restore latency and memory are printed as diagnostics.
  *
  * Gate: runs only with `KOVO_REQUIRE_KVM_TESTS=1`, where a missing `/dev/kvm`, Docker or `postgres:16-alpine` FAILS it.
- * The production QEMU/socat bundle and guest image are provisioned under `~/.cache/kovo/vm-loopback`
+ * The production QEMU/socat bundle and guest image are provisioned under `~/.cache/kovo/vm-loopback/.kovo`
  * (`helpers/vm-host-artifacts.ts`). A run's whole stack in a guest: `ffr-warm-resets-pg-docker.test.ts`.
  */
 import assert from 'node:assert/strict'

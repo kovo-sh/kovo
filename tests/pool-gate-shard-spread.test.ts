@@ -401,7 +401,7 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
         repo: STATE,
         rerunChecksOnBase: rerun,
         say: l => lines.push(l),
-      })(BASE, [PHASE])
+      })(BASE, [PHASE], 'not_asked')
       return { verdict, calls, lines, leases }
     } finally {
       for (const [k, v] of saved) v === undefined ? delete process.env[k] : (process.env[k] = v)
@@ -449,10 +449,9 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
       1,
     )
     assert.equal(r.verdict.kind, 'inconclusive', JSON.stringify(r.verdict))
-    assert.match(
-      r.verdict.kind === 'inconclusive' ? r.verdict.detail : '',
-      /no online headless pool node/,
-    )
+    if (r.verdict.kind !== 'inconclusive') return
+    assert.match(r.verdict.detail, /no online headless pool node/)
+    assert.equal(r.verdict.fault, 'unplaced', 'the pool is at fault, never a head (faultClass)')
     assert.deepEqual([r.calls, r.leases], [[], []])
   })
 })

@@ -417,6 +417,15 @@ function sqlBreakoutOptOf(raw: unknown): SqlBooleanBreakout | undefined {
   return Object.fromEntries(fields) as SqlBooleanBreakout
 }
 
+/** `webhookKey`: a self-substituting host-drawn key, so the script can compute the HMAC of the delivery it signs. */
+function mintWebhookKey(core: ProveHostCore, state: RoundState): string {
+  const minted = state.oracle.mintWebhookKey({ runId: core.runId })
+  state.webhookKeys.push(minted)
+  state.mints.set(minted.key, { handle: minted.key, kind: 'webhookKey', plaintext: minted.key })
+  core.onCounter?.('coding_prove.mint.webhookKey')
+  return minted.key
+}
+
 /** The option bag of `kovo.mint(kind, opts?)`: absent, or a plain object carrying only the kind's own `optionKeys`. */
 function mintOptionsOf(kind: ProveMintKind, raw: unknown): Record<string, unknown> | undefined {
   if (raw === undefined) return undefined
@@ -530,6 +539,7 @@ export function roundMintApi(
     // Host permutation of an owner canary the round minted (never caller-supplied decoy text).
     if (kind === 'membershipDecoy') return mintMembershipDecoy(state, mintOpts)
     if (kind === 'stepUpFactor') return mintStepUpFactor(core, state, mintOpts)
+    if (kind === 'webhookKey') return mintWebhookKey(core, state)
     if (kind === 'passwordCanary') {
       // Isolated-persona custody: armed only on this round's own sign-in; else an explicit unarmed refusal.
       return structuredMint(

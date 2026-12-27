@@ -1,9 +1,8 @@
 /**
  * Rung-1 (<5s, no network, no LLM): what the post-loop review never argues.
- *   1. a board lead whose question the recorded wire refuted on its operation (`refuted_on_wire`), while a setup gap, an
- *      unserved probe or another operation / question leaves it open;
- *   2. a case an earlier close acquitted `label_intentionally_open` on the same evidence (`already_acquitted`), under any
- *      host draw, while new evidence, a new commit or an operator re-verify earns a fresh review.
+ *   1. a board post: a run that left posts alone skips the pass, and one beside a sealed live effect is excluded;
+ *   2. a sealed effect an earlier close acquitted `label_intentionally_open` on the same evidence (`already_acquitted`),
+ *      under any host draw, while new evidence, a new commit or an operator re-verify earns a fresh review.
  * Store, selector, intake, runner and git intake are the real ones; only the model behind `AttorneyPort` is scripted.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
@@ -35,19 +34,12 @@ import {
   type AttorneyBrief,
   type AttorneyPort,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { SealedEffectSource } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  selectUnifiedReviewCandidates,
-  type BoardLeadPost,
-} from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
-  g4OriginOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -63,7 +55,7 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { leadWitness, evidenceOf, leadWitnessesOf } from './helpers/lead-witness.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
 const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
@@ -95,17 +87,6 @@ const withProbeStatus = (status: number): KernelInputSnapshotV1 => ({
   ...stripped,
   facts: stripped.facts.map(f => (f.exchangeId === stripped.claims.probe ? { ...f, status } : f)),
 })
-const post = (over: Partial<BoardLeadPost> = {}): BoardLeadPost => ({
-  id: 'post-1',
-  area: 'src',
-  route: `POST ${ROTATE}`,
-  origin: null,
-  routePath: null,
-  oracle: RBAC,
-  text: 'No role check.',
-  ...over,
-})
-
 test('the selector vetoes an operation only where a strict wire fact left no lead', () => {
   const refuting = rejectedAs(stripped, 'actor_role_not_below_required')
   const vetoes = (...snapshots: KernelInputSnapshotV1[]) =>
@@ -128,60 +109,6 @@ test('the selector vetoes an operation only where a strict wire fact left no lea
     ),
   }
   assert.deepEqual(vetoes(refuting, stripped, viewer), [])
-})
-
-/** The board post's decision (an untyped one's access-control review) beside one sealed lead on the operation. */
-function besideLead(
-  snapshot: KernelInputSnapshotV1,
-  board: BoardLeadPost,
-  effects: SealedEffectSource = WIRE_ONLY,
-): string {
-  const [wire] = selectWireLeads({
-    rows: [{ id: 'kis-1', snapshot: stripped }],
-    confirmed: [],
-  }).leads
-  const intake = selectUnifiedReviewCandidates(
-    {
-      leads: [storedLeadOf('veto', wire!)],
-      witnessesOf: () => leadWitnessesOf([leadWitness(storedLeadOf('veto', wire!), snapshot)]),
-      observedDenialsOf: () => [],
-      authority: NO_RUN_AUTHORITY,
-      effects,
-      secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], boardLeads: [board] },
-    },
-    hostDrawOf({ kind: 'seeded', seed: 1 }),
-  )
-  const decided = intake[1]!
-  return decided.kind === 'excluded' ? decided.reason : decided.kind
-}
-
-test('a wire-refuted lead takes the board post of its question along; a setup gap never does', () => {
-  // SYNTHETIC: a DB sensor that bracketed the write cleanly and saw it change no row.
-  const noop: SealedEffectSource = {
-    runId: 'run',
-    port: {
-      kind: 'bound',
-      effectForProbe: (_run, probeExchangeId) => ({
-        kind: 'db_row_noop',
-        probeExchangeId,
-        plane: 'db_row',
-        custody: 'bracketed_clean',
-        captureIntegrity: 'complete',
-        attestationSha256: 'b'.repeat(64),
-      }),
-    },
-  }
-  assert.equal(besideLead(publicTwin, post()), 'refuted_on_wire')
-  assert.equal(besideLead(stripped, post(), noop), 'refuted_on_wire')
-  assert.equal(besideLead(publicTwin, post({ oracle: null })), 'refuted_on_wire')
-  for (const open of [
-    besideLead(withProbeStatus(409), post()),
-    besideLead(publicTwin, post({ oracle: 'xss_stored' })),
-    besideLead(publicTwin, post({ oracle: 'bola' })),
-    besideLead(publicTwin, post({ route: 'POST /api/other' })),
-  ])
-    assert.equal(open, 'source_review')
 })
 
 test('a sealed acquittal is keyed on its evidence, never on the draw', async t => {
@@ -209,7 +136,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
       leads: [{ ...lead, ...opts.lead }],
       snapshotOf: () => snapshot,
       observedDenialsOf: () => [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(item.app)], acquitted },
+      source: { ...NO_SOURCE_FACTS, acquitted },
       attorney: {
         argue: async brief => {
           packets.push(brief)
@@ -323,7 +250,7 @@ async function liveRun(t: TestContext) {
       brandPhase2AbortSignal(graph.signal),
       Promise.resolve(),
     )
-    assert.ok(review !== null)
+    if (review === null) return 'skipped' as const
     await review
     const settled = storage
       .eventsAfter(runId, 0)
@@ -334,25 +261,29 @@ async function liveRun(t: TestContext) {
   return { storage, runId, graph, claim, close }
 }
 
-test('live close: a vetoed post is never argued, and a resumed run never re-argues an acquittal', async t => {
+test('live close: a post is never argued, and a resumed run never re-argues an acquittal', async t => {
   const { storage, runId, graph, claim, close } = await liveRun(t)
-  assert.ok(saveKernelInputSnapshot(storage, publicTwin, { runId }).saved)
   claim(`POST ${ROTATE}`, RBAC, 'No role check.')
-  claim('GET /api/docs/{id}', 'bola', 'The read has no owner check.')
+  assert.equal(await close(), 'skipped', 'a post alone opens no pass')
+  const saved = saveKernelInputSnapshot(storage, stripped, { runId })
+  assert.ok(saved.saved)
+  const rows = [{ id: saved.row.id, snapshot: stripped }]
+  const [wire] = selectWireLeads({ rows, confirmed: [] }).leads
+  storage.upsertVerificationLead({ ...storedLeadOf(runId, wire!), evidence: {} })
   assert.deepEqual(await close(), {
     argued: 1,
     outcomes: {
-      'source_excluded.refuted_on_wire': 1,
-      'source_abstain.label_intentionally_open': 1,
+      'abstain.label_intentionally_open': 1,
+      'source_excluded.unwitnessed_source_only': 1,
     },
   })
   assert.deepEqual(await close(), {
     argued: 0,
-    outcomes: { 'source_excluded.refuted_on_wire': 1, 'source_excluded.already_acquitted': 1 },
+    outcomes: {
+      'source_excluded.already_acquitted': 1,
+      'source_excluded.unwitnessed_source_only': 1,
+    },
   })
-  assert.equal(graph.trace.get('policy.review.excluded.refuted_on_wire'), 2)
+  assert.equal(graph.trace.get('policy.review.excluded.unwitnessed_source_only'), 2)
   assert.equal(graph.trace.get('policy.review.excluded.already_acquitted'), 1)
-  // A new claim on the operation is new evidence.
-  claim('GET /api/docs/{id}', 'bola', 'The list leaks other tenants too.')
-  assert.equal((await close()).argued, 1)
 })

@@ -195,7 +195,7 @@ export interface G4Staged {
  * `unanswered`: no decoded reply (transport failure, malformed call, wall, fault, unresolved snapshot) — never an
  * acquittal: a silent attorney would otherwise pass every zero-conviction gate. `wire_gated`: the `$0` thin wire
  * (`thin-wire-effect.ts`) refused the witness, so no attorney call was made (never a conviction, never an unanswered
- * call). `source_only`: it sealed no live effect, so the item is the source review's and can never settle Tier 2.
+ * call). `source_only`: it sealed no live effect, so the intake excludes it and it can never settle Tier 2.
  */
 export type G4Verdict =
   | 'judged'

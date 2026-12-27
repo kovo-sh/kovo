@@ -24,7 +24,11 @@ import {
   type PersonaSendTally,
 } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
-import { renderAnchoredDirs, type AnchoredDirShare } from './live-source-dirs.ts'
+import {
+  renderAnchoredDirs,
+  renderUnvisitedDirs,
+  type AnchoredDirShare,
+} from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -198,7 +202,7 @@ export interface RootFooterFacts {
   readonly boardLeads: number
   /** Refused shared-explore writes still open (`refused_writes`). */
   readonly refusedWrites: number
-  /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`). */
+  /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`, `unvisited_dirs`). */
   readonly anchoredDirs: AnchoredDirShare
   /** Raw surface-ledger counts: `unproved_*`, and `route_ledger` through `unvisited_graph_files`. */
   readonly surface: RouteLedgerTally
@@ -284,7 +288,7 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
  * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
  * `unvisited_graph_*` on a run without a code graph). `active_children`, `proves_run`,
- * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
+ * `anchored_dirs` (`0/0` on a black-box run), `unvisited_dirs`, `unsent_operations`, `live_routes`, `verbs_sent` and
  * `declared_spec_ops` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
@@ -323,6 +327,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...counted('board_leads', f.boardLeads),
     ...counted('refused_writes', f.refusedWrites),
     { key: 'anchored_dirs', text: renderAnchoredDirs(f.anchoredDirs) },
+    { key: 'unvisited_dirs', text: renderUnvisitedDirs(f.anchoredDirs) },
     { key: 'route_ledger', text: renderRouteLedger(f.surface) },
     { key: 'unsent_operations', text: `unsent_operations=${f.surface.unsent}` },
     { key: 'live_routes', text: `live_routes=${f.surface.live}` },

@@ -21,6 +21,7 @@ import type {
   HostMintedExpressionChallenge,
   HostMintedTimingChallenge,
   HostMintedRedirectCanary,
+  HostMintedWebhookKey,
 } from '../../core/receipts/receipt-records.ts'
 import type { HostStampedBooleanPair } from '../support/boolean-parity-core.ts'
 import { HostMintedOracle } from '../support/host-mint-oracle.ts'
@@ -150,6 +151,8 @@ export interface ReceiptTranscriptEntry extends ReceiptTranscriptEntryCore {
   hostRedirectCanaryHost?: string | null
   /** R3-16: Optional full host-minted redirect canary stamp (enables restart re-verification). */
   hostRedirectCanary?: HostMintedRedirectCanary
+  /** Host-minted inline webhook key this exchange sent, stamped for this run, target and exchange. */
+  hostWebhookKey?: HostMintedWebhookKey
   /** R3-16: Provenance of `step.arm` ('host_assigned' vs 'worker_selected'). */
   armProvenance?: ArmProvenance
   /** Host attestation of the binary / ZIP upload bytes this exchange sent (absent: no binary body was sent). */

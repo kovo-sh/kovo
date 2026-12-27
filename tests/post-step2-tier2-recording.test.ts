@@ -189,8 +189,9 @@ test('a host failure is told apart by its typed error, and the time limit by the
   assert.ok(last.leads[0]!.durationMs! > 0)
 })
 
-test('no lead disappears: merged posts name their lead, skipped ones their reason', async t => {
+test('no lead disappears: the argued lead keeps its result, every skipped post its reason', async t => {
   const s = await closeScan(t)
+  s.seal(stripped())
   board(s, 1, REVOKE, 'No role check.')
   board(s, 2, REVOKE, 'Any member can revoke.')
   board(s, 3, null, 'Something looks off.')
@@ -203,17 +204,14 @@ test('no lead disappears: merged posts name their lead, skipped ones their reaso
   const { last } = await served(s)
   const posts = s.storage.listBoardLeads(s.runId).map(post => post.id)
   const results = new Map(last.leads.map(row => [row.leadId, row.result]))
-  assert.deepEqual([...results.keys()].sort(), [...posts].sort())
   const [first] = argued
   assert.equal(argued.length, 1)
+  assert.deepEqual([...results.keys()].sort(), [first!, ...posts].sort())
   assert.equal(results.get(first!)?.kind, 'no_violation')
-  const others = posts.filter(id => id !== first).map(id => results.get(id))
+  const skipped = { kind: 'skipped', reason: 'unwitnessed_source_only', detail: null }
   assert.deepEqual(
-    others.toSorted((a, b) => a!.kind.localeCompare(b!.kind)),
-    [
-      { kind: 'merged', into: first },
-      { kind: 'skipped', reason: 'unrouted_board_lead', detail: null },
-    ],
+    posts.map(id => results.get(id)),
+    [skipped, skipped, skipped],
   )
 
   // The next close of the run has its own rows, and skips what this one acquitted.
@@ -288,7 +286,15 @@ test('a conversation is saved once beside the loop, without a planted credential
   const s = await closeScan(t, {
     personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
   })
-  board(s, 1, REVOKE, `No role check. Seen with ${SECRET}.`)
+  const sealed = stripped()
+  s.seal({
+    ...sealed,
+    facts: sealed.facts.map(f =>
+      f.exchangeId === sealed.claims.probe
+        ? { ...f, requestHeaders: { ...f.requestHeaders, cookie: `sid=${SECRET}` } }
+        : f,
+    ),
+  })
   await close(
     s,
     liveBinder(model.profile, () => `const key = '${SECRET}'`),

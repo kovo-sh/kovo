@@ -1,6 +1,6 @@
 /**
- * Rung-1: a write capsule Stage E could not settle holds its sealed lead back but refutes nothing, so a board post on the
- * operation still reaches source review. The clean twin (a complete, ordered 2xx after-read without the canary: the
+ * Rung-1: a write capsule Stage E could not settle holds its sealed lead back but refutes nothing on the
+ * wire. The clean twin (a complete, ordered 2xx after-read without the canary: the
  * write never persisted) and a public object stay strict wire vetoes.
  */
 import assert from 'node:assert/strict'
@@ -10,12 +10,10 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { boardOf, ORIGIN, post, vetoesOf } from './helpers/wire-veto-intake.ts'
+import { ORIGIN, vetoesOf } from './helpers/wire-veto-intake.ts'
 
 const NOTE = '/api/notes/42'
 const CANARY = 'kovo-note-7f3a91c2'
-const POST = post('PUT /api/notes/:id', NOTE)
-const ARGUED = [[POST.text]]
 
 const fact = (
   exchangeId: string,
@@ -107,12 +105,11 @@ const GAPS: Readonly<Record<string, KernelInputSnapshotV1>> = {
 }
 
 for (const [name, gap] of Object.entries(GAPS))
-  test(`Stage E gap (${name}): no lead, no wire veto, the board post is argued`, () => {
+  test(`Stage E gap (${name}): no lead, no wire veto`, () => {
     const { leads, drops, wireVetoes } = select(gap)
     assert.equal(leads.length, 0)
     assert.deepEqual(Object.fromEntries(drops), { operation_kernel_refuted: 1 })
     assert.deepEqual(wireVetoes, [])
-    assert.deepEqual(boardOf({ wireVetoes, boardLeads: [POST] }), ARGUED)
   })
 
 test('the capsule without a gap admits its lead', () => {
@@ -126,7 +123,6 @@ test('clean twin: an observed no-op write stays a strict veto, alone or beside a
     assert.equal(select(...rows).leads.length, 0)
     const wireVetoes = vetoesOf(...rows)
     assert.equal(wireVetoes.length, 1)
-    assert.deepEqual(boardOf({ wireVetoes, boardLeads: [POST] }), ['refuted_on_wire'])
   }
 })
 
@@ -141,5 +137,5 @@ test('clean twin: a gap never hides that an anonymous caller was served the same
   const { leads, drops, wireVetoes } = select(write(UNREADABLE, [anon]))
   assert.equal(leads.length, 0)
   assert.deepEqual(Object.fromEntries(drops), { operation_anon_2xx: 1 })
-  assert.deepEqual(boardOf({ wireVetoes, boardLeads: [POST] }), ['refuted_on_wire'])
+  assert.equal(wireVetoes.length, 1)
 })
