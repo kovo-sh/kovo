@@ -117,3 +117,14 @@ test('TP twin: a refused read inside the bracket, or a harmless hop surely befor
       assert.equal(settle(beside({ mode }, sib, at, side, UNSTAMPED)).confirmed, true, at)
   assert.equal(settle(beside(warmed, confirmation, 'warmup', -1, UNSTAMPED)).confirmed, true)
 })
+
+test('FP: a sibling confirmation link that bounces to the sign-in page is no refusal, on either bracket', () => {
+  // Read as a credited anonymous denial, so only the redirect poison vetoes it; live custody makes the verdict the hop's.
+  const bounced: Raw = {
+    ...confirmation,
+    responseHeaders: { location: '/login?confirmed=1', 'content-length': '0' },
+  }
+  for (const mode of ['read', 'write'] as const)
+    for (const at of ['outsider', 'probe'])
+      assert.equal(reasonOf(settle(beside({ mode }, bounced, at, -1, UNSTAMPED))), INTRUDED)
+})
