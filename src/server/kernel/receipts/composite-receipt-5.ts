@@ -615,43 +615,53 @@ const mayReadObject = (e: Ex, term: Ex): boolean => {
 type JsonRecord = Readonly<Record<string, unknown>>
 /** One place of the object's JSON in the two reads before the write and in the one after it. */
 type Place = readonly [first: unknown, last: unknown, after: unknown]
-/**
- * The outermost places whose record holds member `k` after the write. An array that grew or shrank lines up with nothing:
- * its new entry (a log of refused attempts) was never the member's place, so its place before is none.
- */
-const holdersOf = ([first, last, after]: Place, k: string): readonly Place[] => {
+/** Whether record `o` names one of `ids` as its own member. */
+const namesOne = (o: unknown, ids: readonly string[]): boolean =>
+  o !== null && typeof o === 'object' && Object.values(o).some(x => ids.includes(String(x)))
+/** The place of member `m` inside `place`. */
+const memberPlace = (place: Place, m: string): Place => {
+  const at = (x: unknown): unknown =>
+    x !== null && typeof x === 'object' && Object.hasOwn(x, m) ? (x as JsonRecord)[m] : undefined
+  return [at(place[0]), at(place[1]), at(place[2])]
+}
+/** The outermost places whose record names one of `ids` after the write. */
+const placesNaming = (place: Place, ids: readonly string[]): readonly Place[] => {
+  const after = place[2]
   if (after === null || typeof after !== 'object') return []
-  if (!Array.isArray(after) && Object.hasOwn(after, k)) return [[first, last, after]]
-  const isAligned = [first, last].every(
-    x => !Array.isArray(after) || (Array.isArray(x) && x.length === after.length),
-  )
-  const at = (x: unknown, m: string): unknown =>
-    isAligned && x !== null && typeof x === 'object' && Object.hasOwn(x, m)
-      ? (x as JsonRecord)[m]
-      : undefined
-  return Object.entries(after).flatMap(([m, x]) => holdersOf([at(first, m), at(last, m), x], k))
+  if (!Array.isArray(after) && namesOne(after, ids)) return [place]
+  return Object.keys(after).flatMap(m => placesNaming(memberPlace(place, m), ids))
+}
+/** The record inside its envelopes (`{"data":{…}}`): each holds one member, and it is a record. */
+const unwrapped = (place: Place, k: string): Place => {
+  const after = place[2]
+  if (after === null || typeof after !== 'object' || Array.isArray(after)) return place
+  const [only, ...more] = Object.keys(after)
+  if (only === undefined || more.length > 0 || only === k) return place
+  const inner = memberPlace(place, only)
+  return inner[2] !== null && typeof inner[2] === 'object' ? unwrapped(inner, k) : place
 }
 /**
- * Whether the object's own member `k` went to `v`: at its one place, both reads before held one other value (a clock that
- * each read moves holds two). The object's records are those that name one of `ids`, else every holder: a log entry or an
- * attempt slot beside a record that keeps its value tells of a refused write.
+ * Whether the object's own member `k` went to `v`: both reads before held one other value there (a clock that each read
+ * moves holds two). The object's records are the outermost ones that name one of `ids`, else the one record the answer
+ * is. Each must hold `k` itself, and be the same record in all three answers: a log entry or an attempt slot beside or
+ * inside the record tells of a refused write, and a list window that moved on shows another record at that place.
  */
 const memberWentTo = (reads: Place, ids: readonly string[], k: string, v: string): boolean => {
-  const holders = holdersOf(reads, k)
-  const own = holders.filter(([, , now]) =>
-    Object.values(now as JsonRecord).some(x => ids.includes(String(x))),
-  )
-  const held = own.length > 0 ? own : holders
+  const named = placesNaming(reads, ids)
   const valueOf = (x: unknown): string | null =>
-    x !== null && typeof x === 'object' && Object.hasOwn(x, k)
+    x !== null && typeof x === 'object' && !Array.isArray(x) && Object.hasOwn(x, k)
       ? JSON.stringify((x as JsonRecord)[k])
       : null
   const wentTo = ([first, last, now]: Place): boolean =>
     valueOf(first) !== null &&
     valueOf(first) === valueOf(last) &&
+    valueOf(now) !== null &&
     valueOf(last) !== valueOf(now) &&
     String((now as JsonRecord)[k]) === v
-  return held.length > 0 && held.every(wentTo)
+  const isOneRecord = ([first, last, now]: Place): boolean =>
+    ids.every(id => !namesOne(now, [id]) || (namesOne(first, [id]) && namesOne(last, [id])))
+  const own = named.length > 0 ? named : [unwrapped(reads, k)]
+  return own.every(p => isOneRecord(p) && wentTo(p))
 }
 /**
  * recall-2b1ea43404: a readback proves the write although the terminal answered like a refusal (an API that answers `{}`
@@ -674,7 +684,11 @@ const readbackProvesWrite = (c: ReceiptCtx, rb: Ex | undefined, vsiOk: boolean):
   const isOtherRead = (e: Ex): boolean =>
     !follows(last, e) && !(c.sameCred(e, rb) && sameWireRequest(e, rb)) && mayReadObject(e, term)
   if (writes.some(e => !follows(first, e)) || others.some(isOtherRead)) return false
-  const sentBefore = writes.map(sentScalars)
+  // An earlier write may send the value in its address (`/rename?to=`) as well as in its body.
+  const sentBefore = writes.map(e => {
+    const [sent, asked] = [sentScalars(e), askedBy(e)]
+    return sent && asked ? [...sent.map(([, x]) => x), ...asked.address] : null
+  })
   const valueIn = (e: Ex): unknown => {
     const reading = readResponseJson(e)
     return reading.kind === 'parsed' ? reading.value : undefined
@@ -688,7 +702,7 @@ const readbackProvesWrite = (c: ReceiptCtx, rb: Ex | undefined, vsiOk: boolean):
       responseLeaves(e) === null ? null : showing(e).length > 0 ? 'shown' : 'absent'
     return (
       memberWentTo(reads, ids, k, v) &&
-      sentBefore.every(sent => sent !== null && !sent.some(([, v2]) => v2 === v)) &&
+      sentBefore.every(sent => sent !== null && !sent.includes(v)) &&
       isBoundReadbackDelta(rb, term, c.exMap, e => shownFp(e as Ex))
     )
   })

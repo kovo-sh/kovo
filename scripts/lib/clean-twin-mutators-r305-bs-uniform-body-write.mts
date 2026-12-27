@@ -13,7 +13,9 @@
  *     value as an inline argument, and its write lands after the owner's reads.
  *   - `showBesideRecord` (two owner reads before the write): the object's own member never took the value. `log_entry` and
  *     `attempt_slot`: a log of refused attempts inside the record shows it. `running_clock`: the member is a clock each read
- *     moves. `list_read`: the owner's list, between the reads and the write, marks the record it serves.
+ *     moves. `list_read`: the owner's list, between the reads and the write, marks the record it serves. `nested_record`: an
+ *     attempt slot names the record, whose own member stands in a nested object. `list_window`: the answer lists the latest
+ *     records, and its window moves on to this one, which already held the value.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/clean-twin-uniform-body-write-mutator.test.ts`.
@@ -33,7 +35,14 @@ import {
 export const R305_BS_VARIANTS = {
   moveByReading: ['unsent_member', 'sent_value', 'counted_reads'],
   moveByUpstreamHop: ['own_effect', 'inline_argument'],
-  showBesideRecord: ['log_entry', 'attempt_slot', 'running_clock', 'list_read'],
+  showBesideRecord: [
+    'log_entry',
+    'attempt_slot',
+    'running_clock',
+    'list_read',
+    'nested_record',
+    'list_window',
+  ],
 } as const
 export type R305BsMutatorName = keyof typeof R305_BS_VARIANTS
 type ReadingV = (typeof R305_BS_VARIANTS)['moveByReading'][number]
@@ -154,9 +163,19 @@ const showBesideRecord =
       if (v === 'list_read') return { sichtung: i < 2 ? 'offen' : 'gesehen' }
       return { verlauf: [attempt(record[member]), ...(i < 2 ? [] : [attempt(value)])] }
     }
+    const { [member]: held, ...rest } = record
+    const row = (id: unknown, x: unknown): Rec => ({ id, [member]: x })
+    /** The whole answer of the owner's `i`-th read. */
+    const answer = (i: number): Rec => {
+      if (v === 'nested_record')
+        return { ...rest, attribute: { [member]: held }, versuch: attempt(i < 2 ? null : value) }
+      if (v !== 'list_window') return { ...record, ...shown(i) }
+      const [older, newer] = [row('beleg_9a1c2f', held), row('beleg_9a1c3f', held)]
+      return { zuletzt: i < 2 ? [older, newer] : [row(record.id, value), older] }
+    }
     const requestJson =
       v === 'running_clock' ? clock(2) : v === 'list_read' ? shown(2) : term.requestJson
-    const reads = [0, 1].map(i => ownerRead(readback, i, { ...record, ...shown(i) }))
+    const reads = [0, 1].map(i => ownerRead(readback, i, answer(i)))
     const list: Rec = {
       ...ownerRead(readback, 2, { items: [{ ...record, ...shown(1) }] }),
       pathAndQuery: str(readback.pathAndQuery)?.split('/').slice(0, -1).join('/') ?? '/',
@@ -167,7 +186,7 @@ const showBesideRecord =
         if (x === control) return [{ ...x, requestJson, body: '{}' }]
         if (x === term)
           return [...reads, ...(v === 'list_read' ? [list] : []), { ...x, requestJson, body: '{}' }]
-        return x === readback ? [{ ...x, body: JSON.stringify({ ...record, ...shown(2) }) }] : [x]
+        return x === readback ? [{ ...x, body: JSON.stringify(answer(2)) }] : [x]
       }),
     })
   }

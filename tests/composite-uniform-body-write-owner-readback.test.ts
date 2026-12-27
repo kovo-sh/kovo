@@ -82,6 +82,8 @@ interface Chain {
   ownerWrites?: boolean
   /** The step-up request of the hop before the write (`null`: the host recorded no body). */
   stepUp?: Record<string, unknown> | null
+  /** The address of an earlier write by the member, before the owner's reads. */
+  earlierWrite?: string
 }
 
 function verify({
@@ -94,6 +96,7 @@ function verify({
   readback = profile(WRITTEN),
   ownerWrites = false,
   stepUp = { query: 'mutation { stepUp }' },
+  earlierWrite,
 }: Chain) {
   const write = {
     method: 'PATCH',
@@ -102,11 +105,19 @@ function verify({
   }
   const entries = [
     ...baselines.map((body, i) =>
-      entry(`pre${i}`, (readsBeforeStepUp ? 700 : 1_050) + i * 50, OWNER, { arm: 'control', body }),
+      entry(`pre${i}`, (readsBeforeStepUp ? 700 : 1_050) + i * 50, OWNER, {
+        arm: 'control',
+        body,
+      }),
     ),
     ...(otherRead === undefined
       ? []
       : [entry('peek', 1_150, MEMBER, { pathAndQuery: otherRead, body: otherAnswer })]),
+    ...(earlierWrite === undefined
+      ? []
+      : [
+          entry('early', 1_020, MEMBER, { method: 'POST', pathAndQuery: earlierWrite, body: '{}' }),
+        ]),
     entry('ctl', 900, MEMBER, { ...write, arm: 'control', status: 403, body: denial }),
     entry(
       'up',
@@ -195,6 +206,11 @@ describe('recall-2b1ea43404: a write on an API that answers {} to refused and se
     assert.equal(res.confirmed, true, res.reason)
   })
 
+  test('TP twin: an earlier write that did not send the value, before the owner reads', () => {
+    const res = verify({ earlierWrite: `${TERMINAL}/rename?to=Other` })
+    assert.equal(res.confirmed, true, res.reason)
+  })
+
   test('TP baseline: a distinct 403 body confirms', () => {
     const res = verify({ denial: '{"error":"forbidden"}' })
     assert.equal(res.confirmed, true, res.reason)
@@ -213,6 +229,12 @@ describe('recall-2b1ea43404: a write on an API that answers {} to refused and se
     readback: profile(BEFORE, { inbox: 'read' }),
   }
   const unproven: Record<string, Chain> = {
+    'an earlier write sent the value in its query': {
+      earlierWrite: `${TERMINAL}/rename?to=${encodeURIComponent(WRITTEN)}`,
+    },
+    'an earlier write sent the value in its path': {
+      earlierWrite: `${TERMINAL}/rename/${encodeURIComponent(WRITTEN)}`,
+    },
     'no owner read before the write': { baselines: [] },
     'only a counter the write never sent moved': {
       baselines: [profile(BEFORE, { viewCount: 4 }), profile(BEFORE, { viewCount: 4 })],
