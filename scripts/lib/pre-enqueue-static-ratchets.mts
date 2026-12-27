@@ -103,7 +103,7 @@ const LOCAL_HEAVY_TAG = 'LOCAL_DISABLED_FORBID_HEAVY'
  * Why `what` (a static-ratchet / fast-guard / pre-R3-05 run) must not start on this host, or null when it may: the
  * compute-pool registry parks `local` and this process is no placed pool node (kovo-paths `remotePrelude` exports
  * `KOVO_POOL_REMOTE=1`). The registry is read with the pool-off override stripped (as dispatch-local-lock.mts):
- * `KOVO_POOL_OFF=1` / `CI` never re-open a parked `local` for heavy checks. `KOVO_ALLOW_LOCAL_HEAVY=1` is the
+ * `KOVO_POOL_OFF=1` never re-opens a parked `local` for heavy checks. `KOVO_ALLOW_LOCAL_HEAVY=1` is the
  * operator break-glass. An unreadable registry refuses too. Callers return their own inconclusive / fault verdict
  * (the merge gate decides), never a local run.
  */
@@ -111,7 +111,7 @@ export function localHeavyDeferral(what: string, env: Env): string | null {
   if (env.KOVO_POOL_REMOTE === '1' || env.KOVO_ALLOW_LOCAL_HEAVY === '1') return null
   let parked: boolean
   try {
-    parked = isLocalNodeDisabled(undefined, { ...env, KOVO_POOL_OFF: undefined, CI: undefined })
+    parked = isLocalNodeDisabled(undefined, { ...env, KOVO_POOL_OFF: undefined })
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
     return `${LOCAL_HEAVY_TAG} ${what}: compute-pool registry unreadable (${why}); deferred, not run here`

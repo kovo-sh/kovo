@@ -40,11 +40,11 @@
 #   --skip-kernel-review     Skip independent kernel review lane check (unit tests only)
 #   --no-warm-slot           Use a throw-away mktemp worktree instead of a warm merge slot
 #   --merge-lock <dir|off>   Shared merge lock (default: <git-common-dir>/kovo-dispatch-merge.lock)
-#   --remote-gate <mode>     auto | local | <host> (default: auto for default gate outside CI, else local).
+#   --remote-gate <mode>     auto | local | <host> (default: auto for the default gate, else local).
 #                            auto prefers a healthy local node, then asks the pool scheduler for a gate host.
 #                            Remote gates use git bundle + scp and renew their placement lease while running.
 #                            Auto falls back to local on unavailable placement or unreachable remote hosts.
-#                            Explicit auto stays local under KOVO_POOL_OFF=1 or CI without KOVO_COMPUTE_POOL.
+#                            KOVO_POOL_OFF=1: auto and the default stay local.
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
 #                            verify-flip-gates.sh --layer1 in parallel with the gate (scripts/lib/merge-early-layer1.sh)
@@ -415,22 +415,18 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
   exit 2
 }
 
-_in_ci=0
-[[ "${CI:-}" =~ ^(1|true|TRUE)$ || "${GITHUB_ACTIONS:-}" == "true" ]] && _in_ci=1
 if [[ -z "$REMOTE_GATE_MODE" ]]; then
-  if (( _in_ci )) || [[ "${KOVO_POOL_OFF:-}" == "1" || "$GATE_CMD" != "$DEFAULT_GATE_CMD" || ! -e "${REPO_ROOT}/node_modules" ]]; then
+  if [[ "${KOVO_POOL_OFF:-}" == "1" || "$GATE_CMD" != "$DEFAULT_GATE_CMD" || ! -e "${REPO_ROOT}/node_modules" ]]; then
     REMOTE_GATE_MODE="local"
   else
     REMOTE_GATE_MODE="auto"
   fi
-elif [[ "$REMOTE_GATE_MODE" == "auto" ]] \
-  && { [[ "${KOVO_POOL_OFF:-}" == "1" ]] || { (( _in_ci )) && [[ -z "${KOVO_COMPUTE_POOL:-}" ]]; }; }; then
+elif [[ "$REMOTE_GATE_MODE" == "auto" && "${KOVO_POOL_OFF:-}" == "1" ]]; then
   # Explicit `auto` (merge-queue-daemon / merge-batch callers) resolves to local at once — zero pool picks,
-  # SSH probes, or bounded placement wait — under KOVO_POOL_OFF=1, or in CI without an injected pool.
-  echo "merge-stream: --remote-gate auto -> local ($( (( _in_ci )) && echo CI || echo KOVO_POOL_OFF=1 ))" >&2
+  # SSH probes, or bounded placement wait — under KOVO_POOL_OFF=1.
+  echo "merge-stream: --remote-gate auto -> local (KOVO_POOL_OFF=1)" >&2
   REMOTE_GATE_MODE="local"
 fi
-unset _in_ci
 
 # Merge-train state (main-red.lock, merge-logs): the `gate` location of the one resolver
 # (scripts/lib/kovo-state-dir.mts) every merge-train writer and reader uses.

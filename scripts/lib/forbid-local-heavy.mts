@@ -7,7 +7,7 @@
  *
  * Refusal = exit 75 (merge-infra-verdict `INFRA_FAULT_EXIT`: no verdict, run it elsewhere) + one
  * `LOCAL_DISABLED_FORBID_HEAVY` stderr line. Allowed when ANY of:
- *  - `local` is enabled (or the pool is off: `KOVO_POOL_OFF=1` / CI),
+ *  - `local` is enabled (or the pool is off: `KOVO_POOL_OFF=1`),
  *  - `KOVO_POOL_REMOTE=1`: the job already runs on a placed pool node (kovo-paths `remotePrelude` exports it),
  *  - `KOVO_ALLOW_LOCAL_HEAVY=1`: operator break-glass only (no daemon sets it),
  *  - under `node --test` (`NODE_TEST_CONTEXT`),
