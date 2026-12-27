@@ -21,7 +21,7 @@ export type EnqueueRefusal =
 /** Classify an `enqueueBranch` result by the typed cause of its refusal. */
 export function enqueueRefusalOf(ticket: {
   readonly refused?: unknown
-  readonly sameSha?: SameShaHolder
+  readonly sameSha?: SameShaHolder | null
 }): EnqueueRefusal {
   if (!ticket.refused) return { kind: 'admitted' }
   const same = ticket.sameSha

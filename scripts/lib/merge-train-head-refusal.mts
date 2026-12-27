@@ -121,6 +121,24 @@ export type HeadRefusal =
 const ADMITTED: HeadRefusal = Object.freeze({ kind: 'admitted' })
 const SHA_RE = /^[0-9a-f]{40}$/
 
+/**
+ * The landing a ticket's own head had and lost, else null: red-revert re-opened (or an operator then dropped) the ticket
+ * and kept its `landedSha`; a new head clears it. The commit is in main's history while its change is not, so under any
+ * branch name it could only settle a NOOP "landing" of the reverted work.
+ */
+export function revertedLandingOf(ticket: {
+  readonly state: string
+  readonly landedSha?: string | null
+}): string | null {
+  const landed = ticket.landedSha ?? ''
+  return ticket.state !== 'landed' && SHA_RE.test(landed) ? landed : null
+}
+
+/** What to do with a head whose landing was reverted (never "a new branch name"). */
+export const revertedHeadAdvice = (holder: string, landedSha: string): string =>
+  `this commit landed as ${landedSha.slice(0, 12)} (${holder}) and was reverted; it stays in main's history, so no branch ` +
+  `name can land it again; push a new commit that re-applies the change with its fix`
+
 /** Refusal of enqueueing `sha` over `ticket` (see module doc). */
 export function sameHeadRefusal(
   ticket: FailedTicketView | null,
@@ -152,6 +170,8 @@ export interface RearmTicketView {
   readonly failedMainSha: string | null
   /** The head that already spent its one flake re-arm (null: none; a legacy ticket without the field: none). */
   readonly flakeRearmSha: string | null
+  /** The main commit this head landed as (kept when red-revert re-opens the ticket); absent on a legacy ticket. */
+  readonly landedSha?: string | null
 }
 
 /**
@@ -187,7 +207,8 @@ function assertNever(x: never): never {
 
 /**
  * Refusal of enqueueing an unchanged head that `enqueueBranch` would leave as is (`enqueued:false`): a retired head
- * (operator drop or a newer slice: `superseded`, `dropped`) never re-arms, and a failed head re-arms only once main
+ * (operator drop or a newer slice: `superseded`, `dropped`) or one whose landing was reverted (`revertedLandingOf`)
+ * never re-arms, and a failed head re-arms only once main
  * moves past the main it failed on (`failedMainSha`), or once per head on a `flake-retry` request (`flakeRetryRearms`).
  * Saying so before the pre-enqueue check keeps the operator from waiting minutes for a silent no-op. An unknown main or
  * failure main admits (`enqueueBranch` anchors it); a new head always passes through.
@@ -199,6 +220,7 @@ export function rearmRefusal(
   request: RearmRequest,
 ): HeadRefusal {
   if (!ticket || ticket.sha !== sha) return ADMITTED
+  const reverted = revertedLandingOf(ticket)
   const retired = ticket.state === 'superseded' || ticket.state === 'dropped'
   const failedMain = ticket.failedMainSha || ''
   const mainUnmoved =
@@ -206,12 +228,16 @@ export function rearmRefusal(
     SHA_RE.test(mainSha) &&
     failedMain === mainSha &&
     !flakeRetryRearms(ticket, sha, request)
-  if (!retired && !mainUnmoved) return ADMITTED
+  if (reverted === null && !retired && !mainUnmoved) return ADMITTED
   const why = retired
     ? `head is ${ticket.state} and a retired head never re-arms`
     : `main has not moved since this head failed (main ${mainSha.slice(0, 12)})`
+  const reason =
+    reverted === null
+      ? `${why}; push a new head or enqueue the commit under a new branch name`
+      : revertedHeadAdvice(ticket.branch, reverted)
   const line =
     `ENQUEUE_REFUSED_NOT_REARMED branch=${ticket.branch} sha=${sha.slice(0, 12)} state=${ticket.state} ` +
-    `reason="${why}; push a new head or enqueue the commit under a new branch name"`
+    `reason="${reason}"`
   return { kind: 'refused', tests: [], line }
 }
