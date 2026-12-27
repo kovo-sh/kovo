@@ -357,9 +357,7 @@ describe('3. a polluted lead is never argued', () => {
         {
           ...{ kind: 'excluded', sourceLeadRef: 'lead-1', reason: 'state_pollution' },
           absorbed: [],
-          pollution: [
-            { code: SEALED_GRANT_BEFORE_PROBE, events: [`POST ${DOC}/shares -> 201`] },
-          ],
+          pollution: [{ code: SEALED_GRANT_BEFORE_PROBE, events: [`POST ${DOC}/shares -> 201`] }],
         },
       ])
     const { pollution } = settleWitnessEffect(polluted, WIRE_ONLY, NO_RUN_AUTHORITY)

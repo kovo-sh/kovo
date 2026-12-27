@@ -8,7 +8,10 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { actorIdentityReadsOf } from '../src/server/verify/policy-corroboration/actor-identity-reads.ts'
-import { reviewEndOf } from '../src/server/verify/policy-corroboration/attorney-outcomes.ts'
+import {
+  reviewEndOf,
+  type LeadJudgedOutcome,
+} from '../src/server/verify/policy-corroboration/attorney-outcomes.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
@@ -129,7 +132,10 @@ describe('2. a server-rendered page can show who the actor is', () => {
 
   test('CLEAN: an attested bare number in running text names nobody', () => {
     const base = attempt()
-    const numbered = { ...base, claims: { ...base.claims, probeIdentifiers: ['41', 'bo@app-a.test'] } }
+    const numbered = {
+      ...base,
+      claims: { ...base.claims, probeIdentifiers: ['41', 'bo@app-a.test'] },
+    }
     assert.deepEqual(picked([page('own', ACTOR, '<p>41 open items</p>')], numbered), [])
     assert.deepEqual(picked([page('own', ACTOR, pageFor('bo@app-a.test'))], numbered), ['own'])
   })
@@ -233,9 +239,9 @@ describe('3. an excluded lead keeps what polluted it', () => {
     assert.deepEqual(pollution, [{ code: SEALED_GRANT_BEFORE_PROBE, events: [SHARED] }])
     const detail = `${SEALED_GRANT_BEFORE_PROBE}: ${SHARED}`
     assert.deepEqual(decision, { kind: 'skipped', reason: 'state_pollution', detail })
-    const outcome = {
+    const outcome: LeadJudgedOutcome = {
       ...{ kind: 'source_excluded', reason: entry.reason, detail: exclusionDetailOf(entry) },
-    } as const
+    }
     assert.deepEqual(reviewEndOf(outcome, new AbortController().signal), {
       kind: 'settled',
       result: { kind: 'skipped', reason: 'state_pollution', detail },
@@ -248,7 +254,10 @@ describe('3. an excluded lead keeps what polluted it', () => {
       ...{ persona: ACTOR, origin: ORIGIN, forkId: 'fork-a', path: DOC, event },
       ...{ target: { objectKey: null, document: null, calls: [] }, reach: 'exact_target' },
     } as unknown as Extract<ReturnType<RunAuthority['flips']>, { kind: 'flipped' }>['flip']
-    const authority: RunAuthority = { ...NO_RUN_AUTHORITY, flips: () => ({ kind: 'flipped', flip }) }
+    const authority: RunAuthority = {
+      ...NO_RUN_AUTHORITY,
+      flips: () => ({ kind: 'flipped', flip }),
+    }
     const { pollution } = pollutionOf([attempt()], authority)
     assert.deepEqual(pollution, [{ code: PERSONA_AUTHORITY_CHANGED, events: [event] }])
   })
