@@ -314,7 +314,7 @@ export type EnqueueResult = TrainEntry & {
   /** Did this call admit (or re-arm) the ticket? */
   readonly enqueued: boolean
   readonly refused?: string
-  readonly sameSha?: reslice.SameShaHolder
+  readonly sameSha?: reslice.SameShaHolder | null
 }
 
 /**
