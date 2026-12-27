@@ -517,57 +517,83 @@ const asWholeNumber = (bytes: Buffer): string[] =>
 
 const lowerCase = (text: string): string => text.toLowerCase()
 
-/** One recorded word read as a byte: decimal (signed too), two hex digits with or without `0x`, or the character itself. */
-const BYTE_READINGS: readonly ((word: string) => number)[] = [
-  // @syntactic-regex: canary `canaryByteForms` — one decimal byte of a host-minted key
-  w => (/^-?\d{1,3}$/.test(w) && Number(w) >= -128 && Number(w) <= 255 ? Number(w) & 255 : -1),
-  // @syntactic-regex: canary `canaryByteForms` — one hex byte of a host-minted key
-  w => (/^-?(?:0x)?[0-9a-f]{2}$/.test(w) ? parseInt(w.slice(-2), 16) : -1),
-  // @syntactic-regex: canary `canaryByteForms` — one character of a host-minted key
-  w => (/^-?[a-z0-9]$/.test(w) ? w.charCodeAt(w.length - 1) : -1),
-]
+/** A word without its `0x` / `0o` / `0b` mark and leading zeros, so a padded and a plain number read alike. */
+// @syntactic-regex: canary `canaryByteForms` — drops the radix mark and the padding of one piece of a host-minted key
+const plainWord = (word: string): string => word.replace(/^(?:0[xob])?0*(?=.)/, '')
 
-/** The bytes of one key form, and how many in a row carry the 64 random bits of a {@link KEY_RUN_CHARS}-character run. */
-interface KeyByteSequence {
-  readonly bytes: Buffer
+/** One key form cut into equal pieces, and how many in a row carry the random bits of a {@link KEY_RUN_CHARS}-character run. */
+interface KeyPieces {
+  readonly pieces: readonly string[]
   readonly run: number
 }
+
+/** `text` in pieces of every width too short to hold a run by themselves. */
+const textPieces = (text: string): KeyPieces[] =>
+  Array.from({ length: KEY_RUN_CHARS - 1 }, (_, i) => i + 1).map(width => ({
+    pieces: Array.from({ length: Math.floor(text.length / width) }, (_, i) =>
+      plainWord(text.slice(i * width, (i + 1) * width).toLowerCase()),
+    ),
+    run: Math.ceil(KEY_RUN_CHARS / width),
+  }))
+
+/**
+ * `bytes` as the 8, 16, 32 or 64-bit integers a typed array or a word array lists, in either byte order and every usual
+ * radix. A signed integer is spelled by its magnitude: the recorded words carry no sign.
+ */
+const integerPieces = (bytes: Buffer): KeyPieces[] =>
+  [1, 2, 4, 8].flatMap(width => {
+    const groups = Array.from({ length: Math.floor(bytes.length / width) }, (_, i) =>
+      Buffer.from(bytes.subarray(i * width, (i + 1) * width)),
+    )
+    return [groups, groups.map(g => Buffer.from(g).reverse())].flatMap(ordered => {
+      const values = ordered.map(g => BigInt(`0x${g.toString('hex')}`))
+      const magnitudes = values.map(v => BigInt.asIntN(width * 8, v)).map(v => (v < 0n ? -v : v))
+      const run = Math.max(2, KEY_RUN_CHARS / 2 / width)
+      return [
+        ...[2, 8, 10, 16].map(radix => ({ pieces: values.map(v => v.toString(radix)), run })),
+        { pieces: magnitudes.map(String), run },
+      ]
+    })
+  })
 
 /** What a sent key looks like: every {@link KEY_RUN_CHARS}-character run of its spellings, and each shorter spelling whole. */
 interface KeySpellings {
   readonly runs: ReadonlySet<string>
   readonly short: readonly string[]
-  readonly sequences: readonly KeyByteSequence[]
+  /** Where each piece starts a run long enough to name the key. */
+  readonly pieceStarts: ReadonlyMap<string, readonly (KeyPieces & { readonly at: number })[]>
+}
+
+function pieceStartsOf(lists: readonly KeyPieces[]): KeySpellings['pieceStarts'] {
+  const starts = new Map<string, (KeyPieces & { readonly at: number })[]>()
+  for (const { pieces, run } of lists)
+    for (let at = 0; at + run <= pieces.length; at++) {
+      const known = starts.get(pieces[at]!)
+      if (known) known.push({ pieces, run, at })
+      else starts.set(pieces[at]!, [{ pieces, run, at }])
+    }
+  return starts
 }
 
 /**
- * Whether `words` lists a run of the key's bytes one at a time, each the same number of words after the last. The words
- * between are the index, name or prefix of each byte: `{"0":109,"1":105}`, `k[0]=109&k[1]=105`. The first two bytes fix
- * the distance, so a list of any width is read in one pass.
+ * Whether `words` lists a run of the key's pieces, each the same number of words after the last. The words between are
+ * the index, name or prefix of each piece: `{"0":109,"1":105}`, `k[0]=109&k[1]=105`. The first two pieces fix the
+ * distance, so a list of any width is read in one pass.
  */
-function listsKeyBytes(words: readonly string[], { sequences }: KeySpellings): boolean {
-  return BYTE_READINGS.some(read => {
-    const sent = words.map(read)
-    return sequences.some(({ bytes, run }) => {
-      const startsAt = new Map<number, number[]>()
-      for (let k = 0; k + run <= bytes.length; k++)
-        startsAt.set(bytes[k]!, [...(startsAt.get(bytes[k]!) ?? []), k])
-      const nextAt = new Map<number, number>()
-      for (let at = sent.length - 1; at >= 0; at--) {
-        const byte = sent[at]!
-        if (byte < 0) continue
-        for (const k of startsAt.get(byte) ?? []) {
-          const second = nextAt.get(bytes[k + 1]!)
-          if (second === undefined) continue
-          let n = 2
-          while (n < run && sent[at + n * (second - at)] === bytes[k + n]) n++
-          if (n === run) return true
-        }
-        nextAt.set(byte, at)
-      }
-      return false
-    })
-  })
+function listsKeyPieces(words: readonly string[], { pieceStarts }: KeySpellings): boolean {
+  const sent = words.map(plainWord)
+  const nextAt = new Map<string, number>()
+  for (let at = sent.length - 1; at >= 0; at--) {
+    for (const { pieces, run, at: k } of pieceStarts.get(sent[at]!) ?? []) {
+      const second = nextAt.get(pieces[k + 1]!)
+      if (second === undefined) continue
+      let n = 2
+      while (n < run && sent[at + n * (second - at)] === pieces[k + n]) n++
+      if (n === run) return true
+    }
+    nextAt.set(sent[at]!, at)
+  }
+  return false
 }
 
 /** Every {@link KEY_RUN_CHARS}-character run of `text`, one at a time: a body may be large. */
@@ -584,7 +610,7 @@ function carriesKeyRun(text: string, { runs }: KeySpellings): boolean {
 /**
  * The key text and the bytes a hex key spells, each forward and reversed, in every form the shared canary byte view reads.
  * The base64 and RFC 4648 base32 spellings are encoded once more too: a prefixed secret inside a Basic header or a base64
- * JSON token. The other base32 and whole-number spellings are read as they stand, a byte list by {@link listsKeyBytes}.
+ * JSON token. The other base32 and whole-number spellings are read as they stand, a list of pieces by {@link listsKeyPieces}.
  */
 function keySpellings(key: string): KeySpellings {
   const bytes = Buffer.from(key, 'hex') // stops at the first non-hex pair, so only a whole hex key keeps its length
@@ -603,10 +629,11 @@ function keySpellings(key: string): KeySpellings {
   return {
     runs: new Set([...forms, ...forms.map(joinedChars)].flatMap(form => [...runsOf(form)])),
     short: forms.filter(form => form.length < KEY_RUN_CHARS),
-    sequences: [
-      ...text.map(b => ({ bytes: b, run: KEY_RUN_CHARS })),
-      ...raw.map(b => ({ bytes: b, run: KEY_RUN_CHARS / 2 })),
-    ],
+    pieceStarts: pieceStartsOf([
+      ...text.flatMap(b => textPieces(b.toString('latin1'))),
+      ...sources.flatMap(b => [b.toString('base64'), base32Cores(b)[0]!].flatMap(textPieces)),
+      ...sources.flatMap(integerPieces),
+    ]),
   }
 }
 
@@ -654,8 +681,8 @@ function mayHaveSentKey(entry: WebhookTranscriptEntry, spelled: KeySpellings): b
     spelled.short.some(form => view.includes(form)) ||
     carriesKeyRun(view, spelled) ||
     carriesKeyRun(joinedChars(view), spelled) ||
-    // @syntactic-regex: canary `canaryByteForms` — splits the view into the words that may each hold one key byte
-    listsKeyBytes(view.match(/-?[a-z0-9]+/g) ?? [], spelled)
+    // @syntactic-regex: canary `canaryByteForms` — splits the view into the words that may each hold one key piece
+    listsKeyPieces(view.match(/[a-z0-9]+/g) ?? [], spelled)
   )
 }
 

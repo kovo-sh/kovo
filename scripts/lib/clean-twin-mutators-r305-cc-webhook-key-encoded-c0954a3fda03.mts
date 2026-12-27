@@ -39,6 +39,10 @@ export const R305_CC_VARIANTS = {
     'indexed_form_fields',
     'hex_prefixed',
     'signed_bytes',
+    'word_array',
+    'octal_bytes',
+    'indexed_chunks',
+    'indexed_dashes',
     'step_up_403',
     'step_up_401',
   ],
@@ -100,6 +104,16 @@ function sentBy(key: string, variant: V): Rec {
       return secret([...raw].map(b => `0x${b.toString(16).padStart(2, '0')}`).join(', '))
     case 'signed_bytes':
       return secret([...raw].map(b => (b > 127 ? b - 256 : b)))
+    case 'word_array': {
+      const words = Array.from({ length: raw.length >> 2 }, (_, i) => raw.readInt32BE(i * 4))
+      return secret({ words, sigBytes: raw.length })
+    }
+    case 'octal_bytes':
+      return secret([...raw].map(b => b.toString(8).padStart(3, '0')))
+    case 'indexed_chunks':
+      return secret({ ...key.match(/.{8}/g) })
+    case 'indexed_dashes':
+      return secret([...raw].map((b, i) => `${i}-${b}`).join(','))
     case 'step_up_403':
       return { ...secret(key), status: 403 }
     case 'step_up_401':

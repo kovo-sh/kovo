@@ -78,7 +78,7 @@ test('family r305_cc_webhook_key_encoded: every mutant of the TP rejects, whatev
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_cc_webhook_key_encoded',
   )
-  assert.equal(points.length, 14)
+  assert.equal(points.length, 18)
   for (const key of KEYS) {
     const entries = inOrder([delivery('control', key), delivery('probe', key)])
     const subject: FuzzSubject = {
@@ -107,6 +107,9 @@ test('TP twin: the same shapes holding another value never veto', () => {
     indexed: { ...other },
     signed: [...other].map(b => b - 128),
     prefixed: [...other].map(b => `0x${b.toString(16)}`).join(', '),
+    words: { words: Array.from({ length: 8 }, (_, i) => other.readInt32BE(i * 4)), sigBytes: 32 },
+    octal: [...other].map(b => b.toString(8)),
+    chunks: { ...other.toString('hex').match(/.{8}/g) },
     base32: 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43UOV3HO6DZPIYTEMZUGU3DOOBZGA======',
     counted: Array.from({ length: 4000 }, (_, i) => i % 256),
     rows: Array.from({ length: 500 }, (_, id) => ({ id, seats: (id * 7) % 90, plan: 'pro' })),
