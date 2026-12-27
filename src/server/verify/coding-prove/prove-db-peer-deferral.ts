@@ -5,12 +5,11 @@
  * the HTTP canary plane, by the settlement's own owner binding rules. Any doubt keeps the peer.
  *
  * That plane never confirms a write: it leaves an open policy for the Tier 2 review, whose readback delta a peer write of
- * the same bytes would erase on an app that serves everyone. So a round that ends there, but whose bracket
- * lacked only its peer ({@link isReplayCreditable}), is replayed once with the peer
+ * the same bytes would erase on an app that serves everyone. So a judged round that did not confirm, but whose bracket
+ * lacked only its peer ({@link isReplayCreditable}), is replayed once with the peer, whatever its HTTP reason
  * ({@link replaysWithBracketPeer}). Only a confirmed replay supersedes the first attempt.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import type { DbRowObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
 import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
@@ -28,6 +27,7 @@ import {
   type ProveCanaryMint,
 } from './support/prove-exchange-custody-leaves.ts'
 import { isWireOk } from './support/wire-reading.ts'
+import { isUnjudged } from './unjudged-reason.ts'
 
 /** The bracketed row, and the round canaries located in the lab DB. */
 interface ProbedRow {
@@ -40,7 +40,8 @@ interface ProbedRow {
  *  - it carries the round's own mutation canary (a flag write or a delete confirms only on the DB row diff);
  *  - the settlement will bind an owner canary of another tenant (`ownerMintAhead`); an unbound round settles canary-less,
  *    where the DB row diff is the plane that confirms;
- *  - the owner's served baseline shows that canary, and it is the probed row's own.
+ *  - that canary is the probed row's own, and the owner's served baseline reads that row: it shows the canary, or names
+ *    the row's key in its request target or body (a view that hides the planted column is still the row's readback).
  */
 export function httpCanaryPlaneSettles(
   core: ProveHostCore,
@@ -58,7 +59,12 @@ export function httpCanaryPlaneSettles(
     r.table === target.table && r.pk === target.pk
   const planted = plantedPersonasOf(core).flatMap(p => p.rows.filter(isProbedRow))
   const held = [...located.filter(l => isProbedRow(l.target)), ...planted].map(r => r.plaintext)
-  return held.includes(mint.plaintext) && anchor.baseline.responseBody.includes(mint.plaintext)
+  const { responseBody, pathAndQuery } = anchor.baseline
+  const readsProbedRow =
+    responseBody.includes(mint.plaintext) ||
+    pathAndQuery.includes(target.pk) ||
+    responseBody.includes(target.pk)
+  return held.includes(mint.plaintext) && readsProbedRow
 }
 
 /** The owner mint the settlement binds on the exchanges recorded so far: the round's own seed, else a grant seed. */
@@ -151,7 +157,10 @@ export function isReplayCreditable(
 /** Live counter: a round was replayed with the peer replay its first attempt left out. */
 const PEER_REPLAY_COUNTER = 'coding_prove.db_row_bracket.deferred_peer_replay'
 
-/** Whether a settled round is replayed with its bracket peer (module doc); a `required` round never defers again. */
+/**
+ * Whether a settled round is replayed with its bracket peer (module doc): any judged miss of a creditable deferral. An
+ * unjudged one is re-run by its own path, and a `required` round never defers again.
+ */
 export function replaysWithBracketPeer(
   core: ProveHostCore,
   settled: {
@@ -159,7 +168,7 @@ export function replaysWithBracketPeer(
     readonly out: Pick<RoundState, 'bracketPeer'>
   },
 ): boolean {
-  if (settled.result.confirmed || settled.result.reasonCode !== EFFECT_POLICY_OPEN) return false
+  if (settled.result.confirmed || isUnjudged(settled.result)) return false
   if (settled.out.bracketPeer !== 'deferred_creditable') return false
   core.onCounter?.(PEER_REPLAY_COUNTER)
   return true
