@@ -393,11 +393,15 @@ function settledTailOf(state: RoundState, after: RecordedRoundExchange): Settled
   return repeats ? { kind: 'read', exchange: next } : { kind: 'none' }
 }
 
-/** Why `side`'s `after` readback is unsettled (`null`: its settled tail agrees, or it has none). */
+/**
+ * Why `side`'s `after` readback is unsettled (`null`: its settled tail agrees, or it has none): both reads serve the same
+ * numbers and list the same `witnesses` (the arms' persisted effects a mixed race counts).
+ */
 function unsettledAfterOf(
   state: RoundState,
   side: 'parallel' | 'serial',
   after: RecordedRoundExchange | undefined,
+  witnesses: readonly string[],
 ): string | null {
   if (after === undefined) return null
   const tail = settledTailOf(state, after)
@@ -406,11 +410,16 @@ function unsettledAfterOf(
       return null
     case 'unrecorded':
       return `the ${side} twin's settled tail re-read ${tail.exchangeId} was not recorded`
-    case 'read':
-      return sameNumbers(after.responseJson, tail.exchange.responseJson)
+    case 'read': {
+      const [read, reread] = [after, tail.exchange]
+      const pair = `the ${side} twin's after readback ${read.exchangeId} and its re-read ${reread.exchangeId}`
+      if (!sameNumbers(read.responseJson, reread.responseJson))
+        return `${pair} serve different numbers`
+      const lists = (ex: RecordedRoundExchange, w: string) => ex.responseBody.includes(w)
+      return witnesses.every(w => lists(read, w) === lists(reread, w))
         ? null
-        : `the ${side} twin's after readback ${after.exchangeId} and its re-read ` +
-            `${tail.exchange.exchangeId} serve different numbers`
+        : `${pair} list different race effects`
+    }
     default:
       return assertNever(tail)
   }
@@ -468,8 +477,8 @@ export function shapeSerialTwinRace(
   if (unbound.length > 0)
     return { kind: 'fresh_state_unbound', gap: `${unbound.join('; ')}: ${FRESH_STATE_FIX}` }
   const unsettled = [
-    unsettledAfterOf(state, 'parallel', p.after),
-    unsettledAfterOf(state, 'serial', s.after),
+    unsettledAfterOf(state, 'parallel', p.after, []),
+    unsettledAfterOf(state, 'serial', s.after, []),
   ].filter(why => why !== null)
   if (unsettled.length > 0)
     return { kind: 'after_read_unsettled', gap: `${unsettled.join('; ')}: ${SETTLED_READ_FIX}` }
@@ -591,9 +600,24 @@ const runKindOf = (r: MixedRun): 'parallel' | 'serial' | null => {
  * so a raw body would read as a header-borne canary). A canary a folded duplicate key hides is simply absent: the
  * kernel then rejects the arm (`probe_missing_canary`), never confirms on it.
  */
-function raceArmOf(arm: ProtocolReadArm): ProtocolReadArm {
+export function raceArmOf(arm: ProtocolReadArm): ProtocolReadArm {
   const { requestBody: _rawWireBody, ...exchange } = arm
   return exchange
+}
+
+/**
+ * The effect witness of one race arm: the ONE host-minted `mutationCanary` it carried that no setup did (`null`: none, or
+ * several).
+ */
+export function armWitnessOf(
+  ex: RecordedRoundExchange,
+  canaryPlaintexts: ReadonlyMap<string, string>,
+  setupHandles: ReadonlySet<string>,
+): string | null {
+  const own = [...new Set(ex.usedHandles)].filter(
+    h => canaryPlaintexts.has(h) && !setupHandles.has(h),
+  )
+  return own.length === 1 ? canaryPlaintexts.get(own[0]!)! : null
 }
 
 const MIXED_RUN_FIX =
@@ -645,16 +669,19 @@ export function shapeMixedOpRace(
     return { kind: 'fresh_state_unbound', gap }
   }
   const setupHandles = new Set(runs.flatMap(r => r.fresh.usedHandles))
-  const witnessOf = (ex: RecordedRoundExchange): string | null => {
-    const own = [...new Set(ex.usedHandles)].filter(h => canaries.has(h) && !setupHandles.has(h))
-    return own.length === 1 ? canaries.get(own[0]!)! : null
-  }
+  const witnessOf = (ex: RecordedRoundExchange) => armWitnessOf(ex, canaries, setupHandles)
   const unwitnessed = runs.flatMap(r => r.arms.filter(a => witnessOf(a) === null))
   if (unwitnessed.length > 0) {
     const ids = unwitnessed.map(e => e.exchangeId).join(', ')
     const gap = `race arm(s) ${ids} must each carry exactly one own kovo.mint('mutationCanary') handle`
     return { kind: 'witness_unbound', gap }
   }
+  const witnesses = runs.flatMap(r => r.arms.map(a => witnessOf(a)!))
+  const unsettled = runs.flatMap(
+    (r, i) => unsettledAfterOf(state, kinds[i]!, r.after, witnesses) ?? [],
+  )
+  if (unsettled.length > 0)
+    return { kind: 'after_read_unsettled', gap: `${unsettled.join('; ')}: ${SETTLED_READ_FIX}` }
   const runOf = (r: MixedRun, i: number): MixedRaceRun => ({
     batchId: `${core.runId}:r${state.round}:mixed:${i}`,
     freshStateId: fresh.get(r)!.id,

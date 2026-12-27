@@ -16,7 +16,7 @@
  * (`frame_is_writer_self_render`). The clean twin of a stored execution is the host's pre-write render of the same
  * document by the same viewer (`capturePrewriteTwins`), never a script-supplied URL.
  *
- * Arm stamp: a page whose first `goto` ran inside a `control` / `probe` arm carries that arm's slot. A `control` page is
+ * Phase stamp: a page whose first `goto` ran inside a `control` / `probe` phase carries that phase. A `control` page is
  * never the probe: fired or silent, it is offered as the round's clean twin (`controlPages`; a fired one always wins).
  * A silent `probe` page is offered too (`silent`), for a round whose render sweep found nothing else to judge.
  *
@@ -67,8 +67,8 @@ interface LiveWitnessPage {
   readonly custody: LiveNavCustody
   readonly startedAtMs: number
   readonly priorExchangeCount: number
-  /** The arm whose context ran that `goto` (`null`: outside every arm). */
-  readonly slot: DiffJarForkRole | null
+  /** The phase that ran that `goto` (`null`: outside every `control` / `probe` phase). */
+  readonly phase: DiffJarForkRole | null
 }
 
 const PAGES_OF_ROUND = new WeakMap<RoundState, LiveWitnessPage[]>()
@@ -88,7 +88,7 @@ export function withLiveWitnessEntry(state: RoundState, inner: LiveEntry): LiveE
       custody,
       startedAtMs: Date.now(),
       priorExchangeCount: state.exchanges.length,
-      slot: diffArmJarForkRole(),
+      phase: diffArmJarForkRole(),
     })
     return inner(persona, custody, op)
   }
@@ -300,7 +300,7 @@ export async function liveWitnessNavigationsOf(
     const mint = state.browserExecNonces.find(m => m.nonce === snap.nonce)
     if (mint === undefined) continue
     const executed = snap.attestation.callbackCount > 0
-    const control = page.slot === 'control'
+    const control = page.phase === 'control'
     if (!control && executed && snap.execution === null) {
       host.emitCounter('coding_prove.browser_live_witness.unattributed_window')
       continue
@@ -326,7 +326,7 @@ export async function liveWitnessNavigationsOf(
     if (executed) executing.push(lease)
     else {
       silent.push(lease)
-      if (page.slot === 'probe') silentProbe ??= lease
+      if (page.phase === 'probe') silentProbe ??= lease
     }
   }
   const clean = (c: LiveCandidate) => c.taints.length === 0

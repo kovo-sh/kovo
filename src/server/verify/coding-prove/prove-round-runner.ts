@@ -225,7 +225,7 @@ function applyUniversePlan({ hops, boot }: RoundUniversePlan, fork: RoundState['
     case 'canonical':
       return pinCanonicalRound(fork)
     case 'race_twins':
-      fork.raceTwins = { kind: 'replaying', pass: null, runs: [] }
+      fork.raceTwins = { kind: 'replaying', pass: null, runs: [], plan: null }
       return
     default:
       return assertNever(hops, 'RoundUniversePlan')
