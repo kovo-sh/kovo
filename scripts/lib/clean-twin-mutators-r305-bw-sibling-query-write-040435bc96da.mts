@@ -18,6 +18,8 @@
  * body only refers to the target (review of the first fix, pin `r305-write-held-other-item-argument-57066796dacb-fp`):
  *   - `flat_reference`: the target's id is a member of the body;
  *   - `nested_reference`: it is the `id` of an object the body holds.
+ * `excuseDropBySiblingHeaderWrite` keeps the path and the query, and the later write alone carries a selector header
+ * (review of the second fix, pin `r305-write-held-header-selector-564fbd5311de-fp`).
  *
  * Subject: `{ kind: 'kis' }` causal capsules (`corpusCausalSeeds`).
  */
@@ -37,6 +39,7 @@ import {
 export const R305_BW_VARIANTS = {
   excuseDropBySiblingQueryWrite: ['other_value', 'default_sibling', 'extra_pair', 'repeated_key'],
   excuseDropByOtherItemReference: ['flat_reference', 'nested_reference'],
+  excuseDropBySiblingHeaderWrite: ['added_selector'],
 } as const
 export type R305BwMutatorName = keyof typeof R305_BW_VARIANTS
 type VariantOf<N extends R305BwMutatorName> = (typeof R305_BW_VARIANTS)[N][number]
@@ -57,9 +60,12 @@ const REFERENCE: {
   flat_reference: id => ({ kovo_bw_ref: id }),
   nested_reference: id => ({ kovo_bw_ref: { id } }),
 }
-/** What the later write addresses: the round's own path under a query, or another item that refers to the target. */
+const SELECTOR_HEADERS: { readonly [K in VariantOf<'excuseDropBySiblingHeaderWrite'>]: Rec } = {
+  added_selector: { 'x-kovo-bw-env': 'staging' },
+}
+/** What the later write addresses: the round's own path under a query and added headers, or another item that refers to the target. */
 export type LaterWrite =
-  | { readonly kind: 'same_path'; readonly query: string }
+  | { readonly kind: 'same_path'; readonly query: string; readonly headers: Rec }
   | { readonly kind: 'other_item'; readonly reference: (id: string) => Rec }
 /** Another item's handle in the shape of `id`, so that its path runs the probe's own operation. */
 const otherItemOf = (id: string): string => `${id}0`
@@ -165,6 +171,7 @@ export function dropAfterLaterWrite(s: FuzzSubject, write: LaterWrite): Mutation
   const later: readonly Rec[] = [
     {
       ...owner,
+      requestHeaders: { ...owner.requestHeaders, ...(other ? {} : write.headers) },
       exchangeId: 'kovo_bw_later_write',
       method: 'PUT',
       pathAndQuery: other
@@ -194,11 +201,19 @@ export function dropAfterLaterWrite(s: FuzzSubject, write: LaterWrite): Mutation
 const excuseDropBySiblingQueryWrite =
   (v: VariantOf<'excuseDropBySiblingQueryWrite'>): Mutate =>
   s =>
-    dropAfterLaterWrite(s, { kind: 'same_path', query: SIBLING_QUERY[v] })
+    dropAfterLaterWrite(s, { kind: 'same_path', query: SIBLING_QUERY[v], headers: {} })
 const excuseDropByOtherItemReference =
   (v: VariantOf<'excuseDropByOtherItemReference'>): Mutate =>
   s =>
     dropAfterLaterWrite(s, { kind: 'other_item', reference: REFERENCE[v] })
+const excuseDropBySiblingHeaderWrite =
+  (v: VariantOf<'excuseDropBySiblingHeaderWrite'>): Mutate =>
+  s =>
+    dropAfterLaterWrite(s, {
+      kind: 'same_path',
+      query: R305_BW_QUERY,
+      headers: SELECTOR_HEADERS[v],
+    })
 
 /** Per-variant rewrite factories of Family BW. */
 export const R305_BW_FACTORIES: {
@@ -206,6 +221,7 @@ export const R305_BW_FACTORIES: {
 } = {
   excuseDropBySiblingQueryWrite,
   excuseDropByOtherItemReference,
+  excuseDropBySiblingHeaderWrite,
 }
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
@@ -217,6 +233,7 @@ export const MUTATOR_FAMILY_MODULE = {
   families: {
     excuseDropBySiblingQueryWrite: 'r305_bw_sibling_query_write',
     excuseDropByOtherItemReference: 'r305_bw_other_item_reference',
+    excuseDropBySiblingHeaderWrite: 'r305_bw_sibling_header_write',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BwMutatorName>
 declare module './clean-twin-mutator-registry.mts' {

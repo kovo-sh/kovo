@@ -22,8 +22,9 @@ const familyOf = (category: string) =>
   CLEAN_TWIN_MUTATORS.filter(m => mutatorCategoryOf(m.name) === category)
 const SIBLING_QUERY = familyOf('r305_bw_sibling_query_write')
 const OTHER_ITEM = familyOf('r305_bw_other_item_reference')
-const FAMILY = [...SIBLING_QUERY, ...OTHER_ITEM]
-const SAME_TARGET = { kind: 'same_path', query: R305_BW_QUERY } as const
+const SIBLING_HEADER = familyOf('r305_bw_sibling_header_write')
+const FAMILY = [...SIBLING_QUERY, ...OTHER_ITEM, ...SIBLING_HEADER]
+const SAME_TARGET = { kind: 'same_path', query: R305_BW_QUERY, headers: {} } as const
 /** The first seed of each causal family the mutator applies to. */
 const SEEDS = new Map(
   loadAllCorpusSeeds()
@@ -38,6 +39,7 @@ const SEEDS = new Map(
 test('@kernel Family BW applies to a cross-tenant and an intra-tenant round', () => {
   assert.equal(SIBLING_QUERY.length, R305_BW_VARIANTS.excuseDropBySiblingQueryWrite.length)
   assert.equal(OTHER_ITEM.length, R305_BW_VARIANTS.excuseDropByOtherItemReference.length)
+  assert.equal(SIBLING_HEADER.length, R305_BW_VARIANTS.excuseDropBySiblingHeaderWrite.length)
   for (const family of ['tenancy_canary', 'intra_tenant_rbac'])
     assert.ok(SEEDS.has(family), `${family}: ${[...SEEDS.keys()].join()}`)
 })

@@ -133,6 +133,24 @@ describe('the id as an argument of a REST write', () => {
   })
 })
 
+describe('a sibling that a request header selects', () => {
+  const under = (env: string, r: Raw): Raw => ({
+    ...r,
+    requestHeaders: { ...r.requestHeaders, 'x-env': env },
+  })
+  const item = (text: string) => under('prod', send('GET', '/api/notes/12', { id: '12', text }))
+  const put = (env: string, text: string) =>
+    under(env, send('PUT', '/api/notes/12', { ok: true }, { text }))
+  const round = [item('old'), put('prod', 'mark'), item('mark')] as const
+
+  test('TP twin: a write under the same selector header ends the window', () => {
+    assert.equal(held('12', round, put('prod', 'x'), item('old')), true)
+  })
+  test('FP: a write under another selector header explains nothing', () => {
+    assert.equal(held('12', round, put('staging', 'x'), item('old')), false)
+  })
+})
+
 test('both sealer pins of the recorded counterexample reach their verdict', () => {
   const file = './parity/corpus/r305-write-held-other-item-argument-57066796dacb-fp.json'
   const { causalSealerPins } = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {

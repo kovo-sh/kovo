@@ -38,7 +38,11 @@ import {
 import { foldIdentityText } from './entity-handle.ts'
 import { bindEvidence, operationBindingSuffix, operationRequirement } from './evidence-binding.ts'
 import { sealedResponseJsonReadings } from './principal-planes.ts'
-import { credentialHeaderEntries } from './request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  nonCredHeadersMatch,
+  type HeaderPlane,
+} from './request-credentials.ts'
 import { isRecordIdKey } from './tenancy-record-id-keys.ts'
 import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import {
@@ -48,6 +52,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from './typed-outcome.ts'
+import { isBrowserAmbientHeader } from './viewer-planes.ts'
 
 interface SealedArm {
   readonly ref: AttestedExchangeRef
@@ -113,6 +118,21 @@ const isOtherRequest = (f: FactExchange, reads: readonly FactExchange[]): boolea
  */
 const sameResource = (a: FactExchange, b: FactExchange): boolean =>
   sameBasePath(a.pathAndQuery, b.pathAndQuery) && sameQueryReading(a.pathAndQuery, b.pathAndQuery)
+
+/** The headers that may select a resource: no browser-ambient one (`Origin`, a CSRF token), nor `Content-Type`. */
+const selectorPlane = (f: FactExchange): HeaderPlane => ({
+  attestedAuthHeaders: f.attestedAuthHeaders,
+  requestHeaders: Object.fromEntries(
+    Object.entries(f.requestHeaders).filter(([name]) => {
+      const lower = name.trim().toLowerCase()
+      return lower !== 'content-type' && !isBrowserAmbientHeader(lower)
+    }),
+  ),
+})
+
+/** `a` and `b` carry the same selector headers, credentials apart (`X-Env: staging` may select a sibling as a query does). */
+const sameSelectorHeaders = (a: FactExchange, b: FactExchange): boolean =>
+  nonCredHeadersMatch(selectorPlane(a), selectorPlane(b))
 
 const segmentsOf = (f: FactExchange): readonly string[] =>
   (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').filter(Boolean)
@@ -279,8 +299,9 @@ function itemPathOf(
  * `DELETE` of the row the probe created, or that id as an argument of the probe's own REST endpoint or of a non-REST call
  * (one endpoint names every object; at another REST path the argument may only refer to it). A REST write under a query
  * neither the readback nor the probe sent may address a sibling, whatever its path, and never names it
- * ({@link sameResource}). The id is `targetId` as the wire spells it ({@link wireTargetId}). A write that adds another row
- * beside the target never names it: the create the probe ran, run again, or a `POST` to the item's collection.
+ * ({@link sameResource}); nor does any write whose selector headers are neither's ({@link sameSelectorHeaders}). The id is
+ * `targetId` as the wire spells it ({@link wireTargetId}). A write that adds another row beside the target never names it:
+ * the create the probe ran, run again, or a `POST` to the item's collection.
  * A `PUT` that replaced a singleton in place adds none, whatever row id it minted ({@link replacedInPlace}).
  */
 function writesReadbackTarget(
@@ -292,6 +313,7 @@ function writesReadbackTarget(
 ): boolean {
   if (w.isReadOperation || w.origin !== readback.origin || w.transport !== readback.transport)
     return false
+  if (![readback, probe].some(c => sameSelectorHeaders(w, c))) return false
   if (writeAccepted(w).kind === 'not_accepted' || w.hasTypedDenialError) return false
   const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
   const created = probesOperation ? createdRowId(probe, before, readback) : null
