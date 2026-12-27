@@ -195,6 +195,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
       },
     },
     redLockPath: join(dir, 'main-red.lock'),
+    codeFreshness: { check: () => ({ stale: false }) },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),

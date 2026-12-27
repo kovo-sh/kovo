@@ -195,6 +195,7 @@ async function pipeline(
         q.applyBatchResults(claims, results, { ...o, file }),
     },
     redLockPath: join(dir, 'main-red.lock'),
+    codeFreshness: { check: () => ({ stale: false }) },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),

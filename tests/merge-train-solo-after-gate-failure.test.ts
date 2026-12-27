@@ -385,6 +385,7 @@ async function pipeline(t: TestContext, headOk: boolean) {
         q.applyBatchResults(claims, results, { ...o, file: f.file }),
     },
     redLockPath: join(f.dir, 'main-red.lock'),
+    codeFreshness: { check: () => ({ stale: false }) },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),

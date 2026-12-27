@@ -123,6 +123,7 @@ async function runPipeline(t: TestContext, select: SelectMember) {
       }),
     },
     redLockPath: join(stateDir, 'main-red.lock'),
+    codeFreshness: { check: () => ({ stale: false }) },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),

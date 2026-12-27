@@ -106,6 +106,7 @@ import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { gateRunMs, planRegate } from './lib/merge-batch-regate.mts'
 import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
+import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, resolveBatchPush, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
@@ -821,7 +822,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const candidateGate = withSpecChecks(gate, checks, settle.log) // a candidate's tip checks start beside its gate
   const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip: buildTipInChild, revParse, treeOf, queue,
     selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
-    redLockPath: join(stateDir, 'main-red.lock'), pollMs, ...deps.speculative,
+    redLockPath: join(stateDir, 'main-red.lock'), pollMs, codeFreshness: processCodeFreshness, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null
   const soloSlots = await ceilingSoloSlots({ configured, soloHosts: picker, localGate: localGateState(), log: settle.log }) // ceiling

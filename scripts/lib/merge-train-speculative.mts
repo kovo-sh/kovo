@@ -31,6 +31,9 @@
  * A waiting operator `--fast-lane` (merge-train-fast-lane-wait.mts) ends it too, at every claim point that starts a gate
  * (`SPECULATIVE_YIELD_FAST_LANE`, `PIPELINE_END reason=fast_lane_wait`). A candidate already gated on the main its head
  * just landed still lands first when its gate passes; any other verdict is `SPECULATIVE_DISCARD reason=fast_lane_wait`.
+ * Merge-train code that changed since this process loaded it (merge-train-code-freshness.mts) also ends it, at the next
+ * claim (`SPECULATIVE_YIELD_CODE_STALE`, `PIPELINE_END reason=code_stale`): a busy queue once kept one pipeline, and the
+ * replaced code, going for over 20 minutes after a train fix landed (2026-12-27).
  * A head that did not land gets no timing re-gate while a fast lane waits: its passed candidate is discarded as usual.
  * A candidate gate's post-gate checks start beside it (merge-batch-spec-checks.mts) and ride its reused verdict.
  *
@@ -95,6 +98,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { CodeFreshness } from './merge-train-code-freshness.mts'
 import { type BatchPassRate, passRateLane, type PassRateLane } from './merge-train-batch-size.mts'
 import { entryPriority, type ClaimRole } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
@@ -407,6 +411,8 @@ export interface SpeculativeIo {
     ) => Settled
   }
   readonly redLockPath: string
+  /** Did merge-train code change since this process loaded it (merge-train-code-freshness.mts)? */
+  readonly codeFreshness: CodeFreshness
   /** Persist the last critical-lane run (`--status` CRITICAL_LANE lines). */
   readonly recordCriticalLane: (rec: CriticalLaneRecord) => void
   /** Queue poll interval while a head gate runs (merge-batch.mjs: speculatePollMsFromEnv). */
@@ -502,6 +508,13 @@ export async function runSpeculativeBatches(
     return w !== null
   }
 
+  /** This process runs merge-train code that main has replaced: claim nothing more, the restarted consumer does. */
+  const codeStale = (line: string): boolean => {
+    const v = io.codeFreshness.check()
+    if (v.stale) log(`${line} old=${v.old} new=${v.new}`)
+    return v.stale
+  }
+
   const discard = (spec: Speculation, why: string) => {
     io.queue.releaseClaims(spec.claims, queueOpts)
     const names = spec.claims.map(c => c.branch).join(',')
@@ -541,6 +554,7 @@ export async function runSpeculativeBatches(
       if (fastLaneWaits(`SPECULATIVE_YIELD_FAST_LANE gate=${k} on=${onSha}`)) return null
       const waiting = claimable().length
       if (waiting === 0) continue
+      if (codeStale(`SPECULATIVE_YIELD_CODE_STALE gate=${k} on=${onSha}`)) return null
       // The critical lane claims (and preempts with) only an emergency; any other critical ticket chains here: it
       // rides THIS speculation's wave, or (once a speculative gate is in flight) the next one, on that landing.
       if (laneOwnsCritical && io.queue.criticalClaimable(queueOpts.file, 'emergency')) continue
@@ -768,6 +782,7 @@ export async function runSpeculativeBatches(
     if (o.dryRun || existsSync(io.redLockPath) || last.settled.requeued.length) return null
     if (claimable().length === 0) return null
     if (fastLaneWaits(`PIPELINE_END reason=fast_lane_wait gate=${k}`)) return null
+    if (codeStale(`PIPELINE_END reason=code_stale gate=${k}`)) return null
     const claims = io.queue.dequeueReadyBatch(queueOpts)
     if (!claims.length) return null
     const names = claims.map(c => c.branch).join(',')
