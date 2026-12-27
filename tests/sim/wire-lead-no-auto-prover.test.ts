@@ -13,7 +13,10 @@ import {
 } from '../../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import type { SynthToolCall } from '../../scripts/lib/synth-llm/types.ts'
+import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../src/server/runtime/lab/lab-host-process-target.ts'
+import { applyEnv } from './cassette-replay-harness.ts'
 import { FaultSchedule, openLoopbackTarget, type TwinMode } from './sim-loopback-edge.ts'
+import { hideEngine } from './sim-loopback-scenario.ts'
 import { scenario } from './scenarios/wire-lead-no-auto-prover.ts'
 
 const SESSION = 'lead'
@@ -65,12 +68,18 @@ const script: PromptScript = ({ toolNames, sessionStep }) => {
   return { kind: 'text', text: 'report: done' }
 }
 
+/**
+ * This process serves the app and declares it, so no fork checkout asks the host's container engine who holds the port:
+ * that listed every container of the host per checkout, and the scan's length followed whatever else ran there.
+ */
 async function scan(mode: TwinMode) {
+  using _engine = hideEngine()
   const schedule = new FaultSchedule(scenario.faults)
   await using target = await openLoopbackTarget(scenario.app, mode, schedule)
   await using cleanup = new AsyncDisposableStack()
   const server = await createSynthLlmServer()
   cleanup.defer(() => server.close())
+  cleanup.defer(applyEnv({ [LAB_HOST_PROCESS_ORIGIN_ENV]: target.live.origin }))
   const policy = promptAwarePolicy(script)
   server.registerSession(SESSION, { policy, seed: scenario.app.name })
   let counters: Readonly<Record<string, number>> = {}
