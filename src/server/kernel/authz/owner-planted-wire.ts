@@ -306,12 +306,23 @@ const bodyMemberOf = ({ carrier: c }: AddressSlot): string | null =>
     : c.plane === 'form'
       ? c.foldedKey.toLowerCase()
       : null
-/** The members that hold the own id of a record of `collection`: a root `id`, or its record's (`note.id` under `notes`). */
-const ownIdMembersOf = (collection: string): readonly string[] => [
-  'id',
-  `${collection}.id`,
-  ...(collection.endsWith('s') ? [`${collection.slice(0, -1)}.id`] : []),
-]
+/**
+ * The body members that repeat the address id `v` as the object's own. A query id is repeated only under its own name: any
+ * other pair (`?acting_team_id=41` with `{"id":41}`) may name two objects. A path id is repeated by its record's `id`
+ * (`note.id` under `/notes/41`), and by a root `id` only where the path ends: under `/notes/41/team` that is the team's.
+ */
+function ownIdMembersOf(surface: RequestAddressSurface, v: string): readonly string[] {
+  if (surface.kind !== 'decoded') return []
+  const path = surface.slots.filter(s => s.carrier.plane === 'path')
+  return surface.slots.flatMap(({ carrier: c, exact }) => {
+    if (exact !== v) return []
+    if (c.plane === 'query') return [c.foldedKey]
+    if (c.plane !== 'path') return []
+    const collection = path[path.findIndex(s => s.carrier === c) - 1]?.exact.toLowerCase() ?? ''
+    const one = collection.endsWith('s') ? [`${collection.slice(0, -1)}.id`] : []
+    return [...(c.terminal ? ['id'] : []), `${collection}.id`, ...one]
+  })
+}
 /**
  * The `ids` the request names as its exact leaf target. A REST body only references an object: one that repeats the address
  * id as the object's own (`PUT /notes/41` with `{"id":41}`) says nothing new, but the same value under any other member
@@ -321,13 +332,10 @@ export function targetsOf(asked: AskedOperation, ids: readonly string[]): readon
   const { transport, surface, address, args, isVerbatim } = asked
   if (transport !== 'rest' || isVerbatim) return ids.filter(v => args.includes(v))
   if (surface.kind !== 'decoded') return []
-  const segments = surface.slots.filter(s => s.carrier.plane === 'path').map(s => s.exact)
   const unechoed = { ...surface, slots: surface.slots.filter(s => bodyMemberOf(s) === null) }
   return ids.filter(v => {
     if (address.filter(x => x === v).length !== 1) return false
-    const at = segments.indexOf(v)
-    const collection = (at < 0 ? segments.at(-1) : segments[at - 1]) ?? ''
-    const own = ownIdMembersOf(collection.toLowerCase())
+    const own = ownIdMembersOf(surface, v)
     const named = surface.slots.filter(s => s.exact === v).flatMap(s => bodyMemberOf(s) ?? [])
     const isQuery = surface.slots.some(s => s.exact === v && s.carrier.plane === 'query')
     return (

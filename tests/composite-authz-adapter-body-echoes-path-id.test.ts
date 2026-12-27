@@ -81,7 +81,7 @@ describe('a REST write whose body repeats the id of its own path', () => {
     assert.deepEqual(targets('/api/notes/41', '{"text":"x"}'), ['41'])
     assert.deepEqual(targets('/api/notes/41', '{"id":41,"text":"x"}'), ['41'])
     assert.deepEqual(targets('/api/notes/41', '{"note":{"id":"41"},"text":"x"}'), ['41'])
-    assert.deepEqual(targets('/api/notes/41/edit', '{"id":41}'), ['41'])
+    assert.deepEqual(targets('/api/notes/41/edit', '{"note":{"id":41}}'), ['41'])
     assert.deepEqual(targets('/api/notes/41', 'id=41&text=x', FORM_TYPE), ['41'])
     assert.deepEqual(targets('/api/notes?id=41', '{"id":41}'), ['41'])
   })
@@ -114,7 +114,13 @@ describe('a REST write whose body repeats the id of its own path', () => {
   it('TP twin: another object of another id beside the target takes nothing away', () => {
     assert.deepEqual(targets('/api/notes/41', '{"id":41,"acting_team_id":7,"n":141}'), ['41'])
     assert.deepEqual(targets('/api/notes/41', '{"Id":41}'), ['41'])
-    assert.deepEqual(targets('/api/notes?id=41', '{"note":{"id":41}}'), ['41'])
+    assert.deepEqual(targets('/api/notes?note_id=41', '{"note_id":41}'), ['41'])
+  })
+
+  it('clean twin: an own id beside a query id of another name, or under a sub-route, leaves no target', () => {
+    assert.deepEqual(targets('/api/notes?acting_team_id=41', '{"id":41}'), [])
+    assert.deepEqual(targets('/api/notes/team?id=41', '{"team":{"id":41}}'), [])
+    assert.deepEqual(targets('/api/notes/41/team', '{"id":41}'), [])
   })
 
   it('P0 pin: a control refused only for the acting team of the same number vouches for no note', () => {
