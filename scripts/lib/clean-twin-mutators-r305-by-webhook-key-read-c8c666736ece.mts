@@ -7,6 +7,7 @@
  * the transcript; every mutant must reject.
  *   - `query_*`: the key in the query, as text, percent-encoded or base64;   - `split_query`: one half per parameter;
  *   - `path`: a route segment;   - `header`: a request header;   - `json_body`: a `GET` body with `\u` escapes;
+ *   - `nested_base64`: a prefixed base64 secret inside a base64url JSON token;   - `unrecorded_headers`: no header plane;
  *   - `head` / `options`: the query under the other safe methods;   - `unanswered`: no status;   - `redirect`: a `302`.
  *
  * Subject: the exact `verifyReceipt(receipt, { entries })` arguments, replayed by
@@ -33,6 +34,8 @@ export const R305_BY_VARIANTS = {
     'path',
     'header',
     'json_body',
+    'nested_base64',
+    'unrecorded_headers',
     'head',
     'options',
     'unanswered',
@@ -66,6 +69,12 @@ function sentBy(key: string, variant: V): Rec {
       return { requestHeaders: { 'x-signing-secret': key } }
     case 'json_body':
       return { requestBody: `{"signing_secret":"${escapeAll(key, '\\u', 4)}"}` }
+    case 'nested_base64': {
+      const secret = `whsec_${Buffer.from(key).toString('base64')}`
+      return query(Buffer.from(JSON.stringify({ secret })).toString('base64url'))
+    }
+    case 'unrecorded_headers':
+      return { requestHeaders: undefined }
     case 'head':
       return { ...query(key), method: 'HEAD' }
     case 'options':

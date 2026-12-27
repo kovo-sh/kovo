@@ -476,23 +476,23 @@ const KEY_RUN_CHARS = 16
 /**
  * Whether a recorded request may have sent `key`: any run of {@link KEY_RUN_CHARS} characters of the key text, or of the
  * bytes a hex key spells, in any encoding the shared canary byte view reads, on the target, header or body plane. A run,
- * not the whole key, so a key split over two fields still shows. A lost or digest-only body may have carried it.
+ * not the whole key, so a key split over two fields still shows. The base64 spelling of either is encoded once more too:
+ * a `whsec_<base64>` secret inside a Basic header or a base64 JSON token. A lost body, an unrecorded header plane, or
+ * bytes the host only hashed (in the step or its carrier) may have carried it.
  */
 function mayHaveSentKey(entry: WebhookTranscriptEntry, key: string): boolean {
   const text = SC.stepBodyText(entry.step)
-  if (text === null || observedCustodyText(text) === null) return true
   const { route, pathAndQuery, requestHeaders } = entry.step
-  const planes = [
-    entry.carrierText,
-    route,
-    pathAndQuery,
-    JSON.stringify(requestHeaders ?? {}),
-    text,
-  ]
-  const view = canaryByteView(planes.join('\n'))
+  if (text === null || requestHeaders == null) return true
+  const planes = [entry.carrierText, route, pathAndQuery, JSON.stringify(requestHeaders), text]
+  const sent = observedCustodyText(planes.join('\n'))
+  if (sent === null) return true
+  const view = canaryByteView(sent)
   const bytes = Buffer.from(key, 'hex') // stops at the first non-hex pair, so only a whole hex key keeps its length
-  const rawBytes = bytes.length * 2 === key.length ? [bytes.toString('latin1')] : []
-  return [key, ...rawBytes].flatMap(canaryByteForms).some(form => {
+  const spelled = [Buffer.from(key), ...(bytes.length * 2 === key.length ? [bytes] : [])].flatMap(
+    b => [b.toString('latin1'), b.toString('base64'), b.toString('base64url')],
+  )
+  return spelled.flatMap(canaryByteForms).some(form => {
     const starts = Math.max(1, form.length - KEY_RUN_CHARS + 1)
     return Array.from({ length: starts }, (_, i) => form.slice(i, i + KEY_RUN_CHARS)).some(run =>
       view.includes(run),

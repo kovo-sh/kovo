@@ -87,7 +87,7 @@ test('family r305_by_webhook_key_read: every mutant of the TP rejects', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_by_webhook_key_read',
   )
-  assert.equal(points.length, 11)
+  assert.equal(points.length, 13)
   const entries = PAIR.map(entryOf)
   confirms('seed', judge(entries))
   const subject: FuzzSubject = {
@@ -129,6 +129,24 @@ test('FP: a GET that sent the minted key in another spelling vetoes', () => {
 test('FP: a GET whose body the host only hashed may have sent the key', () => {
   const requestBody = `[binary sha256:${'a'.repeat(64)} bytes:64]`
   vetoes('digest-only body', withRead({ requestBody }))
+})
+
+test('FP: a base64 secret inside a base64 carrier vetoes', () => {
+  for (const bytes of [Buffer.from(KEY), RAW]) {
+    const secret = `whsec_${bytes.toString('base64')}`
+    const basic = `Basic ${Buffer.from(`user:${secret}`).toString('base64')}`
+    vetoes('basic header', withRead({ requestHeaders: { authorization: basic } }))
+    const state = Buffer.from(JSON.stringify({ secret })).toString('base64url')
+    vetoes('json token', withRead({ pathAndQuery: `/settings?state=${state}` }))
+  }
+})
+
+test('FP: a GET with no recorded header plane, or a digest only in its carrier, may have sent the key', () => {
+  vetoes('headers', withRead({ requestHeaders: undefined }))
+  const digest = `[binary sha256:${'a'.repeat(64)} bytes:64]`
+  const [read, ...pair] = [{ id: 'read' }, ...PAIR].map(entryOf)
+  vetoes('carrier', judge([{ ...read!, carrierText: `GET /settings\n${digest}` }, ...pair]))
+  confirms('plain carrier', judge([{ ...read!, carrierText: 'GET /settings' }, ...pair]))
 })
 
 test('FP: a GET answered 409 or 500 may have stored the key', () => {
