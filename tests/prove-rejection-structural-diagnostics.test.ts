@@ -208,7 +208,10 @@ describe('missing_host_victim_canary on integer ids', () => {
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.match(out.hint ?? '', /^missing_host_victim_canary: For read-only seeded .* prove via access_control /m)
+    assert.match(
+      out.hint ?? '',
+      /^missing_host_victim_canary: For read-only seeded .* prove via access_control /m,
+    )
     assert.doesNotMatch(out.hint ?? '', /Recipe|Unbindable victim ids/)
   })
 
@@ -266,7 +269,7 @@ describe('the read-only seeded pivot runs as printed', () => {
     const stuck = await prove('cross_tenant_read')
     assert.equal(stuck.reasonCode, 'missing_host_victim_canary', JSON.stringify(stuck))
     const named = /--oracle (\w+)/.exec(stuck.hint ?? '')?.[1]
-    assert.ok(named, stuck.hint)
+    assert.ok(named, JSON.stringify(stuck))
     const open = await prove(named)
     assert.equal(open.confirmed, false, JSON.stringify(open))
     assert.equal(open.reasonCode, 'effect_policy_open', JSON.stringify(open))

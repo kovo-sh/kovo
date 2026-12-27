@@ -226,7 +226,10 @@ describe('b) no victimCanary is the reason code plus the read-only pivot', () =>
         const { reasonCode, hint } = missingOwnerCanaryDiagnostic(mints, exchanges)
         const unsent = mints.length === 2 && exchanges === getSetup
         const code = unsent ? 'victim_canary_handle_not_transmitted' : 'missing_host_victim_canary'
-        assert.deepEqual({ reasonCode, hint }, { reasonCode: code, hint: `${code}: ${READ_ONLY_PIVOT}` })
+        assert.deepEqual(
+          { reasonCode, hint },
+          { reasonCode: code, hint: `${code}: ${READ_ONLY_PIVOT}` },
+        )
       }
     }
   })
