@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "aks-w2b-one-word-title",
-  "description": "AuthZ kernel W2b. The owner's create sends nothing but a one-word title. The prober's read answers that word in the object's own record, in the very member the owner sent it as, so it is the owner's content.",
+  "description": "AuthZ kernel W2b. The owner's create sends a one-word title beside a line of prose. The prober's read answers that prose, so it is the owner's content; the one word alone proves no read.",
   "covers": {
     "files": [
       "src/server/kernel/authz/composite-authz-adapter.ts",
@@ -68,14 +68,15 @@
       "pathAndQuery": "/api/invoices",
       "persona": "user_a",
       "requestJson": {
-        "title": "Halcyon"
+        "title": "Halcyon",
+        "content": "Terms agreed with the northern office"
       },
       "status": 201,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"inv_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Halcyon\"}"
+      "body": "{\"id\":\"inv_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Halcyon\",\"content\":\"Terms agreed with the northern office\"}"
     },
     {
       "id": "hop2_ctl",
@@ -103,7 +104,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"inv_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Halcyon\"}"
+      "body": "{\"id\":\"inv_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Halcyon\",\"content\":\"Terms agreed with the northern office\"}"
     }
   ],
   "composite": {

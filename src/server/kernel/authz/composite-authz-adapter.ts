@@ -7,10 +7,10 @@
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
  * opaque id, is not told from content; nor is an object that vanishes on its own before the owner's last read (a lifetime
- * that ran out, a read limit no answer counts down); nor is one word the owner sent alone, served in a record like the create's
- * own answer, when that answer itself left members out. Words, flags and sightings are read by where they sit on the wire, never
- * by a list of names: a short word is content only in the member the owner sent it as and in a record served whole, a flag the create set may open the
- * object until the prober is refused it (or a sibling flagged alike), and a `404` denies only an object known to exist.
+ * that ran out, a read limit no answer counts down). A read is proven only by prose or a minted value its owner planted: one
+ * word may be an enum a locked stub still shows, so it proves no read, wherever it sits. Flags and sightings are read by where
+ * they sit on the wire, never by a list of names: a flag the create set may open the object until the prober is refused it (or
+ * a sibling flagged alike), and a `404` denies only an object known to exist.
  */
 import { protocolOperationsOverlapForPublicVeto } from '../../protocol/operation-ir.ts'
 import { hasShareOrGrantInput, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -51,7 +51,6 @@ import {
 import {
   addressedRequestOf,
   answeredProseOf,
-  answersAlike,
   answersAsObjectId,
   askedBy,
   askedVerbatim,
@@ -691,7 +690,6 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       return [path, text, ...Object.values(e.step.requestHeaders ?? {})]
     })
   const isSent = (v: string): boolean => sentPlanes.some(plane => carriesCanaryBytes(plane, v))
-  const planned = sentMembers(setup)
   if (isEntryReadOperation(term)) {
     const earlier = rows.filter(
       e => (h.sameAccount(e, term) && before(e, term)) || before(e, setup),
@@ -704,34 +702,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     const leaksContent = [...(responseLeaves(term) ?? [])].some(
       v => answered.has(v.trim().toLowerCase()) && isFresh(v),
     )
-    // A word may be an enum a locked stub still shows. It counts only in the whole record: the records served are the ones the
-    // create answered, member for member (a nested one vouches for no other), and the one with the word holds all the owner sent.
-    const served = recordsNaming(term, atoms)
-    const created = recordsNaming(setup, atoms)
-    const isWhole =
-      created.length > 0 &&
-      created.every(was => served.some(now => answersAlike(was, now))) &&
-      served.every(now => created.some(was => answersAlike(was, now)))
-    const isWord = ([k, v]: [string, unknown]): boolean =>
-      typeof v === 'string' && !atoms.includes(v) && sentAuthoredWord(planned, k, v) && isFresh(v)
-    // A sent member no answer shows was withheld, unless it can be no content (a short code, or who may read the object) and
-    // the record still carries prose the create answered.
-    const prose = answeredProseOf(setup)
-    const isNoContent = (k: string, v: unknown): boolean =>
-      hasShareOrGrantInput({ requestJson: { [k]: 'public' } }) ||
-      ((typeof v === 'string' || typeof v === 'number') &&
-        !sentAuthoredWord({ [k]: String(v) }, k, String(v)))
-    const holdsSent = (now: Record<string, unknown>): boolean => {
-      const hasProse = Object.values(now).some(
-        v => typeof v === 'string' && prose.has(v.trim().toLowerCase()) && isFresh(v),
-      )
-      return Object.entries(planned ?? {}).every(([k, v]) =>
-        Object.hasOwn(now, k) ? answersAlike(v, now[k]) : hasProse && isNoContent(k, v),
-      )
-    }
-    const leaksWord =
-      isWhole && served.some(now => holdsSent(now) && Object.entries(now).some(isWord))
-    return leaksContent || leaksWord ? qualified : unproven('owner_planted_content_not_served')
+    return leaksContent ? qualified : unproven('owner_planted_content_not_served')
   }
   if (gone !== undefined) {
     const isHiddenBefore = (e: E): boolean =>
@@ -744,6 +715,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   const wrote = ((askedBy(term) ?? askedVerbatim(term))?.args ?? []).filter(
     v => contentOf([v]).size > 0,
   )
+  const planned = sentMembers(setup)
   const sent = sentMembers(term)
   // A word is no content on its own, but it is the terminal's when it sits in the very member the terminal sent it as.
   const isWrittenAs = (k: string, v: unknown): boolean =>
