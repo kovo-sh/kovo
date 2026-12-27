@@ -3,8 +3,8 @@
  * arms -> the untouched kernel, through `judgeKernelWithKis`. The registry's `identity_binding` mode (route
  * aliases `identity_binding` / `password_recovery`) settles first, explicitly, through its own projector. A legacy
  * single-hop `control` + `probe` round ({@link isMultiStepAuthRound}) reaches this builder only when it sent a host canary,
- * and settles as the `auth_bypass` round it is, over that canary (`projector/auth-bypass-settlement.ts`); the host routes
- * every other one to the terminal settlement first (`prepared-arm-settlement.ts`). Arms are read by role tag with the
+ * and settles as the `auth_bypass` round it is, over that canary (`projector/auth-bypass-settlement.ts`); the preparation
+ * (`preparations/auth-state-machine.ts`) sends its host arms and hands every other one to the terminal settlement. Arms are read by role tag with the
  * registry's role synonyms (`roleAliases`; a step bound to several exchanges is an `ambiguous_role_slot` gap); settlement
  * params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`).
  */
@@ -12,11 +12,14 @@ import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
 import { evaluateAuthStateMachineOracle } from '../../../../kernel/index.ts'
 import type { AuthStateMachineInput } from '../../../../kernel/oracles/auth-state-machine.ts'
+import { assertNever } from '../../../../run-status.ts'
 import type {
   PreparedSettlementContext,
+  ProjectorSettle,
   TranscriptRound,
   ProjectorSettlementContext,
 } from '../../oracle-module-contract.ts'
+import type { ArmedAuthContract } from '../../prove-auth-contract-arms.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
 import {
   isIdentityBindingCall,
@@ -35,15 +38,25 @@ import {
 import { settleAuthBypassRound } from '../auth-bypass-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
-/** The finished round and its sealed envelope (this arm has no preparation of its own to read). */
-type AuthRoundContext = Omit<PreparedSettlementContext<TranscriptRound>, 'prepared'>
+/** The round as recorded (`transcript`: its multi-step arms), or a single hop with its host causal arms sent. */
+export type AuthRoundEvidence =
+  | TranscriptRound
+  | { readonly kind: 'single_hop'; readonly armed: ArmedAuthContract }
+type AuthRoundContext = PreparedSettlementContext<AuthRoundEvidence>
 
-export const settle = (ctx: AuthRoundContext): RoundExecutionResult =>
-  isIdentityBindingCall(ctx.input)
-    ? settleIdentityBindingCall(ctx.core, ctx.state, ctx.input)
-    : isMultiStepAuthRound(ctx)
-      ? settleStateMachine(ctx)
-      : settleAuthBypassRound(ctx.core, ctx.envelope, ctx.input)
+export const settle: ProjectorSettle<AuthRoundEvidence> = ctx => {
+  const { core, state, input, prepared, envelope } = ctx
+  switch (prepared.kind) {
+    case 'transcript':
+      return isIdentityBindingCall(input)
+        ? settleIdentityBindingCall(core, state, input)
+        : settleStateMachine(ctx)
+    case 'single_hop':
+      return settleAuthBypassRound(core, envelope, prepared.armed)
+    default:
+      return assertNever(prepared, 'AuthRoundEvidence')
+  }
+}
 
 /**
  * Whether the round carries multi-step state-machine signals (`baseline` / `afterRead` tags, the `state_transition` /

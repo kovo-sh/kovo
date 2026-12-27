@@ -25,6 +25,7 @@ import {
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
+import { ensureAuthContractCausalArms } from '../src/server/verify/coding-prove/prove-auth-contract-arms.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -523,7 +524,7 @@ describe('recorded rounds through settleRound', () => {
 describe('projector settlement structure', () => {
   const ARMS = ['auth_state_machine', 'field_scope_rls', 'timing_dose'] as const
 
-  it('the three arms settle synchronously', () => {
+  it('the three arms settle synchronously', async () => {
     const core = testProveHostCore()
     for (const arm of ARMS) {
       const state = {
@@ -535,8 +536,13 @@ describe('projector settlement structure', () => {
       const input = { oracle: arm, script: '' }
       const round = { envelope: sealRoundEnvelope(core, state), core, state, input }
       // What the host's preparation hands each builder for an empty round (nothing to send).
+      const armed = await ensureAuthContractCausalArms(core, state, input)
       const out = {
-        auth_state_machine: () => GENERATED_PROJECTOR_SETTLEMENTS.auth_state_machine(round),
+        auth_state_machine: () =>
+          GENERATED_PROJECTOR_SETTLEMENTS.auth_state_machine({
+            ...round,
+            prepared: { kind: 'single_hop', armed },
+          }),
         field_scope_rls: () =>
           GENERATED_PROJECTOR_SETTLEMENTS.field_scope_rls({
             ...round,

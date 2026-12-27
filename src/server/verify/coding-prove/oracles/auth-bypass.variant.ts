@@ -5,11 +5,12 @@
  */
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import { AUTH_BYPASS_ORACLE } from '../projector/auth-bypass-settlement.ts'
-import { ensureAuthContractCausalArms } from '../prove-auth-contract-arms.ts'
+import { type ArmedAuthContract, ensureAuthContractCausalArms } from '../prove-auth-contract-arms.ts'
 
-/** Whether the arm was routed from this route; its host legs are then recorded on the round. */
-export async function prepareAuthBypassVariant(ctx: RouteSettlementContext): Promise<boolean> {
-  if (ctx.plan.route.canonical !== AUTH_BYPASS_ORACLE) return false
-  await ensureAuthContractCausalArms(ctx.core, ctx.state, ctx.input)
-  return true
+/** The armed round when the arm was routed from this route (`null`: another route's). */
+export async function prepareAuthBypassVariant(
+  ctx: RouteSettlementContext,
+): Promise<ArmedAuthContract | null> {
+  if (ctx.plan.route.canonical !== AUTH_BYPASS_ORACLE) return null
+  return ensureAuthContractCausalArms(ctx.core, ctx.state, ctx.input)
 }

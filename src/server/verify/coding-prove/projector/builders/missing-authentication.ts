@@ -13,6 +13,7 @@ import {
   APP_STATED_LIMITS_ORACLE,
   settleAppStatedLimitsRound,
 } from '../../prove-app-stated-limits-route.ts'
+import type { ArmedAuthContract } from '../../prove-auth-contract-arms.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import {
   settleAnonymousCreate,
@@ -50,7 +51,7 @@ export const recordedRouteOf = (input: Pick<ProofScriptInput, 'oracle'>): Record
 export type MissingAuthenticationEvidence =
   | { readonly kind: 'anti_abuse'; readonly round: PreparedAntiAbuse }
   | { readonly kind: 'exported_artifact'; readonly artifact: PreparedExportedArtifact }
-  | { readonly kind: 'auth_bypass' }
+  | { readonly kind: 'auth_bypass'; readonly armed: ArmedAuthContract }
   | { readonly kind: 'recorded'; readonly route: RecordedRoute }
   | { readonly kind: 'tenancy_read'; readonly round: SealedRound }
   | { readonly kind: 'anonymous_create'; readonly create: PreparedAnonymousCreate }
@@ -68,7 +69,7 @@ export const settle: ProjectorSettle<MissingAuthenticationEvidence> = ({
     case 'exported_artifact':
       return settlePreparedExportedArtifact(core, prepared.artifact)
     case 'auth_bypass':
-      return settleAuthBypassRound(core, envelope, input)
+      return settleAuthBypassRound(core, envelope, prepared.armed)
     case 'recorded':
       return prepared.route(core, state, input)
     case 'tenancy_read':
