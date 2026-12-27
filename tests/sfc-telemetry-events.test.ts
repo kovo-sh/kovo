@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
 import { test, type TestContext } from 'node:test'
+import '../src/server/app/compose/compose-run.ts' // registers the run disposers
 import type { CheckedOutForkEntropy } from '../src/server/core/ports/fork-entropy.ts'
 import { ForkBootMeter } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
 import type { ForkCheckoutSettled } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
@@ -86,6 +87,7 @@ function metered(t: TestContext) {
     const universe = meter.metered(
       boundForkUniverse({
         forkability: forkableAtS0,
+        prewarm: async () => ({ kind: 'ready' }),
         fork: async () =>
           ({
             kind: 'forked',
@@ -122,7 +124,7 @@ test('the restore of a clone nobody took is dropped with its own run', async t =
   const checkout = metered(t)
   served.publish({ by: 1, runId: 'run-1', ...CLONE })
   await disposeRunScope('run-2')
-  assert.equal((await checkout(cloneOf('fork-1')) as { restoreMs?: number }).restoreMs, 85)
+  assert.equal(((await checkout(cloneOf('fork-1'))) as { restoreMs?: number }).restoreMs, 85)
   served.publish({ by: 1, runId: 'run-1', ...CLONE })
   await disposeRunScope('run-1')
   assert.deepEqual(await checkout(cloneOf('fork-1')), {

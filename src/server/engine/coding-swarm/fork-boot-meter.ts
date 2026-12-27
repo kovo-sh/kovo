@@ -10,7 +10,6 @@ import { subscribe } from 'node:diagnostics_channel'
 import type { CheckedOutForkEntropy, ForkNeed } from '../../core/ports/fork-entropy.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
-import { registerRunDisposer } from '../../run-disposers.ts'
 import type { ForkSurveySettled } from '../../runtime/lab/lab-fork-pg-route.ts'
 import type {
   ForkCheckoutPurpose,
@@ -62,10 +61,12 @@ subscribe('lab.fork.vm_clone_served', message => {
   const { forkId, runId, restoreMs } = message as VmCloneRestore & { readonly forkId: string } // its one publisher
   cloneRestores.set(forkId, { runId, restoreMs })
 })
-registerRunDisposer('fork-boot-meter:clone-restores', runId => {
+
+/** Drop the restores `runId` leaves behind (registered as a run disposer by the composition root). */
+export function disposeRunCloneRestores(runId: string): void {
   for (const [forkId, restore] of cloneRestores)
     if (restore.runId === runId) cloneRestores.delete(forkId)
-})
+}
 
 /** The restore time of `forkId`'s clone, handed out once. */
 function takeRestoreMs(forkId: string): Pick<VmCloneRestore, 'restoreMs'> | null {
