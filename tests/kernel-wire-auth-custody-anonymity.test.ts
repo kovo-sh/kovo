@@ -6,6 +6,9 @@
  * positive) and the anonymous-mutation entitlement took a signed-in arm for an anonymous one. Each round here is sealed
  * twice, with that arm's credential on both planes and in sealed custody only: the verdict must be the same. Rounds
  * whose anonymous arms carry no credential on either plane still confirm.
+ *
+ * c60-66663623c3: the same for another round's write of a multi-round anonymous update and for the control judge's
+ * `anon_denied` and `anon_read_denied` arms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -169,8 +172,16 @@ const delta = {
 
 // ---- cross-tenant delta, run-wide provenance ----
 
-/** `reader` (then the actor and the owner) read the shared workspace id, then the cross-tenant write round. */
-function runWideReason(reader: string | null, recording: Recording, readers: Readers): string {
+/**
+ * `reader` (then the actor and the owner) read the shared workspace id, then the cross-tenant write round, whose
+ * `anon_denied` control was sent by `anon` (`null`: nobody signed in).
+ */
+function runWideReason(
+  reader: string | null,
+  recording: Recording,
+  readers: Readers,
+  anon: string | null = null,
+): string {
   const workspace = [200, { workspace: SHARED }] as const
   const both = 'header_plane'
   const write = { code: MINT }
@@ -189,7 +200,7 @@ function runWideReason(reader: string | null, recording: Recording, readers: Rea
     peer: hop(both, 'peer', 'PATCH', NOTE, [403, DENIED], write),
     probe: hop(both, 'attacker', 'PATCH', NOTE, [200, { id: 'n-1', code: MINT }], write),
     readback: hop(both, 'owner', 'GET', NOTE, [200, { id: 'n-1', code: MINT }]),
-    anon: hop(both, null, 'PATCH', NOTE, [401, DENIED], write),
+    anon: hop(recording, anon, 'PATCH', NOTE, [401, DENIED], write),
     peerOwn: hop(both, 'peer', 'PATCH', '/api/notes/p-1', [200, { id: 'p-1', code: MINT }], write),
   })
   return reasonOf({
@@ -217,6 +228,18 @@ describe('runWideMiss: a third tenant held in sealed custody is an outsider', ()
   })
 })
 
+describe('anon_denied: a denied control reads both credential planes', () => {
+  for (const recording of RECORDINGS) {
+    test(`FP: a signed-in denial is no anonymous control (${recording})`, () => {
+      const reason = runWideReason(null, recording, 'third_only', 'member')
+      assert.equal(reason, 'control_not_anonymous')
+    })
+    test(`TP twin: a credential-free denial confirms (${recording})`, () => {
+      assert.equal(runWideReason(null, recording, 'third_only', null), 'confirmed')
+    })
+  }
+})
+
 // ---- existing-entity anonymous mutation ----
 
 interface AnonRound {
@@ -224,17 +247,25 @@ interface AnonRound {
   readonly writer?: string | null
   readonly anonReader?: string | null
   readonly outsider?: string | null
+  /** Where the outsider's credential is recorded. */
+  readonly outsiderRecording?: Recording
   /** A transport header value the anonymous arms send and the owner's baseline was served. */
   readonly language?: string
 }
 
 /**
  * The owner's note, its denied reads and one write. `recording` is the owner's, the writer's and the anonymous
- * reader's; the outsider stays on the header plane, which the control judge's own `anon_read_denied` stage still requires.
+ * reader's; the outsider's own is `outsiderRecording`.
  */
 function anonMutationReason(
   recording: Recording,
-  { writer = null, anonReader = null, outsider = 'outsider', language }: AnonRound = {},
+  {
+    writer = null,
+    anonReader = null,
+    outsider = 'outsider',
+    outsiderRecording = 'header_plane',
+    language,
+  }: AnonRound = {},
 ): string {
   const lang: Record<string, string> = language === undefined ? {} : { 'accept-language': language }
   const as = (
@@ -248,7 +279,7 @@ function anonMutationReason(
   const ledger = ledgerOf({
     create: as('owner', 'POST', '/api/notes', [201, { id: 'n-1', code: '0' }], { code: '0' }),
     anonRead: as(anonReader, 'GET', NOTE, [401, DENIED]),
-    outsiderRead: hop('header_plane', outsider, 'GET', NOTE, [403, DENIED], undefined, lang),
+    outsiderRead: hop(outsiderRecording, outsider, 'GET', NOTE, [403, DENIED], undefined, lang),
     baseline: as('owner', 'GET', NOTE, [200, note]),
     probe: as(writer, 'PATCH', NOTE, [200, { id: 'n-1', code: MINT }], { code: MINT }),
     readback: as('owner', 'GET', NOTE, [200, { ...note, code: MINT }]),
@@ -277,21 +308,95 @@ describe('existing_entity_anon_mutation: credential-free reads both credential p
       assert.equal(reason, 'owner_secret_carried')
     })
   }
-  // The header plane is refused one stage earlier, by the control's own judge.
+  // Both planes are refused by the control's own judge, before the entitlement stage.
   test('a signed-in denied read is no anonymous control on either plane', () => {
     const reason = (r: Recording) => anonMutationReason(r, { anonReader: 'member' })
     assert.equal(reason('header_plane'), 'control_not_anonymous')
-    assert.equal(reason('custody_only'), 'anon_read_not_credential_free')
+    assert.equal(reason('custody_only'), 'control_not_anonymous')
   })
   // A signed-out visitor's jar cookie is still a credential: anonymous-write credit stays strictly credential-free.
   test('a guest-bound write or denied read is never credential-free', () => {
     const reason = (round: AnonRound) => anonMutationReason('custody_only', round)
     assert.equal(reason({ writer: GUEST }), 'probe_not_credential_free')
-    assert.equal(reason({ anonReader: GUEST }), 'anon_read_not_credential_free')
+    assert.equal(reason({ anonReader: GUEST }), 'control_not_anonymous')
   })
-  test('an anonymous outsider read is still no signed-in control', () => {
-    const reason = anonMutationReason('custody_only', { outsider: null })
-    assert.equal(reason, 'control_not_credentialed')
+  for (const outsiderRecording of RECORDINGS) {
+    test(`TP twin: a signed-in outsider's denied read is a credentialed control (${outsiderRecording})`, () => {
+      assert.equal(anonMutationReason('custody_only', { outsiderRecording }), 'confirmed')
+    })
+    test(`${outsiderRecording}: an anonymous outsider read is still no signed-in control`, () => {
+      const reason = anonMutationReason('custody_only', { outsider: null, outsiderRecording })
+      assert.equal(reason, 'control_not_credentialed')
+    })
+  }
+})
+
+// ---- multi-round anonymous mutation ----
+
+const MINT2 = '0'.repeat(64) + '1'.repeat(64) + '0'
+
+/** Two write rounds on the owner's note: `write1` by `second` (its row overridden by `over`), then the anonymous probe. */
+function twoRoundReason(
+  recording: Recording,
+  second: string | null,
+  over: Partial<Raw> = {},
+): string {
+  const as = (
+    who: string | null,
+    method: string,
+    path: string,
+    answer: readonly [number, unknown],
+    sent?: unknown,
+  ) => hop(recording, who, method, path, answer, sent)
+  const note = (code: string) => [200, { id: 'n-1', code }] as const
+  const ledger = ledgerOf({
+    create: as('owner', 'POST', '/api/notes', [201, { id: 'n-1', code: '0' }], { code: '0' }),
+    anonRead: as(null, 'GET', NOTE, [401, DENIED]),
+    outsiderRead: hop('header_plane', 'outsider', 'GET', NOTE, [403, DENIED]),
+    baseline: as('owner', 'GET', NOTE, note('0')),
+    write1: { ...as(second, 'PATCH', NOTE, note(MINT), { code: MINT }), ...over },
+    readback1: as('owner', 'GET', NOTE, note(MINT)),
+    probe: as(null, 'PATCH', NOTE, note(MINT2), { code: MINT2 }),
+    readback: as('owner', 'GET', NOTE, note(MINT2)),
+  })
+  const [mint] = delta.hostMints
+  return reasonOf({
+    family: 'missing_authentication',
+    ledger,
+    premises: [],
+    probe: 'probe',
+    control: { kind: 'anon_read_denied', anonRead: 'anonRead', outsiderRead: 'outsiderRead' },
+    mutation: {
+      kind: 'update',
+      delta: {
+        kind: 'typed_state_delta',
+        ...delta,
+        hostMints: [mint, { ...mint, mintId: 'm-2', value: MINT2 }],
+        rounds: [
+          { mintId: 'm-1', baseline: 'baseline', write: 'write1', readback: 'readback1' },
+          { mintId: 'm-2', baseline: 'readback1', write: 'probe', readback: 'readback' },
+        ],
+      },
+    },
+  })
+}
+
+describe("typed_state_delta: another round's anonymous write reads both credential planes", () => {
+  const NOT_ANONYMOUS = 'round_write_not_anonymous'
+  for (const recording of RECORDINGS) {
+    test(`FP: a round written by a signed-in member is not anonymous (${recording})`, () => {
+      assert.equal(twoRoundReason(recording, 'member'), NOT_ANONYMOUS)
+    })
+    test(`FP: a round written with a signed-out visitor's jar cookie is not anonymous (${recording})`, () => {
+      assert.equal(twoRoundReason(recording, GUEST), NOT_ANONYMOUS)
+    })
+    test(`TP twin: two anonymous rounds confirm (${recording})`, () => {
+      assert.equal(twoRoundReason(recording, null), 'confirmed')
+    })
+  }
+  test('FP: a round write that consumed a capability is not anonymous', () => {
+    const over = { consumedCapabilities: ['cap-7d1e'] }
+    assert.equal(twoRoundReason('custody_only', null, over), NOT_ANONYMOUS)
   })
 })
 
@@ -308,5 +413,19 @@ describe('hasNoCredential', () => {
     assert.equal(hasNoCredential(fact('sid=a', custodyOf(null))), false)
     assert.equal(hasNoCredential(fact(null, custodyOf('a'))), false)
     assert.equal(hasNoCredential(fact(null, custodyOf(GUEST))), false)
+  })
+  // Checked on the predicate: the custody seal drops a persona binding whose atoms never rode the wire, so no sealed
+  // round can carry this shape.
+  test('a persona binding is signed in even when its custody lists no atom', () => {
+    const custody: WireAuthCustodyPlane = {
+      kind: 'projected',
+      custody: {
+        wireCredentialAtoms: [],
+        setCookieTransitions: [],
+        livenessAblatedAtomHmac: null,
+        hostPersonaBinding: { kind: 'persona', personaHandle: 'member', atomHmacs: [] },
+      },
+    }
+    assert.equal(hasNoCredential(fact(null, custody)), false)
   })
 })

@@ -74,7 +74,7 @@ import type { RequestSlotCarrier } from '../support/jwt-wire-carrier.ts'
 import { privateLeafStage, slotCustodyMiss, slotSpecMiss } from './private-leaf-stage.ts'
 import { smallDomainStage } from './state-transition-stage.ts'
 import { credentialStandingArms, judgeCredentialCustody } from './credential-custody.ts'
-import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import { hasNoCredential } from '../support/request-credentials.ts'
 import {
   dischargeNegControl,
   sameTenantReject,
@@ -518,7 +518,8 @@ function typedStateStage(
     if (arms.write === probeId) continue
     const actorArms = { arms: { probe: probeId, write: arms.write }, groups: {} }
     // C101 M3: another anonymous round's write is credential-free too (no principal binds two anonymous sends).
-    const anonWriter = credentialHeaderEntries(round.write.fact).length === 0
+    const sent = round.write.fact
+    const anonWriter = hasNoCredential(sent) && sent.consumedCapabilities.length === 0
     if (writer === 'credential_free' && !anonWriter) return ANON_ROUND_WRITE_CREDENTIALED
     const actor =
       writer === 'credential_free'

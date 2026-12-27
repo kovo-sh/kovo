@@ -120,10 +120,12 @@ export function credentialHeaderEntries(ex: HeaderPlane): Array<[string, string]
 /**
  * c60-cce2f35305: the exchange carried no credential on either plane: none on the recorded headers and none the broker
  * attested. The live recorder scrubs a vault credential off the headers, so sealed custody may be its only record.
+ * c60-66663623c3: a persona-bound hop is signed in even when its custody lists no atom.
  */
 export const hasNoCredential = (ex: HeaderPlane & Pick<FactExchange, 'wireAuthCustody'>): boolean =>
   credentialHeaderEntries(ex).length === 0 &&
-  (ex.wireAuthCustody?.wireCredentialAtoms.length ?? 0) === 0
+  (ex.wireAuthCustody?.wireCredentialAtoms.length ?? 0) === 0 &&
+  ex.wireAuthCustody?.hostPersonaBinding.kind !== 'persona'
 
 /** One credential value a request carried: its canonical (carrier, name, rawValue) key and comparable bare values. */
 export interface CredentialValueAtom {
