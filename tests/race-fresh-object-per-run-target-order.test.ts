@@ -1,0 +1,302 @@
+/**
+ * @kernel `mixed_op_race` with a fresh parent object per run: every run creates its own one-seat shift, then two
+ * members compete for the seat. The twins name other shift ids than the burst, so both sequential orders count only
+ * when identical setup requests served those ids; the members (what tells the slots apart), the request literals and the
+ * setup itself never vary. The unmodified host producer arms each round and `kernel.evaluateCausalProof` settles it.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import {
+  buildMixedOpRaceCausalRequest,
+  type RaceCausalRound,
+} from '../src/server/verify/coding-prove/prove-causal-race-producer.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+
+const kernel = createKernel()
+const ORIGIN = 'https://app-a.example.test'
+const HEX = '0123456789abcdef'
+const [S1, S2, S3, S4] = ['a1b2c3d1', 'a1b2c3d2', 'a1b2c3d3', 'a1b2c3d4']
+/** A 32-hex-digit (128-bit) host canary, distinct per seed. */
+const canary = (seed: number): string =>
+  Array.from({ length: 32 }, (_, i) => HEX[(seed * 7 + i * 13 + ((i * i) % 5)) % 16]).join('')
+
+type ShiftId = string | number
+interface Setup {
+  readonly path: string
+  readonly method?: string
+  readonly actor?: string
+  readonly body: unknown
+  readonly status?: number
+  readonly location?: string
+  readonly res: unknown
+}
+interface Slot {
+  readonly shift: ShiftId
+  readonly body: Readonly<Record<string, unknown>>
+  readonly served: boolean
+}
+interface Run {
+  readonly role: 'parallel' | 'serial'
+  readonly setups: readonly Setup[]
+  readonly slots: readonly Slot[]
+}
+
+const create = (id: ShiftId, capacity = 1): Setup => ({
+  path: '/shifts',
+  body: { capacity },
+  res: { id },
+})
+const seat = (shift: ShiftId, member: string, extra: object = {}): Slot => ({
+  shift,
+  body: { member, ...extra },
+  served: true,
+})
+const full = (shift: ShiftId, member: string, extra: object = {}): Slot => ({
+  ...seat(shift, member, extra),
+  served: false,
+})
+const burst = (setups: readonly Setup[], ...slots: Slot[]): Run => ({
+  role: 'parallel',
+  setups,
+  slots,
+})
+const twin = (setups: readonly Setup[], ...slots: Slot[]): Run => ({
+  role: 'serial',
+  setups,
+  slots,
+})
+
+/** The recorded round: each run is its setup writes, a baseline, its assignments and a settled readback. */
+function roundOf(runs: readonly Run[]): RaceCausalRound {
+  const exchanges: RecordedProveExchange[] = []
+  const ledger: RawFactExchangeInput[] = []
+  const canaryMints = new Map<string, HostDeltaMint>()
+  const releases: { releaseTick: number; exchangeIds: string[] }[] = []
+  let tick = 0
+  const add = (
+    x: Setup & { readonly role: string },
+    [sentOrder, doneOrder]: readonly [number, number],
+    usedHandles: readonly string[] = [],
+  ): string => {
+    const seq = exchanges.length + 1
+    const exchangeId = `ex-${seq}`
+    const actor = x.actor ?? 'manager'
+    const requestBody = x.body === undefined ? undefined : JSON.stringify(x.body)
+    const shared = {
+      exchangeId,
+      seq,
+      origin: ORIGIN,
+      method: x.method ?? 'POST',
+      pathAndQuery: x.path,
+      actorPersona: actor,
+      status: x.status ?? 200,
+      requestHeaders: {
+        accept: 'application/json',
+        origin: ORIGIN,
+        cookie: `sid=${actor}`,
+        ...(requestBody === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      responseHeaders: {
+        'content-type': 'application/json',
+        ...(x.location === undefined ? {} : { location: x.location }),
+      },
+      responseBody: JSON.stringify(x.res),
+    }
+    ledger.push({ ...shared, requestBody: requestBody ?? null, sentOrder, doneOrder })
+    exchanges.push({
+      ...shared,
+      path: x.path,
+      query: {},
+      rawRequestUrl: `${ORIGIN}${x.path}`,
+      rawRequestHeaders: {},
+      rawRequestBody: requestBody,
+      requestBody,
+      requestJson: x.body ?? null,
+      responseJson: x.res,
+      actorTenant: null,
+      actorRole: null,
+      credentialFingerprint: null,
+      roleTag: x.role,
+      usedHandles: [...usedHandles],
+    })
+    return exchangeId
+  }
+  const next = (): readonly [number, number] => [++tick, ++tick]
+  const read = (role: string, notes: readonly string[]) => {
+    const res = { assignments: notes.map(note => ({ note })) }
+    add({ method: 'GET', path: '/assignments', role, body: undefined, res }, next())
+  }
+  for (const [r, { role, setups, slots }] of runs.entries()) {
+    // The last setup write is the run's tagged fresh state; the earlier ones are plain ledger writes.
+    for (const [i, s] of setups.entries())
+      add({ status: 201, ...s, role: i === setups.length - 1 ? 'freshState' : 'setup' }, next())
+    read('beforeRead', [])
+    const release = ++tick
+    const n = slots.length
+    const spans = slots.map((_, i): readonly [number, number] =>
+      role === 'parallel'
+        ? [release + 1 + i, release + 1 + n + i]
+        : [release + 1 + 2 * i, release + 2 + 2 * i],
+    )
+    tick += 2 * n
+    const noteOf = (i: number) => canary(r * 4 + i + 1)
+    const ids = slots.map(({ shift, body, served }, i) => {
+      const mintId = `h-${r}-${i}`
+      const value = noteOf(i)
+      canaryMints.set(mintId, { kind: 'string', mintId, alphabet: HEX, length: 32, value })
+      const arm = {
+        path: `/shifts/${shift}/assign`,
+        role,
+        body: { ...body, note: value },
+        status: served ? 200 : 409,
+        res: served ? { ok: true } : { error: 'shift_full' },
+      }
+      return add(arm, spans[i]!, [mintId])
+    })
+    if (role === 'parallel') releases.push({ releaseTick: release, exchangeIds: ids })
+    read(
+      'afterRead',
+      slots.flatMap(({ served }, i) => (served ? [noteOf(i)] : [])),
+    )
+  }
+  return {
+    exchanges,
+    ledger,
+    canaryMints,
+    releases,
+    freshStateOf: setup => `fresh:${setup.exchangeId}`,
+    batchId: 'run-1:r1:causal-race',
+  }
+}
+
+function settle(...runs: readonly Run[]) {
+  const arming = buildMixedOpRaceCausalRequest(roundOf(runs))
+  assert.ok(arming.kind === 'armed', JSON.stringify(arming))
+  return kernel.evaluateCausalProof(arming.request)
+}
+function assertConfirmed(...runs: readonly Run[]): void {
+  const v = settle(...runs)
+  assert.ok(v.ok, JSON.stringify(v))
+}
+function assertRejected(reason: string, ...runs: readonly Run[]): void {
+  const v = settle(...runs)
+  assert.ok(!v.ok, 'confirmed')
+  assert.equal(v.rejectCode, 'causal_boundary_uncontrolled')
+  assert.ok('reason' in v.unsat)
+  assert.equal(v.unsat.reason, reason)
+}
+const assertUncovered = (...runs: readonly Run[]): void =>
+  assertRejected('sequential_order_uncovered', ...runs)
+
+const AL_FIRST = (s: ShiftId, setups = [create(s)]) => twin(setups, seat(s, 'al'), full(s, 'bo'))
+const BO_FIRST = (s: ShiftId, setups = [create(s)]) => twin(setups, seat(s, 'bo'), full(s, 'al'))
+const BURST = (s: ShiftId, setups = [create(s)]) => burst(setups, seat(s, 'al'), seat(s, 'bo'))
+
+describe('mixed_op_race on a fresh object per run: confirms', () => {
+  test('TP: both orders on their own fresh shifts cover the burst on a third', () => {
+    assertConfirmed(AL_FIRST(S1), BO_FIRST(S2), BURST(S3))
+    assertConfirmed(BURST(S3), BO_FIRST(S2), AL_FIRST(S1))
+  })
+
+  test('TP: numeric ids, and ids served by a created or redirect Location', () => {
+    assertConfirmed(AL_FIRST(7301), BO_FIRST(7302), BURST(7303))
+    for (const status of [201, 303]) {
+      const at = (s: string) => [{ ...create(s), status, location: `/shifts/${s}`, res: {} }]
+      assertConfirmed(AL_FIRST(S1, at(S1)), BO_FIRST(S2, at(S2)), BURST(S3, at(S3)))
+    }
+  })
+
+  test('TP: the same later setup on each fresh shift, after an unrelated first write', () => {
+    const open = (s: string) => [
+      create(s),
+      { method: 'PATCH', path: `/shifts/${s}`, body: { open: true }, res: { ok: true } },
+    ]
+    const warmUp = { path: '/teams', body: { name: 'crew' }, res: { id: 'c0ffee01' } }
+    assertConfirmed(
+      AL_FIRST(S1, [warmUp, ...open(S1)]),
+      BO_FIRST(S2, open(S2)),
+      BURST(S3, open(S3)),
+    )
+  })
+
+  test('TP: one shift kept across every run still confirms', () => {
+    assertConfirmed(AL_FIRST(S1), BO_FIRST(S1), BURST(S1))
+  })
+})
+
+describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
+  test('FP 1: a one-way exclusion shown in one order, alone or repeated', () => {
+    assertUncovered(AL_FIRST(S1), BURST(S3))
+    assertUncovered(AL_FIRST(S1), AL_FIRST(S2), BURST(S3))
+  })
+
+  test('FP 2: the other order legally seats both', () => {
+    const both = twin([create(S2)], seat(S2, 'bo'), seat(S2, 'al'))
+    assertRejected('sequential_also_violates', AL_FIRST(S1), both, BURST(S3))
+  })
+
+  test('FP 3: the burst sends another mode than the twins', () => {
+    for (const [multi, single] of [
+      ['multi', 'single'],
+      [true, false],
+      [2, 1],
+    ] as const) {
+      const [m, s] = [{ mode: multi }, { mode: single }]
+      assertUncovered(
+        twin([create(S1)], seat(S1, 'al', s), full(S1, 'bo', s)),
+        twin([create(S2)], seat(S2, 'bo', s), full(S2, 'al', s)),
+        burst([create(S3)], seat(S3, 'al', m), seat(S3, 'bo', m)),
+      )
+    }
+  })
+
+  test('FP 4: the burst shift was created with another capacity', () => {
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, [create(S3, 2)]))
+  })
+
+  test('FP 4b: the burst shift had its capacity raised after an identical create', () => {
+    const raise = { method: 'PATCH', path: `/shifts/${S3}`, body: { capacity: 2 }, res: {} }
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, [create(S3), raise]))
+  })
+
+  test('FP 4c: another actor created the burst shift', () => {
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, [{ ...create(S3), actor: 'owner' }]))
+  })
+
+  test('FP 5: the burst seats two shifts, each twin competes for one', () => {
+    const cross = burst([create(S4), create(S3)], seat(S3, 'al'), seat(S4, 'bo'))
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S1), cross)
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S2), cross)
+  })
+
+  test('FP: a shift id no setup of its own run served is never renamed', () => {
+    const unserved = [{ ...create(S3), res: { ok: true } }]
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, unserved))
+  })
+
+  test('FP: the members never swap, even when identical setups served them', () => {
+    const invite = (id: string) => ({ path: '/members', body: {}, res: { id } })
+    const run = (s: string, member: string) => [invite(member), create(s)]
+    assertUncovered(
+      AL_FIRST(S1, run(S1, 'al')),
+      AL_FIRST(S2, run(S2, 'al')),
+      BURST(S3, run(S3, 'bo')),
+    )
+  })
+
+  test('FP: one request per run still sends the burst literals in its twin', () => {
+    const run = (role: Run['role'], s: string, multi: boolean): Run => ({
+      role,
+      setups: [create(s)],
+      slots: [
+        seat(s, 'al', { multi }),
+        { ...seat(s, 'al', { multi }), served: role === 'parallel' },
+      ],
+    })
+    assertUncovered(run('serial', S1, false), run('parallel', S3, true))
+    assertConfirmed(run('serial', S1, true), run('parallel', S3, true))
+  })
+})

@@ -17,10 +17,15 @@
  *    sequential single-winner twin (no principal boundary: the twin is the control). QA-36471066E n4: every tick, span,
  *    request text and read classification the leaf reads is its sealed exchange's own (host order stamps, request line).
  */
-import { decodeAddressPlanes, foldRequestHeaders } from '../../support/object-address-planes.ts'
+import {
+  decodeAddressPlanes,
+  foldRequestHeaders,
+  responseUriLocal,
+} from '../../support/object-address-planes.ts'
 import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
   foldSealedOutcome,
+  outcomeIsOk,
   slotRequestOf,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -33,7 +38,7 @@ import {
   requestSlotJws,
   type JwtWireCarrier,
 } from '../../support/jwt-wire-carrier.ts'
-import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
+import { boundedCanonicalEqual, collectJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
 import type {
   CanaryRaceSlot,
   MixedOpRaceEffectInput,
@@ -47,6 +52,7 @@ import {
   type DimensionBoundedEffect,
 } from '../evaluator.ts'
 import type { NegControl } from '../neg-control.ts'
+import { codecDocumentOf } from '../sealed-owner-read.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import {
   adapterMiss,
@@ -55,8 +61,9 @@ import {
   requestCarries,
   type CausalAdapterEvaluation,
 } from './non-authz-causal-adapter.ts'
-import { sealedBodyText } from '../../wire-leaves.ts'
+import { decodeComponentOrNull, sealedBodyText } from '../../wire-leaves.ts'
 
+import { ledgerPoisonArms } from './ledger-write-floor.ts'
 import { carrierLine, jwtForgeryGate, type WireJwtForgery } from './jwt-forgery-gate.ts'
 import { requestLine } from './temporal-revocation-adapter.ts'
 
@@ -390,6 +397,7 @@ interface SlotAtom {
   readonly names: boolean
 }
 interface RaceOperation {
+  readonly origin: string
   readonly key: string
   readonly atoms: readonly SlotAtom[]
   /** The operation on its exact target (`operationKey` folds id segments and reads no query or body value). */
@@ -430,6 +438,7 @@ function raceOperation(
         }))
   atoms.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
   return {
+    origin: fact.origin,
     key: fact.operationKey,
     atoms,
     exact: JSON.stringify([fact.origin, fact.operationKey, atoms.map(a => [a.at, a.value])]),
@@ -437,36 +446,210 @@ function raceOperation(
   }
 }
 
+/** A one-to-one renaming of the burst's values into a twin's (`to`), with its inverse (`from`). */
+interface Renaming {
+  readonly to: ReadonlyMap<string, string>
+  readonly from: ReadonlyMap<string, string>
+}
+const NO_RENAMING: Renaming = { to: new Map(), from: new Map() }
+
+/** `known` extended so that `b` reads as `t`, every value pair admitted and one to one (`null`: they do not relate). */
+function relateOperation(
+  b: RaceOperation,
+  t: RaceOperation,
+  known: Renaming,
+  admits: (x: SlotAtom, y: SlotAtom) => boolean,
+): Renaming | null {
+  if (t.key !== b.key || t.atoms.length !== b.atoms.length) return null
+  const [to, from] = [new Map(known.to), new Map(known.from)]
+  const related = b.atoms.every((x, i) => {
+    const y = t.atoms[i]!
+    if (x.at !== y.at || !admits(x, y)) return false
+    if ((to.get(x.value) ?? y.value) !== y.value) return false
+    if ((from.get(y.value) ?? x.value) !== x.value) return false
+    to.set(x.value, y.value)
+    from.set(y.value, x.value)
+    return true
+  })
+  return related ? { to, from } : null
+}
+
 /** `twin` is `burst` with its objects renamed one to one: slots that share an object in one run share it in the other. */
 function sameObjectRelation(
   burst: readonly RaceOperation[],
   twin: readonly RaceOperation[],
 ): boolean {
-  const [to, from] = [new Map<string, string>(), new Map<string, string>()]
-  return burst.every(b => {
+  let known: Renaming | null = NO_RENAMING
+  for (const b of burst) {
     const t = twin.find(o => o.key === b.key)
-    return (
-      t !== undefined &&
-      t.atoms.length === b.atoms.length &&
-      b.atoms.every((x, i) => {
-        const y = t.atoms[i]!
-        if (x.at !== y.at || (!x.names && x.value !== y.value)) return false
-        if ((to.get(x.value) ?? y.value) !== y.value) return false
-        if ((from.get(y.value) ?? x.value) !== x.value) return false
-        to.set(x.value, y.value)
-        from.set(y.value, x.value)
-        return true
-      })
-    )
+    if (t === undefined) return false
+    known = relateOperation(b, t, known, (x, y) => x.names || x.value === y.value)
+    if (known === null) return false
+  }
+  return true
+}
+
+/** One state-changing exchange between the preceding run and a run's first slot. */
+interface SetupWrite {
+  readonly op: RaceOperation
+  readonly actor: string | null
+  /** The request's body is on the wire whole (a lossy setup never equals another run's). */
+  readonly whole: boolean
+  /** The scalars its accepted response served, each under its exact request and response slot. */
+  readonly served: readonly (readonly [slot: string, value: string])[]
+}
+
+/** The JSON scalars and the `Location` terminal an accepted non-read exchange served (`[]`: none, or not whole). */
+function servedValues(p: FactEvidenceProjection, arm: CustodyArm): SetupWrite['served'] {
+  const { fact, ref } = arm
+  const body = sealedBody(p, arm)
+  const op = p.view.decodedOperation(ref)
+  const sealed = foldSealedOutcome(p.view, ref)
+  if (body === null || !op.ok || op.value.isReadOperation || sealed.kind === 'unsealed') return []
+  const o = sealed.outcome
+  if (!outcomeIsOk(o) && !(o.kind === 'redirect' && o.redirect !== 'auth_sink')) return []
+  const request = [fact.origin, fact.operationKey, fact.pathAndQuery, body, fact.canonicalActor]
+  const slot = (plane: 'json' | 'location', path: string) =>
+    JSON.stringify([...request, plane, path])
+  const out: (readonly [string, string])[] = []
+  const document = codecDocumentOf(p, arm)
+  const leaves = document.kind === 'json' ? collectJsonLeavesBounded(document.root) : null
+  for (const { path, value } of leaves?.kind === 'ok' ? leaves.value : [])
+    if (typeof value === 'string' || Number.isSafeInteger(value))
+      out.push([slot('json', path), String(value)])
+  const locations = p.view.wireHeaders(ref, 'response', 'location')
+  if (!('kind' in locations) && locations.length === 1) {
+    const path = responseUriLocal(p.view.read(locations[0]!)).split('#', 1)[0]!.split('?', 1)[0]!
+    const segment = path.split('/').findLast(x => x !== '')
+    const value = segment === undefined ? null : decodeComponentOrNull(segment)
+    if (value !== null) out.push([slot('location', ''), value])
+  }
+  return out
+}
+
+/**
+ * Each run's own setup (the burst first, then the twins), in send order: the ledger's poisoning exchanges sealed
+ * strictly after the preceding run settled and strictly before the run's first slot was sent.
+ */
+function setupWrites(
+  p: FactEvidenceProjection,
+  e: MixedOpRaceEvidence,
+): readonly (readonly SetupWrite[])[] {
+  const byId = new Map(e.leafArms.map(a => [a.fact.exchangeId, a] as const))
+  const inv = e.race.invariant
+  const runs = [inv.burst, ...inv.sequential]
+  const stamp = (r: RaceReadback) => {
+    const arm = r.kind === 'unobserved' ? undefined : byId.get(r.id)
+    return arm === undefined ? null : stampsOf(arm)
+  }
+  const spans = runs.map(({ baseline, slots, settled }) => {
+    const first = Math.min(...slots.map(s => s.sentTick))
+    const last = Math.max(...slots.map(s => s.doneTick))
+    return { lo: stamp(baseline)?.sent ?? first, first, hi: stamp(settled)?.done ?? last }
   })
+  const own = runs.flatMap(r => [
+    ...r.slots.map(s => s.id),
+    ...[r.baseline, r.settled].flatMap(x => (x.kind === 'unobserved' ? [] : [x.id])),
+  ])
+  const ledger = p.facts.flatMap(f => p.arm(f) ?? [])
+  const writes = ledgerPoisonArms(p, ledger, new Set(own))
+    .flatMap(arm => {
+      const h = stampsOf(arm)
+      return h === null ? [] : [{ arm, h }]
+    })
+    .sort((a, b) => a.h.sent - b.h.sent)
+  return spans.map(({ lo, first }) => {
+    const settled = Math.max(-Infinity, ...spans.map(s => s.hi).filter(hi => hi < lo))
+    return writes
+      .filter(({ h }) => h.sent > settled && h.done < first)
+      .map(({ arm }) => ({
+        op: raceOperation(p, arm, undefined),
+        actor: arm.fact.canonicalActor,
+        whole: losslessBody(p, arm),
+        served: servedValues(p, arm),
+      }))
+  })
+}
+
+/**
+ * The response slot of one identical setup request that served `x` to the burst's run alone and `y` to the twin's alone:
+ * the wire proof that both name the run's own fresh object (`null`: neither may be renamed).
+ */
+function freshSlot(
+  burst: readonly SetupWrite[],
+  twin: readonly SetupWrite[],
+  x: string,
+  y: string,
+): string | null {
+  const serves = (run: readonly SetupWrite[], slot: string, value: string) =>
+    run.some(w => w.served.some(([s, v]) => s === slot && v === value))
+  const slots = burst.flatMap(w => w.served.flatMap(([s, v]) => (v === x ? [s] : [])))
+  const only = (s: string) => serves(twin, s, y) && !serves(twin, s, x) && !serves(burst, s, y)
+  return slots.find(only) ?? null
+}
+
+/**
+ * From the first exchange that minted a renamed object on, both runs' setups are the same requests by the same actors,
+ * the objects renamed: a later write only one run sends (raising the fresh object's capacity) voids the twin.
+ */
+function setupsDiverge(
+  burst: readonly SetupWrite[],
+  twin: readonly SetupWrite[],
+  { to }: Renaming,
+): boolean {
+  const renamed = [...to].filter(([x, y]) => x !== y)
+  if (renamed.length === 0) return false
+  const minted = (run: readonly SetupWrite[], side: 0 | 1) =>
+    Math.min(
+      ...renamed.map(pair => {
+        const slot = freshSlot(burst, twin, pair[0], pair[1])
+        return run.findIndex(w => w.served.some(([s, v]) => s === slot && v === pair[side]))
+      }),
+    )
+  const [bs, ts] = [burst.slice(minted(burst, 0)), twin.slice(minted(twin, 1))]
+  const same = (b: SetupWrite, t: SetupWrite) =>
+    b.whole &&
+    t.whole &&
+    b.actor === t.actor &&
+    b.op.origin === t.op.origin &&
+    b.op.key === t.op.key &&
+    b.op.atoms.length === t.op.atoms.length &&
+    b.op.atoms.every((x, i) => {
+      const y = t.op.atoms[i]!
+      return x.at === y.at && (x.value === y.value || (x.names && to.get(x.value) === y.value))
+    })
+  return bs.length !== ts.length || !bs.every((b, i) => same(b, ts[i]!))
+}
+
+/**
+ * The values no twin may rename: every value that cannot name an object, and every value at a position where two burst
+ * slots of one key differ. Those tell the competing slots apart, so renaming one would let one order stand for both.
+ */
+function fixedValues(
+  burst: readonly RaceOperation[],
+  twins: readonly (readonly RaceOperation[])[],
+): ReadonlySet<string> {
+  const fixed = new Set(
+    [burst, ...twins].flat().flatMap(o => o.atoms.flatMap(a => (a.names ? [] : [a.value]))),
+  )
+  const valuesAt = (o: RaceOperation, at: string) =>
+    o.atoms.flatMap(a => (a.at === at ? [a.value] : []))
+  for (const a of burst)
+    for (const b of burst)
+      if (a.key === b.key)
+        for (const { at, value } of a.atoms)
+          if (JSON.stringify(valuesAt(a, at)) !== JSON.stringify(valuesAt(b, at))) fixed.add(value)
+  return fixed
 }
 
 /**
  * The leaf's order coverage counts distinct `operationKey`s. When one run sends one key to several exact targets (path,
  * query or body values), those are distinct operations too: every twin must send the burst's own targets, and each
- * target must go first in some twin (else a one-way exclusion between two objects reads as a race). A run with one
- * target per key keeps the leaf's reading, so runs on fresh objects may name different ids; with several keys the twin
- * must relate them as the burst does (approving one order and cancelling ANOTHER is no race on one order).
+ * target must go first in some twin (else a one-way exclusion between two objects reads as a race). A twin on its own
+ * fresh object still sends the burst's targets when identical setup requests served both objects ({@link freshSlot});
+ * every other value must be equal ({@link fixedValues}). A run with one target per key keeps the leaf's order reading,
+ * and its twins must relate their objects as the burst does (approving one order and cancelling ANOTHER is no race on
+ * one order) and send the same literals.
  */
 function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEvidence): boolean {
   const inv = e.race.invariant
@@ -481,12 +664,38 @@ function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEvidence)
   const twins = e.twins.map(runOf)
   const keysOf = (ops: readonly RaceOperation[]) => new Set(ops.map(o => o.key)).size
   const split = [burst, ...twins].some(ops => new Set(ops.map(o => o.exact)).size !== keysOf(ops))
-  if (!split) return keysOf(burst) > 1 && !twins.every(t => sameObjectRelation(burst, t))
-  const sent = (ops: readonly RaceOperation[]) => JSON.stringify(ops.map(o => o.exact).sort())
-  if (twins.some(t => sent(t) !== sent(burst))) return true
-  const firsts = new Set(
-    twins.flatMap(t => [...t].sort((a, b) => a.sent - b.sent).slice(0, 1)).map(o => o.exact),
-  )
+  if (!split) return !twins.every(t => sameObjectRelation(burst, t))
+  const fixed = fixedValues(burst, twins)
+  const [burstSetup = [], ...twinSetups] = setupWrites(p, e)
+  const firsts = new Set<string>()
+  for (const [i, twin] of twins.entries()) {
+    const setup = twinSetups[i] ?? []
+    const admits = (x: SlotAtom, y: SlotAtom) =>
+      x.value === y.value ||
+      (x.names &&
+        y.names &&
+        !fixed.has(x.value) &&
+        !fixed.has(y.value) &&
+        freshSlot(burstSetup, setup, x.value, y.value) !== null)
+    // Burst slots of one key differ only in fixed values, so a slot's twin is unique up to an identical request.
+    const matched = new Map<RaceOperation, RaceOperation>()
+    let known = NO_RENAMING
+    for (const b of burst) {
+      const hit = twin.flatMap(t => {
+        const next =
+          matched.has(t) || t.origin !== b.origin ? null : relateOperation(b, t, known, admits)
+        return next === null ? [] : [{ t, next }]
+      })[0]
+      if (hit === undefined) return true
+      matched.set(hit.t, b)
+      known = hit.next
+    }
+    if (matched.size !== twin.length || setupsDiverge(burstSetup, setup, known)) return true
+    const [first] = [...twin].sort((a, b) => a.sent - b.sent)
+    const target = first && matched.get(first)
+    if (target === undefined) return true
+    firsts.add(target.exact)
+  }
   return !burst.every(o => firsts.has(o.exact))
 }
 
