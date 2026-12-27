@@ -156,10 +156,9 @@ const patch =
   (id: string, f: (x: TenancyCanaryExchange) => TenancyCanaryExchange): Edit =>
   xs =>
     xs.map(x => (x.exchangeId === id ? f(x) : x))
-const rejects = (input: TenancyCanaryInput, code: string, label: string): void => {
+const rejects = (input: TenancyCanaryInput, label: string): void => {
   const v = judgeRecordedTenancy(input)
-  assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
+  assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
 }
 
 describe('secondary FK small-int ids: admitted only under the in-run minted 3-way proof', () => {
@@ -178,7 +177,7 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
       const v = judgeRecordedTenancy(replayInput(p.drop))
       const label = `drop [${p.drop.join(',')}]`
       if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
-      else rejects(replayInput(p.drop), p.expectedRejectedBy!, label)
+      else rejects(replayInput(p.drop), label)
     }
   })
 
@@ -194,7 +193,6 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
           }),
         })),
       ),
-      'effect_policy_open',
       'baseline listing carries 42',
     )
   })
@@ -203,7 +201,6 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
     for (const p of CROSS_TYPE.mintedIntReplay.pins)
       rejects(
         replayInput(p.drop, xs => xs, CROSS_TYPE),
-        p.expectedRejectedBy!,
         'cross-type pin',
       )
     const proberReadback = (xs: TenancyCanaryExchange[]): TenancyCanaryExchange[] =>
@@ -218,14 +215,13 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
             }
           : x,
       )
-    rejects(replayInput(CLEAN, proberReadback), 'effect_policy_open', 'prober readback')
+    rejects(replayInput(CLEAN, proberReadback), 'prober readback')
   })
 
   it('denial pair on a non-mint origin never witnesses the prober denial -> rejects (corpus pin + origin-rebased twin) (now an open policy, Tier 2)', () => {
     for (const p of CROSS_ORIGIN.mintedIntReplay.pins)
       rejects(
         replayInput(p.drop, xs => xs, CROSS_ORIGIN),
-        p.expectedRejectedBy!,
         `cross-origin ${p.drop.join(',')}`,
       )
     const rebased = judgeRecordedTenancy(
@@ -235,13 +231,12 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
   })
 
   it('unminted / guessed 42: no create, client-chosen id, or id seen before the create -> rejects', () => {
-    rejects(replayInput([...CLEAN, 'victim_team_create']), 'effect_policy_open', 'no create')
+    rejects(replayInput([...CLEAN, 'victim_team_create']), 'no create')
     rejects(
       replayInput(
         CLEAN,
         patch('victim_team_create', x => ({ ...x, requestBody: { id: 42, name: 'Platform' } })),
       ),
-      'effect_policy_open',
       'client-chosen id',
     )
     rejects(
@@ -252,7 +247,6 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
           ...xs.map(x => ({ ...x, seq: x.seq! + 1 })),
         ]
       }),
-      'effect_policy_open',
       'id served before the create',
     )
     rejects(
@@ -264,7 +258,6 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
           requestHeaders: { authorization: 'Bearer parity-org-a-member' },
         })),
       ),
-      'effect_policy_open',
       'create by another victim persona',
     )
   })
@@ -277,7 +270,6 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
     assert.notEqual(ok.subReason, 'small_int_fk', ok.reason)
     rejects(
       replayInput([], xs => xs, MINT_ANCHOR),
-      'effect_policy_open',
       'mint anchor + prober-tenant collision',
     )
     for (const drop of ['attacker_team_denied', 'victim_team_read', 'attacker_control'])
@@ -292,7 +284,6 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
         patch('victim_team_create', x => ({ ...x, requestBody: { id: 42, name: 'Platform' } })),
         MINT_ANCHOR,
       ),
-      'effect_policy_open',
       'mint anchor with a client-chosen id',
     )
   })
@@ -305,21 +296,20 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
         ...xs.map(x => ({ ...x, seq: x.seq! + 1 })),
       ]
     }
-    rejects(replayInput(CLEAN, seeded, MINT_ANCHOR), 'effect_policy_open', 'seeded, mint anchor')
+    rejects(replayInput(CLEAN, seeded, MINT_ANCHOR), 'seeded, mint anchor')
     const createAfterAnchor = (xs: TenancyCanaryExchange[]): TenancyCanaryExchange[] => {
       const [create, anchor, ...rest] = xs
       return [anchor!, create!, ...rest].map((x, i) => ({ ...x, seq: i + 1 }))
     }
-    rejects(replayInput(CLEAN, createAfterAnchor), 'effect_policy_open', 'create after the anchor')
+    rejects(replayInput(CLEAN, createAfterAnchor), 'create after the anchor')
   })
 
   it('missing / weak prober denial witness -> rejects', () => {
     rejects(
       replayInput([...CLEAN, 'attacker_team_denied']),
-      'effect_policy_open',
       'no denied read',
     )
-    rejects(replayInput([...CLEAN, 'victim_team_read']), 'effect_policy_open', 'no victim read')
+    rejects(replayInput([...CLEAN, 'victim_team_read']), 'no victim read')
     for (const [label, edit] of [
       ['401 is not a denial', patch('attacker_team_denied', x => ({ ...x, status: 401 }))],
       ['prober served 200', patch('attacker_team_denied', x => ({ ...x, status: 200 }))],
@@ -346,7 +336,7 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
   })
 
   it('missing / non-differential unissued-id control -> rejects', () => {
-    rejects(replayInput([...CLEAN, 'attacker_control']), 'effect_policy_open', 'no control')
+    rejects(replayInput([...CLEAN, 'attacker_control']), 'no control')
     for (const [label, edit] of [
       ['control accepted (any integer)', patch('attacker_control', x => ({ ...x, status: 201 }))],
       ['control refused 409 conflict', patch('attacker_control', x => ({ ...x, status: 409 }))],

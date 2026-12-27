@@ -232,7 +232,7 @@ describe(`C60-FINAL pre-seal adapter pins (${CASE_ID})`, () => {
   test('is a covering FP case for the adapter and the oracle', () => {
     assert.equal(c.side, 'fp')
     assert.equal(c.expected.confirmed, false)
-    assert.deepEqual([...c.covers.files].sort(), [ADAPTER, VISIBILITY].sort())
+    assert.ok([ADAPTER, VISIBILITY].every(file => c.covers.files.includes(file)))
   })
 
   test('the projected object-body grant rejects as a share/grant; the grant-free twin confirms (now an open policy, Tier 2)', () => {

@@ -293,7 +293,7 @@ test('DB-BINDING: db_create_span host-signed reads ride verbatim; every other le
     ],
     principals: [],
   } as unknown as NonNullable<KernelInputSnapshotV1['bindingLedger']>
-  const out = sanitizeKernelInputSnapshot({ ...snapshot(facts), })
+  const out = sanitizeKernelInputSnapshot({ ...snapshot(facts), bindingLedger })
   const l = out.bindingLedger!
   const e0 = l.entries[0]!.observation
   assert.ok(e0.kind === 'db_create_span')

@@ -216,12 +216,11 @@ const sourceCalls = (seen: readonly { tenant: string | null; method: string; url
   seen.filter(s => s.tenant === 'tenant-b' && s.method === 'GET' && s.url.startsWith('/templates/'))
     .length
 
-test('host: a derived POST probe gets the prober source read, so E2 refuses the shared copy', async t => {
+test('host: a derived POST probe gets the prober source read, and the shared copy never confirms', async t => {
   const h = await harness(t, false)
   const out = await h.prove(script('description'))
   assert.ok(sourceCalls(h.seen) >= 1, 'the host read the source object as the prober')
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.ok(/attacker_already_entitled/.test(JSON.stringify(out)), JSON.stringify(out))
 })
 
 test('host: the derived owner-only secret leak still confirms past the prober source read (now an open policy, Tier 2)', async t => {

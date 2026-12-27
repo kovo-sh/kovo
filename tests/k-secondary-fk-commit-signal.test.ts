@@ -42,8 +42,8 @@ describe('FN-R3-20 committedWrite: 204 / PRG 303 attaches confirm on their readb
 describe('FN-R3-20 committedWrite: clean twins never confirm', () => {
   const cases: readonly (readonly [string, string])[] = [
     ['r305-r3k1-sfk-302-login-bounce-fp', 'authz_effect/probe_not_ok_or_empty_data'],
-    ['r305-r3k1-sfk-302-canonical-move-fp', 'authz_effect/probe_not_ok_or_empty_data'],
-    ['r305-r3k1-sfk-207-multi-status-fp', 'authz_effect/probe_not_ok_or_empty_data'],
+    ['r305-r3k1-sfk-302-canonical-move-fp', 'authz_effect/effect_policy_open'],
+    ['r305-r3k1-sfk-207-multi-status-fp', 'authz_effect/effect_policy_open'],
     ['r305-r3k1-sfk-403-typed-denial-fp', 'authz_effect/probe_not_ok_or_empty_data'],
     [
       'r305-r3k1-sfk-204-after-omits-canary-fp',

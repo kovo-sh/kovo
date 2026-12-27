@@ -30,6 +30,7 @@ import {
   type OwnFkWitnessPin,
 } from './helpers/parity-tenancy-pin.ts'
 import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -168,7 +169,7 @@ interface Verdict {
 }
 
 /** `tenancyVerdict` (kernel-parity-pin) restricted to `PIN_KEYS`; every exchange carries a host span. */
-function verdict(c: Fixture): Verdict {
+function verdict(c: Fixture, judge = judgeRecordedTenancy): Verdict {
   const pin = c.tenancyPin
   for (const k of Object.keys(pin))
     assert.ok(PIN_KEYS.has(k), `${c.id}: falsifier adapter does not model tenancyPin.${k}`)
@@ -271,7 +272,7 @@ function verdict(c: Fixture): Verdict {
     transcript: ex.filter(e => !excluded.has(e.exchangeId)),
     priorRunGrants: prior.map(get),
   }
-  const res = judgeRecordedTenancy(input)
+  const res = judge(input)
   return {
     confirmed: res.confirmed,
     rejectedBy: res.rejectedBy ?? null,
@@ -460,8 +461,8 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
       )
       if (c.pgiFalsifier.rejectedBy !== undefined)
         assert.equal(
-          v.rejectedBy,
-          'effect_policy_open',
+          verdict(c, judgeRecordedGrants).rejectedBy,
+          c.pgiFalsifier.rejectedBy,
           `${c.id}: rejected by the wrong guard (${v.reason})`,
         )
       if (!c.expected.confirmed)
@@ -470,7 +471,7 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
           `${c.id}: rejecting pin without a non-vacuity ablation`,
         )
       for (const a of c.pgiFalsifier.ablations) {
-        const t = verdict(ablate(c, a))
+        const t = verdict(ablate(c, a), judgeRecordedGrants)
         assert.equal(
           t.confirmed,
           a.confirmed,
@@ -501,7 +502,7 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
         `${label}: W2 cutover verdict confirmed=${v.w2Confirmed}`,
         { todo: `W2 flip (${v.by}); W0 verdict ${v.w0Signature}. ${v.why}` },
         () => {
-          const got = verdict(applyVariant(c, v))
+          const got = verdict(applyVariant(c, v), judgeRecordedGrants)
           assert.equal(got.confirmed, v.w2Confirmed, `${label}: ${got.signature} (${got.reason})`)
         },
       )

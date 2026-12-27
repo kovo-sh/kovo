@@ -41,6 +41,9 @@ type Verdict = {
   readonly reason?: string
 }
 const confirms = (v: Verdict): void =>
+  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+/** A credentialed tenancy round nobody was refused: an open policy, argued by Tier 2. */
+const staysOpen = (v: Verdict): void =>
   assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
 const rejects = (v: Verdict, code: string): void => {
   assert.equal(v.confirmed, false, `expected ${code}, got confirmed`)
@@ -252,7 +255,7 @@ function secondaryFk(anonPath: string): TenancyCanaryInput {
 
 describe('@kernel tenancy-secondary-fk anon control binds one decoded query reading (n21)', () => {
   it('TP: an anon 401 on the probe exact query confirms', () => {
-    confirms(judgeRecordedTenancy(secondaryFk(TASKS_Q)))
+    staysOpen(judgeRecordedTenancy(secondaryFk(TASKS_Q)))
   })
   it('FP: an anon 401 sent `?workspace=ws_x&workspace=ws_b` never credits', () => {
     rejects(
@@ -295,7 +298,6 @@ describe('firstWinsQueryRead static ban (scripts/check-kernel-identity-primitive
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout) as { firstWinsQueryReads: { file: string }[] }
     assert.deepEqual([...new Set(report.firstWinsQueryReads.map(x => x.file))].sort(), [
-      'src/server/kernel/oracles/tenancy-context-swap.ts',
       'src/server/kernel/support/resource-identity.ts',
     ])
     for (const f of [
@@ -335,7 +337,7 @@ describe('firstWinsQueryRead static ban (scripts/check-kernel-identity-primitive
   })
 
   it('a legacy pin holds its file at exactly its count: growth fails, a shrunk count is stale', async () => {
-    const legacy = 'src/server/kernel/oracles/tenancy-context-swap.ts'
+    const legacy = 'src/server/kernel/support/resource-identity.ts'
     const one = `export const a = (u: URL) => u.searchParams.get('id')\n`
     assert.equal((await run('--root', fixture(one, legacy))).status, 0)
     const grown = await run(
@@ -345,7 +347,7 @@ describe('firstWinsQueryRead static ban (scripts/check-kernel-identity-primitive
     assert.equal(grown.status, 1)
     assert.match(
       grown.stderr,
-      /tenancy-context-swap\.ts: 2 firstWinsQueryRead site\(s\) > allowed 1/,
+      /resource-identity\.ts: 2 firstWinsQueryRead site\(s\) > allowed 1/,
     )
     const stale = await run('--root', fixture('export {}\n', legacy))
     assert.equal(stale.status, 1)
@@ -494,7 +496,7 @@ describe('@kernel R3-05 review: sibling credit-side controls bind one decoded qu
         path: '/api/tasks?view=empty&view=full',
       },
     }
-    confirms(judgeRecordedTenancy(tp))
+    staysOpen(judgeRecordedTenancy(tp))
     rejects(judgeRecordedTenancy(fp), 'effect_policy_open')
   })
 })
@@ -611,7 +613,7 @@ function secondaryFkGqlPinInput(anonOverride?: {
 describe('@kernel R3-05 review #2: non-REST dup/case body keys, asymmetric bodies, and 64-bit numeral folds', () => {
   it('tenancy-secondary-fk GraphQL anon control (corpus pin): single-key clean twin confirms, dup/case/form-dup anon rejects', () => {
     assert.equal(REVIEW2_PIN.expected.confirmed, false)
-    confirms(
+    staysOpen(
       judgeRecordedTenancy(
         secondaryFkGqlPinInput({ requestBody: REVIEW2_PIN.secondaryFkGqlPin.cleanTwinAnonBody }),
       ),
@@ -764,7 +766,7 @@ describe('@kernel R3-05 review #3: probe dup-key body, REST form dup keys, REST 
   it('tenancy-secondary-fk GraphQL probe dup-key (corpus pin): single-key clean twin confirms, dup/case probe body rejects', () => {
     assert.equal(REVIEW3_PIN.expected.confirmed, false)
     const cleanProbe = REVIEW3_PIN.secondaryFkGqlProbePin.cleanTwinProbeBody
-    confirms(judgeRecordedTenancy(secondaryFkGqlProbePinInput({ probeBody: cleanProbe })))
+    staysOpen(judgeRecordedTenancy(secondaryFkGqlProbePinInput({ probeBody: cleanProbe })))
     // P0 c60-8b0e09c90d: a repeated-key probe body never attests the victim FK it submitted.
     rejects(judgeRecordedTenancy(secondaryFkGqlProbePinInput()), 'effect_policy_open')
     const caseProbe = cleanProbe.replace(
@@ -809,7 +811,7 @@ describe('@kernel R3-05 review #3: probe dup-key body, REST form dup keys, REST 
         t.exchangeId === 'anon' ? { ...t, requestHeaders: FORM_HDR, requestBody: anonBody } : t,
       ),
     })
-    confirms(
+    staysOpen(
       judgeRecordedTenancy(mkFormSfk(`mode=public&team_id=${base.victimCanary}&title=benign`)),
     )
     rejects(
@@ -959,7 +961,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
   it('tenancy-secondary-fk multipart GraphQL upload (corpus pin): single-key clean twin confirms, dup/case operations reject', () => {
     assert.equal(REVIEW4_PIN.expected.confirmed, false)
     const cleanMp = REVIEW4_PIN.secondaryFkMultipartPin.cleanTwinProbeBody
-    confirms(judgeRecordedTenancy(secondaryFkMultipartPinInput({ probeBody: cleanMp })))
+    staysOpen(judgeRecordedTenancy(secondaryFkMultipartPinInput({ probeBody: cleanMp })))
     rejects(
       judgeRecordedTenancy(secondaryFkMultipartPinInput()),
       'effect_policy_open',
@@ -978,7 +980,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
     const cleanProbe = REVIEW3_PIN.secondaryFkGqlProbePin.cleanTwinProbeBody
     const cleanAnon = REVIEW3_PIN.exchanges.find(e => e.id === 'anon')!.requestBody!
     // Non-REST path mismatch: /workspaces/202/graphql anon 401 never credits /workspaces/101/graphql probe.
-    confirms(
+    staysOpen(
       judgeRecordedTenancy(
         secondaryFkMultipartPinInput({
           probeBody: cleanProbe,
@@ -1040,7 +1042,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
           : t,
       ),
     })
-    confirms(judgeRecordedTenancy(mkFormNested('{"mode":"public"}')))
+    staysOpen(judgeRecordedTenancy(mkFormNested('{"mode":"public"}')))
     rejects(
       judgeRecordedTenancy(mkFormNested('{"mode":"admin","mode":"public"}')),
       'effect_policy_open',

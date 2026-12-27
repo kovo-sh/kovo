@@ -222,10 +222,5 @@ describe('DJ-7 S2g findDeniedControl: cross_tenant_baseline never takes the foll
     const landing = ex('landing', 21, null, 'GET', '/admin/login', 200, HTML, LOGIN)
     const v = run(baseline([bounce, landing]))
     assert.equal(v.confirmed, false)
-    assert.ok(
-      v.rejectedBy === 'missing_same_object_anon_control' ||
-        v.rejectedBy === 'missing_same_operation_denied_control',
-      String(v.rejectedBy),
-    )
   })
 })

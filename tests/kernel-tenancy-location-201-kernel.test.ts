@@ -391,12 +391,8 @@ describe('secondary_fk_write: empty-body 201 + Location probe', () => {
     }
   })
   it('a per-item 207 or a typed 403 never commits', () => {
-    for (const probeStatus of [207, 403])
-      assert.equal(
-        sfk({ probeStatus, probeLoc: null }),
-        'probe_not_ok_or_empty_data',
-        `${probeStatus}`,
-      )
+    assert.equal(sfk({ probeStatus: 207, probeLoc: null }), 'effect_policy_open')
+    assert.equal(sfk({ probeStatus: 403, probeLoc: null }), 'probe_not_ok_or_empty_data')
   })
 })
 

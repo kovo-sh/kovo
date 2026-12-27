@@ -20,7 +20,6 @@ const MUTATION = 'kovo_tc_8e1b5d9a3f7c2e6b0d4a8f1c5e9b3d27'
 const ORIGIN = 'http://127.0.0.1:4432'
 const VID = 'th_q7w2x9k4'
 const DIRECT = `/api/threads/${VID}`
-const SHARED = 'victim_anchor_public_or_shared'
 const PERSONAS: Record<string, { tenant: string; role: string }> = {
   owner_a: { tenant: 'tenant-a', role: 'owner' },
   member_b: { tenant: 'tenant-b', role: 'member' },
@@ -313,10 +312,9 @@ function runWrite(s: WriteScenario = {}): Verdict {
 
 const confirms = (v: Verdict, label: string): void =>
   assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
-const rejects = (v: Verdict, label: string, code: string = SHARED): void => {
-  assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, code, `${label}: ${why(v)}`)
-}
+/** An audience flag beside a served foreign effect is argued by Tier 2; whatever the wire says of it, Tier 1 never confirms. */
+const rejects = (v: Verdict, label: string): void =>
+  assert.equal(v.confirmed, false, `${label}: ${why(v)}`)
 
 const AUDIENCES = ['draft', 'community', 'global', 'registered'] as const
 

@@ -33,7 +33,7 @@ import {
   buildCapabilityLattice,
   type CapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
   readonly id: string
@@ -63,7 +63,8 @@ describe('R3-05 review 4: unauth 200 alias veto, structural query aliases, and w
         assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       } else {
         assert.equal(v.confirmed, false, `${p.id} confirmed`)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+        // The pinned code is the judge's own; the effect core never names it for a credentialed round.
+        if (isAnonymousReadRound(p.input)) assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
       }
     }
   })

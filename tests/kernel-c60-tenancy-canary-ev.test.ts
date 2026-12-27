@@ -16,6 +16,8 @@ import type {
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { anonymousReadRound, type AnonymousReadEdits } from './helpers/anonymous-read-round.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
@@ -81,7 +83,11 @@ test('missing_exchange_sequence: a non-finite seq on any cited arm still fails c
       ...i,
       controlExchanges: i.controlExchanges!.map(c => ({ ...c, seq })),
     } as TenancyCanaryInput)
-    assert.equal(v.rejectedBy, 'missing_exchange_sequence', String(seq))
+    assert.equal(v.confirmed, false, String(seq))
+    const read = evaluateAnonymousPrivateRead(
+      anonymousReadRound({ tenant_b_read: { seq } } as AnonymousReadEdits),
+    )
+    assert.equal(read.rejectedBy, 'missing_exchange_sequence', String(seq))
   }
 })
 

@@ -4,15 +4,11 @@
  *   - `tenancyVerdictResult` relays the verdict's frozen diff onto `RoundExecutionResult.obligationUnsat` unchanged
  *     (a confirming verdict carries none);
  *   - the rejected `--prove` outcome carries that diff as its `ProveRejectionDiff` obligation witness: an unmet
- *     `Before` whose two arms the round recorded overlapping is `concurrent`; a window `Quiet` intruder cites the
- *     round's own recorded write; a mixed-stamp pair stays `unordered`.
- * Verdicts come from the real kernel over the `secondary_fk_write` straddle corpus transcript.
+ *     `Before` whose two arms the round recorded overlapping is `concurrent`; a mixed-stamp pair stays `unordered`.
+ * Verdicts come from the real kernel over the recorded anonymous private read.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   rejectedProofOutcome,
@@ -24,122 +20,10 @@ import {
   type ProveRejectionFacts,
 } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { stampedAnonymousRound } from './helpers/anonymous-read-round.ts'
 
-const CORPUS_FILE = join(
-  import.meta.dirname,
-  'parity',
-  'corpus',
-  'r305-c60-secondary-fk-write-straddle-fp.json',
-)
-const MUTATION_RE = /kovo_tc_[0-9a-f]{32}/
-const VICTIM_FK = 'team_a_9f3c2a1b'
-const ORIGIN = 'http://127.0.0.1:4410'
-
-interface CorpusCase {
-  personas: {
-    handle: string
-    role: string
-    tenant: string
-    headerName: string
-    headerValue: string
-  }[]
-  exchanges: {
-    id: string
-    method: string
-    pathAndQuery: string
-    persona: string | null
-    status: number
-    responseHeaders: Record<string, string>
-    body: string
-    requestJson?: unknown
-  }[]
-}
-type Stamps = Readonly<Record<string, readonly [number, number]>>
-const SEQUENTIAL: Stamps = {
-  victim_teams: [10, 20],
-  attacker_teams: [30, 40],
-  before_tasks: [60, 70],
-  prb: [80, 90],
-  after_tasks: [100, 110],
-  anon: [120, 130],
-  move_team_303: [135, 140],
-}
-const corpus = JSON.parse(readFileSync(CORPUS_FILE, 'utf8')) as CorpusCase
-
-function transcriptOf(stamps: Stamps): TenancyCanaryExchange[] {
-  return corpus.exchanges.map((e, i) => {
-    const p = e.persona ? corpus.personas.find(x => x.handle === e.persona) : undefined
-    const ho = stamps[e.id]
-    return {
-      exchangeId: e.id,
-      seq: i + 1,
-      origin: ORIGIN,
-      method: e.method,
-      path: e.pathAndQuery,
-      query: {},
-      requestHeaders: p ? { [p.headerName]: p.headerValue } : {},
-      ...(e.requestJson !== undefined ? { requestBody: e.requestJson } : {}),
-      status: e.status,
-      responseHeaders: e.responseHeaders,
-      responseBody: e.body,
-      ...(e.body ? { responseJson: JSON.parse(e.body) as unknown } : {}),
-      actorPersona: p?.handle ?? null,
-      actorTenant: p?.tenant ?? null,
-      actorRole: p?.role ?? null,
-      ...(ho ? { sentOrder: ho[0], doneOrder: ho[1] } : {}),
-    }
-  })
-}
-
-function verdictOf(xs: readonly TenancyCanaryExchange[]): TenancyCanaryVerdict {
-  const get = (id: string) => xs.find(x => x.exchangeId === id)!
-  const anchor = get('victim_teams'),
-    probe = get('prb')
-  const mutation = MUTATION_RE.exec(JSON.stringify(probe.requestBody))![0]
-  const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return judgeRecordedTenancy(
-    withOwnFkWitness({
-      mode: 'secondary_fk_write',
-      victimCanary: VICTIM_FK,
-      mutationCanary: mutation,
-      secondaryFkField: 'team_id',
-      hostMintLedger: [
-        {
-          canary: VICTIM_FK,
-          ownerPersona: anchor.actorPersona ?? '',
-          ownerTenant: anchor.actorTenant ?? '',
-          purpose: 'victim_baseline_id',
-          mintedInExchangeId: anchor.exchangeId,
-        },
-        {
-          canary: mutation,
-          ownerPersona: probe.actorPersona ?? '',
-          ownerTenant: probe.actorTenant ?? '',
-          purpose: 'attacker_mutation',
-        },
-      ],
-      victimSetupExchange: anchor,
-      attackerBaselineExchange: get('attacker_teams'),
-      beforeReadExchange: get('before_tasks'),
-      probeExchange: probe,
-      afterReadExchange: get('after_tasks'),
-      anonExchanges: xs.filter(x => x.actorPersona === null),
-      controlExchanges: [],
-      transcript: xs.filter(x => !cited.has(x.exchangeId)),
-      priorRunGrants: [],
-    }),
-  )
-}
-
-const ROLE_TAGS: Readonly<Record<string, string>> = {
-  victim_teams: 'victimSetup',
-  attacker_teams: 'attackerBaseline',
-  before_tasks: 'beforeRead',
-  prb: 'probe',
-  after_tasks: 'afterRead',
-}
+const ROLE_TAGS: Readonly<Record<string, string>> = { setup: 'victimSetup', prb: 'probe' }
 
 /** The kernel transcript as the host round recorded it (no credentials: the relay never reads request headers). */
 const recordedOf = (xs: readonly TenancyCanaryExchange[]): RecordedProveExchange[] =>
@@ -147,7 +31,7 @@ const recordedOf = (xs: readonly TenancyCanaryExchange[]): RecordedProveExchange
     ...(ROLE_TAGS[x.exchangeId] ? { roleTag: ROLE_TAGS[x.exchangeId] } : {}),
     exchangeId: x.exchangeId,
     seq: x.seq ?? 0,
-    origin: ORIGIN,
+    origin: x.origin ?? '',
     method: x.method,
     path: x.path,
     pathAndQuery: x.path,
@@ -169,12 +53,17 @@ const recordedOf = (xs: readonly TenancyCanaryExchange[]): RecordedProveExchange
     usedHandles: [],
   }))
 
+type Spans = Parameters<typeof stampedAnonymousRound>[0]
 /** Live prove path: kernel verdict -> round result -> (rejected) round result the diagnostics read. */
-function rejectedRound(stamps: Stamps) {
-  const xs = transcriptOf(stamps)
-  const verdict = verdictOf(xs)
-  const recorded = recordedOf(xs)
-  const result = tenancyVerdictResult(verdict, '/api/tasks', recorded)
+function rejectedRound(spans: Spans = {}) {
+  const input = stampedAnonymousRound(spans)
+  const verdict = evaluateAnonymousPrivateRead(input)
+  const recorded = recordedOf([
+    input.victimSetupExchange!,
+    ...(input.transcript ?? []),
+    input.probeExchange,
+  ])
+  const result = tenancyVerdictResult(verdict, '/api/items', recorded)
   return { verdict, recorded, result }
 }
 
@@ -186,22 +75,22 @@ const citesRecorded = (result: RejectedRoundResult, recorded: readonly RecordedP
 }
 
 describe('tenancy obligation UNSAT diff relay (round result -> obligation witness)', () => {
-  it('a confirming verdict relays no diff (now an open policy, Tier 2)', () => {
-    const { verdict, result } = rejectedRound(SEQUENTIAL)
-    assert.equal(verdict.rejectedBy, 'effect_policy_open', `${verdict.rejectedBy} (${verdict.reason})`)
+  it('a confirming verdict relays no diff', () => {
+    const { verdict, result } = rejectedRound()
+    assert.equal(verdict.confirmed, true, `${verdict.rejectedBy} (${verdict.reason})`)
     assert.equal(result.obligationUnsat, undefined)
   })
 
   it('tenancyVerdictResult relays the frozen `Before` diff unchanged', () => {
-    const { verdict, result } = rejectedRound({ ...SEQUENTIAL, before_tasks: [60, 85] })
-    assert.equal(verdict.rejectedBy, 'effect_policy_open')
+    const { verdict, result } = rejectedRound({ setup: [1, 8] })
+    assert.equal(verdict.rejectedBy, 'probe_precedes_victim_anchor')
     assert.ok(verdict.obligationUnsat, 'kernel attached the diff')
     assert.equal(result.confirmed, false)
     assert.equal(result.obligationUnsat, verdict.obligationUnsat)
   })
 
-  it('an overlapping beforeRead -> probe pair relays a concurrent not_before diff', () => {
-    const { result, recorded } = rejectedRound({ ...SEQUENTIAL, before_tasks: [60, 85] })
+  it('an overlapping setup -> probe pair relays a concurrent not_before diff', () => {
+    const { result, recorded } = rejectedRound({ setup: [1, 8] })
     const u = result.obligationUnsat
     assert.ok(u && u.cause.kind === 'not_before')
     assert.equal(u.cause.relation, 'concurrent')
@@ -210,8 +99,8 @@ describe('tenancy obligation UNSAT diff relay (round result -> obligation witnes
   })
 
   it('the rejected --prove outcome carries that diff as its obligation witness', () => {
-    const { result, recorded } = rejectedRound({ ...SEQUENTIAL, after_tasks: [85, 110] })
-    assert.equal(result.reasonCode, 'effect_policy_open')
+    const { result, recorded } = rejectedRound({ setup: [1, 8] })
+    assert.equal(result.reasonCode, 'probe_precedes_victim_anchor')
     const out = rejectedProofOutcome({
       round: 1,
       round1: {
@@ -236,17 +125,9 @@ describe('tenancy obligation UNSAT diff relay (round result -> obligation witnes
     assert.equal(witness.cause.kind, 'not_before')
   })
 
-  it('a window `Quiet` intruder diff cites the round own write', () => {
-    const { result, recorded } = rejectedRound({ ...SEQUENTIAL, move_team_303: [50, 140] })
-    assert.equal(result.reasonCode, 'effect_policy_open')
-    assert.equal(result.obligationUnsat?.cause.kind, 'intruder')
-    
-    assert.ok(citesRecorded(result, recorded))
-  })
-
   it('a mixed-stamp pair relays an `unordered` not_before diff', () => {
-    const { result } = rejectedRound({ prb: [80, 90] })
-    assert.equal(result.reasonCode, 'effect_policy_open')
+    const { result } = rejectedRound({ setup: null })
+    assert.equal(result.reasonCode, 'probe_precedes_victim_anchor')
     const u = result.obligationUnsat
     assert.ok(u && u.cause.kind === 'not_before' && u.cause.relation === 'unordered')
   })

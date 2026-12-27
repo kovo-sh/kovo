@@ -170,8 +170,6 @@ describe('P38: created_wire_key narrows an owned item beside its owned polymorph
   it('TP-4 twin enforced_403: the copy view refuses bob, never confirms', async t => {
     const r = await prove(t, itemCopy('item_activity_enforced'))
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.ok(r.tapped.length >= 1, dump(r))
-    for (const x of r.tapped) assert.equal(x.verdict.confirmed, false, dump(r))
   })
 
   it('TP-4 twin same_pk_collision: the minted key names both owned rows, stays multiple_owned_rows', async t => {

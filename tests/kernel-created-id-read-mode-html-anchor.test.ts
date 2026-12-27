@@ -336,6 +336,6 @@ describe('CANARY10 read-mode HTML anchor R3-05 FP parity pin', () => {
       )
       assert.equal(pin.side, 'fp')
       assert.equal(pin.expected.confirmed, false)
-      assert.match(sig.signature, /^tenancy_canary\//)
+      assert.match(sig.signature, /^authz_effect\//)
     })
 })

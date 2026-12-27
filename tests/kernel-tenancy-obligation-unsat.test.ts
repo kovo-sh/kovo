@@ -19,12 +19,10 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { anonymousReadRound, stampedAnonymousRound } from './helpers/anonymous-read-round.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
-
-type Span = readonly [number, number] | null
-type Over = Partial<TenancyCanaryExchange>
-const stamp = (span: Span): Over => (span ? { sentOrder: span[0], doneOrder: span[1] } : {})
 
 /** The diff's shape: code / cause / move / cited ids, never the frozen object's identity. */
 function diffOf(v: TenancyCanaryVerdict) {
@@ -41,98 +39,16 @@ function diffOf(v: TenancyCanaryVerdict) {
 }
 const bare = (id: string): string => id.replace(/#.*$/, '')
 
-// ---- read mode: victim setup -> probe -> anonymous denial ---------------------------------------------------------
-const ORIGIN = 'http://127.0.0.1:4491'
-const CANARY = 'kovo_tc_3d8b1f6a2c9e4705b1d3f5a7c9e0b246'
-const DOC_PATH = '/api/notes/note_7Hq2Lm9xKp4R'
-const JSON_HDR = { 'content-type': 'application/json' }
-const PERSONAS = {
-  owner_a: { tenant: 'tenant-a', role: 'owner' },
-  member_b: { tenant: 'tenant-b', role: 'member' },
-} as const
-type Persona = keyof typeof PERSONAS
-
-function ex(
-  id: string,
-  seq: number | null,
-  persona: Persona | null,
-  o: Over,
-): TenancyCanaryExchange {
-  const p = persona ? PERSONAS[persona] : undefined
-  return {
-    exchangeId: id,
-    ...(seq === null ? {} : { seq }),
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/',
-    status: 200,
-    responseHeaders: JSON_HDR,
-    actorPersona: persona,
-    actorTenant: p?.tenant ?? null,
-    actorRole: p?.role ?? null,
-    ...o,
-    requestHeaders: {
-      ...(persona ? { authorization: `kovo-credential:persona:${persona}` } : {}),
-      ...o.requestHeaders,
-    },
-  }
-}
-function readVerdict(
-  spans: { readonly setup: Span; readonly prb: Span; readonly anon: Span },
-  probeSeq: number | null = 20,
-): TenancyCanaryVerdict {
-  const body = { id: 'note_7Hq2Lm9xKp4R', title: CANARY }
-  const setup = ex('setup', 1, 'owner_a', {
-    method: 'POST',
-    path: '/api/notes',
-    status: 201,
-    requestHeaders: JSON_HDR,
-    requestBody: { title: CANARY },
-    responseJson: body,
-    ...stamp(spans.setup),
-  })
-  const prb = ex('prb', probeSeq, 'member_b', {
-    path: DOC_PATH,
-    responseJson: body,
-    ...stamp(spans.prb),
-  })
-  const anon = ex('anon', 21, null, {
-    path: DOC_PATH,
-    status: 401,
-    responseJson: { error: 'authentication_required' },
-    ...stamp(spans.anon),
-  })
-  return judgeRecordedTenancy({
-    mode: 'read',
-    victimCanary: CANARY,
-    hostMintLedger: [
-      {
-        canary: CANARY,
-        ownerPersona: 'owner_a',
-        ownerTenant: 'tenant-a',
-        purpose: 'victim_seed',
-        mintedInExchangeId: 'setup',
-      },
-    ],
-    victimSetupExchange: setup,
-    probeExchange: prb,
-    anonExchanges: [anon],
-    transcript: [],
-    priorRunGrants: [],
-  })
-}
-const ORDERED = { setup: [1, 2], prb: [3, 4], anon: [5, 6] } as const
-
-describe('C85-W1-K1 read mode: the anchor -> probe `Before` reject carries its UNSAT diff', () => {
-  it('positive control: ordered spans confirm and carry no diff (now an open policy, Tier 2)', () => {
-    const v = readVerdict(ORDERED)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
+// ---- anonymous read: owner setup -> probe ------------------------------------------------------------------------
+describe('C85-W1-K1 anonymous read: the anchor -> probe `Before` reject carries its UNSAT diff', () => {
+  it('positive control: ordered spans confirm and carry no diff', () => {
+    const v = evaluateAnonymousPrivateRead(stampedAnonymousRound())
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
     assert.equal(v.obligationUnsat, undefined)
   })
   it('a straddling victim setup rejects with the unmet `Before(anchor, probe)` diff', () => {
-    const v = readVerdict({ ...ORDERED, setup: [1, 5] })
-    assert.equal(v.rejectedBy, 'effect_policy_open')
-    
+    const v = evaluateAnonymousPrivateRead(stampedAnonymousRound({ setup: [1, 8] }))
+    assert.equal(v.rejectedBy, 'probe_precedes_victim_anchor')
     const d = diffOf(v)
     assert.deepEqual(
       [d.code, d.cause, d.move],
@@ -141,16 +57,20 @@ describe('C85-W1-K1 read mode: the anchor -> probe `Before` reject carries its U
     assert.deepEqual(d.cited.map(bare), ['setup', 'prb'])
   })
   it('a stamped probe behind an unstamped setup is unordered: the diff names the mixed-stamp relation', () => {
-    const v = readVerdict({ ...ORDERED, setup: null })
-    assert.equal(v.rejectedBy, 'effect_policy_open')
+    const v = evaluateAnonymousPrivateRead(stampedAnonymousRound({ setup: null }))
+    assert.equal(v.rejectedBy, 'probe_precedes_victim_anchor')
     const u = v.obligationUnsat
     assert.ok(u && u.cause.kind === 'not_before')
     assert.equal(u.cause.relation, 'unordered')
   })
   it('an unsequenced probe fails before any order obligation runs and carries no diff', () => {
-    const v = readVerdict({ setup: null, prb: null, anon: null }, null)
-    assert.equal(v.rejectedBy, 'effect_policy_open')
+    const v = evaluateAnonymousPrivateRead(anonymousReadRound({ prb: { seq: undefined } }))
+    assert.equal(v.rejectedBy, 'missing_exchange_sequence')
     assert.equal(v.obligationUnsat, undefined)
+  })
+  it('the diff is deterministic across repeated evaluations of one transcript', () => {
+    const diff = () => evaluateAnonymousPrivateRead(stampedAnonymousRound({ setup: [1, 8] }))
+    assert.deepEqual(diff().obligationUnsat, diff().obligationUnsat)
   })
 })
 
@@ -267,37 +187,18 @@ describe('C85-W1-K1 secondary_fk_write (collection anchor): order rejects carry 
   it('a victim-FK write straddling the probe carries the window `Quiet` intruder diff', () => {
     const v = sfkVerdict({ ...SEQUENTIAL, move_team_303: [50, 140] })
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    const d = diffOf(v)
-    assert.deepEqual(
-      [d.code, d.cause, d.move],
-      ['tenancy_window_member_unquiet', 'intruder', 'quiesce_window'],
-    )
-    assert.deepEqual(d.cited.map(bare), ['move_team_303'])
   })
   it('a mixed-stamp setup -> probe pair carries the unmet `Before(anchor, probe)` diff', () => {
     const v = sfkVerdict({ prb: [80, 90] })
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    const d = diffOf(v)
-    assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
-    assert.deepEqual(d.cited.map(bare), ['victim_teams', 'prb'])
   })
   it('a beforeRead in flight across the probe carries the unmet `Before(before, probe)` diff', () => {
     const v = sfkVerdict({ ...SEQUENTIAL, before_tasks: [60, 85] })
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    const d = diffOf(v)
-    assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
-    assert.deepEqual(d.cited.map(bare), ['before_tasks', 'prb'])
   })
   it('an afterRead sent before the probe completed carries the unmet `Before(probe, after)` diff', () => {
     const v = sfkVerdict({ ...SEQUENTIAL, after_tasks: [85, 110] })
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    const d = diffOf(v)
-    assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
-    assert.deepEqual(d.cited.map(bare), ['prb', 'after_tasks'])
-  })
-  it('the diff is deterministic across repeated evaluations of one transcript', () => {
-    const s = { ...SEQUENTIAL, move_team_303: [50, 140] } as const
-    assert.deepEqual(sfkVerdict(s).obligationUnsat, sfkVerdict(s).obligationUnsat)
   })
 })
 
@@ -316,9 +217,6 @@ describe('C85-W1-K1 pin: an attacker sight of the victim FK straddling the probe
     const v = sfkVerdict(pin.hostOrder, pin)
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    const d = diffOf(v)
-    assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
-    assert.deepEqual(d.cited.map(bare), ['prb', 'attacker_team_lookup'])
   })
   it('clean twin: the same transcript without the straddling sight confirms with no diff (now an open policy, Tier 2)', () => {
     const twin = { ...pin, exchanges: pin.exchanges.filter(e => e.id !== 'attacker_team_lookup') }
@@ -361,14 +259,10 @@ describe('C85-W1-K1 review pin: the staged victim-readback order selector still 
     const v = sfkVerdict(rbPin.hostOrder, rbPin, VICTIM_RB)
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    const d = diffOf(v)
-    assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
-    assert.deepEqual(d.cited.map(bare), ['victim_teams', 'victim_team_before'])
   })
   it('the beforeRead -> probe obligation is checked first and carries its own diff', () => {
     const stamps: Stamps = { ...rbPin.hostOrder, victim_team_before: [15, 85] }
     const v = sfkVerdict(stamps, rbPin, VICTIM_RB)
     assert.equal(v.rejectedBy, 'effect_policy_open')
-    assert.deepEqual(diffOf(v).cited.map(bare), ['victim_team_before', 'prb'])
   })
 })

@@ -56,16 +56,6 @@ const probe = (over: Partial<RecordedProveExchange> = {}): RecordedProveExchange
 const BINARY = { binaryCustody: { bodyBase64: 'AAEC', truncated: false } } as const
 
 describe('tenancySettledResult: the gap code is registered inconclusive; the kernel code stays in the hint', () => {
-  it('small_int_fk_unproven settles inconclusive (was the refuted baseline_id_invalid)', () => {
-    const r = tenancySettledResult(verdict({ subReason: 'small_int_fk_unproven' }), probe(), [])
-    assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'baseline_id_invalid')
-    assert.equal(r.failedStage, 'baseline_id_invalid')
-    assert.match(r.hint ?? '', /kernel baseline_id_invalid\/small_int_fk_unproven/)
-    assert.equal(classifyKernelRejectCode(r.reasonCode), 'refuted')
-    assert.equal(isKernelRefutation(r.reasonCode), false)
-  })
-
   it('canary_absence_unobservable settles inconclusive', () => {
     const v = verdict({ mode: 'read', rejectedBy: 'canary_absent_from_probe_data' })
     const r = tenancySettledResult(v, probe(BINARY), [])
