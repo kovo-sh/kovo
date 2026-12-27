@@ -40,7 +40,6 @@ const ROUND_MEMOS: readonly string[] = [
   'prove-live-nav-arms.ts:PAGES_OF_ROUND',
   'prove-live-page-write-seal.ts:withheldWrites',
   'prove-membership-decoy-mint.ts:DECOY_SLOTS',
-  'prove-page-create-span.ts:QUEUED_LANDINGS',
   'prove-stream-controls.ts:hostReplayedProbes',
 ]
 

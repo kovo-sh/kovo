@@ -312,13 +312,8 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
           locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
           scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
           locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
-          discover: signal => lab.discover(signal),
           capturePlant: (at, targets, ownership, signal) =>
             lab.capturePlant(at, targets, ownership, signal),
-          captureCreatePre: (canary, ownership, signal) =>
-            lab.captureCreatePre(canary, ownership, signal),
-          captureCreatePost: (canary, ownership, signal) =>
-            lab.captureCreatePost(canary, ownership, signal),
         }
   let seq = 0
   const host = createCodingProveHost({

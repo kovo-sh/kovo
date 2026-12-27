@@ -58,17 +58,20 @@ function bound(connections: (signal: AbortSignal) => Promise<readonly DbConnecti
   return port.kind === 'bound' ? port : assert.fail('unbound port')
 }
 
+/** A whole-lab read's answer once a discovery that found no database settled. */
+const NO_DATABASE = { kind: 'refused', reason: 'lab_db_tables_unmatched' }
+
 test('snapshot port: the first read aborting never fails the read that joined its discovery', async () => {
   const discovery = gated<readonly DbConnection[]>([])
   const port = bound(discovery.start)
   const [first, second] = [new AbortController(), new AbortController()]
-  const a = port.discover(first.signal)
-  const b = port.discover(second.signal)
+  const a = port.captureScope(first.signal)
+  const b = port.captureScope(second.signal)
   first.abort(new Error('round over'))
   assert.deepEqual(await a, { kind: 'truncated', cause: 'read_aborted' })
   assert.equal(discovery.signals[0]?.aborted, false)
   discovery.release()
-  assert.deepEqual(await b, { kind: 'ready' })
+  assert.deepEqual(await b, NO_DATABASE)
   assert.equal(discovery.signals.length, 1, 'one discovery served both reads')
 })
 
@@ -76,12 +79,12 @@ test('snapshot port: a discovery nobody waits on stops, and the next read starts
   const discovery = gated<readonly DbConnection[]>([])
   const port = bound(discovery.start)
   const only = new AbortController()
-  const read = port.discover(only.signal)
+  const read = port.captureScope(only.signal)
   only.abort(new Error('round over'))
   await read
   assert.equal(discovery.signals[0]?.aborted, true)
   discovery.release()
-  assert.deepEqual(await port.discover(new AbortController().signal), { kind: 'ready' })
+  assert.deepEqual(await port.captureScope(new AbortController().signal), NO_DATABASE)
   assert.equal(discovery.signals.length, 2)
 })
 

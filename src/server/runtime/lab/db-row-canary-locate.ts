@@ -1,10 +1,8 @@
 /**
  * The host canary locate of the lab databases (`layer: runtime`), split out of `db-row-snapshot.ts`: which ONE row holds
- * each host canary, across every reachable database. Each database is read by {@link canaryHitsIn} over a view the caller
- * opened (`DbPlant.readSnapshot`): the containment scan, the matched rows' cells and every live custody walk of a
- * contested row ride ONE read-only transaction, so a concurrent write is seen by all of them or by none. A caller that
- * reads more of that database at the same instant (the owner-create span's key scans, `db-row-create-scan.ts`) does it
- * over the same view: a second snapshot asked of the plant itself would queue behind the one still open, forever.
+ * each host canary, across every reachable database. Each database is read by {@link canaryHitsIn} over a view
+ * {@link locateDbCanaries} opened (`DbPlant.readSnapshot`): the containment scan, the matched rows' cells and every live custody walk of a
+ * contested row ride ONE read-only transaction, so a concurrent write is seen by all of them or by none.
  * {@link settleCanaryLocations} then judges the databases' hits together, reading nothing.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -25,7 +23,6 @@ import {
   type Hit,
   type HitStanding,
   type LiveOwnershipResolution,
-  type OwnerNarrowing,
   type RequestPick,
 } from './lab-db-row-ownership.ts'
 import { lookupMultiColumnKeyRows, markerColumns } from './lab-db-seed-adoption-keyed.ts'
@@ -263,7 +260,7 @@ function locationOf(
  * through `view` alone: ONE scan for all tokens (`scanPlant`), then each contested row's custody walk. `knownGraph`: the
  * catalog the caller already introspected on that plant. Throws on a read failure.
  */
-export async function canaryHitsIn(
+async function canaryHitsIn(
   view: DbPlant,
   canaries: readonly DbCanary[],
   ownershipContext: DbSnapshotOwnershipContext,
@@ -292,14 +289,13 @@ export async function canaryHitsIn(
  * holding its kernel token (in the cells `cells` admits), DB-wide unique, or the FK-dominant root of an all-owned set
  * (`requestVerdict`: a foreign copy refuses `row_ambiguous` with its typed `AmbiguousCause`; a `no_owner_fk` copy beside
  * an owned row stays refused as `owned_plus_no_fk_copy`, CE-12). Rows in several databases are ambiguous
- * (`multiple_databases`). `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it; `narrowing` how
- * an all-owned set no FK dominance settles may still narrow (`OwnerNarrowing`). Reads no database.
+ * (`multiple_databases`). `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it. Reads no
+ * database.
  */
-export async function settleCanaryLocations(
+async function settleCanaryLocations(
   canaries: readonly DbCanary[],
   byPlant: readonly (readonly CanaryHits[])[],
   cells: CanaryCellPolicy,
-  narrowing: OwnerNarrowing<CanaryHitVerdict>,
 ): Promise<CanaryLocation[]> {
   const out: CanaryLocation[] = []
   for (const c of canaries.keys()) {
@@ -315,7 +311,9 @@ export async function settleCanaryLocations(
       out.push({ kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_databases' })
       continue
     }
-    const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, narrowing)
+    const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, {
+      kind: 'fk_dominance_only',
+    })
     out.push(locationOf(pick, cells, db.plantIndex))
   }
   return out
@@ -343,5 +341,5 @@ export async function locateDbCanaries(
       ),
     ),
   )
-  return settleCanaryLocations(canaries, byPlant, cells, { kind: 'fk_dominance_only' })
+  return settleCanaryLocations(canaries, byPlant, cells)
 }

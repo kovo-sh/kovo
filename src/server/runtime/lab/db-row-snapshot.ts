@@ -42,6 +42,13 @@ import {
 } from './lab-db-row-ownership.ts'
 import type { DbScopeDigest } from './db-row-digest-stream.ts'
 
+/** One lab database a whole-lab read covers: its index in the run's resolved databases and its introspected catalog. */
+export interface CreatePlant {
+  readonly plantIndex: number
+  readonly plant: DbPlant
+  readonly graph: DbSchemaGraph
+}
+
 /** One keyed row the host snapshots, with the host persona its sealed custody names as owner (`null`: none / several). */
 export interface DbRowTarget {
   readonly table: string
@@ -98,7 +105,7 @@ export interface DbSnapshotReadOutcome {
 
 /**
  * How many of one row's cells may hold a canary for the row to be named: `one` (a read bracket: exactly one cell), or
- * `any_in_one_row` (a write bracket or the owner-create span: ONE fresh row may carry its canary in several cells, e.g.
+ * `any_in_one_row` (a write bracket: ONE fresh row may carry its canary in several cells, e.g.
  * a title and a body). Several rows refuse under either; the kernel re-judges the row.
  */
 export type CanaryCellPolicy = 'one' | 'any_in_one_row'
@@ -121,11 +128,6 @@ export type CanaryLocation =
 export interface DbCanary {
   readonly owner: string
   readonly plaintext: string
-}
-
-/** The owner-create span's post-create canary: plus the create's host-attested response keys (`created_wire_key`). */
-export interface DbCreatePostCanary extends DbCanary {
-  readonly createdWireKeys: readonly string[]
 }
 
 /** Which lab database a keyed read rides: the ONE whose catalog holds its tables, or the one a locate resolved. */
@@ -190,8 +192,6 @@ export type DbSnapshotPort =
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
       ) => Promise<OwnedRowKeys>
-      /** Settles the run's catalog discovery under the caller's own signal, before any per-read bound starts. */
-      readonly discover: (signal: AbortSignal) => Promise<DbDiscovery>
       /**
        * `capture` on the ONE database a locate named (`plantIndex`). A target whose table only another verified database
        * holds is a row of that database, so it is not read here; a table no database holds still refuses.
@@ -202,18 +202,6 @@ export type DbSnapshotPort =
         ownership: DbReadContext,
         signal: AbortSignal,
       ) => Promise<DbSnapshotReadOutcome>
-      /** DB-BINDING S2: the owner-create span's pre-create read of every lab database (`captureCreatePreSnapshot`). */
-      readonly captureCreatePre: (
-        canary: DbCanary,
-        ownership: DbSnapshotOwnershipContext,
-        signal: AbortSignal,
-      ) => Promise<DbCreatePreRead>
-      /** DB-BINDING S2: the owner-create span's post-create read of the lab databases (`captureCreatePostSnapshot`). */
-      readonly captureCreatePost: (
-        canary: DbCreatePostCanary,
-        ownership: DbSnapshotOwnershipContext,
-        signal: AbortSignal,
-      ) => Promise<DbCreatePostRead>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -496,64 +484,3 @@ export async function captureDbScopeSnapshot(
     unresolvedParties: [],
   }
 }
-
-/**
- * DB-BINDING S2: every single-key table's primary keys (`table` -> keys), host-side only: the owner-create span diffs
- * two of them to name the rows a create inserted (never serialized into a sealed fact). `refused`: a read error or a
- * null / repeated key; `truncated`: an aborted or short read. Keys only, so no row ceiling applies (no cell is held).
- */
-export type DbKeyScan =
-  | { readonly kind: 'complete'; readonly keys: ReadonlyMap<string, ReadonlySet<string>> }
-  | { readonly kind: 'refused'; readonly reason: string }
-  | { readonly kind: 'truncated'; readonly cause: 'read_aborted' | 'count_mismatch' }
-
-/** A row-free span read: why it named no key. */
-export type DbKeyScanFailure = Exclude<DbKeyScan, { readonly kind: 'complete' }>
-
-/** Whether the run's lab databases are discovered and introspected (kept for the run once `ready`), or why not. */
-export type DbDiscovery = { readonly kind: 'ready' } | DbKeyScanFailure
-
-/** One lab database before the create: its live owner plane and every single-key table's keys (host-side only). */
-export interface PrePlantRead {
-  readonly ownershipDigest: string
-  readonly partyIdentityRows: readonly DbRowObservation[]
-  readonly unresolvedParties: readonly string[]
-  readonly keys: ReadonlyMap<string, ReadonlySet<string>>
-}
-
-/**
- * DB-BINDING S2: the owner-create span's pre-create read, taken right before the owner's create reaches the wire: the
- * proof that the create's canary sits in NO row of ANY lab database holding a table (`row_absent`), and each such
- * database's own pre read by plant index (the create's database is unknown until it lands): the live owner plane
- * (`ownershipDigest`, the party identity rows the post-create read's frontier must hold unmoved, and the unresolved
- * parties) and every single-key table's keys. A database whose own read failed is `dropped` (a create landing there has
- * no pre read, so it voids the span); `complete` holds at least one. Never a whole-DB row capture: the sealed
- * `sCreatePre` is keyed on the rows the create inserted, named only after the create lands. Never throws.
- */
-export type DbCreatePreRead =
-  | {
-      readonly kind: 'complete'
-      readonly byPlant: ReadonlyMap<number, PrePlantRead>
-      readonly dropped: readonly DbKeyScanFailure[]
-    }
-  | DbKeyScanFailure
-
-/**
- * DB-BINDING S2: the owner-create span's post-create read, taken the moment the owner's create lands: where the create's
- * canary sits across the SAME lab databases as its pre read (`any_in_one_row`: one fresh row may hold it in several
- * cells; rows in two databases are ambiguous) and, read in the same transaction of that row's database (`plantIndex`),
- * its table's keys and the row's key in every other single-key table (`scanCreatedRowKeys`, host-side only). Never throws.
- */
-export type DbCreatePostRead =
-  | {
-      readonly kind: 'complete'
-      readonly plantIndex: number
-      readonly location: Extract<CanaryLocation, { readonly kind: 'row' }>
-      readonly keys: ReadonlyMap<string, ReadonlySet<string>>
-    }
-  /** The canary sits in no ONE row: no key read rides (a database naming no row of its own scans none). */
-  | {
-      readonly kind: 'unlocated'
-      readonly location: Exclude<CanaryLocation, { readonly kind: 'row' }>
-    }
-  | DbKeyScanFailure

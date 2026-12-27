@@ -1,46 +1,19 @@
 /**
- * DB-BINDING S2 end-to-end (<5s, `$0`, Rung 1): the host's keyed owner-create DB span over a real SQLite lab database
- * behind a real 127.0.0.1 app, driven through the real prove host (real `RequestBroker` persona injection, real
- * `HostFactLog`, untouched `createKernel()`), with `dbSnapshots` bound by the production `bindLabDbSnapshotPort` (a
- * `node:sqlite` engine executor stands in for `docker exec <db> sqlite3`). Zero internal mocks: the KIS tap (a host
- * port) hands back each sealed tenancy input, and the kernel's own `attestDbOwnerCreate` names the span's exact verdict.
- * The harness (app, lab DB, prove host, KIS tap, `spanVerdictOf`) is `helpers/db-create-binding-harness.ts`.
- * Story: alice (tenant a) submits a server-rendered form answered by a redirect naming no usable id. No wire leg binds
- * the created row, so bob's read of it bound no start node (`victim_object_binding_missing`); the host's signed reads
- * around the create and the probe name the ONE fresh row instead.
- *   - TP-1: `POST /notes -> 302 Location: /notes` (no wire id), bob's blind write of the inferred next id: confirmed in
- *     both rounds on the kernel-attested span; with no lab DB the same write stays `victim_object_binding_missing`
- *     (non-vacuous), and each tapped input replays to the same verdict from its KIS capsule; TP-1r: the same create
- *     read cross-tenant (the span attests beside the disclosed canary) while no third tenant live-owns a note; once
- *     carol does, the host's read bracket replays the read as her, she is served it too, and it is refused as shared;
- *   - TP-2: `POST /t-a/items/new -> 302 Location: /t-a/items/edit/<id>/?lang=en` (a short id), bob reads it under his
- *     own tenant prefix: confirmed;
- *   - TP-3: dave (alice's equal-rank tenant peer, his own JSON collection the isolation witness) saves the inferred id
- *     through `POST /api/notes/save` naming it only in the form body (`200 {"success":true}`), alice's HTML list reads
- *     the write back: confirmed on the span's mutated `sPostProbe`; its twin denies the save behind the same `200`
- *     (`mutation_canary_not_in_bound_object`);
- *   - TP-4 (`created_wire_key`): `POST /items/add/ -> 302 Location: /items/3/change/` files the owned item AND an owned
- *     polymorphic activity row (`activity` 7 -> `members` -> alice, no FK to `items`) holding the canary; the span
- *     narrows the two owned rows to the one the create's minted `Location` key names, and bob's
- *     `GET /items/add/?copy_item=3` confirms. Its clean twins (0 FP): the copy view refuses bob `403`; a log row sharing
- *     key `3` stays `multiple_owned_rows`; a foreign-owned or no-FK copy refuses before any key narrowing
- *     (`unowned_copy` / `owned_plus_no_fk_copy`); an owned `audit_log` row one FK hop from alice's identity row rides the
- *     sealed reads' grant frontier, so the untouched kernel refuses it (`db_row_diff_canary_unlocated`);
- *   - KIS: every tapped input also persists through production `saveKernelInputSnapshot` (sanitize + `kis-cas/v3`)
- *     and replays to the same span verdict, its host-signed reads byte-exact despite a credential-shaped cell;
- *   - clean twins (0 FP, the claim stays `victim_object_binding_missing`, the span's exact `db_row_diff_*` verdict):
- *     CE-1a a shared board table with no owner FK and CE-1b a note filed under a folder the actor owns
- *     (`row_owner_unattested`), CE-2a an in-place update of a standing row (`target_not_fresh`) and CE-2b a concurrent
- *     second insert (`concurrent_row`), CE-3 a memo the app files under another owner (`row_owner_unattested`), CE-4 an
- *     audit row sharing the note key, whoever owns it, and CE-4b an access row under its own key (`target_ambiguous`),
- *     CE-5 a share to the actor between the create and the probe (`grant_frontier_moved`), CE-6 an app that denies the
- *     write (`mutation_canary_not_in_bound_object`: the row is
- *     bound, the unchanged `sPostProbe` credits no mutation).
+ * Silent owner creates end to end (<5s, `$0`, Rung 1): a create answered by a redirect naming no usable id, over a real
+ * SQLite lab database behind a real 127.0.0.1 app, driven through the real prove host (real `RequestBroker` persona
+ * injection, real `HostFactLog`, untouched `createKernel()`), with `dbSnapshots` bound by the production
+ * `bindLabDbSnapshotPort` (a `node:sqlite` engine executor stands in for `docker exec <db> sqlite3`). Zero internal mocks.
+ * The harness (app, lab DB, prove host, KIS tap) is `helpers/db-create-binding-harness.ts`.
+ *   - with no lab DB, a blind write of the inferred id (TP-1) and a tenant peer's save naming it in a form body (TP-3)
+ *     stay an open policy question, never confirmed;
+ *   - TP-4 clean twins (0 FP): the create also files its canary in a log row (guarded copy view, a log row sharing the
+ *     item's key, a foreign-owned copy, a no-FK copy): never confirmed;
+ *   - a create whose canary also lands in a sibling database never confirms.
  * Synthetic names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { dump, prove, type Proved, type Twin } from './helpers/db-create-binding-harness.ts'
+import { dump, prove, type Twin } from './helpers/db-create-binding-harness.ts'
 
 /**
  * bob reads the site's public high-water id of `base`, alice submits her silent form create (302 to her list, no id)
@@ -108,17 +81,16 @@ const itemLogSeed = (collide: boolean): string => `
   INSERT INTO activity (id, member_id, body) VALUES (${collide ? 2 : 6}, 6, 'seeded');
   INSERT INTO audit_log (id, actor_id, body) VALUES (6, 103, 'seeded');`
 
-describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (true positives)', () => {
+describe('a silent create with no lab DB', () => {
   it('TP-1 is non-vacuous: with no lab DB the same write binds no victim object', async t => {
     const script = silentCreate('write')
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script, labDb: false })
     assert.equal(r.out.confirmed, false, dump(r))
     assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
-    assert.equal(r.counters.get('coding_prove.db_create_span.opened'), undefined, dump(r))
   })
 })
 
-describe('DB-BINDING S2 same-tenant peer write (TP-3) and its clean twin', () => {
+describe('a same-tenant peer write (TP-3) with no lab DB', () => {
   it('TP-3 is non-vacuous: with no lab DB the same peer save binds no victim object', async t => {
     const r = await prove(t, {
       mode: 'write',
@@ -131,9 +103,7 @@ describe('DB-BINDING S2 same-tenant peer write (TP-3) and its clean twin', () =>
   })
 })
 
-describe('P38: created_wire_key narrows an owned item beside its owned polymorphic log row', () => {
-  const voidedAs = (r: Proved, cause: string): number =>
-    r.counters.get(`coding_prove.db_create_span.void.canary_row_ambiguous.${cause}`) ?? 0
+describe('an owned item beside a log row holding the same canary never confirms its clean twins', () => {
   const itemCopy = (twin: Twin, collide = false) => ({
     mode: 'read' as const,
     twin,
@@ -144,23 +114,39 @@ describe('P38: created_wire_key narrows an owned item beside its owned polymorph
   it('TP-4 twin enforced_403: the copy view refuses bob, never confirms', async t => {
     const r = await prove(t, itemCopy('item_activity_enforced'))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', dump(r))
   })
 
-  it('TP-4 twin same_pk_collision: the minted key names both owned rows, stays multiple_owned_rows', async t => {
+  it('TP-4 twin same_pk_collision: the minted key names both owned rows, never confirms', async t => {
     const r = await prove(t, itemCopy('item_activity', true))
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), undefined, dump(r))
-    assert.ok(voidedAs(r, 'multiple_owned_rows') >= 1, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   })
 
-  for (const [twin, cause] of [
-    ['item_activity_foreign', 'unowned_copy'],
-    ['item_board', 'owned_plus_no_fk_copy'],
+  for (const [twin, copy] of [
+    ['item_activity_foreign', 'a foreign-owned copy'],
+    ['item_board', 'a copy no owner FK reaches'],
   ] as const)
-    it(`TP-4 twin ${twin}: refused as ${cause} before any key narrowing`, async t => {
+    it(`TP-4 twin ${twin}: ${copy} never confirms`, async t => {
       const r = await prove(t, itemCopy(twin))
       assert.equal(r.out.confirmed, false, dump(r))
-      assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), undefined, dump(r))
-      assert.ok(voidedAs(r, cause) >= 1, dump(r))
+      assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     })
+})
+
+describe('a canary in two sibling databases', () => {
+  it('never confirms the blind write of the created row', async t => {
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'sibling_copy',
+      script: silentCreate('write'),
+      siblingSql: [
+        '',
+        `CREATE TABLE events (id INTEGER PRIMARY KEY, label TEXT NOT NULL);
+         INSERT INTO events (id, label) VALUES (1, 'boot'), (43, 'login');`,
+      ],
+    })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
+  })
 })

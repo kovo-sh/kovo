@@ -2,7 +2,7 @@
  * Probe-hop settlement intent of a universal (flagless `kovo.prove`) round (`layer: verify`, pure: no I/O, no clock).
  *
  * A universal round names no oracle, so its {@link RoundSettlementIntent} stays `universal` from setup on: the
- * setup-time host hooks (the control jar's anti-forgery warm-up, the owner-create DB span) arm on that alone. What a
+ * setup-time host hooks (the control jar's anti-forgery warm-up) arm on that alone. What a
  * PROBE demands is resolved here from host facts only, once the probe is known (about to be sent, or recorded):
  *
  *  - mode: the decoded protocol operation (`isReadOperation`), then HTTP `DELETE` (RFC 9110 §9.3.5), else a write;

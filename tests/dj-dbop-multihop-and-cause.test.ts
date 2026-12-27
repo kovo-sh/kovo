@@ -8,9 +8,9 @@
  *     `AmbiguousCause`: a 0-FK audit copy beside the owned row stays refused (`owned_plus_no_fk_copy`, CE-12), as do
  *     `multiple_owned_rows`, `multiple_cells` and `multiple_databases`; an FK-dominant walked pair still narrows;
  *     `requestVerdict` covers `unkeyed_companion` / `unowned_copy` and `standingOf` every `RowOwnerCustody`;
- *   - P38 `created_wire_key`: the post-create locate (`captureCreatePostSnapshot`) narrows an all-owned, non-FK-dominated
- *     pair to the ONE row the create's wire keys name; a key naming both rows, or none, stays `multiple_owned_rows`, and a
- *     no-FK or foreign copy refuses before any key narrowing.
+ *   - P38 `created_wire_key`: `requestVerdict` narrows an all-owned, non-FK-dominated pair to the ONE row the create's
+ *     wire keys name; a key naming both rows, or none, stays `multiple_owned_rows`, and a no-FK or foreign copy refuses
+ *     before any key narrowing.
  * Synthetic names only (`articles`, `reviews`, `alice` / `bob` / `carol`).
  */
 import assert from 'node:assert/strict'
@@ -26,7 +26,6 @@ import {
   type DbConnection,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
-import { captureCreatePostSnapshot } from '../src/server/runtime/lab/db-row-create-scan.ts'
 import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
 import { captureDbRowSnapshot } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
@@ -199,50 +198,6 @@ describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', 
     const c = marker()
     const sql = `INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');`
     assert.deepEqual(await locate([seedDb(sql), seedDb(sql)], c), ambiguous('multiple_databases'))
-  })
-})
-
-describe('P38: created_wire_key narrows the post-create locate (real SQLite)', () => {
-  const post = async (file: string, plaintext: string, createdWireKeys: readonly string[]) => {
-    const plant = plantOf(file)
-    const graph = await plant.introspect(signal())
-    const canary = { owner: 'bob', plaintext, createdWireKeys }
-    const read = await captureCreatePostSnapshot(
-      [{ plantIndex: 0, plant, graph }],
-      canary,
-      CTX,
-      signal(),
-    )
-    if (read.kind === 'complete') return { table: read.location.table, pk: read.location.pk }
-    return read.kind === 'unlocated' && read.location.reason === 'row_ambiguous'
-      ? read.location.cause
-      : read.kind
-  }
-  const ownedPair = (c: string, logPk: number) =>
-    seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');
-      INSERT INTO reviews (id, article_id, title) VALUES (${logPk}, 10, 'log ${c}');`)
-
-  it('narrows two walked-owned rows to the ONE row a created wire key names', async () => {
-    const c = marker()
-    assert.deepEqual(await post(ownedPair(c, 7), c, ['5', 'change']), { table: 'reviews', pk: '5' })
-  })
-
-  it('a key naming both rows, or no key, stays multiple_owned_rows (fail closed)', async () => {
-    const c = marker()
-    const file = ownedPair(c, 7)
-    assert.equal(await post(file, c, ['5', '7']), 'multiple_owned_rows')
-    assert.equal(await post(file, c, ['9']), 'multiple_owned_rows')
-    assert.equal(await post(file, c, []), 'multiple_owned_rows')
-  })
-
-  it('a no-FK or foreign copy refuses before any key narrowing', async () => {
-    const c = marker()
-    const noFk = seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');
-      INSERT INTO audit_log (id, ref_type, ref_id, diff) VALUES (68, 'Review', 5, 'title: ${c}');`)
-    assert.equal(await post(noFk, c, ['5']), 'owned_plus_no_fk_copy')
-    const foreign = seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}'),
-      (6, 11, 'x ${c}');`)
-    assert.equal(await post(foreign, c, ['5']), 'unowned_copy')
   })
 })
 

@@ -4,19 +4,12 @@
  * DB bracket's pre-window (the write bracket's `s0PreControl` / `s1PreProbe`; the read bracket runs the arms first,
  * then opens the round's lease, the broker's seq cursor and `sPre`). The moment a `probe` hop lands,
  * {@link sealDbBracketOnProbeArrival} reads the write bracket's `s2PostProbe` and the read bracket's `sPost` (seam edge
- * E8), so no later host send sits between the probe and its post-read. DB-BINDING S2: the owner-create span
- * (`prove-db-create-bracket.ts`) rides the same two legs: its pre read / a candidate probe's `sPreProbe` last before the
- * wire (the hop carries it as its `DbCreateProbeLeg`), its post-create reads / `sPostProbe` the moment the hop lands.
+ * E8), so no later host send sits between the probe and its post-read.
  * A fork-dialed hop runs its arms and opens no bracket (`snapshotPortOn`: the lab DB port reads the live DB only).
  * Never branches on a route, table or column.
  */
 import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import { runPreProbeSpine } from './choreography/pre-probe-spine.ts'
-import {
-  bracketDbCreatePreWindow,
-  sealDbCreateBracketOnArrival,
-  type DbCreateProbeLeg,
-} from './prove-db-create-bracket.ts'
 import { captureReadBracketPostSnapshot } from './prove-db-read-bracket.ts'
 import {
   bracketDbRowPreWindow,
@@ -31,16 +24,11 @@ import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
-/** The hop's DB pre-window outcome: whether it opened the write bracket, and its owner-create span probe leg. */
-export interface HopDbPreWindow {
-  readonly write: DbWriteBracketOpening
-  readonly createProbe: DbCreateProbeLeg
-}
-
 /**
  * The hop's host pre-probe legs: the round's pre-probe spine (persona arms on the round's jar, the anonymous ones on the
- * isolated `control` jar), run inside the DB bracket's pre-window when one opens on
- * this hop (DJ-DBDIFF G1: the bracket's own anonymous replay rides the control jar, its third-tenant peer the round's).
+ * isolated `control` jar), run inside the DB bracket's pre-window when one opens on this hop (DJ-DBDIFF G1: the
+ * bracket's own anonymous replay rides the control jar, its third-tenant peer the round's). Answers whether the hop
+ * opened the write bracket.
  */
 export async function brokerHopPreWindow(
   core: ProveHostCore,
@@ -49,24 +37,12 @@ export async function brokerHopPreWindow(
   signal: AbortSignal,
   plant: HopPlantProvenance,
   dial: HopDial,
-): Promise<HopDbPreWindow> {
+): Promise<DbWriteBracketOpening> {
   // Every arm rides the hop's own universe, never the one the round ledger points at when the arm is sent.
   const inherit: HopDialSource = { kind: 'inherit', dial }
   const lanes = hostPreProbeLanes(core, state, 'round', inherit)
   const arms = (): Promise<void> => runPreProbeSpine(core, state, pre, lanes)
-  const write = await bracketDbRowPreWindow(
-    core,
-    state,
-    pre,
-    signal,
-    arms,
-    lanes.round,
-    plant,
-    dial,
-  )
-  // DB-BINDING S2: last before the wire (after every arm): the owner-create span's pre read or a candidate's `sPreProbe`.
-  const createProbe = await bracketDbCreatePreWindow(core, state, pre, signal, plant, dial)
-  return { write, createProbe }
+  return bracketDbRowPreWindow(core, state, pre, signal, arms, lanes.round, plant, dial)
 }
 
 /**
@@ -79,11 +55,8 @@ export async function sealDbBracketOnProbeArrival(
   prepared: Pick<PreparedExchange, 'hopRole' | 'signal' | 'dbPreWindow'>,
   recorded: RecordedProveExchange,
 ): Promise<void> {
-  const { write, createProbe } = prepared.dbPreWindow
-  if (prepared.hopRole === 'probe' || write === 'opened_on_hop')
+  if (prepared.hopRole === 'probe' || prepared.dbPreWindow === 'opened_on_hop')
     await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
-  const hop = { role: prepared.hopRole, leg: createProbe }
-  await sealDbCreateBracketOnArrival(core, state, hop, prepared.signal, recorded)
   if (prepared.hopRole !== 'probe') return
   const sPost = await captureReadBracketPostSnapshot(core, state, recorded, prepared.signal)
   if (sPost !== null) core.onCounter?.('coding_prove.db_row_read.sPost.on_arrival')

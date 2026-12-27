@@ -4,7 +4,7 @@
  * untouched `createKernel()`), with `dbSnapshots` bound by the production `bindLabDbSnapshotPort` (a `node:sqlite`
  * engine executor stands in for `docker exec <db> sqlite3`). The KIS tap (a host port) hands back each sealed tenancy
  * input; used by
- * `dj-db-create-binding-e2e-sqlite.test.ts` and `dj-db-create-binding-activation-smoke.test.ts`
+ * `dj-db-create-binding-e2e-sqlite.test.ts`
  * (`kovo.probe` rounds), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
  * real live pages over the same broker). Synthetic names only names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
@@ -13,7 +13,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { after, type TestContext } from 'node:test'
 import type { HttpMethod } from '../../src/domain.ts'
@@ -136,12 +135,11 @@ function seedDb(extraSql = ''): string {
 }
 
 /** The lab engine executor: the sandbox-ruled `exec <db> sqlite3 ... <file> <sql>` argv, answered by `node:sqlite`. */
-function sqliteExecutor(latencyMs: number): DbPlantExecutor {
+function sqliteExecutor(): DbPlantExecutor {
   return {
-    async run(argv, signal) {
+    async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       // An aborted engine call is killed, as a real `docker exec` client is.
-      if (latencyMs > 0) await delay(latencyMs, undefined, { signal })
       return runFakeSqlite3Cli(argv, dir, (db, sql) => {
         return printedRows(db, sql)
       })
@@ -439,10 +437,6 @@ export interface Scenario {
   readonly unattested?: PersonaId
   /** Bind a real Chromium over the run's broker (`user.newPage()` live pages); absent: the browser is unavailable. */
   readonly browser?: 'chromium'
-  /** Latency of every lab DB engine call (a real `docker exec` is never instant); absent: none. */
-  readonly dbLatencyMs?: number
-  /** The round's operator timeout; absent: the host default. */
-  readonly roundTimeoutMs?: number
   /** Extra seed SQL run after the shared rows (a scenario's own side rows). */
   readonly seedSql?: string
   /** The lab server's other databases, discovered before the app's own: each one's whole SQL (`''`: empty). */
@@ -543,7 +537,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     s.labDb === false
       ? { kind: 'unavailable', reason: 'test_no_lab_db' }
       : bindLabDbSnapshotPort({
-          exec: sqliteExecutor(s.dbLatencyMs ?? 0),
+          exec: sqliteExecutor(),
           connections: async () => ({
             conns: [...siblings, file].map(
               f => ({ engine: 'sqlite', container: 'lab-db', file: f }) as const,
@@ -618,7 +612,6 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       ? { oracle: UNIVERSAL_PROVE_ORACLE }
       : { oracle: 'tenancy_canary', mode: s.mode }),
     script: s.script,
-    ...(s.roundTimeoutMs === undefined ? {} : { timeoutMs: s.roundTimeoutMs }),
   })
   return { out, counters, tapped: tap.tapped }
 }
@@ -630,5 +623,5 @@ export const dump = (r: Proved): string =>
     r.out.reasonCode,
     r.out.hint,
     r.tapped.map(x => x.verdict.rejectedBy),
-    [...r.counters].filter(([k]) => k.includes('db_create_span') || k.includes('rejected')),
+    [...r.counters].filter(([k]) => k.includes('.db_') || k.includes('rejected')),
   ])

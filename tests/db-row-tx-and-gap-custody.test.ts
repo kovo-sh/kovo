@@ -1,14 +1,13 @@
 /**
  * Lab DB snapshot custody (`<5s`, no Docker; real SQLite files):
- *   1. a canary locate and both owner-create reads each ride ONE snapshot transaction per database: a write committed
- *      between their statements is seen by none of them, and concurrent spans over the same databases always settle;
- *   2. a database whose key read fails after its locate is dropped alone; a canary in two databases names no row;
+ *   1. a canary locate rides ONE snapshot transaction per database: a write committed between its statements is seen by
+ *      none of them, and concurrent locates over the same databases always settle;
+ *   2. a canary in two databases names no row;
  *   3. a database discovery could not reach (a gap) refuses every whole-lab read `database_unverified`, while a keyed
  *      read a verified database holds still answers.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,11 +15,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
-import {
-  captureCreatePostSnapshot,
-  captureCreatePreSnapshot,
-  type CreatePlant,
-} from '../src/server/runtime/lab/db-row-create-scan.ts'
+import type { CreatePlant } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { dbUnreachable, type LabDbGap } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { snapshotLab, type SnapshotLab } from './helpers/db-snapshot-client.ts'
@@ -79,14 +74,6 @@ function assertOneTransaction(lab: Lab): void {
   assert.equal(new Set(ran.map(r => r.pid)).size, 1)
 }
 
-function createScanTxs(t: TestContext): unknown[] {
-  const seen: unknown[] = []
-  const on = (message: unknown): void => void seen.push(message)
-  subscribe('lab.db_read_session.create_scan_tx', on)
-  t.after(() => void unsubscribe('lab.db_read_session.create_scan_tx', on))
-  return seen
-}
-
 describe('one snapshot transaction per database', () => {
   it('a contested locate judges the rows its scan matched, whatever commits in between', async () => {
     const canary = marker()
@@ -107,81 +94,40 @@ describe('one snapshot transaction per database', () => {
     assert.deepEqual(await locate(), [{ kind: 'refused', reason: 'row_absent' }])
   })
 
-  it('the pre-create read is one instant: canary absence, owner plane and keys', async t => {
-    const txs = createScanTxs(t)
-    const canary = marker()
-    const lab = await labOf()
-    lab.writeMidSnapshot(`INSERT INTO notes VALUES (2, 102, '${canary}');`)
-    const bob = { owner: 'bob', plaintext: canary }
-    const pre = await captureCreatePreSnapshot([lab.at], bob, OWNERSHIP, live())
-    assert.ok(pre.kind === 'complete', JSON.stringify(pre))
-    assert.deepEqual([...pre.byPlant.get(0)!.keys.get('notes')!], ['1'])
-    assertOneTransaction(lab)
-    assert.deepEqual(txs, [{ side: 'pre', plantIndex: 0 }])
-    assert.deepEqual(await captureCreatePreSnapshot([lab.at], bob, OWNERSHIP, live()), {
-      kind: 'refused',
-      reason: 'canary_not_absent:row',
-    })
-  })
-
-  it('the post-create read is one instant: the located row and the keys beside it', async t => {
-    const txs = createScanTxs(t)
-    const canary = marker()
-    const lab = await labOf(`INSERT INTO notes VALUES (2, 102, '${canary}');`, 3)
-    lab.writeMidSnapshot(`INSERT INTO notes VALUES (9, 101, 'later');`)
-    const post = await captureCreatePostSnapshot(
-      [lab.at],
-      { owner: 'bob', plaintext: canary, createdWireKeys: ['2'] },
+  /** One locate of `canary` over `labs`, in that order. */
+  const locateIn = (labs: readonly Lab[], canary: string) =>
+    locateDbCanaries(
+      labs.map(l => l.plant),
+      [{ owner: 'bob', plaintext: canary }],
       OWNERSHIP,
       live(),
+      'any_in_one_row',
+      labs.map(l => l.at.graph),
     )
-    assert.ok(post.kind === 'complete', JSON.stringify(post))
-    assert.equal(post.plantIndex, 3)
-    assert.equal(post.location.pk, '2')
-    assert.deepEqual([...post.keys.get('notes')!], ['1', '2'])
-    assertOneTransaction(lab)
-    assert.deepEqual(txs, [{ side: 'post', plantIndex: 3 }])
-  })
 
-  it('concurrent spans over the same databases in opposite orders all settle', async () => {
+  it('concurrent locates over the same databases in opposite orders all settle', async () => {
     const canary = marker()
     const [a, b] = [
       await labOf(),
       await labOf(`INSERT INTO notes VALUES (2, 102, '${canary}');`, 1),
     ]
-    const created = { owner: 'bob', plaintext: canary, createdWireKeys: ['2'] }
-    const fresh = { owner: 'bob', plaintext: marker() }
-    const [post, pre, reversed] = await Promise.all([
-      captureCreatePostSnapshot([a.at, b.at], created, OWNERSHIP, live()),
-      captureCreatePreSnapshot([b.at, a.at], fresh, OWNERSHIP, live()),
-      captureCreatePostSnapshot([b.at, a.at], created, OWNERSHIP, live()),
+    const [there, absent, reversed] = await Promise.all([
+      locateIn([a, b], canary),
+      locateIn([b, a], marker()),
+      locateIn([b, a], canary),
     ])
-    assert.equal(pre.kind, 'complete')
-    assert.ok(post.kind === 'complete' && reversed.kind === 'complete')
-    assert.deepEqual([post.plantIndex, reversed.plantIndex], [1, 1])
+    const row = { kind: 'row', table: 'notes', pk: '2' }
+    assert.deepEqual(there, [{ ...row, plantIndex: 1 }])
+    assert.deepEqual(reversed, [{ ...row, plantIndex: 0 }])
+    assert.deepEqual(absent, [{ kind: 'refused', reason: 'row_absent' }])
   })
 
   it('a canary in two databases names no row', async () => {
     const canary = marker()
     const row = `INSERT INTO notes VALUES (2, 102, '${canary}');`
-    const plants = [(await labOf(row)).at, (await labOf(row, 1)).at]
-    const created = { owner: 'bob', plaintext: canary, createdWireKeys: ['2'] }
-    assert.deepEqual(await captureCreatePostSnapshot(plants, created, OWNERSHIP, live()), {
-      kind: 'unlocated',
-      location: { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_databases' },
-    })
-  })
-
-  it('a key read that fails after the locate drops its own database only', async () => {
-    const [ok, broken] = [await labOf(), await labOf('', 1)]
-    const db = new DatabaseSync(broken.file)
-    db.exec('DROP TABLE ticks')
-    db.close()
-    const fresh = { owner: 'bob', plaintext: marker() }
-    const pre = await captureCreatePreSnapshot([ok.at, broken.at], fresh, OWNERSHIP, live())
-    assert.ok(pre.kind === 'complete', JSON.stringify(pre))
-    assert.deepEqual([...pre.byPlant.keys()], [0])
-    assert.equal(pre.dropped.length, 1)
+    assert.deepEqual(await locateIn([await labOf(row), await labOf(row, 1)], canary), [
+      { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_databases' },
+    ])
   })
 })
 
@@ -237,7 +183,6 @@ describe('discovery gaps', () => {
     assert.deepEqual(await keyed(port, 'notes'), refused)
     assert.deepEqual(await port.captureScope(live()), refused)
     const bob = { owner: 'bob', plaintext: canary }
-    assert.deepEqual(await port.captureCreatePre(bob, OWNERSHIP, live()), refused)
     assert.deepEqual(await port.locate([bob], OWNERSHIP, live(), 'one'), [
       { kind: 'refused', reason: 'database_unverified', detail: `${GAP.reason}: ${GAP.detail}` },
     ])

@@ -299,7 +299,7 @@ describe('clean twins never confirm (0 FP)', () => {
       })
 })
 
-/** alice's form create redirects to her list and names no id: only the lab DB span binds the row bob then writes. */
+/** alice's form create redirects to her list and names no id; bob then writes the inferred next one. */
 const SILENT_CREATE = `
   const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=notes')).json()
   const url = '/notes/' + (lastId + 1) + '/edit'
@@ -311,8 +311,8 @@ const SILENT_CREATE = `
   await kovo.probe(() => kovo.user('principal_b').fetch(url, { method: 'POST', form }))
   await kovo.control('afterRead', () => list())`
 
-describe('flagless kovo.probe opens the owner-create DB span at setup', () => {
-  it('a silent create binds on the span and the cross-tenant write stays open', async t => {
+describe('flagless kovo.probe over a silent owner create', () => {
+  it('the cross-tenant write of a silently created row stays open', async t => {
     const r = await proveOnLabDb(t, {
       mode: 'flagless',
       twin: 'vulnerable',
@@ -320,7 +320,6 @@ describe('flagless kovo.probe opens the owner-create DB span at setup', () => {
     })
     assert.equal(r.out.reasonCode, 'effect_policy_open', dumpDb(r))
     assert.equal(r.out.oracle, 'cross_tenant_write', dumpDb(r))
-    assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), 1, dumpDb(r))
   })
 
   it('without a lab DB the same write binds no object (non-vacuous)', async t => {
@@ -333,7 +332,7 @@ describe('flagless kovo.probe opens the owner-create DB span at setup', () => {
     assert.equal(r.out.confirmed, false, dumpDb(r))
   })
 
-  it('clean twin: an owner-only write is refused on the same sealed span', async t => {
+  it('clean twin: an owner-only write is refused', async t => {
     const r = await proveOnLabDb(t, {
       mode: 'flagless',
       twin: 'owner_only_write',
@@ -341,6 +340,5 @@ describe('flagless kovo.probe opens the owner-create DB span at setup', () => {
     })
     assert.equal(r.out.confirmed, false, dumpDb(r))
     assert.equal(r.out.reasonCode, 'mutation_canary_not_in_bound_object')
-    assert.ok((r.counters.get('coding_prove.db_create_span.sealed') ?? 0) > 0, dumpDb(r))
   })
 })

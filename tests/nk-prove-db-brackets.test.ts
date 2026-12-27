@@ -16,8 +16,8 @@
  * peer's body-swapped twin; a nested route is judged on its declared-FK child, and never opens on a parent of the actor's
  * or one the child does not hang under (the kernel still refuses its peer twin, whose
  * route names the owner's parent); a read's third-tenant peer is picked by live ownership, pre-seeded or planted.
- * M1h (`helpers/db-create-binding-harness.ts`): every owner create of a round opens its own span; a delete probe reads
- * `sPostProbe`; a same-key row makes the address ambiguous; a sub-round never shares its parent's brackets.
+ * M1h (`helpers/db-create-binding-harness.ts`): a silent owner create takes no DB read of its own, and its clean twins
+ * never confirm; a sub-round never shares its parent's brackets.
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -44,9 +44,7 @@ import { DB_OWN_EARLIER_ROUND_SET_ASIDE } from '../src/server/verify/coding-prov
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { postVerdictSubRound } from '../src/server/verify/coding-prove/choreography/spine.ts'
 import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
-import { bracketDbCreatePreWindow } from '../src/server/verify/coding-prove/prove-db-create-bracket.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { UNPLANTED_HOP } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import {
   newRoundExecLedgers,
@@ -841,9 +839,6 @@ describe('W2B: a nested route is judged on its one declared-FK child', () => {
   }
 })
 
-const SPAN = 'coding_prove.db_create_span.'
-const spanCount = (r: Proved, name: string): number => r.counters.get(`${SPAN}${name}`) ?? 0
-
 /** The owner's silent note create (`first`: its earlier create of another canary), then the outsider's bound probe. */
 const silentCreate = (probe: string, first = ''): string => `
   const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=notes')).json();
@@ -865,86 +860,66 @@ const EDIT = `await kovo.probe(() => kovo.user('principal_b').fetch('/notes/' + 
 const DELETE = `await kovo.users.anon.fetch('/notes/' + id + '/delete', { method: 'POST' });
   await kovo.probe(() => kovo.user('principal_b').fetch('/notes/' + id + '/delete', { method: 'POST' }));`
 
-describe('M1h: every owner create of a round opens its own span (`CreateSpanLedger`)', () => {
+/** No owner-create span is read any more: the round's DB reads are its row brackets' alone. */
+function assertNoCreateSpan(r: Proved): void {
+  const spans = [...r.counters.keys()].filter(k => k.startsWith('coding_prove.db_create_span.'))
+  assert.deepEqual(spans, [], dump(r))
+}
+
+describe('a silent owner create takes no DB read of its own', () => {
   it('clean twin: an app that denies the write of the second create never confirms', async t => {
     const script = silentCreate(EDIT, BOARD_POST)
     const r = await prove(t, { mode: 'write', twin: 'owner_only_write', script })
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.ok(spanCount(r, 'created') >= 2, dump(r))
+    assertNoCreateSpan(r)
   })
-})
 
-describe('M1h: a delete probe reads `sPostProbe`', () => {
-  it('clean twin: a delete that left the row standing cites the read and never confirms', async t => {
+  it('clean twin: a delete that left the row standing never confirms', async t => {
     const script = silentCreate(DELETE)
     const r = await prove(t, { mode: 'delete', twin: 'owner_only_write', script })
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.ok(spanCount(r, 'post_probe.delete.cited') >= 1, dump(r))
+    assertNoCreateSpan(r)
+  })
+
+  it('the bound snapshot port offers no owner-create read', () => {
+    const port = bindLabDbSnapshotPort({
+      exec: sqliteExecutor(),
+      connections: async () => ({ conns: [], gaps: [] }),
+    })
+    for (const gone of ['captureCreatePre', 'captureCreatePost', 'discover'])
+      assert.equal(gone in port, false, gone)
   })
 })
 
-/** A bare round over one real lab database, its owner about to send `role`'s create carrying a fresh canary. */
-async function openerRound(role: string | undefined) {
-  const file = newFile()
-  seedDb(file)
-  const counters: string[] = []
+/** A bare round holding one owner mint, under its own fresh ledger. */
+function bareRound(): RoundState {
   const core = testProveHostCore({
     evidence: sealedRoundEvidence([]),
     personas: attestedPersonas([testProvePersona('owner', 'tenant_a')]),
-    dbSnapshots: bindLabDbSnapshotPort({
-      exec: sqliteExecutor(),
-      connections: async () => ({
-        conns: [{ engine: 'sqlite', container: 'lab-db', file }],
-        gaps: [],
-      }),
-    }),
-    onCounter: name => void counters.push(name),
   })
-  const mint = { handle: 'mint-owner', kind: 'victimCanary', plaintext: token() } as const
-  const state = {
+  return {
     ...newRoundExecLedgers(),
     exchanges: [],
-    canaries: [mint],
+    canaries: [{ handle: 'mint-owner', kind: 'victimCanary', plaintext: token() }],
     bindings: newProveRoundBindings({}),
     clock: new ProveRoundClock(core.runtime),
     session: 'r1:1',
     explore: false,
     settlementIntent: { kind: 'tenancy', mode: 'read' },
   } as unknown as RoundState
-  const url = new URL('/notes', core.targetOrigin)
-  await bracketDbCreatePreWindow(
-    core,
-    state,
-    {
-      ...{ persona: 'owner', role, method: 'POST', resolvedHref: url.href, resolvedUrl: url },
-      ...{ query: {}, resolvedHeaders: {}, resolvedBody: `title=${mint.plaintext}` },
-      ...{ resolvedWireBody: undefined, usedHandles: new Set([mint.handle]) },
-    },
-    AbortSignal.timeout(5000),
-    UNPLANTED_HOP,
-    { kind: 'canonical' },
-  )
-  return { state, counters, span: state.dbRowSnapshots.creates.spans.get(mint.handle)?.kind }
 }
 
-describe('M1h: create purpose and sub-round isolation (`DbBracketLedger`)', () => {
-  it('an untagged create and a host owner-setup create open a span; a control-tagged one never does', async () => {
-    assert.equal((await openerRound(undefined)).span, 'awaiting_create')
-    assert.equal((await openerRound('victimSetup')).span, 'awaiting_create')
-    const control = await openerRound('control')
-    assert.equal(control.span, undefined)
-    assert.ok(control.counters.includes(`${SPAN}skip.hop_role_tagged`))
-  })
-
+describe('M1h: sub-round isolation (`DbBracketLedger`)', () => {
   it('both sub-round kinds open an empty ledger under their own epoch and key, and leave the parent its own', async () => {
-    const { state: parent } = await openerRound(undefined)
+    const parent = bareRound()
     const own = parent.dbRowSnapshots
+    own.snapshots.push({ phase: 's1PreProbe' } as never)
     const isolated = (sub: RoundState): void => {
       const ledger = sub.dbRowSnapshots
       assert.notEqual(ledger.epochId, own.epochId)
       assert.notEqual(ledger.signingKey, own.signingKey)
-      assert.equal(ledger.creates.spans.size, 0)
-      ledger.creates.spans.set('sub', { kind: 'void', reason: 'test' })
+      assert.equal(ledger.snapshots.length, 0)
+      ledger.snapshots.push({ phase: 's0PreControl' } as never)
       ledger.scope = {} as never
     }
     isolated(postVerdictSubRound(parent, () => undefined))
@@ -955,7 +930,10 @@ describe('M1h: create purpose and sub-round isolation (`DbBracketLedger`)', () =
       async sub => isolated(sub),
     )
     assert.equal(parent.dbRowSnapshots, own)
-    assert.deepEqual([...own.creates.spans.keys()], ['mint-owner'])
+    assert.deepEqual(
+      own.snapshots.map(s => s.phase),
+      ['s1PreProbe'],
+    )
     assert.equal(own.scope, null)
   })
 })

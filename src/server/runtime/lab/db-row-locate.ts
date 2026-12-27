@@ -23,10 +23,10 @@ import {
   unreadableTablesOf,
   walkableFksOf,
 } from './db-plant-reads.ts'
-import type { CreatePlant } from './db-row-create-scan.ts'
 import {
   readTableRows,
   type AddressedRowLocation,
+  type CreatePlant,
   type DbLocateFailure,
   type DbRowRead,
   type DbSnapshotOwnershipContext,

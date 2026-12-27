@@ -291,8 +291,8 @@ describe('fork-isolated state plane', () => {
   })
 })
 
-describe('owner-create pre read', () => {
-  it('reads a row the app wrote on its own between two brackets (no host hop to invalidate on)', async t => {
+describe('whole-lab scope read', () => {
+  it('reads a row the app wrote on its own between two reads (no host hop to invalidate on)', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'p47-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const file = join(dir, 'fork.sqlite')
@@ -316,10 +316,11 @@ describe('owner-create pre read', () => {
     })
     assert.ok(port.kind === 'bound')
     const keys = async () => {
-      const canary = { owner: 'bob', plaintext: `kovo_tc_${randomUUID().replaceAll('-', '')}` }
-      const read = await port.captureCreatePre(canary, { personas: [] }, AbortSignal.timeout(5_000))
+      const read = await port.captureScope(AbortSignal.timeout(5_000))
       assert.ok(read.kind === 'complete', JSON.stringify(read))
-      return [...read.byPlant.get(0)!.keys.get('notes')!].sort()
+      const { capture } = read.byPlant.get(0)!
+      assert.ok(capture.kind === 'complete', JSON.stringify(capture))
+      return capture.rows.map(r => r.pk).sort()
     }
     assert.deepEqual(await keys(), ['n1'])
     db.exec(`INSERT INTO notes VALUES ('n2', 'written by an app timer')`)

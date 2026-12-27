@@ -59,7 +59,6 @@ import {
   openSettlementTap,
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
-import { drainPageCreateLanding } from './prove-page-create-span.ts'
 import {
   entropyServes,
   type CheckedOutForkEntropy,
@@ -341,8 +340,6 @@ async function runIsolatedRound(
     }
     const settled = await runHostSettlementPhase(clock, () =>
       tapSettlement(settlementTap, async () => {
-        // A live page create still landing its DB reads settles only after they sealed (or voided) its span.
-        await drainPageCreateLanding(state)
         // A forked round settles on the fork its probe ran in (disposed with the round, below).
         enterSettlementFork(state)
         const result = await withSettlementPacing(() =>

@@ -227,14 +227,14 @@ const BRACKETS: readonly {
     proof: { ...TENANCY, mode: 'write' },
     body: `${CREATE}
   await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }));`,
-    opened: ['db_create_span.opened', 'db_row_bracket.opened'],
+    opened: ['db_row_bracket.opened'],
   },
   {
     name: 'owner create + row read',
     proof: { ...TENANCY, mode: 'read' },
     body: `${CREATE}
   await kovo.probe(() => kovo.user('alice').fetch(url));`,
-    opened: ['db_create_span.opened', 'db_row_read.opened'],
+    opened: ['db_row_read.opened'],
   },
   {
     name: 'row read replayed at settlement',

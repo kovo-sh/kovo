@@ -27,9 +27,6 @@
  * `control` jar strictly before the hop's send tick: `beforeRead < anon < probe` on the round's one causal axis. Every
  * unsafe page hop first warms that `control` jar (`acquireSurfaceCsrfPreWindow`, the very warm-up a `kovo.http` hop
  * runs), so an anonymous arm presents the anonymous principal's own anti-forgery pair, never the prober's.
- *
- * DB-BINDING S2: an owner's page create opens the round's DB create span in Hook 1 and its commit queues the post-create
- * reads (`prove-page-create-span.ts`); every later page hop, a safe read included, drains them before its send tick.
  */
 import type {
   LiveRoundHop,
@@ -70,13 +67,7 @@ import { commitRoundExchange, onRoundJarRotated } from './prove-round-exchange-l
 import { nextHostTick } from './prove-host-order.ts'
 import { runPreProbeSpine } from './choreography/pre-probe-spine.ts'
 import { bracketDbRowPreWindow } from './prove-db-row-bracket.ts'
-import { snapshotPortOn } from './prove-db-universe-port.ts'
-import {
-  drainPageCreateLanding,
-  openPageCreateSpan,
-  queuePageCreateLanding,
-} from './prove-page-create-span.ts'
-import { hopPlantOf, UNPLANTED_HOP } from './prove-quiet-window.ts'
+import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
@@ -133,13 +124,12 @@ function maskedRequestOf(
   const url = mask(hop.url.href)
   const headers = Object.fromEntries(Object.entries(hop.headers).map(([k, v]) => [k, mask(v)]))
   const maskedBody = body === undefined ? undefined : mask(body)
-  const urlHandles = new Set(extractHandles(url, state.mints))
   const usedHandles = new Set([
-    ...urlHandles,
+    ...extractHandles(url, state.mints),
     ...extractHandles(maskedBody, state.mints),
     ...Object.values(headers).flatMap(v => extractHandles(v, state.mints)),
   ])
-  return { url, headers, body: maskedBody, urlHandles, usedHandles }
+  return { url, headers, body: maskedBody, usedHandles }
 }
 
 /** Hook 1: the claimed state-changing page hop of a `kovo.diff` probe phase brokers the round's pre-probe arms first. */
@@ -154,12 +144,9 @@ async function beforeProbePageHop(
   await admitPageHop(state, () =>
     assertNoLivePrincipalWrite(core, state, { dial, method: hop.method, url: hop.url }),
   )
+  // A safe read brokers no arm.
+  if (isReplaySafeReadMethod(hop.method)) return
   const inherit: HopDialSource = { kind: 'inherit', dial }
-  // Every page hop, a safe read included, waits for the page create it follows to land its DB reads.
-  await drainPageCreateLanding(state)
-  const safeRead = isReplaySafeReadMethod(hop.method)
-  // A safe read brokers no arm: it only matters here as a candidate probe of a create span a bound lab DB holds.
-  if (safeRead && snapshotPortOn(core, state, dial) === null) return
   const persona = hop.persona ?? ANONYMOUS_PERSONA
   // The round's isolated `control` jar holds the anonymous principal's own anti-forgery pair before any anonymous arm
   // (pre-probe here, post-probe at settlement) rides it: an unwarmed jar strips none of the prober's foreign carriers.
@@ -170,13 +157,13 @@ async function beforeProbePageHop(
     resolvedHeaders: hop.headers,
     dial,
   }
-  if (!safeRead) await acquireSurfaceCsrfPreWindow(core, state, surface)
+  await acquireSurfaceCsrfPreWindow(core, state, surface)
   const query = losslessQueryOf(hop.url)
   // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
   if (query === null || hop.body.kind === 'bytes') return
   const signal = effectiveRoundSignal(state.signal)
   const body = hop.body.kind === 'text' ? hop.body.text : undefined
-  const { urlHandles, usedHandles } = maskedRequestOf(state, hop, body)
+  const { usedHandles } = maskedRequestOf(state, hop, body)
   const request = {
     persona,
     method: hop.method,
@@ -188,12 +175,8 @@ async function beforeProbePageHop(
     resolvedWireBody: undefined,
     usedHandles,
   }
-  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm. Last before its send
-  // tick, an owner's fresh plant write opens its create span and a candidate probe of a landed one reads `sPreProbe`.
-  if (safeRead || !claimDiffProbeHop()) {
-    const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
-    return openPageCreateSpan(core, state, { ...request, role: undefined }, signal, plant, dial)
-  }
+  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm.
+  if (!claimDiffProbeHop()) return
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = { ...request, role: 'probe' }
   // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms (`s2PostProbe` is read at settlement for a page probe).
@@ -204,7 +187,6 @@ async function beforeProbePageHop(
   // `control_first_anon_missing` for want of them.
   const arms = (): Promise<void> => runPreProbeSpine(core, state, pre, lanes)
   await bracketDbRowPreWindow(core, state, pre, signal, arms, lanes.hop, UNPLANTED_HOP, dial)
-  await openPageCreateSpan(core, state, pre, signal, UNPLANTED_HOP, dial)
 }
 
 /** The round tap a live page of `state` living on `page` binds (`jar: 'round'`). */
@@ -297,7 +279,6 @@ export function openPlaywrightRoundRecorder(
       const session = exchange.forkSession ?? UNREAD_FORK_SESSION
       recordForkScope(state, recorded.exchangeId, { dial: page }, session)
       recordDiffArmPageHop(recorded, hop.redirectedFrom)
-      queuePageCreateLanding(core, state, recorded)
       core.onCounter?.(LIVE_ROUND_HOP_COMMITTED)
       return recorded.exchangeId
     },

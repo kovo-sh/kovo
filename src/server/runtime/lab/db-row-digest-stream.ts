@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto'
 import { unreadableTablesOf } from './db-plant-reads.ts'
 import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
-import type { CreatePlant } from './db-row-create-scan.ts'
+import type { CreatePlant } from './db-row-snapshot.ts'
 
 /** Why a whole-lab digest attests nothing: one typed reason per failure class, never collapsed into one. */
 export type DbScopeDigestRefusal =

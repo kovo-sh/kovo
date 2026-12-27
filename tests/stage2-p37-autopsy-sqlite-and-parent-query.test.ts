@@ -3,8 +3,7 @@
  * loopback target):
  *   (1) SQLite discovery never lists the fork pool's own orphaned `S_0` / fork copies, so one app database stays one;
  *   (2) a probe's parent-collection read keeps the probe's scoping query, and drops only a pair naming the item;
- *   (3) the owner-create DB span survives a pre read slower than the engine-log read bound, a read that outlasts its
- *       share of the round clock voids the span (never the round), and a forked round still reads no live DB.
+ *   (3) a forked round reads no live DB.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -13,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
-import { TARGET_LOG_READ_TIMEOUT_MS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
@@ -22,7 +20,7 @@ import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot
 import { snapshotPortOn } from '../src/server/verify/coding-prove/prove-db-universe-port.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { slugSafeParentCollectionOf } from '../src/server/verify/coding-prove/choreography/path-parent.ts'
-import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
+import { dump, prove } from './helpers/db-create-binding-harness.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-p37-'))
@@ -111,8 +109,6 @@ const scriptOf = (query = '', ownerRead = '/notes', of = 'notes'): string => `
   await kovo.user('principal_a').fetch('${ownerRead}');
   await kovo.probe(() => kovo.user('principal_b').fetch('/${of}/' + id + '${query}'));
   await kovo.control('afterRead', () => kovo.user('principal_a').fetch('/${of}'));`
-const SPAN = 'coding_prove.db_create_span'
-const count = (r: Proved, name: string): number => r.counters.get(`${SPAN}.${name}`) ?? 0
 
 describe('(2) the prober listing refuter under a kept query', () => {
   for (const [query, decided, owner] of [
@@ -141,44 +137,7 @@ describe('(2) the prober listing refuter under a kept query', () => {
   })
 })
 
-describe('(3) the owner-create span reads under the round clock', () => {
-  it('a pre read slower than the engine-log read bound still seals and stays open', async t => {
-    // The clock edge: every timer of at most the log-read bound has run out before the lab DB's first answer.
-    const real = AbortSignal.timeout.bind(AbortSignal)
-    t.mock.method(AbortSignal, 'timeout', (ms: number) =>
-      real(ms <= TARGET_LOG_READ_TIMEOUT_MS ? 1 : ms),
-    )
-    const r = await prove(t, {
-      mode: 'read',
-      twin: 'vulnerable',
-      script: scriptOf(),
-      dbLatencyMs: 5,
-    })
-    assert.ok(count(r, 'opened') >= 1, dump(r))
-    assert.equal(count(r, 'void.pre_read_timeout'), 0, dump(r))
-    assert.ok(count(r, 'sealed') >= 1, dump(r))
-    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
-  })
-
-  it('a pre read that outlasts its share of the round voids the span, not the round', async t => {
-    // bob's read stays unmarked: `kovo.probe` adds its own pre-probe DB reads, which at this latency time out the round.
-    const script = scriptOf().replace(/await kovo\.probe\(\(\) => (.+)\);/, 'await $1;')
-    assert.doesNotMatch(script, /kovo\.probe/)
-    assert.match(script, /await kovo\.user\('principal_b'\)\.fetch\('\/notes\/' \+ id/)
-    const r = await prove(t, {
-      mode: 'read',
-      twin: 'vulnerable',
-      script,
-      dbLatencyMs: 150,
-      roundTimeoutMs: 1_200,
-    })
-    assert.ok(count(r, 'void.pre_read_timeout') >= 1, dump(r))
-    assert.equal(count(r, 'sealed'), 0, dump(r))
-    // The round kept the clock its script needed and reached settlement, where the slow DB reads spend the rest.
-    assert.equal(r.counters.get('coding_prove.settlement_clock.armed'), 1, dump(r))
-    assert.equal(r.out.confirmed, false, dump(r))
-  })
-
+describe('(3) a forked round reads no live DB', () => {
   it('a fork-dialed hop is still handed no live port', () => {
     const counters: string[] = []
     const core = {

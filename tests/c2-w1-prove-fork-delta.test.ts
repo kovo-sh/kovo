@@ -228,7 +228,6 @@ describe('a probe fork brackets its OWN database, never the live one (CF-01)', (
     const r = await proveInFork(t, true, OWNER_CREATE_AND_FOREIGN_WRITE)
     assert.equal(r.queries.live, 0, r.dump)
     assert.ok(r.queries.fork > 0, r.dump)
-    assert.ok(r.count('db_create_span.opened') >= 1, r.dump)
     assert.equal(r.count('db_bracket.fork_unbracketed'), 0, r.dump)
     assert.deepEqual(r.live.hops, [], r.dump)
     // The probe's row delta is sealed in the fork's universe (Seam Edge `E12`).
@@ -240,7 +239,6 @@ describe('a probe fork brackets its OWN database, never the live one (CF-01)', (
     const r = await proveInFork(t, true, OWNER_CREATE_AND_FOREIGN_WRITE, 'rowless')
     assert.equal(r.queries.live, 0, r.dump)
     assert.ok(r.queries.fork > 0, r.dump)
-    assert.ok(r.count('db_create_span.opened') >= 1, r.dump)
     assert.ok(r.count('db_row_bracket.not_opened.peerless') >= 1, r.dump)
     assert.equal(r.count('db_row_bracket.opened'), 0, r.dump)
     assert.deepEqual(r.live.hops, [], r.dump)
@@ -249,7 +247,6 @@ describe('a probe fork brackets its OWN database, never the live one (CF-01)', (
   it('a fork with no port of its own still opens no bracket and reads no live DB', async t => {
     const r = await proveInFork(t, false, OWNER_CREATE_AND_FOREIGN_WRITE)
     assert.equal(r.queries.live, 0, r.dump)
-    assert.equal(r.count('db_create_span.opened'), 0, r.dump)
     assert.ok(r.count('db_bracket.fork_unbracketed') >= 1, r.dump)
   })
 })

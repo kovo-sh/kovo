@@ -9,7 +9,7 @@ import type {
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import type { HopSecretDraw, HopWireForm } from './prove-hop-vault-secrets.ts'
-import type { HopDbPreWindow } from './prove-host-dispatch-db.ts'
+import type { DbWriteBracketOpening } from './prove-db-row-bracket.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import type { ProveWireBody } from './prove-http-body.ts'
@@ -49,11 +49,8 @@ export interface PreparedExchange {
   readonly sessionKey: string
   /** The hop's settlement tag at send time: a host arm's own tag, or `probe` on a claimed `kovo.diff` probe hop. */
   readonly hopRole: string | undefined
-  /**
-   * P27-KU1: whether the round's DB write bracket opened on this hop (its landing reads `s2PostProbe`, E8); DB-BINDING
-   * S2: the owner-create span's `sPreProbe` when the hop is a candidate probe (its landing seals that span).
-   */
-  readonly dbPreWindow: HopDbPreWindow
+  /** P27-KU1: whether the round's DB write bracket opened on this hop (its landing reads `s2PostProbe`, E8). */
+  readonly dbPreWindow: DbWriteBracketOpening
   /** DJ-AFL S3b: the host readback bracket's raw `Cookie` custody / frozen-fork swap (`none`: every other hop). */
   readonly hostCookieCustody: { readonly kind: 'none' } | RuntimeHostCookieCustody
 }
