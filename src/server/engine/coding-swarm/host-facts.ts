@@ -12,6 +12,7 @@ export type RootFooterKey =
   | 'unproved_source_routes'
   | 'unproved_cross_persona_2xx'
   | 'unproved_single_persona_2xx'
+  | 'unproved_redirect_only'
   | 'unproved_delete_beside_collection_403'
   | 'unsent_mutating_ops'
   | 'get_only_paths'
@@ -52,6 +53,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'operations with no kernel prove yet that answered two or more personas 2xx',
   unproved_single_persona_2xx:
     'the same with one persona; untried_by_others: no other persona was answered there (listed first)',
+  unproved_redirect_only: 'the same answered by a redirect and never 2xx (writes listed first)',
   unproved_delete_beside_collection_403:
     'open assigned formal proves: unproved item DELETEs whose collection answered some persona 403',
   unsent_mutating_ops:

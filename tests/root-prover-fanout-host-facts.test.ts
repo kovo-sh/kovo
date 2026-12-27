@@ -172,7 +172,7 @@ describe('the unproved facts', () => {
       surface: adapter.tally(),
     })
     const open =
-      'unproved_source_routes=1 unproved_cross_persona_2xx=1 (reads=0 writes=1) ' +
+      'unproved_source_routes=1 unproved_cross_persona_2xx=1 (reads=0 writes=1) [DELETE /keys/:id] ' +
       'unproved_delete_beside_collection_403=1 [DELETE /keys/:id]'
     // The collection only `GET` tried stands beside them: no verdict on the item closes it.
     const getOnly = 'get_only_paths=1'
