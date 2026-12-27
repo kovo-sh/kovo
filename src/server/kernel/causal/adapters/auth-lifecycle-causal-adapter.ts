@@ -539,7 +539,42 @@ function setupAnswer(p: FactEvidenceProjection, arm: CustodyArm): SetupAnswer {
     const quantity = typeof value === 'number' || numeric(value)
     return { at, value: String(value), reads: quantity ? 'quantity' : 'text' }
   })
-  return { status, facts: [...located, ...facts] }
+  // The walk visits no `null` and no empty container, yet both state something (`limit: null` is no limit at all).
+  const shape = JSON.stringify(document.root, (_, v: unknown) =>
+    typeof v === 'string' || typeof v === 'number' ? typeof v : v,
+  )
+  return { status, facts: [...located, ...facts, { at: 'shape', value: shape, reads: 'literal' }] }
+}
+
+const within = (c: string, lo: string, hi: string) => c >= lo && c <= hi
+
+/** The words of a text (ASCII letters, digits, `-`, `_` and all non-ASCII) and the separators around them. */
+function wordsOf(text: string): { readonly words: readonly string[]; readonly gaps: string } {
+  const words = ['']
+  let gaps = ''
+  for (const c of text) {
+    const inWord =
+      within(c, 'a', 'z') || within(c, 'A', 'Z') || within(c, '0', '9') || c === '-' || c === '_'
+    if (inWord || c > '\u007f') words[words.length - 1] += c
+    else {
+      gaps += c
+      words.push('')
+    }
+  }
+  return { words, gaps }
+}
+
+/** An RFC 3339 date-time and nothing else: it names an instant, so its parts are never read as words. */
+function isInstant(text: string): boolean {
+  const form = 'dddd-dd-ddTdd:dd:dd'
+  return (
+    text.length >= form.length &&
+    [...text].every((c, i) => {
+      const want = form[i]
+      if (want === undefined) return within(c, '0', '9') || '.:+-Z'.includes(c)
+      return want === 'd' ? within(c, '0', '9') : c === want || (want === 'T' && c === ' ')
+    })
+  )
 }
 
 /** The JSON scalars and the `Location` terminal an accepted non-read exchange served (`[]`: none, or not whole). */
@@ -640,7 +675,9 @@ function freshSlot(
 /**
  * Two aligned setups were answered alike: the same status and the same facts, where a fact may differ only as the run's
  * own identity (no other run was served either value there). A default the app served to two runs and changed for the
- * third (the burst object's larger capacity) is state, and so is any quantity that is not a renamed object.
+ * third (the burst object's larger capacity) is state, and so is any quantity that is not a renamed object. A text is
+ * read word by word, so an identity never hides the state beside it (`/shifts/7?seats=2`), and a word that names no
+ * renamed object needs a third run served yet another one there: seen in two runs, `single` / `shared` reads like a code.
  */
 function answeredAlike(
   b: SetupAnswer,
@@ -649,10 +686,15 @@ function answeredAlike(
   runs: readonly RunSetup[],
 ): boolean {
   if (b.status !== t.status || b.facts === null || t.facts === null) return false
-  const servedOnce = ({ at, value }: AnsweredFact) =>
-    runs.filter(r =>
-      r.writes.some(w => w.answer.facts?.some(f => f.at === at && f.value === value) ?? false),
-    ).length === 1
+  /** Each run's readings (`read`) of the fact at `at`. */
+  const readings = (at: string, read: (value: string) => string | undefined) =>
+    runs.map(r =>
+      r.writes.flatMap(w =>
+        (w.answer.facts ?? []).flatMap(f => (f.at === at ? [read(f.value)] : [])),
+      ),
+    )
+  const once = (served: readonly (readonly (string | undefined)[])[], value: string) =>
+    served.filter(vs => vs.includes(value)).length === 1
   const { facts } = t
   return (
     b.facts.length === facts.length &&
@@ -661,9 +703,31 @@ function answeredAlike(
       if (x.at !== y.at) return false
       if (x.value === y.value) return true
       if (x.reads === 'literal' || y.reads === 'literal') return false
-      const named = to.get(x.value) === y.value || (x.reads === 'text' && y.reads === 'text')
-      return named && servedOnce(x) && servedOnce(y)
+      const whole = readings(x.at, v => v)
+      if (!once(whole, x.value) || !once(whole, y.value)) return false
+      if (to.get(x.value) === y.value) return true
+      if (x.reads !== 'text' || y.reads !== 'text') return false
+      if (isInstant(x.value) && isInstant(y.value)) return true
+      const [xs, ys] = [wordsOf(x.value), wordsOf(y.value)]
+      return (
+        xs.gaps === ys.gaps &&
+        xs.words.every((v, j) => {
+          const w = ys.words[j]!
+          if (v === w) return true
+          const served = readings(x.at, text => wordsOf(text).words[j])
+          const varies = served.some(vs => vs.some(o => o !== undefined && o !== v && o !== w))
+          return once(served, v) && once(served, w) && (to.get(v) === w || varies)
+        })
+      )
     })
+  )
+}
+
+/** The write sends or was answered one of `objects`. */
+function namesAny(w: SetupWrite, objects: ReadonlySet<string>): boolean {
+  const texts = [...w.op.atoms, ...(w.answer.facts ?? [])].map(x => x.value)
+  return [...texts, ...w.served.map(([, v]) => v)].some(
+    text => objects.has(text) || wordsOf(text).words.some(word => objects.has(word)),
   )
 }
 
@@ -671,7 +735,8 @@ function answeredAlike(
  * Aligned at the first exchange that minted a renamed object, both runs' setups are the same requests by the same
  * actors, the objects renamed. A write only one run sends voids the twin, before the mint (raising a default limit) as
  * after it (raising the fresh object's own). Only the run that opens the round may send more before its mint: those
- * writes precede every run, so they are in force for all of them. Each pair must be answered alike too.
+ * writes precede every run, so they are in force for all of them, unless one names a run's own object (a pool of shifts
+ * provisioned up front, each with its own capacity). Each pair must be answered alike too.
  */
 function setupsDiverge(
   { opens: burstOpens, writes: burst }: RunSetup,
@@ -691,6 +756,9 @@ function setupsDiverge(
     )
   const lead = minted(burst, 0) - minted(twin, 1)
   if ((lead > 0 && !burstOpens) || (lead < 0 && !twinOpens)) return true
+  const objects = new Set(renamed.flat())
+  const ahead = lead > 0 ? burst.slice(0, lead) : twin.slice(0, -lead)
+  if (ahead.some(w => namesAny(w, objects))) return true
   const [bs, ts] = [burst.slice(Math.max(0, lead)), twin.slice(Math.max(0, -lead))]
   const same = (b: SetupWrite, t: SetupWrite) =>
     b.whole &&

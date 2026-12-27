@@ -359,6 +359,57 @@ describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
     assertConfirmed(...rounds(state(1, 1), state(2, 2), state(3, 3), [1, 2, 3]))
   })
 
+  // R3-05 review of pmr-a7d6293f7688: the answered state sits beside an identity, or in a value the leaf walk skips.
+  test('FP 4h: a text that names the shift also states another capacity', () => {
+    const located = (s: string, seats: number) =>
+      answered(s, {}, { status: 303, location: `/shifts/${s}?seats=${seats}` })
+    const summed = (s: string, seats: number) => answered(s, { summary: `${s}: ${seats} seats` })
+    for (const f of [located, summed]) {
+      assertUncovered(...rounds(f(S1, 1), f(S2, 1), f(S3, 2)))
+      assertConfirmed(...rounds(f(S1, 1), f(S2, 1), f(S3, 1)))
+    }
+    const more = (s: string, q: string) => answered(s, { url: `/shifts/${s}?${q}` })
+    assertUncovered(...rounds(more(S1, 'seats=1'), more(S2, 'seats=1'), more(S3, 'seats=1&open=1')))
+  })
+
+  test('FP 4i: a null or an empty container states another limit', () => {
+    const states: readonly (readonly [object, object])[] = [
+      [{}, { limit: null }],
+      [{ limits: {} }, { limits: null }],
+      [{ only: [] }, { only: {} }],
+    ]
+    for (const [one, two] of states) {
+      assertUncovered(...rounds(answered(S1, one), answered(S2, one), answered(S3, two)))
+      assertConfirmed(...rounds(answered(S1, one), answered(S2, one), answered(S3, one)))
+    }
+  })
+
+  test('FP 4j: the opening run provisioned every shift, the burst shift with a larger capacity', () => {
+    const claim = (id: string): Setup => ({ path: '/shifts/claim-next', body: {}, res: { id } })
+    const pool = (seats: number): Setup => ({
+      path: '/shifts/bulk',
+      body: { shifts: [S1, S2, S3].map(ref => ({ ref, seats: ref === S3 ? seats : 1 })) },
+      res: { ok: true },
+    })
+    assertUncovered(
+      AL_FIRST(S1, [pool(2), claim(S1)]),
+      BO_FIRST(S2, [claim(S2)]),
+      BURST(S3, [claim(S3)]),
+    )
+  })
+
+  test('FP 4k: two served plans are no per-run codes when the other twin reuses the burst shift', () => {
+    const reset = { path: `/shifts/${S3}/reset`, body: {}, res: { ok: true } }
+    const run = (plan: string) =>
+      [
+        AL_FIRST(S1, answered(S1, { plan: 'single' })),
+        BURST(S3, answered(S3, { plan })),
+        BO_FIRST(S3, [reset]),
+      ] as const
+    assertUncovered(...run('shared'))
+    assertConfirmed(...run('single'))
+  })
+
   test('FP 4c: another actor created the burst shift', () => {
     assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, [{ ...create(S3), actor: 'owner' }]))
   })
