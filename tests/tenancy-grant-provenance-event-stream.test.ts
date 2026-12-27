@@ -128,6 +128,63 @@ describe('the response leaf plane of an event stream', () => {
     assert.equal(minting(frame({ id: DOC }) + 'data: [DONE]\n\n'), null)
   })
 
+  /** The reader opens `stream`, the owner creates the record and seats `handle` on it, the reader reads it. */
+  const seated = (stream: string, handle: string) =>
+    veto([
+      port('greeting', 'prober', { responseText: stream }),
+      port('create', 'owner', {
+        role: 'anchor',
+        committedWrite: true,
+        responseText: frame({ id: DOC }),
+      }),
+      port('seat', 'owner', { committedWrite: true, requestText: `${DOC} member=${handle}` }),
+      probe,
+    ])
+
+  it('FP pin: a letter-only handle a stream names the reader by, seated by the owner, vetoes', () => {
+    for (const data of [
+      'Connected as teamworkspace',
+      'workspace=teamworkspace',
+      'teamworkspace',
+      '<b>teamworkspace</b>',
+      'update {"workspace":"teamworkspace"}',
+      '{"seen":true}{"workspace":"teamworkspace"}',
+    ])
+      assert.deepEqual(
+        seated(`data: ${data}\n\n`, 'teamworkspace'),
+        { kind: 'prober_identity_in_window_write', exchangeId: 'seat' },
+        data,
+      )
+  })
+
+  const escaped = '{"workspace":"ann\\u002Bops\\u0040acme.io"}'
+  const escapedStreams = [
+    escaped,
+    `{"seen":true}\ndata: ${escaped}`,
+    `{"seen":true}${escaped}`,
+    `update ${escaped}`,
+    escaped.slice(0, -1),
+  ].map(data => `data: ${data}\n\n`)
+
+  it('FP pin: a mailbox spelled with JSON escapes in event data that is no single document vetoes', () => {
+    for (const stream of escapedStreams)
+      assert.deepEqual(
+        seated(stream, 'ann+ops@acme.io'),
+        { kind: 'prober_identity_in_window_write', exchangeId: 'seat' },
+        stream,
+      )
+  })
+
+  it('TP twin: the owner seating another mailbox than the escaped one a stream named raises no veto', () => {
+    for (const stream of escapedStreams)
+      assert.equal(seated(stream, 'bob+ops@acme.io'), null, stream)
+  })
+
+  it('TP twin: the owner seating a handle no stream named raises no veto', () => {
+    for (const data of ['Connected to notifications', 'workspace=teamworkspace'])
+      assert.equal(seated(`data: ${data}\n\n`, 'headquarters'), null, data)
+  })
+
   it('reads the other two leaf vetoes off a stream too', () => {
     const seat = 'usr_7Hk2Pw9Zr4'
     const me = port('me', 'prober', { responseText: frame({ id: seat }) })

@@ -1,8 +1,8 @@
 /**
  * @kernel
- * recall-7568e8449c: a plain word of an unstructured event-stream greeting (`Connected to notifications`) was read as an
- * identity value issued to the reader, so an owner record that happened to hold the same word vetoed a real cross-tenant
- * read. Free-text words name nobody; ids, mailboxes, JSON leaves and event ids in a stream still do.
+ * A value an event stream issues to the reader stays the reader's identity, whatever text holds it. recall-7568e8449c read
+ * the plain words of a greeting (`Connected to notifications`) as nobody's identity; P0s pmr-8a74d66a94b7, f9d09656e2 and
+ * 1529a69b1b showed that a word's shape cannot tell it from a letter-only handle, so a shared word now vetoes (fail closed).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -58,17 +58,20 @@ const assertVetoed = (stream: string, contact: string): void => {
 }
 
 describe('plain words of an unstructured event stream', () => {
-  it('confirms the read when the owner record only shares a word of the greeting', () => {
+  it('rejects when the owner record shares a word of the greeting, and confirms when it does not', () => {
     for (const [stream, word] of [
       [plain('Connected to notifications'), 'notifications'],
       [plain('Authentication accepted'), 'Authentication'],
-      [plain('CONNECTED'), 'CONNECTED'],
       [plain('AUTHENTICATION accepted'), 'AUTHENTICATION'],
       ['data: Connected\ndata: to notifications.\n\n', 'notifications'],
     ] as const) {
-      const v = verdict(stream, word)
+      assertVetoed(stream, word)
+      const v = verdict(stream, 'headquarters')
       assert.equal(v.confirmed, true, `${stream}: ${v.reason}`)
     }
+    // Below the identifier floor a shared word is no identity in any plane.
+    const short = verdict(plain('CONNECTED'), 'CONNECTED')
+    assert.equal(short.confirmed, true, short.reason)
   })
 
   it('rejects when the greeting names an id or mailbox the owner record holds', () => {

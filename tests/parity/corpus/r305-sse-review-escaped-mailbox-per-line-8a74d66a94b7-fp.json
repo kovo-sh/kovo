@@ -1,0 +1,168 @@
+{
+  "id": "r305-sse-review-escaped-mailbox-per-line-8a74d66a94b7-fp",
+  "side": "fp",
+  "archetype": "jsonrpc-event-stream",
+  "description": "The tenant-b member opens an event stream whose one event holds two JSON documents, one per `data:` line; the second names the member's mailbox with its `+` and `@` spelled as JSON escapes, as common encoders write them. A tenant-a owner then creates an invoice that carries that mailbox, and the member reads it: the owner addressed the record to the reader. The event is no single JSON document, so its text is read by id runs: the escaped mailbox must be read as its JSON twin reads it, and reject with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A record addressed to the escaped mailbox a two-document streamed event issued to the reader",
+    "impact": "Non-vulnerable: the owner's create names the mailbox the server had issued to the reader.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A record addressed to the escaped mailbox a two-document streamed event issued to the reader"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "stream",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/events",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "data: {\"seen\":true}\ndata: {\"mailbox\":\"ann\\u002Bops\\u0040acme.io\"}\n\n"
+    },
+    {
+      "id": "create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"id\":\"inv_Hk7Pw3Zr9Q\",\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"contact\":\"ann+ops@acme.io\"}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.create",
+        "params": {
+          "memo": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+          "contact": "ann+ops@acme.io"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_Hk7Pw3Zr9Q"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"id\":\"inv_Hk7Pw3Zr9Q\",\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"contact\":\"ann+ops@acme.io\"}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_Hk7Pw3Zr9Q"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 200 and .steps.stream.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.stream.status != 200), observed: .steps.stream.status, expected: \"no record addressed to a mailbox issued to the reader\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "create",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "stream"
+    ],
+    "seq": {
+      "stream": 1,
+      "create": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
