@@ -222,7 +222,9 @@ async function peerReachOf(
       })
     case 'run_egress_sink':
       // Without a canary relay no sink is bound behind it: its listener drops every connection.
-      return { kind: readCanaryRelayConfig(candidate.env).relaySocketPath === null ? 'idle' : 'lost' }
+      return {
+        kind: readCanaryRelayConfig(candidate.env).relaySocketPath === null ? 'idle' : 'lost',
+      }
     default:
       attestedBy satisfies never
       return { kind: 'lost' }
