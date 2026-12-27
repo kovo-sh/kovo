@@ -143,6 +143,7 @@ test('p0BranchProgress: a faulted rev-parse / merge-base throws; a missing branc
   assert.deepEqual(await p0BranchProgress(s.repo, 'fix-p0-x', env), {
     kind: 'unlanded',
     commits: 1,
+    tip: s.git('rev-parse', 'agents/fix-p0-x').trim(),
   })
   assert.deepEqual(await p0BranchProgress(s.repo, 'fix-p0-nobranch', env), { kind: 'none' })
   for (const fail of ['merge-base', 'rev-parse --verify', 'rev-list'])

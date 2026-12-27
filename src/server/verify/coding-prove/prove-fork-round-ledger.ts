@@ -27,6 +27,7 @@ import type {
   ProveRoleWitnessPort,
 } from './prove-host-ports.ts'
 import type { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
+import type { ProveTwinRun, ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 
 /** The fork role one `kovo.prove({ twins })` twin rides: a race burst / serial twin, or a prerequisite sibling. */
 export type TwinForkRole = 'race_parallel' | 'race_serial' | 'twin_sibling'
@@ -145,6 +146,25 @@ export const UNREAD_FORK_SESSION: ForkHopSession = Object.freeze({
 })
 
 /**
+ * The round's whole-round race replay. `demanded`: a race was met on the round's own fork after it had sent requests, so
+ * the runner replays the round. `replaying`: this round is that replay; its script runs once per race twin
+ * (`prove-twin-race.ts` `runRaceTwinPasses`), `pass` is the running one (`null`: between passes) and `runs` the twins so far.
+ */
+export type RaceTwinReplay =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'demanded' }
+  | {
+      readonly kind: 'replaying'
+      pass: {
+        readonly index: number
+        readonly universe: ProveTwinUniverse
+        /** The snapshot port over the pass's own fork (`runTwinForks`). */
+        readonly db: ProveDbSnapshotPort
+      } | null
+      readonly runs: ProveTwinRun[]
+    }
+
+/**
  * The round's fork ledger (`RoundState.fork`): the universe its wire is committed to, and which recorded exchanges
  * dialed a fork. A round that enters a fork runs its WHOLE wire on forks: the entry must precede the round's first
  * exchange, and once used, no hop of the round (a later script hop, a host settlement replay or cleanup) dials the live
@@ -162,6 +182,8 @@ export interface RoundForkLedger {
   boot: 'by_need' | 'independent_only'
   /** The entropy of every fork the lab served this round, in checkout order. */
   readonly served: CheckedOutForkEntropy[]
+  /** The round's whole-round race replay ({@link RaceTwinReplay}). */
+  raceTwins: RaceTwinReplay
   /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
   readonly sentinels: ForkSentinelLedger
 }
@@ -174,6 +196,7 @@ export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger =
   canonicalDemanded: false,
   boot: 'by_need',
   served: [],
+  raceTwins: { kind: 'none' },
   sentinels: newForkSentinelLedger(),
 })
 

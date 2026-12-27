@@ -6,8 +6,8 @@
  *     production coordinator (`startPostLoopReview` -> `startTier2JudgedPass`). Only the attorney (the external model
  *     edge) is scripted. The deadline is the CLI's own mechanism: a wake-armed `RunHardStop` caps the session deadline.
  *     An operator cancel before the deadline, and a superseded session, still skip Phase 2.
- * (b) The host's own grant-window taint of one sealed attempt reaches an `explore_unproved` read only when a grant of it
- *     touches that read; a kernel-attested grant veto, and a grant naming the read's actor or object, still abstain.
+ * (b) A grant recorded elsewhere in the run pollutes a sealed round only when it touches the round's actor or object; one
+ *     inside the round's own window always does.
  */
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
@@ -40,9 +40,7 @@ import { Store } from '../src/server/store.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   NO_RUN_AUTHORITY,
-  authorityTaintReaches,
   SEALED_GRANT_BEFORE_PROBE,
-  sealedAuthorityTaintOf,
   statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -266,7 +264,7 @@ describe('(a) Phase 2 runs when Phase 1 stopped on its deadline', () => {
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
-// (b) Grant-window taint scoped to the reads it touches
+// (b) A run-wide grant pollutes only the round it touches
 // ---------------------------------------------------------------------------------------------------------------------
 
 const APP = 'http://127.0.0.1:4420'
@@ -295,12 +293,9 @@ function kx(
   }
 }
 
-/** A sealed attempt of another round: `member_b` read note 1; `grant` landed in its window (no anchor). */
-function attemptWith(
-  grant: KisFact,
-  reasonCode: string | null,
-  reason = '',
-): KernelInputSnapshotV1 {
+/** A sealed round: `member_a` served project 7, `member_a2` refused it; `grant` landed in its window or earlier in the run. */
+function roundWith(grant: KisFact, landed: 'in_window' | 'run_wide'): KernelInputSnapshotV1 {
+  const reasonCode = 'missing_role_restriction_premise'
   return {
     schemaVersion: 1,
     oracle: 'intra_tenant_rbac',
@@ -308,29 +303,23 @@ function attemptWith(
     outcome: 'rejected',
     reasonCode,
     failedStage: null,
-    facts: [kx('probe', 'member_b', 'GET', '/api/notes/1', 200, { id: 1 }), grant],
+    facts: [
+      kx('probe', 'member_a', 'GET', '/api/projects/7', 200, { id: 7 }),
+      kx('peer', 'member_a2', 'GET', '/api/projects/7', 403),
+      grant,
+    ],
     personas: [],
-    claims: { probe: 'probe', anonControls: [], controls: [], transcript: null },
+    claims: {
+      probe: 'probe',
+      anonControls: [],
+      controls: ['peer'],
+      transcript: null,
+      ...(landed === 'run_wide' ? { priorRunGrants: [grant.exchangeId] } : {}),
+    },
     canaries: [],
     policyPremise: null,
-    verdict: {
-      confirmed: false,
-      reasonCode,
-      rejectedBy: reasonCode,
-      reason: reason || (reasonCode ?? ''),
-    },
+    verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason: reasonCode },
   }
-}
-
-/** An unstamped `explore_unproved` read (raw broker rows): `member_a` served project 7, `member_a2` refused it. */
-const EXPLORE: KernelInputSnapshotV1 = {
-  ...attemptWith(kx('unused', 'x', 'GET', '/', 200), null),
-  oracle: 'explore_unproved',
-  facts: [
-    kx('x-probe', 'member_a', 'GET', '/api/projects/7', 200, { id: 7 }),
-    kx('x-peer', 'member_a2', 'GET', '/api/projects/7', 403),
-  ],
-  claims: { probe: 'x-probe', anonControls: [], controls: ['x-peer'], transcript: null },
 }
 
 const share = (
@@ -345,75 +334,43 @@ const share = (
     isShareOrGrantMutation: true,
     ...extra,
   })
-
-function reaches(attempt: KernelInputSnapshotV1): boolean {
-  const taint = sealedAuthorityTaintOf(attempt)
-  return taint !== null && authorityTaintReaches(taint, EXPLORE)
-}
+const codeOf = (s: KernelInputSnapshotV1) => statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
 
 describe('(b) sealed_grant_before_probe stays scoped to what a grant touches', () => {
-  test('a window grant on another object and another principal never taints an unrelated explore read', () => {
-    const unrelated = attemptWith(
-      share('g', 'owner_b', '/api/notes/1/shares', { to: 'member_b' }),
-      null,
-    )
-    // The attempt's own capsule still abstains on its own window grant.
-    assert.equal(statePollutionOf(unrelated, NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE)
-    assert.equal(sealedAuthorityTaintOf(unrelated)?.code, SEALED_GRANT_BEFORE_PROBE)
-    assert.equal(reaches(unrelated), false)
+  test('a grant on another object and another principal pollutes only the round whose window it landed in', () => {
+    const unrelated = share('g', 'owner_b', '/api/notes/1/shares', { to: 'member_b' })
+    assert.equal(codeOf(roundWith(unrelated, 'in_window')), SEALED_GRANT_BEFORE_PROBE)
+    assert.equal(codeOf(roundWith(unrelated, 'run_wide')), null)
   })
 
-  test('an unrelated non-grant write taints nothing', () => {
-    const note = kx(
-      'w',
-      'owner_b',
-      'POST',
-      '/api/notes',
-      201,
-      { id: 9 },
-      { requestBody: { title: 't' } },
-    )
-    assert.equal(sealedAuthorityTaintOf(attemptWith(note, null)), null)
+  test('an unrelated non-grant write pollutes nothing', () => {
+    const sent = { requestBody: { title: 't' } }
+    const note = kx('w', 'owner_b', 'POST', '/api/notes', 201, { id: 9 }, sent)
+    for (const landed of ['in_window', 'run_wide'] as const)
+      assert.equal(codeOf(roundWith(note, landed)), null, landed)
   })
 
-  test('a window grant touching the explore actor or object still abstains', () => {
+  test('a run-wide grant touching the actor or the object still abstains', () => {
     const cases: ReadonlyArray<readonly [string, KisFact]> = [
       [
         'names the probed object',
         share('g', 'owner_a', '/api/projects/7/shares', { to: 'member_c' }),
       ],
       ['names the actor', share('g', 'owner_b', '/api/teams/3/members', { member: 'member_a' })],
-      [
-        'names the peer whose denial is credited',
-        share('g', 'owner_b', '/api/teams/3/members', { member: 'member_a2' }),
-      ],
-      ['sent by the actor itself', share('g', 'member_a', '/api/teams/3/join', { team: 3 })],
-      [
-        'a cut response may name anyone',
-        share(
-          'g',
-          'owner_b',
-          '/api/teams/3/members',
-          { to: 'member_c' },
-          {
-            responseHeaders: { [BROKER_CUT_MARK_HEADER]: '1' },
-          },
-        ),
-      ],
     ]
-    for (const [name, grant] of cases) {
-      const attempt = attemptWith(grant, null)
-      assert.equal(sealedAuthorityTaintOf(attempt)?.code, SEALED_GRANT_BEFORE_PROBE, name)
-      assert.equal(reaches(attempt), true, name)
-    }
-  })
-
-  test('a kernel-attested grant veto still taints every unstamped explore read of the run', () => {
-    const cited = attemptWith(
-      share('g', 'owner_b', '/api/notes/1/shares', { to: 'member_b' }),
-      'intervening_share_or_grant',
-      'share/grant g',
+    for (const [name, grant] of cases)
+      assert.equal(codeOf(roundWith(grant, 'run_wide')), SEALED_GRANT_BEFORE_PROBE, name)
+    const joined = share('g', 'member_a', '/api/teams/3/join', { team: 3 })
+    const cut = share(
+      'g',
+      'owner_b',
+      '/api/teams/3/members',
+      { to: 'member_c' },
+      {
+        responseHeaders: { [BROKER_CUT_MARK_HEADER]: '1' },
+      },
     )
-    assert.equal(reaches(cited), true)
+    for (const grant of [joined, cut])
+      assert.equal(codeOf(roundWith(grant, 'in_window')), SEALED_GRANT_BEFORE_PROBE, grant.path)
   })
 })

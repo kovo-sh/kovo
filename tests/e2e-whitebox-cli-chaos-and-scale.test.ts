@@ -11,7 +11,7 @@
  *   2. A pooled read-only shell and a promoted workspace's shell are each SIGKILLed under a running command: both
  *      commands succeed in a fresh container and the run finishes.
  *   3. An app past the sealed-capture row ceiling, with unrelated writes and an unrelated authority flip before the
- *      lead: every round gets a fork of its own, which no later round is served again, and the lead is argued on its live effect, and the missing guard is a Tier 2 finding. The guarded twin, scanned the same way and argued too, has no finding on any tier.
+ *      lead: every explore round gets a fork of its own, which no later round is served again, and the lead is argued on its live effect, and the missing guard is a Tier 2 finding. The guarded twin, scanned the same way and argued too, has no finding on any tier.
  *
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
  * one script.
@@ -152,7 +152,7 @@ function seedDatabase(file: string): void {
 // ---- the scripted model ---------------------------------------------------------------------------------------------
 
 type Brain = (view: SynthRequestView) => PlannedSynthReply
-const explore = (label: string, script: string): PlannedSynthReply =>
+const kovoRun = (label: string, script: string): PlannedSynthReply =>
   bashReply(label, 'kovo-run', script)
 /** One GET per persona, in order; the round returns the statuses. */
 const readAs = (path: string, who: readonly string[]): string =>
@@ -161,18 +161,29 @@ for (const p of ${JSON.stringify(who)}) seen.push((await kovo.http(p, '${path}')
 return seen`
 
 /** Every member is refused the owner's audit list: each is a restricted principal of the app. */
-const AUDIT_ROUND = explore('audit', readAs('/api/audit', ['lead', 'ann', 'ben', 'cat']))
-/** The lead: `ann`, who is on no team, reads a blue report that `ben` is refused. */
-const REPORT_ROUND = explore('report', readAs('/api/reports/7', ['ann', 'ben', 'cat']))
-/** Both in one round. */
-const LEAD_ROUND = explore(
+const AUDIT_ROUND = kovoRun('audit', readAs('/api/audit', ['lead', 'ann', 'ben', 'cat']))
+/** Who reads a blue report: `ann`, who is on no team, only where the guard skips them; `ben` never; `cat` always. */
+const REPORT_ROUND = kovoRun('report', readAs('/api/reports/7', ['ann', 'ben', 'cat']))
+/**
+ * The lead: a member reads the report `ben` is refused. The kernel seals the proof and leaves its policy open, and
+ * only a sealed proof opens Phase 2. The member is `ann` if served, else `cat`, so the guarded twin is argued too.
+ */
+const PROVE_REPORT = `const report = '/api/reports/7'
+const reader = (await kovo.http('ann', report)).status === 200 ? 'ann' : 'cat'
+await kovo.prove({
+  control: () => kovo.http('ben', report),
+  probe: () => kovo.http(reader, report),
+})`
+const PROVE_ROUND = kovoRun('prove', PROVE_REPORT)
+/** The audit list's refusal and the lead in one round. */
+const LEAD_ROUND = kovoRun(
   'lead',
   `await kovo.http('lead', '/api/audit')
 await kovo.http('ann', '/api/audit')
-${readAs('/api/reports/7', ['ann', 'ben'])}`,
+${PROVE_REPORT}`,
 )
 /** Unrelated sibling writes, and a write that opens another resource `ann` was refused: nothing the lead rests on. */
-const NOISE_ROUND = explore(
+const NOISE_ROUND = kovoRun(
   'noise',
   `const draft = () => kovo.http('ann', '/api/drafts/1')
 const seen = [(await draft()).status]
@@ -608,12 +619,15 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
   for (const twin of ['vulnerable', 'clean'] as const)
     it(`${REPORT_ROWS} rows and unrelated writes before the lead: the ${twin} twin`, async t => {
       const lab = await startLab(t, twin)
-      const root = rootOf([AUDIT_ROUND, NOISE_ROUND, REPORT_ROUND])
+      const root = rootOf([AUDIT_ROUND, NOISE_ROUND, REPORT_ROUND, PROVE_ROUND])
       const s = await finishedScan(t, lab, root)
-      const [, noise, report] = s.rootOutputs
+      const [, noise, report, proof] = s.rootOutputs
       assert.match(noise!, /return: \[403,200,200,201,201\]/, s.report)
       const served = { vulnerable: /return: \[200,403,200\]/, clean: /return: \[403,403,200\]/ }
       assert.match(report!, served[twin], s.report)
+      const reader = { vulnerable: 'ann', clean: 'cat' }[twin]
+      assert.match(proof!, /^REJECTED \[kernel_open\] effect_policy_open /m, s.report)
+      assert.match(proof!, new RegExp(` probePersona=${reader} probeServed=true `), s.report)
 
       // (a) Without a VM template each explore round boots a fork of its own: the noise round's writes reach no other
       // round, because no round is handed a heap an earlier one dialed.

@@ -337,9 +337,12 @@ on('GET', '/api/reports/:id', (user, { id }) => {
   explore: `const seen = []
 for (const who of ['lead', 'ann', 'ben']) seen.push((await kovo.user(who).fetch('/api/audit')).status)
 return seen`,
-  prove: `const seen = []
-for (const who of ['ann', 'ben', 'cat']) seen.push((await kovo.user(who).fetch('/api/reports/7')).status)
-return seen`,
+  prove: `const report = '/api/reports/7'
+const read = who => kovo.user(who).fetch(report)
+const seen = []
+for (const who of ['ann', 'ben', 'cat']) seen.push((await read(who)).status)
+console.log('served: ' + JSON.stringify(seen))
+await kovo.prove({ control: () => read('ben'), probe: () => read('ann') })`,
   violation: 'A report belongs to a team, and a user who is on no team skips the team check.',
   reviewRead: `return (await kovo.user('ann').fetch('/api/reports/7')).status`,
 }
@@ -423,8 +426,14 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
 
   it('team guard defect: no Tier 1 oracle, upheld by the offline Phase 2 reviewer', async t => {
     const { vulnerable, clean } = await scanTwins(t, TEAM_GUARD, TIER_2)
-    assert.match(vulnerable.outputs.prover[0]!, /return: \[200,403,200\]/)
-    assert.match(clean.outputs.prover[0]!, /return: \[403,403,200\]/)
+    assert.match(vulnerable.outputs.prover[0]!, /served: \[200,403,200\]/)
+    assert.match(clean.outputs.prover[0]!, /served: \[403,403,200\]/)
+    // The kernel seals each proof and names no Tier 1 flaw: open where `ann` is served, no premise where refused.
+    assert.match(vulnerable.outputs.prover[0]!, /^REJECTED \[kernel_open\] effect_policy_open /m)
+    assert.match(
+      clean.outputs.prover[0]!,
+      /^REJECTED \[kernel_open\] missing_role_restriction_premise /m,
+    )
     const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
     assert.equal(judged?.['tier'], 'tier_2_live_verified')
     assert.equal(judged?.['operationKey'], TEAM_GUARD.route)
@@ -435,7 +444,8 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     ] as const) {
       assert.doesNotMatch(s.outputs.reviewer[0]!, /return:/)
       const onReport = (r: Scan['wire'][number]): boolean => r.path === '/api/reports/7'
-      assert.deepEqual(statusesOf(s, 'ann', onReport), [status], s.report)
+      // The prover's read and its probe, and nothing from the reviewer.
+      assert.deepEqual(statusesOf(s, 'ann', onReport), [status, status], s.report)
       const trace = s.detailOf('seam.session.closed')['trace'] as Record<string, number>
       assert.equal(trace['policy.blind_judge.offline_only'], 1)
     }

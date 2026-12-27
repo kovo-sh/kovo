@@ -51,7 +51,8 @@ export function remoteJobEndExit(end: RemoteJobEnd): number {
 
 /**
  * Why an observation produced no usable verdict (`remote`: origin refused / could not be reached for a landing push;
- * `stranded`: the job ran but its result never came back, RESULT_STRANDED_EXIT).
+ * `stranded`: the job ran but its result never came back, RESULT_STRANDED_EXIT; `unplaced`: no node took a remote-only
+ * gate, so nothing ran on any head).
  */
 export type InfraFault =
   | 'setup'
@@ -61,6 +62,7 @@ export type InfraFault =
   | 'no_verdict'
   | 'remote'
   | 'stranded'
+  | 'unplaced'
 
 export type InfraVerdict<T> =
   | { readonly kind: 'conclusive'; readonly value: T }
@@ -388,13 +390,20 @@ export function reviewOutcome(r: KernelReviewResult): MergeOutcome {
   }
 }
 
+/** `host` of a remote-only gate whose placement was attempted and that no headless node took: no gate process started. */
+export const NO_HEADLESS_NODE = 'no-headless-node'
+
 /**
  * A gate's wire result (`deps.gate` / makeDefaultGate / the speculative wrapper: `{ ok, unavailable?, fault? }`) ->
- * outcome. `unavailable` (exit 75, a kill, an unreachable host: gateOutcome) is an infra fault whatever `ok` says.
+ * outcome. `unavailable` (exit 75, a kill, an unreachable host: gateOutcome) is an infra fault whatever `ok` says;
+ * on NO_HEADLESS_NODE it is `unplaced`, the pool's fault and no head's.
  */
 export function gateResultOutcome(g: Readonly<Record<string, unknown>>): MergeOutcome {
   if (g.unavailable === true)
-    return faultOutcome('setup', typeof g.fault === 'string' ? g.fault : '')
+    return faultOutcome(
+      g.host === NO_HEADLESS_NODE ? 'unplaced' : 'setup',
+      typeof g.fault === 'string' ? g.fault : '',
+    )
   return g.ok === true ? { kind: 'pass' } : { kind: 'violation', note: '' }
 }
 
@@ -408,8 +417,8 @@ export type FaultKind = InfraFault | 'push_protection'
  * What a fault means to every consumer (queue verdictPatch, recall sweeper patchFor, landing publisher, kernel-review
  * CLI). `content`: a rejection of the change itself -> violation (spends attempts, never re-queued for free).
  * `head`: retriable infra fault observed on the ticket's own head run -> re-queued free but charged to the head's
- * RETRY_BUDGET. `environment`: retriable fault of the shared environment (origin outage) -> re-queued, never charged
- * to one head (landings halt on the ledgered incident until origin recovers).
+ * RETRY_BUDGET. `environment`: retriable fault of the shared environment (origin outage: landings halt on the ledgered
+ * incident until it recovers; a pool that placed no gate) -> re-queued, never charged to one head.
  */
 export type FaultClass = 'content' | 'head' | 'environment'
 
@@ -419,6 +428,7 @@ export function faultClass(kind: FaultKind): FaultClass {
     case 'push_protection':
       return 'content'
     case 'remote':
+    case 'unplaced':
       return 'environment'
     case 'setup':
     case 'spawn':
@@ -440,6 +450,7 @@ const FAULT_KINDS: ReadonlySet<string> = new Set<FaultKind>([
   'no_verdict',
   'stranded',
   'remote',
+  'unplaced',
   'push_protection',
 ])
 const isFaultKind = (v: unknown): v is FaultKind => typeof v === 'string' && FAULT_KINDS.has(v)

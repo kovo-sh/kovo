@@ -132,15 +132,10 @@ describe('a typed 2xx refusal of the same object by a peer the wire ranks above 
   const probe = send('member_a', payroll(9), GQL_SERVED)
   const typed = gqlRefusal('FORBIDDEN')
 
-  test('it opens the explore floor of the thin wire, and its clean twin does not', () => {
+  test('it opens the peer-denial floor of the thin wire, and its clean twin does not', () => {
     const settle = (body: unknown): string => {
       const { snapshot } = roundOf(send('member_b', payroll(9), body), probe)
-      const explore = {
-        ...snapshot,
-        oracle: 'explore_unproved',
-        claims: { ...snapshot.claims, controls: ['x0'] },
-      }
-      const settled = thinWireEffectOf(explore, WIRE_ONLY)
+      const settled = thinWireEffectOf(snapshot, WIRE_ONLY)
       return settled.kind === 'refused' ? settled.reason : settled.kind
     }
     assert.equal(settle(typed), 'live_effect')

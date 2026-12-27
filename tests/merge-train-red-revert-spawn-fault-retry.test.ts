@@ -100,6 +100,7 @@ test('attemptRedRevert: a merge-batch spawn fault is an INFRA_RETRY, and the ret
       git('update-ref', 'refs/heads/main', tip, red)
       return { verdict: 'reported', status: 'MERGED', sha: tip, note: '' }
     },
+    clearProvenLock: async () => assert.fail('no rowless landing here'),
     landingWait: {
       budgetMs: 0,
       pollMs: 1,

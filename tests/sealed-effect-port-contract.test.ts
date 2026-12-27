@@ -1,6 +1,6 @@
 /**
  * The DB / OS sensor port contract against the real SQLite `Store`: which sealed facts upgrade or veto a wire witness
- * (and which never may), the fact store's round trip, and the explore intake's lead + `seam.lead.*` counters.
+ * (and which never may), the fact store's round trip, and the `seam.lead.*` counters of a settlement.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -18,10 +18,6 @@ import {
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
-  type ExploreExchangeRow,
-  selectUnprovedExploreLeads,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
-import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -29,7 +25,6 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
-import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const PROBE = 'probe-1'
 type Mutation = Extract<SealedDbEffectFact, { kind: 'db_row_mutation' }>
@@ -72,7 +67,7 @@ const disclosure: SealedEffectWitness = {
   kind: 'disclosure',
   probeExchangeId: PROBE,
   bearing: { kind: 'principal', mint: 'counterparty' },
-  leafCount: 3,
+  carrier: { kind: 'decoded_leaves', leafCount: 3 },
 }
 const WITNESSES = [served, delta, disclosure]
 const INDECISIVE = [
@@ -150,6 +145,14 @@ test('several facts on one probe: a mutation outranks a no-op, and a no-op stand
   assert.equal(standingDbEffect([]), null)
 })
 
+test('the sensor plane is the row bracket alone, at compile time and at rest', async t => {
+  // @ts-expect-error no sensor writes another plane
+  const other = mutation({ plane: 'os_runtime' })
+  const { storage, run } = await approvedRun(t)
+  assert.throws(() => storage.sealedEffectFacts.record(run.id, other), /CHECK constraint/)
+  assert.deepEqual(storage.sealedEffectFacts.listForProbe(run.id, PROBE), [])
+})
+
 async function approvedRun(t: TestContext) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-sealed-effect-'))
@@ -193,42 +196,6 @@ test('the fact store round-trips, scopes by run and probe, and refuses conflicts
   // A damaged row throws: it is never read as "no fact".
   storage.client.exec("UPDATE sealed_effect_facts SET changed_columns_json = '[]'")
   assert.throws(() => repo.settle(run.id, served), /malformed/)
-})
-
-test('explore intake: the denied-peer hit admits, its public and self-route twins never do', () => {
-  let n = 0
-  const ex = (
-    persona: string | null,
-    status: number,
-    pathAndQuery: string,
-  ): ExploreExchangeRow => ({
-    id: `bx-${++n}`,
-    origin: ORIGIN,
-    finalOrigin: ORIGIN,
-    method: 'GET',
-    pathAndQuery,
-    personaHandle: persona,
-    status,
-  })
-  const { leads, drops } = selectUnprovedExploreLeads({
-    rows: wireSummariesOf([
-      ex('admin_a', 200, '/api/admin/users'),
-      ex('member_a', 403, '/api/admin/users'),
-      ex('member_a', 200, '/api/orgs/7/billing?tab=1#top'),
-      ex('member_b', 403, '/api/orgs/7/billing'),
-      ex('member_a', 200, '/api/news'),
-      ex(null, 200, '/api/news'),
-    ]),
-    attempted: [],
-    confirmed: [],
-  })
-  assert.equal(leads.length, 1)
-  const [lead] = leads
-  assert.equal(lead!.operationKey, 'GET /api/orgs/:id/billing')
-  assert.equal(lead!.admitClass, 'explore_unproved')
-  assert.equal(lead!.probeExchangeId, 'bx-3')
-  assert.deepEqual(lead!.witnesses, [{ kind: 'explore_served_2xx', exchangeIds: ['bx-3', 'bx-4'] }])
-  assert.deepEqual(Object.fromEntries(drops), { no_denial_witness: 1, operation_anon_2xx: 1 })
 })
 
 test('lead settlement counts evaluated / admitted, and unreadable only for a damaged capsule', async t => {

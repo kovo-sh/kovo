@@ -678,6 +678,8 @@ if [[ -n "$CLEAR_RED_LOCK_IF" ]]; then
     echo "merge-stream: notice — main-red.lock ${pinned_ident%% *} is not the pinned lock ${CLEAR_RED_LOCK_IF}; not waived" >&2
   fi
 elif (( CLEAR_RED_LOCK == 1 )); then WAIVED_RED_LOCK="$(red_lock_identity)"; fi
+# The PASS that clears a red lock must prove the base green: the diff's own selection may never reach the red tests.
+[[ -z "$WAIVED_RED_LOCK" ]] || FORCE_FULL_GATE=1
 red_lock_waived() { [[ -n "$WAIVED_RED_LOCK" && "$(red_lock_identity)" == "$WAIVED_RED_LOCK" ]]; }
 # red_lock_clear_waived: compare-and-clear of exactly the waived lock (atomic, via the ownership primitive).
 red_lock_clear_waived() {

@@ -472,9 +472,10 @@ function compactMemo(path: string, warn: MemoWarn): void {
   )
 }
 
-/** Record a KERNEL_REVIEW_PASS; only a concrete `Reviewed-by:` review is memoized. */
+/** Record a KERNEL_REVIEW_PASS; only a concrete `Reviewed-by:` review of exactly `reviewedHead` is memoized. */
 export function recordKernelReviewPass(
   ctx: MemoCtx,
+  reviewedHead: string,
   now: () => Date = () => new Date(),
   warn: MemoWarn = stderrWarn,
   review: KernelReviewMemoPass = { pass: 'full' },
@@ -482,6 +483,8 @@ export function recordKernelReviewPass(
 ): MemoRecordResult {
   const fp = kernelDiffFingerprint(ctx)
   if (!fp.ok) return { kind: 'skipped', reason: fp.reason }
+  if (fp.headSha !== reviewedHead)
+    return { kind: 'skipped', reason: `head moved past the reviewed ${reviewedHead}` }
   const reviewerId = latestReviewedBy(gitIn(ctx.repoRoot, ctx.spawnSync), fp.mergeBase, fp.headSha)
   if (!reviewerId) return { kind: 'skipped', reason: 'no Reviewed-by trailer in range' }
   if (review.pass === 'delta' && review.range !== `${review.priorFullReviewHead}..${fp.headSha}`)

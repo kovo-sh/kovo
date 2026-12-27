@@ -13,11 +13,8 @@ import type { StoredStep } from '../../kernel/causal/effects/observational-quoti
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
-import type {
-  KisConservationTwin,
-  KisScenarioCapsule,
-  KisScenarioSnapshotV1,
-} from './kis-extended-capsules.ts'
+import type { KisConservationTwin } from './kis-conservation-capsule.ts'
+import type { KisScenarioCapsule, KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
 import { type ArmSender, recordedSenderOf } from './kis-arm-sender.ts'
 import type { KisHostGapSnapshotV1 } from './kis-host-gap-capsule.ts'
 import type {
@@ -125,6 +122,9 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
     mutations: t.mutations.map(m.wire),
     after: m.wire(t.after),
     ...(t.afterConfirm === undefined ? {} : { afterConfirm: m.wire(t.afterConfirm) }),
+    ...(t.binding?.kind === 'own_object'
+      ? { binding: { ...t.binding, setup: m.wire(t.binding.setup) } }
+      : {}),
   })
   const { serialTwin, concurrentBurst, transcript } = c.input
   return {

@@ -131,7 +131,7 @@ export async function p0TrainPresence(
  */
 export type P0BranchProgress =
   | { readonly kind: 'none' }
-  | { readonly kind: 'unlanded'; readonly commits: number }
+  | { readonly kind: 'unlanded'; readonly commits: number; readonly tip: string }
   | { readonly kind: 'landed'; readonly sha: string }
 
 export async function p0BranchProgress(
@@ -156,7 +156,7 @@ export async function p0BranchProgress(
   if (fork === null) return { kind: 'none' }
   const count = gitOut(repo, ['rev-list', '--count', `${fork}..${branch}`], process.env)
   const commits = Number(count.trim())
-  if (commits > 0) return { kind: 'unlanded', commits }
+  if (commits > 0) return { kind: 'unlanded', commits, tip }
   const tickets = await streamTickets(stream, env)
   return tickets.some(e => e.state === 'landed' && e.sha === tip)
     ? { kind: 'landed', sha: tip }

@@ -79,7 +79,8 @@ in rolling groups as slots free up (binary bisect over a group's passers if that
 
   --base <ref>          branch to fast-forward (default: main)
   --remote-gate <mode>  auto (pool node, local fallback) | force (remote only) | off (local only)
-  --clear-red-lock      allow running while main-red.lock exists; removed after a PASS landing
+  --clear-red-lock      allow running while main-red.lock exists; removed after a PASS landing on which every test and
+                        check the lock names passes (else RED_LOCK_KEPT)
   --clear-red-lock-if <lockId>
                         as --clear-red-lock, but only for the lock with this id (red-revert; rl-<24 hex>, or the
                         sha256 of a legacy id-less lock): a same-writer rewrite keeps the id and stays waived; any

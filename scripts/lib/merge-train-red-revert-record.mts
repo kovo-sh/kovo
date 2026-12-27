@@ -102,6 +102,10 @@ export type RedRevertRecord =
       readonly retryAt: string
     } & Failure<InfraRetryReason>)
 
+/** The bounded exponential backoff before infra retry `attempt` + 1 (also the owed red-lock proof's). */
+export const infraBackoffMs = (attempt: number) =>
+  Math.min(RED_REVERT_RETRY_BASE_MS * 2 ** (attempt - 1), RED_REVERT_RETRY_MAX_MS)
+
 const short = (sha: string) => sha.slice(0, 8)
 
 /** The last attempted lock's record (null when none / unreadable: --status shows `-`). */
@@ -183,8 +187,7 @@ export function failedRecord(
     return { ...base, outcome: 'FAIL_CLOSED', reason, detail, culprit }
   const attempt =
     prev?.lockKey === base.lockKey && prev.outcome === 'INFRA_RETRY' ? prev.attempt + 1 : 1
-  const delayMs = Math.min(RED_REVERT_RETRY_BASE_MS * 2 ** (attempt - 1), RED_REVERT_RETRY_MAX_MS)
-  const retryAt = new Date(Date.parse(failedAt) + delayMs).toISOString()
+  const retryAt = new Date(Date.parse(failedAt) + infraBackoffMs(attempt)).toISOString()
   return { ...base, outcome: 'INFRA_RETRY', reason, detail, culprit, attempt, retryAt }
 }
 

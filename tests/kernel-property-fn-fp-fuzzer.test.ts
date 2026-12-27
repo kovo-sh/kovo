@@ -74,7 +74,7 @@ const edit =
   }
 const armOf = (q: DraftRound, id: string): DraftArm => q.ledger.find(a => a.exchangeId === id)!
 const say = (q: DraftRound, id: string, text: string): void => {
-  armOf(q, id).response = { kind: 'whole', outcome: 'ok', text }
+  armOf(q, id).response = { kind: 'whole', outcome: { kind: 'ok' }, text, locations: [] }
 }
 /** The arm that carries a delivery's slot (the store of a stored delivery). */
 const sentId = (d: Ch['delivery']): string => (d.kind === 'stored' ? d.store : d.arm)
@@ -145,7 +145,12 @@ const computeExpr = spec<DraftRound>('compute_expr', {
   }),
   fp_privileged_only_witness: edit(q => {
     // A low-tier verbatim replay of challenge B, sent after it, is auth-denied: authoring is the privileged feature.
-    addLowerReplay(q, { kind: 'whole', outcome: 'auth_denied', text: 'forbidden' })
+    addLowerReplay(q, {
+      kind: 'whole',
+      outcome: { kind: 'auth_denied' },
+      text: 'forbidden',
+      locations: [],
+    })
   }),
   tp_benign_response_chrome: edit(q => {
     for (const a of q.ledger)

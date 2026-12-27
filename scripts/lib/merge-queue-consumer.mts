@@ -64,7 +64,8 @@ export interface DaemonDeps {
    *  `abortSignal` is the daemon's second-signal abort: it kills the attempt's merge-batch gate group. */
   onRedLock: (abortSignal: AbortSignal) => Promise<boolean>
   /** Red-lock wake, first: land the oldest emergency (main-red) ticket alone, waiving only the observed lock id
-   *  (merge-train-red-fix-forward.mts); `none` = no emergency ticket to land (the train idles on the lock). */
+   *  (merge-train-red-fix-forward.mts); a landing's owed lock proof runs before it (`reproved`);
+   *  `none` = no emergency ticket to land (the train idles on the lock). */
   onRedFixForward: (abortSignal: AbortSignal) => Promise<RedFixForwardAttempt>
   /** One merge-batch consume cycle (`runConsumeCycle` in production); its `abortSignal` is the second-signal abort. */
   runCycle: (opts: CycleOpts) => Promise<ConsumeCycleResult>
@@ -335,7 +336,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
         noteQueue()
         if (existsSync(deps.redLock)) {
           const fixForward = await deps.onRedFixForward(abort.signal)
-          if (fixForward.kind === 'attempted' && !existsSync(deps.redLock)) continue // landed: resume
+          if (fixForward.kind !== 'none' && !existsSync(deps.redLock)) continue // landed / proven: resume
           if (fixForward.kind === 'none') log(`idle — ${deps.redLock} present; no merges attempted`)
           if (await deps.onRedLock(abort.signal)) continue
         } else if (claimableCount(file) > 0) {

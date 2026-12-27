@@ -291,11 +291,11 @@ const HTTP_METHODS: ReadonlySet<string> = new Set(METHODS)
  * Oracle, class and HTTP-method names in the code of `source` (comments are not code). An identifier or a whole literal
  * matches in any casing; inside longer text only a snake_case name does, so prompt prose ("cross-tenant") stays legal.
  */
-function oracleSpecificNamesIn(source: string): string[] {
+function oracleSpecificNamesIn(source: string, names = ORACLE_CLASS_NAMES): string[] {
   const found: string[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) {
-      if (ORACLE_CLASS_NAMES.has(snakeOf(node.text))) found.push(node.text)
+      if (names.has(snakeOf(node.text))) found.push(node.text)
     } else if (
       ts.isStringLiteralLike(node) ||
       ts.isTemplateHead(node) ||
@@ -303,10 +303,10 @@ function oracleSpecificNamesIn(source: string): string[] {
       ts.isRegularExpressionLiteral(node)
     ) {
       const { text } = node
-      if (ORACLE_CLASS_NAMES.has(snakeOf(text)) || HTTP_METHODS.has(text)) found.push(text)
+      if (names.has(snakeOf(text)) || HTTP_METHODS.has(text)) found.push(text)
       else
         for (const [token] of text.matchAll(/[a-z0-9]+(?:_[a-z0-9]+)+/g))
-          if (ORACLE_CLASS_NAMES.has(token)) found.push(token)
+          if (names.has(token)) found.push(token)
     }
     ts.forEachChild(node, visit)
   }
@@ -314,21 +314,43 @@ function oracleSpecificNamesIn(source: string): string[] {
   return found
 }
 
-const TIER3_SOURCES = ['case-file.ts', 'tier3-verdict-mint.ts'].map(name => ({
-  name,
-  source: readFileSync(
-    new URL(`../src/server/verify/policy-corroboration/${name}`, import.meta.url),
-    'utf8',
-  ),
-}))
+const CORROBORATION_DIR = new URL('../src/server/verify/policy-corroboration/', import.meta.url)
+/** Every file of the directory, so a new one is guarded the day it lands. */
+const CORROBORATION_SOURCES = readdirSync(CORROBORATION_DIR)
+  .filter(name => name.endsWith('.ts'))
+  .map(name => ({ name, source: readFileSync(new URL(name, CORROBORATION_DIR), 'utf8') }))
+/** What the reviewer reads and what mints its verdict: held to every name, the homonyms below included. */
+const TIER3_FILES = ['case-file.ts', 'tier3-verdict-mint.ts']
 
-test('Tier 3 stays oracle-agnostic: the case file and the mint name no oracle, class or HTTP method', () => {
+/**
+ * Registry names that are also the word of a host type or of the language: the declared persona pairings and terminal
+ * contracts, `Boolean`, `Promise.race`, the `redirect` outcome, a `markup` body and a `disclosure` effect.
+ */
+const HOMONYMS: ReadonlySet<string> = new Set([
+  ...ORACLE_SPEC_REGISTRY.flatMap(spec => (spec.kind === 'route' ? [spec.personas] : [])),
+  ...DEFAULT_ORACLE_SPEC_REGISTRY.list().map(spec => spec.terminalContract),
+  ...['boolean', 'race', 'redirect', 'markup', 'disclosure'],
+])
+const UNAMBIGUOUS_NAMES: ReadonlySet<string> = new Set(
+  [...ORACLE_CLASS_NAMES].filter(name => !HOMONYMS.has(name)),
+)
+const namesGuardedIn = (file: string): ReadonlySet<string> =>
+  TIER3_FILES.includes(file) ? ORACLE_CLASS_NAMES : UNAMBIGUOUS_NAMES
+
+/** The one documented debt (`DefectContract`), until each sub-oracle has its own `oracles/*.route.ts` row. */
+const debtOf = (file: string): readonly string[] =>
+  file === 'verdict-facts-shared.ts' ? ['protocol_state'] : []
+
+test('corroboration stays oracle-agnostic: no file of the directory names an oracle, class or HTTP method', () => {
   assert.deepEqual([...FACT_SCOPES].sort(), ['access_control', 'not_access_control'])
-  for (const { name, source } of TIER3_SOURCES)
+  const files = CORROBORATION_SOURCES.map(({ name }) => name)
+  for (const name of [...TIER3_FILES, 'thin-wire-effect.ts', 'wire-public-serving.ts'])
+    assert.ok(files.includes(name), name)
+  for (const { name, source } of CORROBORATION_SOURCES)
     assert.deepEqual(
-      oracleSpecificNamesIn(source),
-      [],
-      `${name} must branch on FactScope only: fix the shared standard, never one oracle, class or method`,
+      [...new Set(oracleSpecificNamesIn(source, namesGuardedIn(name)))],
+      debtOf(name),
+      `${name} must branch on FactScope and the route rows only, never on one oracle, class or method`,
     )
 })
 
@@ -350,16 +372,21 @@ test('the oracle-agnostic guard catches an injected per-oracle branch and accept
     ],
     [`if (/^intra_tenant_rbac/.test(oracle)) review()`, ['intra_tenant_rbac']],
   ]
-  for (const { name, source } of TIER3_SOURCES)
+  for (const { name, source } of CORROBORATION_SOURCES) {
+    const names = namesGuardedIn(name)
+    const standing = oracleSpecificNamesIn(source, names)
     for (const [branch, expected] of branches)
       assert.deepEqual(
-        oracleSpecificNamesIn(`${source}\n${branch}`),
-        expected,
+        oracleSpecificNamesIn(`${source}\n${branch}`, names),
+        [...standing, ...expected],
         `${name} + ${branch}`,
       )
+  }
   // The name set is the registries', so every registered oracle is caught without a list to maintain here.
   for (const { canonicalName } of ORACLE_SPEC_REGISTRY)
-    assert.deepEqual(oracleSpecificNamesIn(`if (oracle === '${canonicalName}') review()`), [
-      canonicalName,
-    ])
+    for (const names of [ORACLE_CLASS_NAMES, UNAMBIGUOUS_NAMES])
+      assert.deepEqual(
+        oracleSpecificNamesIn(`if (oracle === '${canonicalName}') review()`, names),
+        [canonicalName],
+      )
 })

@@ -618,7 +618,10 @@ function failureBody(result: Extract<PreEnqueueResult, { ok: false }>): string {
   ].join('\n')
 }
 
-export function preEnqueueWarmBuildInfo(job: PreEnqueueJob, repoRoot: string): string | null {
+export function preEnqueueWarmBuildInfo(
+  job: Pick<PreEnqueueJob, 'localWorktree'>,
+  repoRoot: string,
+): string | null {
   const local = job.localWorktree && join(job.localWorktree, LOCAL_BUILDINFO)
   if (local && existsSync(local)) return local
   const shared = join(repoRoot, LOCAL_BUILDINFO)

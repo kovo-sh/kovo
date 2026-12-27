@@ -13,8 +13,9 @@
  *      `criticalOnly: 'emergency'`). Every non-emergency ticket stays queued behind the lock;
  *   3. lands it through the normal gate with the red-revert's lock-waiving child (merge-train-red-revert-landing.mts
  *      `runWaivingMergeBatch`: `merge-batch.mjs <branch> --pin <branch>=<sha> --clear-red-lock-if <token>`), so
- *      merge-batch waives and clears only the lock it observed — a lock another writer stamped meanwhile has a new id
- *      and blocks it — and gates exactly the claimed sha: a push to the branch after the head check never lands under
+ *      merge-batch waives only the lock it observed (and clears it only once all it names passes on the landed base:
+ *      main-red-lock-proof.mts; an unrelated landing keeps the lock) — a lock another writer stamped meanwhile has a
+ *      new id and blocks it — and gates exactly the claimed sha: a push to the branch after the head check never lands under
  *      the waived lock (a claimed sha no longer on the branch: MISSING naming the new head, nothing gated). A reported
  *      row of another head than the claim (or a MERGED tip without it) never lands the ticket: `head_moved`;
  *   4. settles the claim through the shared verdict classifier (merge-train-queue.mjs `applyBatchResults`). A gate
@@ -23,14 +24,17 @@
  *      re-gate it every wake. A gate the stop signal killed before any verdict returns the claim unsettled; any other
  *      gate that named no verdict settles as an infra fault (merge-infra-verdict `runFaultRow`): a gate child that never
  *      spawned is an environment fault (re-queued, never charged). A child that left no row first has the base read,
- *      as the red-revert lane does (`observeBase`): the ticket head on `<base>` is MERGED (its lock id cleared), an
- *      unreadable base returns the claim uncharged, and only an absent head is a head fault (RETRY_BUDGET).
+ *      as the red-revert lane does (`observeBase`): the ticket head on `<base>` is MERGED (its lock id cleared once
+ *      what it names passes there), an unreadable base returns the claim uncharged, and only an absent head is a head
+ *      fault (RETRY_BUDGET).
  *   5. the lane boundary: anything that throws between the claim and its settlement (a `QUEUE_LOCK_BUSY` settle, a
  *      git fault) releases the claim (queue CAS: in_flight -> queued only) and records `outcome=fault`, so the
  *      emergency ticket is never stranded in_flight under the daemon's live pid (merge-train-critical-lane `laneFault`).
  *      When that release throws too (the queue flock still busy), the claim is ledgered as `stranded` in the record and
  *      the next attempt releases it first (only while the queue still names that exact claim), so an owned claim that
  *      no dead-pid reclaim will ever free is never left behind.
+ * Before any claim, a landing whose lock proof ended without a verdict is proven again (`reproveLanding`): its ticket is
+ * settled, so no other wake would ever clear the lock of a main that is green.
  * One `RED_FIX_FORWARD branch=… lock=… outcome=…` line per attempt; the last attempt is ledgered in
  * `<gate state>/red-fix-forward.json` and reported by `merge-queue-daemon.mjs --status`.
  */
@@ -38,11 +42,12 @@ import { join } from 'node:path'
 import { writeFileAtomic } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import {
+  type RedLock,
   ciHealMayWaiveRedLock,
-  clearRedLockById,
   isRedLockToken,
   readRedLock,
 } from './main-red-lock-ownership.mts'
+import { pendingRedLockProof } from './main-red-lock-proof.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever, runFaultRow } from './merge-infra-verdict.mts'
 import { rowHeadMismatch } from './merge-batch-pin.mts'
@@ -57,11 +62,13 @@ import {
 } from './merge-train-queue.mjs'
 import {
   type BaseObservation,
+  type ClearProvenLock,
   type MergeBatchRow,
   type WaivedGate,
   observeBase,
   runWaivingMergeBatch,
 } from './merge-train-red-revert-landing.mts'
+import { provenLockClear } from './merge-train-red-revert.mts'
 
 export const RED_FIX_FORWARD_RECORD_FILE = 'red-fix-forward.json'
 const RED_FIX_FORWARD_RECORD_SCHEMA = 'kovo.merge-train.red-fix-forward/v1'
@@ -79,6 +86,8 @@ export interface RedFixForwardDeps {
   readonly acquireLock: () => { release(): void } | null
   /** Land `branch` pinned to the claimed `sha` through the normal gate, waiving only the lock whose id is `lockToken`. */
   readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<WaivedGate>
+  /** The clear of a landing whose gate child left no verdict or whose proof is owed (else merge-batch's own step clears). */
+  readonly clearProvenLock: ClearProvenLock
   /** The daemon's stop abort: a gate it killed before any verdict leaves the claim unsettled. */
   readonly abortSignal: AbortSignal
   readonly log: (line: string) => void
@@ -134,6 +143,8 @@ export type RedFixForwardAttempt =
         | 'flock_busy'
         | 'stranded_release_failed'
     }
+  /** An earlier landing's owed proof passed: the lock is cleared. */
+  | { readonly kind: 'reproved' }
   | { readonly kind: 'attempted'; readonly record: RedFixForwardRecord }
 
 const short = (s: string) => s.slice(0, 12)
@@ -227,14 +238,15 @@ function applyRow(
  * A gate child that left no verdict row (killed after it pushed, OOM, `INVALID_SUMMARY`) says nothing about the base,
  * so the base is read (merge-train-red-revert-landing.mts `observeBase`, as the red-revert lane does): the ticket head
  * on `<base>` is a landing (MERGED, and the validated lock id is cleared as merge-batch's post-landing step would
- * have); an unreadable base returns the claim uncharged (fail closed as unknown, never a head fault); absent: null.
+ * have: only once what it names passes there); an unreadable base returns the claim uncharged (fail closed as unknown,
+ * never a head fault); absent: null.
  */
-function settleUnreported(
+async function settleUnreported(
   d: RedFixForwardDeps,
   claim: Claim,
   gate: { readonly status: string },
   lockToken: string,
-): Settled | null {
+): Promise<Settled | null> {
   const seen: BaseObservation = observeBase(d.repo, d.base, d.push, claim.sha)
   d.log(
     `RED_FIX_FORWARD_LANDING_OBSERVED branch=${claim.branch} sha=${short(claim.sha)} status=${gate.status} ` +
@@ -243,7 +255,7 @@ function settleUnreported(
   )
   switch (seen.kind) {
     case 'landed': {
-      if (clearRedLockById(d.lockFile, lockToken))
+      if (await d.clearProvenLock(cur => cur.token === lockToken, seen.landedSha))
         d.log(`RED_FIX_FORWARD_LOCK_CLEARED branch=${claim.branch}`)
       const note = `${gate.status} left no verdict; ${seen.ref} contains it`
       const row = { branch: claim.branch, status: MERGE_STATUS.MERGED, sha: seen.landedSha, note }
@@ -322,14 +334,19 @@ function settleOtherHead(d: RedFixForwardDeps, claim: Claim, row: MergeBatchRow)
 }
 
 /** Settle the one claim from the gate's verdict (shared classifier); MAIN_RED fails it (see the module doc). */
-function settleGate(d: RedFixForwardDeps, claim: Claim, gate: Gate, lockToken: string): Settled {
+async function settleGate(
+  d: RedFixForwardDeps,
+  claim: Claim,
+  gate: Gate,
+  lockToken: string,
+): Promise<Settled> {
   if (gate.kind === 'reported') {
     const other = settleOtherHead(d, claim, gate.row)
     if (other) return other
   }
   if (gate.kind === 'unreported') {
     // Even a gate the stop signal killed may have pushed first: read the base before releasing the claim.
-    const observed = settleUnreported(d, claim, gate, lockToken)
+    const observed = await settleUnreported(d, claim, gate, lockToken)
     if (observed) return observed
   }
   if (gate.kind !== 'reported' && d.abortSignal.aborted) {
@@ -486,6 +503,36 @@ async function landOne(
 }
 
 /**
+ * Run the proof an earlier landing still owes for `lock` (main-red-lock-proof.mts), once its backoff passed, on the
+ * current tip of the base ref that holds the landing; whether it cleared the lock. A fault is logged and leaves the
+ * proof owed: it never blocks the fix-forward lane behind it.
+ */
+async function reproveLanding(d: RedFixForwardDeps, lock: RedLock): Promise<boolean> {
+  try {
+    const owed = pendingRedLockProof(d.lockFile, lock)
+    if (!owed || d.abortSignal.aborted || Date.parse(d.now()) < Date.parse(owed.retryAt))
+      return false
+    const flock = d.acquireLock()
+    if (!flock) return false
+    try {
+      const seen = observeBase(d.repo, d.base, d.push, owed.sha)
+      const tip = seen.kind === 'landed' ? readRef(d.repo, seen.ref) : null
+      d.log(
+        `RED_LOCK_REPROVE lock=${lock.token} landed=${short(owed.sha)} attempt=${owed.attempt + 1} ` +
+          `observed=${seen.kind} tip=${tip ? short(shaOf(tip)) || '-' : '-'}`,
+      )
+      if (tip?.kind !== 'sha') return false
+      return await d.clearProvenLock(cur => cur.ino === lock.ino && cur.text === lock.text, tip.sha)
+    } finally {
+      flock.release()
+    }
+  } catch (err) {
+    d.log(`RED_LOCK_REPROVE_FAILED lock=${lock.token} ${errText(err)}`)
+    return false
+  }
+}
+
+/**
  * One red fix-forward attempt for the current `main-red.lock`: the oldest queued emergency ticket, claimed alone,
  * landed through the gate with the observed lock id waived. `none`: nothing to attempt (or the flock is busy).
  */
@@ -495,6 +542,7 @@ export async function attemptRedFixForward(d: RedFixForwardDeps): Promise<RedFix
     return { kind: 'none', reason: 'stranded_release_failed' }
   const lock = readRedLock(d.lockFile)
   if (!lock) return { kind: 'none', reason: 'no_lock' }
+  if (await reproveLanding(d, lock)) return { kind: 'reproved' }
   if (!criticalClaimable(d.queueFile, 'emergency'))
     return { kind: 'none', reason: 'no_emergency_ticket' }
   if (!isRedLockToken(lock.token) || !ciHealMayWaiveRedLock(lock)) {
@@ -576,6 +624,7 @@ export function defaultRedFixForwardDeps(
     acquireLock: io.acquireLock,
     runMergeBatch: (branch, sha, lockToken) =>
       runWaivingMergeBatch(gateOpts, branch, sha, lockToken),
+    clearProvenLock: provenLockClear(opts, io),
     abortSignal: io.abortSignal,
     log: io.log,
     now: () => new Date().toISOString(),

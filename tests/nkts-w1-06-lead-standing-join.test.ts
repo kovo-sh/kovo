@@ -206,7 +206,7 @@ test('Tier 3: a kernel-reject row falls with its lead; a board-lead row never do
   assert.deepEqual(h.surfaces(), { tier2: [], tier3: ['/board', '/kept'], internal: 0 })
 })
 
-test('Tier 3: a row reviewed from an unproved explore lead falls with that lead too', async t => {
+test('Tier 3: a row an older build reviewed from an unproved explore lead still falls with that lead', async t => {
   const { storage, runId, surfaces } = await harness(t)
   const inputOf = (path: string): VerificationLeadInput => ({
     ...{ runId, origin: ORIGIN, method: 'GET', pathTemplate: path, operationKey: `GET ${path}` },
@@ -218,10 +218,7 @@ test('Tier 3: a row reviewed from an unproved explore lead falls with that lead 
       inputOf(path),
     )
     const verdict = mintSourceEvidence(
-      {
-        ...{ intakeSource: 'explore_wire', wireWitness: null },
-        ...{ probeExchangeId: 'x-probe', exchangeIds: ['x-probe', 'x-refused'] },
-      },
+      { intakeSource: 'board_lead', wireWitness: null },
       'The handler never checks the owner.',
     )
     const row = storage.recordSourceEvidencedFinding(
@@ -231,8 +228,13 @@ test('Tier 3: a row reviewed from an unproved explore lead falls with that lead 
       'test-model',
       () => false,
     )
-    assert.ok(row.intakeSource === 'explore_wire')
-    assert.deepEqual(row.leadStanding, { kind: 'standing' })
+    // Nothing mints this source any more; a store of an older build still holds it.
+    storage.client
+      .prepare("UPDATE source_evidenced_findings SET intake_source = 'explore_wire' WHERE id = ?")
+      .run(row.id)
+    const stored = storage.listSourceEvidencedFindingsForRun(runId).find(f => f.id === row.id)
+    assert.ok(stored?.intakeSource === 'explore_wire')
+    assert.deepEqual(stored.leadStanding, { kind: 'standing' })
   }
   assert.deepEqual(surfaces().tier3, ['/kept', '/proved', '/refuted'])
 

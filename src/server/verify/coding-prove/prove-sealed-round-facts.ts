@@ -11,6 +11,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import type { SetupStateChange } from '../../kernel/support/twin-state-binding.ts'
 import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type {
@@ -85,7 +86,12 @@ export type ProveTwinRole = 'parallel' | 'serial' | 'refusal' | 'omission' | 'co
  */
 export type ProveTwinUniverse =
   | { readonly kind: 'fork'; readonly forkId: string }
-  | { readonly kind: 'live_fresh_state'; readonly forkUnavailable: string }
+  | {
+      readonly kind: 'live_fresh_state'
+      readonly forkUnavailable: string
+      /** Whether the target is attested as never forkable, or merely never proved that it can fork. */
+      readonly attestation: 'permanently_unforkable' | 'unproven'
+    }
 
 /**
  * One twin the host ran in its own {@link ProveTwinUniverse}, as recorded exchange ids: its fresh-state setup (the setup
@@ -96,6 +102,8 @@ export interface ProveTwinRun {
   readonly role: ProveTwinRole
   readonly universe: ProveTwinUniverse
   readonly fresh: string
+  /** What the whole setup thunk changed in the twin's own fork's databases (`race` twins on forks only). */
+  readonly setupChange: SetupStateChange
   readonly before: string
   readonly prerequisite: string | null
   readonly arms: readonly string[]
@@ -389,18 +397,23 @@ export const unwitnessed = (f: SealedRoundFacts): boolean => f.witnesses.size ==
 export const witnessedOnly = (f: SealedRoundFacts, kind: ProveWitnessKind): boolean =>
   f.witnesses.size === 1 && f.witnesses.has(kind)
 
-export const minted = (f: SealedRoundFacts, ...kinds: readonly string[]): boolean =>
-  kinds.some(k => f.mintKinds.has(k))
+export const minted = (
+  f: Pick<SealedRoundFacts, 'mintKinds'>,
+  ...kinds: readonly string[]
+): boolean => kinds.some(k => f.mintKinds.has(k))
 
 /** The one browser-stack claim a cross-site recording makes, by what its page did. */
 export type CrossSiteClaim = 'socket' | 'sso_callback' | 'framed_click' | 'request'
+
+/** The facts {@link crossSiteClaimOf} reads (a round still running has them before it is sealed). */
+type CrossSiteClaimFacts = Pick<SealedRoundFacts, 'proveCalls' | 'crossSite' | 'mintKinds'>
 
 /**
  * The cross-site claim a round settles (`null`: none). Only a round with no `kovo.prove` call makes one: a marked probe is
  * a recorded exchange the script chose as its claim, and no cross-site page hop can be marked. A page opened under a
  * `browserExecNonce` delivers a script-execution payload, never an SSO callback.
  */
-export function crossSiteClaimOf(f: SealedRoundFacts): CrossSiteClaim | null {
+export function crossSiteClaimOf(f: CrossSiteClaimFacts): CrossSiteClaim | null {
   if (f.proveCalls > 0) return null
   switch (f.crossSite.kind) {
     case 'none':

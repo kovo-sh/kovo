@@ -4,8 +4,8 @@
  * the target teardown it waits for and the attorney are scripted.
  *   1. a slow target teardown spends none of the review wall;
  *   2. a review aborted during that teardown starts no pass, records the skip and leaves no pinned intake behind;
- *   3. no source-only case opens before every sealed effect settled, free lanes or not;
- *   4. a wall that ends mid-pass keeps the settled verdict, in the store and in the end event.
+ *   3. every sealed effect opens first, then independent source-only cases take free lanes beside a slow sealed review;
+ *   4. a wall that ends mid-pass, all four reviews open, keeps the settled verdict, in the store and in the end event.
  */
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
@@ -130,7 +130,7 @@ test('2. an abort during the teardown starts no pass and releases the pinned int
   assert.equal(run.eventsOf('seam.session.closed').length, 1)
 })
 
-test('3. four lanes, two sealed and two source-only cases: the sources open after both sealed settled', async t => {
+test('3. four lanes, two sealed and two source-only cases: the sources open beside a slow sealed review', async t => {
   const s = await closeScan(t)
   const sources = fourLeads(s)
   const argued: string[] = []
@@ -148,17 +148,19 @@ test('3. four lanes, two sealed and two source-only cases: the sources open afte
   run.release()
   while (run.eventsOf(TIER2_JUDGED_EVENT.leadAbstained).length === 0) await turns(1)
   await turns()
-  assert.equal(argued.length, 2, 'both sealed cases opened, and no source case took a free lane')
-  assert.ok(!argued.some(id => sources.includes(id)))
+  assert.equal(argued.length, 4, 'both source cases opened while the slow sealed review is open')
+  assert.ok(!argued.slice(0, 2).some(id => sources.includes(id)), 'both sealed cases opened first')
+  assert.deepEqual(argued.slice(2).sort(), [...sources].sort())
+  assert.deepEqual(run.eventsOf(TIER2_JUDGED_EVENT.settled), [], 'the slow review holds the pass')
   slow.resolve()
   await run.closed
-  assert.deepEqual(argued.slice(2).sort(), [...sources].sort())
+  assert.equal(argued.length, 4, 'no case is argued twice')
   const [settled] = run.eventsOf(TIER2_JUDGED_EVENT.settled)
   assert.equal(settled?.['argued'], 4)
   assert.equal(settled?.['wallExhausted'], 0)
 })
 
-test('4. a wall that ends mid-pass keeps the settled verdict and records its end once', async t => {
+test('4. a wall that ends mid-pass, all four reviews open, keeps the settled verdict and records its end once', async t => {
   const s = await closeScan(t)
   const sources = fourLeads(s)
   const argued: string[] = []
@@ -167,7 +169,7 @@ test('4. a wall that ends mid-pass keeps the settled verdict and records its end
     s.open(),
     judging(({ leadId }) => {
       argued.push(leadId)
-      // The first sealed review convicts; the other never answers, not even its signal.
+      // The first sealed review convicts; the other three never answer, not even its signal.
       return argued.length === 1 ? Promise.resolve(CONVICTS) : new Promise(() => undefined)
     }),
   )
@@ -176,8 +178,11 @@ test('4. a wall that ends mid-pass keeps the settled verdict and records its end
   const [started] = run.eventsOf(TIER2_JUDGED_EVENT.started)
   await run.clock.advance(Number(started?.['maxWallMs']))
   await run.closed
-  assert.equal(argued.length, 2)
-  assert.ok(!argued.some(id => sources.includes(id)), 'no source case opens past the wall')
+  assert.equal(argued.length, 4)
+  assert.ok(
+    !sources.includes(argued[0]!) && !sources.includes(argued[1]!),
+    'both sealed cases opened first',
+  )
   assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 1)
   assert.deepEqual(run.eventsOf(TIER2_JUDGED_EVENT.settled), [])
   const ends = run.eventsOf(TIER2_JUDGED_EVENT.failed)

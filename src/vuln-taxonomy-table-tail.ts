@@ -383,7 +383,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-352',
     cweFamily: ['CWE-352'],
     dedupeFamily: 'csrf',
-    reviewScope: 'access_control',
+    reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'SSO login CSRF',
     impact:

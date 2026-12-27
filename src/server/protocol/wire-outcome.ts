@@ -359,13 +359,16 @@ export const outcomeIsDeniedOrNotFound = (o: TypedOutcome): boolean =>
 /** Redirect of any kind (login bounce, canonicalization, other). */
 export const outcomeIsRedirect = (o: TypedOutcome): boolean => o.kind === 'redirect'
 
+/** The status of a method-rewriting `302` / `303` redirect (whatever its sink), or `null` for any other outcome. */
+export const methodRewritingRedirectStatus = (o: TypedOutcome): 302 | 303 | null =>
+  o.kind === 'redirect' && (o.status === 302 || o.status === 303) ? o.status : null
+
 /** Origin + resolved `Location` of a same-origin, non-login-sink `302` / `303` (the PRG / canonical-move frame). */
 function sameOriginBounce(
   ex: OutcomeExchange,
   o: TypedOutcome,
 ): { readonly origin: URL; readonly target: URL } | null {
-  if (o.kind !== 'redirect' || o.redirect === 'auth_sink' || (o.status !== 302 && o.status !== 303))
-    return null
+  if (methodRewritingRedirectStatus(o) === null || authDenialOf(o).kind === 'denied') return null
   const location = headerCI(ex.responseHeaders, 'location')
   if (!location || typeof ex.origin !== 'string') return null
   let origin: URL, target: URL

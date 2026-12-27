@@ -2,11 +2,8 @@
  * DJ-1 S1 Rung-1 (<1s, `$0`, no network) pins for the broadened Tier 2 lead intake (zero kernel edits):
  *   TP   a live authenticated 2xx probe blocked by a structural host block (`causal_write_unarmed`,
  *        `intervening_share_or_grant`, `missing_protocol_state_custody`, `collection_audience_unscoped`) admits as a
- *        `structural_block` lead; an explore-only low-privilege 2xx no prove round sealed admits as an
- *        `explore_unproved` lead when another persona is refused there and the actor was refused on a sibling route;
- *   TRAP `refuted`, `integrity`, and anonymous-public rows stay hard-dropped with an explicit drop reason, and an explore
- *        hit with no denial witness (an auth-gated self route only anonymous is refused on), a public route, or an
- *        already-sealed attempt never admits (0 FP).
+ *        `structural_block` lead;
+ *   TRAP `refuted`, `integrity`, and anonymous-public rows stay hard-dropped with an explicit drop reason (0 FP).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -15,15 +12,7 @@ import {
   isHardDropRejectClass,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
-import {
-  selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
-import {
-  createWireLeadAccumulator,
-  selectWireLeads,
-  type SealedKisRow,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -152,128 +141,4 @@ test('TRAP: refuted, integrity, and anonymous-public rows stay hard-dropped with
     row('den', 'intervening_share_or_grant', [{ id: 'den-prb', status: 403, persona: 'member_a' }]),
   ])
   assert.equal(refusedProbe.drops.get('probe_not_live_2xx'), 1)
-})
-
-let seq = 0
-const ex = (
-  persona: string | null,
-  status: number,
-  path: string,
-  extra: Partial<ExploreExchangeRow> = {},
-): ExploreExchangeRow => ({
-  id: `bx-${++seq}`,
-  origin: ORIGIN,
-  finalOrigin: ORIGIN,
-  method: 'GET',
-  pathAndQuery: path,
-  personaHandle: persona,
-  status,
-  ...extra,
-})
-
-/** The member is refused where the admin is served: a restricted principal (its sibling denial). */
-const restricted = (persona: string): ExploreExchangeRow[] => [
-  ex('admin_a', 200, '/api/admin/users'),
-  ex(persona, 403, '/api/admin/users'),
-]
-
-test('TP: explore-only low-priv 2xx where another persona is refused admits as explore_unproved', () => {
-  const rows = [
-    ...restricted('member_a'),
-    // Unproved hit: the restricted member is served an org's billing record another member is refused.
-    ex('member_a', 200, '/api/orgs/7/billing?tab=1'),
-    ex('member_b', 403, '/api/orgs/7/billing'),
-  ]
-  const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
-    attempted: [],
-    confirmed: [],
-  })
-  assert.deepEqual(
-    leads.map(l => l.operationKey),
-    ['GET /api/orgs/:id/billing'],
-  )
-  const [billing] = leads
-  assert.equal(billing!.admitClass, 'explore_unproved')
-  assert.equal(billing!.kisSnapshotId, null)
-  assert.equal(billing!.reasonCode, null)
-  // The probe and the other persona's same-operation refusal; the member's own sibling refusal only qualifies it.
-  assert.deepEqual(billing!.witnesses[0]!.kind, 'explore_served_2xx')
-  assert.equal(billing!.witnesses[0]!.exchangeIds.length, 2)
-  // The admin route itself: the admin was never refused anywhere (no restricted-principal witness).
-  assert.equal(drops.get('no_denial_witness'), 1)
-})
-
-test('TRAP (clean twin): an auth-gated self route and an owner-only tenant read never admit', () => {
-  const rows = [
-    // Every member is served its own profile; anonymous is refused (authentication, never authorization).
-    ex('member_a', 200, '/api/me'),
-    ex('member_b', 200, '/api/me'),
-    ex(null, 401, '/api/me'),
-    // Tenant A's owner reads its records; tenant B's member is refused (correct tenancy).
-    ex('member_a', 200, '/api/tenants/a/records'),
-    ex('member_b', 403, '/api/tenants/a/records'),
-  ]
-  const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
-    attempted: [],
-    confirmed: [],
-  })
-  assert.deepEqual(leads, [])
-  assert.deepEqual(Object.fromEntries(drops), { no_denial_witness: 2 })
-})
-
-test('TRAP: explore hits that are public, cross-origin, attempted, or confirmed never admit', () => {
-  const rows = [
-    ...restricted('member_a'),
-    ex('member_a', 200, '/api/public/news'),
-    ex(null, 200, '/api/public/news'),
-    ex('member_a', 200, '/api/redirected', { finalOrigin: 'http://127.0.0.1:9999' }),
-    ex('member_b', 403, '/api/redirected'),
-    ex('member_a', 200, '/api/orgs/3/members'),
-    ex('member_b', 403, '/api/orgs/3/members'),
-    ex('member_a', 200, '/api/orgs/4/keys'),
-    ex('member_b', 403, '/api/orgs/4/keys'),
-  ]
-  const acc = createWireLeadAccumulator()
-  acc.add(liveRow('att', 'causal_write_unarmed', '/api/orgs/5/members'))
-  assert.deepEqual(acc.attemptedOperations(), [
-    { origin: ORIGIN, operationKey: 'POST /api/orgs/:id/members', oracle: 'protocol_state' },
-  ])
-  const attempted = [
-    { origin: ORIGIN, operationKey: 'GET /api/orgs/:id/members', oracle: 'intra_tenant_rbac' },
-  ]
-  const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
-    attempted,
-    confirmed: [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys', vulnClass: 'bola' }],
-  })
-  assert.deepEqual(leads, [])
-  assert.deepEqual(Object.fromEntries(drops), {
-    operation_anon_2xx: 1,
-    no_denial_witness: 1,
-    operation_prove_attempted: 1,
-    operation_already_confirmed: 1,
-  })
-})
-
-test('explore intake persists every qualifying operation (no pre-persistence lead cap)', () => {
-  const rows = [
-    ...restricted('member_a'),
-    ...[1, 2, 3].flatMap(n => [
-      ex('member_a', 200, `/api/r${n}`),
-      ex('member_b', 403, `/api/r${n}`),
-    ]),
-  ]
-  const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
-    attempted: [],
-    confirmed: [],
-  })
-  assert.deepEqual(
-    leads.map(l => l.operationKey),
-    ['GET /api/r1', 'GET /api/r2', 'GET /api/r3'],
-  )
-  // Only the admin route (served to the admin alone, no sibling refusal of the admin) lacks a witness.
-  assert.deepEqual(Object.fromEntries(drops), { no_denial_witness: 1 })
 })

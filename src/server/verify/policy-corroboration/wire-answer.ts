@@ -6,7 +6,8 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
-import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import { decodeProtocolResponse, rpcEventStreamOf } from '../../protocol/operation-ir.ts'
+import type { ProtocolResponseInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import {
   foldOutcome,
@@ -78,6 +79,13 @@ export function emptyJsonRootOf(f: KisFact): 'container' | 'null_value' | null {
   return parsed.value === null ? 'null_value' : 'container'
 }
 
+const protocolResponseOf = (f: KisFact): ProtocolResponseInput => ({
+  status: f.status,
+  ...(f.responseHeaders ? { headers: f.responseHeaders } : {}),
+  ...(f.responseBody !== undefined ? { body: f.responseBody } : {}),
+  ...(f.responseJson !== undefined ? { json: f.responseJson } : {}),
+})
+
 /**
  * What the fact's reply served (`replyServingOf`). `data_free` is a 2xx whose decoded protocol envelope is a refusal or
  * an error with no data beside it (GraphQL `200` + `errors[]`): nothing was served. An untyped REST error body, and a REST record beside a refusal member (`{ id, error }`), stay
@@ -86,12 +94,7 @@ export function emptyJsonRootOf(f: KisFact): 'container' | 'null_value' | null {
  */
 export function servingOf(f: KisFact): ReplyServing {
   const decodedRequest = decodedRequestOf(f)
-  const decoded = decodeProtocolResponse(decodedRequest, {
-    status: f.status,
-    ...(f.responseHeaders ? { headers: f.responseHeaders } : {}),
-    ...(f.responseBody !== undefined ? { body: f.responseBody } : {}),
-    ...(f.responseJson !== undefined ? { json: f.responseJson } : {}),
-  })
+  const decoded = decodeProtocolResponse(decodedRequest, protocolResponseOf(f))
   const serving = replyServingOf(decoded)
   if (serving.kind !== 'data_free' || decoded.transport !== 'rest') return serving
   const refused = outcomeIsAuthDenial(foldOutcome(outcomeExchangeOf(f), { decodedRequest }))
@@ -99,6 +102,23 @@ export function servingOf(f: KisFact): ReplyServing {
 }
 
 export const isDataFreeRefusal = (f: KisFact): boolean => servingOf(f).kind === 'data_free'
+
+/**
+ * A whole binary-custody body that states a data-free refusal: one stray octet makes a JSON envelope binary, yet it still
+ * reads. A multiplexed codec also answers `error` for bytes it cannot read at all (an archive), so an `error` counts only
+ * when the body has a JSON or JSON-RPC event-stream reading. A cut body refuses nothing.
+ */
+export function isBinaryDataFreeRefusal(f: KisFact): boolean {
+  if (f.responseBinary?.truncated !== false || carriesBrokerCutMark(f.responseHeaders)) return false
+  const serving = servingOf(f)
+  if (serving.kind !== 'data_free') return false
+  return (
+    serving.outcome !== 'error' ||
+    f.responseJson !== undefined ||
+    parseJsonSafe(f.responseBody).ok ||
+    rpcEventStreamOf(decodedRequestOf(f), protocolResponseOf(f)).kind === 'reply'
+  )
+}
 
 /**
  * A whole-request `2xx` whose complete raw body is a clean typed GraphQL / tRPC / JSON-RPC `forbidden` envelope (the

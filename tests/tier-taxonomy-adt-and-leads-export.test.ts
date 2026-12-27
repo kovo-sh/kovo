@@ -1,10 +1,10 @@
 /**
  * dj-tier-taxonomy-v1 S1 (Rung 1, `<2s`, `$0`, zero internal mocks): the single exported tier ADT (`src/lead.ts`)
- * and its `leads.json` / Markdown projection. Real `selectWireLeads` / `selectUnprovedExploreLeads` leads, a real
+ * and its `leads.json` / Markdown projection. Real `selectWireLeads` leads, a real
  * `settleTier2Assessment` verdict, real `settleSourceEvidencedVerdict` verdicts and a real `Store` feed
  * `formatReviewedLeadsJson` + `buildReviewedLeadsAppendix`:
  *   - only reviewed rows export: Tier 2 Live Verified and Tier 3 Source-Evidenced (CI exit 0, never confirmed);
- *   - every unreviewed stored lead (sealed kernel reject, unproved explore) is absent and only counted as internal;
+ *   - every unreviewed stored lead (sealed kernel reject, an older build's unproved explore row) is absent and only counted as internal;
  *   - an operator-dismissed or out-of-scope Tier 3 row never exports;
  *   - redaction scrubs a stored secret from both `leads.json` and the Markdown appendix.
  */
@@ -34,10 +34,6 @@ import {
 import type { RedactionPolicy } from '../src/server/redact.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   LIVE_VERIFIED_EXPORTED_TIER as VERDICT_EXPORTED_TIER,
@@ -68,31 +64,15 @@ function kernelLeads(): readonly VerificationLead[] {
   return leads
 }
 
-/** One real unproved explore lead: a restricted member served a record another member is refused. */
-function exploreLead(): VerificationLead {
-  let seq = 0
-  const ex = (persona: string | null, status: number, path: string): ExploreExchangeRow => ({
-    id: `bx-${++seq}`,
-    origin: EXPLORE_ORIGIN,
-    finalOrigin: EXPLORE_ORIGIN,
-    method: 'GET',
-    pathAndQuery: path,
-    personaHandle: persona,
-    status,
-  })
-  const { leads } = selectUnprovedExploreLeads({
-    rows: [
-      ex('admin_a', 200, '/api/admin/users'),
-      ex('member_a', 403, '/api/admin/users'),
-      ex('member_a', 200, '/api/orgs/7/billing'),
-      ex('member_b', 403, '/api/orgs/7/billing'),
-    ],
-    attempted: [],
-    confirmed: [],
-  })
-  assert.equal(leads.length, 1)
-  assert.equal(leads[0]!.admitClass, 'explore_unproved')
-  return leads[0]!
+/** A row an older build stored for an exchange no round sealed (nothing admits one now): it stays an internal lead. */
+function exploreRow(runId: string): VerificationLeadInput {
+  return {
+    ...{ runId, origin: EXPLORE_ORIGIN, operationKey: 'GET /api/orgs/:id/billing' },
+    ...{ vulnClass: 'explore_unproved', oracle: 'explore_unproved', method: 'GET' },
+    ...{ pathTemplate: '/api/orgs/:id/billing', rejectCode: null, admitClass: 'explore_unproved' },
+    ...{ witnessKind: 'explore_served_2xx', exchangeIds: ['bx-3', 'bx-4'], kisSnapshotId: null },
+    missingFact: null,
+  }
 }
 
 /** The run-close lead -> `verification_leads` mapping (`run-session-leads.ts#leadRowInput`). */
@@ -198,9 +178,8 @@ test('exportedTierSpec: every tier label comes from the one ADT; only Tier 1 is 
 
 test('internalLeadCustodyOf: a sealed kernel-reject lead is kis_sealed; every missing predicate fails closed', () => {
   const [sealed] = kernelLeads()
-  assert.equal(sealed!.admitClass === 'explore_unproved', false)
   assert.equal(internalLeadCustodyOf(sealed!), 'kis_sealed')
-  assert.equal(internalLeadCustodyOf(exploreLead()), 'unsealed_explore')
+  assert.equal(internalLeadCustodyOf(exploreRow('run')), 'unsealed_explore')
   const base = {
     kisSnapshotId: 'kis-1',
     admitClass: 'premise_gap',
@@ -228,7 +207,7 @@ test('internalLeadCustodyOf: a sealed kernel-reject lead is kis_sealed; every mi
       witnesses: [{ kind: 'wire_probe_2xx', exchangeIds: ['ex-2'] }],
     }),
     'kis_sealed',
-    'a KernelRejectLead shape (reasonCode + witnesses) classifies the same',
+    'a VerificationLead shape (reasonCode + witnesses) classifies the same',
   )
 })
 
@@ -245,7 +224,7 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     vulnClass: 'destructive',
     admitClass: 'safety_blocked_destructive',
   })
-  storage.upsertVerificationLead(rowOf(runId, exploreLead()))
+  storage.upsertVerificationLead(exploreRow(runId))
   storage.recordPolicyCorroboratedAssessment(
     runId,
     judgedRow,

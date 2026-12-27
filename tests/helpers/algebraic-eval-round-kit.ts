@@ -21,6 +21,7 @@ import type {
   AlgebraicOp,
   DecodedLeaf,
   EvalArm,
+  EvalOutcome,
 } from '../../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
 import { extractWireLeafSet, wireHeaderValues } from '../../src/server/kernel/wire-leaves.ts'
 
@@ -42,6 +43,10 @@ export const digits = (n: number): string => {
   while (s.length < n) s += String(rnd() % 10)
   return s
 }
+
+/** A served or refused (`400`) outcome by its short name. */
+export const outcomeOf = (name: 'ok' | 'refused'): EvalOutcome =>
+  name === 'ok' ? { kind: 'ok' } : { kind: 'refused', status: 400 }
 
 export interface BuiltRound {
   readonly round: DraftRound
@@ -87,7 +92,7 @@ export function buildAlgebraicRound(shape: RoundShape = {}): BuiltRound {
               ],
               planes: [ROUTE, JSON.stringify({ title: 'hello', tpl: slot })],
             },
-      response: { kind: 'whole', outcome, text },
+      response: { kind: 'whole', outcome: outcomeOf(outcome), text, locations: [] },
     }
     ledger.push(a)
     return a.exchangeId
@@ -149,7 +154,7 @@ export const settleBuilt = (b: BuiltRound): AlgebraicEvalEffectResult =>
 export const reasonOf = (r: AlgebraicEvalEffectResult): string =>
   r.ok ? 'confirmed' : r.unsat.reason
 export const setText = (a: DraftArm, text: string): void => {
-  a.response = { kind: 'whole', outcome: 'ok', text }
+  a.response = { kind: 'whole', outcome: { kind: 'ok' }, text, locations: [] }
 }
 
 /**
@@ -231,11 +236,12 @@ function armOf(raw: unknown): EvalArm {
             kind: 'whole',
             outcome:
               status >= 200 && status < 300
-                ? 'ok'
+                ? { kind: 'ok' }
                 : status === 401 || status === 403
-                  ? 'auth_denied'
-                  : 'refused',
+                  ? { kind: 'auth_denied' }
+                  : { kind: 'refused', status },
             text,
+            locations: [],
           },
   }
 }

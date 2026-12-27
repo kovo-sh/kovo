@@ -8,7 +8,9 @@
  * roles = required roles in chronology groups separated by `>` (unordered inside a group), then `?` + optional roles.
  */
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { CausalProofFamily } from '../../kernel/index.ts'
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
+import type { V8OracleFamilyId } from '../../oracle-spec.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
 
 export interface OracleParamSpec {
@@ -87,6 +89,18 @@ export type AnonControlPolicy = 'host_replay' | 'host_role_legs' | 'script_bound
  */
 export type PreProbeIntent = 'tenancy' | 'intra_tenant_rbac' | 'none'
 
+/**
+ * What an anonymous 2xx on the probed object says of a claim:
+ * - `refutes`: the object is public, so nobody was let past a restriction. Implied for an AuthZ route and an unknown name;
+ * - `immaterial`: the claim stands on its own custody (a sink, a session's end) or IS the anonymous serve. Implied for a
+ *   non-AuthZ route.
+ */
+export type PublicServeBearing = 'refutes' | 'immaterial'
+/** A route's own exceptions, by the capsule family it seals its claim under. */
+export type PublicServeDeclaration = Readonly<
+  Partial<Record<CausalProofFamily | V8OracleFamilyId, PublicServeBearing>>
+>
+
 /** One per-oracle route row: `route` = `[canonical, settlement, kernelVulnClass]`. */
 export interface RouteRow {
   /**
@@ -109,6 +123,11 @@ export interface RouteRow {
   readonly anonControlPolicy: AnonControlPolicy
   /** Which kernel's pre-probe arms the host may broker for the route (see {@link PreProbeIntent}). */
   readonly preProbeIntent: PreProbeIntent
+  /**
+   * What an anonymous 2xx on the probed object says of a claim sealed under each named capsule family, where that is not
+   * what `nonAuthz` implies (see {@link PublicServeBearing}).
+   */
+  readonly publicServe?: PublicServeDeclaration
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */
   readonly sealedAs?: string
   readonly aliases?: readonly string[]

@@ -46,18 +46,21 @@ import {
   leadOperationKeyCovers,
   splitLeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
-import { ownWitnessRefOf } from '../src/lead.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { splitOperationSuffix } from '../src/server/protocol/operation-key.ts'
 import { foldStatus, outcomeIsOk } from '../src/server/protocol/wire-outcome.ts'
-import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { listStoredProjectPersonas } from '../src/server/storage/store-facade-personas.ts'
 import { runs } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { tryParseJson } from '../src/server/verify/coding-prove/support/json-leaves.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  hydrateWireFact,
+  recordedReadsCapsuleOf,
+} from '../src/server/verify/leads/run-wire-rows.ts'
+import { withRowUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import {
   NO_RUN_AUTHORITY,
   statePollutionOf,
@@ -66,6 +69,7 @@ import {
 import {
   decodedRequestOf,
   isAnonymousKisFact,
+  isSameOperation,
   operationKeyOf,
   probedObjectServedAnonymously,
   responseLeavesOf,
@@ -296,38 +300,6 @@ export function classifyWitness(
 // Recorded run stores
 // ------------------------------------------------------------------------------------------------
 
-/** A lead-shaped handle: the production snapshot source hydrates a capsule or raw broker rows from it. */
-const witnessLead = (
-  trace: CensusTrace,
-  runId: string,
-  witness: { readonly kisSnapshotId: string } | { readonly exchangeIds: readonly string[] },
-): StoredVerificationLead => {
-  const { method, path } = splitLeadOperationKey(trace.operation)
-  return {
-    id: trace.id,
-    runId,
-    origin: '',
-    method,
-    pathTemplate: path,
-    operationKey: trace.operation,
-    vulnClass: '',
-    oracle: 'explore_unproved',
-    rejectCode: '',
-    admitClass: 'explore_unproved',
-    missingFact: '',
-    witnessKind: '',
-    kisSnapshotId: 'kisSnapshotId' in witness ? witness.kisSnapshotId : null,
-    exchangeIds: 'exchangeIds' in witness ? [...witness.exchangeIds] : [],
-    evidence: {},
-    attemptCount: 1,
-    supersededByFindingId: null,
-    operatorDisposition: 'open',
-    operatorNote: null,
-    createdAt: 0,
-    updatedAt: 0,
-  }
-}
-
 function runIdOf(storage: Store, trace: CensusTrace): string {
   const ids = storage.db
     .select({ id: runs.id })
@@ -378,16 +350,19 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
     runId,
     createConfirmedOperationLedger(),
   )
-  const snapshotOf = (witness: Parameters<typeof witnessLead>[2]): KernelInputSnapshotV1 | null => {
-    const lead = witnessLead(trace, runId, witness)
-    return evidence.snapshotOf(lead, ownWitnessRefOf(lead), personas)
+  const { path: operationPath } = splitLeadOperationKey(trace.operation)
+  const opId = splitOperationSuffix(operationPath).opId || null
+  const universes = new Map(rows.map(r => [r.id, r.forkId]))
+  const rawFactOf = (id: string): KisFact | null => {
+    const fact = hydrateWireFact(storage, runId, id)
+    return fact === null ? null : withRowUniverse(fact, x => universes.get(x))
   }
   try {
     const witnesses: Witness[] = []
     let capsules = 0
     let unreadableCapsules = 0
     for (const row of capsuleRows) {
-      const snapshot = snapshotOf({ kisSnapshotId: row.id })
+      const snapshot = evidence.snapshotOf({ kisSnapshotId: row.id })
       if (snapshot === null) {
         unreadableCapsules++
         continue
@@ -415,11 +390,11 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
       const known = hydrated.get(i)
       if (known !== undefined) return known
       const { id } = rows[i]!
-      const [raw] = snapshotOf({ exchangeIds: [id] })?.facts ?? []
+      const raw = rawFactOf(id)
       const blob = storage.getExchange(runId, id).reqBodyArtifactId
       const text = blob === null ? null : storage.readBlob(blob, runId)
       const fact =
-        raw === undefined
+        raw === null
           ? null
           : {
               ...raw,
@@ -453,10 +428,14 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
           : []
       })
       // The run's own pollution is read over the probe and its same-operation rows, as the production review reads it.
-      const base = snapshotOf({
-        exchangeIds: [row.id, ...related.filter(j => j !== i).map(j => rows[j]!.id)],
+      const read = rawFactOf(row.id)
+      if (read === null) continue
+      const sameOperation = related.flatMap(j => {
+        const fact = j === i ? null : rawFactOf(rows[j]!.id)
+        return fact !== null && isSameOperation(fact, read, opId) ? [fact] : []
       })
-      if (base === null) continue
+      const wire = evidence.wire()
+      const base = recordedReadsCapsuleOf(storage, runId, wire, [read, ...sameOperation])
       const facts = related.flatMap(j => factAt(j) ?? [])
       const handles = [...new Set(facts.flatMap(f => f.actorPersona ?? []))]
       const snapshot: KernelInputSnapshotV1 = {

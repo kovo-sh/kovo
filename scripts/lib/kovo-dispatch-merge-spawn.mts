@@ -106,7 +106,7 @@ export function spawnCollect(
   })
 }
 
-type RepairMergeDeps = {
+export type RepairMergeDeps = {
   repoRoot: string
   lockDir: string
   env?: Env

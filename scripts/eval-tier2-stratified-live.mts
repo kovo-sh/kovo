@@ -441,7 +441,7 @@ async function runTrial(
         kind: 'disclosure',
         probeExchangeId: c.key,
         bearing: { kind: 'principal', mint: 'none' },
-        leafCount: 1,
+        carrier: { kind: 'decoded_leaves', leafCount: 1 },
       },
       bearing: 'wire_only',
     },

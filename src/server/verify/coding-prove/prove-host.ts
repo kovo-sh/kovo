@@ -125,7 +125,9 @@ import {
   HOST_PROMISE_HOOKS_ACTIVE,
   HOST_PROMISE_HOOKS_ACTIVE_HINT,
   promiseHooksActive,
+  settleFromRealm,
 } from './prove-realm-microtasks.ts'
+import { runRaceTwinPasses } from './prove-twin-race.ts'
 import { ORACLE_AVAILABLE, capabilityPersonaFactsOf } from './prove-host-helpers.ts'
 import { disableConcurrentV8Recompilation } from './v8-recompilation.ts'
 export { personaCapabilityVerdicts } from './prove-host-helpers.ts'
@@ -215,10 +217,22 @@ async function runRoundScriptPhase(
   let unregisteredMisuse = false
   try {
     const { script } = compileProveScript(input.script, filename, false)
+    const runScript = (): unknown => script.runInContext(vmContext, { timeout: timeoutMs })
+    const { raceTwins } = state.fork
     await runRoundScriptWithTimeout({
       round,
       timeoutMs,
-      start: () => script.runInContext(vmContext, { timeout: timeoutMs }),
+      start: () =>
+        raceTwins.kind === 'replaying'
+          ? runRaceTwinPasses(core, state, raceTwins, async () => {
+              try {
+                await settleFromRealm(vmContext, runScript())
+              } finally {
+                // Every hop of the pass lands before its fork is disposed.
+                await scope.drain()
+              }
+            })
+          : runScript(),
       scope,
       abort: roundAbort,
       driven: { realm: vmContext, clock: state.clock },

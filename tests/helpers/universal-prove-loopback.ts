@@ -25,7 +25,7 @@ import {
 } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveWebsocketPort } from '../../src/server/verify/coding-prove/prove-host-port-seams.ts'
-import type { ExploreExchangeRow } from '../../src/server/verify/leads/explore-lead-admission.ts'
+import type { WireRow } from '../../src/server/verify/leads/run-wire-rows.ts'
 import { sendBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
 import {
   readKernelInputSnapshot,
@@ -356,15 +356,14 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
 /**
  * The run's `broker_exchanges` origin rows (`listRunBrokerOriginRows` shape, record order) projected from the sealed
  * host fact log: exchange id, request origin, full `pathAndQuery`, host-injected persona (`null`: no host credential)
- * and status. The same rows feed the explore lead intake and the Tier 2 observed-denial index.
+ * and status. The same rows feed the Tier 2 observed-denial index.
  */
 export const loopbackBrokerOriginRows = (
   factLog: HostFactLog,
-): (ExploreExchangeRow & { readonly forkId: string | null })[] =>
+): (WireRow & { readonly id: string; readonly forkId: string | null })[] =>
   factLog.orderedExchanges().map(x => ({
     id: x.exchangeId,
     origin: x.origin,
-    finalOrigin: x.origin,
     method: x.method,
     pathAndQuery: x.pathAndQuery,
     personaHandle: x.actor === null || x.actor === 'anonymous' ? null : x.actor,

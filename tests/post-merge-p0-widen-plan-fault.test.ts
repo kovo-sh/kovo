@@ -4,10 +4,20 @@
  *
  * Real process end to end: the attempt supervisor runs a fake `scripts/kovo-dispatch.mjs` in a throwaway git repo.
  * The first attempt asks LEASE_WIDEN with no commits, so widenPlanFor runs and hits the injected read fault.
+ *
+ * With no fault, the widened retry starts from what the first attempt left: its commits when only its gate failed.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -16,6 +26,7 @@ import {
   p0RetryBudgets,
   p0RetrySchedule,
   p0RetryStreaks,
+  KERNEL_LANE_INFRA_FAULT_TOKEN,
 } from '../scripts/lib/post-merge-p0-retry-schedule.mts'
 import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 
@@ -28,16 +39,24 @@ after(() => rmSync(ROOT, { recursive: true, force: true }))
 
 /** Fake dispatcher: stream from the `--dag` manifest; RESULT text + exit code per stream come from env. */
 const FAKE = [
+  "import { execFileSync } from 'node:child_process'",
   "import { readFileSync, writeFileSync } from 'node:fs'",
   "const dag = process.argv[process.argv.indexOf('--dag') + 1]",
   "const [{ stream }] = JSON.parse(readFileSync(dag, 'utf8'))",
   "const widened = stream.endsWith('-w')",
+  "const git = (...a) => execFileSync('git', ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...a])",
+  'if (widened && process.env.FAKE_COMMIT_W === "1") {',
+  "  git('checkout', '-q', `agents/${stream}`)",
+  "  git('commit', '-q', '--allow-empty', '-m', 'widened commit')",
+  "  git('checkout', '-q', 'main')",
+  '}',
   'const jobLog = `${process.env.FAKE_DIR}/${stream}.job.log`',
   'const text = widened ? process.env.FAKE_RESULT_W : process.env.FAKE_RESULT',
   'const code = Number(widened ? process.env.FAKE_EXIT_W : process.env.FAKE_EXIT)',
   "writeFileSync(jobLog, process.env.RESULT_MARKER + Buffer.from(text).toString('base64') + '\\n')",
   "process.stdout.write('[kovo-dispatch] start\\n')",
   'process.stdout.write(`${stream} | implement | opus | local | ${code} | done | ${jobLog}\\n`)',
+  'if (widened) process.stdout.write(process.env.FAKE_LANE_W)',
   'process.stdout.write(`[kovo-dispatch] DAG_DONE exit=${code}\\n`)',
   'process.exitCode = code',
 ].join('\n')
@@ -50,8 +69,13 @@ const git = (cwd: string, ...args: string[]): string => {
 
 let seq = 0
 function run(opts: {
-  fault: 'kernel-manifest' | 'prompt-file'
-  branches: string[]
+  fault: 'kernel-manifest' | 'prompt-file' | 'none'
+  /** Did the first attempt commit a fix on its branch (its gate then failed)? */
+  firstCommitted?: boolean
+  /** Does the widened retry commit on its branch? */
+  widenedCommits?: boolean
+  /** Does the widened retry end on the kernel lane's infra fault? */
+  laneFaultW?: boolean
   result: string
   exit: number
   resultW: string
@@ -76,7 +100,11 @@ function run(opts: {
   git(repo, 'config', 'commit.gpgsign', 'false')
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'base')
-  for (const s of opts.branches) git(repo, 'branch', `agents/${s.replace('<id>', id)}`)
+  if (opts.firstCommitted) {
+    git(repo, 'checkout', '-q', '-b', `agents/${stream}`)
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'first attempt fix')
+    git(repo, 'checkout', '-q', 'main')
+  }
   const promptFile = join(dir, `${id}.prompt.md`)
   if (opts.fault !== 'prompt-file')
     writeFileSync(
@@ -143,6 +171,10 @@ function run(opts: {
         FAKE_EXIT: String(opts.exit),
         FAKE_RESULT_W: opts.resultW,
         FAKE_EXIT_W: String(opts.exitW),
+        FAKE_COMMIT_W: opts.widenedCommits ? '1' : '0',
+        FAKE_LANE_W: opts.laneFaultW
+          ? `[kovo-dispatch] ${KERNEL_LANE_INFRA_FAULT_TOKEN} step=range-gate\n`
+          : '',
       },
     },
   )
@@ -150,7 +182,10 @@ function run(opts: {
   const all = readLedger(ledger).records
   const records = all.filter(r => 'id' in r && r.id === id)
   const schedule = p0RetrySchedule(p0RetryStreaks(all).get(id), Date.now(), p0RetryBudgets(env))
-  return { id, stream, status: child.status, records, schedule }
+  const subjects = (branch: string): string[] =>
+    git(repo, 'log', '--format=%s', `main..${branch}`).split('\n').filter(Boolean)
+  const brief = () => readFileSync(join(dir, `${id}-w.prompt.md`), 'utf8')
+  return { id, stream, status: child.status, records, schedule, subjects, brief }
 }
 
 function assertRetryableFault(r: ReturnType<typeof run>, faultStream: string) {
@@ -170,7 +205,6 @@ for (const fault of ['kernel-manifest', 'prompt-file'] as const) {
   test(`widen plan: unreadable ${fault} is a retryable fault, not p0_needs_owner`, () => {
     const r = run({
       fault,
-      branches: [],
       result: 'needs one more file\nLEASE_WIDEN: scripts/lib/app-b.mts\n',
       exit: 1,
       resultW: '',
@@ -181,3 +215,68 @@ for (const fault of ['kernel-manifest', 'prompt-file'] as const) {
     assertRetryableFault(r, r.stream)
   })
 }
+
+const WIDEN = {
+  fault: 'none',
+  result: 'the gate needs one more file\nLEASE_WIDEN: scripts/lib/app-b.mts\n',
+  exit: 1,
+  resultW: 'done\n',
+} as const
+
+test('a first attempt that committed but failed its gate hands its commits to the widened retry', () => {
+  const r = run({ ...WIDEN, firstCommitted: true, widenedCommits: true, exitW: 0 })
+  assert.equal(r.status, 0)
+  assert.deepEqual(r.subjects(`agents/${r.stream}-w`), ['widened commit', 'first attempt fix'])
+  assert.deepEqual(
+    r.subjects(`agents/${r.stream}`),
+    ['first attempt fix'],
+    'the first branch is untouched',
+  )
+  assert.match(r.brief(), /committed a fix, but its gate failed on files outside its lease/)
+  assert.doesNotMatch(r.brief(), /stopped without commits/)
+  assert.ok(!r.records.some(x => x.kind === 'p0_needs_owner' || x.kind === 'p0_attempt_failed'))
+})
+
+test('a widened retry that adds nothing and asks for more files ends as needs-owner', () => {
+  const r = run({
+    ...WIDEN,
+    firstCommitted: true,
+    resultW: 'blocked\nLEASE_WIDEN: scripts/lib/app-c.mts\n',
+    exitW: 1,
+  })
+  const owner = r.records.filter(x => x.kind === 'p0_needs_owner')
+  assert.deepEqual(
+    owner.map(x => ('files' in x ? x.files : null)),
+    [['scripts/lib/app-c.mts']],
+  )
+  assert.ok(!r.records.some(x => x.kind === 'p0_attempt_failed'))
+})
+
+test('a first attempt with no commits starts the widened retry from main', () => {
+  const r = run({ ...WIDEN, exitW: 1 })
+  assert.match(r.brief(), /stopped without commits because the fix needed/)
+  assert.equal(r.records.filter(x => x.kind === 'p0_needs_owner').length, 1)
+})
+
+test('a widened retry that adds nothing to a complete inherited fix is a failed attempt, never needs-owner', () => {
+  const r = run({ ...WIDEN, firstCommitted: true, exitW: 1 })
+  assert.deepEqual(
+    r.records
+      .filter(x => x.kind === 'p0_attempt_failed' || x.kind === 'p0_needs_owner')
+      .map(x => [x.kind, 'stream' in x ? x.stream : null]),
+    [['p0_attempt_failed', `${r.stream}-w`]],
+  )
+  assert.ok(['due', 'backoff'].includes(r.schedule.kind), JSON.stringify(r.schedule))
+})
+
+test('a kernel lane infra fault on inherited commits spends no attempt', () => {
+  const r = run({ ...WIDEN, firstCommitted: true, exitW: 1, laneFaultW: true })
+  const spent = r.records.map(x => x.kind).filter(k => /failed|needs_owner|fault/.test(k))
+  assert.deepEqual(spent, [])
+})
+
+test('inherited commits whose gate passes on the widened retry are progress', () => {
+  const r = run({ ...WIDEN, firstCommitted: true, exitW: 0 })
+  assert.equal(r.status, 0)
+  assert.ok(!r.records.some(x => x.kind === 'p0_needs_owner' || x.kind === 'p0_attempt_failed'))
+})

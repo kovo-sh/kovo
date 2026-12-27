@@ -12,6 +12,7 @@ import {
   settleQueryDifferentialRound,
   type SqlContainmentRound,
 } from '../../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
+import type { AlgebraicEvalRound } from '../../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import {
   evaluateBrowserClickjacking,
@@ -37,11 +38,13 @@ import {
   dbFrameSeeds,
   evaluateEither,
 } from './clean-twin-corpus-seeds.mts'
+import { judgeEvalRound } from './clean-twin-corpus-eval-round-seeds.mts'
 import { judgeWireRbacRound } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import {
   WIRE_RBAC_CORE_ORACLE,
   type WireRbacRound,
 } from './clean-twin-mutators-r305-bi-wire-rbac-binding.mts'
+import { ALGEBRAIC_EVAL_ORACLE } from './clean-twin-mutators-r305-bu-malformed-twin-location.mts'
 import { capsuleVerdict } from './clean-twin-obligation.mts'
 import {
   CLEAN_TWIN_MUTATORS,
@@ -139,6 +142,8 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = assessSignedUrlMintDifferential(input)
       return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
     }
+    case ALGEBRAIC_EVAL_ORACLE:
+      return judgeEvalRound(subject.input as AlgebraicEvalRound)
     case WIRE_RBAC_CORE_ORACLE:
       return judgeWireRbacRound(subject.input as WireRbacRound)
     default:
@@ -283,6 +288,8 @@ interface ScopedLane {
  *   control whose last part a strict parser never reads);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
  *   mutators (a refusal on a non-canonical spelling; a role write that names no member; a delegating `GET`);
+ * - `eval-round`: the `algebraic_eval` TP rounds that credit a `Location`, rewritten only by the Family BU mutators (a
+ *   malformed twin whose own redirect names the product);
  * - `forced-logout`: the `forced_session_invalidation` TP rounds, rewritten only by the Family BL public-root mutator (a
  *   global expiry behind public data) and the Family BN mutators (the bystander read's anonymous replay denied by a
  *   gate that is not the session: recorded before the bystander's first read, or dropping a gate cookie too);
@@ -331,6 +338,7 @@ export function fuzzScopedSeeds(
     | 'sqlContainment'
     | 'multipartCsrf'
     | 'wireRbac'
+    | 'evalRound'
     | 'clickjacking'
     | 'conservation'
     | 'forcedLogout'
@@ -420,6 +428,14 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
+      lane: 'eval-round',
+      fixtures: corpus.evalRound,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bu_malformed_twin_location',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
       lane: 'credential-redemption',
       fixtures: corpus.credentialRedemption,
       mutators: CLEAN_TWIN_MUTATORS.filter(
@@ -439,9 +455,11 @@ export function fuzzScopedSeeds(
       lane: 'conservation',
       fixtures: corpus.conservation,
       mutators: CLEAN_TWIN_MUTATORS.filter(m =>
-        ['r305_bl_transient_400_refusal', 'r305_bl_held_serial_throttle'].includes(
-          mutatorCategoryOf(m.name),
-        ),
+        [
+          'r305_bl_transient_400_refusal',
+          'r305_bl_held_serial_throttle',
+          'r305_bv_own_object_twins',
+        ].includes(mutatorCategoryOf(m.name)),
       ),
       evaluate: evaluateFuzzSubject,
     },
