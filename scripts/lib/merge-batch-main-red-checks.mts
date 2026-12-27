@@ -15,14 +15,15 @@
  *     it declares (`static: <label>` or the bare label) re-run through `node scripts/run-static-checks.ts --specs
  *     <subset> --json` with `KOVO_GATE_BASE_REF=<base>`, wall-capped by the registered `remoteGateWallMs` budget.
  *     Only a completed run (sentinel, one result per listed check, exit 0 / 1 for each) is conclusive; anything else
- *     is `inconclusive` (base state unknown: never blame, never red).
+ *     is `inconclusive` (base state unknown: never blame, never red). The `typecheck` phase, which the static registry
+ *     does not declare, re-runs beside them as the gate runs it.
  *   - makeRerunChecksAtCommits(): the same re-run at several commits (the base, then base + each member of a red batch:
  *     merge-batch-static-attribution) in ONE pool placement, never on this host. A carrier commit (the base tree, every
- *     commit a parent) ships them all; the node checks each one out in turn. It also re-runs the `typecheck` phase,
- *     which the static registry does not declare and which the MAIN_RED re-run above leaves unmatched.
+ *     commit a parent) ships them all; the node checks each one out in turn.
  *   - createBaseCheckClassifier(): per-run memo (baseSha -> phase -> red / clean / absent) and the verdict:
  *     `none` (no failing phase is a base check), `branch` (>= 1 failing check passes on base), `red` (every one fails
- *     on base; `unmatched` lists failing phases the base registry does not declare), or `inconclusive`.
+ *     on base; `unmatched` lists failing phases the base registry does not declare, or was not asked), or
+ *     `inconclusive`. A typecheck costs the base a whole `tsc`, so the caller says when it is worth one.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -34,6 +35,7 @@ import { spawnGit } from './merge-batch-base-rerun-io.mts'
 import { gatePlacement, loadBaseRerunGate } from './merge-batch-base-rerun-place.mts'
 import type { BaseRerunPoolIo } from './merge-batch-main-red.mts'
 import {
+  type InfraFault,
   type InfraVerdict,
   assertNever,
   closeExit,
@@ -184,6 +186,23 @@ const typecheckFn = (baseSha: string, wallMs: number): string[] => [
   ')',
 ]
 
+/** Shell definitions, and the calls that run `phases` in the checkout they are made in. Pure. */
+function phaseSteps(
+  baseSha: string,
+  phases: readonly string[],
+  wallMs: number,
+): { readonly defs: readonly string[]; readonly calls: readonly string[] } {
+  const registry = phases.filter(p => p !== TYPECHECK_PHASE)
+  const types = phases.includes(TYPECHECK_PHASE)
+  return {
+    defs: [
+      ...(registry.length ? [`checks() (\n${baseChecksCmd(baseSha, registry, wallMs)}\n)`] : []),
+      ...(types ? typecheckFn(baseSha, wallMs) : []),
+    ],
+    calls: [...(registry.length ? ['checks'] : []), ...(types ? ['types'] : [])],
+  }
+}
+
 /**
  * `phases` at each of `commits` in one checkout: check it out, run, next; then HEAD goes back where it was (a moved
  * HEAD would be pulled back as the job's result). Every check diffs against `baseSha`. Always exits 0. Pure.
@@ -194,25 +213,22 @@ function commitChecksCmd(
   phases: readonly string[],
   wallMs: number,
 ): string {
-  const registry = phases.filter(p => p !== TYPECHECK_PHASE)
-  const types = phases.includes(TYPECHECK_PHASE)
-  const steps = [...(registry.length ? ['checks'] : []), ...(types ? ['types'] : [])]
+  const { defs, calls } = phaseSteps(baseSha, phases, wallMs)
   return [
     'head=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)',
     'go() { git -c core.hooksPath=/dev/null checkout --quiet --force "$@"; }',
     `trap 'go "$head"' EXIT`,
-    ...(registry.length ? [`checks() (\n${baseChecksCmd(baseSha, registry, wallMs)}\n)`] : []),
-    ...(types ? typecheckFn(baseSha, wallMs) : []),
+    ...defs,
     `for c in ${commits.map(shellQuote).join(' ')}; do`,
     `  echo "${COMMIT_SENTINEL}$c"`,
-    `  if go --detach "$c"; then ${steps.join('; ')}; else echo "${CHECKOUT_FAILED}"; fi`,
+    `  if go --detach "$c"; then ${calls.join('; ')}; else echo "${CHECKOUT_FAILED}"; fi`,
     'done',
     'exit 0',
   ].join('\n')
 }
 
-/** One commit's section of `commitChecksCmd` output. Pure. */
-function parseCommitSection(
+/** What `phaseSteps` printed in one checkout. Pure. */
+function parsePhaseSteps(
   section: string,
   phases: readonly string[],
   where: string,
@@ -251,7 +267,7 @@ function parseCommitChecks(
     const own = sections.filter(s => s.split('\n', 1)[0]!.trim() === commit)
     if (own.length !== 1)
       return inconclusive('no_verdict', `checks @${where}: ${own.length} sections in the output`)
-    const parsed = parseCommitSection(own[0]!, phases, where)
+    const parsed = parsePhaseSteps(own[0]!, phases, where)
     if (parsed.kind === 'inconclusive') return parsed
     at.set(commit, parsed.value)
   }
@@ -340,7 +356,7 @@ async function runOnPoolNode(
     const out = await runOnPlacedPoolNodeAtRef({ ...run, ...via }, place)
     switch (out.where) {
       case 'unplaced':
-        return inconclusive('remote', `no pool node ran the ${label}: ${out.reason}`)
+        return inconclusive('unplaced', `no pool node ran the ${label}: ${out.reason}`)
       case 'remote':
         if (out.result.status !== 0)
           return inconclusive(
@@ -361,7 +377,8 @@ export function makeRerunChecksOnBase(io: BaseRerunPoolIo): RerunChecksOnBase {
   return async ({ repo, baseSha, phases }) => {
     if (io.git(repo, ['cat-file', '-e', `${baseSha}^{commit}`], '').status !== 0)
       return inconclusive('setup', `base ${baseSha} is not a commit of ${repo}`)
-    const cmd = baseChecksCmd(baseSha, phases, checksWallMs())
+    const { defs, calls } = phaseSteps(baseSha, phases, checksWallMs())
+    const cmd = [...defs, ...calls, 'exit 0'].join('\n')
     const { isLocalNodeDisabled } = await import('./post-job-remote-offload.mts')
     let pool: boolean
     try {
@@ -373,7 +390,7 @@ export function makeRerunChecksOnBase(io: BaseRerunPoolIo): RerunChecksOnBase {
       ? await runOnPoolNode(repo, baseSha, cmd, 'base-check-rerun', io)
       : await runInLocalWorktree(repo, baseSha, cmd)
     return ran.kind === 'conclusive'
-      ? parseBaseChecks(ran.value, phases, pool ? 'pool' : 'local')
+      ? parsePhaseSteps(ran.value, phases, pool ? 'pool' : 'local')
       : ran
   }
 }
@@ -416,7 +433,10 @@ export type BaseCheckVerdict =
   | { readonly kind: 'none' }
   | { readonly kind: 'branch'; readonly clean: readonly string[] }
   | { readonly kind: 'red'; readonly red: readonly string[]; readonly unmatched: readonly string[] }
-  | { readonly kind: 'inconclusive'; readonly detail: string }
+  | { readonly kind: 'inconclusive'; readonly fault: InfraFault; readonly detail: string }
+
+/** Whether a failing `typecheck` phase is re-run on the base, or left unmatched (normal blame). */
+export type TypecheckOnBase = 'rerun' | 'not_asked'
 
 type PhaseOnBase = 'red' | 'clean' | 'absent'
 
@@ -426,24 +446,29 @@ export function createBaseCheckClassifier(opts: {
   readonly say: (line: string) => void
 }) {
   const memo = new Map<string, Map<string, PhaseOnBase>>() // baseSha -> phase -> outcome (conclusive runs only)
-  return async (baseSha: string, phases: readonly string[]): Promise<BaseCheckVerdict> => {
+  return async (
+    baseSha: string,
+    phases: readonly string[],
+    typecheck: TypecheckOnBase,
+  ): Promise<BaseCheckVerdict> => {
     if (!phases.length) return { kind: 'none' }
     const known = memo.get(baseSha) ?? new Map<string, PhaseOnBase>()
     memo.set(baseSha, known)
-    const unknown = phases.filter(p => !known.has(p))
+    const asked = phases.filter(p => p !== TYPECHECK_PHASE || typecheck === 'rerun')
+    const unknown = asked.filter(p => !known.has(p))
     if (unknown.length) {
       const r = await opts.rerunChecksOnBase({ repo: opts.repo, baseSha, phases: unknown })
       if (r.kind === 'inconclusive') {
         const detail = `base check re-run on ${baseSha.slice(0, 8)} inconclusive (${r.fault}: ${r.detail})`
         opts.say(`merge-batch: ${detail}`)
-        return { kind: 'inconclusive', detail }
+        return { kind: 'inconclusive', fault: r.fault, detail }
       }
       for (const p of unknown) {
         const f = r.value.failing.get(p)
         known.set(p, f === undefined ? 'absent' : f ? 'red' : 'clean')
       }
     }
-    const pick = (o: PhaseOnBase) => phases.filter(p => known.get(p) === o)
+    const pick = (o: PhaseOnBase) => phases.filter(p => (known.get(p) ?? 'absent') === o)
     const [red, clean, unmatched] = [pick('red'), pick('clean'), pick('absent')]
     if (clean.length) return { kind: 'branch', clean }
     if (!red.length) return { kind: 'none' }

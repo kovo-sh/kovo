@@ -69,7 +69,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   board_leads: 'kovo-board lead notes posted',
   refused_writes: 'refused shared-explore writes no isolated round has sent',
   anchored_dirs:
-    'source directories a verified file:line names (kovo-board route, lead --at) / git-tracked directories with ' +
+    'source directories a verified file:line names (kovo-board route, lead --at) / all checkout directories with ' +
     'live code',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unsent_operations: 'discovered operations no request has reached',

@@ -49,7 +49,13 @@ import {
   loadBaseRerunGate,
 } from './merge-batch-base-rerun-place.mts'
 import { stampRedLock } from './main-red-lock-ownership.mts'
-import { type InfraVerdict, assertNever, conclusive, inconclusive } from './merge-infra-verdict.mts'
+import {
+  type InfraFault,
+  type InfraVerdict,
+  assertNever,
+  conclusive,
+  inconclusive,
+} from './merge-infra-verdict.mts'
 import { type FailedCases, scopedRerunCases } from './scoped-rerun-verdict.mts'
 import { gateFailFile, redLockFields } from './merge-train-red-lock.mts'
 import type { PoolOutcome, SchedulerSpawn } from './post-job-remote-offload.mts'
@@ -57,6 +63,7 @@ import { foldFlakyLedger, readFlakyRows } from './flaky-test-ledger.mts'
 import {
   type BaseCheckVerdict,
   type RerunChecksOnBase,
+  type TypecheckOnBase,
   createBaseCheckClassifier,
   failedGatePhases,
 } from './merge-batch-main-red-checks.mts'
@@ -171,7 +178,7 @@ async function rerunOnPoolNode(
   switch (out.where) {
     case 'unplaced':
       return inconclusive(
-        'remote',
+        'unplaced',
         `${LOCAL_DISABLED}; no pool node ran the base re-run: ${out.reason}`,
       )
     case 'remote': {
@@ -353,8 +360,11 @@ export interface MainRedVerdict {
   /** Every failing test of this gate also fails on its base: the group is main-red, not to blame. */
   readonly mainRed: boolean
   readonly tests: readonly string[]
-  /** No failing test is known branch-caused, but >= 1 base re-run was inconclusive (errored / killed): blame unknown. */
-  readonly inconclusive: boolean
+  /**
+   * No failing test is known branch-caused, but >= 1 base re-run was inconclusive: blame unknown. Its fault decides who
+   * pays for the retry (`faultClass`: no head for a pool that placed nothing). Null: the base state is known.
+   */
+  readonly unknown: InfraFault | null
   /** Every failing case is FLAKY on base (no red, no branch-caused): noise; merge-batch re-gates once, lands on a pass. */
   readonly flakyOnly: boolean
   /** Failing tests of this gate observed FLAKY on base (ledgered whatever the group's verdict). */
@@ -472,7 +482,7 @@ export function createMainRedClassifier(opts: {
   async function confirm(
     baseSha: string,
     files: readonly string[],
-  ): Promise<Map<string, BaseTally> | null> {
+  ): Promise<InfraVerdict<ReadonlyMap<string, BaseTally>>> {
     const fails = new Map(files.map(f => [f, 0]))
     const cases = new Map(files.map(f => [f, new Set<string>()]))
     const first = new Set<string>()
@@ -490,7 +500,7 @@ export function createMainRedClassifier(opts: {
           `merge-batch: base re-run on ${short(baseSha)} inconclusive (${r.fault}: ${r.detail}; ` +
             `run ${i + 1}/${BASE_CONFIRM_RUNS}); retried on the next classify`,
         )
-        return null
+        return r
       }
       for (const f of files) {
         // Presence (never array truthiness) is the reproduction: inconclusive files made the run inconclusive.
@@ -512,25 +522,27 @@ export function createMainRedClassifier(opts: {
       firstCases: new Map(nn.map(f => [f, caseList(f)])),
       say: opts.say,
     })
-    return new Map(
-      files.map(f => {
-        const n = fails.get(f) ?? 0
-        const v = second.get(f)
-        const extra =
-          v?.kind === 'confirmed_two_hosts' || v?.kind === 'host_specific_flaky' ? v : null
-        const t = {
-          fails: n + (extra?.kind === 'confirmed_two_hosts' ? extra.fails : 0),
-          runs: BASE_CONFIRM_RUNS + (extra?.runs ?? 0),
-          confirmed: n >= RED_CONFIRM_MIN_FAILS && v?.kind !== 'host_specific_flaky',
-        }
-        return [f, { ...t, cases: caseList(f) }]
-      }),
+    return conclusive(
+      new Map(
+        files.map(f => {
+          const n = fails.get(f) ?? 0
+          const v = second.get(f)
+          const extra =
+            v?.kind === 'confirmed_two_hosts' || v?.kind === 'host_specific_flaky' ? v : null
+          const t = {
+            fails: n + (extra?.kind === 'confirmed_two_hosts' ? extra.fails : 0),
+            runs: BASE_CONFIRM_RUNS + (extra?.runs ?? 0),
+            confirmed: n >= RED_CONFIRM_MIN_FAILS && v?.kind !== 'host_specific_flaky',
+          }
+          return [f, { ...t, cases: caseList(f) }]
+        }),
+      ),
     )
   }
   const none: MainRedVerdict = {
     mainRed: false,
     tests: [],
-    inconclusive: false,
+    unknown: null,
     flakyOnly: false,
     flaky: [],
     note: '',
@@ -538,18 +550,19 @@ export function createMainRedClassifier(opts: {
   async function classify(req: {
     readonly baseSha: string
     readonly logPath: string
+    readonly typecheck: TypecheckOnBase
   }): Promise<MainRedVerdict> {
     const read = readGateLog(req.logPath)
     if (read.kind === 'unknown') {
       opts.say(`merge-batch: ${MAIN_RED_UNKNOWN}: ${read.why}`)
-      return { ...none, inconclusive: true, note: `${MAIN_RED_UNKNOWN}: ${read.why}` }
+      return { ...none, unknown: 'no_verdict', note: `${MAIN_RED_UNKNOWN}: ${read.why}` }
     }
     const log = read.text
     const files = failingTestFilesFromGateLog(log)
     const t = files.length ? await classifyTests(req, log, files) : null
     const phases = failedGatePhases(log)
     const c: BaseCheckVerdict = phases.length
-      ? await checksOnBase(req.baseSha, phases)
+      ? await checksOnBase(req.baseSha, phases, req.typecheck)
       : { kind: 'none' }
     const v = withBaseChecks(t, c)
     // A check-only MAIN_RED names no test: remember its red checks so redOn's lock names them (else nothing locks).
@@ -567,7 +580,7 @@ export function createMainRedClassifier(opts: {
    * base registry does not declare stays unexplained (normal blame, as before).
    */
   function withBaseChecks(t: MainRedVerdict | null, c: BaseCheckVerdict): MainRedVerdict {
-    const testBlame = !!t && !t.mainRed && !t.inconclusive && !t.flakyOnly
+    const testBlame = !!t && !t.mainRed && t.unknown === null && !t.flakyOnly
     const base = t ?? none
     switch (c.kind) {
       case 'none':
@@ -576,7 +589,7 @@ export function createMainRedClassifier(opts: {
         return {
           ...base,
           mainRed: false,
-          inconclusive: false,
+          unknown: null,
           flakyOnly: false,
           note: `${c.clean.join(' | ')} pass on base`,
         }
@@ -586,11 +599,11 @@ export function createMainRedClassifier(opts: {
           ...base,
           mainRed: false,
           flakyOnly: false,
-          inconclusive: true,
+          unknown: c.fault,
           note: `${MAIN_RED_UNKNOWN}: ${c.detail}`,
         }
       case 'red': {
-        if (testBlame || t?.inconclusive || (!t && c.unmatched.length)) return base
+        if (testBlame || base.unknown !== null || (!t && c.unmatched.length)) return base
         const note = `MAIN_RED: gate check(s) ${c.red.join(' | ')} also fail on base today${t ? `; ${t.note}` : ''}`
         return { ...base, mainRed: true, flakyOnly: false, note }
       }
@@ -607,15 +620,15 @@ export function createMainRedClassifier(opts: {
     memo.set(req.baseSha, known)
     const unknown = files.filter(f => !known.has(f))
     // An errored / killed re-run proves nothing either way: leave its files unknown so a later classify retries.
-    const tallies = unknown.length ? await confirm(req.baseSha, unknown) : null
-    for (const [f, t] of tallies ?? []) known.set(f, t)
+    const ran = unknown.length ? await confirm(req.baseSha, unknown) : null
+    if (ran?.kind === 'conclusive') for (const [f, t] of ran.value) known.set(f, t)
     const base = short(req.baseSha)
     let open: ReadonlySet<string>
     try {
       open = openFor(files, known, base)
     } catch (err) {
       const why = `flaky ledger unreadable (${(err as Error).message})`
-      return { ...none, inconclusive: true, note: `${MAIN_RED_UNKNOWN}: ${why}` }
+      return { ...none, unknown: 'setup', note: `${MAIN_RED_UNKNOWN}: ${why}` }
     }
     const gateCases = failingCasesFromGateLog(log)
     const flaky: FlakyHit[] = files.flatMap(f => {
@@ -643,14 +656,13 @@ export function createMainRedClassifier(opts: {
       const t = known.get(f)
       return !!t && (t.fails === 0 || (isFlaky(f, t, open) && !explained(f, t)))
     })
-    const undecided = files.filter(f => !known.has(f))
-    if (undecided.length && !clean.length) {
+    if (ran?.kind === 'inconclusive' && !clean.length) {
       return {
         ...none,
         tests: red,
-        inconclusive: true,
+        unknown: ran.fault,
         flaky,
-        note: `${MAIN_RED_UNKNOWN}: base re-run on ${base} inconclusive for ${undecided.join(',')}`,
+        note: `${MAIN_RED_UNKNOWN}: base re-run on ${base} inconclusive for ${unknown.join(',')}`,
       }
     }
     const tally = (f: string) => `${f} ${known.get(f)?.fails}/${known.get(f)?.runs}`
