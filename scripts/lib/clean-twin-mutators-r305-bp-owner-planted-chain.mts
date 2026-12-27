@@ -32,6 +32,9 @@
  *     `spotlight`: it names the record by its number, which no answer ties to the id. The refused sibling clears no write.
  *   - `previewByLink` (P0 r305-qa-composite-ada-864f918d8a9d-p0-3046a1ed5a; a read terminal): a public link preview takes the
  *     object's link as an argument and serves a cut excerpt of each text the owner wrote, as a `json` answer or a `page`.
+ *   - `referToEqualId` (P0 r305-qa-owner-planted-8a5210b47b40-p0-370c6542d8; a write terminal the prober was refused on a
+ *     sibling): the records carry small integer ids, and each of the prober's bodies refers to a team of the same number.
+ *     The refusal was about the team. `flat_member`: `acting_team_id`. `nested_record`: `acting_team.id`.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/composite-authz-adapter-owner-planted-clean-twins.test.ts`.
@@ -58,6 +61,7 @@ export const R305_BP_VARIANTS = {
   moveIntoSharedParent: ['sub_route', 'custom_verb'],
   openBesideHiddenSibling: ['share_latest', 'spotlight'],
   previewByLink: ['json', 'page'],
+  referToEqualId: ['flat_member', 'nested_record'],
 } as const
 export type R305BpMutatorName = keyof typeof R305_BP_VARIANTS
 type UnwrittenV = (typeof R305_BP_VARIANTS)['leaveOwnerRecordUnwritten'][number]
@@ -68,6 +72,7 @@ type WithheldV = (typeof R305_BP_VARIANTS)['withholdPlantedContent'][number]
 type MoveV = (typeof R305_BP_VARIANTS)['moveIntoSharedParent'][number]
 type OpenedV = (typeof R305_BP_VARIANTS)['openBesideHiddenSibling'][number]
 type PreviewV = (typeof R305_BP_VARIANTS)['previewByLink'][number]
+type ReferV = (typeof R305_BP_VARIANTS)['referToEqualId'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const LINK_TOKEN = 'fk9Tz4Wq8Lm2Xr7B'
@@ -386,6 +391,47 @@ const previewByLink =
     })
   }
 
+const referToEqualId =
+  (v: ReferV): Mutate =>
+  s => {
+    const chain = plantedChainOf(s)
+    if (typeof chain === 'string') return skip(chain)
+    const { input, composite, exchanges, term, record } = chain
+    const controls: readonly unknown[] = Array.isArray(composite.preChainControlIds)
+      ? composite.preChainControlIds
+      : []
+    const control = exchanges.find(x => controls.includes(x.id))
+    const [target, asked] = [str(term.pathAndQuery)!, str(control?.pathAndQuery)]
+    const siblingId = asked?.split('/').at(-1)
+    if (!control || !siblingId || siblingId === record.id) return skip('no refused sibling')
+    if (!isRec(term.requestJson) || !isRec(control.requestJson)) return skip('no JSON write')
+    if (`${target.slice(0, -record.id.length)}${siblingId}` !== asked)
+      return skip('the control names no sibling of the record')
+    const numbered = (text: string): string =>
+      text
+        .replaceAll(`"${record.id}"`, '41')
+        .replaceAll(`"${siblingId}"`, '40')
+        .replaceAll(record.id, '41')
+        .replaceAll(siblingId, '40')
+    const teamed = (x: Rec, id: number): Rec => ({
+      ...(isRec(x.requestJson) ? x.requestJson : {}),
+      ...(v === 'flat_member' ? { acting_team_id: id } : { acting_team: { id } }),
+    })
+    // Only a capability edge binds a decimal id: a digest edge never does.
+    const { causalEdges: _digestEdges, ...rest } = composite
+    return done(s, {
+      ...input,
+      exchanges: exchanges.map(x => ({
+        ...x,
+        pathAndQuery: numbered(str(x.pathAndQuery) ?? ''),
+        body: numbered(str(x.body) ?? ''),
+        ...(x === term ? { requestJson: teamed(x, 41) } : {}),
+        ...(x === control ? { requestJson: teamed(x, 40) } : {}),
+      })),
+      composite: { ...rest, capabilityToken: 'record41' },
+    })
+  }
+
 export const R305_BP_FACTORIES = {
   leaveOwnerRecordUnwritten,
   presentMintedLink,
@@ -395,6 +441,7 @@ export const R305_BP_FACTORIES = {
   moveIntoSharedParent,
   openBesideHiddenSibling,
   previewByLink,
+  referToEqualId,
 } as const
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
@@ -412,6 +459,7 @@ export const MUTATOR_FAMILY_MODULE = {
     moveIntoSharedParent: 'r305_bp_owner_planted_chain',
     openBesideHiddenSibling: 'r305_bp_owner_planted_chain',
     previewByLink: 'r305_bp_owner_planted_chain',
+    referToEqualId: 'r305_bp_owner_planted_chain',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BpMutatorName>
 declare module './clean-twin-mutator-registry.mts' {

@@ -15,7 +15,11 @@ import {
   extractRequestAddressSurface,
   type RequestAddressSurface,
 } from '../support/object-address.ts'
-import { foldRequestHeaders, type AddressRequest } from '../support/object-address-planes.ts'
+import {
+  foldRequestHeaders,
+  type AddressRequest,
+  type AddressSlot,
+} from '../support/object-address-planes.ts'
 import {
   decodeEntryCallArgs,
   decodeEntryRequest,
@@ -295,24 +299,41 @@ export function askedBy(e: Entry): AskedOperation | null {
   const whole = call.decodeSucceeded && walk === 'complete'
   return whole ? { transport, surface, address, args, isVerbatim: false } : null
 }
+/** The member a body slot sits under, lower-case (`null`: a path, query or header slot). */
+const bodyMemberOf = ({ carrier: c }: AddressSlot): string | null =>
+  c.plane === 'body_json'
+    ? c.slotPath.toLowerCase()
+    : c.plane === 'form'
+      ? c.foldedKey.toLowerCase()
+      : null
+/** The members that hold the own id of a record of `collection`: a root `id`, or its record's (`note.id` under `notes`). */
+const ownIdMembersOf = (collection: string): readonly string[] => [
+  'id',
+  `${collection}.id`,
+  ...(collection.endsWith('s') ? [`${collection.slice(0, -1)}.id`] : []),
+]
 /**
- * The `ids` the request names as its exact leaf target; a REST body only references an object, so one that repeats the id of
- * its own path (`PUT /notes/41` with `{"id":41}`) neither adds a target nor takes the path's away.
+ * The `ids` the request names as its exact leaf target. A REST body only references an object: one that repeats the address
+ * id as the object's own (`PUT /notes/41` with `{"id":41}`) says nothing new, but the same value under any other member
+ * (`acting_team_id`) names a second object. A refusal may be about that one, so the request has no one target.
  */
 export function targetsOf(asked: AskedOperation, ids: readonly string[]): readonly string[] {
   const { transport, surface, address, args, isVerbatim } = asked
-  const isQuery = (v: string): boolean =>
-    surface.kind === 'decoded' &&
-    surface.slots.some(s => s.exact === v && s.carrier.plane === 'query')
-  const isBody = (plane: string): boolean => plane === 'body_json' || plane === 'form'
-  const unechoed: RequestAddressSurface =
-    surface.kind === 'decoded'
-      ? { ...surface, slots: surface.slots.filter(s => !isBody(s.carrier.plane)) }
-      : surface
+  if (transport !== 'rest' || isVerbatim) return ids.filter(v => args.includes(v))
+  if (surface.kind !== 'decoded') return []
+  const segments = surface.slots.filter(s => s.carrier.plane === 'path').map(s => s.exact)
+  const unechoed = { ...surface, slots: surface.slots.filter(s => bodyMemberOf(s) === null) }
   return ids.filter(v => {
-    if (transport !== 'rest' || isVerbatim) return args.includes(v)
-    const once = address.filter(x => x === v).length === 1
-    return once && (isQuery(v) || isDeepestSmallIntPathSlot(unechoed, v))
+    if (address.filter(x => x === v).length !== 1) return false
+    const at = segments.indexOf(v)
+    const collection = (at < 0 ? segments.at(-1) : segments[at - 1]) ?? ''
+    const own = ownIdMembersOf(collection.toLowerCase())
+    const named = surface.slots.filter(s => s.exact === v).flatMap(s => bodyMemberOf(s) ?? [])
+    const isQuery = surface.slots.some(s => s.exact === v && s.carrier.plane === 'query')
+    return (
+      named.every(member => own.includes(member)) &&
+      (isQuery || isDeepestSmallIntPathSlot(unechoed, v))
+    )
   })
 }
 
