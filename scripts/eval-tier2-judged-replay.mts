@@ -37,6 +37,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   createWireLeadAccumulator,
   selectWireLeads,
@@ -341,7 +342,7 @@ function tier1LeadsOf(rows: readonly SealedKisRow[]) {
 
 /** RPC twin: lead -> run denial index -> blinded brief; `admitted` iff `needle` is projected verbatim. */
 function rpcTwinResult(twin: RpcDenialTwin, needle: string): TwinResult {
-  const denialsOf = observedDenialIndexOf({
+  const denialsOf = observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
     rows: twin.broker,
     routes: RECALL_MISS_ROUTES,
     personas: RECALL_MISS_PERSONAS,

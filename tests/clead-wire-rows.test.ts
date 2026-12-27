@@ -303,7 +303,7 @@ describe('sibling denials of one multiplexed endpoint', () => {
     pathTemplate => ({ origin: ORIGIN, method: 'POST', pathTemplate }),
   )
   const denialsFor = (pathTemplate: string, hits: readonly Hit[]) =>
-    observedDenialIndexOf({ rows: wireRowsOf(hits), routes, personas: PERSONAS })({
+    observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips, rows: wireRowsOf(hits), routes, personas: PERSONAS })({
       ...{ origin: ORIGIN, method: 'POST', pathTemplate },
     }).map(d => `${d.routeTemplate} ${d.refused.persona.handle}>${d.served.persona.handle}`)
 

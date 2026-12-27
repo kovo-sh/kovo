@@ -453,7 +453,7 @@ const rotateLead = {
 } as StoredVerificationLead
 
 test('6. observed denials: actor + same-tenant peers of every rank, one per route, neutral claim tokens, P2 byte-identity', () => {
-  const denialsOf = observedDenialIndexOf({
+  const denialsOf = observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
     rows: BROKER_ROWS,
     routes: ROUTES,
     personas: PERSONAS,
@@ -514,6 +514,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   const refusalOf = (role: string, tenantRef = 'tenant-a'): ObservedDenialFact => {
     const path = `/api/orgs/org-a/${role}-area`
     return {
+      kind: 'object_denial',
       method: 'GET',
       routeTemplate: `/api/orgs/{orgId}/${role}-area`,
       refused: {
@@ -644,7 +645,7 @@ test('6b. a denial party is a handle and a tenant: no privilege tier and no role
     ],
     ['auditor_b', { roleLabel: 'owner', privilege: null, tenantRef: 'tenant-b' }],
   ])
-  const [fact] = observedDenialIndexOf({
+  const [fact] = observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
     rows: BROKER_ROWS,
     routes: ROUTES,
     personas,

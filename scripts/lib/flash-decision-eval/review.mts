@@ -213,7 +213,7 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
     offer,
     prompt: promptOf(
       projectDefenseCaseFile(doc),
-      priorExchangeBodiesOf(doc.exchanges),
+      priorExchangeBodiesOf(doc),
       offer,
       item.app,
     ),

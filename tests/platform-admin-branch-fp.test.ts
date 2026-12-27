@@ -36,15 +36,15 @@ test('the attorney system prompt (the one verdict standard) states the inline pl
   ] as const) {
     for (const phrase of [
       "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
-      'an inline branch in the handler itself: when it checks a platform-global admin/superuser flag',
-      'an exchange served by that true branch for an actor holding the flag is INTENTIONALLY_OPEN_OR_UNSPECIFIED unless the flag check is bypassed, inverted or granted to a non-admin caller',
-      'that else branch is NOT a contradicting sibling or a restriction on platform admins',
-      'If your steelmanDefense concedes the actor holds such a flag that the handler branches on to return these records, the label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+      'in a shared policy or an inline branch in the handler itself, explicitly checks a platform-global / cross-tenant authority flag (a platform admin or superuser boolean on the user or session record, never a tenant-scoped role)',
+      'an exchange served through that check shows this actor holds the authority: the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+      'The else (non-admin) branch of that check is NOT a contradicting sibling',
+      'None of this holds when the check is bypassed, misapplied, inverted or granted to a non-admin caller',
     ])
       assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
     // The inline-branch rule refines the tenant-scoped role boundary; it never replaces it.
     assert.ok(
-      text.indexOf('A tenant-scoped role') < text.indexOf('an inline branch in the handler itself'),
+      text.indexOf('A tenant-scoped role') < text.indexOf('inline branch in the handler itself'),
       `${name}: tenant-scoped role rule precedes the inline branch rule`,
     )
   }

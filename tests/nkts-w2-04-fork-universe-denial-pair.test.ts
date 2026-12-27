@@ -1,23 +1,29 @@
 /**
- * Rung-1 (<5s, $0, no network): recorded exchanges are compared only within one state universe.
+ * Rung-1 (<5s, $0, no network): which recorded exchanges compare across state universes.
  *
- *   TP     canonical + canonical, one fork, and unattested + unattested (offline capsules) still pair, dedup keeps the
- *          same refusal of every universe, and a write on another fork no longer hides a real readback delta;
- *   CLEAN  a fork-only `403` never pairs with a live `200` nor reaches a live probe's case file, and a fork read never
- *          brackets a live write. A live write, which a later fork may copy, still counts as a possible cause.
+ *   TP     a readback delta is read within one universe, and a write on another fork never hides it. A baseline refusal
+ *          pairs with a serve of any universe (every fork copies the live target) and reaches a probe of any (p55-2),
+ *          each universe's own refusal is kept, and a serve of the refusal's own universe is preferred;
+ *   CLEAN  a fork read never brackets a live write, and a live write, which a later fork may copy, still counts as a
+ *          possible cause. A persona whose authority on the route flipped during the run yields no denial there.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
+import {
+  authorityFlipReader,
+  NO_RUN_AUTHORITY,
+  type RunAuthority,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
   projectDefenseCaseFile,
   shownDenialKeysOf,
-  type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { isSameObjectDenial } from '../src/server/verify/policy-corroboration/denial-object-binding.ts'
+import type { RouteDenialFact } from '../src/server/verify/policy-corroboration/sibling-facts.ts'
 import {
   comparableReadWith,
   rowStateUniverseOf,
@@ -145,21 +151,40 @@ describe('readback delta', () => {
 type Hit = readonly [personaHandle: string, status: number, forkId: string | null]
 const PATH = `${ITEM}/history`
 
-const denialsOf = (...hits: readonly Hit[]): readonly ObservedDenialFact[] =>
+type RowStub = Pick<RunWireSummary, 'id' | 'origin' | 'method' | 'pathAndQuery' | 'forkId'> & {
+  readonly personaHandle: string
+  readonly status: number
+}
+const summaryOf = (row: RowStub): RunWireSummary => {
+  const planes = { requestHeaders: {}, responseHeaders: {}, responseBody: '{"id":7}' }
+  const decoded = decodedWireOf({ ...row, ...planes })
+  assert.ok(decoded !== null)
+  return { ...decoded, ...row, wireSeq: 0, finalOrigin: null }
+}
+
+const denialsUnder = (
+  flips: RunAuthority['flips'],
+  ...hits: readonly Hit[]
+): readonly RouteDenialFact[] =>
   observedDenialIndexOf({
-    rows: hits.map(([personaHandle, status, forkId]) => ({
-      ...{ origin: ORIGIN, method: 'GET', pathAndQuery: PATH, personaHandle, status, forkId },
-      ...{ requestHeaders: {}, responseHeaders: {}, responseBody: '{"id":7}' },
-    })),
+    flips,
+    rows: hits.map(([personaHandle, status, forkId], i) =>
+      summaryOf({
+        ...{ id: `r${i}`, origin: ORIGIN, method: 'GET', pathAndQuery: PATH },
+        ...{ personaHandle, status, forkId },
+      }),
+    ),
     routes: [{ origin: ORIGIN, method: 'GET', pathTemplate: '/items/{id}/history' }],
     personas: new Map(['member_a', 'owner_a'].map(h => [h, { tenantRef: 'tenant-a' }])),
   })(LEAD)
+const denialsOf = (...hits: readonly Hit[]): readonly RouteDenialFact[] =>
+  denialsUnder(NO_RUN_AUTHORITY.flips, ...hits)
 
 const probed = (universe: StateUniverse | undefined): KernelInputSnapshotV1 =>
   capsule([write(3, 'new', universe)], 'e3')
 
 /** What each reader of the denials makes of them beside a probe on `universe`. */
-function readersOf(denials: readonly ObservedDenialFact[], universe: StateUniverse | undefined) {
+function readersOf(denials: readonly RouteDenialFact[], universe: StateUniverse | undefined) {
   const input = { lead: LEAD, snapshot: probed(universe), observedDenials: denials }
   const draw = hostDrawOf({ kind: 'seeded', seed: 7 })
   const doc = defenseCaseDocOf({ ...input, secrets: [], draw })
@@ -172,21 +197,33 @@ function readersOf(denials: readonly ObservedDenialFact[], universe: StateUniver
 }
 
 describe('observed denials', () => {
-  test('a refusal and a serve pair only in one universe', () => {
-    const side = (status: number, universe: StateUniverse) => ({ path: PATH, status, universe })
-    for (const a of ALL)
-      for (const b of ALL)
+  test('TP: a baseline refusal pairs with a serve of any universe', () => {
+    for (const refused of [CANONICAL_UNIVERSE, 'f1', null])
+      for (const served of [CANONICAL_UNIVERSE, 'f1', 'f2', null])
         assert.equal(
-          isSameObjectDenial('/items/{id}/history', side(403, a), side(200, b)),
-          a === b,
-          `${nameOf(a)} / ${nameOf(b)}`,
+          denialsOf(['member_a', 403, refused], ['owner_a', 200, served]).length,
+          1,
+          `${refused} / ${served}`,
         )
   })
 
-  test('CLEAN: a fork-only refusal is no denial of an object served on the live target', () => {
-    assert.deepEqual(denialsOf(['member_a', 403, 'f1'], ['owner_a', 200, CANONICAL_UNIVERSE]), [])
-    assert.deepEqual(denialsOf(['member_a', 403, 'f1'], ['owner_a', 200, 'f2']), [])
-    assert.deepEqual(denialsOf(['member_a', 403, 'f1'], ['owner_a', 200, null]), [])
+  test('CLEAN: a persona whose authority flipped on the route yields no denial, whichever universe flipped', () => {
+    const hits: readonly Hit[] = [
+      ['member_a', 403, 'f1'],
+      ['owner_a', 200, CANONICAL_UNIVERSE],
+    ]
+    const flipsOf = (persona: string, forkId: string) => {
+      const row = { origin: ORIGIN, method: 'GET', personaHandle: persona, forkId }
+      const asked = (id: string, status: number) =>
+        summaryOf({ ...row, id, pathAndQuery: PATH, status })
+      const write = summaryOf({ ...row, id: 'w', method: 'POST', pathAndQuery: '/x', status: 201 })
+      return authorityFlipReader([asked('a', 403), write, asked('b', 200)])
+    }
+    for (const forkId of [CANONICAL_UNIVERSE, 'f1', 'f2']) {
+      assert.deepEqual(denialsUnder(flipsOf('member_a', forkId), ...hits), [], forkId)
+      assert.deepEqual(denialsUnder(flipsOf('owner_a', forkId), ...hits), [], forkId)
+      assert.equal(denialsUnder(flipsOf('other_a', forkId), ...hits).length, 1, forkId)
+    }
   })
 
   test('TP: the index keeps one denial per universe, whichever was recorded first', () => {
@@ -210,18 +247,14 @@ describe('observed denials', () => {
     }
   })
 
-  test('a denial reaches a probe of its own universe only, and its universe is never projected', () => {
+  test('a baseline denial reaches a probe of any universe, and no universe is ever projected', () => {
     for (const forkId of [CANONICAL_UNIVERSE, 'f1', 'f2', null]) {
       const denials = denialsOf(['member_a', 403, forkId], ['owner_a', 200, forkId])
       assert.equal(denials.length, 1)
-      const at = rowStateUniverseOf(forkId)
       for (const probe of [...ALL, undefined]) {
-        const same = sameUniverse(probe ?? NONE, at)
         const { shown, keys, ranked, text } = readersOf(denials, probe)
-        const label = `${nameOf(at)} / ${probe === undefined ? 'unstated' : nameOf(probe)}`
-        assert.deepEqual(shown, same ? ['self'] : [], label)
-        assert.equal(keys, same ? 1 : 0, label)
-        assert.equal(ranked, same, label)
+        const label = `${forkId} / ${probe === undefined ? 'unstated' : nameOf(probe)}`
+        assert.deepEqual({ shown, keys, ranked }, { shown: ['self'], keys: 1, ranked: true }, label)
         for (const word of ['canonical', 'unattested', 'universe', 'fork'])
           assert.ok(!text.includes(word), `${label}: ${word}`)
       }

@@ -295,7 +295,7 @@ describe('3. calls and objects stay apart', () => {
     const lead = { origin: ORIGIN, method: 'GET', pathTemplate: '/files/quarterly-plan' }
     const party = (handle: string) => ({ handle, role: 'member', tenantRef: 'team-a' })
     const denialOf = (slug: string): ObservedDenialFact => ({
-      ...{ method: 'GET', routeTemplate: '/files/{slug}/history' },
+      ...{ kind: 'object_denial', method: 'GET', routeTemplate: '/files/{slug}/history' },
       refused: {
         persona: party('member_a'),
         path: `/files/${slug}/history`,

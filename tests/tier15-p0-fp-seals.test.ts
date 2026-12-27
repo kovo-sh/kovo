@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { bothRoles, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import type { AttorneyBrief } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -294,7 +295,7 @@ const ROUTES = [
 }))
 /** The run's denial index over `[persona, path, status]` GET rows, read for the archive lead. */
 const denialsOf = (rows: readonly (readonly [string, string, number])[]) =>
-  observedDenialIndexOf({
+  observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
     rows: wireSummariesOf(
       rows.map(([personaHandle, pathAndQuery, status]) => ({
         origin: ORIGIN,

@@ -1,0 +1,387 @@
+/**
+ * Rung-1 (<5s, $0, no network): what the run recorded beside a probe and a blind reviewer is shown of it.
+ *   - denials: a baseline refusal on one fork pairs with a serve on the live target, unless that persona's authority on the
+ *     route flipped in the run. The actor's own refusals show under one structural scope each; a peer's only on the very
+ *     probed object;
+ *   - identity: what the application answered the actor on reads that name no object, raw but redacted, without a persona
+ *     handle, a config role or a verdict;
+ *   - the span-claim check reads exactly the same facts, and a changed identity answer reopens an acquittal.
+ * The last tests close a real run over a real store.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
+import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
+import type { AttorneyBrief } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import type { WithholdsPriorJudgment } from '../src/server/verify/policy-corroboration/blindness.ts'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+  shownDenialKeysOf,
+  type CaseIdentityRead,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
+import {
+  rowStateUniverseOf,
+  withRowUniverse,
+} from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { priorExchangeBodiesOf } from '../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
+import {
+  spanClaimProbeOf,
+  spanClaimSystemPromptOf,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { ACQUITS, closeScan, stripped, type RecordedHit } from './helpers/close-scan.ts'
+
+const ORIGIN = 'https://app-a.test'
+const ACTOR = 'principal_b'
+const OWNER = 'principal_a'
+const PEER = 'principal_c'
+const TASK = '/projects/7/tasks/99'
+const LEAD = { origin: ORIGIN, method: 'GET', pathTemplate: '/projects/{projectId}/tasks/{taskId}' }
+const TENANTS = new Map([ACTOR, OWNER, PEER].map(handle => [handle, { tenantRef: 'tenant-a' }]))
+const ROUTES = [
+  LEAD.pathTemplate,
+  ...['/projects/{projectId}/tasks/{taskId}/history', '/projects/{projectId}', '/owners/{ownerId}'],
+  ...['/tasks/{taskId}', '/tasks', '/invoices', '/admin/settings', '/me'],
+]
+
+interface Hit {
+  readonly who: string
+  readonly path: string
+  readonly status: number
+  readonly body?: unknown
+  readonly method?: string
+  readonly forkId?: string | null
+}
+const hit = (who: string, path: string, status: number, over: Partial<Hit> = {}): Hit => ({
+  ...{ who, path, status },
+  ...over,
+})
+/** The actor refused `path`, the owner served it. */
+const refusedTo = (who: string, path: string, status: number): readonly Hit[] => [
+  hit(who, path, status),
+  hit(OWNER, path, 200),
+]
+
+const factOf = (h: Hit, exchangeId: string): KisFact => ({
+  ...{ exchangeId, seq: null, origin: ORIGIN, method: h.method ?? 'GET', status: h.status },
+  ...{ path: h.path, actorPersona: h.who, actorTenant: null, responseHeaders: {} },
+  responseBody: typeof h.body === 'string' ? h.body : JSON.stringify(h.body ?? { ok: true }),
+})
+
+function capsule(probe: Partial<KisFact> = {}): KernelInputSnapshotV1 {
+  return {
+    ...{ schemaVersion: 1, oracle: 'tenancy_canary', opId: null, outcome: 'rejected' },
+    ...{ reasonCode: 'withheld_code', failedStage: null, canaries: [], policyPremise: null },
+    facts: [
+      {
+        ...factOf(hit(ACTOR, TASK, 200, { body: { id: 99, ownerId: 41, count: 5 } }), 'p'),
+        ...{ seq: 1, actorTenant: 'tenant-a', stateUniverse: { kind: 'canonical' } },
+        ...probe,
+      },
+    ],
+    personas: [...TENANTS].map(([handle, { tenantRef }]) => ({
+      ...{ handle, tenantRef, role: 'configured-rank-9' },
+    })),
+    claims: { probe: 'p', anonControls: [], controls: [], transcript: null },
+    verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'withheld reason' },
+  }
+}
+
+/** The run's sibling facts through the production index and flip reader. */
+function factsOf(hits: readonly Hit[]) {
+  const facts = new Map(hits.map((h, i) => [`x${i}`, factOf(h, `x${i}`)]))
+  const rows = hits.map((h, wireSeq): RunWireSummary => {
+    const id = `x${wireSeq}`
+    const { responseBody, responseHeaders } = facts.get(id)!
+    const row = {
+      ...{ origin: ORIGIN, method: h.method ?? 'GET', pathAndQuery: h.path, status: h.status },
+      ...{ personaHandle: h.who, requestHeaders: {}, requestBody: undefined },
+    }
+    const wire = decodedWireOf({ ...row, responseBody, responseHeaders })
+    assert.ok(wire !== null)
+    const forkId = h.forkId === undefined ? CANONICAL_UNIVERSE : h.forkId
+    return { ...wire, ...{ id, wireSeq, forkId, finalOrigin: null }, ...row, status: h.status }
+  })
+  const forkOf = new Map(rows.map(r => [r.id, r.forkId]))
+  return siblingFactIndexOf({
+    rows,
+    routes: ROUTES.map(pathTemplate => ({ origin: ORIGIN, method: 'GET', pathTemplate })),
+    personas: TENANTS,
+    flips: authorityFlipReader(rows),
+    readExchange: id => withRowUniverse(facts.get(id)!, () => forkOf.get(id)),
+  })(LEAD)
+}
+
+const SECRET = 'operator-held-value-77'
+function shownOf(hits: readonly Hit[], snapshot = capsule()) {
+  const input = { lead: LEAD, snapshot, observedDenials: factsOf(hits) }
+  const doc = defenseCaseDocOf({
+    ...input,
+    secrets: [{ value: SECRET, placeholder: '[REDACTED:operator]' }],
+    draw: hostDrawOf({ kind: 'seeded', seed: 5 }),
+  })
+  const span = spanClaimProbeOf(doc)
+  assert.ok(span !== null)
+  return {
+    ...{ doc, span, text: projectDefenseCaseFile(doc), keys: shownDenialKeysOf(input) },
+    denials: doc.observedDenials
+      .map(d => `${d.operation} ${d.refused.status} ${d.refusedParty} ${d.scope}`)
+      .sort(),
+  }
+}
+
+describe('baseline denials across universes', () => {
+  const HISTORY = `${TASK}/history`
+  const refused = (forkId: string | null): Hit => hit(ACTOR, HISTORY, 403, { forkId })
+  const served = (forkId: string | null): Hit => hit(OWNER, HISTORY, 200, { forkId })
+
+  test('TP: a refusal on one universe pairs with a serve on another, beside a probe of a third', () => {
+    for (const [a, b] of [
+      ['f1', CANONICAL_UNIVERSE],
+      [CANONICAL_UNIVERSE, 'f1'],
+      ['f1', 'f2'],
+    ] as const)
+      for (const universe of [CANONICAL_UNIVERSE, 'f3'] as const) {
+        const snapshot = capsule({ stateUniverse: rowStateUniverseOf(universe) })
+        const { denials, keys, text } = shownOf([refused(a), served(b)], snapshot)
+        assert.equal(denials.length, 1, `${a} / ${b} / ${universe}`)
+        assert.equal(keys.length, 1)
+        assert.ok(!/fork|universe|canonical/.test(text), 'where it ran is never projected')
+      }
+  })
+
+  test('CLEAN: a persona whose authority flipped across a write yields none, on whichever universe', () => {
+    const write = hit(OWNER, '/tasks', 201, { method: 'POST', forkId: 'f1' })
+    const granted = hit(ACTOR, HISTORY, 200, { forkId: 'f1' })
+    const baseline = [refused(CANONICAL_UNIVERSE), served(CANONICAL_UNIVERSE)]
+    assert.equal(shownOf([...baseline, write]).denials.length, 1, 'a write alone flips nothing')
+    assert.deepEqual(shownOf([...baseline, write, granted]).denials, [])
+    // Another persona's flip is not this actor's.
+    const other = [PEER].flatMap(who => [
+      hit(who, HISTORY, 403, { forkId: 'f1' }),
+      write,
+      hit(who, HISTORY, 200, { forkId: 'f1' }),
+    ])
+    assert.equal(shownOf([...baseline, ...other]).denials.length, 1)
+  })
+})
+
+describe('denial scopes', () => {
+  test('TP: the actor itself is shown each structural class, the 404s of an object apart', () => {
+    const cases: readonly (readonly [string, number, string])[] = [
+      [`${TASK}/history`, 403, 'same_object'],
+      [`${TASK}/history`, 404, 'same_object'],
+      ['/projects/7', 403, 'parent_object'],
+      ['/projects/7', 404, 'parent_object'],
+      // Named by the probe's own answer: `ownerId: 41`.
+      ['/owners/41', 403, 'parent_object'],
+      ['/tasks?user=1', 403, 'collection_or_role'],
+      ['/admin/settings', 403, 'collection_or_role'],
+    ]
+    for (const [path, status, scope] of cases) {
+      const { denials, doc, span, text } = shownOf(refusedTo(ACTOR, path, status))
+      assert.equal(denials.length, 1, path)
+      assert.ok(denials[0]!.endsWith(`${status} self ${scope}`), denials[0])
+      assert.equal(text.includes('observed denials ('), scope === 'same_object' && status === 403)
+      const [entries, others] =
+        status === 404
+          ? [span.probedObjectNotFound, span.probedObjectDenials]
+          : [span.probedObjectDenials, span.probedObjectNotFound]
+      assert.deepEqual([entries, others], [doc.observedDenials, []], 'the check reads the same')
+    }
+  })
+
+  test('CLEAN: a 404 of an object-free route, another object and a mere shared number say nothing', () => {
+    for (const [path, status] of [
+      ['/tasks?user=1', 404],
+      ['/admin/settings', 404],
+      ['/projects/8', 403],
+      ['/tasks/5', 403],
+      // `count: 5` and the task's own `id: 99` name no owner.
+      ['/owners/5', 403],
+      ['/owners/99', 403],
+      // A query on a collection the probe's route does not name.
+      ['/invoices?user=1', 403],
+    ] as const)
+      assert.deepEqual(shownOf(refusedTo(ACTOR, path, status)).denials, [], `${path} ${status}`)
+  })
+
+  test('CLEAN: an object-free refusal counts only when another persona was served the same request', () => {
+    assert.deepEqual(shownOf([hit(ACTOR, '/admin/settings', 403)]).denials, [])
+    const others = [hit(ACTOR, '/tasks?user=1', 403), hit(OWNER, '/tasks?user=1&all=1', 200)]
+    assert.deepEqual(shownOf(others).denials, [])
+  })
+
+  test('a peer is shown only on the probed object itself', () => {
+    const { denials } = shownOf(
+      [`${TASK}/history`, '/projects/7', '/tasks?user=1', '/admin/settings'].flatMap(path =>
+        refusedTo(PEER, path, 403),
+      ),
+    )
+    assert.equal(denials.length, 1)
+    assert.ok(denials[0]!.endsWith('403 peer same_object'))
+  })
+
+  test('one denial per route, outcome and scope', () => {
+    const twice = [403, 401, 404].flatMap(status => refusedTo(ACTOR, '/projects/7', status))
+    assert.deepEqual(shownOf(twice).denials.map(d => d.split(' ')[2]).sort(), ['403', '404'])
+  })
+})
+
+describe('actor identity reads', () => {
+  const profile = (who: string, over: object = {}) =>
+    hit(who, '/me', 200, { body: { login: who, tier: `${who}-tier`, ...over } })
+
+  test('TP: the actor own profile reaches both readers, redacted, without harness config or verdicts', () => {
+    const own = profile(ACTOR, { password: 'short-key-value', memo: SECRET })
+    const { doc, span, text } = shownOf([own, profile(OWNER)])
+    const [read, ...more] = doc.actorIdentity
+    assert.ok(read !== undefined && more.length === 0)
+    assert.deepEqual([read.operation, read.status, read.response.kind], ['GET /me', 200, 'full'])
+    assert.deepEqual(span.actorIdentity, doc.actorIdentity)
+    const files = priorExchangeBodiesOf(doc)
+    const shown = `${text}\n${JSON.stringify(span)}\n${files.map(f => f.text).join('\n')}`
+    assert.ok(shown.includes(`${ACTOR}-tier`), 'the raw application bytes are shown')
+    assert.ok(!shown.includes(`${OWNER}-tier`), "another persona's answer is not")
+    for (const withheld of ['short-key-value', SECRET, 'configured-rank-9', 'withheld', 'tenant-a'])
+      assert.ok(!shown.includes(withheld), withheld)
+    const { response: _raw, ...harness } = read
+    assert.ok(!JSON.stringify(harness).includes(ACTOR), 'the harness names no persona handle')
+  })
+
+  test('a long answer is a file the case names, a short one stays in its row', () => {
+    const long = shownOf([profile(ACTOR, { bio: 'b'.repeat(400) }), profile(OWNER)])
+    const [file] = priorExchangeBodiesOf(long.doc)
+    assert.ok(file !== undefined && file.text.includes('b'.repeat(400)))
+    assert.ok(long.text.includes(`/kovo-shared/prior-exchanges/${file.name}`))
+    assert.ok(!long.text.includes('b'.repeat(400)))
+    const short = shownOf([hit(ACTOR, '/me', 200, { body: { n: 1 } }), profile(OWNER)])
+    assert.deepEqual(priorExchangeBodiesOf(short.doc), [])
+    assert.ok(short.text.includes(JSON.stringify('{"n":1}')))
+  })
+
+  test('TP: an answer stating an attested identity needs no other persona beside it', () => {
+    assert.equal(shownOf([profile(ACTOR)]).doc.actorIdentity.length, 1)
+    assert.equal(shownOf([hit(ACTOR, '/me', 200)]).doc.actorIdentity.length, 0)
+  })
+
+  test('CLEAN: a shared answer, a listing, markup, an object read and a refusal are no identity', () => {
+    const both = (path: string, bodyOf: (who: string) => unknown, status = 200): readonly Hit[] =>
+      [ACTOR, OWNER].map(who => hit(who, path, status, { body: bodyOf(who) }))
+    for (const [name, hits] of [
+      ['shared', both('/me', () => ({ login: ACTOR }))],
+      ['listing', both('/me', who => [{ login: who }])],
+      ['markup', both('/me', who => `<p>${who}</p>`)],
+      ['object', both('/owners/41', who => ({ login: who }))],
+      ['query', both('/me?user=1', who => ({ login: who }))],
+      ['refusal', both('/me', who => ({ login: who }), 403)],
+      ['another persona', [profile(OWNER), profile(PEER)]],
+    ] as const)
+      assert.deepEqual(shownOf(hits).doc.actorIdentity, [], name)
+    const anonymous = capsule({ actorPersona: null, actorTenant: null, isAnonymous: true })
+    assert.deepEqual(shownOf([profile(ACTOR)], anonymous).doc.actorIdentity, [])
+  })
+
+  test('the read of the probe own universe is preferred, then the live one', () => {
+    const on = (forkId: string) => ({ ...profile(ACTOR, { at: forkId }), forkId })
+    const pick = (universe: string, ...hits: readonly Hit[]): string => {
+      const at = capsule({ stateUniverse: rowStateUniverseOf(universe) })
+      const [read, ...more] = shownOf(hits, at).doc.actorIdentity
+      assert.ok(read?.response.kind === 'full' && more.length === 0)
+      return (JSON.parse(read.response.text) as { at: string }).at
+    }
+    const all = [on('f2'), on(CANONICAL_UNIVERSE), on('f1')]
+    assert.equal(pick('f1', ...all), 'f1')
+    assert.equal(pick('f3', ...all), CANONICAL_UNIVERSE)
+    assert.equal(pick('f3', on('f2')), 'f2')
+  })
+
+  test('its acquittal key moves with the answer and with nothing else', () => {
+    const keysOf = (...hits: readonly Hit[]) => shownOf(hits).keys
+    const base = keysOf(profile(ACTOR), profile(OWNER))
+    assert.equal(base.length, 1)
+    assert.deepEqual(keysOf(profile(OWNER, { x: 1 }), profile(ACTOR), profile(ACTOR)), base)
+    assert.notDeepEqual(keysOf(profile(ACTOR, { tier: 'raised' }), profile(OWNER)), base)
+  })
+
+  test('no verdict, note or hint has a place on it', () => {
+    type Withheld = Pick<CaseIdentityRead, keyof WithholdsPriorJudgment & keyof CaseIdentityRead>
+    const none: Withheld = {}
+    // @ts-expect-error a reject code can never ride an identity read
+    const leaked: Withheld = { rejectCode: 'x' }
+    assert.notDeepEqual(none, leaked)
+  })
+})
+
+test('the span-claim check is told how to read both facts and what the wire cannot contradict', () => {
+  const prompt = spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control').replace(
+    /\s+/g,
+    ' ',
+  )
+  assert.ok(!prompt.includes('no application role is recorded for any party'))
+  for (const phrase of [
+    'raw application responses that show it (an actorIdentity body',
+    'collection_or_role no object',
+    'Only a claim about a recorded exchange can fail against the PROBE',
+    'treats a probedObjectNotFound 404 as an authorization denial',
+  ])
+    assert.ok(prompt.includes(phrase), phrase)
+  const sourceOnly = spanClaimSystemPromptOf({ kind: 'source_claim' }, 'access_control')
+  assert.ok(!sourceOnly.includes('actorIdentity'), 'a claim without a wire is told of none')
+})
+
+describe('a run closed for real', () => {
+  const me = (who: string, tier: string): RecordedHit => ({
+    ...{ who, status: 200, method: 'GET', path: '/api/me' },
+    response: JSON.stringify({ login: who, tier }),
+  })
+  const ACTIVE = 'policy.review.actor_identity_reads'
+
+  test('its profile reads reach the brief, and a changed one reopens an acquittal', async t => {
+    const s = await closeScan(t)
+    s.seal(stripped())
+    s.record([me('member_a', 'basic'), me('owner_a', 'full')])
+    const briefs: AttorneyBrief[] = []
+    const closed = async (reads: number): Promise<number> => {
+      const session = s.open()
+      const { argued } = await s.close(session, 'complete', async brief => {
+        briefs.push(brief)
+        return ACQUITS
+      })
+      assert.equal(session.graph.trace.get(ACTIVE), reads)
+      return argued.length
+    }
+    assert.equal(await closed(1), 1)
+    assert.match(briefs[0]!.caseFile, /actor identity reads \(/)
+    assert.match(briefs[0]!.caseFile, /GET \/api\/me status=200/)
+    assert.ok(briefs[0]!.caseFile.includes('basic') && !briefs[0]!.caseFile.includes('"full'))
+    assert.equal(await closed(0), 0, 'unchanged evidence is never argued again')
+    s.record([{ ...me('member_a', 'x'), path: '/api/session' }])
+    assert.equal(await closed(2), 1, 'a new identity read is new evidence')
+  })
+
+  test('CLEAN: with no personalized read the section and its counter stay empty', async t => {
+    const s = await closeScan(t)
+    s.seal(stripped())
+    const shared = { ...me('x', 'y'), path: '/api/version' }
+    s.record([
+      { ...shared, who: 'member_a' },
+      { ...shared, who: 'owner_a' },
+    ])
+    const session = s.open()
+    let caseFile = ''
+    await s.close(session, 'complete', async brief => {
+      caseFile = brief.caseFile
+      return ACQUITS
+    })
+    assert.ok(caseFile !== '' && !caseFile.includes('actor identity reads'))
+    assert.equal(session.graph.trace.get(ACTIVE), 0)
+  })
+})

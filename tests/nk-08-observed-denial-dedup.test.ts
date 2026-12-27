@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'https://app-a.test'
 const PERSONAS = new Map([
@@ -30,7 +31,7 @@ const denialsOf = (
   hits: readonly Hit[],
   lead = LEAD,
 ) =>
-  observedDenialIndexOf({
+  observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
     rows: hits.map(([personaHandle, status, pathAndQuery]): BrokerRow => ({
       origin: ORIGIN,
       method,

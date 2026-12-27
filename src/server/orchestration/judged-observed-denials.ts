@@ -10,14 +10,20 @@
  * EVERY distinct 401/403/404 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
  * its operation input, and an early refusal of an unrelated object id never hides a later refusal of the probed
  * object), each paired with the first 2xx a DIFFERENT persona received for the SAME object on that route template (row
- * order = broker record order, `isSameObjectDenial`) in the same state universe (`row.forkId`: a lab fork's refusal is never
- * paired with a live serve); a refusal of an object nobody was served is no denial (the object may not exist). A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
+ * order = broker record order, `isSameObjectDenial`), one for the very same request and in the same state universe first
+ * (`row.forkId`). Lab forks copy the live target, so a baseline refusal on one pairs with a serve on another; what a run
+ * itself changed must not, so a row whose persona's authority over that route flipped anywhere in the run
+ * (`RunAuthority.flips`) takes no part, refused or served. A refusal of an object nobody was served is no denial (the object may not exist). A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
  * refusal. The case file picks, per route and persona, the refusal
  * naming the probed object. An exchange the broker followed to another origin never
  * witnesses its request origin, and a row without a host-injected persona is never an identity (skipped).
  *
  * A lead reads only the denials on its own origin, minus its own operation (the case timeline already carries it);
- * the case file then keeps only the probe actor's refusals and blinds every party (`case-file.ts`).
+ * the case file then keeps only the refusals that bear on the probe (`sibling-facts.ts`) and blinds every party
+ * (`case-file.ts`).
+ *
+ * Beside the denials ride the whole served reads that name no object, of every persona (`identityReadIndexOf`): the rows
+ * are picked off the same decoded stream, and only those few have their bodies read.
  */
 import type { PublicPersona } from '../../domain/persona.ts'
 import { routeOf } from '../core/url/lead-operation-key.ts'
@@ -25,16 +31,29 @@ import { erasedRoute } from '../core/url/route-shape.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
-import { readWireOf, type RunWireSummary, type WireRow } from '../verify/leads/run-wire-rows.ts'
+import {
+  readWireOf,
+  type DecodedWire,
+  type RunWireSummary,
+  type WireRow,
+} from '../verify/leads/run-wire-rows.ts'
 import type {
+  IdentityReadFact,
   ObservedDenialFact,
   ObservedExchangeFact,
-} from '../verify/policy-corroboration/case-file.ts'
+  RouteDenialFact,
+} from '../verify/policy-corroboration/sibling-facts.ts'
 import {
   denialOutcomeOf,
   isSameObjectDenial,
+  requestObjectOf,
 } from '../verify/policy-corroboration/denial-object-binding.ts'
-import { rowStateUniverseOf } from '../verify/policy-corroboration/fork-universe-scope.ts'
+import {
+  rowStateUniverseOf,
+  sameUniverse,
+} from '../verify/policy-corroboration/fork-universe-scope.ts'
+import type { RunAuthority } from '../verify/policy-corroboration/state-pollution.ts'
+import type { KisFact } from '../verify/replay/kernel-input-snapshot.ts'
 import type { ReviewerPersona } from '../verify/policy-corroboration/blindness.ts'
 
 /** The provisioned persona fact a denial party carries: its tenant (never a credential, a role or an operator label). */
@@ -48,6 +67,8 @@ interface ObservedDenialIndexInput {
   >
   readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
   readonly personas: ReadonlyMap<string, ProvisionedPersonaFacts>
+  /** The run's authority flips (`NO_RUN_AUTHORITY.flips`: no run is recorded). */
+  readonly flips: RunAuthority['flips']
 }
 
 type ObservedDenialLead = Pick<StoredVerificationLead, 'origin' | 'method' | 'pathTemplate'>
@@ -71,19 +92,54 @@ interface RouteGroup {
 interface IndexedExchange {
   readonly objectKey: string
   readonly fact: ObservedExchangeFact
+  readonly names: RouteDenialFact['kind']
 }
 
 interface OriginDenial {
   readonly origin: string
   /** The decoded protocol call both sides made (`''`: REST). */
   readonly opId: string
-  readonly fact: ObservedDenialFact
+  readonly fact: RouteDenialFact
+}
+
+type RowRequest = Pick<WireRow, 'origin' | 'method' | 'pathAndQuery'>
+
+/**
+ * Whether `handle`'s authority over the row's route flipped anywhere in the run, asked once per target. The question names
+ * no recorded exchange, so the reader answers for every universe at once (fail closed).
+ */
+function flippedReaderOf(
+  flips: RunAuthority['flips'],
+): (handle: string, row: RowRequest) => boolean {
+  const known = new Map<string, boolean>()
+  return (handle, { origin, method, pathAndQuery }) => {
+    const path = pathAndQuery.split('?', 1)[0]!
+    const key = JSON.stringify([handle, origin, path])
+    let isFlipped = known.get(key)
+    if (isFlipped === undefined) {
+      const actor = { actorPersona: handle, actorTenant: null }
+      const at: KisFact = { exchangeId: '', seq: null, origin, method, path, status: 0, ...actor }
+      isFlipped = flips([at]).kind !== 'none'
+      known.set(key, isFlipped)
+    }
+    return isFlipped
+  }
+}
+
+/** What a request on `template` names: a path id or a decoded argument is an object, unless it is a plain read's query. */
+function requestKindOf(template: string, path: string, wire: DecodedWire): RouteDenialFact['kind'] {
+  const { bindings, innermost } = requestObjectOf(template, path)
+  if (bindings.size === 0) return wire.namesNoObject ? 'route_denial' : 'object_denial'
+  return innermost === null && wire.opId === '' && wire.isReadOperation
+    ? 'query_denial'
+    : 'object_denial'
 }
 
 /** Build the run's denial index once; the returned reader selects one lead's sibling denials (pure). */
 export function observedDenialIndexOf(
   input: ObservedDenialIndexInput,
-): (lead: ObservedDenialLead) => readonly ObservedDenialFact[] {
+): (lead: ObservedDenialLead) => readonly RouteDenialFact[] {
+  const isFlipped = flippedReaderOf(input.flips)
   const routesByOp = new Map<string, string[]>()
   for (const r of input.routes) {
     const origin = originOf(r.origin)
@@ -112,7 +168,7 @@ export function observedDenialIndexOf(
     const method = row.method.toUpperCase()
     const path = row.pathAndQuery
     const route = routeOf(routesByOp.get(`${origin} ${method}`) ?? [], path, opId)
-    if (route.kind !== 'unique') continue
+    if (route.kind !== 'unique' || isFlipped(handle, row)) continue
     const key = JSON.stringify([origin, method, route.identity, opId])
     let group = groups.get(key)
     if (group === undefined) {
@@ -131,6 +187,7 @@ export function observedDenialIndexOf(
     const seen: IndexedExchange = {
       objectKey,
       fact: { persona: personaOf(handle), path, status, universe },
+      names: requestKindOf(route.template, path, wire),
     }
     if (refused) {
       const mine = group.refused.get(handle) ?? new Map<string, IndexedExchange>()
@@ -146,17 +203,22 @@ export function observedDenialIndexOf(
   for (const g of groups.values())
     for (const [handle, refusals] of g.refused)
       for (const refused of refusals.values()) {
-        const served = [...g.served.values()].find(
+        const pairs = [...g.served.values()].filter(
           s =>
             s.fact.persona.handle !== handle &&
             (g.opId === '' || s.objectKey === refused.objectKey) &&
             isSameObjectDenial(g.routeTemplate, refused.fact, s.fact),
         )
+        const sameRequest = pairs.filter(s => s.fact.path === refused.fact.path)
+        const closest = sameRequest.length > 0 ? sameRequest : pairs
+        const served =
+          closest.find(s => sameUniverse(s.fact.universe, refused.fact.universe)) ?? closest[0]
         if (served === undefined) continue
         denials.push({
           origin: g.origin,
           opId: g.opId,
           fact: {
+            kind: refused.names,
             method: g.method,
             routeTemplate: g.routeTemplate,
             refused: refused.fact,
@@ -179,4 +241,63 @@ export function observedDenialIndexOf(
       )
       .map(d => d.fact)
   }
+}
+
+interface IdentityReadIndexInput extends Pick<ObservedDenialIndexInput, 'flips'> {
+  /** The close's decoded rows, in broker record order. */
+  readonly rows: readonly RunWireSummary[]
+  /** One recorded exchange with its bodies and universe, or `null` when it cannot be read (`RunEvidence.readExchange`). */
+  readonly readExchange: (id: string) => KisFact | null
+}
+
+/**
+ * The run's whole served reads that name no object, by any persona whose authority there never flipped: the earliest per
+ * request, persona and universe. The returned reader hydrates one origin's on its first lead.
+ */
+function identityReadIndexOf({
+  rows,
+  flips,
+  readExchange,
+}: IdentityReadIndexInput): (
+  lead: Pick<ObservedDenialLead, 'origin'>,
+) => readonly IdentityReadFact[] {
+  const isFlipped = flippedReaderOf(flips)
+  const byOrigin = new Map<string, Map<string, RunWireSummary>>()
+  for (const row of rows) {
+    const { personaHandle: handle, method, pathAndQuery, forkId, target } = row
+    if (handle === null || row.reading !== 'served') continue
+    if (!row.isReadOperation || !row.namesNoObject) continue
+    const origin = originOf(row.origin)
+    if (origin === null) continue
+    if (row.finalOrigin !== null && originOf(row.finalOrigin) !== origin) continue
+    if (isFlipped(handle, row)) continue
+    const reads = byOrigin.get(origin) ?? new Map<string, RunWireSummary>()
+    const request = [method.toUpperCase(), pathAndQuery, target.calls, target.document]
+    const key = JSON.stringify([handle, forkId, request])
+    if (!reads.has(key)) reads.set(key, row)
+    byOrigin.set(origin, reads)
+  }
+  const hydrated = new Map<string, readonly IdentityReadFact[]>()
+  return lead => {
+    const origin = originOf(lead.origin)
+    if (origin === null) return []
+    let facts = hydrated.get(origin)
+    if (facts === undefined) {
+      facts = [...(byOrigin.get(origin)?.values() ?? [])].flatMap(({ id }) => {
+        const read = readExchange(id)
+        return read === null ? [] : [{ kind: 'identity_read' as const, read }]
+      })
+      hydrated.set(origin, facts)
+    }
+    return facts
+  }
+}
+
+/** Everything the run recorded beside a lead that its case file may show. */
+export function siblingFactIndexOf(
+  input: Omit<ObservedDenialIndexInput, 'rows'> & IdentityReadIndexInput,
+): (lead: ObservedDenialLead) => readonly ObservedDenialFact[] {
+  const denialsOf = observedDenialIndexOf(input)
+  const identityReadsOf = identityReadIndexOf(input)
+  return lead => [...denialsOf(lead), ...identityReadsOf(lead)]
 }
