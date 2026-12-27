@@ -39,6 +39,7 @@
  */
 import {
   denialIdsOf,
+  EXPLORE_REVIEW_CLASS,
   isLeadAdmitClass,
   type LeadAdmitClass,
   type StoredWitnessRef,
@@ -549,9 +550,6 @@ function settledExclusionOf(
     ? 'already_source_reviewed'
     : null
 }
-
-/** The class a raw served exchange is reviewed and stored under: who may run the operation, about no named actors. */
-const EXPLORE_REVIEW_CLASS = 'broken_access_control'
 
 /** The class and origin of an unproved lead's case, or `null` when its witness records nothing a Tier 3 row can name. */
 function originOfLead(u: UnprovedLead): Pick<SourceOnlyCase, 'vulnClass' | 'origin'> | null {

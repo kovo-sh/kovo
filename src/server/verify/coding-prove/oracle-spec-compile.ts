@@ -11,6 +11,7 @@ import type {
   ModeRow,
   OracleModeSyntax,
   OracleParamSpec,
+  PublicServeDeclaration,
   RouteEffectPlane,
   RouteRow,
 } from './oracle-spec-row-helpers.ts'
@@ -77,6 +78,8 @@ export interface RouteOracleSpec {
   readonly nonAuthz: boolean
   /** Where the effect the route claims shows (its row's declaration; `routeEffectPlaneOf` reads it). */
   readonly effectPlane: RouteEffectPlane
+  /** The capsule families an anonymous serve bears on otherwise than `nonAuthz` implies (`publicServeBearingOf` reads it). */
+  readonly publicServe: PublicServeDeclaration
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string
   /** Script-mode default when the caller omits `mode`. */
@@ -260,6 +263,7 @@ export function compileRouteRow(
     kind: 'route',
     canonicalName,
     sealedAs: row.sealedAs ?? canonicalName,
+    publicServe: Object.freeze({ ...row.publicServe }),
     settlement: kind,
     kernelVulnClass,
     aliases: Object.freeze([...aliases]),

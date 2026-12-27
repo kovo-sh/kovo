@@ -25,7 +25,7 @@ import {
   type RouteOracleSpec,
   type RoutePolicy,
 } from './oracle-spec-compile.ts'
-import type { RouteEffectPlane } from './oracle-spec-row-helpers.ts'
+import type { PublicServeBearing, RouteEffectPlane } from './oracle-spec-row-helpers.ts'
 import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ROUTE_SPECS } from './oracles/generated-oracle-specs.ts'
 import {
@@ -461,6 +461,30 @@ export function routeEffectPlaneOf(oracle: string): RouteEffectPlane {
   const planes = new Set(routesOfLabel(oracle).map(r => r.spec.effectPlane))
   const [only] = planes
   return planes.size === 1 && only !== undefined ? only : 'state'
+}
+
+/** Every route's `publicServe` exceptions, by sealed name; a family two routes declare throws at load. */
+const DECLARED_PUBLIC_SERVE: ReadonlyMap<string, PublicServeBearing> = (() => {
+  const out = new Map<string, PublicServeBearing>()
+  for (const { canonical, spec } of ORACLE_MANIFEST)
+    for (const [family, bearing] of Object.entries(spec.publicServe)) {
+      if (out.has(family))
+        throw new TypeError(`oracle routing: route "${canonical}" re-declares publicServe of "${family}"`)
+      out.set(family, bearing)
+    }
+  return out
+})()
+
+/**
+ * What an anonymous 2xx on the probed object says of a claim sealed as `label`: what a route declares of that very name,
+ * else what the `nonAuthz` of its routes implies. A name no route speaks
+ * for, or whose routes disagree, stays refutable (fail closed).
+ */
+export function publicServeBearingOf(label: string): PublicServeBearing {
+  const declared = DECLARED_PUBLIC_SERVE.get(label)
+  if (declared !== undefined) return declared
+  const routes = routesOfLabel(label)
+  return routes.length > 0 && routes.every(routeSettlesNonAuthz) ? 'immaterial' : 'refutes'
 }
 
 /**

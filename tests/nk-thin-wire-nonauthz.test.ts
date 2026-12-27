@@ -14,6 +14,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   thinWireEffectOf,
+  type LiveEffectOn,
   type LiveEffectWitness,
   type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -282,11 +283,21 @@ describe('the declared effect plane', () => {
 })
 
 test('CE-7: a bare answer is no live effect, at compile time', () => {
-  const read = { kind: 'disclosure', probeExchangeId: 'p', leafCount: 1 } as const
+  const carrier = { kind: 'decoded_leaves', leafCount: 1 } as const
+  const read = { kind: 'disclosure', probeExchangeId: 'p', carrier } as const
   const live: LiveEffectWitness = { ...read, bearing: { kind: 'principal', mint: 'none' } }
   // @ts-expect-error a defect claim's answer never carries a Tier 2 review
   const answer: LiveEffectWitness = { ...read, bearing: { kind: 'answer' } }
   // @ts-expect-error nor does a read of the actor's own mint
   const own: LiveEffectWitness = { ...read, bearing: { kind: 'principal', mint: 'own' } }
   assert.equal(new Set([live, answer, own]).size, 3)
+
+  const access: LiveEffectOn<'access_control', 'state'> = live
+  // @ts-expect-error a defect claim has no live effect, whatever its probe obtained
+  const defect: LiveEffectOn<'not_access_control', 'state'> = live
+  // @ts-expect-error nor has a cross-site claim, an access-control one (`browser_sso`) included
+  const crossSite: LiveEffectOn<'access_control', 'cross_site_boundary'> = live
+  // @ts-expect-error nor a claim on a sink
+  const sink: LiveEffectOn<'access_control', 'sink_boundary'> = live
+  assert.deepEqual([access, defect, crossSite, sink], [live, live, live, live])
 })
