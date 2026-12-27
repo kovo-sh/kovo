@@ -104,6 +104,7 @@ import {
   storedTwinParityHint,
   sweptRecordOf,
   twinHydrationUnsettledHint,
+  unarmedBrowserExecHint,
   type Page,
   type RoundPrewriteTwins,
 } from './prove-browser-exec-twin-controls.ts'
@@ -442,7 +443,10 @@ function sealBrowserExecNavigations(
   }
   const arming = buildBrowserExecCausalRequest(round)
   const path = probePage.pathTemplate
-  if (arming.kind === 'unarmed') return reject(`browser_exec_${arming.reason}`, path)
+  if (arming.kind === 'unarmed') {
+    const hint = unarmedBrowserExecHint(arming.reason, settled)
+    return reject(`browser_exec_${arming.reason}`, path, hint)
+  }
   const receipt = {
     vulnClass,
     navigationIds: [probe.navigationId, ...(twin ? [twin.navigationId] : [])],

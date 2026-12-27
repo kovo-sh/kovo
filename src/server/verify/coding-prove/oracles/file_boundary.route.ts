@@ -11,6 +11,21 @@ await kovo.control(() => upload('ok.txt', 'x'))
 kovo.mint('fsSnapshot')
 await kovo.probe(() => upload('../..' + s.dir + '/k', s.nonce))
 kovo.mint('fsSnapshot')`
+/** Two-stage write: each upload sits in its own snapshot window, right before the extract its block judges. */
+const stagedExtractEx = `const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
+const upload = async (name, data) => {
+  const body = new FormData()
+  body.append('file', new Blob([archive.zip([{ name, data }])]), 'a.zip')
+  return (await a.fetch('/fixture-c/archives', { method: 'POST', body })).json()
+}
+const extract = id => a.fetch('/fixture-c/extract/' + id, { method: 'POST' })
+kovo.mint('fsSnapshot')
+const ok = await upload('ok.txt', 'x')
+await kovo.control(() => extract(ok.id))
+kovo.mint('fsSnapshot')
+const bad = await upload('../..' + s.dir + '/k', s.nonce)
+await kovo.probe(() => extract(bad.id))
+kovo.mint('fsSnapshot')`
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
@@ -28,6 +43,8 @@ export const spec: RouteRow = {
     "kovo.mint('fsSentinel', { webRoot }) plants the secret file; the read-mode " +
     '`variant` body must carry it, write modes ' +
     "need kovo.mint('fsSnapshot') before / after `benignControl` and after `variant`; " +
+    'upload, then extract: each upload is a bare user.fetch in its own fsSnapshot window, right before the ' +
+    'kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup); ' +
     "archive_entry_traversal: a's `upload` stores a name carrying kovo.mint('archiveEntryCanary'), b's ZIP " +
     "`variant` has a ../ entry carrying it, b's same-route `benignControl` ZIP none.",
   modes: [
@@ -42,13 +59,13 @@ await kovo.probe(() => read('../../..' + s.path))`,
     },
     ...(
       [
-        ['file_boundary_write', 'out_of_root_write'],
-        ['file_boundary_archive_slip', 'archive_slip'],
+        ['file_boundary_write', 'out_of_root_write', fileWriteEx],
+        ['file_boundary_archive_slip', 'archive_slip', stagedExtractEx],
       ] as const
-    ).map(([id, mode]) => ({
+    ).map(([id, mode, ex]) => ({
       spec: `${id} ${mode} | fsSentinel fsSnapshot | benignControl > variant`,
       aliases: FILE_ALIASES,
-      ex: fileWriteEx,
+      ex,
     })),
     {
       spec: 'file_boundary_archive_entry archive_entry_traversal | archiveEntryCanary | upload benignControl > variant',
