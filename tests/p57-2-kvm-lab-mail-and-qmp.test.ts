@@ -133,6 +133,7 @@ describe('the mail catcher beside the target', () => {
     const { ask } = await mailLab(t)
     const extServices: RunRelayLookup['extServices'] = {
       extHostFor: () => ({ openCloneScope: () => assert.fail('nothing is cloned') }),
+      servesSocketsIn: () => true,
       bindClone: () => assert.fail('nothing is cloned'),
     }
     assert.deepEqual(await ask({ ...NO_RUN_RELAYS, extServices }), COLD)

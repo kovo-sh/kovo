@@ -44,9 +44,10 @@ import type { VmCloneRelays } from './vm-clone-relays.ts'
 import {
   forwardVmGuestDockerSocket,
   routeVmGuestApp,
+  routeVmGuestPeer,
   vmGuestDockerRunner,
 } from './vm-guest-agent.ts'
-import type { VmGuestAgentTarget, VmGuestAppRoute } from './vm-guest-agent.ts'
+import type { VmGuestAgentTarget, VmGuestAppRoute, VmGuestPeerRoute } from './vm-guest-agent.ts'
 import { buildCanonicalVmArgv } from './vm-machine-spec.ts'
 import type { VmLauncher, VmMachineShape, VmMachineSpec } from './vm-machine-spec.ts'
 
@@ -366,6 +367,8 @@ export interface VmGuestEngine {
   readonly env: NodeJS.ProcessEnv
   /** Point the guest's app port at one of its containers. */
   readonly routeApp: (route: VmGuestAppRoute, signal: AbortSignal) => Promise<void>
+  /** Lead a port of one of its containers to a relay of the host. */
+  readonly routePeer: (route: VmGuestPeerRoute, signal: AbortSignal) => Promise<void>
   /** Aborts when the guest goes away. */
   readonly lifetime: AbortSignal
 }
@@ -405,8 +408,10 @@ export async function openGuestEngine(
   const endpoint = { kind: 'guest', cloneId, engineSocketPath } as const
   const routeApp: VmGuestEngine['routeApp'] = (route, signal) =>
     routeVmGuestApp(agent, route, AbortSignal.any([signal, lifetime]))
+  const routePeer: VmGuestEngine['routePeer'] = (route, signal) =>
+    routeVmGuestPeer(agent, route, AbortSignal.any([signal, lifetime]))
   const appOrigin = `http://127.0.0.1:${input.appHostPort}`
-  return { endpoint, docker, appOrigin, routeApp, env, lifetime }
+  return { endpoint, docker, appOrigin, routeApp, routePeer, env, lifetime }
 }
 
 /** A DB executor whose containers are the guest's: its endpoint travels with it. */

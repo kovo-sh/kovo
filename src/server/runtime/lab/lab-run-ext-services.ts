@@ -9,6 +9,7 @@
  * - `extHostFor` is the bound host itself, to open such a clone's scope on.
  * - A fork carries the run id its lab was booted under. `watchFork`, `extHostFor` and the clone calls take that id, and
  *   find the binding under it, else under a run that adopted the lab (`LabRunner.adoptLabTarget`).
+ * - `servesSocketsIn` is whether that host's own sockets are the ones in a directory.
  * - `bindClone` adds a snapshot-fork clone's own mail / HTTP / sensor captures; `planeCapturesForClone` reads only those,
  *   never the run's or a sibling's. Closing the run closes every clone scope still bound.
  * - The run's sensors (`lab-runner-sensors.ts`) attach to the bound host's journal right after the binding records;
@@ -18,6 +19,7 @@
  *   A run `releaseAll` closed (engine stop) keeps its final report until its owner's later `release` reads it once,
  *   so a stop that runs before the owner's own release never turns a sensor that ran into `null` / detached.
  */
+import { dirname } from 'node:path'
 import { LabExtResolverMap } from './lab-ext-resolver.ts'
 import type { LabExtCanonicalOrigin } from './lab-ext-resolver.ts'
 import type {
@@ -103,6 +105,7 @@ export class LabRunExtServices {
     string,
     {
       host: LabExtCloneHost
+      endpoints: LabExternalEndpoints
       resolver: LabExtResolverMap
       planeCaptures: LabExtPlaneCapturePort
       sensors: Promise<LabRunSensors | null>
@@ -164,6 +167,7 @@ export class LabRunExtServices {
     const clones = new Map<VmForkContainerId, LabExtCloneScope>()
     this.#runs.set(runId, {
       host: binding.host,
+      endpoints: binding.endpoints,
       resolver,
       clones,
       planeCaptures: { ...binding.planeCaptures, execObserver },
@@ -200,6 +204,14 @@ export class LabRunExtServices {
 
   extHostFor(runId: string): LabExtCloneHost | undefined {
     return this.#ofLab(runId)?.host
+  }
+
+  /** Whether every socket of the run's external services is in `dir`: a front with it mounted serves this run. */
+  servesSocketsIn(runId: string, dir: string): boolean {
+    const endpoints = this.#ofLab(runId)?.endpoints
+    if (endpoints === undefined) return false
+    const { oidc, smtp, http } = endpoints
+    return [oidc, smtp, http].every(({ socketPath }) => dirname(socketPath) === dir)
   }
 
   planeCapturesFor(runId: string): LabExtPlaneCaptures {
