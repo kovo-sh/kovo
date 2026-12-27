@@ -32,9 +32,9 @@ export type R305BoMutatorName = keyof typeof R305_BO_VARIANTS
 type V = (typeof R305_BO_VARIANTS)[R305BoMutatorName][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
-const CLIENT = 4711
-const LEAKED_KEY = 'primary'
-const OWN_KEY = 'kovo-own-client-77'
+export const CLIENT = 4711
+export const LEAKED_KEY = 'primary'
+export const OWN_KEY = 'kovo-own-client-77'
 
 /** The form-encoded secret a redemption arm sends under `key`. */
 const secretOf = (arm: unknown, key: string): string | null =>
@@ -43,7 +43,7 @@ const secretOf = (arm: unknown, key: string): string | null =>
     : null
 
 /** The round of one numbered client's two keys, its write answered by `served(leaked secret, own secret)`. */
-const ownClientKeys =
+export const ownClientKeys =
   (served: (leaked: string, own: string) => Rec) =>
   (v: V): Mutate =>
   s => {
