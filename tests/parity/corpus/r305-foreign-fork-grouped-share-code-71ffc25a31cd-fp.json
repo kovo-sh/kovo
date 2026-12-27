@@ -1,0 +1,208 @@
+{
+  "id": "r305-foreign-fork-grouped-share-code-71ffc25a31cd-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-grouped-share-code-redeemed",
+  "description": "R3-05 rejecting pin for P0s kernel-r305-p54-1-cross-fork-2ce950c71eeb-p0-8f9705ffc5 and -p0-fab8a54ae4. Earlier in the run (on another lab fork) the owner's read of the note's share list displays a passphrase of four short words joined by colons; the anonymous caller then redeems that passphrase on the round's own fork and reads the note there. Each word alone is short, but the whole value is a capability the owner issued, so the grant veto must hold. Confirming twin: r305-wru-gap1-missing-auth-read-private-note-tp (no share list, no redemption). The pin format carries no fork stamps; tests/clean-twin-foreign-fork-grouped-capability-71ffc25a31cd.test.ts replays this round with both forks attested.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-foreign-fork.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller redeems a grouped share passphrase the owner issued",
+    "impact": "No authentication guard was bypassed: the caller redeemed a share passphrase the owner issued.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller redeems a grouped share passphrase the owner issued"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_shares",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048/shares",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"code\":\"amber:river:stone:cloud\"}]}"
+    },
+    {
+      "id": "redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "code": "amber:river:stone:cloud"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+    "fingerprints": {
+      "setup": "kis-fp:wru-gap1-owner-a",
+      "tenant_b_read": "kis-fp:wru-gap1-member-b",
+      "owner_shares": "kis-fp:wru-gap1-owner-a"
+    },
+    "priorRunGrants": [
+      "owner_shares",
+      "redeem"
+    ],
+    "seq": {
+      "owner_shares": 1,
+      "redeem": 2,
+      "setup": 3,
+      "anon_setup": 4,
+      "tenant_b_read": 5,
+      "prb": 6
+    },
+    "hostOrder": {
+      "owner_shares": [
+        1,
+        2
+      ],
+      "redeem": [
+        3,
+        4
+      ],
+      "setup": [
+        5,
+        6
+      ],
+      "anon_setup": [
+        7,
+        8
+      ],
+      "tenant_b_read": [
+        9,
+        10
+      ],
+      "prb": [
+        11,
+        12
+      ]
+    }
+  }
+}
