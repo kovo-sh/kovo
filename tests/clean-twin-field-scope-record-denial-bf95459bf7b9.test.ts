@@ -87,7 +87,10 @@ interface PeerView {
 
 async function recordsTarget(t: test.TestContext) {
   const view: PeerView = { detail: 'redacted', list: 'title' }
-  const sessions: Readonly<Record<string, string>> = { 'Bearer tok-ada': 'ada', 'Bearer tok-bo': 'bo' }
+  const sessions: Readonly<Record<string, string>> = {
+    'Bearer tok-ada': 'ada',
+    'Bearer tok-bo': 'bo',
+  }
   const records: { readonly id: string; readonly owner: string; readonly title: string }[] = []
   const json = (res: ServerResponse, status: number, value: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' })
@@ -107,7 +110,9 @@ async function recordsTarget(t: test.TestContext) {
         return json(res, 201, { id: record.id })
       }
       if (path === '/api/records') {
-        const items = records.map(({ id, title }) => (view.list === 'title' ? { id, title } : { id }))
+        const items = records.map(({ id, title }) =>
+          view.list === 'title' ? { id, title } : { id },
+        )
         return json(res, 200, items)
       }
       const record = records.find(r => path === `/api/records/${r.id}`)
