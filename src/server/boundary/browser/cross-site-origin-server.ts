@@ -15,7 +15,7 @@ import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/f
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { redact, type NamedSecret } from '../../redact.ts'
-import type { PersonaCookieRecord } from '../custody/vault-bundle.ts'
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import { wsRedactionSecrets } from '../transport/broker-ws-redaction.ts'
@@ -491,20 +491,15 @@ export interface CrossSiteOriginPageSession {
   close(): Promise<void>
 }
 
+/** The page's cookies whose `SameSite` custody read off their own `Set-Cookie`, their values as session-keyed HMACs. */
 export function attestedCrossSiteCookies(
-  cookies: readonly PersonaCookieRecord[],
+  cookies: readonly CustodyCookie[],
   sessionKey: Buffer,
 ): CrossSiteSessionCookie[] {
-  return cookies.flatMap(c =>
-    c.issuedSameSite === undefined
-      ? []
-      : [
-          {
-            name: c.name,
-            valueHmac: crossSiteCookieHmac(sessionKey, c.value),
-            sameSite: c.issuedSameSite,
-          },
-        ],
+  return cookies.flatMap(({ name, value, sameSite }) =>
+    sameSite.kind === 'wire_attested'
+      ? [{ name, valueHmac: crossSiteCookieHmac(sessionKey, value), sameSite: sameSite.issued }]
+      : [],
   )
 }
 

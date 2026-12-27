@@ -17,7 +17,7 @@ import {
 import { openCrossSiteLiveOrigin } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { PlaywrightBrowser } from '../src/server/boundary/browser/launch.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { BROWSER_TEARDOWN_STEP_DEADLINE_MS } from '../src/server/run-safety-budgets.ts'
 import {
   kovoCrossSiteApi,
@@ -129,12 +129,13 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
         {
           targetOrigin: TARGET,
           universe: CANONICAL_LOGIN,
+          cookieSource: { kind: 'persona_baseline' },
           upstreams: new Map(),
           custody: { kind: 'read_only' },
           signal: controller.signal,
         },
         GRANT,
-        () => [],
+        new RequestBroker(),
         async () => {
           controller.abort(new Error('origin aborted'))
           for (let i = 0; i < 5; i++) await tick()
@@ -156,6 +157,7 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
       {
         targetOrigin: TARGET,
         universe: CANONICAL_LOGIN,
+        cookieSource: { kind: 'persona_baseline' },
         upstreams: new Map(),
         custody: { kind: 'read_only' },
         signal: new AbortController().signal,

@@ -20,7 +20,6 @@ import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import {
   crossSiteSeedCookies,
   openCrossSiteBrowserSession,
-  personaCrossSiteCookies,
   type CrossSiteBrowserSession,
 } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import {
@@ -34,6 +33,11 @@ import {
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserSeedCookie } from '../src/server/boundary/browser/scoped-browser.ts'
+import {
+  custodyCookieOfRecord,
+  recordOfCustodyCookie,
+} from '../src/server/boundary/custody/session-snapshot-codec.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
@@ -162,7 +166,7 @@ describe('cross-site origin primitives (unit)', () => {
         chips('chips_plain', { secure: false, sameSite: 'Lax' }),
         cookie('expired', { expires: Date.now() - 60_000 }),
         { ...cookie('other_host', {}), domain: 'other.example.test' },
-      ],
+      ].map(custodyCookieOfRecord),
       target,
     )
     assert.deepEqual(
@@ -198,7 +202,13 @@ describe('cross-site origin primitives (unit)', () => {
       originAllowlist: [],
       session: { bundle: { cookies: [issued] } },
     }
-    assert.deepEqual(personaCrossSiteCookies(bundle as never, target), [issued])
+    const held = (persona: unknown) =>
+      new RequestBroker()
+        .effectiveCrossSiteCookies({ persona: 'owner' }, target, {
+          personas: new Map(persona === undefined ? [] : [['owner', persona]]),
+        } as unknown as Grant)
+        .map(recordOfCustodyCookie)
+    assert.deepEqual(held(bundle), [issued])
     const staticPersona = (allow: string[], authKind = 'cookie') =>
       ({
         authKind,
@@ -206,16 +216,13 @@ describe('cross-site origin primitives (unit)', () => {
         originAllowlist: allow,
         session: null,
       }) as never
-    assert.deepEqual(personaCrossSiteCookies(staticPersona(['http://127.0.0.1:9']), target), [
+    assert.deepEqual(held(staticPersona(['http://127.0.0.1:9'])), [
       { name: 'sid', value: 's-1', domain: '127.0.0.1', path: '/' },
       { name: 'csrftoken', value: 't-2', domain: '127.0.0.1', path: '/' },
     ])
-    assert.deepEqual(personaCrossSiteCookies(staticPersona(['http://127.0.0.1:10']), target), [])
-    assert.deepEqual(
-      personaCrossSiteCookies(staticPersona(['http://127.0.0.1:9'], 'bearer'), target),
-      [],
-    )
-    assert.deepEqual(personaCrossSiteCookies(undefined, target), [])
+    assert.deepEqual(held(staticPersona(['http://127.0.0.1:10'])), [])
+    assert.deepEqual(held(staticPersona(['http://127.0.0.1:9'], 'bearer')), [])
+    assert.deepEqual(held(undefined), [])
   })
 
   test('launchPlaywrightChromium rejects the SPKI allowlist outside a Mode 2 launch', async () => {
@@ -398,7 +405,7 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
         cookie('none_secure', { sameSite: 'None', secure: true, httpOnly: true }),
         cookie('omitted', {}),
         cookie('none_plain', { sameSite: 'None' }),
-      ],
+      ].map(custodyCookieOfRecord),
       new URL(target.origin),
     )
     const session = await open(target.origin, seeds)

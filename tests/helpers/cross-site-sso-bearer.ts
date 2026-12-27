@@ -247,8 +247,7 @@ function bearerHostFor(app: BearerApp, counters: string[]) {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req =>
-        openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, browserGrant, () => []),
+      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, browserGrant, broker),
     },
   }
   const host = createCodingProveHost({

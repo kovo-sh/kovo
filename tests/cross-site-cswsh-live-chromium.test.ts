@@ -24,7 +24,7 @@ import {
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { sealedCswshSession } from '../src/server/verify/coding-prove/prove-cross-site-cswsh.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -196,7 +196,8 @@ function hostFor(app: App, sameSite: 'None' | 'Lax') {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => []),
+      open: req =>
+        openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, new RequestBroker()),
     },
   }
   return createCodingProveHost({
@@ -440,12 +441,13 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
       {
         targetOrigin: app.origin,
         universe: CANONICAL_LOGIN,
+        cookieSource: { kind: 'persona_baseline' },
         upstreams: new Map(),
         custody: { kind: 'guarded', admit: async () => undefined }, // the recorder is the subject, not the judge
         signal: AbortSignal.timeout(30_000),
       },
       grantFor(app.origin, 'None'),
-      () => [],
+      new RequestBroker(),
     )
     assert.equal(opened.kind, 'open')
     if (opened.kind !== 'open') throw new Error('unreachable')

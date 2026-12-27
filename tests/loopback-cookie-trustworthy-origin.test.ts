@@ -10,6 +10,7 @@
  *   - the clean twin (no ACAO reflection) rejects on headers before Chromium launches.
  * Real-Chromium cases skip (with the launch error) only when this node has no Playwright Chromium; `$0`, loopback only.
  */
+import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
@@ -31,7 +32,7 @@ import {
 } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { isTrustworthyCookieOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
-import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/index.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
@@ -124,7 +125,7 @@ describe('trustworthy-origin cookie custody (unit)', () => {
       { name: 'loop', value: 'v', domain: '127.0.0.1', path: '/', secure: true },
       { name: 'lan', value: 'v', domain: '192.168.1.10', path: '/', secure: true },
       { name: 'lan_plain', value: 'v', domain: '192.168.1.10', path: '/', secure: false },
-    ]
+    ].map(custodyCookieOfRecord)
     assert.deepEqual(
       filterCookiesForOrigin(cookies, 'http://127.0.0.1:3000').map(c => c.name),
       ['loop'],
@@ -224,7 +225,7 @@ async function settle(
     audit: () => undefined,
     personas: new Map([[PERSONA, { authKind: 'login', secret: '', originAllowlist: [], session }]]),
   } as unknown as Grant
-  const scoped = new ScopedBrowser({} as RequestBroker)
+  const scoped = new ScopedBrowser(new RequestBroker())
   targets.push({ close: () => scoped.close() })
   const arms = {
     canaryOrigin: CANARY,
@@ -249,8 +250,13 @@ async function settle(
       crossSite: { kind: 'unavailable' as const, reason: 'test_no_cross_site' },
     },
     onCounter: (name: string) => void counters.push(name),
+    originQuiesce: { kind: 'unavailable' as const, reason: 'test_no_round_custody' },
   }
-  const settled = await settleCorsRead(host, { signal: AbortSignal.timeout(15_000) }, arms)
+  const settled = await settleCorsRead(
+    host,
+    { signal: AbortSignal.timeout(15_000), session: 'r1:1', caller: RUN_SESSION_CALLER },
+    arms,
+  )
   return { ...settled, counters, reads, session }
 }
 

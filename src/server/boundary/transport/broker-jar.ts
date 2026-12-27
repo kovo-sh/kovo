@@ -16,6 +16,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_SESSION_JAR_CUSTODY_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
   cookieRetentionRank,
+  overlaidPersonaCookies,
   pageReadableCookiesOf,
   parseCookieHeaderPairs,
 } from './broker-jar-cookies.ts'
@@ -108,6 +109,12 @@ interface CsrfBindOpts {
   retiredSecrets: NamedSecret[]
   transientSecrets: NamedSecret[]
 }
+
+/** Key of the run-scoped baseline jar of `persona` (`null`: an anonymous scope has none). */
+const personaBaselineJarKey = (runId: string, persona: string | undefined): string | null =>
+  persona === undefined
+    ? null
+    : sessionJarKey(`${runId}\0${RUN_SCOPED_PERSONA_JAR}`, 'default', persona, undefined)
 
 /** Cookie-jar layer of `RequestBroker`. */
 export abstract class BrokerJarBase extends BrokerRecordingBase {
@@ -222,20 +229,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     return { jars, cookies, csrfTokens }
   }
 
-  protected getOrCreateSessionJar(req: BrokerHttpRequest, grant: Grant): SessionJar | undefined {
-    // Persona scope is per-request: the jar key carries the persona, so a Set-Cookie rotation is
-    // scoped strictly back to the persona that received it.
-    const resolved = resolveJarKey(req, grant)
-    const { runId, role, persona, jarKey } = resolved
-    const baseKey =
-      persona === undefined
-        ? null
-        : sessionJarKey(`${runId}\0${RUN_SCOPED_PERSONA_JAR}`, 'default', persona, undefined)
-    // A lab fork's jar never writes back into the live baseline.
-    const roundBaseKey =
-      req.forkDial === undefined && role === 'default' && req.session !== undefined ? baseKey : null
-    // A lab fork is a clone of the target, so a fork jar with no parent of its own universe starts as a clone of the
-    // jar the same hop would ride on the live target; from then on the two never meet.
+  /** The jar a first-used jar of `req` clones (`undefined`: it starts empty). Reads the jar table only. */
+  private jarSeedOf(req: JarKeyScope, grant: Grant, baseKey: string | null) {
     const live = req.forkDial === undefined ? null : { ...req, forkDial: undefined }
     const liveJar = live === null ? null : resolveJarKey(live, grant)
     const frozenSourceKey = frozenForkSourceKey(req, grant)
@@ -247,6 +242,21 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
             ...(live && liveJar ? [liveJar.jarKey, ...jarSeedKeys(live, grant, baseKey)] : []),
           ]
     const seed = seedKeys.flatMap(k => (k === null ? [] : (this.sessionJars.get(k) ?? []))).at(0)
+    return { seed, frozenSourceKey, liveJar }
+  }
+
+  protected getOrCreateSessionJar(req: BrokerHttpRequest, grant: Grant): SessionJar | undefined {
+    // Persona scope is per-request: the jar key carries the persona, so a Set-Cookie rotation is
+    // scoped strictly back to the persona that received it.
+    const resolved = resolveJarKey(req, grant)
+    const { runId, role, persona, jarKey } = resolved
+    const baseKey = personaBaselineJarKey(runId, persona)
+    // A lab fork's jar never writes back into the live baseline.
+    const roundBaseKey =
+      req.forkDial === undefined && role === 'default' && req.session !== undefined ? baseKey : null
+    // A lab fork is a clone of the target, so a fork jar with no parent of its own universe starts as a clone of the
+    // jar the same hop would ride on the live target; from then on the two never meet.
+    const { seed, frozenSourceKey, liveJar } = this.jarSeedOf(req, grant, baseKey)
     // A frozen fork clones its source's live jar only: no source jar, no fork (never a baseline stand-in).
     if (frozenSourceKey !== null && seed === undefined && !this.sessionJars.has(jarKey))
       throw new BrokerDenied(
@@ -611,6 +621,24 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       !jar.cookies.has(key) && recordedCookieAdmitsHost(slot.domain, url.hostname) ? [slot] : [],
     )
     return { cleared, live: pageReadableCookiesOf(jar.cookies.values(), url) }
+  }
+
+  /**
+   * The cookies a cross-site page of `scope`'s persona starts with at `target`, `HttpOnly` ones included (boundary-only:
+   * never logged or serialized): its vault cookies overlaid with the jar its hops ride, or the one that jar would clone
+   * on first use (`overlaidPersonaCookies`). Empty when the grant custodies no such persona.
+   */
+  effectiveCrossSiteCookies(
+    scope: JarKeyScope,
+    target: URL,
+    grant: Grant,
+  ): readonly CustodyCookie[] {
+    const { jarKey, runId, persona: handle } = resolveJarKey(scope, grant)
+    const persona = handle === undefined ? undefined : grant.personas?.get(handle)
+    if (persona === undefined) return []
+    const baseKey = personaBaselineJarKey(runId, handle)
+    const jar = this.sessionJars.get(jarKey) ?? this.jarSeedOf(scope, grant, baseKey).seed
+    return overlaidPersonaCookies(persona, jar, target)
   }
 
   /** Remove one CSRF token of `jar` (in `worker`'s sub-map, or the handle's own map) with its secret slots. */
