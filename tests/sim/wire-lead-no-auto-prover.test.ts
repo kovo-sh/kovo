@@ -34,8 +34,7 @@ const bash = (command: string, stdin?: string): SynthToolCall => ({
   name: 'bash',
   arguments: { command, ...(stdin === undefined ? {} : { stdin }) },
 })
-const list = (persona: string): string =>
-  `await kovo.user('${persona}').fetch('${LISTING}')`
+const list = (persona: string): string => `await kovo.user('${persona}').fetch('${LISTING}')`
 
 const root = (step: number): PromptReply => {
   switch (step) {

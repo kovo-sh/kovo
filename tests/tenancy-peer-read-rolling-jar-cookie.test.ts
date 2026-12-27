@@ -109,10 +109,7 @@ async function proveOn(t: T, twin: Twin) {
   const app = await startNotesApp(t, twin)
   const rt = await createSeamScanRuntime({ target: app.origin, personas: PERSONAS })
   t.after(() => rt.dispose())
-  const between =
-    twin === 'workspace_selector'
-      ? "await kovo.user('user_a').fetch('/switch');"
-      : ''
+  const between = twin === 'workspace_selector' ? "await kovo.user('user_a').fetch('/switch');" : ''
   const out = await rt.kernel.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'read',

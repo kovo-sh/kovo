@@ -82,7 +82,10 @@ describe('unsat call-site table', () => {
     const at = lines.indexOf('frame:')
     assert.ok(at > 0, lines.join('\n'))
     assert.equal(lines[at + 1], `  2 | ${script.split('\n')[1]}`)
-    assert.equal(lines[at + 2], `    | ${' '.repeat(d.span!.col! - 1)}${'^'.repeat('fetch'.length)}`)
+    assert.equal(
+      lines[at + 2],
+      `    | ${' '.repeat(d.span!.col! - 1)}${'^'.repeat('fetch'.length)}`,
+    )
     assert.ok(lines.includes('timeline:'))
   })
 })

@@ -401,7 +401,8 @@ test('a host-confirmed multiplexed operation carries its host-stamped protocol o
 test('an explore round over planted rows settles nothing: no verdict, no kernel request, no finding', async t => {
   const h = await harness(t)
   const out = await h.kernel.runExploreScript({
-    script: "await kovo.user('alice').fetch('/api/r0/5100')\nawait kovo.user('alice').fetch('/api/r1/5101')",
+    script:
+      "await kovo.user('alice').fetch('/api/r0/5100')\nawait kovo.user('alice').fetch('/api/r1/5101')",
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))
   assert.equal(out.exchanges.length, 2, 'only the hops the script sent')
