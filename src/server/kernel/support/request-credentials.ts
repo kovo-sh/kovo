@@ -218,6 +218,52 @@ export function credentialValueAtoms(
   return atoms.some(a => a.values.length > 0) ? atoms : null
 }
 
+/**
+ * recall-cf7fe12448: who a read's request plane shows. `credential_free`: no credential on any plane. `guest_bound`:
+ * nobody signed in, and every wire credential is a cookie the host stamped as a signed-out visitor's own jar.
+ * `credentialed`: everything else, every ambiguous plane included.
+ */
+export type UnauthenticatedReadCustody = 'credential_free' | 'guest_bound' | 'credentialed'
+
+/**
+ * The {@link UnauthenticatedReadCustody} of one exchange, for a caller that already holds a served read: a guest jar
+ * never credits a write or a refusal, and strict anonymity stays {@link hasNoCredential}. `ledgerHasProjectedCustody`:
+ * some exchange of the same ledger carries broker custody, so one without it is unattested, never credential-free.
+ */
+export function unauthenticatedReadCustody(
+  fact: FactExchange,
+  ledgerHasProjectedCustody: boolean,
+): UnauthenticatedReadCustody {
+  const custody = fact.wireAuthCustody
+  const isAuth = exchangeAuthHeaderPredicate(fact)
+  const attested = (fact.attestedAuthHeaders ?? []).filter(isAuth)
+  const unbound =
+    custody !== null &&
+    custody.hostPersonaBinding.kind === 'unbound' &&
+    custody.livenessAblatedAtomHmac === null
+  if (fact.isAnonymous && hasNoCredential(fact) && attested.length === 0)
+    return (custody === null ? !ledgerHasProjectedCustody : unbound)
+      ? 'credential_free'
+      : 'credentialed'
+  if (fact.canonicalActor !== null || !unbound || custody.wireCredentialAtoms.length === 0)
+    return 'credentialed'
+  const authNames = [...Object.keys(fact.requestHeaders).filter(isAuth), ...attested]
+  if (!authNames.every(h => h.trim().toLowerCase() === 'cookie')) return 'credentialed'
+  const guest = new Set<string>(custody.guestAtomHmacs ?? [])
+  if (!custody.wireCredentialAtoms.every(a => a.carrier === 'cookie' && guest.has(a.valueHmac)))
+    return 'credentialed'
+  // A recorded cookie the broker projected no atom for is a credential nobody stamped.
+  const entries = credentialHeaderEntries(fact)
+  if (entries.length === 0) return 'guest_bound'
+  if (credentialValueAtoms(entries)?.every(a => !a.opaque) !== true) return 'credentialed'
+  const stamped = new Set(custody.wireCredentialAtoms.map(a => a.name))
+  // Readable, so every non-empty pair spells one unrepeated `name=value`.
+  const pairs = entries.flatMap(([, v]) => v.split(';').map(pair => pair.trim())).filter(Boolean)
+  return pairs.every(pair => stamped.has(pair.slice(0, pair.indexOf('='))))
+    ? 'guest_bound'
+    : 'credentialed'
+}
+
 /** Principal contrast of two credential atom sets. */
 export type CredentialAtomContrast = 'same' | 'disjoint' | 'shared_value' | 'unobserved'
 
