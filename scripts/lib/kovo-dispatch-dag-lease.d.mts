@@ -1,6 +1,7 @@
 /** Type surface for `kovo-dispatch-dag-lease.mjs` consumed by `.mts` modules (extend when a typed caller needs more). */
 import type { LeaseSource } from './merge-train-lease-source.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
+import type { DeclaredNodeTicket } from './merge-train-remerge-facts.mts'
 export declare function orderingEdges(n: {
   readonly dependsOn: readonly string[]
   readonly leaseWait?: readonly string[]
@@ -45,3 +46,16 @@ export declare function nodeTicketFacts(job: {
   readonly lease?: readonly string[]
   readonly mergePriority?: TicketPriority
 }): NodeTicketFacts
+/** `nodeTicketFacts` with the landing gate's widened files; null without a plan job. */
+export declare function widenedNodeTicket(
+  job: Parameters<typeof nodeTicketFacts>[0] | null | undefined,
+  widened: readonly string[],
+): DeclaredNodeTicket | null
+export declare const DAG_LEASE_DEFAULT_TARGET: 'main'
+/** Files the branch's own commits touched, or null when git cannot answer. */
+export declare function branchTouchedFiles(at: {
+  readonly repoRoot: string
+  readonly baseSha: string
+  readonly branch: string
+  readonly targetRef?: string
+}): string[] | null

@@ -22,3 +22,10 @@ export declare function kernelGuardJobCtx<C extends { readonly kernelReview: boo
   },
   premergeCtx: C,
 ): C & { readonly allowKernel: boolean; readonly lease: readonly string[] | null }
+/** Whether the branch's own changes touch kernel files (an unknown scope does). */
+export declare function branchKernelScope(at: {
+  readonly repoRoot: string
+  readonly branch: string
+  readonly baseSha: string | null | undefined
+  readonly say: (line: string) => void
+}): { readonly touchesKernel: boolean }
