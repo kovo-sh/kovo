@@ -6,7 +6,7 @@
  * Only an access-control claim on state is promoted: a changed row or a disclosed mint says nothing about whether an
  * input reached a sink or another site's page drove the browser (`routeEffectPlaneOf`). An attempt with no sealed effect stays a hard drop.
  */
-import type { LeadRejectClass } from '../../../lead.ts'
+import { isLeadAdmitClass, type LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
@@ -71,13 +71,16 @@ export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): Co
   return disclosesCounterpartyMint(s, probe) ? { kind: 'counterparty_mint' } : { kind: 'none' }
 }
 
-/** The class a rejected attempt is selected under: its own, or `control_gap` when only a control was missing. */
+/**
+ * The class a rejected attempt is selected under: its own, or `control_gap` when only a control, a host input or a
+ * conclusive answer was missing (`flash_suppliable`, `glue`, `inconclusive`). A refutation or a tainted capsule never is.
+ */
 export function selectionClassOf(
   s: KernelInputSnapshotV1,
   probe: KisFact,
   cls: LeadRejectClass,
 ): LeadRejectClass {
-  if (cls !== 'flash_suppliable') return cls
+  if (cls === 'refuted' || cls === 'integrity' || isLeadAdmitClass(cls)) return cls
   const oracle = kisOracleIdentityOf(s)
   if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state') return cls
   const effect = controlGapEffectOf(s, probe)
