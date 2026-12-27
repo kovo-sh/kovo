@@ -59,6 +59,7 @@ import {
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import {
+  isReplay,
   requestValues,
   servedContentWitness,
   stateDeltaWitness,
@@ -214,13 +215,6 @@ const ablationJudged = (control: ArmEntry, probe: ArmEntry, e: RunEntry): boolea
 
 const isDeniedFor = (probe: ArmEntry, e: RunEntry): boolean =>
   outcomeIsAuthDenial(foldTranscriptEntryOutcome(e)) || authBypassDenies(e, probe)
-
-/** The probe's method, request target, body and decoded operation again (its headers are not compared). */
-const isReplay = (probe: ArmEntry, e: RunEntry): boolean =>
-  e.step.method.toUpperCase() === probe.step.method.toUpperCase() &&
-  e.step.pathAndQuery === probe.step.pathAndQuery &&
-  e.sentText === probe.sentText &&
-  bindEvidence([entryOperationRequirement(probe, e)]).bound
 
 function controlMiss(control: ArmEntry, probe: ArmEntry, run: readonly RunEntry[]): Miss | null {
   if (!sameOperation(control, probe))

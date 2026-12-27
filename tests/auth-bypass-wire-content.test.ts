@@ -223,7 +223,11 @@ describe('@kernel state_delta: the probe’s write shows in an authenticated rea
     const before = read('r1', 'welcome')
     const other = read('r2', VALUE, as('member-b'))
     const paged = read('r2', VALUE, { pathAndQuery: '/fixture-a/banner?page=2' })
-    for (const after of [other, paged])
+    const { requestHeaders } = as('owner-a')
+    const elsewhere = read('r2', VALUE, {
+      requestHeaders: { ...requestHeaders, 'x-org-id': 'org-2' },
+    })
+    for (const after of [other, paged, elsewhere])
       assert.equal(judge([before, denied, crossing, after]), 'auth_bypass_body_trivial')
   })
   test('FP: another accepted write between the reads explains the change', () => {

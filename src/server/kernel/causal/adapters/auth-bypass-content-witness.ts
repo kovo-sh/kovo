@@ -22,12 +22,12 @@ import {
   isUnauthenticatedPersonaId,
   type WireCredentialProvenance,
 } from '../../../core/ports/kernel-host-ports.ts'
-import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import type { MintedCanaryInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { walkJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../../support/decoded-request-plane.ts'
+import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
 import { hostPartFields } from '../../support/host-part-fields.ts'
 import {
   foldTranscriptEntryOutcome,
@@ -228,13 +228,18 @@ const isAnonymousHop = ({ step }: RunEntry): boolean =>
 
 // ---- The three witnesses. ----
 
-/** The decoded operation, its object ids folded (`GET /notes/:id`); `null`: the record holds no request target. */
-function operationKeyOf({ step, sentText }: RunEntry): string | null {
-  const { method, pathAndQuery: path } = step
-  if (path === undefined) return null
-  const headers = step.requestHeaders ?? {}
-  return decodeProtocolRequest({ method, path, headers, body: sentText }).operationKey
-}
+/** `e` repeats the request of `of`: method, target, body and decoded operation (its headers are not compared). */
+export const isReplay = (of: RunEntry, e: RunEntry): boolean =>
+  e.step.method.toUpperCase() === of.step.method.toUpperCase() &&
+  e.step.pathAndQuery === of.step.pathAndQuery &&
+  e.sentText === of.sentText &&
+  bindEvidence([entryOperationRequirement(of, e)]).bound
+
+/** One persona's read again, under the same non-credential headers: a tenant selector there names another object. */
+const isSameRead = (p: FactEvidenceProjection, a: ArmEntry, b: ArmEntry): boolean =>
+  personaOf(a) === personaOf(b) &&
+  isReplay(a, b) &&
+  !('kind' in p.view.bind(a.arm.ref, b.arm.ref, ['origin', 'requestPlane'], { baseline: null }))
 
 /**
  * The hop is the bypass again, on the probe's object or a sibling one (an earlier round of the same proof seeds a new
@@ -243,9 +248,9 @@ function operationKeyOf({ step, sentText }: RunEntry): string | null {
  */
 function isBypassAgain({ probe, isSameOperation, added }: ContentRound, e: RunEntry): boolean {
   if (isSameOperation(e)) return true
-  const key = operationKeyOf(e)
-  if (key === null || key !== operationKeyOf(probe)) return false
-  return added.length > 0 && added.every(v => sends(e, v))
+  // The decoded operation folds object ids (`GET /notes/:id`).
+  const { bound } = bindEvidence([entryOperationRequirement(probe, e)])
+  return bound && added.length > 0 && added.every(v => sends(e, v))
 }
 
 const isShownTo = (round: ContentRound, e: RunEntry): boolean =>
@@ -327,10 +332,7 @@ function changesState(round: ContentRound): boolean {
       return reads.some(
         before =>
           isBefore(p, before, probe) &&
-          personaOf(before) === personaOf(after) &&
-          before.step.method.toUpperCase() === after.step.method.toUpperCase() &&
-          before.step.pathAndQuery === after.step.pathAndQuery &&
-          before.sentText === after.sentText &&
+          isSameRead(p, before, after) &&
           servedValues(before) !== null &&
           landed.some(
             v =>
