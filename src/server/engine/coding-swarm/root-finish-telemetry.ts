@@ -41,7 +41,7 @@ import type {
 } from './seam-surface-adapter.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
-import type { UnprovedTally } from './unproved-operations.ts'
+import { renderRefusedCollectionRows, type UnprovedTally } from './unproved-operations.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -248,18 +248,21 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
 /**
- * The `unproved_*` counts, elided (lossless) at zero; `route-coverage.json` holds their rows, and `finish-facts.json`
+ * The `unproved_*` counts, elided (lossless) at zero. The collection-403 `DELETE`s are named in full beside their count:
+ * each is one concrete prove. `route-coverage.json` holds every row, and `finish-facts.json`
  * (`footer.surface.unproved.rows`) the ones still open at a `finish_scan`.
  */
 function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   const [reads, writes] = [u.crossPersonaReads, u.crossPersonaWrites]
   const key = 'unproved_cross_persona_2xx'
+  const deletes = renderRefusedCollectionRows(u.rows.deleteBesideCollection403)
+  const deleteKey = 'unproved_delete_beside_collection_403'
   return [
     ...counted('unproved_source_routes', u.sourceRoutes),
     ...(reads + writes === 0
       ? []
       : [{ key, text: `${key}=${reads + writes} (reads=${reads} writes=${writes})` } as const]),
-    ...counted('unproved_delete_beside_collection_403', u.deleteBesideCollection403),
+    ...(deletes === '' ? [] : [{ key: deleteKey, text: `${deleteKey}=${deletes}` } as const]),
   ]
 }
 

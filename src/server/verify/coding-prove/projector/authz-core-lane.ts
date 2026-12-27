@@ -58,6 +58,11 @@ export type AuthzCoreFamily = 'authz_effect' | 'wire_rbac'
  */
 type PriorRunReader = () => readonly PriorRunGrant[]
 
+/** The script that would witness the round's write, read only when nothing did (`null`: the round lacks no such read). */
+export type ReadbackRecipe = () => string | null
+
+const recipeLinesOf = (recipe: string | null): string => (recipe === null ? '' : `\n${recipe}`)
+
 /** A core over one built input: its evaluation on the kernel facade, and the capsule of that very input. */
 interface CoreJudge {
   /** What the claimed effect was seen on; `db_row_diff`: the lab DB's signed bracket, which a retest cannot read. */
@@ -180,19 +185,28 @@ export function liveIntakeHintOf(intake: LiveIntake): string {
   }
 }
 
+/**
+ * Whether the round's write still needs its effect witnessed: the review found none, or no capsule was read to tell. A
+ * live effect (a DB sensor's included), a delta already read back and a refused capsule need no readback recipe.
+ */
+const lacksEffect = (intake: LiveIntake): boolean =>
+  intake.kind === 'unread' ||
+  (intake.kind === 'source_only' && intake.witness.kind === 'served_only')
+
 const policyOpen = (
   standing: RoundExecutionResult,
   family: AuthzCoreFamily,
   reason: PolicyOpenReason,
   intake: LiveIntake,
+  readbackRecipe: ReadbackRecipe,
 ): RoundExecutionResult => ({
   ...standing,
   failedStage: `${family}.${reason}`,
   reasonCode: EFFECT_POLICY_OPEN,
-  hint: (
+  hint:
     `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows no refusal of this operation, so the source decides who may do ` +
-    `this. ${liveIntakeHintOf(intake)} ${standing.hint ?? ''}`
-  ).trim(),
+    `this. ${liveIntakeHintOf(intake)} ${standing.hint ?? ''}`.trim() +
+    recipeLinesOf(lacksEffect(intake) ? readbackRecipe() : null),
 })
 
 /**
@@ -207,14 +221,23 @@ export function settleOnAuthzCore(
   pass: JudgeBuffer,
   standing: RoundExecutionResult,
   priorRun: PriorRunReader,
+  readbackRecipe: ReadbackRecipe,
 ): RoundExecutionResult {
   const prepared = pass.seal(standing)
   /** Joins the preparation's evaluations to the round's own pass, with every effect they hold. */
   const keep = (): RoundExecutionResult =>
     buffer.adopt({ value: standing, release: () => void prepared.commit() }, standing)
   if (isUnjudged(standing) || standing.peerRetarget !== undefined) return keep()
+  /** The settlement where no core decides: an open policy it already holds still names the readback its write lacks. */
+  const stand = (): RoundExecutionResult =>
+    standing.reasonCode === EFFECT_POLICY_OPEN && !standing.confirmed
+      ? buffer.relay(keep(), was => ({
+          ...was,
+          hint: `${was.hint ?? ''}${recipeLinesOf(readbackRecipe())}`,
+        }))
+      : keep()
   const round = sealAttestedRound(core, state)
-  if (round === null) return keep()
+  if (round === null) return stand()
   const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
   const reading = readingOf(core, round, family, priorRun)
   const opened = (reason: PolicyOpenReason, readIntake: () => LiveIntake): RoundExecutionResult => {
@@ -228,17 +251,17 @@ export function settleOnAuthzCore(
     const intake = readIntake()
     count(`live_intake.${intake.kind}`)
     if (!standing.confirmed)
-      return buffer.relay(keep(), was => policyOpen(was, family, named, intake))
+      return buffer.relay(keep(), was => policyOpen(was, family, named, intake, readbackRecipe))
     // The confirming pass is dropped whole: a capsule of a confirmation that does not stand would hide the open lead.
     count('confirmation_reopened')
     // Only its route is kept: its receipt and hint speak for a confirmation.
     const reopened = rejectedSettlement(standing.pathTemplate, EFFECT_POLICY_OPEN, '')
-    return policyOpen(reopened, family, named, intake)
+    return policyOpen(reopened, family, named, intake, readbackRecipe)
   }
   switch (reading.kind) {
     case 'not_applicable':
       count(`not_applicable.${reading.reason}`)
-      return keep()
+      return stand()
     case 'effect_policy_open':
       // No core judged the round, so there is no capsule to read.
       return opened(reading.reason, () => ({ kind: 'unread' }))
@@ -271,11 +294,12 @@ export function settleOnAuthzCore(
     return buffer.adopt(held, open)
   }
   const { verdict } = outcome
-  const kept = keep()
   if (!verdict.confirmed) {
     count(`refused.${verdict.reason}`)
-    return buffer.adopt(held, kept)
+    return buffer.adopt(held, stand())
   }
+  // The preparation's evaluations join the pass beside the core's confirmation.
+  keep()
   return buffer.adopt(held, {
     confirmed: verdict.confirmed,
     pathTemplate: standing.pathTemplate,

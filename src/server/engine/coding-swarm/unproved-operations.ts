@@ -125,6 +125,17 @@ export function unprovedOperationsOf(
   return { sourceRoutes, crossPersona2xx, deleteBesideCollection403 }
 }
 
+/**
+ * `N [DELETE /a/:id; DELETE /b/:id]`, every row named; `''` when there is none. The origin follows each operation
+ * (` @<origin>`) only when the rows span several, for then the operation alone does not name the row.
+ */
+export function renderRefusedCollectionRows(rows: readonly RefusedCollectionRow[]): string {
+  if (rows.length === 0) return ''
+  const isMultiOrigin = new Set(rows.map(r => r.origin)).size > 1
+  const ops = rows.map(r => (isMultiOrigin ? `${r.op} @${r.origin}` : r.op))
+  return `${rows.length} [${ops.join('; ')}]`
+}
+
 export function unprovedTallyOf(u: UnprovedOperations): UnprovedTally {
   const writes = u.crossPersona2xx.filter(r => r.access === 'write').length
   return {

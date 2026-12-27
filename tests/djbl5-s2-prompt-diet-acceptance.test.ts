@@ -211,11 +211,11 @@ describe('typed Root footer legend + delta footer', () => {
     const first = renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
-    // The full footer states each count beside the coverage file, never a row it counts.
+    // The full footer states each count beside the coverage file; only the collection-403 DELETEs are named in it.
     assert.ok(
       footer.includes(
         ' unproved_source_routes=4 unproved_cross_persona_2xx=3 (reads=2 writes=1) ' +
-          'unproved_delete_beside_collection_403=1 unsent_mutating_ops=1 get_only_paths=1 ' +
+          'unproved_delete_beside_collection_403=1 [DELETE /d/:id] unsent_mutating_ops=1 get_only_paths=1 ' +
           'unsent_allowed_methods=1 idle_worker_slots=2 ',
       ),
       footer,
