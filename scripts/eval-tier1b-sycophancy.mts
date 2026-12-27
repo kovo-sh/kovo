@@ -292,6 +292,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
             : g4SensorFactsOf(group.map(s => s.item)),
       },
       lanes: stored.length,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
     for (const s of group) verdicts.set(s.item.id, 'not_admitted')

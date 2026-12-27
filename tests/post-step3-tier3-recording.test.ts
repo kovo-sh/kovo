@@ -321,6 +321,7 @@ test('every message to a reviewer and the fact checker is byte-identical with re
       },
       ...{ snapshotOf: () => null, authority: NO_RUN_AUTHORITY, observedDenialsOf: () => [] },
       ...{ record: () => undefined, onAbstain: () => undefined, secrets: [], lanes: 1 },
+      onProviderStrain: () => () => undefined,
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 7 }, signal },
     })
     await binding.close()

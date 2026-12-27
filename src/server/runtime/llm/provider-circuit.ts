@@ -579,6 +579,7 @@ export class ProviderCircuitBreakerRouter {
   private readonly config: ProviderCircuitConfig
   private readonly providers = new Map<string, ProviderCircuitRecord>()
   private readonly sessionAffinity = new Map<string, SessionPin>()
+  private readonly faultListeners = new Set<(fault: ProviderFailbackFaultKind) => void>()
   private readonly totals: Omit<ProviderCircuitTotals, 'activeStickySessions'> = {
     trips: 0,
     stickyHits: 0,
@@ -590,6 +591,12 @@ export class ProviderCircuitBreakerRouter {
   constructor(options: ProviderCircuitBreakerOptions = {}) {
     this.now = options.now ?? liveHostRuntime.monotonicNow
     this.config = resolveConfig(options)
+  }
+
+  /** Told of every independent transient fault episode (overlapping evidence counts once); returns the unsubscribe. */
+  onFaultEpisode(listener: (fault: ProviderFailbackFaultKind) => void): () => void {
+    this.faultListeners.add(listener)
+    return () => void this.faultListeners.delete(listener)
   }
 
   /** Canonical affinity key: a string is used as-is; objects resolve `investigatorId ?? sessionId`. */
@@ -851,6 +858,8 @@ export class ProviderCircuitBreakerRouter {
       return []
     this.pushOutcome(rec, { atMs: now, ok: false, retryableError: severity === 'retryable' }, now)
     rec.lastCountedFailureAtMs = now
+    const fault = failbackFaultKind(failure.kind)
+    if (fault !== null) for (const listener of this.faultListeners) listener(fault)
     const events = noteFailbackFaultEpisode(
       this.config.failback,
       providerId,

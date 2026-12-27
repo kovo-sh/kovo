@@ -205,6 +205,7 @@ describe('(d) review lane order', () => {
       record: () => assert.fail('nothing convicts'),
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 1 }, secrets: [] },
       ...{ lanes: 2, signal: wall },
+      onProviderStrain: () => () => undefined,
     })
     assert.deepEqual(argued, ['sealed', 'independent', 'dependent'])
     assert.equal(summary.wallExhausted, 0)

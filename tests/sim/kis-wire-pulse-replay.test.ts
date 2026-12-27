@@ -197,6 +197,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       lanes: 4,
+      onProviderStrain: () => () => undefined,
       repo: {} as PinnedRepo,
       leads: [aggregateLead],
       snapshotOf: (_, w) =>

@@ -142,6 +142,7 @@ async function siblingRun(
     random: { kind: 'seeded', seed: 1 },
     secrets: [],
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     signal: new AbortController().signal,
   })
   return { argued, outcomes: summary.outcomes }
@@ -255,6 +256,7 @@ test('the attorney pass reviews and stores the served alternate of a refused own
       random: { kind: 'seeded', seed: 1 },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
     return { recorded, outcomes: summary.outcomes }

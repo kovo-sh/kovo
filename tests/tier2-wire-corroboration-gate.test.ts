@@ -306,6 +306,7 @@ async function passOf(
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     repo: await stageAppRepo(item.app, SCRATCH),
     leads: leads.map(l => ({
       ...storedLeadOf(`w51-${item.app}`, l),

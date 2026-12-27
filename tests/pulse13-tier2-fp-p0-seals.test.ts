@@ -172,6 +172,7 @@ async function passOf(
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     repo: await repoOf(item.app),
     // The item's route template (a fixture capsule's operation key is its concrete path), as a production lead carries.
     leads: leads.map(l => ({

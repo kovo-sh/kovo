@@ -142,6 +142,7 @@ async function runPass(
     random: { kind: 'seeded', seed: 1 },
     secrets: [],
     lanes: input.lanes,
+    onProviderStrain: () => () => undefined,
     signal,
   })
   return { summary, events, persisted, settled, briefs }

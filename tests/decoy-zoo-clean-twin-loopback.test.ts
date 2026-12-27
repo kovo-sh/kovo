@@ -324,6 +324,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           authority: NO_RUN_AUTHORITY,
           effects: WIRE_ONLY,
           lanes: 4,
+          onProviderStrain: () => () => undefined,
           repo,
           leads,
           snapshotOf: (_, w) => snapshots.get(w.kisSnapshotId) ?? null,
