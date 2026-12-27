@@ -26,6 +26,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { pairedDenials, servedSideOf } from './helpers/paired-denials.ts'
 import { bindLiveAttorney } from '../src/server/orchestration/run-session-judged.ts'
 import { reviewWrapUpNoticeOf } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
@@ -463,7 +464,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     routes: ROUTES,
     personas: PERSONAS,
   })
-  const facts = denialsOf(rotateLead)
+  const facts = pairedDenials(denialsOf(rotateLead))
   assert.deepEqual(
     facts.map(
       f => `${f.method} ${f.routeTemplate} ${f.refused.persona.handle}>${f.served.persona.handle}`,
@@ -562,7 +563,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   const del = doc.observedDenials.find(
     d => d.operation.startsWith('DELETE ') && d.outcome === 'refused',
   )!
-  assert.deepEqual(del.served, {
+  assert.deepEqual(servedSideOf(del), {
     party: owner,
     path: '/api/orgs/org-a/api-keys/[REDACTED:key]',
     status: 204,
@@ -572,13 +573,13 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   const claimPersonas = new Set(
     [doc.actor, ...doc.exchanges.map(x => x.party)].map(p => (p === 'none' ? '' : p.persona)),
   )
-  assert.match(list.served.party.persona, /^P\d+$/)
+  assert.match(servedSideOf(list).party.persona, /^P\d+$/)
   assert.ok(
-    !claimPersonas.has(list.served.party.persona),
+    !claimPersonas.has(servedSideOf(list).party.persona),
     'an unseen persona draws a fresh neutral token',
   )
-  assert.match(list.served.party.tenant, /^T\d+$/)
-  assert.notEqual(list.served.party.tenant, doc.actor === 'none' ? '' : doc.actor.tenant)
+  assert.match(servedSideOf(list).party.tenant, /^T\d+$/)
+  assert.notEqual(servedSideOf(list).party.tenant, doc.actor === 'none' ? '' : doc.actor.tenant)
 
   const text = projectDefenseCaseFile(doc)
   assert.match(text, /^observed denials \(host-recorded wire, same origin;/m)
@@ -650,12 +651,14 @@ test('6b. a denial party is a handle and a tenant: no privilege tier and no role
     ],
     ['auditor_b', { roleLabel: 'owner', privilege: null, tenantRef: 'tenant-b' }],
   ])
-  const [fact] = observedDenialIndexOf({
-    flips: NO_RUN_AUTHORITY.flips,
-    rows: BROKER_ROWS,
-    routes: ROUTES,
-    personas,
-  })(rotateLead)
+  const [fact] = pairedDenials(
+    observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
+      rows: BROKER_ROWS,
+      routes: ROUTES,
+      personas,
+    })(rotateLead),
+  )
   assert.deepEqual(fact?.refused.persona, { handle: 'member_a', tenantRef: 'tenant-a' })
   assert.deepEqual(fact?.served.persona, { handle: 'owner_a', tenantRef: null }, 'unprovisioned')
 })

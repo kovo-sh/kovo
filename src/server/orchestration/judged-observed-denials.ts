@@ -13,7 +13,9 @@
  * order = broker record order, `isSameObjectDenial`), one for the very same request and in the same state universe first
  * (`row.forkId`). Lab forks copy the live target, so a baseline refusal on one pairs with a serve on another; what a run
  * itself changed must not, so a row whose persona's authority over that route flipped anywhere in the run
- * (`RunAuthority.flips`) takes no part, refused or served. A refusal of an object nobody was served is no denial (the object may not exist). A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
+ * (`RunAuthority.flips`) takes no part, refused or served. A refusal of an object nobody was served is no denial (the object may not exist); a
+ * REST read naming no object has no such doubt, so its lone 403 is kept unpaired (`UnpairedDenialFact`), unless the same
+ * persona was also served that read. A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
  * refusal. The case file picks, per route and persona, the refusal
  * naming the probed object. An exchange the broker followed to another origin never
  * witnesses its request origin, and a row without a host-injected persona is never an identity (skipped).
@@ -29,6 +31,7 @@ import type { PublicPersona } from '../../domain/persona.ts'
 import { routeOf } from '../core/url/lead-operation-key.ts'
 import { erasedRoute } from '../core/url/route-shape.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
+import { foldStatus } from '../protocol/wire-outcome.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import {
@@ -42,6 +45,7 @@ import type {
   ObservedDenialFact,
   ObservedExchangeFact,
   RouteDenialFact,
+  SiblingDenialFact,
 } from '../verify/policy-corroboration/sibling-facts.ts'
 import {
   denialOutcomeOf,
@@ -93,13 +97,14 @@ interface IndexedExchange {
   readonly objectKey: string
   readonly fact: ObservedExchangeFact
   readonly names: RouteDenialFact['kind']
+  readonly isReadOperation: boolean
 }
 
 interface OriginDenial {
   readonly origin: string
   /** The decoded protocol call both sides made (`''`: REST). */
   readonly opId: string
-  readonly fact: RouteDenialFact
+  readonly fact: SiblingDenialFact
 }
 
 type RowRequest = Pick<WireRow, 'origin' | 'method' | 'pathAndQuery'>
@@ -135,10 +140,23 @@ function requestKindOf(template: string, path: string, wire: DecodedWire): Route
     : 'object_denial'
 }
 
+/**
+ * A `403` on a REST read naming no object, which never served the refused persona either (that would be a passing refusal,
+ * no line). A `401` is a lapsed session, and a refused write may lack its anti-forgery token.
+ */
+const isLoneRefusal = (g: RouteGroup, handle: string, { fact, ...asked }: IndexedExchange): boolean =>
+  g.opId === '' &&
+  asked.names === 'route_denial' &&
+  asked.isReadOperation &&
+  foldStatus(fact.status).kind === 'forbidden' &&
+  ![...g.served.values()].some(
+    s => s.fact.persona.handle === handle && isSameObjectDenial(g.routeTemplate, fact, s.fact),
+  )
+
 /** Build the run's denial index once; the returned reader selects one lead's sibling denials (pure). */
 export function observedDenialIndexOf(
   input: ObservedDenialIndexInput,
-): (lead: ObservedDenialLead) => readonly RouteDenialFact[] {
+): (lead: ObservedDenialLead) => readonly SiblingDenialFact[] {
   const isFlipped = flippedReaderOf(input.flips)
   const routesByOp = new Map<string, string[]>()
   for (const r of input.routes) {
@@ -188,6 +206,7 @@ export function observedDenialIndexOf(
       objectKey,
       fact: { persona: personaOf(handle), path, status, universe },
       names: requestKindOf(route.template, path, wire),
+      isReadOperation: wire.isReadOperation,
     }
     if (refused) {
       const mine = group.refused.get(handle) ?? new Map<string, IndexedExchange>()
@@ -213,7 +232,20 @@ export function observedDenialIndexOf(
         const closest = sameRequest.length > 0 ? sameRequest : pairs
         const served =
           closest.find(s => sameUniverse(s.fact.universe, refused.fact.universe)) ?? closest[0]
-        if (served === undefined) continue
+        if (served === undefined) {
+          if (isLoneRefusal(g, handle, refused))
+            denials.push({
+              origin: g.origin,
+              opId: g.opId,
+              fact: {
+                kind: 'unpaired_denial',
+                method: g.method,
+                routeTemplate: g.routeTemplate,
+                refused: refused.fact,
+              },
+            })
+          continue
+        }
         denials.push({
           origin: g.origin,
           opId: g.opId,

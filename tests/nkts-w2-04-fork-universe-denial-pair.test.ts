@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { pairedDenials } from './helpers/paired-denials.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
   authorityFlipReader,
@@ -166,17 +167,19 @@ const denialsUnder = (
   flips: RunAuthority['flips'],
   ...hits: readonly Hit[]
 ): readonly RouteDenialFact[] =>
-  observedDenialIndexOf({
-    flips,
-    rows: hits.map(([personaHandle, status, forkId], i) =>
-      summaryOf({
-        ...{ id: `r${i}`, origin: ORIGIN, method: 'GET', pathAndQuery: PATH },
-        ...{ personaHandle, status, forkId },
-      }),
-    ),
-    routes: [{ origin: ORIGIN, method: 'GET', pathTemplate: '/items/{id}/history' }],
-    personas: new Map(['member_a', 'owner_a'].map(h => [h, { tenantRef: 'tenant-a' }])),
-  })(LEAD)
+  pairedDenials(
+    observedDenialIndexOf({
+      flips,
+      rows: hits.map(([personaHandle, status, forkId], i) =>
+        summaryOf({
+          ...{ id: `r${i}`, origin: ORIGIN, method: 'GET', pathAndQuery: PATH },
+          ...{ personaHandle, status, forkId },
+        }),
+      ),
+      routes: [{ origin: ORIGIN, method: 'GET', pathTemplate: '/items/{id}/history' }],
+      personas: new Map(['member_a', 'owner_a'].map(h => [h, { tenantRef: 'tenant-a' }])),
+    })(LEAD),
+  )
 const denialsOf = (...hits: readonly Hit[]): readonly RouteDenialFact[] =>
   denialsUnder(NO_RUN_AUTHORITY.flips, ...hits)
 

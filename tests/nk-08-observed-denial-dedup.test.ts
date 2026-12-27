@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { pairedDenials } from './helpers/paired-denials.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'https://app-a.test'
@@ -54,7 +55,7 @@ const SPELLINGS = ['/api/projects/:id', '/api/projects/{projectId}']
 
 test('TP twin: `{param}` and `:id` spellings of one route keep its denial, in either order', () => {
   for (const templates of [SPELLINGS, SPELLINGS.toReversed()]) {
-    const facts = denialsOf('GET', templates, pair('/api/projects/7'))
+    const facts = pairedDenials(denialsOf('GET', templates, pair('/api/projects/7')))
     assert.equal(facts.length, 1)
     assert.equal(facts[0]!.routeTemplate, templates[0])
     assert.equal(facts[0]!.refused.persona.handle, 'member_a')

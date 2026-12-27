@@ -200,7 +200,9 @@ function checkRun(
     if (injected.text.includes(REPLAY_NOTE))
       failures.push(`${row.id}: reviewer note leaked into the brief`)
     const { doc } = base
-    const denialParties = doc.observedDenials.flatMap(d => [d.refused.party, d.served.party])
+    const denialParties = doc.observedDenials.flatMap(d =>
+      d.served === 'none' ? [d.refused.party] : [d.refused.party, d.served.party],
+    )
     if (
       ![doc.actor, doc.counterparty, ...doc.exchanges.map(x => x.party), ...denialParties].every(
         partyOk,
