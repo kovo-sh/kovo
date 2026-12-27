@@ -87,7 +87,12 @@ describe('compute_expr PRG store corpus pins (@kernel)', () => {
     const b = buildAlgebraicRound({ mode: 'stored' })
     for (const a of b.round.ledger)
       if (a.response.kind === 'whole' && a.response.text === '{"saved":true}')
-        a.response = { kind: 'whole', outcome: 'refused', text: '' }
+        a.response = {
+          kind: 'whole',
+          outcome: { kind: 'refused', status: 302 },
+          text: '',
+          locations: [],
+        }
     assert.equal(reasonOf(settleBuilt(b)), 'confirmed')
   })
 })

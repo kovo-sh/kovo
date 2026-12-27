@@ -29,6 +29,7 @@ import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
+import { outcomeOf } from './helpers/algebraic-eval-round-kit.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
 import type { OrderEpochId } from '../src/server/core/ports/kernel-host-ports.ts'
 import { upcastKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule-upcast.ts'
@@ -500,7 +501,7 @@ function evalRound(o: EvalOpts = {}): string {
         ],
         planes: ['POST /preview', JSON.stringify({ title, tpl: value })],
       },
-      response: { kind: 'whole', outcome, text },
+      response: { kind: 'whole', outcome: outcomeOf(outcome), text, locations: [] },
     }
     return { kind: 'same_exchange', arm }
   }

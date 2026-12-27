@@ -6,6 +6,7 @@
  * stored step's render is the settled last read of the `kovo.settle` series that re-reads it; order and same-slot checks
  * stay in the kernel.
  */
+import { headerCI } from '../../../../core/http/header-read.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type { AlgebraicEvalRound } from '../../../../kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { settleAlgebraicEvalRound } from '../../../../kernel/index.ts'
@@ -258,7 +259,8 @@ function storedRenderGapHint(f: StoredRenderGapFacts): string {
 
 /**
  * The sealed round's facts the script can change, beside the relayed leaf cause: text it sent around the expression in
- * the slot leaf (`separator_twin_framed`), and a benign control the target did not serve OK (`control_not_ok`).
+ * the slot leaf (`separator_twin_framed`), and a benign control off the kernel's outcome allowlist (`control_not_ok`,
+ * `auth_denied`).
  */
 function sealedRoundNotes(
   { frame, slot, ledger }: AlgebraicEvalRound,
@@ -275,10 +277,11 @@ function sealedRoundNotes(
   const served = control.kind === 'stored' ? control.render : control.arm
   const at = control.kind === 'stored' ? ' on its render read' : ''
   const response = ledger.find(a => a.exchangeId === served.exchangeId)?.response
-  if (response?.kind === 'whole' && response.outcome !== 'ok')
+  const outcome = response?.kind === 'whole' ? response.outcome.kind : 'ok'
+  if (outcome === 'auth_denied' || outcome === 'refused')
     notes.push(
       `The host-minted benign control (m.benign) response did not return an OK outcome (HTTP ${served.status}, ` +
-        `${response.outcome}${at}). Fix the request until m.benign is served OK in the same slot, then send m.expr`,
+        `${outcome}${at}). Fix the request until m.benign is served OK in the same slot, then send m.expr`,
     )
   return notes
 }
@@ -379,7 +382,8 @@ function renderReadOf(
 
 /** Selects a candidate render only: the kernel decides whether the served answer is an evaluation. */
 const servesAnswer = (ex: RecordedRoundExchange, mc: MathMintRecord): boolean =>
-  ex.responseBody.includes(mc.expected)
+  ex.responseBody.includes(mc.expected) ||
+  headerCI(ex.responseHeaders, 'location').includes(mc.expected)
 
 const sameRenderRoute = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
   a.method === b.method && normalizePathTemplate(a.path) === normalizePathTemplate(b.path)

@@ -1,4 +1,5 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { EvalOutcomeRejectCode } from '../../../kernel/causal/effects/algebraic-eval-effect.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /**
  * `compute_expr` settlement reject codes. The kernel verdict is the sealed `algebraic_eval` round's
@@ -10,7 +11,14 @@ export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
   kernel: {
     // RLP-03: the benign control was not served, so the evaluation was never judged against it: a re-scriptable gap.
     control_not_ok: 'flash_suppliable',
-  },
+    // M4 outcome planes: an arm bounced to a login sink or answered `401` / `403`, or arms split across planes, never
+    // exercised the claim (re-scriptable); a non-2xx plane that does not reflect the inert slot controls nothing.
+    auth_denied: 'flash_suppliable',
+    separator_twin_not_ok: 'flash_suppliable',
+    outcome_plane_mismatch: 'flash_suppliable',
+    control_not_echoed: 'inconclusive',
+    separator_twin_not_echoed: 'inconclusive',
+  } satisfies Record<EvalOutcomeRejectCode, NonRefutedRejectClass>,
   host: {
     // compute_expr / stored compute settlement (`projector/builders/compute-expr.ts`) evidence gaps: no host math
     // challenge, benign control, stored baseline or readback, so the kernel never judged the claim (never a refutation).
@@ -38,6 +46,8 @@ export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
     // Refuted as an injection claim; its reason names the Stage-2 next move (`file_boundary` / `oob_custody`).
     privileged_actor_arithmetic_only: 'target_safe',
     raw_expression_echoed: 'attempt_defect',
+    // App arithmetic over the bare operands: this slot's answer is no wrapper evaluation, another slot's still may be.
+    separator_twin_evaluated: 'attempt_defect',
     single_challenge_only: 'attempt_defect',
     stale_answer_cross_talk: 'attempt_defect',
   },

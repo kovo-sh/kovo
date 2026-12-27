@@ -24,6 +24,12 @@
  *  - C-30: a decimal answer is read plain or in one closed digit grouping ({@link NumericMatch}: `1,234,567`), and
  *    SYMMETRICALLY: every veto (a request or control echo, a twin, a baseline, cross-talk) reads the same spellings the
  *    credit does, so a pre-formatted answer the request already carried never confirms;
+ *  - outcome plane (M4): the control, both separator twins and both challenges answer on ONE plane of a closed allowlist
+ *    ({@link EvalOutcome}): a served body, the body of an exact `404`, or the single non-auth-sink `Location` of an exact
+ *    `302` / `303` (same status on every arm). A non-2xx plane also shows the control literal and each separator twin
+ *    verbatim: only a plane that reflects the slot inertly can witness that wrapper syntax changed it. Credit reads that
+ *    plane alone; every veto reads the body and every recorded `Location` (raw and decoded), on the malformed twin too,
+ *    whose own status is free;
  *  - sink: the challenge's own response (`http_response`) only. A delayed sink (a sealed physical-sensor envelope) can
  *    never witness this effect: each twin carries the challenge's operands, so its answer digest is the challenge's,
  *    and a twin sent and completed before the challenge that yields after the challenge send (delay past the
@@ -32,6 +38,7 @@
  * Every failure is a typed miss in the evaluator's `CausalRejectCode` shape.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
+import { echoViews } from '../../support/compute-expr-wire.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
@@ -63,11 +70,26 @@ export type EvalRequest =
       readonly planes: readonly string[]
     }
   | { readonly kind: 'truncated' }
+/** The closed outcome allowlist (`evalResponseOutcomeOf`): `auth_denied` and `refused` never witness anything. */
+export type EvalOutcome =
+  | { readonly kind: 'ok' }
+  /** `401` / `403`, a denial read out of an envelope, or a redirect to a login / SSO sink. */
+  | { readonly kind: 'auth_denied' }
+  | {
+      readonly kind: 'redirect_location'
+      readonly status: 302 | 303
+      readonly rawLocation: string
+      readonly decodedLocation: string
+    }
+  | { readonly kind: 'not_found_body'; readonly status: 404 }
+  | { readonly kind: 'refused'; readonly status: number }
 export type EvalResponse =
   | {
       readonly kind: 'whole'
-      readonly outcome: 'ok' | 'auth_denied' | 'refused'
+      readonly outcome: EvalOutcome
       readonly text: string
+      /** Every recorded `Location` value verbatim, whatever the outcome: read by the vetoes, never credited. */
+      readonly locations: readonly string[]
     }
   | { readonly kind: 'truncated' }
 export interface EvalArm {
@@ -347,9 +369,61 @@ const obsArm = (d: EvalDelivery): EvalArm => (d.kind === 'stored' ? d.render : d
 const armsOf = (d: EvalDelivery): EvalArm[] => (d.kind === 'stored' ? [d.store, d.render] : [d.arm])
 const planes = (a: EvalArm): readonly string[] =>
   a.request.kind === 'decoded' ? a.request.planes : []
-const text = (a: EvalArm): string => (a.response.kind === 'whole' ? a.response.text : '')
-const outcome = (a: EvalArm): string =>
-  a.response.kind === 'whole' ? a.response.outcome : 'truncated'
+/** The response planes an outcome lets a round credit: its body, or its one `Location` raw and percent-decoded. */
+function creditPlanes(a: EvalArm): readonly string[] {
+  if (a.response.kind !== 'whole') return []
+  const o = a.response.outcome
+  switch (o.kind) {
+    case 'ok':
+    case 'not_found_body':
+      return [a.response.text]
+    case 'redirect_location':
+      return [o.rawLocation, o.decodedLocation]
+    case 'auth_denied':
+    case 'refused':
+      return []
+    default:
+      throw new TypeError(`unhandled eval outcome ${String(o satisfies never)}`)
+  }
+}
+/** The planes the raw-echo veto reads: the body, plus the `Location` a redirect outcome credits. */
+export const evalEchoPlanes = (a: EvalArm): readonly string[] =>
+  a.response.kind === 'whole' ? [...new Set([a.response.text, ...creditPlanes(a)])] : []
+/** Veto reading of a whole response: its body or any recorded `Location` view holds a spelling of the answer. */
+const armMayShow = (a: EvalArm, j: Pick<Judged, 'answer' | 'numeric'>): boolean =>
+  [
+    ...evalEchoPlanes(a),
+    ...(a.response.kind === 'whole' ? a.response.locations.flatMap(echoViews) : []),
+  ].some(p => mayShow(p, j))
+/** Every reason an arm's outcome plane witnesses nothing, classified totally by the `compute-expr` reject registry. */
+export type EvalOutcomeRejectCode =
+  | 'auth_denied'
+  | 'control_not_ok'
+  | 'separator_twin_not_ok'
+  | 'outcome_plane_mismatch'
+  | 'control_not_echoed'
+  | 'separator_twin_not_echoed'
+const planeUncontrolled = (code: EvalOutcomeRejectCode): Fail => uncontrolled(code)
+/** Why an arm's outcome witnesses nothing (`notOk`: the arm's own code), or `null` for an allowlisted one. */
+function outcomeFault<C extends EvalOutcomeRejectCode | 'probe_not_ok'>(
+  a: EvalArm,
+  notOk: C,
+): C | 'auth_denied' | null {
+  if (a.response.kind !== 'whole' || a.response.outcome.kind === 'refused') return notOk
+  return a.response.outcome.kind === 'auth_denied' ? 'auth_denied' : null
+}
+/** Same outcome kind and, off the `2xx` plane, the same exact status. */
+function samePlane(a: EvalArm, b: EvalArm): boolean {
+  if (a.response.kind !== 'whole' || b.response.kind !== 'whole') return false
+  const [x, y] = [a.response.outcome, b.response.outcome]
+  return (
+    x.kind === y.kind && ('status' in x ? x.status : null) === ('status' in y ? y.status : null)
+  )
+}
+/** A non-2xx plane shows the inert slot value verbatim (a `2xx` body needs no echo). */
+const inertlyShown = (a: EvalArm, value: string): boolean =>
+  (a.response.kind === 'whole' && a.response.outcome.kind === 'ok') ||
+  creditPlanes(a).some(p => p.includes(value))
 const carries = (a: EvalArm, needle: string): boolean => planes(a).some(p => p.includes(needle))
 /** The request's route + non-slot leaves (canonical) and its single slot leaf value, or `null` (not one slot leaf). */
 function slotted(
@@ -474,19 +548,28 @@ export function evaluateAlgebraicEvalEffect(
     )
       return uncontrolled('order_violation')
   }
-  if (outcome(obsArm(ctl.delivery)) !== 'ok') return uncontrolled('control_not_ok')
-  if (js.some(j => mayShow(text(obsArm(ctl.delivery)), j)))
-    return uncontrolled('answer_in_baseline')
+  const base = obsArm(ctl.delivery)
+  const baseFault = outcomeFault(base, 'control_not_ok')
+  if (baseFault !== null) return planeUncontrolled(baseFault)
+  if (js.some(j => armMayShow(base, j))) return uncontrolled('answer_in_baseline')
+  if (!inertlyShown(base, ctl.literal)) return planeUncontrolled('control_not_echoed')
   for (const j of js) {
-    if (outcome(obsArm(j.sep)) !== 'ok') return uncontrolled('separator_twin_not_ok')
-    if (mayShow(text(obsArm(j.sep)), j)) return uncontrolled('separator_twin_evaluated')
-    if (mayShow(text(obsArm(j.bad)), j)) return uncontrolled('malformed_twin_evaluated')
-    if (outcome(obsArm(j.ch.delivery)) !== 'ok') return unwitnessed('probe_not_ok')
+    const [sep, hit] = [obsArm(j.sep), obsArm(j.ch.delivery)]
+    const sepFault = outcomeFault(sep, 'separator_twin_not_ok')
+    if (sepFault !== null) return planeUncontrolled(sepFault)
+    if (armMayShow(sep, j)) return uncontrolled('separator_twin_evaluated')
+    if (armMayShow(obsArm(j.bad), j)) return uncontrolled('malformed_twin_evaluated')
+    const hitFault = outcomeFault(hit, 'probe_not_ok')
+    if (hitFault !== null) return unwitnessed(hitFault)
+    if (!samePlane(base, sep) || !samePlane(base, hit))
+      return planeUncontrolled('outcome_plane_mismatch')
+    if (!inertlyShown(sep, j.left + j.ch.separator + j.right))
+      return planeUncontrolled('separator_twin_not_echoed')
   }
   // Stale cross-talk: a response may show another challenge's answer only once that challenge was already observed.
   for (const x of js)
     for (const y of js)
-      if (x !== y && mayShow(text(obsArm(x.ch.delivery)), y))
+      if (x !== y && armMayShow(obsArm(x.ch.delivery), y))
         if (!nsBefore(obsArm(y.ch.delivery), obsArm(x.ch.delivery)))
           return unwitnessed('stale_answer_cross_talk')
   const sinkFail = httpSink(js)
@@ -502,14 +585,15 @@ export function evaluateAlgebraicEvalEffect(
 }
 
 function httpSink(js: readonly Judged[]): Fail | null {
-  const solved = (j: Judged): boolean => solvedIn(text(obsArm(j.ch.delivery)), j)
+  const solved = (j: Judged): boolean =>
+    creditPlanes(obsArm(j.ch.delivery)).some(p => solvedIn(p, j))
   return js.every(solved) ? null : unwitnessed('challenge_unsolved')
 }
 
 /** A declared lower-tier replay re-sending a challenge request verbatim, later, auth-denied and never evaluated. */
 function privilegedOnlyWitness(replay: EvalArm, js: readonly Judged[], slot: string): boolean {
   const r = slotted(replay, slot)
-  const denied = replay.response.kind === 'whole' && replay.response.outcome === 'auth_denied'
+  const denied = replay.response.kind === 'whole' && replay.response.outcome.kind === 'auth_denied'
   return js.some(j => {
     const req = reqArm(j.ch.delivery)
     const c = slotted(req, slot)
@@ -520,7 +604,7 @@ function privilegedOnlyWitness(replay: EvalArm, js: readonly Judged[], slot: str
       r.rest === c.rest &&
       r.value === c.value &&
       nsBefore(obsArm(j.ch.delivery), replay) &&
-      !mayShow(text(replay), j)
+      !armMayShow(replay, j)
     )
   })
 }
