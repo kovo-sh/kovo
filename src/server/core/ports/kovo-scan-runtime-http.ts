@@ -168,6 +168,12 @@ export interface RuntimeHostCookieSlotSwap {
   readonly value: string
 }
 
+/** One credential of a persona's vault, by its wire slot: a lowercased header name or a verbatim cookie name. */
+export interface RuntimeHostOnlyVaultAtom {
+  readonly carrier: 'cookie' | 'header'
+  readonly name: string
+}
+
 declare const JAR_SNAPSHOT: unique symbol
 /**
  * The broker's opaque handle on the jar entries one persona read presented (`broker-jar-snapshot.ts`): an empty object
@@ -182,6 +188,7 @@ export interface RuntimeJarSnapshotHandle {
  * `slot_swap` does too, and sends `swap` in place of that jar cookie on a frozen fork of the `frozenForkFromJarId`
  * round session key's jar (the hop's own session is the round's frozen readback jar). `jar_snapshot` (recall-074ad9ed52)
  * records no raw `Cookie`: the hop presents the jar entries `snapshot` holds instead of its session jar's.
+ * `vault_atom` (recall-a86a57f88a) records none either: the persona read presents that one vault credential alone.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
@@ -191,6 +198,7 @@ export type RuntimeHostCookieCustody =
       readonly frozenForkFromJarId: string
     }
   | { readonly kind: 'jar_snapshot'; readonly snapshot: RuntimeJarSnapshotHandle }
+  | { readonly kind: 'vault_atom'; readonly atom: RuntimeHostOnlyVaultAtom }
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof

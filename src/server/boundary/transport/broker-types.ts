@@ -19,6 +19,7 @@ import type {
   ForkHopSession,
   RuntimeForkDial,
   RuntimeHostCookieSlotSwap,
+  RuntimeHostOnlyVaultAtom,
   RuntimeJarSnapshotHandle,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
@@ -107,6 +108,9 @@ export interface BrowserRequestInitiator {
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
 export type HostCookieSlotSwap = RuntimeHostCookieSlotSwap
 
+/** recall-a86a57f88a: the one persona vault credential a hop presents, by carrier and name (`broker-vault-atom.ts`). */
+export type HostOnlyVaultAtom = RuntimeHostOnlyVaultAtom
+
 /**
  * How the live egress judge (`live-egress-judge.ts`) reads one request. `roundId` scopes its refusals and its revert
  * exemption (`null`: a hop outside any round). A page's own request guard is asked, beside the judge, before a followed
@@ -153,6 +157,12 @@ export interface BrokerHttpRequest {
    * jar cookie is sent with a host-minted stand-in value in its own slot (`bindHopCookies`); never written to the jar.
    */
   hostCookieSlotSwap?: HostCookieSlotSwap
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this persona read presents that one
+   * vault credential alone, with no other vault header, companion header, vault cookie or jar cookie. A vault without
+   * the credential denies the hop, and nothing is sent.
+   */
+  readonly hostOnlyVaultAtom?: HostOnlyVaultAtom
   /**
    * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.

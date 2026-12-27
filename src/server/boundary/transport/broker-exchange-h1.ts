@@ -30,6 +30,7 @@ import {
 import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
+import { vaultAtomPersonaHeaders } from './broker-vault-atom.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { mintRedirectHopArmIdentity } from './broker-arm-identity.ts'
@@ -311,9 +312,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       },
       'credential-injection': () => {
         const outboundHeaders = (s.outboundHeaders = stageOutboundHeaders(s.activeHeaders))
+        const atom = req.hostOnlyVaultAtom
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
-          personaHeaders: s.personaHeaders,
+          personaHeaders: atom
+            ? vaultAtomPersonaHeaders(s.personaHeaders, atom)
+            : s.personaHeaders,
           outboundHeaders,
           stripSensitiveHeaders: s.stripSensitiveHeaders,
           crossOriginSensitiveHeaders: CREDENTIAL_HEADERS,
@@ -321,7 +325,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         })
         const personaCookieRaw = injected.personaCookieRaw
         s.vaultHeaderNames = injected.vaultHeaderNames
-        const persona = s.includePersona ? grant.personas?.get(s.personaHandle ?? '') : undefined
+        // A companion may itself be a gate the anonymous replay lacks, so a lone vault atom rides without any.
+        const companionsRide = s.includePersona && atom === undefined
+        const persona = companionsRide ? grant.personas?.get(s.personaHandle ?? '') : undefined
         const sent = Object.keys(outboundHeaders)
         const companions = new Map<string, string>()
         for (const [key, value] of persona ? missingCompanionHeaders(sent, persona, s.url) : []) {
