@@ -186,6 +186,8 @@ test('static: no Gemini / Neon reviewer launch is left in the post-merge route f
     'scripts/lib/kernel-review-route.mts',
     'scripts/lib/kernel-review-launcher.mts',
     'scripts/kernel-review-loop.mjs',
+    'scripts/lib/kernel-review-loop-options.mts',
+    'scripts/lib/kernel-review-loop-plan.mts',
     'scripts/lib/kernel-post-merge-review.mts',
     'scripts/lib/kernel-post-review-pool-session.mts',
   ]
