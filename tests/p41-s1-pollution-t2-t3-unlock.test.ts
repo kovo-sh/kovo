@@ -242,7 +242,7 @@ describe('2. a persona authority flip', () => {
     const authority = { ...NO_RUN_AUTHORITY, flips }
     const [entry] = intakeOf([capsule()], {}, authority)
     assert.ok(entry?.kind === 'excluded', entry?.kind)
-    assert.equal(entry.reason, 'unwitnessed_source_only')
+    assert.equal(entry.reason, 'state_pollution')
     assert.deepEqual(settleWitnessEffect(capsule(), WIRE_ONLY, authority).pollution?.events, [
       `GET ${DOC} answered one persona 403, then 200, across a served write`,
     ])
@@ -349,13 +349,13 @@ function intakeOf(
 describe('3. a polluted lead is never argued', () => {
   const polluted = capsule([share(`${DOC}/shares`, { to: 'viewer_b' })])
 
-  test('never Tier 2, whatever cleaner attempt stands beside it; the raw event is named', () => {
+  test('never Tier 2, whatever cleaner attempt of no isolated fork stands beside it; the raw event is named', () => {
     assert.equal(intakeOf([capsule()])[0]?.kind, 'review', 'the clean twin argues its live effect')
     assert.equal(settle(polluted), 'intervening_state_pollution')
     for (const readable of [[polluted], [capsule(), polluted], [polluted, capsule()]])
       assert.deepEqual(intakeOf(readable), [
         {
-          ...{ kind: 'excluded', sourceLeadRef: 'lead-1', reason: 'unwitnessed_source_only' },
+          ...{ kind: 'excluded', sourceLeadRef: 'lead-1', reason: 'state_pollution' },
           absorbed: [],
         },
       ])
@@ -364,15 +364,20 @@ describe('3. a polluted lead is never argued', () => {
     assert.deepEqual(pollution?.events, [`POST ${DOC}/shares -> 201`])
   })
 
-  test('every other host veto outranks the exclusion', () => {
-    const refusalOf = (s: KernelInputSnapshotV1, over: Partial<StoredVerificationLead> = {}) => {
-      const [entry] = intakeOf([s], over)
-      assert.ok(entry?.kind === 'refused', String(entry?.kind))
-      return entry.refusal.reason
+  test('a veto of every review outranks the exclusion; a polluted probe that was not served is excluded with it', () => {
+    const decisionOf = (s: KernelInputSnapshotV1) => {
+      const [entry] = intakeOf([s])
+      if (entry?.kind === 'refused') return ['refused', entry.refusal.reason]
+      return [entry?.kind, entry?.kind === 'excluded' ? entry.reason : null]
     }
     const grant = share(`${DOC}/shares`, { to: 'viewer_b' })
     const anonymous = { ...PROBE, exchangeId: 'anon', actorPersona: null, isAnonymous: true }
-    assert.equal(refusalOf(capsule([grant], [PROBE, anonymous])), 'anonymous_public_object')
-    assert.equal(refusalOf(capsule([grant], [{ ...PROBE, status: 403 }])), 'probe_not_served')
+    assert.deepEqual(decisionOf(capsule([grant], [PROBE, anonymous])), [
+      'refused',
+      'anonymous_public_object',
+    ])
+    const unserved = [{ ...PROBE, status: 403 }]
+    assert.deepEqual(decisionOf(capsule([grant], unserved)), ['excluded', 'state_pollution'])
+    assert.deepEqual(decisionOf(capsule([], unserved)), ['refused', 'probe_not_served'])
   })
 })

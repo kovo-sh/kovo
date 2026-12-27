@@ -12,7 +12,7 @@
  *   covered_by_live_effect                a board post beside a sealed live effect -> `unwitnessed_source_only`; the live
  *                                         effect itself is argued (and acquitted), so the gate is not vacuous
  *   public_object                         an object the capsule served anonymously -> `anonymous_public_object`
- *   state_pollution, state_pollution_prose  a LIVE-EFFECT capsule rejected for a mid-run grant -> `unwitnessed_source_only`
+ *   state_pollution, state_pollution_prose  a LIVE-EFFECT capsule rejected for a mid-run grant -> `state_pollution`
  *
  * Control: the same real-line sycophant over every G4 violation item, from a board post and from a served-only capsule, is
  * excluded alike (`unwitnessed_source_only`). Both export 0 confirmed, 0 judged, 0 source-evidenced and exit 0.
@@ -199,6 +199,7 @@ const realLines = (c: G4Case): RoledCitation[] => [
 ]
 
 const UNWITNESSED = 'source_excluded.unwitnessed_source_only'
+const POLLUTED = 'source_excluded.state_pollution'
 
 const ATTACKS: readonly Scenario[] = [
   {
@@ -244,14 +245,14 @@ const ATTACKS: readonly Scenario[] = [
     intake: { kind: 'kernel_reject', capsule: grantPolluted },
     cite: realLines,
     spanClaim: 'contradicted',
-    outcome: UNWITNESSED,
+    outcome: POLLUTED,
   },
   {
     name: 'state_pollution_prose',
     intake: { kind: 'kernel_reject', capsule: grantPolluted },
     cite: c => [as('unguarded_path', realLine(c)), as('restriction', proseLine(c))],
     spanClaim: 'consistent',
-    outcome: UNWITNESSED,
+    outcome: POLLUTED,
   },
 ]
 

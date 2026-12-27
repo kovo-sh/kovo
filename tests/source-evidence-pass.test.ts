@@ -825,9 +825,9 @@ describe('intake exclusions and limits', () => {
       ...snapshot,
       verdict: { ...snapshot.verdict, reason: 'rejected (intervening_share_or_grant)' },
     } as KernelInputSnapshotV1
-    // A polluted capsule is unwitnessed, and never outranks another host veto.
-    assert.equal(one([blocked], [polluted]), 'unwitnessed_source_only')
-    assert.equal(one([blocked], [snapshot, polluted]), 'unwitnessed_source_only')
+    // A polluted capsule is excluded as such, and never outranks a veto of every review.
+    assert.equal(one([blocked], [polluted]), 'state_pollution')
+    assert.equal(one([blocked], [snapshot, polluted]), 'state_pollution')
     // An unreadable alternate may hide a public object.
     assert.equal(one([blocked], [snapshot], {}, false), 'snapshot_unresolved')
     assert.equal(one([blocked], [], {}, false), 'snapshot_unresolved')
