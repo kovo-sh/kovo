@@ -1,6 +1,6 @@
 /**
- * `header_contract` open_redirect round isolation on `kovo.http` arms: the kernel's round transcript holds only the
- * round's `kovo.http` exchanges, never a script page's traffic, so a root script page that navigated in the round
+ * `header_contract` open_redirect round isolation on `user.fetch` arms: the kernel's round transcript holds only the
+ * round's `user.fetch` exchanges, never a script page's traffic, so a root script page that navigated in the round
  * (e.g. one storing the canary landing before the variant and resetting it before the control) fails closed. A round
  * with no script page still confirms.
  */
@@ -82,7 +82,7 @@ async function settle(sidePages: number) {
   })
 }
 
-describe('header_contract open_redirect kovo.http arms fail closed on side script pages', () => {
+describe('header_contract open_redirect user.fetch arms fail closed on side script pages', () => {
   it('confirms with no script page in the round', async () => {
     const r = await settle(0)
     assert.equal(r.confirmed, true, r.hint ?? r.reasonCode)

@@ -2,7 +2,7 @@
  * DJBLH S1 thin explore fork (`<2s`, `$0`, zero LLM): `runExploreScript` on a forkable lab auto-forks.
  *
  * On a lab whose run binds a fork universe (`core.forkUniverse.kind === 'bound'`), an explore round's first
- * canonical-origin `kovo.http` hop checks out ONE disposable fork of the frozen `S_0` (`isolated_fork_explore`): every
+ * canonical-origin `user.fetch` hop checks out ONE disposable fork of the frozen `S_0` (`isolated_fork_explore`): every
  * seeded persona is sendable (`kovo.personas[*].exploreSendable`, the `prove_lane` pair included) and the local-lab
  * approval judge admits the round's destructive `DELETE` / `PATCH` writes, while the live target never sees them. The
  * fork is disposed once the round drains. An unforkable target (`unavailable`) keeps `shared_recon_readonly`: the

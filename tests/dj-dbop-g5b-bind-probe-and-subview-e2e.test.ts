@@ -1,5 +1,5 @@
 /**
- * DJ-DB-OWNERSHIP-PLANE G5b end-to-end (<5s, `$0`, Rung 1): a `kovo.bind({ probe: await kovo.http(...) })` read (no
+ * DJ-DB-OWNERSHIP-PLANE G5b end-to-end (<5s, `$0`, Rung 1): a `kovo.bind({ probe: await user.fetch(...) })` read (no
  * `kovo.diff`) settles on the host's DB read bracket. The script's probe is sent before any bracket can open, so at
  * settlement (`choreography/families/tenancy.choreography.ts` -> `settleBracketedDbRowRead` -> `replayBracketedDbRowRead`) the host replays
  * it once, byte-exact as its own actor, as the round's `probe` hop: `sPre`, anon + third-tenant replays, the replay,

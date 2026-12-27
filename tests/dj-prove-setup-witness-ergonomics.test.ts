@@ -65,11 +65,9 @@ async function run(
 
 /** `setup` as a thunk: the host plants first, and every later thunk receives what it returned (the record id). */
 const SETUP_THUNK = `${PRELUDE}
-  await kovo.prove({
-    setup: async () => (await (await plant()).json()).id,
-    control: id => read('owner', id),
-    probe: id => read('peer', id),
-  })`
+  await kovo.setup(async () => (await (await plant()).json()).id)
+  await kovo.control(id => read('owner', id))
+  await kovo.probe(id => read('peer', id))`
 
 /** `kovo.bind({ setup })` names the recorded owner plant; the marker then runs the differential. */
 const BIND_SETUP = recorded(`
@@ -77,12 +75,14 @@ const BIND_SETUP = recorded(`
   await kovo.prove({ control: () => read('owner', rec.id), probe: () => read('peer', rec.id) })`)
 
 const witnessed = (witness: string) =>
-  recorded(`await kovo.prove({ setup: created, control: () => read('owner', rec.id),
-    probe: () => read('peer', rec.id), witness: ${witness} })`)
+  `${PRELUDE}
+  await kovo.setup(async () => (await (await plant()).json()).id)
+  await kovo.control(id => read('owner', id))
+  await kovo.probe(id => read('peer', id), { witness: ${witness} })`
 
-describe('kovo.prove / kovo.bind setup: a recorded response or a thunk, one owner-canary rule', () => {
+describe('kovo.setup / kovo.bind setup: a thunk or a recorded response, one owner-canary rule', () => {
   for (const [name, script] of [
-    ['kovo.prove({ setup: thunk })', SETUP_THUNK],
+    ['kovo.setup(thunk)', SETUP_THUNK],
     ['kovo.bind({ setup: res }) + kovo.prove', BIND_SETUP],
   ] as const) {
     it(`${name}: leaves open the vulnerable twin through the kernel (no misuse)`, async t => {
@@ -125,7 +125,7 @@ describe('kovo.prove / kovo.bind setup: a recorded response or a thunk, one owne
     })
 })
 
-describe('kovo.prove witness: the bare kind string is the { kind } shorthand', () => {
+describe('kovo.probe witness: the bare kind string is the { kind } shorthand', () => {
   it("witness: 'secondary_fk' settles exactly like witness: { kind: 'secondary_fk' } (both twins)", async t => {
     for (const twin of ['vulnerable', 'clean'] as const) {
       const bare = await run(t, witnessed("'secondary_fk'"), twin)

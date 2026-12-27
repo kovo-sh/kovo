@@ -1,6 +1,6 @@
 /**
  * DB-BINDING S2 activation smoke (<5s, `$0`, Rung 1, zero internal mocks): the owner-create DB span seals for a
- * `kovo.http(...)` + `kovo.bind({ victimSetup, probe, afterRead })` script, with NO `kovo.diff` (so no hop carries a
+ * `user.fetch(...)` + `kovo.bind({ victimSetup, probe, afterRead })` script, with NO `kovo.diff` (so no hop carries a
  * `probe` role at send time). The host captures `sPreProbe` pre-wire on every untagged authenticated non-owner hop
  * carrying the created row's key as a whole token, seals one span per candidate, and the settlement claims the one its
  * bound probe names. Same harness as `dj-db-create-binding-e2e-sqlite.test.ts` (`helpers/db-create-binding-harness.ts`:

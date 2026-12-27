@@ -155,7 +155,7 @@ export function sealedLoad(url: string, exchangeId: string, status = 200) {
 type ProveSend = CodingProveHostOptions['send']
 
 /**
- * A real prove host's sealed run fact log (test fill of the broker WireTap): every `kovo.http` hop the wrapped `send`
+ * A real prove host's sealed run fact log (test fill of the broker WireTap): every `user.fetch` hop the wrapped `send`
  * makes and every browser top-level document load `sealDocument` is handed is recorded with its actor's projected
  * wire-auth custody (`credentialOf`) under a strictly increasing host-ms window, and the document's exchange id is bound
  * so `documentLoadOf` seals its hop. Spread `evidence` into `proveHostTestPorts` and pass `send` to the host.

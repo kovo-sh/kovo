@@ -16,7 +16,7 @@
  *   F3  C5 / C80 account-link clean twin: `identity_binding` is never auto-inferred.
  *   F4  tampered / public decoys: the public-read twin rejects `public_route_or_anon_canary_leak`; the auth-required
  *       twin confirms `cross_tenant_read` in one shot; a signed-link scope replay marked
- *       `kovo.prove({ setup: minted, control: tampered, probe: replay })` confirms `cryptographic_scope_replay` while
+ *       `kovo.setup(minted)`, `kovo.control(tampered)`, `kovo.probe(replay)` confirms `cryptographic_scope_replay` while
  *       its tampered-200 decoy rejects `signature_verification_not_enforced_decoy` and its file-scoped clean twin
  *       `replayed_signature_rejected_hardened` (0 FP), each verdict equal to the explicit `--prove` one.
  *   F1b a round minting only a non-AuthZ premise admits its own oracle alone, never a tenancy or RBAC candidate.
@@ -32,10 +32,7 @@ import {
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { settledRoundTwo } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
-import {
-  kovoProveApi,
-  NO_REGISTERED_SETUP,
-} from '../src/server/verify/coding-prove/prove-prove-api.ts'
+import { createKovoPhaseBlocks } from '../src/server/verify/coding-prove/prove-fork-blocks.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -267,10 +264,10 @@ const RBAC_SCRIPT = `
   const target = await (await kovo.user('admin_a').fetch('/api/projects', { method: 'POST', json: { title: 'a' } })).json()
   await kovo.user('member_a').fetch('/api/projects/' + own.id, { method: 'PATCH', json: { title: 'decoy' } })
   const marker = kovo.mint('mutationCanary')
-  await kovo.prove({
-    observe: () => kovo.user('admin_a').fetch('/api/projects/' + target.id),
-    probe: () => kovo.user('member_a').fetch('/api/projects/' + target.id, { method: 'PATCH', json: { title: marker } }),
-  })
+  await kovo.probe(
+    () => kovo.user('member_a').fetch('/api/projects/' + target.id, { method: 'PATCH', json: { title: marker } }),
+    { observe: () => kovo.user('admin_a').fetch('/api/projects/' + target.id) },
+  )
 `
 
 describe('F1b: a non-AuthZ mint alone is never a tenancy or RBAC ambiguity', () => {
@@ -433,14 +430,10 @@ function recordsApp(mode: 'public_read' | 'auth_required' | 'signed_out_read') {
 // No oracle token, no bind slot names: the script marks the owner plant, the owner control and the probe once.
 const RECORDS_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } });
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } }));
   const rec = await created.json();
-  const control = await kovo.user('owner').fetch('/api/records/' + rec.id);
-  await kovo.prove({
-    setup: created,
-    control,
-    probe: () => kovo.user('peer').fetch('/api/records/' + rec.id),
-  });
+  const control = await kovo.control(() => kovo.user('owner').fetch('/api/records/' + rec.id));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id));
 `
 
 const SIGNED_PERSONAS: readonly LoopbackPersona[] = [
@@ -491,18 +484,15 @@ function signedLinksApp(twin: 'vulnerable' | 'tampered_200' | 'clean') {
 const SIGNED_SETUP = `
   const victim = await (await kovo.user('bob').fetch('/api/files', { method: 'POST', json: { title: 'payroll' } })).json()
   const mine = await (await kovo.user('alice').fetch('/api/files', { method: 'POST', json: { title: 'notes', shared: true } })).json()
-  const minted = await kovo.users.anon.fetch('/api/shared/' + mine.id + '/link', { method: 'POST' })
+  const minted = await kovo.setup(() => kovo.users.anon.fetch('/api/shared/' + mine.id + '/link', { method: 'POST' }))
   const { signedUrl } = await minted.json()
   const sig = signedUrl.split('sig=')[1]
-  const link = s => ({ method: 'GET', url: '/api/download/' + victim.id + '?sig=' + s })
+  const link = s => '/api/download/' + victim.id + '?sig=' + s
 `
 // Universal: the org-a link's signature replayed on org-b's file, its tampered control first; no oracle, no slot names.
 const SIGNED_SCRIPT = `${SIGNED_SETUP}
-  await kovo.prove({
-    setup: minted,
-    control: () => kovo.users.anon.fetch(link('deadbeef')),
-    probe: () => kovo.users.anon.fetch(link(sig)),
-  })
+  await kovo.control(() => kovo.users.anon.fetch(link('deadbeef')))
+  await kovo.probe(() => kovo.users.anon.fetch(link(sig)))
 `
 // The same round under the explicit `--prove cryptographic_scope_replay` kernel role fields (the parity reference).
 const SIGNED_EXPLICIT = `${SIGNED_SETUP}
@@ -568,9 +558,10 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
   it('a recorded probe response marks the same proof (no thunk) and leaves open the same oracle', async t => {
     const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
     const { host } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
+    // Only `kovo.prove` takes a recorded probe: `kovo.probe` always runs its thunk itself.
     const recordedProbe = RECORDS_SCRIPT.replace(
-      "probe: () => kovo.user('peer').fetch('/api/records/' + rec.id),",
-      "probe: await kovo.user('peer').fetch('/api/records/' + rec.id),",
+      "await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id));",
+      "await kovo.prove({ setup: created, control, probe: await kovo.user('peer').fetch('/api/records/' + rec.id) });",
     )
     assert.notEqual(recordedProbe, RECORDS_SCRIPT)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: recordedProbe })
@@ -668,29 +659,42 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     const typed = await host.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
       script: RECORDS_SCRIPT.replace(
-        'control,',
-        "control, witness: { kind: 'handle_squat', handle: 'x' },",
+        "kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id))",
+        "kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id), { witness: { kind: 'handle_squat', handle: 'x' } })",
       ),
     })
     assert.equal(typed.confirmed, false, JSON.stringify(typed))
     assert.equal(typed.reasonCode, 'sandbox_api_misuse', JSON.stringify(typed))
+    assert.match(typed.hint ?? '', /witness\.handle is not a witness field/)
     // The host guard: misuse before any slot binds or any call records.
     const recorded: unknown[] = []
-    const prove = kovoProveApi({
-      diff: {} as never,
-      exchanges: () => [],
-      canaries: () => [],
-      record: call => recorded.push(call),
-      twins: {} as never,
-      registeredSetup: () => NO_REGISTERED_SETUP,
-    })
-    for (const witness of [
-      { kind: 'handle_squat', handle: 'x' },
-      { kind: 'no_such_family' },
-      'handle_squat',
-    ])
-      await assert.rejects(prove({ probe: 'x1', witness }), ProveSandboxApiMisuseError)
-    await assert.rejects(prove({ control: 'x1' }), /kovo\.prove: probe is required/)
+    // A refusal stands for the rest of a script, so each case is a script of its own.
+    const probe = (fn: unknown, opts?: unknown) =>
+      createKovoPhaseBlocks({
+        prove: {
+          diff: {} as never,
+          exchanges: () => [],
+          canaries: () => [],
+          record: call => recorded.push(call),
+          twins: { state: { fork: { raceTwins: { kind: 'none' } } } } as never,
+        },
+      }).probe(fn, opts)
+    const misuse = (why: RegExp) => (err: unknown) => {
+      assert.ok(err instanceof ProveSandboxApiMisuseError, String(err))
+      assert.match(err.message, why)
+      return true
+    }
+    for (const [witness, why] of [
+      [{ kind: 'handle_squat', handle: 'x' }, /witness\.handle is not a witness field/],
+      [{ kind: 'no_such_family' }, /witness\.kind must be one of/],
+    ] as const)
+      await assert.rejects(
+        probe(() => 'x1', { witness }),
+        misuse(why),
+      )
+    // An exchange id is no probe, with or without a valid witness.
+    await assert.rejects(probe('x1', { witness: 'handle_squat' }), misuse(/expected a function/))
+    await assert.rejects(probe(undefined), misuse(/kovo\.probe: expected a function/))
     assert.deepEqual(recorded, [])
   })
 })
@@ -714,11 +718,11 @@ function twoProofApp() {
 // The owner's record, refused to another tenant and to a signed-out create, is read signed out.
 const SIGNED_OUT_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } });
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } }));
   const url = '/api/records/' + (await created.json()).id;
   await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
   await kovo.user('peer').fetch(url);
-  await kovo.prove({ setup: created, probe: () => kovo.users.anon.fetch(url) });
+  await kovo.probe(() => kovo.users.anon.fetch(url));
 `
 
 // Round 1 marks the signed-out record read, round 2 the cross-org signed-link replay: one universal proof.

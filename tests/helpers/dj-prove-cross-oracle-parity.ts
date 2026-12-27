@@ -212,9 +212,9 @@ function replayScript(fx: CorpusFixture): string {
   const v8 = v8CandidateArms(fx)
   const calls = fx.exchanges.map(e => ({
     persona: e.persona ?? ANON,
+    url: `${e.originOverride ?? ''}${e.pathAndQuery}`,
     init: {
       method: e.method,
-      url: `${e.originOverride ?? ''}${e.pathAndQuery}`,
       ...(v8 !== null && e.requestHeaders !== undefined ? { headers: e.requestHeaders } : {}),
       ...(e.requestJson !== undefined
         ? { json: e.requestJson }
@@ -223,6 +223,8 @@ function replayScript(fx: CorpusFixture): string {
           : {}),
     },
   }))
+  // `kovo.prove` marks recorded responses: some transcripts (the `economic_conservation` role fields) sent the control
+  // before the setup, an order the `kovo.setup` / `kovo.control` blocks refuse.
   const { setup, control, probe } = v8 ?? taggedArms(fx)
   const slots = [
     `probe: rs[${probe}]`,
@@ -233,7 +235,7 @@ function replayScript(fx: CorpusFixture): string {
   return [
     `const calls = ${JSON.stringify(calls)};`,
     'const rs = [];',
-    'for (const c of calls) rs.push(await kovo.http(c.persona, c.init));',
+    'for (const { persona, url, init } of calls) rs.push(await kovo.user(persona).fetch(url, init));',
     `await kovo.prove({ ${slots.join(', ')} });`,
   ].join('\n')
 }

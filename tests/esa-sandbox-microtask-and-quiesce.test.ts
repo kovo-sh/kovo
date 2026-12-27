@@ -151,7 +151,7 @@ async function countRealmDrains(t: TestContext): Promise<() => number> {
 }
 
 describe('a running realm drain schedules no second drain', () => {
-  it('a round of three kovo.http calls and one kovo.prove makes 5 drains (7 when an in-drain settlement scheduled another)', async t => {
+  it('a round of three user.fetch calls and one kovo.prove makes 5 drains (7 when an in-drain settlement scheduled another)', async t => {
     const sent: string[] = []
     const host = instantHost(sent)
     const drains = await countRealmDrains(t)

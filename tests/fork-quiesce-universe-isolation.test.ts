@@ -146,7 +146,7 @@ async function harness(t: TestContext) {
     factLog,
     liveRoleDenial: { ledger },
   } as unknown as V9EgressCtx)
-  /** One `kovo.http` hop; resolves to the exchange id its fact is logged under. */
+  /** One `user.fetch` hop; resolves to the exchange id its fact is logged under. */
   const http = async (method: 'GET' | 'POST', forkDial?: RuntimeForkDial): Promise<string> => {
     const before = new Set(factLog.orderedExchanges().map(f => f.exchangeId))
     await transport({
