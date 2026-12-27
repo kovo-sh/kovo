@@ -18,16 +18,19 @@ import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-pers
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
 import {
+  captureHostGapSnapshot,
   sealedOracleOf,
   type RejectedRoundGap,
   type NonCodecClaim,
 } from '../replay/kis-host-gap-capsule.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import { liveIntakeOf } from './projector/authz-core-lane.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
+import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { rejectingOracleOf } from './prove-rejection-diagnostics.ts'
 import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
@@ -214,6 +217,34 @@ function hostGapOf(
 }
 
 /**
+ * An open policy whose capsule the Tier 2 review admits says so in its typed facts, so its author stops proving the same
+ * route. The capsule is read by the review's own predicate (`liveIntakeOf`). Another settlement's own witness is kept,
+ * except a mint-free lane's miss: the sealed effect answers it. The verdict is never touched.
+ */
+function withSealedEffect(
+  core: ProveHostCore,
+  result: RoundExecutionResult,
+  gap: RejectedRoundGap | null,
+): RoundExecutionResult {
+  if (gap === null || gap.openClaim === null || result.reasonCode !== EFFECT_POLICY_OPEN)
+    return result
+  const claim = { ...gap, oracle: gap.openClaim }
+  const intake = liveIntakeOf(() => captureHostGapSnapshot(claim), core.runId)
+  if (intake.kind !== 'live_effect') return result
+  const { facts } = result
+  switch (facts?.kind) {
+    case 'role_premise_gap':
+      return withRejectFacts(result, { ...facts, wireEffectSealed: true })
+    case undefined:
+    case 'unwitnessed':
+    case 'mint_free_write_miss':
+      return withRejectFacts(result, { kind: 'policy_effect_sealed', effect: intake.effect.kind })
+    default:
+      return result
+  }
+}
+
+/**
  * Close one settled round: apply the laundering check, then note the round's wire facts when the host rejected it. A
  * script defect (`errorClass`) judged nothing and is never noted; a host with no KIS port has nowhere to seal one.
  */
@@ -227,7 +258,8 @@ export function closeSettledRound(
   if (result.confirmed || result.errorClass !== undefined) return { result, hostGap: null }
   if (core.kernelSnapshots.kind === 'unavailable') return { result, hostGap: null }
   try {
-    return { result, hostGap: hostGapOf(core, state, input, result) }
+    const hostGap = hostGapOf(core, state, input, result)
+    return { result: withSealedEffect(core, result, hostGap), hostGap }
   } catch (err) {
     // Diagnostic custody never decides a round: an unprojectable transcript is counted, and the verdict stands.
     core.onCounter?.(

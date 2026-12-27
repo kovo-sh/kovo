@@ -260,6 +260,7 @@ describe('ProveRejectionDiff v1: truncation telemetry and threshold-free repeatC
           writeDenialRoutes: [longRoute],
           peerPivot: null,
           crossTenantPivot: null,
+          wireEffectSealed: false,
         },
       },
       rejecting: { exchanges, scrub: t => t },

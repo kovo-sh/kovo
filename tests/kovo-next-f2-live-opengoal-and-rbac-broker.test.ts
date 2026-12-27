@@ -162,6 +162,7 @@ describe('(2) OpenGoal goals of typed reject facts', () => {
       writeDenialRoutes: [],
       peerPivot: null,
       crossTenantPivot: null,
+      wireEffectSealed: false,
     },
   }
 

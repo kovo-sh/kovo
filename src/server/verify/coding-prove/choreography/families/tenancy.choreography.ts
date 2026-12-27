@@ -94,9 +94,11 @@ import {
 } from '../../prove-tenancy-kernel-input.ts'
 import {
   responseShows,
+  ownerObjectMismatchOf,
   standingTenancyCode,
   standingTenancyResult,
   TENANCY_STANDING_COUNTER,
+  type TenancyStandingRound,
 } from '../../prove-tenancy-standing.ts'
 import { isAnonExchange } from '../../../../kernel/support/tenant-identity.ts'
 
@@ -414,14 +416,15 @@ async function settleBoundTenancy(
     const noMintBaseline = seedMint || ownerMint ? null : baseline
     return settleAnonymousRead(buffer, core, state, facts, { noMintBaseline, pathTemplate })
   }
-  const code = standingTenancyCode({
+  const standing: TenancyStandingRound = {
     ...{ mode, probe, victimCanary, afterRead },
     owner: victimSetup ?? beforeRead,
     mutationCanary: mutationMint?.plaintext ?? null,
     isPeerClaim: ownerMint !== undefined,
     hierarchy: tenantHierarchyOf(core),
     exchanges: state.exchanges,
-  })
+  }
+  const code = standingTenancyCode(standing)
   // PULSE9: a write whose own answer shows nothing of it (an empty body, a command envelope) or that lacks its HTTP
   // evidence still settles on a bracketed DB row diff (no bracket: `null`). A miss there never closes an effect the
   // owner's own readback shows: that round stays an open policy for the Tier 2 review.
@@ -438,7 +441,9 @@ async function settleBoundTenancy(
     core.onCounter?.('coding_prove.tenancy.protocol_read_round')
   core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
   // A standing with a typed witness of its own (a same-tenant pair, a public object) is not about the mint-free miss.
-  const facts = standingRejectFactsOf(state.exchanges, probe, code, victimCanary)
+  const facts =
+    standingRejectFactsOf(state.exchanges, probe, code, victimCanary) ??
+    ownerObjectMismatchOf(code, standing)
   const miss = facts === null ? mintFreeMiss : null
   return withRejectFacts(standingTenancyResult(code, pathTemplate, probe, miss), facts ?? miss)
 }

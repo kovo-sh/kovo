@@ -14,6 +14,7 @@ import type {
   ConservationGapFacts,
   MathChallengeGapFacts,
   MintFreeWriteMissFacts,
+  OwnerObjectMismatchFacts,
   RoundRejectFacts,
   SlotVarianceGapFacts,
   StoredTwinParityDrift,
@@ -168,6 +169,26 @@ function mintFreeWriteMissHint(f: MintFreeWriteMissFacts): PlainRejectHint {
   }
 }
 
+const SEALED_EFFECT_HINT: PlainRejectHint = {
+  diagnosis:
+    'The wire effect of this operation is already sealed for Tier-2 policy review, which reads the source to decide who ' +
+    'may do this. Do not prove the same route again: move on to unproved routes.',
+  exampleId: null,
+}
+
+function ownerObjectMismatchHint(f: OwnerObjectMismatchFacts): PlainRejectHint {
+  return {
+    diagnosis:
+      `The write landed: ${f.proberPersona} reads its canary back at ${f.probedPath} (step ${f.proberRereadStep}). ` +
+      `But the bound owner ${f.ownerPersona} read a different path, ${f.ownerReadPath}, which does not show it, so ` +
+      `nothing shows that ${f.ownerPersona} owns the object that was written. Prove it again with the true owner of ` +
+      `${f.probedPath}: that user creates it in kovo.control('victimSetup') and reads that same object before and after ` +
+      `the probe. If ${f.proberPersona} may see the object but its role should not write it, prove intra_tenant_rbac ` +
+      'instead, with a higher-role user as the control and the reader.',
+    exampleId: null,
+  }
+}
+
 /** The plain-English reading of one typed host fact (`null`: its settlement hint already says it). */
 export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | null {
   switch (fact.kind) {
@@ -185,7 +206,12 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
       return tenancyTopologyHint(fact)
     case 'mint_free_write_miss':
       return mintFreeWriteMissHint(fact)
+    case 'policy_effect_sealed':
+      return SEALED_EFFECT_HINT
+    case 'owner_object_mismatch':
+      return ownerObjectMismatchHint(fact)
     case 'role_premise_gap':
+      return fact.wireEffectSealed ? SEALED_EFFECT_HINT : null
     case 'grant_veto':
     case 'object_binding_gap':
     case 'role_slot_gap':

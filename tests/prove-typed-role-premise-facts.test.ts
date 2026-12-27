@@ -31,6 +31,7 @@ const gap = (over: Partial<RolePremiseGapFacts>): RolePremiseGapFacts => ({
   writeDenialRoutes: [],
   peerPivot: null,
   crossTenantPivot: null,
+  wireEffectSealed: false,
   ...over,
 })
 

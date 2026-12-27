@@ -40,6 +40,7 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
       writeDenialRoutes: [],
       peerPivot,
       crossTenantPivot: null,
+      wireEffectSealed: false,
     },
   })
   const rejected = gap(null)

@@ -17,6 +17,7 @@ import type {
   TacticRefusalCode,
   SettlementPass,
 } from './choreography/spine.ts'
+import type { LiveEffectWitness } from '../policy-corroboration/thin-wire-effect.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 
@@ -55,6 +56,8 @@ export interface RolePremiseGapFacts {
   readonly peerPivot: RolePremisePeerPivot | null
   /** Advisory: another tenant's recorded refusal on the probe's operation, settled by tenancy (`null`: none recorded). */
   readonly crossTenantPivot: TenancyTopologyGapFacts | null
+  /** The round's capsule carries a live effect the Tier 2 policy review admits (set at round close, `prove-host-gap.ts`). */
+  readonly wireEffectSealed: boolean
 }
 
 /** The grant exchange a re-anchored round could cite instead (`none`: the round recorded no eligible grant). */
@@ -259,6 +262,29 @@ export interface MintFreeWriteMissFacts {
 }
 
 /**
+ * An `effect_policy_open` round whose capsule carries a live effect the Tier 2 policy review admits: another proof of the
+ * same operation adds nothing. An open role policy says so on its own {@link RolePremiseGapFacts}.
+ */
+interface PolicyEffectSealedFacts {
+  readonly kind: 'policy_effect_sealed'
+  readonly effect: LiveEffectWitness['kind']
+}
+
+/**
+ * A write whose mint the prober reads back at the very address it probed, while the bound owner's readback read another
+ * path and does not show it: the write landed, on an object the round's owner was never shown to hold.
+ */
+export interface OwnerObjectMismatchFacts {
+  readonly kind: 'owner_object_mismatch'
+  readonly proberPersona: string
+  readonly ownerPersona: string
+  readonly probedPath: string
+  readonly ownerReadPath: string
+  /** 1-based step of the prober's own reread that shows the mint. */
+  readonly proberRereadStep: number
+}
+
+/**
  * A canary-less read whose causal disclosure the host could not arm (the read sibling of `causal_transition_gap`): the
  * named producer miss (a host token such as `viewer_baseline_missing`, never target text) and the 1-based host steps of
  * the probe, the other-persona plants carrying a host string mint, and the viewer's pre-plant baseline. Never a mint value.
@@ -445,6 +471,8 @@ export type RoundRejectFacts =
   | FieldScopeClaimGapFacts
   | CausalTransitionGapFacts
   | MintFreeWriteMissFacts
+  | PolicyEffectSealedFacts
+  | OwnerObjectMismatchFacts
   | CausalReadUnarmedFacts
   | PrivateReadCustodyGapFacts
   | PublicVetoFacts
@@ -554,6 +582,13 @@ export function rejectFactsWithLeaves(
       return { ...facts, detail: leaf(facts.detail) }
     case 'mint_free_write_miss':
       return { ...facts, reason: leaf(facts.reason), detail: leaf(facts.detail) }
+    case 'owner_object_mismatch':
+      return {
+        ...facts,
+        probedPath: leaf(facts.probedPath),
+        ownerReadPath: leaf(facts.ownerReadPath),
+      }
+    case 'policy_effect_sealed':
     case 'math_challenge_gap':
     case 'tenancy_topology_gap':
     case 'grant_veto':
