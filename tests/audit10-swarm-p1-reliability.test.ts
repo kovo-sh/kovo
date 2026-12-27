@@ -503,10 +503,11 @@ describe('A10-12: a message to a finishing child never vanishes', () => {
 })
 
 describe('A10-13: wait_for_workers wakes only on what the Root has not read', () => {
-  it('sleeps through a lead a Root turn already had in context, and wakes on the next one', async () => {
+  it('sleeps through a note a Root turn already had in context, and wakes on the next one, never on a lead', async () => {
     const f = poolOf({ complete: parked })
     f.launch('w1')
     f.board.postLead('w1', 'w1', 'lead one', { kind: 'model_authored' })
+    f.board.postNote('w1', 'note one')
     f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
     const stale = await f.pool.wait(f.run.signal, 0.02)
     assert.deepEqual(stale.wokeOn, ['heartbeat'])
@@ -518,12 +519,22 @@ describe('A10-13: wait_for_workers wakes only on what the Root has not read', ()
     assert.equal(stale.openLeadCount, 1)
 
     f.board.postLead('w1', 'w1', 'lead two', { kind: 'model_authored' })
-    const fresh = await f.pool.wait(f.run.signal, 5)
-    assert.deepEqual(fresh.wokeOn, ['board_post'])
+    const unwoken = await f.pool.wait(f.run.signal, 0.02)
+    assert.deepEqual(unwoken.wokeOn, ['heartbeat'], 'an unread lead wakes nothing')
     assert.deepEqual(
-      fresh.openLeads.map(l => l.text),
+      unwoken.openLeads.map(l => l.text),
       ['lead two'],
+      'the next return still delivers it',
     )
+    f.board.postNote('w1', 'note two')
+    assert.deepEqual((await f.pool.wait(f.run.signal, 5)).wokeOn, ['board_post'])
+    f.board.postSystemAlert('host', '[auth_degraded] alice')
+    assert.deepEqual((await f.pool.wait(f.run.signal, 5)).wokeOn, ['board_post'])
+    f.board.markConfirmed({
+      ...{ kind: 'floor', workerId: 'w1', oracle: 'cross_tenant_read', receiptId: 'rcpt-1' },
+      ...{ operationKey: 'GET /api/items/:id', origin: null },
+    })
+    assert.deepEqual((await f.pool.wait(f.run.signal, 5)).wokeOn, ['confirmed'])
     // An exit is delivered by its report alone: reading the board's `stopped` line never consumes it.
     f.pool.stop('w1', 'covered')
     await f.pool.drain()

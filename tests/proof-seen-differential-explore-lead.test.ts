@@ -13,10 +13,7 @@ import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-h
 import { renderRouteLedgerDiff } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import {
-  renderWireAnomaly,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 
 const TARGET = 'http://app-a.test'
@@ -88,7 +85,7 @@ describe('an enforcing split a non-explore hop saw first', () => {
         posted.map(a => [a.kind, a.route, a.exchangeIds]),
         [['principal_split', OP, ['x1', 'x2']]],
       )
-      assert.match(renderWireAnomaly(posted[0]!), /replays it with --from w1:r1$/)
+      assert.deepEqual(posted[0]!.origin, { kind: 'round', workerId: 'w1', roundId: 'r1' })
       assert.deepEqual(explore('r2', sends).facts, [])
       assert.equal(posted.length, 1)
     })

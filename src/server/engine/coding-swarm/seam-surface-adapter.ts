@@ -12,8 +12,8 @@
  * Each wire anomaly (`WireAnomalyKind`: those differentials, a full-body foreign canary, a `3xx` to the minted redirect
  * canary, a browser template no round sent) must rest on host fact-log exchange ids (browser: the capture's
  * `visit#L<line>` ref) or it fails closed (`wire_lead.unbound`). Each bound anomaly no settled verdict retired is handed
- * ONCE to `onAnomaly` (a host-authored board lead). Settlements come solely from `proveDispositionOf`, keyed by origin,
- * operation AND oracle, and retire an anomaly only as its kind's `ANOMALY_RETIREMENT` row allows.
+ * ONCE to `onAnomaly` (a count and an acquittal guard, never a board post). Settlements come solely from
+ * `proveDispositionOf`, keyed by origin, operation AND oracle, and retire an anomaly only as its kind's `ANOMALY_RETIREMENT` row allows.
  */
 import { join } from 'node:path'
 import type {
@@ -211,7 +211,7 @@ export interface RunSurfaceAdapterOptions {
   readonly counter: (name: string, delta?: number) => void
   /** The run's attested persona roster (`SwarmFloorPersona`): tags each sighting `authenticated`. */
   readonly personas: readonly { readonly id: string; readonly authenticated: boolean }[]
-  /** Receives each bound, unretired anomaly exactly once (the host-authored `wire_fact` board lead). */
+  /** Receives each bound, unretired anomaly exactly once. */
   readonly onAnomaly: (anomaly: WireAnomaly) => void
 }
 

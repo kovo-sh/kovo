@@ -49,7 +49,6 @@ import { absorbRootProviderOutages } from './root-provider-outage.ts'
 import { RoundProjections } from './round-projections.ts'
 import { RunRoundLedger } from './run-round-ledger.ts'
 import { RunSurfaceAdapter } from './seam-surface-adapter.ts'
-import { postWireFactLead } from './source-leads.ts'
 import { RefusedWriteFrontier, refusedWriteLeadSink } from './refused-write-lead.ts'
 import { withRootIdentity } from './seam-worker-identity.ts'
 import { planeDeclaredGraphqlOf } from './declared-graphql-surface.ts'
@@ -577,15 +576,17 @@ async function runCodingSwarmCoordinator(
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
   // C98 M1a + Flash W1: every hop and explore round of the run lands in the run's ONE surface ledger; each bound,
-  // unretired anomaly is posted once as a host `wire_fact` lead the Root reads on its board.
+  // unretired anomaly is counted once by kind and bars a source-only acquittal on its route. None is posted to the board.
   const sources = ledger.sourceRoutes
-  const wireLeads = { rt: srt, board, workerId: HOST_ID, area: ROOT_AREA, sources }
   const routeLedger = new RunSurfaceAdapter({
     target: cfg.target,
     ledger: srt.surfaceLedger,
     counter,
     personas: srt.personas ?? [],
-    onAnomaly: a => postWireFactLead(wireLeads, a),
+    onAnomaly: a => {
+      counter(`wire_anomaly.${a.kind}`)
+      board.leads.observeAnomaly(a)
+    },
   })
   const untapHops = srt.hopTap.subscribe(hop => routeLedger.recordHop(hop))
   const failures: unknown[] = []

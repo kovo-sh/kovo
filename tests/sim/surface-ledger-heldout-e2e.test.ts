@@ -547,11 +547,14 @@ describe('a confirmation settles leads on its own origin only', () => {
     )
   })
 
-  test("the host's own wire lead names the origin its split was seen on", () => {
+  test('the host posts no wire lead; the coverage keeps the split on the origin it was seen on', () => {
     const [, prove, leads] = fx.toolResults
     assert.match(prove ?? '', /^CONFIRMED cross_tenant_read/m)
-    assert.match(leads ?? '', /\[open\] #\d+ lead \(host\)/)
-    assert.ok(leads?.includes(`origin=${fx.side}`), leads)
+    assert.match(leads ?? '', /no leads$/)
+    const split = spillOf(fx.first.runId).operations.filter(
+      o => o.origin === fx.side && new Set(o.authEvidence.map(a => a.status)).size > 1,
+    )
+    assert.equal(split.length, 1)
   })
 })
 

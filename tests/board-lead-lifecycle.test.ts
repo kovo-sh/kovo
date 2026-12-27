@@ -10,10 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  postWireFactLead,
-  SourceLeadEmitter,
-} from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
@@ -84,7 +81,6 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     },
   } as unknown as MinimalSwarmRuntime
   const sourceRoutes = new SourceRouteSink()
-  const sink = { rt, board, workerId: 'host', area: 'whole-target', sources: sourceRoutes }
   const routeLedger = new RunSurfaceAdapter({
     ledger: new RunSurfaceLedger(),
     target: 'http://app-a.test',
@@ -93,7 +89,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
       { id: 'p1', authenticated: true },
       { id: 'p2', authenticated: true },
     ],
-    onAnomaly: a => postWireFactLead(sink, a),
+    onAnomaly: a => board.leads.observeAnomaly(a),
   })
   sourceRoutes.bind({ repoRoot: root, plane: hostPlane, routeLedger, spillRouteCoverage: () => {} })
   const emitters = new Map<string, SourceLeadEmitter>()
@@ -344,23 +340,25 @@ describe('a route the wire answered anomalously', () => {
       ['p1', 'DELETE /api/projects/7', 204],
       ['p2', 'DELETE /api/projects/7', 204],
     )
-    const [, wireLead] = h.board.leads.rows()
-    assert.deepEqual(wireLead?.origin, { kind: 'wire_fact', anomaly: 'multi_persona_write' })
+    h.ok('w1', ...lead('csrf', 'no token'))
+    assert.equal(h.board.leads.rows().length, 2, 'the anomaly posts no lead of its own')
     assert.match(h.ok('w2', 'claim', '1'), /observed_wire=p1 204 w1:r1, p2 204 w1:r1/)
     h.ok('w2', 'claim', '2')
     for (const seq of ['1', '2'])
-      h.refused('w2', /anomalously on .* \(lead #2\)/, 'acquit', seq, ...GUARD)
+      h.refused('w2', /anomalously on .* \(multi_persona_write exchanges=/, 'acquit', seq, ...GUARD)
 
     const wire = (round: string) => ['--basis', 'wire', '--round', round, 'both rows are shared']
     h.explore('w3', 'r1', ['p2', 'DELETE /api/projects/7', 204])
     h.explore('w2', 'r4', ['p2', 'GET /api/projects/7', 403])
     for (const round of ['r1', 'r4', 'r9'])
-      h.refused('w2', /recorded no exchange of your explore round/, 'acquit', '2', ...wire(round))
+      h.refused('w2', /recorded no exchange of your explore round/, 'acquit', '1', ...wire(round))
     assert.equal(h.counters.get('board.wire_acquit_refused'), 3)
 
     h.explore('w2', 'r5', ['p2', 'DELETE /api/projects/8', 204])
+    h.ok('w2', 'acquit', '1', ...wire('r5'))
+    // One hypothesis the wire refuted says nothing about its sibling: that one needs its own wire basis.
+    h.refused('w2', /anomalously on/, 'acquit', '2', ...GUARD)
     h.ok('w2', 'acquit', '2', ...wire('r5'))
-    h.ok('w2', 'acquit', '1', ...GUARD)
     assert.equal(h.acquittals().length, 2)
   })
 
