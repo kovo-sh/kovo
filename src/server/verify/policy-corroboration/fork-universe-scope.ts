@@ -9,7 +9,9 @@
 import { REDACTED } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import { headerCI } from '../../core/http/header-read.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { htmlFormScopes, htmlWireValues } from '../../core/http/html-wire-codec.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
@@ -22,6 +24,7 @@ import {
 } from '../../kernel/support/tenancy-foreign-fork.ts'
 import { percentDecode } from '../../kernel/support/tenancy-grant-scope-helpers.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -179,41 +182,117 @@ function shownValuesOf(f: KisFact): readonly string[] | null {
 const isBareOrigin = (v: string): boolean => URL.canParse(v) && new URL(v).origin === v
 
 /**
- * Whether `f` may have handed one of `reads` a value it sent: a whole value the read presents that `f` showed anywhere (a
- * token inside a JSON message, a page or a link alike), never sent itself, and that could redeem something (the kernel's
- * `opaqueRun`: never a 1-3 digit id, a year or a short word; nor a bare origin). An answer or a read that cannot be read
- * whole, or an answer that issued a credential (a sealed one no longer compares), counts as handing one. A `Set-Cookie`
- * does not: the host keeps each fork's sessions in that fork's own jar (`forkSessionKey`). Nor does a word the read's
- * declared route spells out (`pathWithoutDeclaredWords`): every client of the app sends it. The same word anywhere else
- * in the read still counts.
+ * `f` is a page with a form that its sender merely opened: a safe `200 text/html` read, recorded whole, that no host flag
+ * calls a grant and that set no cookie and sent the client nowhere.
  */
-function mayHandValueTo(
+function isInertFormPage(f: KisFact): boolean {
+  if (!isSafeMethod(f.method) || f.isShareOrGrantMutation === true || f.shareGrant !== undefined)
+    return false
+  if (!isPlainOkStatus(f.status) || !hasMediaType(f.responseHeaders, 'text/html')) return false
+  const header = (name: string): string => headerCI(f.responseHeaders, name)
+  if (header('set-cookie') !== '' || header('location') !== '' || header('refresh') !== '')
+    return false
+  const html = f.responseBody
+  return (
+    typeof html === 'string' && !htmlWireValues(html).truncated && htmlFormScopes(html).length > 0
+  )
+}
+
+/** Why an exchange of a foreign fork may still have handed a read a value it sent. */
+type HandoverClause =
+  /** Its answer issued a credential header. */
+  | 'issued_credential_header'
+  /** Its answer cannot be read whole. */
+  | 'unreadable_answer'
+  /** Its answer shows a sealed or redacted value the read may have presented. */
+  | 'hidden_value_shown'
+  /** The read cannot be read whole, and the answer showed something that could redeem. */
+  | 'unreadable_read'
+  /** The read presents a value the answer showed. */
+  | 'shown_value_presented'
+
+/** Why an exchange counts against a set of reads: the state it may share with them, or a value it may have handed on. */
+export type ForkScopeClause =
+  /** It, or one of the reads, ran on no universe the host attests. */
+  | 'unattested_universe'
+  /** It ran on the live target, which a later fork may copy. */
+  | 'live_target'
+  /** One of the reads ran on its own fork. */
+  | 'same_fork'
+  | HandoverClause
+
+/**
+ * Whether `f` may have handed one of `reads` a value it sent, and how (`null`: it did not): a whole value the read
+ * presents that `f` showed anywhere (a token inside a JSON message, a page or a link alike), never sent itself, and that
+ * could redeem something (the kernel's `opaqueRun`: never a 1-3 digit id, a year or a short word; nor a bare origin). An
+ * answer or a read that cannot be read whole, or an answer that issued a credential (a sealed one no longer compares),
+ * counts as handing one. A `Set-Cookie` does not: the host keeps each fork's sessions in that fork's own jar
+ * (`forkSessionKey`). Nor does a word the read's declared route spells out (`pathWithoutDeclaredWords`): every client of
+ * the app sends it. The same word anywhere else in the read still counts.
+ *
+ * A form page its sender merely opened (`isInertFormPage`) often embeds a sealed value (an anti-forgery token). Only its
+ * own sender saw it, so it counts when a read of that sender presents any value of unknown source that could redeem.
+ */
+function handoverClauseOf(
   f: KisFact,
   reads: readonly KisFact[],
   routes: DeclaredRouteReader,
-): boolean {
-  if ([...CREDENTIAL_HEADERS].some(name => headerCI(f.responseHeaders, name) !== '')) return true
+): HandoverClause | null {
+  if ([...CREDENTIAL_HEADERS].some(name => headerCI(f.responseHeaders, name) !== ''))
+    return 'issued_credential_header'
   const values = shownValuesOf(f)
-  if (values === null) return true
+  if (values === null) return 'unreadable_answer'
   const sent = requestTextOf(f)
   const location = headerCI(f.responseHeaders, 'location').toLowerCase()
   const shown = [...values, location]
-  if (shown.some(v => v.includes(REDACTED) || (showsSealedCredential(v) && !sent.includes(v))))
-    return true
   const own = presentedValuesOf(f)
   const mayRedeem = (v: string): boolean => opaqueRun(v) && !isBareOrigin(v) && own?.has(v) !== true
+  const presentedBy = (read: KisFact): ReadonlySet<string> | null =>
+    presentedValuesOf(read, pathWithoutDeclaredWords(read, routes))
+  if (shown.some(v => v.includes(REDACTED) || (showsSealedCredential(v) && !sent.includes(v)))) {
+    const mayPresentHidden = (read: KisFact): boolean => {
+      if (read.actorPersona && f.actorPersona && read.actorPersona !== f.actorPersona) return false
+      const presented = presentedBy(read)
+      return presented === null || [...presented].some(mayRedeem)
+    }
+    if (!isInertFormPage(f) || reads.some(mayPresentHidden)) return 'hidden_value_shown'
+  }
   const words = shown.flatMap(v => v.split(/\s+/))
   const issued = new Set([...shown.flatMap(wholeValuesOf), ...words].filter(mayRedeem))
-  if (issued.size === 0) return false
+  if (issued.size === 0) return null
   const text = shown.join('\n')
   const texts = [text, percentDecode(text)]
-  return reads.some(read => {
-    const presented = presentedValuesOf(read, pathWithoutDeclaredWords(read, routes))
-    if (presented === null) return true
-    return [...presented].some(
-      v => issued.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v))),
-    )
-  })
+  for (const read of reads) {
+    const presented = presentedBy(read)
+    if (presented === null) return 'unreadable_read'
+    const isShown = (v: string): boolean =>
+      issued.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))
+    if ([...presented].some(isShown)) return 'shown_value_presented'
+  }
+  return null
+}
+
+/** Why what `f` did may have changed what `reads` were answered (`null`: it cannot have). */
+export function forkScopeClauseOf(
+  f: KisFact,
+  reads: readonly KisFact[],
+  routes: DeclaredRouteReader,
+): ForkScopeClause | null {
+  if (ranOnForeignFork(f, reads)) return handoverClauseOf(f, reads, routes)
+  const at = stateUniverseOf(f)
+  switch (at.kind) {
+    case 'canonical':
+      return 'live_target'
+    case 'unattested':
+      return 'unattested_universe'
+    case 'fork':
+      // An empty fork id attests nothing, so neither does a read that shares it.
+      return at.forkId !== '' && reads.some(r => sameUniverse(at, stateUniverseOf(r)))
+        ? 'same_fork'
+        : 'unattested_universe'
+    default:
+      return assertNever(at, 'StateUniverse')
+  }
 }
 
 /** Whether what `f` did may have changed what `reads` were answered, by the shared state or by a value it handed on. */
@@ -221,4 +300,4 @@ export const mayHaveReached = (
   f: KisFact,
   reads: readonly KisFact[],
   routes: DeclaredRouteReader,
-): boolean => !ranOnForeignFork(f, reads) || mayHandValueTo(f, reads, routes)
+): boolean => forkScopeClauseOf(f, reads, routes) !== null
