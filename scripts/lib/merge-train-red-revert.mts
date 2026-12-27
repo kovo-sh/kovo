@@ -51,7 +51,7 @@ import { join } from 'node:path'
 import { loadState, writeFileAtomic } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import { CI_LOCK_SOURCES, readRedLock } from './main-red-lock-ownership.mts'
-import { clearProvenRedLock } from './main-red-lock-proof.mts'
+import { clearProvenRedLock, deferRedLockProof } from './main-red-lock-proof.mts'
 import {
   BASE_CONFIRM_RUNS,
   MAIN_RED_LOCK_SOURCE,
@@ -652,7 +652,8 @@ async function placedBaseRerun(
 }
 
 /**
- * Production `clearProvenLock` of both red lanes. A stopping daemon keeps the lock: the proof is minutes of test re-runs.
+ * Production `clearProvenLock` of both red lanes. A stopping daemon keeps the lock and owes the proof (minutes of test
+ * re-runs) to the next consumer's red-lock wake.
  */
 export function provenLockClear(
   opts: { readonly repo: string; readonly remoteGate: string },
@@ -662,16 +663,17 @@ export function provenLockClear(
     readonly abortSignal: AbortSignal
   },
 ): ClearProvenLock {
-  return async (lockToken, sha) => {
+  const now = () => new Date().toISOString()
+  return async (owns, sha) => {
+    const { lockFile, log: say } = io
     if (io.abortSignal.aborted) {
-      io.log(`RED_LOCK_KEPT lock=${lockToken} sha=${short(sha)} reason=stopped before its proof`)
+      deferRedLockProof({ lockFile, say, now }, sha, owns, 'stopped before its proof')
       return false
     }
     const rerunOnBase = await placedBaseRerun(opts, io)
     const { repo } = opts
-    const { lockFile, log: say } = io
-    const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase, say }
-    return clearProvenRedLock(proof, sha, cur => cur.token === lockToken)
+    const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase, say, now }
+    return clearProvenRedLock(proof, sha, owns)
   }
 }
 

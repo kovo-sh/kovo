@@ -19,7 +19,7 @@
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
-import { readRedLock } from './main-red-lock-ownership.mts'
+import { type RedLock, readRedLock } from './main-red-lock-ownership.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
 import { spawnGroup } from './merge-queue-consumer.mts'
 import { type GitRun, trainGit } from './merge-infra-git.mts'
@@ -41,8 +41,8 @@ export interface LandingRow {
   readonly note: string
 }
 
-/** Whether the lock `lockToken` was cleared: only once everything it names passes on the landed `sha`. */
-export type ClearProvenLock = (lockToken: string, sha: string) => Promise<boolean>
+/** Whether the lock `owns` accepts was cleared: only once everything it names passes on the landed `sha`. */
+export type ClearProvenLock = (owns: (cur: RedLock) => boolean, sha: string) => Promise<boolean>
 
 export type RevertLanding =
   | { readonly kind: 'landed'; readonly landedSha: string }
@@ -251,7 +251,7 @@ export async function landRevertBranch(io: {
   switch (seen.kind) {
     case 'landed':
       // The gate passed before it published, but not necessarily what the lock names: prove that, then clear.
-      if (await io.clearProvenLock(lockToken, seen.landedSha))
+      if (await io.clearProvenLock(cur => cur.token === lockToken, seen.landedSha))
         io.log(`RED_REVERT_LOCK_CLEARED branch=${branch}`)
       return { kind: 'landed', landedSha: seen.landedSha }
     case 'absent':

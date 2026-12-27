@@ -10,15 +10,27 @@
  *     stamped at N/N); a kernel / critical suite is red on any failure, as in the classifier. A test or check the
  *     landed commit no longer has cannot fail there.
  *   - Still red, or no verdict (fail closed): the lock stays, one `RED_LOCK_KEPT` line; the landing itself stands.
+ *   - No verdict (an infra fault, a stopping daemon, a killed process) leaves the proof owed in
+ *     `main-red-proof.json` beside the lock: the train's red-lock wake runs it again after a backoff
+ *     (merge-train-red-fix-forward.mts `reproveLanding`), so a passing fault never idles a green main.
  *   - The clear is bound to the exact text that was proven: a lock re-stamped during the re-run stays.
  *   - A lock that names no test and no check (an operator hold under the operator's own `--clear-red-lock`) has nothing
  *     to re-run: the waiver alone clears it.
  */
+import { rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { isKernelOrCriticalTestFileWithTags } from '../test-tiers.ts'
+import { writeFileAtomic } from './atomic-write.mts'
+import { readFileTextOrNull } from './file-lock.mts'
 import { type RedLock, clearOwnedRedLock, readRedLock } from './main-red-lock-ownership.mts'
 import { BASE_CONFIRM_RUNS, type RerunOnBase } from './merge-batch-main-red.mts'
 import type { RerunChecksOnBase } from './merge-batch-main-red-checks.mts'
 import { parseKvLines, parseRedLock } from './merge-train-red-lock.mts'
+import { infraBackoffMs } from './merge-train-red-revert-record.mts'
+
+const PENDING_RED_LOCK_PROOF_FILE = 'main-red-proof.json'
+const PENDING_SCHEMA = 'kovo.merge-train.red-lock-proof/v1'
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 export interface RedLockProofIo {
   readonly repo: string
@@ -26,6 +38,8 @@ export interface RedLockProofIo {
   readonly rerunOnBase: RerunOnBase
   readonly rerunChecksOnBase: RerunChecksOnBase
   readonly say: (line: string) => void
+  /** ISO clock of the owed proof's backoff. */
+  readonly now: () => string
 }
 
 type Proof =
@@ -39,7 +53,6 @@ async function proveTests(
   files: readonly string[],
 ): Promise<Proof> {
   let pending = files
-  const failed = new Set<string>()
   let fault = ''
   for (let i = 0; i < BASE_CONFIRM_RUNS && pending.length; i += 1) {
     const r = await io.rerunOnBase({
@@ -54,13 +67,14 @@ async function proveTests(
       continue
     }
     pending = pending.filter(f => Object.hasOwn(r.value, f))
-    for (const f of pending) failed.add(f)
-    if (pending.some(f => isKernelOrCriticalTestFileWithTags(f, io.repo))) break
+    if (pending.some(f => isKernelOrCriticalTestFileWithTags(f, io.repo)))
+      return { kind: 'still_red', detail: `tests=${pending.join(',')}` }
   }
   if (!pending.length) return { kind: 'green' }
-  return pending.some(f => failed.has(f))
-    ? { kind: 'still_red', detail: `tests=${pending.join(',')}` }
-    : { kind: 'unproven', detail: `tests=${pending.join(',')} ${fault}` }
+  // Red is every confirm run failing: a run lost to a fault leaves the verdict open, never a settled red.
+  return fault
+    ? { kind: 'unproven', detail: `tests=${pending.join(',')} ${fault}` }
+    : { kind: 'still_red', detail: `tests=${pending.join(',')}` }
 }
 
 /** Every check label `failed_jobs` may hold: it is comma-joined and a label may itself contain commas. Pure. */
@@ -96,8 +110,70 @@ async function prove(io: RedLockProofIo, sha: string, lock: RedLock): Promise<Pr
 }
 
 /**
+ * A landing's proof still owed: its waived lock (exact inode + text, so a re-stamped lock is never cleared by it), the
+ * landed sha, and when the next attempt is due. Written before the proof runs, so a killed process owes it too.
+ */
+export interface PendingRedLockProof {
+  readonly schema: typeof PENDING_SCHEMA
+  readonly ino: string
+  readonly text: string
+  readonly sha: string
+  /** Consecutive proofs of this landing that ended without a verdict. */
+  readonly attempt: number
+  readonly retryAt: string
+}
+
+const pendingFile = (lockFile: string) => join(dirname(lockFile), PENDING_RED_LOCK_PROOF_FILE)
+
+/** The proof owed for `lock` as it is on disk (null: none, or it was owed for another lock / an older stamp). */
+export function pendingRedLockProof(lockFile: string, lock: RedLock): PendingRedLockProof | null {
+  const text = readFileTextOrNull(pendingFile(lockFile))
+  if (text === null) return null
+  const p = JSON.parse(text) as PendingRedLockProof | null
+  return p?.schema === PENDING_SCHEMA && p.ino === lock.ino && p.text === lock.text ? p : null
+}
+
+type PendingIo = Pick<RedLockProofIo, 'lockFile' | 'say' | 'now'>
+
+/** Record that `lock` still owes its proof on `sha`. A write fault is reported, never thrown: main already moved. */
+function owe(io: PendingIo, lock: RedLock, sha: string, attempt: number, delayMs: number): void {
+  const retryAt = new Date(Date.parse(io.now()) + delayMs).toISOString()
+  const { ino, text } = lock
+  const p: PendingRedLockProof = { schema: PENDING_SCHEMA, ino, text, sha, attempt, retryAt }
+  try {
+    writeFileAtomic(pendingFile(io.lockFile), `${JSON.stringify(p, null, 2)}\n`, 0o644)
+  } catch (err) {
+    io.say(`RED_LOCK_PROOF_UNRECORDED lock=${lock.token} ${errText(err)}`)
+  }
+}
+
+/** How many proofs of this exact lock on `sha` already ended without a verdict (an unreadable record counts none). */
+function priorAttempts(io: PendingIo, lock: RedLock, sha: string): number {
+  try {
+    const p = pendingRedLockProof(io.lockFile, lock)
+    return p?.sha === sha ? p.attempt : 0
+  } catch (err) {
+    io.say(`RED_LOCK_PROOF_UNREADABLE lock=${lock.token} ${errText(err)}`)
+    return 0
+  }
+}
+
+/** A landing whose proof cannot run now (the daemon is stopping): keep the lock `owns` accepts, owe the proof. */
+export function deferRedLockProof(
+  io: PendingIo,
+  sha: string,
+  owns: (cur: RedLock) => boolean,
+  why: string,
+): void {
+  const lock = readRedLock(io.lockFile)
+  if (!lock || !owns(lock)) return
+  owe(io, lock, sha, priorAttempts(io, lock, sha), 0)
+  io.say(`RED_LOCK_KEPT lock=${lock.token} sha=${sha.slice(0, 12)} reason=${why}`)
+}
+
+/**
  * Clear the lock `owns` accepts (the waived one) once everything it names passes on the landed `sha`; whether it was
- * cleared. Never throws: main already moved, so a fault here is reported and keeps the lock.
+ * cleared. Never throws: main already moved, so a fault here is reported and keeps the lock, its proof owed.
  */
 export async function clearProvenRedLock(
   io: RedLockProofIo,
@@ -105,24 +181,39 @@ export async function clearProvenRedLock(
   owns: (cur: RedLock) => boolean,
 ): Promise<boolean> {
   const at = `sha=${sha.slice(0, 12)}`
+  let lock: RedLock | null
   try {
-    const lock = readRedLock(io.lockFile)
-    if (!lock || !owns(lock)) return false
-    const kept = (reason: string, detail: string) => {
-      io.say(
-        `RED_LOCK_KEPT lock=${lock.token} ${at} reason=${reason} ${detail} (the landing stands; ` +
-          'land the fix, or an operator clears the lock)',
-      )
-      return false
-    }
+    lock = readRedLock(io.lockFile)
+  } catch (err) {
+    io.say(`RED_LOCK_KEPT ${at} reason=fault ${errText(err)}`)
+    return false
+  }
+  if (!lock || !owns(lock)) return false
+  const { token, text, ino } = lock
+  const prior = priorAttempts(io, lock, sha)
+  owe(io, lock, sha, prior, 0)
+  const kept = (reason: string, detail: string, next: string) => {
+    io.say(
+      `RED_LOCK_KEPT lock=${token} ${at} reason=${reason} ${detail} (the landing stands; ${next})`,
+    )
+    return false
+  }
+  try {
     const proof = await prove(io, sha, lock)
-    if (proof.kind !== 'green') return kept(proof.kind, proof.detail)
-    const cleared = clearOwnedRedLock(io.lockFile, cur => owns(cur) && cur.text === lock.text)
-    if (!cleared) return kept('lock_changed', 'it was re-stamped or removed during the re-run')
-    io.say(`RED_LOCK_CLEARED lock=${lock.token} ${at}`)
+    if (proof.kind === 'unproven') throw new Error(proof.detail)
+    const cleared =
+      proof.kind === 'green' &&
+      clearOwnedRedLock(io.lockFile, cur => owns(cur) && cur.ino === ino && cur.text === text)
+    rmSync(pendingFile(io.lockFile), { force: true }) // a verdict: nothing is owed
+    const next = 'land the fix, or an operator clears the lock'
+    if (proof.kind === 'still_red') return kept(proof.kind, proof.detail, next)
+    if (!cleared)
+      return kept('lock_changed', 'it was re-stamped or removed during the re-run', next)
+    io.say(`RED_LOCK_CLEARED lock=${token} ${at}`)
     return true
   } catch (err) {
-    io.say(`RED_LOCK_KEPT ${at} reason=fault ${(err as Error)?.message ?? String(err)}`)
-    return false
+    const delayMs = infraBackoffMs(prior + 1)
+    owe(io, lock, sha, prior + 1, delayMs)
+    return kept('unproven', errText(err), `the merge train proves it again in ${delayMs / 1000}s`)
   }
 }

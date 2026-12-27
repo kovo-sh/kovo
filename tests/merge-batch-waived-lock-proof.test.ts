@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
+import { pendingRedLockProof } from '../scripts/lib/main-red-lock-proof.mts'
 import { type RerunReq, writeMainRedLock } from '../scripts/lib/merge-batch-main-red.mts'
 import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 
@@ -138,6 +139,9 @@ test('no verdict keeps the lock; a fault that passes within the confirm runs doe
   const log = await land(down, 'fix', { clearRedLockIf: down.token }, { rerunOnBase })
   assert.match(log, /RED_LOCK_KEPT .*reason=unproven .*remote: no node/)
   assert.equal(readRedLock(down.lockFile)?.token, down.token)
+  // The landing's proof is owed to the train's next red-lock wake (merge-train-red-fix-forward.mts).
+  const owed = pendingRedLockProof(down.lockFile, readRedLock(down.lockFile)!)
+  assert.deepEqual([owed?.sha, owed?.attempt], [down.git('rev-parse', 'main'), 1])
 
   const blip = setup(t)
   let runs = 0

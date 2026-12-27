@@ -33,13 +33,21 @@
  *      When that release throws too (the queue flock still busy), the claim is ledgered as `stranded` in the record and
  *      the next attempt releases it first (only while the queue still names that exact claim), so an owned claim that
  *      no dead-pid reclaim will ever free is never left behind.
+ * Before any claim, a landing whose lock proof ended without a verdict is proven again (`reproveLanding`): its ticket is
+ * settled, so no other wake would ever clear the lock of a main that is green.
  * One `RED_FIX_FORWARD branch=… lock=… outcome=…` line per attempt; the last attempt is ledgered in
  * `<gate state>/red-fix-forward.json` and reported by `merge-queue-daemon.mjs --status`.
  */
 import { join } from 'node:path'
 import { writeFileAtomic } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
-import { ciHealMayWaiveRedLock, isRedLockToken, readRedLock } from './main-red-lock-ownership.mts'
+import {
+  type RedLock,
+  ciHealMayWaiveRedLock,
+  isRedLockToken,
+  readRedLock,
+} from './main-red-lock-ownership.mts'
+import { pendingRedLockProof } from './main-red-lock-proof.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever, runFaultRow } from './merge-infra-verdict.mts'
 import { rowHeadMismatch } from './merge-batch-pin.mts'
@@ -78,7 +86,7 @@ export interface RedFixForwardDeps {
   readonly acquireLock: () => { release(): void } | null
   /** Land `branch` pinned to the claimed `sha` through the normal gate, waiving only the lock whose id is `lockToken`. */
   readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<WaivedGate>
-  /** The clear of a landing whose gate child left no verdict (else merge-batch's own post-landing step clears). */
+  /** The clear of a landing whose gate child left no verdict or whose proof is owed (else merge-batch's own step clears). */
   readonly clearProvenLock: ClearProvenLock
   /** The daemon's stop abort: a gate it killed before any verdict leaves the claim unsettled. */
   readonly abortSignal: AbortSignal
@@ -135,6 +143,8 @@ export type RedFixForwardAttempt =
         | 'flock_busy'
         | 'stranded_release_failed'
     }
+  /** An earlier landing's owed proof passed: the lock is cleared. */
+  | { readonly kind: 'reproved' }
   | { readonly kind: 'attempted'; readonly record: RedFixForwardRecord }
 
 const short = (s: string) => s.slice(0, 12)
@@ -245,7 +255,7 @@ async function settleUnreported(
   )
   switch (seen.kind) {
     case 'landed': {
-      if (await d.clearProvenLock(lockToken, seen.landedSha))
+      if (await d.clearProvenLock(cur => cur.token === lockToken, seen.landedSha))
         d.log(`RED_FIX_FORWARD_LOCK_CLEARED branch=${claim.branch}`)
       const note = `${gate.status} left no verdict; ${seen.ref} contains it`
       const row = { branch: claim.branch, status: MERGE_STATUS.MERGED, sha: seen.landedSha, note }
@@ -493,6 +503,36 @@ async function landOne(
 }
 
 /**
+ * Run the proof an earlier landing still owes for `lock` (main-red-lock-proof.mts), once its backoff passed, on the
+ * current tip of the base ref that holds the landing; whether it cleared the lock. A fault is logged and leaves the
+ * proof owed: it never blocks the fix-forward lane behind it.
+ */
+async function reproveLanding(d: RedFixForwardDeps, lock: RedLock): Promise<boolean> {
+  try {
+    const owed = pendingRedLockProof(d.lockFile, lock)
+    if (!owed || d.abortSignal.aborted || Date.parse(d.now()) < Date.parse(owed.retryAt))
+      return false
+    const flock = d.acquireLock()
+    if (!flock) return false
+    try {
+      const seen = observeBase(d.repo, d.base, d.push, owed.sha)
+      const tip = seen.kind === 'landed' ? readRef(d.repo, seen.ref) : null
+      d.log(
+        `RED_LOCK_REPROVE lock=${lock.token} landed=${short(owed.sha)} attempt=${owed.attempt + 1} ` +
+          `observed=${seen.kind} tip=${tip ? short(shaOf(tip)) || '-' : '-'}`,
+      )
+      if (tip?.kind !== 'sha') return false
+      return await d.clearProvenLock(cur => cur.ino === lock.ino && cur.text === lock.text, tip.sha)
+    } finally {
+      flock.release()
+    }
+  } catch (err) {
+    d.log(`RED_LOCK_REPROVE_FAILED lock=${lock.token} ${errText(err)}`)
+    return false
+  }
+}
+
+/**
  * One red fix-forward attempt for the current `main-red.lock`: the oldest queued emergency ticket, claimed alone,
  * landed through the gate with the observed lock id waived. `none`: nothing to attempt (or the flock is busy).
  */
@@ -502,6 +542,7 @@ export async function attemptRedFixForward(d: RedFixForwardDeps): Promise<RedFix
     return { kind: 'none', reason: 'stranded_release_failed' }
   const lock = readRedLock(d.lockFile)
   if (!lock) return { kind: 'none', reason: 'no_lock' }
+  if (await reproveLanding(d, lock)) return { kind: 'reproved' }
   if (!criticalClaimable(d.queueFile, 'emergency'))
     return { kind: 'none', reason: 'no_emergency_ticket' }
   if (!isRedLockToken(lock.token) || !ciHealMayWaiveRedLock(lock)) {
