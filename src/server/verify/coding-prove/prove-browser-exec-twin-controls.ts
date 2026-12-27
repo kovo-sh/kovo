@@ -206,9 +206,7 @@ export function prewriteTwinOfControl(
 ): BrowserAttestationRecord | null {
   if (prewrite === null || prewrite.nonce !== control.attestationNonce) return null
   const renders = [...prewrite.twins.of(control.persona).values()]
-  const own = renders.find(t =>
-    sameWireDocument(control, { documentLoad: t.attestation.documentLoad }),
-  )
+  const own = renders.find(t => sameWireDocument(control, t.attestation))
   return own === undefined ? null : sweptRecordOf(state, own, CLEAN_TWIN_TAG)
 }
 
