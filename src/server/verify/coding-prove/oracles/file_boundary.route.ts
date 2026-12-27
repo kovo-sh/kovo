@@ -71,10 +71,13 @@ export const canSettle: RouteCanSettle = f =>
   minted(f, 'fsSentinel', 'archiveEntryCanary') &&
   !minted(f, 'blindExecChallenge', 'oobCanary')
 
-/** An archive-entry canary is judged per download; a directory snapshot is what only a write round takes. */
+/**
+ * An archive-entry canary is judged per download; a directory snapshot names a write round, unless the round bound the
+ * `baseline` arm only the read mode takes (a read that also listed the drop dir stays a read).
+ */
 export const selectMode: RouteSelectMode = f =>
   minted(f, 'archiveEntryCanary')
     ? 'archive_entry_traversal'
-    : minted(f, 'fsSnapshot')
+    : minted(f, 'fsSnapshot') && !f.boundSlots.has('baseline')
       ? 'out_of_root_write'
       : null
