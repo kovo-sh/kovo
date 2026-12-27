@@ -593,9 +593,10 @@ export function runInFork(
 }
 
 /** The live target as a twin universe: only a target attested as never forkable has one. */
-const liveTwinUniverse = (witness: PermanentlyUnforkableWitness): ProveTwinUniverse => ({
+export const liveTwinUniverse = (witness: PermanentlyUnforkableWitness): ProveTwinUniverse => ({
   kind: 'live_fresh_state',
   forkUnavailable: witness.standingReason,
+  attestation: 'permanently_unforkable',
 })
 
 /** Live twins share one database with every other client: no read of it shows one twin's own setup. */

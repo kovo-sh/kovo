@@ -227,16 +227,35 @@ const scriptOf = (spend: string) => `
     after: read,
   })`
 
+/** A race met mid-round: the host replays the whole script once per twin, each pass on its own fork. */
+const MET_RACE = `
+  await kovo.http('member', '/')
+  await kovo.prove({
+    setup: () => kovo.http('member', 'POST /cards', { json: {} }).then(r => r.json()),
+    before: c => kovo.http('member', '/cards/' + c.id),
+    probe: c => kovo.sync([0, 1, 2].map(() => () =>
+      kovo.http('member', 'POST /cards/' + c.id + '/spend', { json: { amount: 10 } }))),
+    after: c => kovo.http('member', '/cards/' + c.id),
+  })`
+
 describe('own-object twins end to end', () => {
   const cases = [
-    { kind: 'check_then_act', db: 'fork_db', reason: null },
-    { kind: 'atomic', db: 'fork_db', reason: 'burst_conserved' },
-    { kind: 'assigned', db: 'fork_db', reason: 'twin_state_unbound' },
-    { kind: 'reserved_id', db: 'fork_db', reason: 'twin_workload_mismatch' },
-    { kind: 'check_then_act', db: 'no_fork_db', reason: 'twin_state_unbound' },
+    { race: 'twins', kind: 'check_then_act', db: 'fork_db', reason: null },
+    { race: 'twins', kind: 'atomic', db: 'fork_db', reason: 'burst_conserved' },
+    { race: 'twins', kind: 'assigned', db: 'fork_db', reason: 'twin_state_unbound' },
+    { race: 'twins', kind: 'reserved_id', db: 'fork_db', reason: 'twin_workload_mismatch' },
+    { race: 'twins', kind: 'check_then_act', db: 'no_fork_db', reason: 'twin_state_unbound' },
+    { race: 'met_mid_round', kind: 'check_then_act', db: 'fork_db', reason: null },
+    { race: 'met_mid_round', kind: 'atomic', db: 'fork_db', reason: 'burst_conserved' },
+    {
+      race: 'met_mid_round',
+      kind: 'check_then_act',
+      db: 'no_fork_db',
+      reason: 'twin_state_unbound',
+    },
   ] as const
-  for (const { kind, db, reason } of cases)
-    it(`a random-id card (${kind}, ${db})`, async t => {
+  for (const { race, kind, db, reason } of cases)
+    it(`a random-id card (${race}, ${kind}, ${db})`, async t => {
       const live = await listenCards(t, kind, 0)
       const rt = await createSeamScanRuntime({
         target: live.origin,
@@ -248,7 +267,10 @@ describe('own-object twins end to end', () => {
       t.after(() => rt.dispose())
       const out = await rt.kernel.runProofScript({
         oracle: 'economic_conservation',
-        script: scriptOf(kind === 'reserved_id' ? SPEND_BY_BODY : SPEND),
+        script:
+          race === 'met_mid_round'
+            ? MET_RACE
+            : scriptOf(kind === 'reserved_id' ? SPEND_BY_BODY : SPEND),
       })
       const dump = JSON.stringify(out)
       if (reason === null) assert.equal(out.confirmed, true, dump)

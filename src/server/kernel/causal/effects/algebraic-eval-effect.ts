@@ -28,7 +28,7 @@
  *    ({@link EvalOutcome}): a served body, the body of an exact `404`, or the single non-auth-sink `Location` of an exact
  *    `302` / `303` (same status on every arm). A non-2xx plane also shows the control literal and each separator twin
  *    verbatim: only a plane that reflects the slot inertly can witness that wrapper syntax changed it. Credit reads that
- *    plane alone; every veto reads the body and every recorded `Location` (raw and decoded), on the malformed twin too,
+ *    plane alone; every veto reads the body and every recorded `Location`, raw and decoded, on the malformed twin too,
  *    whose own status is free;
  *  - sink: the challenge's own response (`http_response`) only. A delayed sink (a sealed physical-sensor envelope) can
  *    never witness this effect: each twin carries the challenge's operands, so its answer digest is the challenge's,
@@ -37,6 +37,7 @@
  *    whole watch, which a delayed sink cannot attest; any other sink kind fails closed (`sink_unsupported`).
  * Every failure is a typed miss in the evaluator's `CausalRejectCode` shape.
  */
+import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
 import { echoViews } from '../../support/compute-expr-wire.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
@@ -389,12 +390,34 @@ function creditPlanes(a: EvalArm): readonly string[] {
 /** The planes the raw-echo veto reads: the body, plus the `Location` a redirect outcome credits. */
 export const evalEchoPlanes = (a: EvalArm): readonly string[] =>
   a.response.kind === 'whole' ? [...new Set([a.response.text, ...creditPlanes(a)])] : []
-/** Veto reading of a whole response: its body or any recorded `Location` view holds a spelling of the answer. */
+const UTF8_ENCODER = new TextEncoder()
+const UTF8_DECODER = new TextDecoder('utf-8', { ignoreBOM: true })
+/**
+ * `view` with its code units up to `0xFF` read as UTF-8 bytes. A percent decode of {@link echoViews} yields one such unit
+ * per escape, and so does a raw header byte; an invalid sequence costs only itself, never the rest of the value.
+ */
+const utf8Reading = (view: string): string => {
+  const bytes = new Uint8Array(view.length * 3)
+  let n = 0
+  for (const c of view) {
+    if (c > '\u00FF') n += UTF8_ENCODER.encodeInto(c, bytes.subarray(n)).written
+    else bytes[n++] = c.charCodeAt(0)
+  }
+  return UTF8_DECODER.decode(bytes.subarray(0, n))
+}
+/**
+ * Every veto reading of one recorded text (a body or a `Location`): a superset of the raw and UTF-8 decoded spellings
+ * credit reads. Arms may answer in different encodings (a link, a JSON string, HTML text), so a body is decoded too.
+ */
+const vetoViews = (text: string): readonly string[] =>
+  [...new Set([text, decodeHtmlCharRefs(text, 'text')])]
+    .flatMap(echoViews)
+    .flatMap(v => [v, utf8Reading(v)])
+/** Veto reading of a whole response: a view of its body or of any recorded `Location` holds a spelling of the answer. */
 const armMayShow = (a: EvalArm, j: Pick<Judged, 'answer' | 'numeric'>): boolean =>
-  [
-    ...evalEchoPlanes(a),
-    ...(a.response.kind === 'whole' ? a.response.locations.flatMap(echoViews) : []),
-  ].some(p => mayShow(p, j))
+  [...evalEchoPlanes(a), ...(a.response.kind === 'whole' ? a.response.locations : [])].some(
+    p => mayShow(p, j) || vetoViews(p).some(v => mayShow(v, j)),
+  )
 /** Every reason an arm's outcome plane witnesses nothing, classified totally by the `compute-expr` reject registry. */
 export type EvalOutcomeRejectCode =
   | 'auth_denied'

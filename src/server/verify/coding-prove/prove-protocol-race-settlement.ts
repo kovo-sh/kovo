@@ -279,11 +279,12 @@ const FRESH_STATE_FIX =
 type RoundTwins = Extract<ProveCallTwins, { kind: 'twins' }>
 
 /**
- * Whether `race` twins settle as `serial_twin_race`: the host ran them in place, serial first, and no arm carried an own
+ * Whether `race` twins settle as `serial_twin_race`: the host ran them in place, serial first, or each on its own fork
+ * (no shared budget there, so either order is sound), and no arm carried an own
  * `mutationCanary` effect witness (one its twin's setup did not mint), so only the conserved readback number can count
  * their effects.
  */
-export function liveSerialTwinRace(
+export function readbackSerialTwinRace(
   twins: RoundTwins,
   state: Pick<RoundState, 'exchanges' | 'canaries'>,
 ): boolean {
@@ -296,7 +297,8 @@ export function liveSerialTwinRace(
     const setup = new Set(handlesOf(run.fresh))
     return run.arms.some(id => handlesOf(id).some(h => canaries.has(h) && !setup.has(h)))
   }
-  return serialFirstLiveRace(twins) && !twins.runs.some(carriesWitness)
+  const isolated = twins.of === 'race' && twins.runs.every(r => r.universe.kind === 'fork')
+  return (serialFirstLiveRace(twins) || isolated) && !twins.runs.some(carriesWitness)
 }
 
 interface NumberLeaf {

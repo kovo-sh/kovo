@@ -41,12 +41,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import {
-  roundTwinsOf,
-  serialFirstLiveRace,
-  type ProveCallTwins,
-  type ProveTwinRun,
-} from './prove-sealed-round-facts.ts'
+import { roundTwinsOf, type ProveCallTwins, type ProveTwinRun } from './prove-sealed-round-facts.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { sealRoundExchange } from './support/seal-round-exchange.ts'
 
@@ -141,7 +136,8 @@ function isolationOf(burst: ProveTwinRun, serial: ProveTwinRun): RaceIsolationCu
 
 /**
  * The state each twin's requests address: its own object when the setups' servers served exactly one id pair that every
- * arm of its own twin sends (the kernel judges from `created` whether each setup made that object), else one shared surface (the same id on every fork of `S_0`; the kernel compares bytes).
+ * arm of its own twin sends (the kernel judges from `created` whether each setup made that object), else one shared
+ * surface (the same id on every fork of `S_0`; the kernel compares bytes).
  */
 function twinBindingsOf(
   serial: ProveTwinRun,
@@ -164,16 +160,16 @@ function twinBindingsOf(
 }
 
 /**
- * The host-recorded reason the twins ran on the live target instead of their own forks. Twins that are no race the host
- * met mid-round ({@link serialFirstLiveRace}) ran on a target attested as never forkable: no script change helps.
+ * The host-recorded reason the twins ran on the live target instead of their own forks; on a target attested as never
+ * forkable no script change helps.
  */
 function forkLossOf(twins: Extract<ProveCallTwins, { kind: 'twins' }>): ForkLoss {
   const live = twins.runs.flatMap(r => (r.universe.kind === 'live_fresh_state' ? [r.universe] : []))
   if (live.length === 0) return { kind: 'none' }
   const reasons = [...new Set(live.map(u => u.forkUnavailable))].join(', ')
-  const standing = serialFirstLiveRace(twins)
-    ? ''
-    : '; this target cannot be forked, so no script change gives the twins their own forks'
+  const standing = live.every(u => u.attestation === 'permanently_unforkable')
+    ? '; this target cannot be forked, so no script change gives the twins their own forks'
+    : ''
   return {
     kind: 'live_twins',
     detail: `the twins ran on the live target, not on their own forks (${reasons})${standing}`,

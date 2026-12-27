@@ -86,7 +86,12 @@ export type ProveTwinRole = 'parallel' | 'serial' | 'refusal' | 'omission' | 'co
  */
 export type ProveTwinUniverse =
   | { readonly kind: 'fork'; readonly forkId: string }
-  | { readonly kind: 'live_fresh_state'; readonly forkUnavailable: string }
+  | {
+      readonly kind: 'live_fresh_state'
+      readonly forkUnavailable: string
+      /** Whether the target is attested as never forkable, or merely never proved that it can fork. */
+      readonly attestation: 'permanently_unforkable' | 'unproven'
+    }
 
 /**
  * One twin the host ran in its own {@link ProveTwinUniverse}, as recorded exchange ids: its fresh-state setup (the setup
