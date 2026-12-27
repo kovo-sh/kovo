@@ -36,7 +36,7 @@ import type {
   LabRunRecord,
   PersistedLabContainerRef,
 } from './container-supervisor-contract.ts'
-import { ContainerSupervisorReaper } from './container-supervisor-reaper.ts'
+import { ContainerSupervisorReaper, PROC_VM_PROCESSES } from './container-supervisor-reaper.ts'
 import type { LabLabelKind } from './container-supervisor-reaper.ts'
 import { errorText, readLabRunRecord } from './container-supervisor-registry.ts'
 import { dockerArgvBatches, labContainerRmArgs } from './sandbox-exit-hooks.ts'
@@ -142,6 +142,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       ownerPid: options.ownerPid ?? process.pid,
       ownerPidNs: options.ownerPidNs !== undefined ? options.ownerPidNs : currentPidNamespace(),
       ownerStartTime: options.ownerStartTime !== undefined ? options.ownerStartTime : readProcStartTicks('self'),
+      vmProcesses: options.vmProcesses ?? PROC_VM_PROCESSES,
     })
     this.isPidAliveFn = options.isPidAlive ?? isOwnerPidAlive
     this.readPidStartTimeFn = options.readPidStartTime ?? readProcStartTicks
@@ -163,7 +164,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
   }
 
   /**
-   * Reap every resource for a run: containers/networks/volumes by label, plus every path in the
+   * Reap every resource for a run: containers/networks/volumes by label, plus every VM and path in the
    * persisted crash record and SQLite registry rows. Idempotent.
    */
   async recover(
@@ -266,6 +267,11 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       )
     }
 
+    const vms = await this.drainVms(runId, {
+      vmTemplates: record?.vmTemplates ?? [],
+      vmClones: record?.vmClones ?? [],
+    })
+    result.tempDirsRemoved += vms.dirsRemoved
     if (safeRemoveLabTempDir(record?.sanitizedRepoDir, [LAB_PATHS.repoPrefix])) result.tempDirsRemoved += 1
     if (safeRemoveLabTempDir(record?.proxyDir, [LAB_PATHS.proxyPrefix])) result.tempDirsRemoved += 1
 
@@ -283,6 +289,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         forkNetworks,
         volumes: drained.remaining,
         images: residualImages,
+        vmTemplates: vms.vmTemplates,
+        vmClones: vms.vmClones,
         listingIncomplete,
       },
       record ?? { startedAt: Date.now() },
