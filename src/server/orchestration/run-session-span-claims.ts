@@ -5,15 +5,24 @@
  * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label. A reply without exactly one
  * decodable `report_span_check` call is `unverifiable` (the runner then abstains, fail closed).
  *
- * A reply that filed NO report settled nothing, so the same claims are asked once more. Every filed report is final,
- * a contradicted, undecodable or duplicated one included: re-asking those would re-roll a verdict until it passes.
+ * A reply that filed NO report settled nothing, so the same claims are asked once more. A lone report that says
+ * `consistent` and still lists contradictions is answered once, in the same conversation, for the model to correct; the
+ * corrected call is final. Every other filed report is final at once, a contradicted, undecodable or duplicated one
+ * included: re-asking those would re-roll a verdict until it passes.
  * A claim is held only while its call is live: an identical overlapping claim is refused `unverifiable`, and a failed,
  * aborted or unsettled one releases its hold, so a later retry is served.
  */
 import type { FactCheckWatch } from '../observability/post-loop-verdict-records.ts'
-import type { SwarmLlmPort, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
+import type {
+  SwarmLlmMessage,
+  SwarmLlmPort,
+  SwarmLlmResponse,
+  SwarmLlmToolDef,
+} from '../engine/coding-swarm/swarm-llm-types.ts'
 import {
   decodeSpanClaimReport,
+  isSelfContradictingReport,
+  SELF_CONTRADICTING_REPORT_NUDGE,
   SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
   spanClaimSystemPromptOf,
@@ -48,6 +57,17 @@ export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaim
   user: spanClaimUserMessageOf(input),
 })
 
+/** The reply and the host's answer to each of its calls, as the conversation continues after a self-contradicting report. */
+const correctionTurnOf = (reply: SwarmLlmResponse): readonly SwarmLlmMessage[] => [
+  {
+    ...{ role: 'assistant', content: reply.text, tool_calls: reply.toolCalls },
+    ...(reply.reasoning ? { reasoning: reply.reasoning } : {}),
+  },
+  ...reply.toolCalls.map(({ id }): SwarmLlmMessage => ({
+    ...{ role: 'tool', tool_call_id: id, content: SELF_CONTRADICTING_REPORT_NUDGE },
+  })),
+]
+
 /**
  * The live check over a per-call LLM port factory (`llmOf` builds the port with the turn driver declaring
  * exactly `[SPAN_CLAIM_TOOL]`, cancelled by the call's signal). `messagesOf` states the claims.
@@ -67,12 +87,16 @@ export function liveSpanClaimCheckOf<Input>(
     { system, user }: SpanClaimMessages,
     signal: AbortSignal,
     watch: FactCheckWatch,
+    corrects: SwarmLlmResponse | null = null,
   ) => {
-    const res = await watch({ system, user }, () =>
+    // The timeline already holds the first prompt and its reply, so a correction records only the text it adds.
+    const said = corrects === null ? user : SELF_CONTRADICTING_REPORT_NUDGE
+    const res = await watch({ system, user: said }, () =>
       llmOf(SPAN_CLAIM_TOOL, signal).complete({
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },
+          ...(corrects === null ? [] : correctionTurnOf(corrects)),
         ],
         tools: [SPAN_CLAIM_TOOL_DEF],
         toolChoice: 'required',
@@ -80,7 +104,7 @@ export function liveSpanClaimCheckOf<Input>(
       }),
     )
     const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
-    return { reports, finishReason: res.finishReason }
+    return { reports, res }
   }
   const check = async (
     input: Input,
@@ -95,13 +119,21 @@ export function liveSpanClaimCheckOf<Input>(
     try {
       let reply = await ask(messages, signal, watch)
       if (reply.reports.length === 0 && !signal.aborted) reply = await ask(messages, signal, watch)
+      const [filed] = reply.reports
+      if (
+        filed !== undefined &&
+        reply.reports.length === 1 &&
+        isSelfContradictingReport(filed.function.arguments) &&
+        !signal.aborted
+      )
+        reply = await ask(messages, signal, watch, reply.res)
       const [report] = reply.reports
       if (report === undefined || reply.reports.length !== 1)
         return {
           kind: 'unverifiable',
           detail:
             `${reply.reports.length} ${SPAN_CLAIM_TOOL_NAME} calls ` +
-            `(finish ${reply.finishReason ?? 'none'})`,
+            `(finish ${reply.res.finishReason ?? 'none'})`,
         }
       return decodeSpanClaimReport(report.function.arguments)
     } finally {

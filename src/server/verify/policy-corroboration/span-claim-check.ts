@@ -10,7 +10,8 @@
  *
  * The check answers one literal question through its one tool (`report_span_check`): does any factual assertion
  * contradict the cited bytes or the probe?
- * Anything but a decoded `consistent` report (a contradiction, an undecodable report) makes the runner abstain
+ * Anything but a decoded `consistent` report (a contradiction, an undecodable report, a `consistent` one that still lists
+ * contradictions after the caller asked once for a corrected call) makes the runner abstain
  * `INSUFFICIENT_EVIDENCE`, and a check that threw settles the case `faulted` (`HostReviewFault`): fail closed, the check
  * can only withhold a verdict, never mint one.
  *
@@ -192,6 +193,9 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
     properties: {
       contradictions: {
         type: 'array',
+        description:
+          'MUST be [] when verdict is "consistent": never a confirming note, an explanation or a caveat. Populate it ONLY ' +
+          'when verdict is "contradicted", with the factual contradictions.',
         items: {
           type: 'object',
           properties: { claim: { type: 'string' }, evidence: { type: 'string' } },
@@ -219,9 +223,18 @@ const PROBE_GUIDE = `\
   scope of a refusal or 404 says what its request named: same_object the probed object, parent_object a parent or
   reference of it, collection_or_role no object. A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
   recorded). refusedParty is self when the probe's own party was refused, peer when another persona of its tenant was. A
-  party's tenant is what the test harness configured for it, and the harness states no application role for any party: a
-  claim about a role is supported by the raw application responses that show it (an actorIdentity body, a refusal in
+  party's tenant is what the test harness configured for it (the reviewer's case file writes it config_tenant): a harness
+  label for the persona, not an ID the application emitted. A claim that cites this label beside the application's own
+  tenant ID or slug from a recorded response is not contradicted by the two being different names. That excuses the
+  naming alone: a claim about a party's application tenant that a recorded response refutes is still contradicted. The
+  harness states no application role for any party: a claim about a role is supported by the raw application responses that show it (an actorIdentity body, a refusal in
   probedObjectDenials, any recorded body).`
+
+/** How to fill the report: the last words of either prompt. */
+const REPORT_RULE = `\
+contradictions MUST be [] whenever verdict is consistent: never put a confirming note, an explanation or a non-blocking
+caveat there. Its entries are reserved for verdict contradicted, one per factual contradiction. Call
+${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
 /** The access-control check (fresh context: no case file, no label, no attorney conversation). */
 const ACCESS_CONTROL_CHECK: readonly PromptSection[] = [
@@ -283,8 +296,8 @@ steelmanDefense is a required counterargument: a hypothetical defense it raises 
 contradiction. Only its factual concession that a real guard, filter, configuration or deliberate open override applies
 to the executed branch contradicts the violation.
 Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
-a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
-${SPAN_CLAIM_TOOL_NAME} exactly once.`),
+a claim about code outside the cited lines as contradicted merely because those lines do not show it.
+${REPORT_RULE}`),
 ]
 
 /** The check of a class that is no access-control class: the claims are about an input, its path and a sink. */
@@ -324,8 +337,8 @@ Report contradicted when a factual assertion in CLAIMS is literally contradicted
 No caller check is needed for this class: its absence, or a route open to every caller, is not a contradiction. A
 hypothetical defense steelmanDefense raises and the CITED SPANS refute is NOT a contradiction.
 Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
-a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
-${SPAN_CLAIM_TOOL_NAME} exactly once.`),
+a claim about code outside the cited lines as contradicted merely because those lines do not show it.
+${REPORT_RULE}`),
 ]
 
 /**
@@ -491,15 +504,44 @@ function contradictionLinesOf(raw: unknown): readonly string[] | null {
   return lines
 }
 
+type ParsedReport =
+  | { readonly kind: 'object'; readonly raw: Record<string, unknown> }
+  | { readonly kind: 'unreadable'; readonly detail: string }
+
+function parseReport(rawArguments: string): ParsedReport {
+  try {
+    const raw: unknown = JSON.parse(rawArguments)
+    return isRecord(raw)
+      ? { kind: 'object', raw }
+      : { kind: 'unreadable', detail: 'report not an object' }
+  } catch (err) {
+    return { kind: 'unreadable', detail: `report not JSON: ${(err as Error).message}` }
+  }
+}
+
+/**
+ * Whether a report says `consistent` and still lists contradictions, whatever the shape of its entries. The caller may
+ * ask once for a corrected call; `decodeSpanClaimReport` never reads such a report as `consistent`.
+ */
+export function isSelfContradictingReport(rawArguments: string): boolean {
+  const parsed = parseReport(rawArguments)
+  if (parsed.kind === 'unreadable') return false
+  const { contradictions, verdict } = parsed.raw
+  return verdict === 'consistent' && Array.isArray(contradictions) && contradictions.length > 0
+}
+
+/** The answer to such a report: the model itself decides which half of it was meant. */
+export const SELF_CONTRADICTING_REPORT_NUDGE = `\
+Report not accepted: verdict "consistent" requires contradictions: [], but contradictions was not empty. Check each entry
+you listed again, then call ${SPAN_CLAIM_TOOL_NAME} once more with EITHER verdict "contradicted" and the factual
+contradictions, if any entry is one, OR verdict "consistent" and contradictions: [], if every entry only confirms a claim
+or is a non-blocking caveat.`
+
 /** Fail-closed decode of one `report_span_check` call's raw arguments. */
 export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
-  let raw: unknown
-  try {
-    raw = JSON.parse(rawArguments)
-  } catch (err) {
-    return { kind: 'unverifiable', detail: `report not JSON: ${(err as Error).message}` }
-  }
-  if (!isRecord(raw)) return { kind: 'unverifiable', detail: 'report not an object' }
+  const parsed = parseReport(rawArguments)
+  if (parsed.kind === 'unreadable') return { kind: 'unverifiable', detail: parsed.detail }
+  const { raw } = parsed
   const extra = Object.keys(raw).find(k => !REPORT_KEYS.includes(k))
   if (extra !== undefined) return { kind: 'unverifiable', detail: `unexpected key ${extra}` }
   const { contradictions, verdict } = raw
