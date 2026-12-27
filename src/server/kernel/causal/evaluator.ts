@@ -584,9 +584,10 @@ function typedStateHeld(
         if (next.some(n => p.view.order(n.write.ref, arm.ref) === 'before')) return true
         const document = codecDocumentOf(p, arm)
         const leaf = readCodecPath(document, effect.fieldPath)
-        return (
-          entityBoundAt(bound.binding, document).ok && leaf.ok && sameLeaf(leaf.leaf, written.leaf)
-        )
+        const named = entityBoundAt(bound.binding, document)
+        // The request already binds the target: a body that omits the handle still shows the value, another handle never.
+        if (!named.ok && named.reason !== 'path_missing') return false
+        return leaf.ok && sameLeaf(leaf.leaf, written.leaf)
       },
     })
   })

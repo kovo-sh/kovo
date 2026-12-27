@@ -181,7 +181,14 @@ for (const [name, request] of FAMILIES)
       const refused = row('restore', 'owner', 'PATCH', 403, DENIED, { code: ORIGINAL })
       rejects(refused, read('later', ORIGINAL))
     })
+    test('FP: a later owner read naming another entity, or no value, never shows the write', () => {
+      rejects(row('later', 'owner', 'GET', 200, { id: 'n-2', code: MINT }))
+      rejects(row('later', 'owner', 'GET', 200, { id: 'n-1' }))
+      rejects(row('later', 'owner', 'GET', 200, { code: ORIGINAL }))
+    })
     test('TP twin: no later owner read', () => confirms())
+    test('TP twin: a later owner read shows the written value in a body that omits the id', () =>
+      confirms(row('later', 'owner', 'GET', 200, { code: MINT })))
     test('TP twin: a later owner read still shows the written value', () =>
       confirms(read('later', MINT)))
     test("TP twin: a later owner read follows the owner's own accepted restore write", () =>
