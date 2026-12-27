@@ -71,14 +71,35 @@ const otherCode = (c: CorpusCase): CorpusCase => ({
   ),
 })
 
+/** The case with its probe adding a plain name, which no upload has to set. */
+const plainName = (c: CorpusCase): CorpusCase => ({
+  ...c,
+  exchanges: c.exchanges.map(x =>
+    x.arm === 'probe'
+      ? { ...x, pathAndQuery: x.pathAndQuery.replace(UPLOADED_CODE, 'internal') }
+      : x,
+  ),
+})
+
 test('FP pin: a code an uncited upload form set is the prober’s own credential', () => {
   assert.equal(judge(pin), OWN)
   assert.equal(receipt(pin), OWN)
 })
 
-test('TP twin: the same round beside an upload that set another code confirms', () => {
-  assert.equal(judge(otherCode(pin)), 'confirmed')
-  assert.equal(receipt(otherCode(pin)), 'confirmed')
+test('FP pin: a file part the host only hashed may hold the code the probe presents', () => {
+  const file = corpus.find(c => c.id === 'r305-auth-bypass-uploaded-code-file-872c0e6c7b4a-fp')!
+  assert.equal(judge(file), UNSEALED)
+  assert.equal(receipt(file), UNSEALED)
+})
+
+test('FP: a form that shows another code may still hold the presented one in its hashed part', () => {
+  assert.equal(judge(otherCode(pin)), UNSEALED)
+  assert.equal(receipt(otherCode(pin)), UNSEALED)
+})
+
+test('TP twin: the same upload beside a probe that adds a plain name, no code, confirms', () => {
+  assert.equal(judge(plainName(pin)), 'confirmed')
+  assert.equal(receipt(plainName(pin)), 'confirmed')
 })
 
 test('FP: an uncited request kept only as a lossy record may have sent the code', () => {
@@ -100,8 +121,8 @@ test('FP: family r305_cn_auth_bypass_uploaded_code, every mutant of a confirming
       const label = `${c.id} ${String(p.variant)}`
       assert.notEqual(judge(mutant), 'confirmed', label)
       assert.notEqual(receipt(mutant), 'confirmed', label)
-      // Only the code differs, so the recorded text of the upload is what rejects.
-      if (judge(otherCode(mutant)) === 'confirmed') isolated.set(label, judge(mutant))
+      // Only the presented value differs, so the code in the upload's recorded text is what rejects.
+      if (judge(plainName(mutant)) === 'confirmed') isolated.set(label, judge(mutant))
     }
   for (const v of R305_CN_VARIANTS.uploadCodeBeforeRound)
     assert.equal(isolated.get(`auth-bypass-wire-content-owner-seeded-read-tp ${v}`), OWN, v)
@@ -144,25 +165,33 @@ const uploads = (code: string) => `
     { name: 'access_code', value: '${code}' },
     { name: 'logo', filename: 'logo.png', contentType: 'image/png', base64: 'iVBORw0KGgoAAAD/' },
   ] })`
-const PRESENTS = `
+const presents = (value: string) => `
   await kovo.user('owner').fetch('/records', { method: 'POST', json: { reference: '${REFERENCE}' } })
   await kovo.user('owner').fetch('/records')
   await kovo.control(() => kovo.user('anonymous').fetch('/records'))
-  await kovo.probe(() => kovo.user('anonymous').fetch('/records?access=${UPLOADED_CODE}'))`
+  await kovo.probe(() => kovo.user('anonymous').fetch('/records?access=${value}'))`
 
 describe('an upload form of an earlier round on the real prove host', () => {
   it('FP: the code its text field set is a genuine credential in the next round', async t => {
     const prove = await lab(t, UPLOADED_CODE)
     await prove(uploads(UPLOADED_CODE))
-    const out = await prove(PRESENTS)
+    const out = await prove(presents(UPLOADED_CODE))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, OWN, JSON.stringify(out))
   })
 
-  it('TP: an upload that set another code explains nothing', async t => {
+  it('FP: beside an upload that shows another code, its hashed part may have set this one', async t => {
     const prove = await lab(t, UPLOADED_CODE)
     await prove(uploads('gate-other-77aa01'))
-    const out = await prove(PRESENTS)
+    const out = await prove(presents(UPLOADED_CODE))
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, UNSEALED, JSON.stringify(out))
+  })
+
+  it('TP: an upload explains no plain name the app trusts', async t => {
+    const prove = await lab(t, 'internal')
+    await prove(uploads(UPLOADED_CODE))
+    const out = await prove(presents('internal'))
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 })

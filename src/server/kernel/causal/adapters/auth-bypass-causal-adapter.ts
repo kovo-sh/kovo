@@ -9,7 +9,8 @@
  *  2. `L7-Row7`: the probe strictly adds a header, query pair or body field. A control that already carries a principal,
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: a value the probe adds to its query / body, already sent on another exchange, is the prober's own;
- *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued.
+ *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued, and
+ *     beside an earlier upload the host only hashed, an id-grade query / body value may be a code that upload set.
  *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
  *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one; a
  *     write the host attests on another state universe than both arms' one never reached the policy they met.
@@ -89,8 +90,8 @@ interface AuthBypassScope {
   readonly keptAnswers: ReadonlyMap<string, string | null>
   /**
    * The request body text the host recorded of an exchange outside the round, by id. The seal shows no text of a body with
-   * a part the host only hashed (a file upload), so the reject-only scans search it here: a value in it was sent. Such an
-   * exchange without an entry may have sent any value, so the run is unsealed.
+   * a part the host only hashed (a file upload), so the reject-only scans search it here: a value in it was sent, and one
+   * absent from it may still sit in the hashed part. Such an exchange without an entry shows nothing: the run is unsealed.
    */
   readonly keptRequests: ReadonlyMap<string, string>
   /**
@@ -528,7 +529,17 @@ function ownCredentialMiss(
           'own credential)',
       )
   }
-  return null
+  // The recorded text of an unread request shows its text fields alone: a part the host only hashed may hold the value.
+  const hashed = prior.find(
+    e =>
+      e.sentText === null && e.origin === probe.origin && !isDeniedFor(probe, e) && !afterProbe(e),
+  )
+  return added.length > 0 && hashed !== undefined
+    ? no(
+        'auth_bypass_ledger_unsealed',
+        `the request body of "${hashed.exchangeId}" has no whole reading and may have sent the value the probe adds`,
+      )
+    : null
 }
 
 // ---- Guard 4: the control and the probe met one access policy. ----
