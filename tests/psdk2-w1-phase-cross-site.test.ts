@@ -435,7 +435,13 @@ describe('the phase runner', () => {
     const { spine, probe } = spineOf()
     await assert.rejects(
       probe(() => ['GET /prepare', 'POST /act'], { kind: 'none' }),
-      /move preparation into setup/,
+      (err: Error) => {
+        assert.match(err.message, /move preparation into setup/)
+        for (const api of ['kovo.setup(', 'user.fetch(', 'kovo.probe('])
+          assert.ok(err.message.includes(api), api)
+        assert.doesNotMatch(err.message, /\bkovo\.(?!(?:setup|probe)\()/, 'only SDK v2 blocks')
+        return true
+      },
     )
     assert.deepEqual(spine.ledger.records, [])
   })

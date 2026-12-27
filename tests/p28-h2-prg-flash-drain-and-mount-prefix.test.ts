@@ -135,7 +135,7 @@ describe('loopback: a POST -> redirect create never confirms, and the host sends
             assert.equal(out.confirmed, false, `${at}: ${JSON.stringify(out)}`)
             // Only a stored value another tenant was served leaves a policy open; a flash or a refusal names the setup.
             const shown =
-              valid && twin === 'vulnerable' ? 'effect_policy_open' : 'setup_rejected_non2xx'
+              valid && twin === 'vulnerable' ? 'effect_policy_open' : 'setup_prg_readback_missing'
             assert.equal(out.reasonCode, mode === 'read' ? shown : 'causal_write_unarmed', at)
             if (mode === 'read') continue
             // Before the probe only the script reads as the owner; after it, only the settlement's counted readbacks do.
@@ -197,10 +197,11 @@ describe('missingOwnerCanaryDiagnostic: a proven PRG create is never setup_rejec
   const seed = [
     { kind: 'victimCanary', handle: MINT.handle, plaintext: CANARY } as unknown as ProveCanaryMint,
   ]
-  it('names the unproven PRG as rejected, but a readback-proven one as an accepted send', () => {
+  it('names the unproven PRG as missing its readback, and a readback-proven one as an accepted send', () => {
     const unproven = missingOwnerCanaryDiagnostic(seed, [prgSetup, echo(2)])
-    assert.equal(unproven.reasonCode, 'setup_rejected_non2xx')
+    assert.equal(unproven.reasonCode, 'setup_prg_readback_missing')
     const proven = missingOwnerCanaryDiagnostic(seed, [prgSetup, echo(2), echo(3)])
     assert.notEqual(proven.reasonCode, 'setup_rejected_non2xx', JSON.stringify(proven))
+    assert.notEqual(proven.reasonCode, 'setup_prg_readback_missing', JSON.stringify(proven))
   })
 })
