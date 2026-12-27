@@ -29,7 +29,6 @@ import {
 } from './broker-jar-scope.ts'
 import { brokerCsrfSecretLabel } from './broker-csrf-attestation.ts'
 import {
-  cloneSeedCsrfTokens,
   csrfCustodyKey,
   csrfMapsOf,
   csrfSlotKey,
@@ -42,18 +41,14 @@ import {
   workerCsrfHandle,
 } from './broker-jar-csrf.ts'
 import { BrokerDenied, type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
-import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import { invokeBrokerReauth, reauthSurface } from './broker-reauth-recovery.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import { resolveIsolatedSessionKey } from '../../broker-session-isolation.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
 import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import { cookieExpired, jarReaches, jarredCookieAdmits } from './broker-hop-cookies.ts'
-import { FORK_JAR_SCOPE } from './broker-contracts.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 import {
-  isFrozenForkRole,
   type ResolvedJarKey,
   RUN_SCOPED_PERSONA_JAR,
   resolveJarKey,
@@ -80,6 +75,13 @@ import {
   type PrincipalLineageRegistry,
   writeJarCookies,
 } from './broker-jar-incarnation.ts'
+import { jarTeardownAtSettle, ridesSharedLogin } from './broker-jar-liveness.ts'
+import {
+  frozenForkSourceKey,
+  isClonedCookie,
+  jarSeedKeys,
+  seedJarClone,
+} from './broker-jar-seed.ts'
 
 export {
   jarCookieSupersedesVault,
@@ -98,28 +100,6 @@ import {
   type StoredCsrfToken,
 } from './broker-jar-types.ts'
 export type { JarCookieEntry, JarRotationDelta, SessionJar, StoredCsrfToken }
-
-/** Cookie entries a round clone copied from its seed jar (vs the round's own Set-Cookie rotations). */
-const CLONED_COOKIES = new WeakSet<JarCookieEntry>()
-
-/**
- * Why `jar` may not settle into the table: it was torn down while in flight, or (a detached jar that was never in the
- * table to be torn down) its scope revision is below the run's revoked floor. `null` = live.
- */
-function jarTeardownAtSettle(jar: SessionJar, scopeFloor: number): JarTeardownCause | null {
-  if (jar.lifecycle.kind === 'torn_down') return jar.lifecycle.cause
-  return jar.scopeRevision < scopeFloor ? 'scope_revoked' : null
-}
-
-/** Whether a persona jar pairs with the run's live shared login. */
-function ridesSharedLogin(jar: SessionJar): boolean {
-  if (jar.csrfWorkers !== null) return true
-  const { runId, assignmentId, session, persona } = jar
-  if (jar.assignmentKey !== `${runId}\0${assignmentId}` || isFrozenForkRole(jar.role)) return false
-  const sessionGroupRole = jar.role === 'default' ? {} : { sessionGroupRole: jar.role }
-  const scope = { assignmentId, session, ...sessionGroupRole }
-  return resolveIsolatedSessionKey(scope, persona ? { personaHandle: persona } : {}) === null
-}
 
 /** Redaction-binding options threaded through every CSRF jar write. */
 interface CsrfBindOpts {
@@ -242,34 +222,6 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     return { jars, cookies, csrfTokens }
   }
 
-  /**
-   * The jars a first-used jar clones, in preference order, all in `req`'s own universe but the persona baseline. Only
-   * `setup` jars may seed `control` or `probe`; `control` and `probe` remain strictly isolated from each other. A
-   * persona's round-isolated jar (`explore:<n>`, `r1:<n>`, `r2:<n>` session label) starts as a read-only clone of THAT
-   * persona's run-scoped baseline jar, so harvested form tokens and rotated session cookies seed every round while one
-   * round's writes never reach a sibling round (nor the baseline, except the token-less gap-fill of
-   * `adoptRoundCsrfPair`). A round fork (`forkFromRound`: a `kovo.diff` control / probe page) clones its parent round
-   * jar, else the persona baseline that round jar itself clones on first use; the fork never writes back into either.
-   */
-  private jarSeedKeys(
-    req: JarKeyScope,
-    grant: Grant,
-    baseKey: string | null,
-  ): readonly (string | null)[] {
-    if (req.forkFromRound !== undefined) {
-      const parent = { sessionGroupRole: undefined, forkFromRound: undefined }
-      const parentReq = { ...req, ...parent, session: req.forkFromRound }
-      return [resolveJarKey(parentReq, grant).jarKey, baseKey]
-    }
-    if (req.sessionGroupRole === 'control' || req.sessionGroupRole === 'probe')
-      return [resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey]
-    return [
-      (req.sessionGroupRole ?? 'default') === 'default' && req.session !== undefined
-        ? baseKey
-        : null,
-    ]
-  }
-
   protected getOrCreateSessionJar(req: BrokerHttpRequest, grant: Grant): SessionJar | undefined {
     // Persona scope is per-request: the jar key carries the persona, so a Set-Cookie rotation is
     // scoped strictly back to the persona that received it.
@@ -286,13 +238,13 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     // jar the same hop would ride on the live target; from then on the two never meet.
     const live = req.forkDial === undefined ? null : { ...req, forkDial: undefined }
     const liveJar = live === null ? null : resolveJarKey(live, grant)
-    const frozenSourceKey = this.frozenForkSourceKey(req, grant)
+    const frozenSourceKey = frozenForkSourceKey(req, grant)
     const seedKeys =
       frozenSourceKey !== null
-        ? [frozenSourceKey, live === null ? null : this.frozenForkSourceKey(live, grant)]
+        ? [frozenSourceKey, live === null ? null : frozenForkSourceKey(live, grant)]
         : [
-            ...this.jarSeedKeys(req, grant, baseKey),
-            ...(live && liveJar ? [liveJar.jarKey, ...this.jarSeedKeys(live, grant, baseKey)] : []),
+            ...jarSeedKeys(req, grant, baseKey),
+            ...(live && liveJar ? [liveJar.jarKey, ...jarSeedKeys(live, grant, baseKey)] : []),
           ]
     const seed = seedKeys.flatMap(k => (k === null ? [] : (this.sessionJars.get(k) ?? []))).at(0)
     // A frozen fork clones its source's live jar only: no source jar, no fork (never a baseline stand-in).
@@ -330,7 +282,10 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       emitSessionJarEvent(storage, { kind: 'lazy_skipped', jar: created })
       return created
     }
-    if (policy.seed) this.seedJarClone(policy.seed, created)
+    if (policy.seed) {
+      const runRefs = this.redactedSecretRefsByRun.get(normalizeRunKey(policy.seed.runId))
+      seedJarClone(this.lineageRegistry, policy.seed, created, runRefs)
+    }
     const admission = this.insertSessionJar(created, storage, 'dispatch')
     if (admission.kind === 'exhausted') {
       this.releaseAllJarSecrets(created)
@@ -470,7 +425,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       ),
     )
     for (const [key, entry] of round.cookies) {
-      if (CLONED_COOKIES.has(entry) || !jarredCookieAdmits(entry, url)) continue
+      if (isClonedCookie(entry) || !jarredCookieAdmits(entry, url)) continue
       if (entry.vaultValueAtWrite === undefined && !carriers.has(entry.cookie.name)) continue
       this.makeJarCookieRoom(base, key, bindOpts)
       const { name, value } = entry.cookie
@@ -486,54 +441,6 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       this.writeJarCsrfSlot(handle, key, token, bindOpts, raw)
     }
     bumpJarIncarnation(this.lineageRegistry, base.runId, base) // the baseline's session+CSRF pair moved as one unit
-  }
-
-  /**
-   * DJ-AFL S2.5: the source jar key of a `frozenForkFromJarId` hop (`null`: no frozen fork). The hop's own session must
-   * be a `frozen_jar` scope (its jar then never absorbs a response `Set-Cookie`), else the hop is refused.
-   */
-  private frozenForkSourceKey(req: JarKeyScope, grant: Grant): string | null {
-    const source = req.frozenForkFromJarId
-    if (source === undefined) return null
-    if (sessionScopeOf(req.session)?.kind !== 'frozen_jar' || source === req.session)
-      throw new BrokerDenied(
-        'Frozen jar fork refused: the hop must ride its own frozen_jar session.',
-        'exchange_hop_refused',
-      )
-    const parent = { ...req, sessionGroupRole: undefined, forkFromRound: undefined }
-    return resolveJarKey({ ...parent, frozenForkFromJarId: undefined, session: source }, grant)
-      .jarKey
-  }
-
-  /**
-   * Read-only clone of `source` into a fresh (non-worker) jar: its cookies, per key the newest CSRF token paired with
-   * those cookies (else the newest) across every worker sub-map (oldest-first, keeping LRU order), and their secret
-   * slots re-keyed + ref-counted. Never writes `source`.
-   */
-  private seedJarClone(source: SessionJar, into: SessionJar): void {
-    const runRefs = this.redactedSecretRefsByRun.get(normalizeRunKey(source.runId))
-    const copySlot = (from: string, to: string): void => {
-      const secretVal = source.secretSlots.get(from)
-      if (secretVal === undefined) return
-      into.secretSlots.set(to, secretVal)
-      const ref = runRefs?.get(secretVal)
-      if (ref) ref.jarRefs += 1
-    }
-    const copies: JarCookieWrite[] = []
-    const fromLive = !source.assignmentKey.includes(FORK_JAR_SCOPE)
-    for (const [k, v] of source.cookies.entries()) {
-      const copy = { ...v, liveSeeded: v.liveSeeded || fromLive }
-      CLONED_COOKIES.add(copy)
-      copies.push({ kind: 'set', key: k, entry: copy })
-      copySlot(`cookie:${k}`, `cookie:${k}`)
-    }
-    writeJarCookies(this.lineageRegistry, into, copies, 'bump')
-    for (const [k, slot] of source.cleared) into.cleared.set(k, slot)
-    for (const [k, { worker, token }] of cloneSeedCsrfTokens(source)) {
-      into.csrfTokens.set(k, { ...token })
-      copySlot(`csrf:${csrfSlotKey(worker, k)}`, `csrf:${k}`)
-      copySlot(`csrf_raw:${csrfSlotKey(worker, k)}`, `csrf_raw:${k}`)
-    }
   }
 
   private maxEntriesPerJar(): number {

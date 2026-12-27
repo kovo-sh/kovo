@@ -54,6 +54,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
+import { rewindScriptRun, scriptRunMarkOf, type ScriptRunMark } from './prove-race-pass-sign-ins.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   isProveTwinKind,
@@ -187,7 +188,10 @@ function twinPlanOf(kind: ProveTwinKind): readonly TwinStep[] {
 }
 
 export interface TwinProveDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript'> {
-  readonly core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>
+  readonly core: Pick<
+    ProveHostCore,
+    'forkUniverse' | 'onCounter' | 'targetOrigin' | 'hostPersonaSessions' | 'personaMap'
+  >
   readonly state: RoundState
   /** The round's `kovo.bind` (the host stamps each twin's settlement roles through it). */
   readonly bind: (slots: Readonly<Record<string, unknown>>) => void
@@ -199,6 +203,13 @@ export interface TwinProveDeps extends Pick<ChoreographyDeps, 'gate' | 'callScri
 const UNPROVEN_LIVE: ProveTwinUniverse = Object.freeze({
   kind: 'live_fresh_state',
   forkUnavailable: 'no fork of this target was ever proven',
+  attestation: 'unproven',
+})
+
+/** The live twins of a race on another approved origin: no fork of the target holds a copy of it. */
+const OFF_TARGET_LIVE: ProveTwinUniverse = Object.freeze({
+  kind: 'live_fresh_state',
+  forkUnavailable: 'the race runs on a second origin, which no fork of the target serves',
   attestation: 'unproven',
 })
 
@@ -218,9 +229,11 @@ type RunTwin = (
   db: ProveDbSnapshotPort,
 ) => Promise<ProveTwinRun>
 
+/** `mark`: the round before any run of the call's thunks; each twin starts from it, so its setup re-runs whole. */
 const twinRunnerOf =
-  (deps: TwinProveDeps, opts: TwinProveOptions): RunTwin =>
+  (deps: TwinProveDeps, opts: TwinProveOptions, mark: ScriptRunMark): RunTwin =>
   (step, universe, db) => {
+    rewindScriptRun(deps.core, deps.state, mark)
     const bracket = opts.readbacks.kind === 'host' ? hostRaceBracket(deps.read) : null
     return withSyncTwinMode(deps.state, step.sync, bracket?.firstArm ?? { kind: 'none' }, () =>
       runOneTwin(deps, opts, step, universe, db, bracket),
@@ -254,7 +267,7 @@ export function runTwinProve(
   opts: TwinProveOptions,
 ): Promise<TwinProveOutcome> {
   const plan = twinPlanOf(opts.kind)
-  const runTwin = twinRunnerOf(deps, opts)
+  const runTwin = twinRunnerOf(deps, opts, scriptRunMarkOf(deps.core, deps.state))
   deps.core.onCounter?.(`coding_prove.prove.twins.${opts.kind}`)
   return deps.gate(async () => {
     const roles = plan.map(s => s.fork)
@@ -272,24 +285,22 @@ export function runTwinProve(
 const RACE_NEEDS_REPLAY =
   'fork_scope_unsupported — the race was met after the round sent requests: the host replays the whole script once ' +
   'per twin, each on its own fresh fork'
-const RACE_ON_LIVE =
-  'fork_unavailable — this round runs on the live target, but the target can be forked: race twins run only on ' +
-  'their own forks there; race in a round that uses only the target origin and planes a fork serves'
-
 /**
  * A race the host met only while running a plain probe thunk. In a replay pass ({@link runRaceTwinPasses}) it runs that
- * pass's one twin. Otherwise a forked round asks its runner for the replay, and a live round of a target proven forkable
- * refuses. Only a target never proven forkable runs both twins in order on the live target: unisolated, each on its
+ * pass's one twin. Otherwise a forked round asks its runner for the replay. A live round of a target proven forkable
+ * races only on another approved origin, which no fork serves: a twin's hop to the target itself refuses unsent
+ * (`off_target`). There, and on a target never proven forkable, both twins run in order on live: unisolated, each on its
  * own fresh state, the serial twin first (twins sharing one target also share any account-wide budget, which a burst
  * would drain and so make a lawful serial twin look refused by the raced object's own limit).
  */
 export function runMetRace(
   deps: TwinProveDeps,
   opts: TwinProveOptions & { readonly kind: 'race' },
+  mark: ScriptRunMark,
 ): Promise<TwinProveOutcome> {
   const { core, state } = deps
   const plan = twinPlanOf(opts.kind)
-  const runTwin = twinRunnerOf(deps, opts)
+  const runTwin = twinRunnerOf(deps, opts, mark)
   return deps.gate(async () => {
     const replay = state.fork.raceTwins
     if (replay.kind === 'replaying') {
@@ -310,16 +321,19 @@ export function runMetRace(
         state.fork.raceTwins = { kind: 'demanded' }
         throw forkMisuse('kovo.prove', RACE_NEEDS_REPLAY, KOVO_FORK_USAGE, 'fork_scope_unsupported')
       case 'live': {
-        if (await targetProvenForkable(core, state)) {
-          core.onCounter?.(`${FORK_COUNTER}.race_twin_live_refused`)
-          throw misuse(RACE_ON_LIVE, 'fork_unavailable')
-        }
+        const forkable = await targetProvenForkable(core, state)
         core.onCounter?.(`coding_prove.prove.twins.${opts.kind}`)
         const { explore } = state.fork
         const witness = explore.kind === 'shared_recon_readonly' ? explore.unforkable : null
-        const live = witness === null ? UNPROVEN_LIVE : liveTwinUniverse(witness)
+        const unforked = witness === null ? UNPROVEN_LIVE : liveTwinUniverse(witness)
+        const live = forkable ? OFF_TARGET_LIVE : unforked
         const runs: ProveTwinRun[] = []
-        for (const step of plan.toReversed()) runs.push(await runTwin(step, live, NO_TWIN_DB))
+        if (forkable) state.fork.raceTwins = { kind: 'off_target' }
+        try {
+          for (const step of plan.toReversed()) runs.push(await runTwin(step, live, NO_TWIN_DB))
+        } finally {
+          state.fork.raceTwins = { kind: 'none' }
+        }
         return outcomeOf(deps, opts.kind, runs)
       }
       default:
@@ -330,7 +344,8 @@ export function runMetRace(
 
 /**
  * The script phase of a whole-round race replay: `runScript` once per race twin, burst first, each pass wholly on its own
- * fresh fork of `S_0` (disposed before the next one is checked out). A pass that reached no race fails closed.
+ * fresh fork of `S_0` (disposed before the next one is checked out), without the sign-ins and params of the pass before
+ * (`prove-race-pass-sign-ins.ts`). A pass that reached no race fails closed.
  */
 export async function runRaceTwinPasses(
   core: TwinProveDeps['core'],
@@ -339,7 +354,9 @@ export async function runRaceTwinPasses(
   runScript: () => Promise<void>,
 ): Promise<void> {
   const roles = twinPlanOf('race').map(s => s.fork)
+  const mark = scriptRunMarkOf(core, state)
   await runTwinForks(core, state, KOVO_PROVE_TWINS_USAGE, roles, async (index, universe, db) => {
+    rewindScriptRun(core, state, mark)
     replay.pass = { index, universe, db }
     try {
       await runScript()
