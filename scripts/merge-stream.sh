@@ -1281,11 +1281,14 @@ DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/d
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
 DOCKER_FIDELITY_PATHS_RE+='|src/server/orchestration/judged-attorney-(sandbox|shell)\.ts|src/server/engine/worker-shell-pool\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
-# The real-database fork suites are the ones whose header carries this tag with every image they start. A suite
-# never pulls: a pool node without one of its images gives no verdict instead of a failure.
+# The real-engine fork suites are the ones whose header carries this tag with every image they start. A suite
+# never pulls: a host without one of its images gives no verdict instead of a failure. One that boots real guests also
+# carries the KVM tag: its guest cases skip, and so pass, on a host that is not told to require KVM.
 WARM_FORK_SUITE_TAG=' * @landing-docker-images '
-WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/lab-fork-(shared-mounts'
-WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|mysql-server)\.ts$'
+WARM_FORK_KVM_TAG_RE='^ \* @landing-requires-kvm$'
+WARM_FORK_DOCKER_PATHS_RE='^(src/server/lab-runner\.ts|src/server/runtime/lab/(vm/.+|sandbox-rule-(vm|image-stage)|lab-fork-(shared-mounts'
+WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|mysql-server|coordinator|snapshot[^/]*))\.ts'
+WARM_FORK_DOCKER_PATHS_RE+='|packages/cli/src/runtime/(qmp|vm-artifacts)\.mjs|tests/helpers/(fork-real-db-lab|vm-host-artifacts)\.ts)$'
 # Container reuse: a wipe that refuses every container only shows up in a real one.
 CONTAINER_POOL_TEST="tests/attorney-sandbox-wipe-docker.test.ts"
 CONTAINER_POOL_PATHS_RE='^(src/server/orchestration/judged-attorney-sandbox\.ts|src/server/engine/worker-shell-pool\.ts'
@@ -1294,9 +1297,10 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff, 75 (declared infra fault, no verdict) on
 # a host fault (git diff, node pin helper, cd, no pool node), else the suite's exit code (a boundary diff with no suite
 # in the merged tree fails closed).
-# A warm-fork lab runtime diff (WARM_FORK_DOCKER_PATHS_RE) first runs the tagged real-database suites,
-# whatever the state of the kovo-worker image, on pool nodes when this host has no Docker daemon
-# (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary suite.
+# A lab fork or VM snapshot diff (WARM_FORK_DOCKER_PATHS_RE, or a tagged suite itself) first runs the tagged suites,
+# whatever the state of the kovo-worker image, on pool nodes when this host lacks what one needs: a Docker daemon, an
+# image, or KVM (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary
+# suite.
 # A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
 # this host's kovo-worker image is missing or stale.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
@@ -1347,24 +1351,67 @@ run_docker_fidelity() {
       echo "${DOCKER_FIDELITY_IMAGE} is stale (source_hash ${have:-<none>} != merged worker/ ${want:-<none>})"
   }
   local has_docker=0
-  # run_docker_suite <suite> <images>: its exit code, here or on a pool node when this host has no Docker daemon or, for
-  # `kovo-worker:tree` (the node's image of this very worker/ tree, built there when it has none), no such image.
+  # docker_suite_gap <images> <kvm 0|1>: what a suite needs and this host lacks, empty when it can run here.
+  # `kovo-worker:tree` is an image of this very worker/ tree.
+  docker_suite_gap() {
+    local image
+    (( has_docker == 1 )) || { echo "no Docker daemon"; return 0; }
+    (( $2 == 0 )) || [[ -r /dev/kvm && -w /dev/kvm ]] || { echo "no usable /dev/kvm"; return 0; }
+    for image in $1; do
+      if [[ "$image" == kovo-worker:tree ]]; then
+        worker_image_gap
+      elif ! docker image inspect "$image" >/dev/null 2>&1; then
+        echo "no image ${image}"
+      fi
+    done
+  }
+  # run_docker_suite <suite> <images>: its exit code, here or on a pool node when this host lacks what it needs (a node
+  # without an image of this worker/ tree builds one).
   run_docker_suite() {
     if [[ ! -f "${dir}/$1" ]]; then
       echo "merge-stream: $1 missing from the merged tree; failing closed" >&2
       return 1
     fi
-    if (( has_docker == 1 )) && [[ "$2" != kovo-worker:tree || -z "$(worker_image_gap)" ]]; then
-      run_pinned_docker_suite "$1"
+    local rev gap kvm=0 hit_rc
+    # The base's tag too: a diff that untags a suite still answers for its guests.
+    for rev in "$base_sha" "$tip_sha"; do
+      hit_rc=0
+      git -C "$dir" grep -q -G -e "$WARM_FORK_KVM_TAG_RE" "$rev" -- "$1" || hit_rc=$?
+      if (( hit_rc > 1 )); then
+        echo "merge-stream: cannot read the tags of $1 at ${rev:0:8}; no verdict (infra fault)" >&2
+        return 75
+      fi
+      (( hit_rc != 0 )) || kvm=1
+    done
+    gap="$(docker_suite_gap "$2" "$kvm")"
+    if [[ -z "$gap" ]]; then
+      if (( kvm == 1 )); then
+        KOVO_REQUIRE_KVM_TESTS=1 run_pinned_docker_suite "$1"
+      else
+        run_pinned_docker_suite "$1"
+      fi
     elif [[ -f "${SCRIPT_DIR:-}/lib/merge-docker-suite.mts" ]]; then
-      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" --test "$1" >&2
+      local need=()
+      (( kvm == 0 )) || need=(--require-kvm)
+      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" ${need[@]+"${need[@]}"} --test "$1" >&2
     else
-      echo "merge-stream: no Docker daemon or worker image for $1 here and no merge-docker-suite.mts beside this script;" \
+      echo "merge-stream: ${gap//$'\n'/, } for $1 here and no merge-docker-suite.mts beside this script;" \
         "no verdict (infra fault)" >&2
       return 75
     fi
   }
-  wf_touched="$(printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE" | paste -sd, - || true)"
+  # A diff to a tagged suite runs it as well, whatever else it touches.
+  local test_files=() tagged="" tag_rc=0
+  mapfile -t test_files < <(printf '%s\n' "$files" | grep -E '^tests/[^/]+\.test\.ts$' || true)
+  if (( ${#test_files[@]} > 0 )); then
+    tagged="$(git -C "$dir" grep -l -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$base_sha" "$tip_sha" -- "${test_files[@]}")" || tag_rc=$?
+    if (( tag_rc > 1 )); then
+      echo "merge-stream: cannot read the tags of the changed tests; no verdict (infra fault)" >&2
+      return 75
+    fi
+  fi
+  wf_touched="$({ printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE"; printf '%s\n' "$tagged"; } |
+    awk '{ sub(/^[0-9a-f]+:/, "") } $0 != "" && !seen[$0]++' | paste -sd, - || true)"
   # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
   pool_touched="$(printf '%s\n' "$files" | grep -E "$CONTAINER_POOL_PATHS_RE" | paste -sd, - || true)"
