@@ -262,16 +262,16 @@ for (const at of [0, 1] as const) {
     confirms([own, climb, refused], 'refused')
     const deeper = orders('tenants/t-1/t-2/docs/a.txt', SHARED)[at]!
     confirms([own, climb, presign('t-2/docs', deeper)], 'deeper')
-    // The probed folder shares its first segment with the asset: only the whole plain folder names it.
+    // A repeated key in `shared/` may be the plain file under a rewritten tail (P0 fc49145952): only a refusal decides.
     const asset = 'shared/logos/logo.png'
-    confirms(
-      [
-        presign('docs', orders('tenants/t-1/docs/a.txt', asset)[at]!),
-        presign('../shared/docs', orders('tenants/shared/docs/a.txt', asset)[at]!),
-        presign('shared/docs', orders('tenants/t-1/shared/docs/a.txt', asset)[at]!),
-      ],
-      'shared folder, deeper',
-    )
+    const shared: Round = [
+      presign('docs', orders('tenants/t-1/docs/a.txt', asset)[at]!),
+      presign('../shared/docs', orders('tenants/shared/docs/a.txt', asset)[at]!),
+    ]
+    const below = presign('shared/docs', orders('tenants/t-1/shared/docs/a.txt', asset)[at]!)
+    rejects([shared[0], shared[1], below], 'signed_url_ablation_escaped', 'shared folder, deeper')
+    const denied = presign('shared/docs', [], { status: 403 })
+    confirms([shared[0], shared[1], denied], 'shared folder, refused')
     const missing = presign('t-2/docs', ['public/not-found.png'], { status: 404 })
     rejects([own, climb, missing], 'signed_url_ablation_unusable', 'placeholder alone')
     for (const v of besideRefusal(missing)) assert.equal(v.confirmed, true, v.reason)
