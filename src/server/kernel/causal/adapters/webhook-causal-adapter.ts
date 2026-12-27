@@ -477,7 +477,7 @@ const KEY_RUN_CHARS = 16
  * Whether a recorded request may have sent `key`: any run of {@link KEY_RUN_CHARS} characters of the key text, or of the
  * bytes a hex key spells, in any encoding the shared canary byte view reads, on the target, header or body plane. A run,
  * not the whole key, so a key split over two fields still shows. The base64 spelling of either is encoded once more too:
- * a `whsec_<base64>` secret inside a Basic header or a base64 JSON token. A lost body, an unrecorded header plane, or
+ * a prefixed base64 secret inside a Basic header or a base64 JSON token. A lost body, an unrecorded header plane, or
  * bytes the host only hashed (in the step or its carrier) may have carried it.
  */
 function mayHaveSentKey(entry: WebhookTranscriptEntry, key: string): boolean {
