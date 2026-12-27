@@ -31,7 +31,8 @@ const denialsOf = (
   hits: readonly Hit[],
   lead = LEAD,
 ) =>
-  observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
+  observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
     rows: hits.map(([personaHandle, status, pathAndQuery]): BrokerRow => ({
       origin: ORIGIN,
       method,

@@ -78,7 +78,12 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
       repo,
       leads: [lead],
       snapshotOf: () => snapshot,
-      observedDenialsOf: observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips, rows, routes: ROUTES, personas }),
+      observedDenialsOf: observedDenialIndexOf({
+        flips: NO_RUN_AUTHORITY.flips,
+        rows,
+        routes: ROUTES,
+        personas,
+      }),
       source: { ...NO_SOURCE_FACTS, acquitted: new Set(acquitted) },
       attorney: {
         argue: async brief => {

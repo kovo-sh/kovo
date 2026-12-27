@@ -378,7 +378,8 @@ export function g4SensorFactsOf(cases: readonly G4Case[]): SealedDbEffectPort {
 /** The item's observed denials, through the production run index over its recorded sibling exchanges. */
 export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
   const origin = g4OriginOf(c.app)
-  return observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
+  return observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
     rows: c.siblingExchanges.map(x => ({
       origin,
       method: x.method,

@@ -135,7 +135,8 @@ describe('the probe keeps its slot', () => {
 describe('a sibling refusal under a trailing slash', () => {
   const lead = { origin: ORIGIN, method: 'GET', pathTemplate: '/items/{id}/' }
   const denialsOf = (refusedPath: string, servedPath: string) =>
-    observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
+    observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
       rows: [
         { personaHandle: 'member_a', status: 403, pathAndQuery: refusedPath },
         { personaHandle: 'owner_a', status: 200, pathAndQuery: servedPath },

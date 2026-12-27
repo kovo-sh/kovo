@@ -276,7 +276,8 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
     const brokerRows = loopbackBrokerOriginRows(factLog)
     const selection = accumulator.select([])
     const leads = selection.leads.map(storedLeadOf)
-    const denialsOf = observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
+    const denialsOf = observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
       rows: brokerRows,
       routes: zoo.routes.map(r => ({
         origin: zoo.origin,

@@ -197,7 +197,13 @@ function factProjectionOf(snapshot: KernelInputSnapshotV1): FactProjection {
  */
 export type ReviewerIdentityRead = Pick<
   ReviewerFact,
-  'method' | 'path' | 'status' | 'request' | 'response' | 'requestContentType' | 'responseContentType'
+  | 'method'
+  | 'path'
+  | 'status'
+  | 'request'
+  | 'response'
+  | 'requestContentType'
+  | 'responseContentType'
 > &
   WithholdsPriorJudgment
 
@@ -223,9 +229,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
   const left = new Set(unrelated)
   const canaries = capsuleShieldedCanariesOf(snapshot)
   return {
-    facts: snapshot.facts
-      .filter(f => !left.has(f))
-      .map(factProjectionOf(snapshot)),
+    facts: snapshot.facts.filter(f => !left.has(f)).map(factProjectionOf(snapshot)),
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
     canaries,
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf: slotNamesOf(claims) },

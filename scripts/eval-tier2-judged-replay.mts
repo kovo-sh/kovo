@@ -342,7 +342,8 @@ function tier1LeadsOf(rows: readonly SealedKisRow[]) {
 
 /** RPC twin: lead -> run denial index -> blinded brief; `admitted` iff `needle` is projected verbatim. */
 function rpcTwinResult(twin: RpcDenialTwin, needle: string): TwinResult {
-  const denialsOf = observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
+  const denialsOf = observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
     rows: twin.broker,
     routes: RECALL_MISS_ROUTES,
     personas: RECALL_MISS_PERSONAS,

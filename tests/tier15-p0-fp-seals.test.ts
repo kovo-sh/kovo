@@ -295,7 +295,8 @@ const ROUTES = [
 }))
 /** The run's denial index over `[persona, path, status]` GET rows, read for the archive lead. */
 const denialsOf = (rows: readonly (readonly [string, string, number])[]) =>
-  observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips,
+  observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
     rows: wireSummariesOf(
       rows.map(([personaHandle, pathAndQuery, status]) => ({
         origin: ORIGIN,

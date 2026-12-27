@@ -115,7 +115,9 @@ const probedObjectOfLead = (lead: CaseLead | RoutedCaseLead, probe: KisFact): Re
   requestObjectOf(templateOf(lead), kisLosslessPathOf(probe), probe.query)
 
 /** The capsule's probe when a persona sent it (an anonymous broker row is not an identity). */
-function personaProbeOf(snapshot: KernelInputSnapshotV1): (KisFact & { actorPersona: string }) | null {
+function personaProbeOf(
+  snapshot: KernelInputSnapshotV1,
+): (KisFact & { actorPersona: string }) | null {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || isAnonymousKisFact(snapshot, probe)) return null
   const { actorPersona } = probe
@@ -162,7 +164,9 @@ function referentOf(leafPath: string): string | null {
 }
 
 /** The values the probe's own whole JSON answer states as ids, by what each refers to. */
-function answeredReferencesOf(probe: KisFact): readonly (readonly [referent: string, id: string])[] {
+function answeredReferencesOf(
+  probe: KisFact,
+): readonly (readonly [referent: string, id: string])[] {
   const parsed = probe.responseJson === undefined ? parseJsonSafe(probe.responseBody) : null
   const root: unknown = parsed?.ok === true ? parsed.value : probe.responseJson
   return [...(jsonPathLeaves(root) ?? [])].flatMap(([path, id]) => {

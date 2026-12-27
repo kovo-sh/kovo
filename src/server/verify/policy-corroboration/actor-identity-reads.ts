@@ -11,7 +11,11 @@ import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
-import { attestedIdentitiesOf, isSelectorlessRead, standaloneRecordsOf } from './prober-recipient.ts'
+import {
+  attestedIdentitiesOf,
+  isSelectorlessRead,
+  standaloneRecordsOf,
+} from './prober-recipient.ts'
 
 /** The whole request (it carries no query): one endpoint may multiplex many calls told apart by their body. */
 const requestKeyOf = (f: KisFact): string =>

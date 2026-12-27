@@ -139,7 +139,9 @@ test('the case file keeps a same-tenant refusal as a raw host fact; another tena
     row('/api/orgs/org-a/members', 'member_b', 403),
     row('/api/orgs/org-a/members', 'member_a', 200),
   ]
-  const facts = observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips, rows, routes, personas })(lead)
+  const facts = observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips, rows, routes, personas })(
+    lead,
+  )
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
   const base = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
   const doc = defenseCaseDocOf({

@@ -231,7 +231,12 @@ describe('denial scopes', () => {
 
   test('one denial per route, outcome and scope', () => {
     const twice = [403, 401, 404].flatMap(status => refusedTo(ACTOR, '/projects/7', status))
-    assert.deepEqual(shownOf(twice).denials.map(d => d.split(' ')[2]).sort(), ['403', '404'])
+    assert.deepEqual(
+      shownOf(twice)
+        .denials.map(d => d.split(' ')[2])
+        .sort(),
+      ['403', '404'],
+    )
   })
 })
 

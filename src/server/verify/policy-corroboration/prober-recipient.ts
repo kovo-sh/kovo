@@ -154,7 +154,11 @@ function proberIdentifiersOf(
   ])
   // An owner of no known tenant may be of the prober's own: that ref then tells the two apart for nobody.
   const tenant = them.tenant === null ? null : me.tenant
-  const mine = identitySetOf([...attested, tenant, ...selfRecordIdsOf(snapshot, me.handle, attested)])
+  const mine = identitySetOf([
+    ...attested,
+    tenant,
+    ...selfRecordIdsOf(snapshot, me.handle, attested),
+  ])
   return [...mine].filter(v => !owners.has(v)).map(identifierOf)
 }
 

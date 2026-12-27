@@ -211,12 +211,7 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
     role: 'tier2',
     item,
     offer,
-    prompt: promptOf(
-      projectDefenseCaseFile(doc),
-      priorExchangeBodiesOf(doc),
-      offer,
-      item.app,
-    ),
+    prompt: promptOf(projectDefenseCaseFile(doc), priorExchangeBodiesOf(doc), offer, item.app),
     convicted: ({ citations }, repo) => {
       if (citations.length === 0) return fail('unverifiable_citation', 'no citations')
       const dead = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, citations).flatMap(v =>
