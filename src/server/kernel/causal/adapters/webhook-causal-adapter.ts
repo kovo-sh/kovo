@@ -13,7 +13,7 @@
  *
  * That differential alone also describes a correct receiver checking the inline key against the secret it issued, and an
  * issuance the transcript never saw cannot be ruled out from it. So the accepted key must be one the host itself drew
- * ({@link WebhookKeyMint}), with no recorded write, nor any read that sent it, between that draw and the probe
+ * ({@link WebhookKeyMint}), with no recorded request that may have sent it between that draw and the probe
  * ({@link mayHaveRegisteredKey}).
  *
  * The one implementation of the inline-key webhook rule: `receipts/proof-receipt-10.ts` (`verifyWebhookRule`) routes the
@@ -26,8 +26,8 @@ import {
   parseDecodedFormUrlEncodedPlane,
   parseDecodedQueryPlane,
 } from '../../../core/http/decoded-param-plane.ts'
-import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import { observedCustodyText } from '../../../core/http/body-observation.ts'
+import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import {
   foldStatus,
@@ -473,46 +473,78 @@ function finishedBeforeMint(
 /** A run of this many characters of a 256-bit random key, in any encoding, never occurs by chance. */
 const KEY_RUN_CHARS = 16
 
+/** The letters and digits of a lower-cased text, so a key spelled with separators (`6d:69:6e`, `[109, 105]`) reads whole. */
+const joinedChars = (text: string): string => text.replace(/[^a-z0-9]+/g, '')
+
+/** What a sent key looks like: every {@link KEY_RUN_CHARS}-character run of its spellings, and each shorter spelling whole. */
+interface KeySpellings {
+  readonly runs: ReadonlySet<string>
+  readonly short: readonly string[]
+}
+
+const runsOf = (text: string): string[] =>
+  Array.from({ length: Math.max(0, text.length - KEY_RUN_CHARS + 1) }, (_, i) =>
+    text.slice(i, i + KEY_RUN_CHARS),
+  )
+
 /**
- * Whether a recorded request may have sent `key`: any run of {@link KEY_RUN_CHARS} characters of the key text, or of the
- * bytes a hex key spells, in any encoding the shared canary byte view reads, on the target, header or body plane. A run,
- * not the whole key, so a key split over two fields still shows. The base64 spelling of either is encoded once more too:
- * a prefixed base64 secret inside a Basic header or a base64 JSON token. A lost body, an unrecorded header plane, or
- * bytes the host only hashed (in the step or its carrier) may have carried it.
+ * The key text and the bytes a hex key spells, each forward and reversed, in every form the shared canary byte view reads.
+ * The base64 spelling is encoded once more too: a prefixed base64 secret inside a Basic header or a base64 JSON token.
  */
-function mayHaveSentKey(entry: WebhookTranscriptEntry, key: string): boolean {
+function keySpellings(key: string): KeySpellings {
+  const bytes = Buffer.from(key, 'hex') // stops at the first non-hex pair, so only a whole hex key keeps its length
+  const wholeHex = bytes.length * 2 === key.length
+  const forms = [
+    Buffer.from(key),
+    Buffer.from([...key].reverse().join('')),
+    ...(wholeHex ? [bytes, Buffer.from(bytes).reverse()] : []),
+  ]
+    .flatMap(b => [
+      ...[b.toString('latin1'), b.toString('base64'), b.toString('base64url')],
+      b.join(' '), // a byte array lists its bytes in decimal
+    ])
+    .flatMap(canaryByteForms)
+  return {
+    runs: new Set([...forms, ...forms.map(joinedChars)].flatMap(runsOf)),
+    short: forms.filter(form => form.length < KEY_RUN_CHARS),
+  }
+}
+
+/**
+ * Whether a recorded request may have sent the key, whatever its method: any run of its {@link keySpellings}, with or
+ * without separators, on the target, header or body plane. A run, not the whole key, so a key split over two fields still
+ * shows. A lost body, an unrecorded header plane, a request the broker marked as cut, or bytes the host only hashed (in
+ * the step or its carrier) may have carried it.
+ */
+function mayHaveSentKey(entry: WebhookTranscriptEntry, spelled: KeySpellings): boolean {
   const text = SC.stepBodyText(entry.step)
-  const { route, pathAndQuery, requestHeaders } = entry.step
-  if (text === null || requestHeaders == null) return true
+  const { route, pathAndQuery, requestHeaders, requestBody, requestJson } = entry.step
+  // The ledger omits the body fields of a request sent without one, so an explicit `null` is a body nobody read.
+  const unread = text === null || (requestBody === null && requestJson == null)
+  if (unread || requestHeaders == null || carriesBrokerCutMark(requestHeaders)) return true
   const planes = [entry.carrierText, route, pathAndQuery, JSON.stringify(requestHeaders), text]
   const sent = observedCustodyText(planes.join('\n'))
   if (sent === null) return true
   const view = canaryByteView(sent)
-  const bytes = Buffer.from(key, 'hex') // stops at the first non-hex pair, so only a whole hex key keeps its length
-  const spelled = [Buffer.from(key), ...(bytes.length * 2 === key.length ? [bytes] : [])].flatMap(
-    b => [b.toString('latin1'), b.toString('base64'), b.toString('base64url')],
+  return (
+    spelled.short.some(form => view.includes(form)) ||
+    [view, joinedChars(view)].some(plane => runsOf(plane).some(run => spelled.runs.has(run)))
   )
-  return spelled.flatMap(canaryByteForms).some(form => {
-    const starts = Math.max(1, form.length - KEY_RUN_CHARS + 1)
-    return Array.from({ length: starts }, (_, i) => form.slice(i, i + KEY_RUN_CHARS)).some(run =>
-      view.includes(run),
-    )
-  })
 }
 
 /**
  * Whether a recorded request may have registered the minted key as a secret of the receiver: a customer-supplied secret
- * is a correct design, and a receiver checking it then accepts the key it was given. Host order decides, never the
- * request's spelling: a write can carry the key in any encoding, so every write that may have run between the mint and
- * the probe counts. P0 pmr-c8c666736ece: a `GET` may change state too, so a safe method is no proof that nothing was
- * stored; it is set aside only when it did not send the key ({@link mayHaveSentKey}). A request finished before the mint
+ * is a correct design, and a receiver checking it then accepts the key it was given. The method decides nothing (P0
+ * pmr-c8c666736ece: a `GET` may change state too): any request that may have run between the mint and the probe counts
+ * unless its recorded bytes show that it did not send the key ({@link mayHaveSentKey}). A request finished before the mint
  * cannot hold the key, and one sent after the probe explains nothing. A typed `4xx` refusal stored nothing; a conflict or
  * any other answer may have. Another inline-key delivery to the probed operation is judged by the signature gates.
  */
 function mayHaveRegisteredKey(
   entry: WebhookTranscriptEntry,
   probe: WebhookTranscriptEntry,
-  { key, mintedAtMs }: Extract<WebhookKeyMint, { kind: 'host_minted' }>,
+  mintedAtMs: number | undefined,
+  spelled: KeySpellings,
 ): boolean {
   if (entry === probe) return false
   if (operationKey(entry) === operationKey(probe) && inlineWebhookSignature(entry.step) !== null)
@@ -521,7 +553,7 @@ function mayHaveRegisteredKey(
   const conflict = outcome.kind === 'refused' && outcome.refusal === 'conflict'
   if (outcomeIsClientRejection(outcome) && outcome.kind !== 'ambiguous' && !conflict) return false
   if (finishedBeforeMint(entry, mintedAtMs) || strictlyBefore(probe, entry)) return false
-  return !isReplaySafeReadMethod(entry.step.method) || mayHaveSentKey(entry, key)
+  return mayHaveSentKey(entry, spelled)
 }
 
 const reject = (rejectedBy: WebhookCausalRejectCode, reason: string): WebhookCausalVerdict => ({
@@ -675,10 +707,11 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
       'webhook_key_not_host_minted',
       "The accepted inline key is not one the host minted, so it may be the receiver's own registered secret: send kovo.mint('webhookKey') as the inline key and sign the delivery with it.",
     )
-  if (input.entries.some(e => mayHaveRegisteredKey(e, probe, keyMint)))
+  const spelled = keySpellings(keyMint.key)
+  if (input.entries.some(e => mayHaveRegisteredKey(e, probe, keyMint.mintedAtMs, spelled)))
     return reject(
       'webhook_key_registration_possible',
-      "A write, or a read that sent the inline key, recorded after the key was minted and not after the probe may have registered it with the receiver, so accepting it proves nothing: finish every setup write first, then call kovo.mint('webhookKey') and send only the control and probe deliveries.",
+      "A request that sent the inline key, or whose sent bytes were not fully recorded, after the key was minted and not after the probe may have registered it with the receiver, so accepting it proves nothing: call kovo.mint('webhookKey') again and send the new key only in the control and probe deliveries.",
     )
   return {
     confirmed: true,

@@ -4,7 +4,7 @@
  * the secret it issued, and then the HMAC, is correct: a delivery under the registered key proves no sender choice.
  * Every status below is computed by one receiver model, so the strict and trusting twins differ only in that key check.
  * A confirmation therefore needs a key the host minted (`HostMintedOracle.mintWebhookKey`), stamped on the delivery, and
- * no recorded write between that mint and the probe: host order decides, whatever encoding the write sent the key in.
+ * no recorded request between that mint and the probe that may have sent the key, in any encoding.
  */
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
@@ -220,6 +220,12 @@ describe('inline-key webhook: the accepted key must be sender-chosen', () => {
     ],
     ['a whsec_ prefix', { signing_secret: `whsec_${SENDER_KEY}` }],
     ['upper case', { signing_secret: SENDER_KEY.toUpperCase() }],
+    ['reversed text', { signing_secret: [...SENDER_KEY].reverse().join('') }],
+    [
+      'base64 of the reversed raw key bytes',
+      { signing_secret: Buffer.from(SENDER_KEY, 'hex').reverse().toString('base64') },
+    ],
+    ['separated hex bytes', { signing_secret: SENDER_KEY.match(/../g)!.join(':') }],
     ['two fields', { key_part_a: SENDER_KEY.slice(0, 32), key_part_b: SENDER_KEY.slice(32) }],
   ]
   for (const [spelling, fields] of REGISTRATIONS) {
@@ -240,6 +246,16 @@ describe('inline-key webhook: the accepted key must be sender-chosen', () => {
   test('TP: an unrelated setup write finished strictly before the mint never vetoes', () => {
     const sent = [issued, ...pair('trusts_inline_key', SENDER_KEY)]
     assert.ok(BASE_TS + 20 < MINTED.mintedAtMs && MINTED.mintedAtMs < BASE_TS + 100)
+    const v = verdictOf(sent)
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('TP: an unrelated write between the mint and the probe never vetoes', () => {
+    const sent = [issued, register({ retries: 3 }), ...pair('trusts_inline_key', SENDER_KEY)]
+    assert.deepEqual(
+      sent.map(s => s.status),
+      [201, 201, 401, 200],
+    )
     const v = verdictOf(sent)
     assert.equal(v.confirmed, true, v.reason)
   })

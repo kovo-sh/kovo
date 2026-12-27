@@ -6,7 +6,7 @@
  * alone decides it.
  */
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, test } from 'node:test'
@@ -485,11 +485,20 @@ describe('clean-twin negative controls', () => {
 
   describe('an earlier request that may have registered the minted key', () => {
     const MINTED_AT = BASE_TS - 50
+    /** The shape `HostMintedOracle.mintWebhookKey` draws: 32 bytes as hex. */
+    const HEX_KEY = createHash('sha256').update(KEY).digest('hex')
+    const RAW = Buffer.from(HEX_KEY, 'hex')
     const mintedAt = (mintedAtMs?: number): WebhookCausalInput => ({
-      ...pair(),
+      ...pair((c, p) => {
+        c.requestJson!.signing_key = HEX_KEY
+        Object.assign(p.requestJson!, {
+          signing_key: HEX_KEY,
+          signature: hmac(HEX_KEY, JSON.stringify(EVENT)),
+        })
+      }),
       keyMintOf: () => ({
         kind: 'host_minted',
-        key: KEY,
+        key: HEX_KEY,
         ...(mintedAtMs === undefined ? {} : { mintedAtMs }),
       }),
     })
@@ -518,58 +527,98 @@ describe('clean-twin negative controls', () => {
       const setup = { ...entry, ...clock, exchangeId: 'reg', seq: at < 0 ? 0 : 3, step }
       return { ...input, entries: [...input.entries, setup] }
     }
-    const escaped = [...KEY]
+    type Sent = Partial<WebhookTranscriptEntry['step']>
+    const escaped = [...HEX_KEY]
       .map(c => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
       .join('')
-    const UNRELATED = { requestJson: { name: 'billing' } }
+    const percent = [...HEX_KEY].map(c => `%${c.codePointAt(0)!.toString(16)}`).join('')
+    const REVERSED = [...HEX_KEY].reverse().join('')
+    const REVERSED_RAW = Buffer.from(RAW).reverse()
+    const secret = (value: unknown): Sent => ({ requestJson: { name: 'billing', secret: value } })
+    const UNRELATED: Sent = { requestJson: { name: 'billing' } }
+    const REGISTERS: readonly (readonly [string, Sent])[] = [
+      ['plain text body field', secret(HEX_KEY)],
+      ['JSON unicode-escaped body field', { requestBody: `{"secret":"${escaped}"}` }],
+      ['percent-encoded form body field', { requestBody: `secret=${percent}` }],
+      [
+        'query parameter',
+        { requestBody: '', pathAndQuery: `/api/integrations?secret=${HEX_KEY}` },
+      ],
+      ['request header', { requestBody: '', requestHeaders: { 'x-webhook-secret': HEX_KEY } }],
+      ['base64 of the key text', secret(Buffer.from(HEX_KEY).toString('base64'))],
+      ['base64 of the raw key bytes', secret(RAW.toString('base64'))],
+      ['whsec_ prefix', secret(`whsec_${HEX_KEY}`)],
+      ['upper case', secret(HEX_KEY.toUpperCase())],
+      [
+        'two fields',
+        { requestJson: { part_a: HEX_KEY.slice(0, 32), part_b: HEX_KEY.slice(32) } },
+      ],
+      ['reversed key text', secret(REVERSED)],
+      ['base64 of the reversed key text', secret(Buffer.from(REVERSED).toString('base64'))],
+      ['reversed raw bytes as hex', secret(REVERSED_RAW.toString('hex'))],
+      ['base64 of the reversed raw bytes', secret(REVERSED_RAW.toString('base64'))],
+      ['separated hex bytes', secret(HEX_KEY.match(/../g)!.join(':'))],
+      ['a decimal byte array', secret([...RAW])],
+      ['broker-cut request', { ...UNRELATED, requestHeaders: { 'X-Kovo-Truncated': '1' } }],
+      ['unread request body', { requestBody: null }],
+      ['unrecorded header plane', { ...UNRELATED, requestHeaders: undefined }],
+    ]
 
-    test('a write after the mint vetoes on every request plane, unless it was refused outright', () => {
-      const plants: Partial<WebhookTranscriptEntry['step']>[] = [
-        { requestJson: { name: 'billing', secret: KEY } },
-        { requestBody: `{"secret":"${escaped}"}` },
-        { requestBody: `secret=${KEY.replaceAll('-', '%2D')}` },
-        { requestBody: '', pathAndQuery: `/api/integrations?secret=${KEY}` },
-        { requestBody: '', requestHeaders: { 'x-webhook-secret': KEY } },
-        { requestJson: { secret: Buffer.from(KEY).toString('base64') } },
-        UNRELATED,
-      ]
-      for (const plant of plants) {
-        for (const status of [201, 302, 409, 500, null])
-          assertRejected(withSetup({ ...plant, status }), 'webhook_key_registration_possible')
+    for (const [shape, sent] of REGISTERS) {
+      test(`FP: a request after the mint vetoes, whatever its method: ${shape}`, () => {
+        for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'GET'])
+          for (const status of [201, 302, 409, 500, null])
+            assertRejected(
+              withSetup({ ...sent, method, status }),
+              'webhook_key_registration_possible',
+            )
+      })
+      test(`TP twin: refused, finished before the mint or sent after the probe: ${shape}`, () => {
         for (const status of [400, 403])
-          assertConfirmed(withSetup({ ...plant, status }), 'ctl', 'prb')
+          assertConfirmed(withSetup({ ...sent, status }), 'ctl', 'prb')
+        for (const at of [BEFORE_MINT, 300]) assertConfirmed(withSetup(sent, at), 'ctl', 'prb')
+      })
+    }
+
+    test('TP twin: a readable request that did not send the key never vetoes, whatever its method', () => {
+      const other = createHash('sha256').update('another value').digest('hex')
+      const reads: Sent[] = [UNRELATED, secret(other), { requestBody: '' }, {}]
+      for (const sent of reads)
+        for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'GET', 'HEAD', 'OPTIONS', 'get'])
+          for (const status of [200, 201, 302, 409, 500, null])
+            assertConfirmed(withSetup({ ...sent, method, status }), 'ctl', 'prb')
+    })
+
+    test('TP twin: an unrelated write another worker sends between the mint and the probe', () => {
+      const note: Sent = {
+        ...{ method: 'POST', route: '/api/notes', pathAndQuery: '/api/notes', status: 201 },
+        requestJson: { text: 'hello' },
       }
+      // Before the control, across the control, between the arms, and still in flight at the probe.
+      for (const at of [AFTER_MINT, -10, 50, 90])
+        assertConfirmed(withSetup(note, at), 'ctl', 'prb')
+      assertRejected(
+        withSetup({ ...note, requestJson: { text: HEX_KEY } }),
+        'webhook_key_registration_possible',
+      )
     })
 
-    test('TP twin: a write finished before the mint, or sent after the probe, never vetoes', () => {
-      for (const status of [201, 302, 409, 500, null])
-        assertConfirmed(withSetup({ ...UNRELATED, status }, BEFORE_MINT), 'ctl', 'prb')
-      assertConfirmed(withSetup({ requestJson: { secret: KEY } }, 300), 'ctl', 'prb')
-    })
-
-    test('TP twin: a safe read after the mint never vetoes; an unsafe method does', () => {
-      for (const method of ['GET', 'HEAD', 'OPTIONS', 'get'])
-        assertConfirmed(withSetup({ method, requestBody: '', status: 200 }), 'ctl', 'prb')
-      for (const method of ['PUT', 'PATCH', 'DELETE'])
-        assertRejected(withSetup({ ...UNRELATED, method }), 'webhook_key_registration_possible')
-    })
-
-    test('a write in flight at the mint or at the probe vetoes', () => {
+    test('a key-bearing write in flight at the mint or at the probe vetoes', () => {
       // Ends exactly at the mint, straddles the mint, straddles the probe's send.
       for (const at of [-70, -60, 90])
-        assertRejected(withSetup(UNRELATED, at), 'webhook_key_registration_possible')
+        assertRejected(withSetup(secret(HEX_KEY), at), 'webhook_key_registration_possible')
     })
 
     test('an unstamped mint, or a write without one whole span, orders nothing before the mint', () => {
       for (const at of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])
         assertRejected(
-          withSetup(UNRELATED, BEFORE_MINT, mintedAt(at)),
+          withSetup(secret(HEX_KEY), BEFORE_MINT, mintedAt(at)),
           'webhook_key_registration_possible',
         )
       const start = BASE_TS + BEFORE_MINT
       for (const clock of [{}, { startedAt: start }, { startedAt: start, endedAt: start - 1 }])
         assertRejected(
-          withSetup(UNRELATED, BEFORE_MINT, mintedAt(MINTED_AT), clock),
+          withSetup(secret(HEX_KEY), BEFORE_MINT, mintedAt(MINTED_AT), clock),
           'webhook_key_registration_possible',
         )
     })
