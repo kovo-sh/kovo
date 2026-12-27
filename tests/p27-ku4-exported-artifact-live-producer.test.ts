@@ -197,7 +197,8 @@ describe('P27-KU4 live exported_artifact_read producer (real host -> live egress
   })
 
   it('clean twin: an owner write inside [plant, probe] -> the grant window is intruded', async t => {
-    const afterPlant = "await kovo.user('owner').fetch('/api/records/43', { method: 'PATCH', json: { title: 'x' } })"
+    const afterPlant =
+      "await kovo.user('owner').fetch('/api/records/43', { method: 'PATCH', json: { title: 'x' } })"
     const { out, counters } = await prove(t, 'vulnerable', { ...BASE, afterPlant })
     assert.equal(out.confirmed, false)
     assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')

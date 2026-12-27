@@ -236,7 +236,8 @@ const GRAPHQL = choreography(
 )
 const flat = (schemaDoc?: string) =>
   choreography(
-    b => `kovo.user('member').fetch(kovo.args.base + '/flat/account', { method: 'PATCH', json: ${b} })`,
+    b =>
+      `kovo.user('member').fetch(kovo.args.base + '/flat/account', { method: 'PATCH', json: ${b} })`,
     `kovo.user('member').fetch(kovo.args.base + '/flat/account')`,
     schemaDoc,
   )

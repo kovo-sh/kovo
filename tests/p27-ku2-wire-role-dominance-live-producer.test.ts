@@ -360,7 +360,8 @@ describe('P27-KU2 a separating pair on another operation (real host -> live egre
       'object_grant',
       {
         ...BASE,
-        afterMint: "await kovo.user('founder').fetch(inv, { method: 'PATCH', json: { approver: 'steward' } })",
+        afterMint:
+          "await kovo.user('founder').fetch(inv, { method: 'PATCH', json: { approver: 'steward' } })",
       },
     ],
   ] as const

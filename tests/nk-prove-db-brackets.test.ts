@@ -518,8 +518,7 @@ async function billingProof(
   peerRow: PeerRow = 'planted',
 ) {
   const { host, counters } = await proveHost(t, billingLab(guard, peerRow))
-  const probe =
-    mode === 'read' ? 'url' : "url, { method: 'PATCH', json: { paid: 1 } }"
+  const probe = mode === 'read' ? 'url' : "url, { method: 'PATCH', json: { paid: 1 } }"
   const script = `
     const c = kovo.mint('victimCanary', { format: 'slug' });
     const made = await kovo.user('owner').fetch('/api/invoices', { method: 'POST', json: ${fields} });
