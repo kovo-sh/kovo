@@ -662,6 +662,15 @@ export const LAB_CONTAINER_RM_TIMEOUT_MS = 30_000
 // kovo-cap: physical:LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF (one re-issue after a transient busy refusal)
 export const LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS = 250
 
+// ---- Snapshot-VM port forwards (`runtime/lab/vm/vm-guest-engine.ts` `launchVm`) ----
+/**
+ * Starts of one VM's QEMU while another process takes its loopback ports first: QEMU binds them itself, so between
+ * their choice and its `bind` they are free. Each retry publishes `lab.fork.vm_hostfwd_retry` and takes fresh ports; the
+ * last refusal rejects with QEMU's own error.
+ */
+// kovo-cap: physical:LAB_VM_HOSTFWD_BIND (a host with no bindable loopback port ends the start instead of spinning)
+export const HOSTFWD_BIND_MAX_ATTEMPTS = 5
+
 // ---- Attach-mode boot facts probe (`orchestration/run-attach-boot-facts.ts` `seedAttachBootFacts`) ----
 /**
  * Physical wedge ceiling (ms) on the pre-drive attach boot-facts engine reads (`docker ps` + `docker inspect` of the
