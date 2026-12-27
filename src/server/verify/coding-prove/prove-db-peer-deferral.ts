@@ -2,15 +2,25 @@
  * When the DB write bracket leaves its third-tenant peer replay unsent (`layer: verify`; a send decision, never a verdict
  * input). A peer replay sent before a canary write may land that very canary, so the probe would change nothing; but the
  * kernel's DB row diff never confirms without the peer. The replay is therefore left out only when the round settles on
- * the HTTP canary plane whatever the DB shows, by the settlement's own owner binding rules. Any doubt keeps the peer.
+ * the HTTP canary plane, by the settlement's own owner binding rules. Any doubt keeps the peer.
+ *
+ * That plane never confirms a write: it leaves an open policy for the Tier 2 review, whose readback delta a peer write of
+ * the same bytes would erase on an app that serves everyone. So a round that ends there, but whose bracket
+ * lacked only its peer ({@link isReplayCreditable}), is replayed once with the peer
+ * ({@link replaysWithBracketPeer}). Only a confirmed replay supersedes the first attempt.
  */
+import { assertNever } from '../../../shared/run-status.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import type { DbRowObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
+import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
 import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import { plantedPersonasOf, type LocatedTarget } from './prove-db-bracket-scope.ts'
 import { grantSeedOwnerMintAhead } from './prove-grant-seed-binding.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import type { RoundState } from './prove-round-state.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { bindOwnerCanary } from './support/owner-canary-binding.ts'
 import { ownerReadAnchorOf } from './support/prove-armer-helpers.ts'
 import {
@@ -77,4 +87,80 @@ function ownerMintAhead(
     evidenceFactLog(core.evidence)?.orderedExchanges() ?? [],
   )
   return seed.kind === 'bound' ? seed.mint : undefined
+}
+
+/** Whether a changed cell of this class may credit under a high-entropy row key (free text never does). */
+function isSmallDomainOrId(valueClass: DbRowValueClass): boolean {
+  switch (valueClass) {
+    case 'boolean':
+    case 'enum':
+    case 'signed_int':
+    case 'unsigned_int':
+    case 'uuid':
+      return true
+    case 'text':
+    case 'temporal':
+    case 'json':
+    case 'other':
+      return false
+    default:
+      return assertNever(valueClass, 'DbRowValueClass')
+  }
+}
+
+/**
+ * The probe moved a cell of the bracketed row the kernel's DB row diff may credit: any cell where the mutation canary
+ * itself credits (a small integer key, a body value address), else a small-domain or id cell. It only decides what the
+ * host sends and judges first; the kernel alone credits.
+ */
+export function probeMovedCreditableCell({
+  dbRowSnapshots: { scope, snapshots },
+}: Pick<RoundState, 'dbRowSnapshots'>): boolean {
+  if (scope === null) return false
+  const { target, slot } = scope
+  const rowAt = (phase: 's1PreProbe' | 's2PostProbe'): DbRowObservation | undefined => {
+    const capture = snapshots.find(s => s.phase === phase)?.fact.capture
+    if (capture?.kind !== 'complete') return undefined
+    return capture.rows.find(r => r.table === target.table && r.pk === target.pk)
+  }
+  const [before, after] = [rowAt('s1PreProbe'), rowAt('s2PostProbe')]
+  if (before?.presence !== 'present' || after?.presence !== 'present') return false
+  const isCanaryCredited = slot === 'body_value' || !isValidBaselineObjectId(target.pk)
+  const spelled = new Map(before.cells.map(c => [c.column, JSON.stringify(c.value)]))
+  return after.cells.some(
+    c =>
+      spelled.get(c.column) !== JSON.stringify(c.value) &&
+      (isCanaryCredited || isSmallDomainOrId(c.valueClass)),
+  )
+}
+
+/**
+ * Whether the bracket could have confirmed with the peer it left out: the probe moved a creditable cell, and the script
+ * sent nothing after the probe that the target served (such an owner `afterRead` lands before the bracket closes, which
+ * the kernel vetoes with or without the peer).
+ */
+export function isReplayCreditable(
+  state: Pick<RoundState, 'dbRowSnapshots' | 'exchanges'>,
+  probe: RecordedProveExchange,
+): boolean {
+  const isServedAfter = (e: RecordedProveExchange): boolean =>
+    e.seq > probe.seq && !(e.status >= 400 && e.status < 500)
+  return !state.exchanges.some(isServedAfter) && probeMovedCreditableCell(state)
+}
+
+/** Live counter: a round was replayed with the peer replay its first attempt left out. */
+const PEER_REPLAY_COUNTER = 'coding_prove.db_row_bracket.deferred_peer_replay'
+
+/** Whether a settled round is replayed with its bracket peer (module doc); a `required` round never defers again. */
+export function replaysWithBracketPeer(
+  core: ProveHostCore,
+  settled: {
+    readonly result: RoundExecutionResult
+    readonly out: Pick<RoundState, 'bracketPeer'>
+  },
+): boolean {
+  if (settled.result.confirmed || settled.result.reasonCode !== EFFECT_POLICY_OPEN) return false
+  if (settled.out.bracketPeer !== 'deferred_creditable') return false
+  core.onCounter?.(PEER_REPLAY_COUNTER)
+  return true
 }

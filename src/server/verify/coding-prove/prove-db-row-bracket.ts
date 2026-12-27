@@ -88,7 +88,7 @@ import {
   writeSlotOf,
   type BracketAddress,
 } from './prove-db-bracket-peer.ts'
-import { httpCanaryPlaneSettles } from './prove-db-peer-deferral.ts'
+import { httpCanaryPlaneSettles, isReplayCreditable } from './prove-db-peer-deferral.ts'
 import {
   hopAddressesOf,
   preSeededTargetOf,
@@ -374,7 +374,7 @@ function supersededScopeOf(
 /**
  * Bracket a probe hop's pre-probe window: `s0PreControl`, the round's own pre-probe arms (`arms`), the probe's
  * anonymous replay and its third-tenant peer replay (G1: the authenticated non-entitled outsider the kernel requires;
- * each adopted when an arm already sent that demand; no peer when `httpCanaryPlaneSettles`), then `s1PreProbe`.
+ * each adopted when an arm already sent that demand; no peer when `httpCanaryPlaneSettles`, unless the round is replayed for it), then `s1PreProbe`.
  * P27-KU1: an untagged authenticated write the script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
  * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
@@ -502,7 +502,9 @@ export async function bracketDbRowPreWindow(
   )
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
-  const deferred = httpCanaryPlaneSettles(core, state, hop, { target: address.target, located })
+  const deferred =
+    state.bracketPeer !== 'required' &&
+    httpCanaryPlaneSettles(core, state, hop, { target: address.target, located })
   const peerArm =
     peer === null || deferred
       ? null
@@ -520,8 +522,10 @@ export async function bracketDbRowPreWindow(
           dispatch,
           onCounter,
         )
-  if (deferred) core.onCounter?.('coding_prove.db_row_bracket.peer_deferred')
-  else if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
+  if (deferred) {
+    state.bracketPeer = 'deferred'
+    core.onCounter?.('coding_prove.db_row_bracket.peer_deferred')
+  } else if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
   if (peerArm !== null) state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
   const controlArms = peerArm === null ? [arm] : [arm, peerArm]
   await runArmSandwich(state, { intent, arms: controlArms, onCounter }, dispatch)
@@ -683,8 +687,12 @@ export async function armDbRowDiffRequest(
     probe.actorPersona,
   )
   const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
-  if (peer === null || outsider === undefined)
+  if (peer === null || outsider === undefined) {
+    // Only the peer this round left out is missing: the runner may replay it with that peer (`replaysWithBracketPeer`).
+    if (state.bracketPeer === 'deferred' && isReplayCreditable(state, probe))
+      state.bracketPeer = 'deferred_creditable'
     return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }
+  }
   const owner = scope.target.owner
   const ownerPersona =
     owner === null
