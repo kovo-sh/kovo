@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path'
 import { personaPrivileges } from '../../../src/domain/persona.ts'
 import { brandPhase2AbortSignal } from '../../../src/server/core/lifecycle/phase-signals.ts'
 import { observedDenialIndexOf } from '../../../src/server/orchestration/judged-observed-denials.ts'
+import { NO_RUN_AUTHORITY } from '../../../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   probeObjectSiblingDenied,
   type ObservedDenialFact,
@@ -378,6 +379,7 @@ export function g4SensorFactsOf(cases: readonly G4Case[]): SealedDbEffectPort {
 export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
   const origin = g4OriginOf(c.app)
   return observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
     rows: c.siblingExchanges.map(x => ({
       origin,
       method: x.method,

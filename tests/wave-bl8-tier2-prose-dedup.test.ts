@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { bothRoles, offerOf } from './helpers/review-offer.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   defenseAttorneySystemPromptOf,
@@ -40,7 +41,8 @@ test('the submit_verdict description no longer restates the system-prompt essay'
   for (const clause of [
     'Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed',
     "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
-    'an inline branch in the handler itself: when it checks a platform-global admin/superuser flag',
+    'inline branch in the handler itself',
+    'explicitly checks a platform-global / cross-tenant authority flag (a platform admin',
     'A record-visibility / audience gate is an active runtime grant',
     'A create operation that accepts a target container ID',
     'cite BOTH the unguarded handler AND the guarding/filtering sibling or shared policy',
@@ -137,7 +139,9 @@ test('the case file keeps a same-tenant refusal as a raw host fact; another tena
     row('/api/orgs/org-a/members', 'member_b', 403),
     row('/api/orgs/org-a/members', 'member_a', 200),
   ]
-  const facts = observedDenialIndexOf({ rows, routes, personas })(lead)
+  const facts = observedDenialIndexOf({ flips: NO_RUN_AUTHORITY.flips, rows, routes, personas })(
+    lead,
+  )
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
   const base = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
   const doc = defenseCaseDocOf({

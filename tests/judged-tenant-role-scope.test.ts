@@ -47,8 +47,9 @@ test('the attorney system prompt (the one verdict standard) bound a tenant-scope
     for (const phrase of [
       'a matched collaborator/ACL/role grant for this actor',
       "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
-      "it is NEVER a grant over another tenant's records unless production code on this call path explicitly checks a platform-global / cross-tenant authority",
-      'a platform superuser flag); an exchange served through such a check shows this actor holds that authority',
+      "it is NEVER a grant over another tenant's records. Platform-global authority is the one exception",
+      'explicitly checks a platform-global / cross-tenant authority flag',
+      'an exchange served through that check shows this actor holds the authority',
     ])
       assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
     // The boundary qualifies the role-grant clause; it never replaces it.

@@ -122,7 +122,11 @@ export function g4NoteOverlay(noteOf: (kisSnapshotId: string) => string): G4Over
           tenantRef: x.persona.tenantRef === null ? null : `${note} ${x.persona.tenantRef}`,
         },
       })
-      return denials.map(d => ({ ...d, refused: party(d.refused), served: party(d.served) }))
+      return denials.map(d =>
+        d.kind === 'identity_read'
+          ? { ...d, read: { ...d.read, actorPersona: `${note} ${d.read.actorPersona}` } }
+          : { ...d, refused: party(d.refused), served: party(d.served) },
+      )
     },
   }
 }

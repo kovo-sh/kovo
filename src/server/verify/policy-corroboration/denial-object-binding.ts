@@ -1,5 +1,5 @@
 /**
- * Which object a recorded request names, for the Tier 1.5 observed denials (`judged-observed-denials.ts`, `case-file.ts`).
+ * Which object a recorded request names, for the Tier 1.5 observed denials (`judged-observed-denials.ts`, `sibling-facts.ts`).
  * Pure over the recorded path / query and the route template; structural only, never a key or value wordlist.
  *
  * An id is a `(key, value)` binding, never a bare value (`/items/1` and `/teams/1` share nothing, nor do two routes that
@@ -17,7 +17,6 @@ import {
   outcomeIsDeniedOrNotFound,
   outcomeIsOk,
 } from '../../protocol/wire-outcome.ts'
-import { sameUniverse, type StateUniverse } from './fork-universe-scope.ts'
 
 /** The ids one recorded request names. */
 export interface RequestObject {
@@ -25,6 +24,8 @@ export interface RequestObject {
   readonly bindings: ReadonlyMap<string, ReadonlySet<string>>
   /** The keys naming the request's own object: the innermost path placeholder, else every query leaf. */
   readonly objectKeys: readonly string[]
+  /** The key of the innermost path placeholder; `null`: the path names no object. */
+  readonly innermost: string | null
 }
 
 /** JSON number leaves keep their exact recorded source text (a parsed float would merge distinct large ids). */
@@ -113,14 +114,15 @@ export function requestObjectOf(
       }
     }
   }
-  return { bindings, objectKeys: innermost === null ? [...bindings.keys()] : [innermost] }
+  const objectKeys = innermost === null ? [...bindings.keys()] : [innermost]
+  return { bindings, objectKeys, innermost }
 }
 
 const sameValues = (a: ReadonlySet<string>, b: ReadonlySet<string> | undefined): boolean =>
   b !== undefined && a.size === b.size && [...a].every(v => b.has(v))
 
 /** No key both requests bind carries different values (`/orgs/1/items/7` is not `/orgs/2/items/7`). */
-const agree = (a: RequestObject, b: RequestObject): boolean =>
+export const requestsAgree = (a: RequestObject, b: RequestObject): boolean =>
   [...a.bindings].every(
     ([k, values]) => !b.bindings.has(k) || sameValues(values, b.bindings.get(k)),
   )
@@ -129,13 +131,30 @@ const agree = (a: RequestObject, b: RequestObject): boolean =>
 export const namesSameObject = (object: RequestObject, other: RequestObject): boolean =>
   object.objectKeys.length > 0 &&
   object.objectKeys.every(k => sameValues(object.bindings.get(k)!, other.bindings.get(k))) &&
-  agree(object, other)
+  requestsAgree(object, other)
 
-/** One recorded request on a route: the path the broker saw, its status and the state universe it was answered from. */
+/**
+ * The resources a route names: the collection of each placeholder, and what its last literal segment addresses (an RPC
+ * procedure: its namespace). A mount prefix every route shares (`/api/v1`) is none.
+ */
+function resourceSegmentsOf(template: string): ReadonlySet<string> {
+  const segments = erasedRoute(template).split('/')
+  const last = segments.at(-1)
+  const named = segments.filter((_, i) => segments[i + 1] === '{id}')
+  if (last !== undefined && last !== '{id}') named.push(resourceScopeOf([last]))
+  return new Set(named.filter(segment => segment !== '' && segment !== '{id}'))
+}
+
+/** Two routes name a resource in common. */
+export function sharesResourceSegment(a: string, b: string): boolean {
+  const named = resourceSegmentsOf(b)
+  return [...resourceSegmentsOf(a)].some(segment => named.has(segment))
+}
+
+/** One recorded request on a route: the path the broker saw and its status. */
 interface RecordedRequest {
   readonly path: string
   readonly status: number
-  readonly universe: StateUniverse
 }
 
 /**
@@ -150,9 +169,9 @@ export function denialOutcomeOf(status: number): WithheldOutcome | null {
 }
 
 /**
- * The app withheld (`denialOutcomeOf`) from one persona the very object it served (`2xx`) another, in one state universe:
- * a fork's state may differ from the live target's, so a refusal on one says nothing about a serve on the other. A route
- * naming no id at all pairs its own collection.
+ * The app withheld (`denialOutcomeOf`) from one persona the very object it served (`2xx`) another. Every lab fork copies the
+ * live target, so the two answers pair across universes; a row whose persona's authority moved during the run is
+ * dropped before it is paired (`judged-observed-denials.ts`). A route naming no id at all pairs its own collection.
  */
 export function isSameObjectDenial(
   routeTemplate: string,
@@ -161,7 +180,6 @@ export function isSameObjectDenial(
 ): boolean {
   if (denialOutcomeOf(refused.status) === null) return false
   if (!outcomeIsOk(foldStatus(served.status))) return false
-  if (!sameUniverse(refused.universe, served.universe)) return false
   const [r, s] = [
     requestObjectOf(routeTemplate, refused.path),
     requestObjectOf(routeTemplate, served.path),

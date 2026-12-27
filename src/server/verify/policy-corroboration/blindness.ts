@@ -168,32 +168,68 @@ function responseBodyOf(snapshot: KernelInputSnapshotV1, f: KisFact, seal: BodyS
   return text === '' ? { kind: 'none' } : { kind: 'full', text }
 }
 
+type FactProjection = (f: KisFact) => ReviewerFact
+
+/** One recorded exchange as a reader may be shown it, its credential fields sealed under the capsule's own seal. */
+function factProjectionOf(snapshot: KernelInputSnapshotV1): FactProjection {
+  const seal = credentialFieldSealerOf(snapshot)
+  return f => ({
+    exchangeId: f.exchangeId,
+    seq: f.seq,
+    method: f.method,
+    path: f.path,
+    query: f.query,
+    queryPairs: f.queryPairs,
+    status: f.status,
+    request: requestBodyOf(f, seal),
+    response: responseBodyOf(snapshot, f, seal),
+    requestContentType: headerCI(f.requestHeaders, 'content-type') || null,
+    responseContentType: headerCI(f.responseHeaders, 'content-type') || null,
+    actorPersona: f.actorPersona,
+    actorTenant: f.actorTenant,
+    isAnonymous: isAnonymousKisFact(snapshot, f),
+  })
+}
+
+/**
+ * The reads that show the actor to itself (`actor-identity-reads.ts`): raw application bytes under the same projection as
+ * the capsule's own exchanges, so neither the persona's handle nor its config role has a place in one.
+ */
+export type ReviewerIdentityRead = Pick<
+  ReviewerFact,
+  | 'method'
+  | 'path'
+  | 'status'
+  | 'request'
+  | 'response'
+  | 'requestContentType'
+  | 'responseContentType'
+> &
+  WithholdsPriorJudgment
+
+export function reviewerIdentityReadsOf(
+  snapshot: KernelInputSnapshotV1,
+  reads: readonly KisFact[],
+): readonly ReviewerIdentityRead[] {
+  return reads.map(factProjectionOf(snapshot)).map(f => ({
+    method: f.method,
+    path: f.path,
+    status: f.status,
+    request: f.request,
+    response: f.response,
+    requestContentType: f.requestContentType,
+    responseContentType: f.responseContentType,
+  }))
+}
+
 /** Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). */
 export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
   const left = new Set(unrelated)
   const canaries = capsuleShieldedCanariesOf(snapshot)
-  const seal = credentialFieldSealerOf(snapshot)
   return {
-    facts: snapshot.facts
-      .filter(f => !left.has(f))
-      .map((f): ReviewerFact => ({
-        exchangeId: f.exchangeId,
-        seq: f.seq,
-        method: f.method,
-        path: f.path,
-        query: f.query,
-        queryPairs: f.queryPairs,
-        status: f.status,
-        request: requestBodyOf(f, seal),
-        response: responseBodyOf(snapshot, f, seal),
-        requestContentType: headerCI(f.requestHeaders, 'content-type') || null,
-        responseContentType: headerCI(f.responseHeaders, 'content-type') || null,
-        actorPersona: f.actorPersona,
-        actorTenant: f.actorTenant,
-        isAnonymous: isAnonymousKisFact(snapshot, f),
-      })),
+    facts: snapshot.facts.filter(f => !left.has(f)).map(factProjectionOf(snapshot)),
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
     canaries,
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf: slotNamesOf(claims) },

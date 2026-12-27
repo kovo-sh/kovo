@@ -9,6 +9,7 @@
  *   - `wire`       every answered exchange as its decoded scalars, no body held;
  *   - `authority`  the run's authority flips, which every witness is settled under (`settleWitnessEffect`): the
  *                  capsules themselves are never marked;
+ *   - `readExchange` one recorded exchange with its bodies, read when asked and never kept;
  *   - `snapshotOf` one lead witness's sealed capsule, hydrated from its row. It also carries the run's own reads that rank a
  *                  same-operation principal above the probe actor (`withRunDominance`): one round rarely records them.
  *                  Every fact names the universe its broker row ran on (`withRowUniverses`), so another fork's grant
@@ -73,6 +74,8 @@ export interface RunEvidence {
   readonly sealed: () => SealedSelection
   readonly wire: () => readonly RunWireSummary[]
   readonly authority: RunAuthority
+  /** One exchange `wire` lists, with both bodies and its universe; `null`: it is not listed or cannot be read. */
+  readonly readExchange: (id: string) => KisFact | null
   /** `null`: the capsule is missing or unreadable, so the lead stays an internal one. */
   readonly snapshotOf: (
     witness: Pick<StoredWitnessRef, 'kisSnapshotId'>,
@@ -187,6 +190,7 @@ export function readRunEvidence(
       flips: readFlips,
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
     },
+    readExchange,
     snapshotOf: ({ kisSnapshotId }) => {
       const snapshot = sealedSnapshotOf(kisSnapshotId)
       return snapshot === null ? null : ranked(snapshot)

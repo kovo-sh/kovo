@@ -121,6 +121,7 @@ function aggregateSnapshot(hops: readonly FrozenHop[]): KernelInputSnapshotV1 {
 }
 
 const unrelatedRefusal = (template: string, path: string, status: number): ObservedDenialFact => ({
+  kind: 'object_denial',
   method: 'GET',
   routeTemplate: template,
   refused: {

@@ -703,5 +703,10 @@ It may also list observed denials: other routes on the same origin where the rec
 refused (401/403) to this actor or to a same-tenant persona, while another persona was served it (2xx). They are raw
 observations, not conclusions. refused_party=self means this very actor was refused. refused_party=peer means another
 persona of its tenant was: that never establishes this actor's own role.
-Not-found responses (404) for the probed object are listed apart: the record may have been deleted or be absent as
+Refusals of a parent object and object-free refusals are listed apart, this actor's own only. Neither names the probed
+object: each shows a line the application draws for this actor elsewhere, and bears on this operation only when source
+applies the same restriction to it.
+Actor identity reads, when listed, are what the application itself answered this actor about who it is (e.g. a profile).
+The two answers of a refusal, and an identity read, may come from different points or separate copies of the run's state.
+Not-found responses (404) for the probed object or a parent object are listed apart: the record may have been deleted or be absent as
 well as hidden, so a 404 alone never proves a restriction; only source that hides the record from this actor class does.`

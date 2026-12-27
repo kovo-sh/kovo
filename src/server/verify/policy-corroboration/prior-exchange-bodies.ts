@@ -1,6 +1,6 @@
 /**
- * How a `prior` row of the case file (a run-wide state change that may be the grant behind the access) shows its recorded
- * bodies. A run can seal hundreds of whole HTML pages beside one claim, so a body longer than the name of a file is put
+ * How a `prior` row of the case file (a run-wide state change that may be the grant behind the access) and an actor
+ * identity read show their recorded bodies. A run can seal hundreds of whole HTML pages beside one claim, so a body longer than the name of a file is put
  * on the pass's read-only `/kovo-shared` plane, whole, and the row names that file; a shorter one (most grant requests)
  * stays in the row. Nothing is cut either way.
  *
@@ -43,23 +43,30 @@ function spilledBodyOf(body: CaseBody): PriorExchangeBody | null {
   }
 }
 
-/** The files the `prior` rows of one case name, each once. */
-export function priorExchangeBodiesOf(
-  rows: readonly {
-    readonly slot: string
-    readonly request: CaseBody
-    readonly response: CaseBody
-  }[],
-): readonly PriorExchangeBody[] {
+interface RecordedBodies {
+  readonly request: CaseBody
+  readonly response: CaseBody
+}
+
+/** The files the `prior` rows and the actor identity reads of one case name, each once. */
+export function priorExchangeBodiesOf({
+  exchanges,
+  actorIdentity,
+}: {
+  readonly exchanges: readonly (RecordedBodies & { readonly slot: string })[]
+  readonly actorIdentity: readonly RecordedBodies[]
+}): readonly PriorExchangeBody[] {
   const files = new Map<string, PriorExchangeBody>()
-  for (const { slot, request, response } of rows)
-    if (slot === 'prior')
-      for (const file of [spilledBodyOf(request), spilledBodyOf(response)])
-        if (file !== null) files.set(file.name, file)
+  for (const { request, response } of [
+    ...exchanges.filter(({ slot }) => slot === 'prior'),
+    ...actorIdentity,
+  ])
+    for (const file of [spilledBodyOf(request), spilledBodyOf(response)])
+      if (file !== null) files.set(file.name, file)
   return [...files.values()]
 }
 
-/** One side of a `prior` row: what was recorded, then the body itself or the file that holds it. */
+/** One side of a `prior` row or an identity read: what was recorded, then the body itself or the file that holds it. */
 export function priorBodyLine(
   side: 'request' | 'response',
   body: CaseBody,

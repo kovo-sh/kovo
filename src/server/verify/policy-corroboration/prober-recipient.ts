@@ -57,7 +57,7 @@ const identifierOf = (value: string): ProberIdentifier => ({
 type JsonRecord = Readonly<Record<string, unknown>>
 
 /** The records of a JSON body that stand alone, by path: an array holds a listing, never the caller's own record. */
-function standaloneRecordsOf(f: KisFact): ReadonlyMap<string, JsonRecord> {
+export function standaloneRecordsOf(f: KisFact): ReadonlyMap<string, JsonRecord> {
   const parsed = f.responseJson === undefined ? parseJsonSafe(f.responseBody) : null
   const root: unknown = parsed?.ok === true ? parsed.value : f.responseJson
   const out = new Map<string, JsonRecord>()
@@ -72,7 +72,7 @@ function standaloneRecordsOf(f: KisFact): ReadonlyMap<string, JsonRecord> {
 }
 
 /** A whole served read whose request names no object: it can only answer for its caller, or the same for everyone. */
-const isSelectorlessRead = (f: KisFact): boolean => {
+export const isSelectorlessRead = (f: KisFact): boolean => {
   if (!outcomeIsOk(foldStatus(f.status)) || carriesBrokerCutMark(f.responseHeaders)) return false
   const { isReadOperation, argSlots } = decodedRequestOf(f)
   return isReadOperation && argSlots.length === 0
@@ -117,6 +117,26 @@ function selfRecordIdsOf(
     })
 }
 
+const identitySetOf = (values: readonly unknown[]): Set<string> =>
+  new Set(values.map(selfIdNorm).filter(v => v !== ''))
+
+/** A persona handle, unless it only spells a role. */
+const namingHandleOf = (snapshot: KernelInputSnapshotV1, handle: string): string[] =>
+  spellsConfigRole(snapshot, handle) ? [] : [handle]
+
+/** The identities the host attests for `handle`, the probe's persona: its handle, vault login, JWT `sub` (case-folded). */
+export function attestedIdentitiesOf(
+  snapshot: KernelInputSnapshotV1,
+  handle: string,
+): ReadonlySet<string> {
+  const sealed = snapshot.runGrantCustody?.proberIdentity
+  return identitySetOf([
+    ...namingHandleOf(snapshot, handle),
+    ...(sealed?.kind === 'attested' && sealed.persona === handle ? sealed.identities : []),
+    ...(snapshot.claims.probeIdentifiers ?? []),
+  ])
+}
+
 /** The values the host attests as `probe`'s actor and not as `owner`'s (trimmed, case-folded). */
 function proberIdentifiersOf(
   snapshot: KernelInputSnapshotV1,
@@ -125,26 +145,20 @@ function proberIdentifiersOf(
 ): readonly ProberIdentifier[] {
   const [me, them] = [principalOf(snapshot, probe), principalOf(snapshot, owner)]
   if (me.handle === null || them.handle === null) return []
-  const setOf = (values: readonly unknown[]): Set<string> =>
-    new Set(values.map(selfIdNorm).filter(v => v !== ''))
-  const handleOf = (handle: string): string[] =>
-    spellsConfigRole(snapshot, handle) ? [] : [handle]
-
-  const sealed = snapshot.runGrantCustody?.proberIdentity
-  const attested = setOf([
-    ...handleOf(me.handle),
-    ...(sealed?.kind === 'attested' && sealed.persona === me.handle ? sealed.identities : []),
-    ...(snapshot.claims.probeIdentifiers ?? []),
-  ])
-  const ownerHandle = setOf(handleOf(them.handle))
-  const owners = setOf([
+  const attested = attestedIdentitiesOf(snapshot, me.handle)
+  const ownerHandle = identitySetOf(namingHandleOf(snapshot, them.handle))
+  const owners = identitySetOf([
     them.handle,
     them.tenant,
     ...selfRecordIdsOf(snapshot, them.handle, ownerHandle),
   ])
   // An owner of no known tenant may be of the prober's own: that ref then tells the two apart for nobody.
   const tenant = them.tenant === null ? null : me.tenant
-  const mine = setOf([...attested, tenant, ...selfRecordIdsOf(snapshot, me.handle, attested)])
+  const mine = identitySetOf([
+    ...attested,
+    tenant,
+    ...selfRecordIdsOf(snapshot, me.handle, attested),
+  ])
   return [...mine].filter(v => !owners.has(v)).map(identifierOf)
 }
 

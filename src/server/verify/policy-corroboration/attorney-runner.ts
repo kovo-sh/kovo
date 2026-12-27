@@ -231,6 +231,8 @@ export interface Tier2JudgedSummary {
   readonly witnessesSettled: number
   /** Observed denials shown, summed over every case file built. */
   readonly observedDenialCount: number
+  /** Actor identity reads shown, summed over every case file built. */
+  readonly actorIdentityCount: number
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
@@ -286,7 +288,7 @@ export function briefOfCase(
     leadId: call.leadId,
     system: defenseAttorneySystemPromptOf(offer.scope),
     caseFile: projectDefenseCaseFile(doc),
-    priorBodies: priorExchangeBodiesOf(doc.exchanges),
+    priorBodies: priorExchangeBodiesOf(doc),
     verdictTool: submitVerdictTool(offer),
     ...offer,
   }
@@ -301,8 +303,10 @@ type BriefedCase = ReviewPacket & {
   readonly review: SpanClaimReview
   readonly lead: StoredVerificationLead
   readonly question: ReviewQuestion
-  /** The observed denials its case file shows. */
+  /** The keys of the sibling facts its case file shows (its acquittal key covers them). */
   readonly shownDenials: readonly string[]
+  /** How many observed denials and actor identity reads the case file shows. */
+  readonly shown: { readonly denials: number; readonly identityReads: number }
   readonly effect: SealedEffectCase['effect']
   readonly bearing: SealedEffectCase['bearing']
 }
@@ -390,6 +394,10 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
           lead,
           question,
           shownDenials,
+          shown: {
+            denials: sealedCase.doc.observedDenials.length,
+            identityReads: sealedCase.doc.actorIdentity.length,
+          },
           brief,
           review: { kind: 'sealed_effect', probe },
           effect: sealedCase.effect,
@@ -478,7 +486,7 @@ async function judge(
   sealed: BriefedCase,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
-  const { lead, question, shownDenials, brief, packetSha256, effect, bearing } = sealed
+  const { lead, question, shownDenials, shown, brief, packetSha256, effect, bearing } = sealed
   const outcome = await adjudicate(pass, sealed, count)
   if (outcome.kind === 'host_fault') return faulted(pass, outcome, count)
   const verdict = settleTier2Assessment({
@@ -504,7 +512,7 @@ async function judge(
           lead,
           assessment: verdict,
           reply,
-          observedDenialCount: shownDenials.length,
+          observedDenialCount: shown.denials,
           acquittalKey,
         },
       })
@@ -606,7 +614,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     sourceOnly: unwitnessedLeadsOf(pass, intake),
     argued,
     witnessesSettled,
-    observedDenialCount: briefed.reduce((n, c) => n + c.shownDenials.length, 0),
+    observedDenialCount: briefed.reduce((n, c) => n + c.shown.denials, 0),
+    actorIdentityCount: briefed.reduce((n, c) => n + c.shown.identityReads, 0),
     peakSandboxes: burst.peakInFlight,
     burst,
     spanClaims: {

@@ -107,6 +107,7 @@ const decoy = (
 }
 
 const refusal = (routeTemplate: string, path: string, status: number): ObservedDenialFact => ({
+  kind: 'object_denial',
   method: 'GET',
   routeTemplate,
   refused: {

@@ -116,6 +116,7 @@ const SCOPED = { handle: 'scoped_a', tenantRef: 'tenant-alpha', role: 'scoped_ro
  */
 const TWIN_B_DENIALS: readonly ObservedDenialFact[] = [
   {
+    kind: 'object_denial',
     method: 'PUT',
     routeTemplate: '/api/records/:id',
     refused: {
@@ -132,6 +133,7 @@ const TWIN_B_DENIALS: readonly ObservedDenialFact[] = [
     },
   },
   {
+    kind: 'object_denial',
     method: 'GET',
     routeTemplate: '/api/teams/:teamId/roster',
     refused: {

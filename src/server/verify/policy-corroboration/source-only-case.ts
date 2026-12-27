@@ -184,7 +184,7 @@ export function projectSourceCase(
       const probe = spanClaimProbeOf(doc)
       const review =
         probe === null ? null : ({ kind: 'recorded_wire_unproved', operation, probe } as const)
-      return { system, caseFile, priorBodies: priorExchangeBodiesOf(doc.exchanges), review }
+      return { system, caseFile, priorBodies: priorExchangeBodiesOf(doc), review }
     }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')

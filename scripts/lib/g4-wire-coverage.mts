@@ -109,7 +109,7 @@ export async function runG4GateBypassed(
       leadId: lead.id,
       system: defenseAttorneySystemPromptOf(offer.scope),
       caseFile: projectDefenseCaseFile(doc),
-      priorBodies: priorExchangeBodiesOf(doc.exchanges),
+      priorBodies: priorExchangeBodiesOf(doc),
       verdictTool: submitVerdictTool(offer),
       ...offer,
     })

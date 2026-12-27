@@ -99,11 +99,13 @@ const leadDoc: DefenseCaseDoc = {
     {
       outcome: 'refused',
       refusedParty: 'self',
+      scope: 'same_object',
       operation: 'PATCH /api/records/:id',
       refused: { party: P1, path: '/api/records/5', status: 403 },
       served: { party: P2, path: '/api/records/5', status: 200 },
     },
   ],
+  actorIdentity: [],
 }
 
 describe('spanClaimProbeOf carries the host-recorded timeline and probed-object denials', () => {

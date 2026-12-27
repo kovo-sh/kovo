@@ -311,7 +311,7 @@ function screenCasesOf(
         outcomeIsOk(foldStatus(probe.status)) &&
         recordedEffectOf(snapshot, probe).kind !== 'state_delta',
       caseFile: projectDefenseCaseFile(doc),
-      priorBodies: priorExchangeBodiesOf(doc.exchanges),
+      priorBodies: priorExchangeBodiesOf(doc),
       probe: claimProbe,
       offer: {
         labels: [a!, b!, c!],

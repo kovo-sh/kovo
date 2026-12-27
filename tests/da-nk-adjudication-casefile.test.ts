@@ -12,6 +12,7 @@ import { describe, test } from 'node:test'
 import { sealPlantedRow } from '../src/domain/persona.ts'
 import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { decodedWireOf } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
@@ -135,6 +136,7 @@ describe('a sibling refusal under a trailing slash', () => {
   const lead = { origin: ORIGIN, method: 'GET', pathTemplate: '/items/{id}/' }
   const denialsOf = (refusedPath: string, servedPath: string) =>
     observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
       rows: [
         { personaHandle: 'member_a', status: 403, pathAndQuery: refusedPath },
         { personaHandle: 'owner_a', status: 200, pathAndQuery: servedPath },
