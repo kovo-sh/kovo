@@ -166,8 +166,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
       'operations row per operation and origin, parameters and ids as :id. A source route stays as the source spells ' +
-      'it until its mounted path answers 2xx under an observed base path: then the mounted row alone lists it, source_attested ' +
-      'among its sources. mounts names the base paths seen. ' +
+      'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one. ' +
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
