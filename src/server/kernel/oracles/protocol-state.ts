@@ -59,7 +59,7 @@ import {
   type StepUpFactorBypassInput,
 } from './protocol-state-reauth.ts'
 import { protocolStateWriteHeld } from '../support/write-held.ts'
-import { canaryEffect, creditedWriteClaim } from '../support/protocol-state-write-window.ts'
+import { canaryEffect, creditedWriteClaim } from '../support/protocol-state-prerequisite.ts'
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
 import {
   armOperation,
