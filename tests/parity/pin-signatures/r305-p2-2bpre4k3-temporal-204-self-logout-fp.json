@@ -1,4 +1,4 @@
 {
   "id": "r305-p2-2bpre4k3-temporal-204-self-logout-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:replay_is_issuer_session+causal_boundary_uncontrolled:revocation_effect_authz_only+causal_boundary_uncontrolled:revocation_effect_unwitnessed+causal_boundary_uncontrolled:revocation_event_not_bound_to_credential"
 }

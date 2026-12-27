@@ -1,4 +1,4 @@
 {
   "id": "r305-k6-small-domain-linked-cascade-delete-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_effect_unwitnessed:after_not_absent+causal_effect_unwitnessed:linked_child_not_owner+causal_effect_unwitnessed:linked_twin_not_intact+causal_effect_unwitnessed:stability_drift"
 }

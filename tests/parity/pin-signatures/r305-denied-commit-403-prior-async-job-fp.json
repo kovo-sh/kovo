@@ -1,4 +1,4 @@
 {
   "id": "r305-denied-commit-403-prior-async-job-fp",
-  "signature": "proof_receipt/auth_bypass:oracle_disagreement"
+  "signature": "surviving_evaluator/auth_state_machine:denied_commit_intervening_mutation"
 }

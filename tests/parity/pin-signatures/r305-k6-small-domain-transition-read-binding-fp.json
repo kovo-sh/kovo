@@ -1,4 +1,4 @@
 {
   "id": "r305-k6-small-domain-transition-read-binding-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_effect_unwitnessed:readback_unbound+causal_effect_unwitnessed:round_readback_unbound"
 }

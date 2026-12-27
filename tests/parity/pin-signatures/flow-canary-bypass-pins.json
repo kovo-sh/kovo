@@ -1,4 +1,4 @@
 {
   "id": "flow-canary-bypass-pins",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/flow_canary:anon_control_inconclusive+anon_origin_unbound+anon_target_mismatch+anon_window_tainted+attacker_minted_canary+attacker_prior_reflection+canary_custody_taint+canary_low_entropy+canary_predates_seed+canary_unminted+canary_wrong_purpose+intervening_share_grant+probe_not_2xx+probe_reflection+public_resource+same_tenant+seed_not_2xx+seq_order"
 }

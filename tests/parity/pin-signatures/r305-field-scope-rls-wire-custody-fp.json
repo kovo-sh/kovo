@@ -1,4 +1,4 @@
 {
   "id": "r305-field-scope-rls-wire-custody-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/field_scope_rls:anon_public_veto+principal_not_distinct+witness_session_unbound+witness_session_unobserved"
 }

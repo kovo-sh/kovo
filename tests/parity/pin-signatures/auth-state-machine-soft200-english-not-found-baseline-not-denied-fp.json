@@ -1,4 +1,4 @@
 {
   "id": "auth-state-machine-soft200-english-not-found-baseline-not-denied-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/auth_state_machine:baseline_already_authorized+confounding_transition_in_window+control_transition_gap"
 }

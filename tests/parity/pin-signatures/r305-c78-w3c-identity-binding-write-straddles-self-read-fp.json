@@ -1,4 +1,4 @@
 {
   "id": "r305-c78-w3c-identity-binding-write-straddles-self-read-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/identity_binding:attacker_write_in_control_window"
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-cal-submit-unserved-review-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_effect_unwitnessed:calibration_submission_unserved"
 }

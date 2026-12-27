@@ -1,4 +1,4 @@
 {
   "id": "r305-kfix-mk-browser-prg-page-v2-cae992ee8e61-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:clean_twin_not_same_page+causal_boundary_uncontrolled:clean_twin_not_viewer+causal_boundary_uncontrolled:frame_is_writer_self_render"
 }

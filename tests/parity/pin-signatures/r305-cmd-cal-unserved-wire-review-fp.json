@@ -1,4 +1,4 @@
 {
   "id": "r305-cmd-cal-unserved-wire-review-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_effect_unwitnessed:calibration_command_unserved"
 }

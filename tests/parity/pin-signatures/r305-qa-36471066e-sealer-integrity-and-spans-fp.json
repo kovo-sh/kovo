@@ -1,4 +1,4 @@
 {
   "id": "r305-qa-36471066e-sealer-integrity-and-spans-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:peer_is_owner+causal_effect_unwitnessed:dose_draw_object_unbound+causal_effect_unwitnessed:dose_readback_object_unbound+causal_spec_malformed:ledger_unsealed+causal_spec_malformed:race_unbound"
 }

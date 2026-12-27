@@ -1,4 +1,4 @@
 {
   "id": "r305-self-grant-twin-id-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "surviving_evaluator/rbac_core:malformed_input+prior_run_grant_veto+twin_origin_not_quiesced"
 }

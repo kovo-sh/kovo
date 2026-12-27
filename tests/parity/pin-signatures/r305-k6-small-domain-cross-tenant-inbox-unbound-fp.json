@@ -1,4 +1,4 @@
 {
   "id": "r305-k6-small-domain-cross-tenant-inbox-unbound-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:entity_in_actor_tenant+causal_boundary_uncontrolled:entity_tenant_unattested"
 }

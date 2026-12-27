@@ -1,4 +1,4 @@
 {
   "id": "r305-file-boundary-base64-echo-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/file_boundary:sentinel_absent_from_variant+sentinel_echoed_in_request+sentinel_in_baseline+variant_not_2xx"
 }

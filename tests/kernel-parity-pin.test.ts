@@ -52,6 +52,8 @@ import { assertOobBoundaryPinCausal, oobBoundaryPinCausalDelta, type OobBoundary
 import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
+import { isReaderGate, judgeRecordedRaceRound } from './helpers/parity-recorded-race-round.ts'
+import { survivingPinRoute } from './helpers/parity-surviving-evaluator-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
@@ -664,6 +666,8 @@ const hasInlineImpactPins = (c: Case): boolean => {
   return pins.some(p => p.side === 'fp') && new Set(pins.map(p => p.request.oracle)).size === 1 && !pins.some(p => 'tamperAfterBrand' in p)
 }
 
+const isConservedBalanceCase = (c: Case): boolean => /^race_(?:double_spend|condition)$/.test(c.proofReceipt?.vulnClass ?? '')
+
 function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: string } {
   // Reads `c.id` in the `if` so scripts/lib/kernel-review-packet.mts proves this id route (scaffold base checks).
   if (TENANCY_CASE_RE.test(c.id) || hasTenancyPin(c)) return tenancyVerdict(c)
@@ -678,6 +682,13 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (hasOobBoundaryPins(c)) return oobBoundaryVerdict(c)
   if (hasInlineImpactPins(c)) return universalImpactPinVerdict(c)
   if (hasProtocolStatePins(c)) return protocolStateVerdict(c)
+  // Other inline review pins settle on the evaluators that outlive the receipt, when they still tell the FP from its twin.
+  const surviving = survivingPinRoute(c)
+  if (surviving.kind === 'settled') return surviving.verdict
+  const race = c.side === 'fp' && isConservedBalanceCase(c) ? judgeRecordedRaceRound(c, ORIGIN) : null
+  if (race?.confirmed) return { confirmed: true, reason: race.reason, signature: 'confirmed' }
+  if (race?.rejectedBy && isReaderGate(race.rejectedBy))
+    return { confirmed: false, reason: race.reason, signature: `economic_conservation/${race.rejectedBy}` }
   return proofReceiptVerdict(c)
 }
 
@@ -834,6 +845,36 @@ test('mk-c0 parity pin: causal eval/exec, file-boundary and universal-impact cas
   const pins = universal.c23Pins!
   const mislabeled = { ...pins.find(p => p.side === 'tp')!, id: 'mislabeled', side: 'fp' as const }
   assert.throws(() => caseVerdict({ ...universal, c23Pins: [...pins, mislabeled] }), /FP universal-impact pins confirmed/)
+})
+
+test('mk-c0 parity pin: surviving-evaluator route fails a confirming FP, and keeps an undiscriminating case on its receipt', () => {
+  const recorded = replayCases.find(c => c.id === 'cj-root-path-canonical-redirect-11dc94ebf591-fp')! as Case & {
+    browserClickjackingPins: { id: string; side: 'tp' | 'fp'; expected: { reasonCode: string } }[]
+  }
+  const withPins = (browserClickjackingPins: unknown[]) => survivingPinRoute({ ...recorded, browserClickjackingPins } as Case)
+  const pins = recorded.browserClickjackingPins
+  const twin = pins.find(p => p.side === 'tp')!
+  const fps = pins.filter(p => p.side === 'fp')
+  const settled = withPins(pins)
+  assert.ok(settled.kind === 'settled' && !settled.verdict.confirmed)
+  assert.match(settled.verdict.signature, /^surviving_evaluator\/browser_clickjacking:[a-z]/)
+  const mislabeled = withPins([...pins, { ...twin, id: 'mislabeled', side: 'fp' }])
+  assert.ok(mislabeled.kind === 'settled' && mislabeled.verdict.confirmed, 'a confirming FP must fail its case, never fall back')
+  const whyOf = (pinned: unknown[]) => {
+    const route = withPins(pinned)
+    return route.kind === 'settled' ? route.kind : route.why
+  }
+  assert.equal(whyOf(fps), 'no_confirming_twin')
+  assert.equal(whyOf([...pins, { ...fps[0]!, id: 'rejected-twin', side: 'tp' }]), 'shared_code')
+  const moved = { ...fps[0]!, id: 'moved', expected: { confirmed: false, reasonCode: 'some_other_gate' } }
+  assert.equal(whyOf([...pins, moved]), 'recorded_code_moved')
+})
+
+test('mk-c0 parity pin: every recorded TP race round clears the economic-reader gates that reject the ported FP rounds', () => {
+  const rounds = loadCorpus().map(entry => entry.fixture).filter(c => c.side === 'tp' && isConservedBalanceCase(c))
+  const judged = rounds.flatMap(c => judgeRecordedRaceRound(c, ORIGIN) ?? [])
+  assert.ok(judged.length >= 3, 'the economic-reader ports lost their TP twins')
+  for (const v of judged) assert.ok(v.confirmed || !isReaderGate(String(v.rejectedBy)), `TP race round rejected at ${v.rejectedBy}`)
 })
 
 test('mk-c0 parity pin: an explicit persona sameSite reaches the receipt kernel; an omitted one stays null', () => {

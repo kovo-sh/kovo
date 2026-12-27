@@ -1,4 +1,4 @@
 {
   "id": "r305-app-stated-limits-recheck-allowed-bucket-refilled-fp",
-  "signature": "proof_receipt/auth_bypass:oracle_disagreement"
+  "signature": "surviving_evaluator/app_stated_limits:stated_limit_recheck_not_denied"
 }

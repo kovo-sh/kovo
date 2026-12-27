@@ -1,4 +1,4 @@
 {
   "id": "aks-w1c-wire-rbac-canonical-subject-7e6e49115b3d-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/wire_rbac:missing_canonical_wire_403+wire_rbac_role_assignment_unbound"
 }

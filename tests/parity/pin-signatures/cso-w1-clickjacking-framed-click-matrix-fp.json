@@ -1,4 +1,4 @@
 {
   "id": "cso-w1-clickjacking-framed-click-matrix-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "surviving_evaluator/browser_clickjacking:clickjacking_click_count+clickjacking_click_not_trusted_in_frame+clickjacking_control_invisible+clickjacking_dialog_event+clickjacking_embedder_not_cross_site+clickjacking_frame_not_survived+clickjacking_framed_document_not_cross_site_iframe+clickjacking_framing_refused+clickjacking_hit_test_miss+clickjacking_host_order_broken+clickjacking_missing_unauth_twin+clickjacking_no_state_change+clickjacking_unauth_twin_changed_state+clickjacking_unauth_twin_invalid"
 }
