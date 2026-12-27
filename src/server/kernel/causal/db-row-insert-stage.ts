@@ -286,6 +286,9 @@ function requestBodyOf(p: FactEvidenceProjection, x: CustodyArm): string | null 
  *    served credential-free mutation of another operation may REGISTER the token its caller chose, echoed or not, so
  *    what it sent counts as handed too, except a resource id that both its target and the probe's path address.
  *  The probe's path and body are read raw and decoded (`decodedPlaneSpellings`): an encoded token is the same token.
+ *  Its id-grade tokens come from the body its sender chose (`senderBody`, pmr-9c9abd4a8814): the fixed MIME header names
+ *  of a multipart part are no token, though a CORS or HTML response names them too. Capabilities and credentials are
+ *  still sought in the whole raw body.
  */
 function probeCarriesNothingHanded(
   p: FactEvidenceProjection,
@@ -301,13 +304,19 @@ function probeCarriesNothingHanded(
   if (headers.some(h => isNonTransportRequestHeader(h[0]) || malformedTrace(h))) return false
   if (f.consumedCapabilities.length !== 0) return false
   const body = requestBodyOf(p, probe)
-  if (body === null) return false
-  const presented = [
+  const req = principalPlanesOf(f).request
+  if (body === null || req.kind === 'unsealed') return false
+  const presented = [f.pathAndQuery, ...req.senderBody].flatMap(s => [
+    s,
+    decodedPlaneSpellings(s, s),
+  ])
+  const sent = [
     f.pathAndQuery,
     body,
     decodedPlaneSpellings(`${f.pathAndQuery}\n${body}`, body),
+    ...presented,
+    ...headers.map(h => h[1]),
   ]
-  const sent = [...presented, ...headers.map(h => h[1])]
   const ids = [...new Set(presented.flatMap(idRuns))].filter(isValidBaselineObjectId)
   const carried = (planes: readonly string[], id: string) => planes.some(s => carriesToken(s, id))
   const secrets: string[] = []
