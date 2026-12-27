@@ -9,9 +9,12 @@
  * (e.g. a benign in-prefix subfolder) is never an escape. Per-request folders are derived structurally
  * (BH59): a parent segment that differs between two mints and that is not a directory component of the
  * differing request input was minted by the server, so it is matched as the same folder, not an escape.
+ * The probe is held to the caller's fixed root ({@link ownRootSegments}), not to the folder the control chose: a `..`
+ * the server dropped, or resolved without leaving that root, is never an escape (c60-e7a974aa2b).
  */
 import {
   carrierEchoesSignedUrlNeedles,
+  decodePercentSafe,
   differingParams,
   hasTraversalOrSeparatorDifferential,
   normalizeRequestCarrier,
@@ -184,12 +187,24 @@ function scanKeyTraversalEscapes(
   // under one sibling prefix (uploads/) "escape" a control URL under another (thumbs/) in the same bucket.
   const sameStore = (u: ParsedSignedCloudUrl) =>
     nonEchoedControlUrls.filter(c => c.host === u.host && c.bucket === u.bucket)
-  const inPrefix = (
-    u: ParsedSignedCloudUrl,
+  // The probe is held to each control URL's fixed root; an ablation must still stay in the whole control folder, so the
+  // shorter root only ever removes escapes and can never make an ablation usable that was not.
+  const inOwnRoot = (u: ParsedSignedCloudUrl, peers: readonly ParsedSignedCloudUrl[]) =>
+    peers.some(c =>
+      underControlPrefix(
+        u,
+        prbCarrier,
+        c,
+        ownRootSegments(c, ctlCarrier, prbCarrier),
+        ctlCarrier,
+        noPin,
+      ),
+    )
+  const ablationInPrefix = (
+    au: ParsedSignedCloudUrl,
     peers: readonly ParsedSignedCloudUrl[],
-    uCarrier: NormalizedRequestCarrier,
-    pinned: ReadonlySet<string>,
-  ) => peers.some(c => underControlPrefix(u, uCarrier, c, ctlCarrier, pinned))
+    carrier: NormalizedRequestCarrier,
+  ) => peers.some(c => underControlPrefix(au, carrier, c, parentSegments(c), ctlCarrier, probeSegs))
   // R3-05 review: an ablation segment the probe also lands in is never a per-request folder. A benign ablation that
   // reproduces the probe's folder change unbinds the escape from the traversal construct (signed_url_ablation_escaped).
   const probeSegs: ReadonlySet<string> = new Set(nonEchoedProbeUrls.flatMap(parentSegments))
@@ -211,7 +226,7 @@ function scanKeyTraversalEscapes(
       sawNoTraversalInput = true
       continue
     }
-    if (!inPrefix(prbUrl, peers, prbCarrier, noPin)) {
+    if (!inOwnRoot(prbUrl, peers)) {
       if (!hasBoundTraversalInput) {
         sawNoTraversalInput = true
         continue
@@ -221,9 +236,9 @@ function scanKeyTraversalEscapes(
         ablationUrls &&
         !(
           ablCarrier &&
-          ablationUrls.some(au => inPrefix(au, peers, ablCarrier, probeSegs)) &&
+          ablationUrls.some(au => ablationInPrefix(au, peers, ablCarrier)) &&
           ablationUrls.every(
-            au => inPrefix(au, sameStore(au), ablCarrier, probeSegs) || !sameStore(au).length,
+            au => ablationInPrefix(au, sameStore(au), ablCarrier) || !sameStore(au).length,
           )
         )
       ) {
@@ -293,16 +308,53 @@ function steeredDirSegments(
     k => carrier.params[k] ?? [],
   )) {
     for (const text of [v, normalizeRequestCarrier(v).combinedDecoded]) {
-      for (const part of text.toLowerCase().split(/[\\/]/))
-        if (part && part !== '.' && part !== '..') out.add(part)
+      for (const part of pathComponents(text)) if (part !== '..') out.add(part)
     }
   }
   return out
 }
 
 /**
- * `u` (minted for `uCarrier`) sits under control URL `c` when every control parent segment matches in place,
- * except a segment the candidate request did not steer: the server minted a fresh per-request folder there (BH59).
+ * The caller's fixed root in control URL `c`: the parent segments ahead of the value the control itself sent for the
+ * parameter the probe changes. The control chose everything from that value on (`folder=docs` -> `u-41/docs/a.txt`), so
+ * only what precedes it (`u-41`) is a boundary the server imposed. The value is matched as a whole run of object-key
+ * segments (never the bucket). When it occurs nowhere (rewritten by the server), more than once, or at the very start of
+ * the key (nothing precedes it), the control shows no fixed root and its whole folder stays the boundary.
+ */
+function ownRootSegments(
+  c: ParsedSignedCloudUrl,
+  ctlCarrier: NormalizedRequestCarrier,
+  prbCarrier: NormalizedRequestCarrier,
+): readonly string[] {
+  const parents = parentSegments(c)
+  const key = c.objectKey
+    .split('/')
+    .filter(Boolean)
+    .map(seg => decodePercentSafe(seg, false, false).decoded.toLowerCase())
+  const starts = new Set<number>()
+  for (const k of differingParams(ctlCarrier.params, prbCarrier.params)) {
+    const kept = prbCarrier.params[k] ?? []
+    // An unchanged sibling copy of a repeated parameter is not the control's own differing value.
+    for (const v of (ctlCarrier.params[k] ?? []).filter(copy => !kept.includes(copy))) {
+      for (const text of [v, normalizeRequestCarrier(v).combinedDecoded]) {
+        const own = pathComponents(text)
+        if (own.length === 0) continue
+        key.forEach((_, at) => {
+          if (own.every((part, i) => part === key[at + i])) starts.add(at)
+        })
+      }
+    }
+  }
+  const [start] = starts
+  if (!start || starts.size > 1) return parents
+  // `parents` may open with the bucket (path-style URLs); the object key's own parents are its tail.
+  return parents.slice(0, parents.length - (key.length - 1) + start)
+}
+
+/**
+ * `u` (minted for `uCarrier`) sits under control URL `c` when every segment of `prefix` (leading parents of `c`)
+ * matches in place, except a segment the candidate request did not steer: the server minted a fresh per-request
+ * folder there (BH59).
  * A directory component of the differing input (a sibling folder, an id) stays literal, so a steered move into it is
  * an escape. `pinned` segments also stay literal (the probe's own segments when matching an ablation URL).
  */
@@ -310,22 +362,30 @@ function underControlPrefix(
   u: ParsedSignedCloudUrl,
   uCarrier: NormalizedRequestCarrier,
   c: ParsedSignedCloudUrl,
+  prefix: readonly string[],
   ctlCarrier: NormalizedRequestCarrier,
   pinned: ReadonlySet<string>,
 ): boolean {
   if (c.host !== u.host || c.bucket !== u.bucket) return false
   const us = parentSegments(u)
-  const cs = parentSegments(c)
   const steered = steeredDirSegments(uCarrier, ctlCarrier)
   return (
-    us.length >= cs.length &&
-    cs.every((seg, i) => seg === us[i] || !(steered.has(us[i]!) || pinned.has(us[i]!)))
+    us.length >= prefix.length &&
+    prefix.every((seg, i) => seg === us[i] || !(steered.has(us[i]!) || pinned.has(us[i]!)))
   )
 }
 
 function literalPrefix(u: ParsedSignedCloudUrl, c: ParsedSignedCloudUrl): boolean {
   const us = parentSegments(u)
   return parentSegments(c).every((seg, i) => seg === us[i])
+}
+
+/** The lower-cased components of a request path value, without empty and `.` components (`..` is kept). */
+function pathComponents(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[\\/]/)
+    .filter(part => part && part !== '.')
 }
 
 function parentSegments(x: ParsedSignedCloudUrl): string[] {
