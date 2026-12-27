@@ -250,6 +250,8 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       '{"id":"ord-7","owner":"Dana Reyes","message":{"text":"Your order was loaded"}}',
       '{"username":"octo-cat","message":"Welcome back friend"}',
       '{"status":"ok","birth":"1990-01-02"}',
+      '{"next":"/orders/2","time":"Thu, 01 Jan 2026 00:00:00 GMT","balance":1250}',
+      '{"next":"/orders/2","data":[{"balance":1250}]}',
     ])
       confirms('header', control(), served(body))
   })
@@ -331,6 +333,17 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       'login link and a sentence',
       'auth_bypass_handle_stub',
       '{"next":"/login","message":"Please sign in"}',
+    ],
+    [
+      'login link and a listed sentence under data',
+      'auth_bypass_handle_stub',
+      '{"next":"/login","data":["Please sign in"]}',
+    ],
+    ['login link and an uptime', 'auth_bypass_handle_stub', '{"next":"/login","uptime":1234}'],
+    [
+      'instant without a zone',
+      'auth_bypass_no_private_data',
+      '{"status":"ok","started":"2026-01-01 00:00:00"}',
     ],
     ['empty page', 'auth_bypass_no_private_data', '{"records":[],"total":0,"page":1,"more":false}'],
     ['two liveness flags', 'auth_bypass_no_private_data', '{"health":"ok","alive":true}'],

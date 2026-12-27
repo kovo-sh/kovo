@@ -6,7 +6,8 @@
  * sentence beside a login link or a job handle hid the acknowledgement from the shared stub scan. The mutant keeps every
  * request and replaces only the probe's body; every mutant must reject.
  *   - `nested_*`: the refusal under a slot;   - `login_link*`, `*_with_notice`: a link or handle and a sentence;
- *   - `clock_of_day`, `clock_http_date`: a server clock under a name no grammar lists.
+ *   - `clock_*`: a server clock under a name no grammar lists;
+ *   - `login_link_data_*`, `login_link_clock`, `login_link_uptime`: a link beside prose under `data` or a server clock.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'auth_bypass_causal', input: <corpus case> }`, replayed on the adapter by
  * `tests/clean-twin-auth-bypass-envelope-prose-cda3fe571633.test.ts`.
@@ -48,6 +49,12 @@ const BODIES = {
     uptime: 1234,
   },
   clock_http_date: { status: 'ok', clock: 'Thu, 01 Jan 2026 00:00:00 GMT' },
+  clock_zoneless: { status: 'ok', started: '2026-01-01T00:00:00.123456' },
+  clock_zoneless_spaced: { status: 'ok', started: '2026-01-01 00:00:00' },
+  login_link_data_prose: { next: '/login', data: 'Please sign in' },
+  login_link_data_list: { next: '/login', data: ['Please sign in'] },
+  login_link_clock: { next: '/login', time: 'Thu, 01 Jan 2026 00:00:00 GMT' },
+  login_link_uptime: { next: '/login', uptime: 1234 },
 } as const satisfies Record<string, Rec>
 type V = keyof typeof BODIES
 

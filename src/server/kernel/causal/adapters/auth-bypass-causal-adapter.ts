@@ -527,11 +527,15 @@ interface DataLeaf {
   readonly value: string | number | boolean
 }
 
-/** A whole RFC 3339 instant or time of day (`10:20:30`, with or without an offset), or a whole RFC 9110 HTTP date. */
+/**
+ * A whole RFC 3339 instant (`T` or a space between date and time) or time of day (`10:20:30`), each with or without an
+ * offset, or a whole RFC 9110 HTTP date.
+ */
 const isClockText = (text: string): boolean =>
-  [text, `1970-01-01T${text}`, `1970-01-01T${text}Z`].some(t =>
-    rfc3339Parts(t).every(part => part.kind === 'rfc3339'),
-  ) || new Date(Date.parse(text)).toUTCString() === text
+  [text.replace(' ', 'T'), `1970-01-01T${text}`]
+    .flatMap(t => [t, `${t}Z`])
+    .some(t => rfc3339Parts(t).every(part => part.kind === 'rfc3339')) ||
+  new Date(Date.parse(text)).toUTCString() === text
 
 /**
  * The server's own clock: a whole clock text under any name, or a reading (a number, a digit-led, spaced or
@@ -594,14 +598,25 @@ function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
     : { kind: 'exhausted', reason: walk.ceiling }
 }
 
+/** A sentence or a clock number {@link dataLeaves} sets aside, which the shared job / handle scan takes for substance. */
+function isSetAside(key: string, value: unknown): boolean {
+  if (typeof value === 'number') return isClockReading({ key, value })
+  if (typeof value !== 'string' || isToken(value)) return false
+  return isEnvelopeMember(key) || isClockReading({ key, value })
+}
+
 /**
- * The shared job / handle scan reads the body as an acknowledgement, a link or a token, as served or without its envelope
- * prose: the scan takes any sentence for substance, so `{ next: "/login", message: "Please sign in" }` hid its stub.
+ * The shared job / handle scan reads the body as an acknowledgement, a link or a token, as served or without what is no
+ * data: envelope prose, a sentence under `data` (alone or listed) and a clock reading. Any of them is substance to the
+ * scan, so `{ next: "/login", message: "Please sign in" }` hid its stub.
  */
 function acknowledgesOnly(probe: ArmEntry, json: unknown): boolean {
   if (isEntryStub(probe)) return true
   const { json: _served, ...step } = probe.step
-  const body = JSON.stringify(json, (key, v: unknown) => (isEnvelopeProse(key, v) ? undefined : v))
+  const body = JSON.stringify(json, (key, v: unknown) => {
+    if (isEnvelopeProse(key, v) || isSetAside(key, v)) return undefined
+    return Array.isArray(v) ? v.filter(x => !isSetAside(key, x)) : v
+  })
   return isEntryStub({ ...probe, step: { ...step, body } })
 }
 
