@@ -5,8 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { request as httpRequest } from 'node:http'
-import { createServer } from 'node:net'
+import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -56,7 +55,10 @@ function browserOf(subrequests: readonly string[]) {
       const request = {
         ...{ url: () => url, method: () => 'GET', resourceType: () => resourceType },
         ...{ headers: () => ({}), isNavigationRequest: () => navigates },
-        ...{ postDataBuffer: () => null, frame: () => ({ parentFrame: () => null, page: () => page }) },
+        ...{
+          postDataBuffer: () => null,
+          frame: () => ({ parentFrame: () => null, page: () => page }),
+        },
       }
       for (const listener of listeners) listener(request)
       const { promise, resolve: told } = Promise.withResolvers<string>()
@@ -82,7 +84,12 @@ function browserOf(subrequests: readonly string[]) {
         const { status, headers } = await send(url, 'document')
         at = url
         for (const sub of subrequests) await send(sub, 'fetch').catch(() => null)
-        return { url: () => url, status: () => status, headers: () => headers, text: async () => '' }
+        return {
+          url: () => url,
+          status: () => status,
+          headers: () => headers,
+          text: async () => '',
+        }
       },
       ...{ url: () => at, locator: () => hidden, getByRole: () => fakeRoleButtons() },
       ...{ waitForTimeout: async () => {}, waitForLoadState: async () => {} },
@@ -131,12 +138,15 @@ function assertRestores(said: { notRunning: unknown }, notRunning: object) {
 
 /** A loopback port nothing listens on. */
 async function closedPort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address() as AddressInfo
-  server.close()
-  await once(server, 'close')
-  return port
+  const server = createServer()
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    return (server.address() as AddressInfo).port
+  } finally {
+    server.closeAllConnections()
+    await new Promise(done => server.close(done))
+  }
 }
 
 describe('a sign-in page whose lab app is down', () => {

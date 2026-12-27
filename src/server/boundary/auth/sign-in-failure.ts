@@ -53,7 +53,8 @@ interface FailedSignIn {
 
 /** The error to throw for a sign-in that failed on an open page. */
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
-  const { error, page, step, navStatus, unanswered, policy, observer, blocks, typed, responderOf } = failed
+  const { error, page, step, navStatus, unanswered, policy, observer, blocks, typed, responderOf } =
+    failed
   const { candidatesIn, pass, vendorSecrets, providerSearch } = failed
   const { emailField, passwordField, validatedLoginUrl } = failed
   // The router stops a host without an address before the proxy sees it: then no answer of any kind opened the page.
