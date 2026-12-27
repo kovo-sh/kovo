@@ -183,6 +183,15 @@ describe('algebraic_eval outcome fold', () => {
   test('404 alone reads as a not-found body', () => {
     assert.deepEqual(at(404), { kind: 'not_found_body', status: 404 })
     assert.deepEqual(at(410), { kind: 'refused', status: 410 })
+    const envelope = evalResponseOutcomeOf({
+      status: 200,
+      method: 'GET',
+      pathAndQuery: '/a',
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: '{"error":{"code":"NOT_FOUND"}}',
+      responseJson: { error: { code: 'NOT_FOUND' } },
+    })
+    assert.notEqual(envelope.outcome.kind, 'not_found_body')
   })
 })
 
@@ -241,7 +250,9 @@ describe('compute_expr over live egress: non-2xx planes', () => {
     disposers.push(close)
     const rt = await createSeamScanRuntime({
       target: origin,
-      personas: { member: { headers: { authorization: 'Bearer m' }, tenant: 't1', role: 'member' } },
+      personas: {
+        member: { headers: { authorization: 'Bearer m' }, tenant: 't1', role: 'member' },
+      },
     })
     disposers.push(() => rt.dispose())
     const out = await rt.kernel.runProofScript({

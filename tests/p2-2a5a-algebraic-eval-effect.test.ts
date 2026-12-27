@@ -292,14 +292,24 @@ describe('algebraic_eval: ported compute-expr guards (clean twins reject)', () =
         ...structuredClone(src),
         exchangeId: 'x-replay',
         span: { orderEpochId: EPOCH, startNs: String(end), endNs: String(end + 5n) },
-        response: { kind: 'whole', outcome: { kind: 'auth_denied' }, text: 'login required', locations: [] },
+        response: {
+          kind: 'whole',
+          outcome: { kind: 'auth_denied' },
+          text: 'login required',
+          locations: [],
+        },
       }
       b.input.actorBoundary = {
         actor: 'privileged',
         lowerReplay: { kind: 'observed', privilege: 'low', arm: replay },
       }
       rejects(b, 'privileged_actor_arithmetic_only', 'causal_boundary_uncontrolled')
-      replay.response = { kind: 'whole', outcome: { kind: 'ok' }, text: `<p>${b.answers[1]}</p>`, locations: [] }
+      replay.response = {
+        kind: 'whole',
+        outcome: { kind: 'ok' },
+        text: `<p>${b.answers[1]}</p>`,
+        locations: [],
+      }
       assert.equal(reasonOf(run(b)), 'confirmed')
     })
   }
@@ -430,7 +440,12 @@ describe('algebraic_eval: a delayed physical-sensor sink fails closed', () => {
     }
     b.input.challenges.forEach((c, k) => {
       for (const a of [obs(c.delivery), obs((c.separatorTwin as { delivery: Delivery }).delivery)])
-        a.response = { kind: 'whole', outcome: { kind: 'ok' }, text: '{"queued":true}', locations: [] }
+        a.response = {
+          kind: 'whole',
+          outcome: { kind: 'ok' },
+          text: '{"queued":true}',
+          locations: [],
+        }
       const sent = BigInt(req(c.delivery).span.startNs)
       const sepEnd = BigInt(obs((c.separatorTwin as { delivery: Delivery }).delivery).span.endNs)
       const badEnd = BigInt(obs((c.malformedTwin as { delivery: Delivery }).delivery).span.endNs)
@@ -532,7 +547,12 @@ function serve(b: Built, app: (slot: string) => string): void {
     const a = req(d)
     const r = a.request as Extract<Arm['request'], { kind: 'decoded' }>
     const slot = r.leaves.find(l => l.path === SLOT)!.value
-    a.response = { kind: 'whole', outcome: { kind: 'ok' }, text: `<p>${app(slot)}</p>`, locations: [] }
+    a.response = {
+      kind: 'whole',
+      outcome: { kind: 'ok' },
+      text: `<p>${app(slot)}</p>`,
+      locations: [],
+    }
   }
 }
 /** The answer of the round's challenge whose bare `left + separator + right` the slot carries, else `null`. */

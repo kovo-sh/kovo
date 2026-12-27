@@ -16,7 +16,7 @@
  * {@link evalResponseOutcomeOf} is the one fold from a recorded response to the effect's closed outcome allowlist.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
-import { authDenialOf } from '../../../protocol/wire-outcome.ts'
+import { authDenialOf, methodRewritingRedirectStatus } from '../../../protocol/wire-outcome.ts'
 import { rawExpressionEchoExplainsOutput } from '../../support/compute-expr-wire.ts'
 import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull, wireHeaderValues } from '../../wire-leaves.ts'
@@ -62,14 +62,16 @@ export function evalResponseOutcomeOf(ex: OutcomeExchange): {
   const sealed = (outcome: EvalOutcome) => ({ outcome, locations })
   if (outcomeIsOk(o)) return sealed({ kind: 'ok' })
   if (authDenialOf(o).kind === 'denied') return sealed({ kind: 'auth_denied' })
-  if (o.kind === 'not_found' && o.status === 404)
+  // A wire `not_found` that is not `gone` is exactly a 404 (a 2xx envelope reading has source `envelope`).
+  if (o.kind === 'not_found' && !o.gone && o.source === 'wire')
     return sealed({ kind: 'not_found_body', status: 404 })
-  if (o.kind === 'redirect' && (o.status === 302 || o.status === 303)) {
+  const status = methodRewritingRedirectStatus(o)
+  if (status !== null) {
     const at = singleLocationOf(locations)
     if (at !== null)
       return sealed({
         kind: 'redirect_location',
-        status: o.status,
+        status,
         rawLocation: at.raw,
         decodedLocation: at.decoded,
       })

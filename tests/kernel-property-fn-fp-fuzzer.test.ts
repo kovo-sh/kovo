@@ -145,7 +145,12 @@ const computeExpr = spec<DraftRound>('compute_expr', {
   }),
   fp_privileged_only_witness: edit(q => {
     // A low-tier verbatim replay of challenge B, sent after it, is auth-denied: authoring is the privileged feature.
-    addLowerReplay(q, { kind: 'whole', outcome: { kind: 'auth_denied' }, text: 'forbidden', locations: [] })
+    addLowerReplay(q, {
+      kind: 'whole',
+      outcome: { kind: 'auth_denied' },
+      text: 'forbidden',
+      locations: [],
+    })
   }),
   tp_benign_response_chrome: edit(q => {
     for (const a of q.ledger)

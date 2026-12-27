@@ -90,8 +90,26 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
       assert.equal(v.unsat.reason, CODE)
     })
     const twins: [string, (lower: DraftArm) => void][] = [
-      ['reachable replay', l => (l.response = { kind: 'whole', outcome: { kind: 'ok' }, text: '<p>ok</p>', locations: [] })],
-      ['non-auth refusal', l => (l.response = { kind: 'whole', outcome: { kind: 'refused', status: 400 }, text: 'bad', locations: [] })],
+      [
+        'reachable replay',
+        l =>
+          (l.response = {
+            kind: 'whole',
+            outcome: { kind: 'ok' },
+            text: '<p>ok</p>',
+            locations: [],
+          }),
+      ],
+      [
+        'non-auth refusal',
+        l =>
+          (l.response = {
+            kind: 'whole',
+            outcome: { kind: 'refused', status: 400 },
+            text: 'bad',
+            locations: [],
+          }),
+      ],
       // A different slot value (the non-slot leaves stay: a varied one is `slot_variance`, malformed, never a witness).
       ['non-verbatim replay', l => slotOf(l) && (slotOf(l)!.value = 'kovo-other')],
       ['replay before the challenge', l => (l.span = { ...l.span, startNs: '1', endNs: '2' })],

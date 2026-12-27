@@ -27,7 +27,11 @@ export function respond(arm: DraftArm, { status, location, body = '' }: PlaneRep
     responseHeaders,
     responseBody: body,
   })
-  arm.response = structuredClone({ kind: 'whole' as const, ...folded, text: body }) as DraftArm['response']
+  arm.response = structuredClone({
+    kind: 'whole' as const,
+    ...folded,
+    text: body,
+  }) as DraftArm['response']
 }
 
 export type Plane = 'location_302' | 'location_303' | 'body_404'

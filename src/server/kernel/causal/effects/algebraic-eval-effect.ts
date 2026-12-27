@@ -416,7 +416,9 @@ function outcomeFault<C extends EvalOutcomeRejectCode | 'probe_not_ok'>(
 function samePlane(a: EvalArm, b: EvalArm): boolean {
   if (a.response.kind !== 'whole' || b.response.kind !== 'whole') return false
   const [x, y] = [a.response.outcome, b.response.outcome]
-  return x.kind === y.kind && ('status' in x ? x.status : null) === ('status' in y ? y.status : null)
+  return (
+    x.kind === y.kind && ('status' in x ? x.status : null) === ('status' in y ? y.status : null)
+  )
 }
 /** A non-2xx plane shows the inert slot value verbatim (a `2xx` body needs no echo). */
 const inertlyShown = (a: EvalArm, value: string): boolean =>
