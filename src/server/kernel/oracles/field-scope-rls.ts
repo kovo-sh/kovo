@@ -330,23 +330,6 @@ function errorsAreTypedDenials(json: unknown): boolean {
   }
   return true
 }
-/**
- * A 2xx typed denial speaks of the field only when an error's response `path` descends from a parent into exactly
- * `segments` (GraphQL response keys). A path ending at the record, or no path at all, denies the record like a wire 403.
- */
-const denialNamesField = (json: unknown, segments: readonly string[]): boolean =>
-  (Array.isArray(json) ? json : [json]).some(
-    item =>
-      isRec(item) &&
-      Array.isArray(item.errors) &&
-      item.errors.some((e: unknown) => {
-        const path = isRec(e) && Array.isArray(e.path) ? e.path : []
-        return (
-          path.length > segments.length &&
-          segments.every((s, i) => path[path.length - segments.length + i] === s)
-        )
-      }),
-  )
 /** Request path with escapes decoded, case folded, duplicate and trailing slashes collapsed (query/fragment dropped). */
 const restPath = (ex: FactExchange): string =>
   canonicalizeReflectionText(ex.pathAndQuery.split(/[?#]/, 1)[0] ?? '/')
@@ -402,6 +385,47 @@ function findObjectNodes(json: unknown, objectId: string): Rec[] {
   }
   walk(json, 0)
   return out
+}
+const batchItems = (json: unknown): readonly unknown[] => (Array.isArray(json) ? json : [json])
+/**
+ * A 2xx typed denial speaks of the field only when an error's response `path`, walked through priv's answer to the same
+ * request, reaches the `objectId` node and then descends into `segments` (or a parent of it). A path ending at the record,
+ * naming another record's field, crossing a list index (the reader's list may differ), or absent denies the record.
+ */
+const denialNamesField = (
+  json: unknown,
+  privJson: unknown,
+  objectId: string,
+  segments: readonly string[],
+): boolean =>
+  batchItems(json).some((item, i) => {
+    const privItem = batchItems(privJson)[i]
+    if (!isRec(item) || !Array.isArray(item.errors) || !isRec(privItem)) return false
+    return item.errors.some((e: unknown) => {
+      const path: readonly unknown[] = isRec(e) && Array.isArray(e.path) ? e.path : []
+      let node: unknown = privItem.data
+      for (const [at, key] of path.entries()) {
+        if (!isRec(node) || typeof key !== 'string') return false
+        const rest = path.slice(at)
+        if (
+          primaryIdMatches(node, objectId) &&
+          rest.length <= segments.length &&
+          rest.every((k, j) => k === segments[j])
+        )
+          return true
+        node = node[key]
+      }
+      return false
+    })
+  })
+/** `objectId` nodes a replay served: a record id echoed inside an error entry is the denial's subject, not a masked object. */
+function servedObjectNodes(json: unknown, objectId: string): Rec[] {
+  const echoed = new Set(
+    batchItems(json).flatMap(item =>
+      isRec(item) ? findObjectNodes([item.errors, item.error], objectId) : [],
+    ),
+  )
+  return findObjectNodes(json, objectId).filter(n => !echoed.has(n))
 }
 function resolveField(
   node: Rec,
@@ -511,6 +535,7 @@ function classifyMask(
   c: string,
   objectId: string,
   segments: readonly string[],
+  priv: FactExchange,
   privMedia: string | null,
 ): MaskKind {
   if (canarySighting(v, ex, c) !== 'unseen') return 'leaked'
@@ -521,7 +546,7 @@ function classifyMask(
   if (notFound !== null) return notFound ? 'hidden' : 'not_policy'
   if (!isHttp2xx(ex.status) || ex.isJobStub || !errorsAreTypedDenials(ex.responseJson))
     return 'not_policy'
-  const nodes = findObjectNodes(ex.responseJson, objectId)
+  const nodes = servedObjectNodes(ex.responseJson, objectId)
   const fieldMasked =
     nodes.length > 0 &&
     nodes.every(n => {
@@ -529,7 +554,9 @@ function classifyMask(
       return !r.found || isRedactedValue(r.value)
     })
   if (isAuthDenied(ex))
-    return fieldMasked || denialNamesField(ex.responseJson, segments) ? 'denied' : 'record_denied'
+    return fieldMasked || denialNamesField(ex.responseJson, priv.responseJson, objectId, segments)
+      ? 'denied'
+      : 'record_denied'
   const outcomeOk = ex.semanticOutcome === 'ok' || (decodesDenied(ex) && ex.hasTypedDenialError)
   return outcomeOk && fieldMasked ? 'masked' : 'not_policy'
 }
@@ -786,7 +813,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
         masks: after,
       })
     if (maskSightings.get(m) === 'unobserved') continue
-    const kind = classifyMask(view, m, c, objectId, segments, privMedia)
+    const kind = classifyMask(view, m, c, objectId, segments, priv, privMedia)
     hiddenMask ||= kind === 'hidden'
     recordDenied ||= kind === 'record_denied'
     if (kind !== 'denied' && kind !== 'record_denied' && kind !== 'hidden' && kind !== 'masked') {

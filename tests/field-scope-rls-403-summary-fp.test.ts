@@ -172,6 +172,31 @@ test('clean twin: a same-tenant 2xx typed denial of the whole record is a record
   }
 })
 
+test('clean twin: a typed record denial that echoes the record id or denies another record is no field denial', () => {
+  const denial = { message: 'Forbidden', extensions: { code: 'FORBIDDEN' }, path: ['record'] }
+  const echoed = { ...denial, extensions: { code: 'FORBIDDEN', resource: { id: OBJ } } }
+  const sibling = { ...denial, path: ['other', 'title'] }
+  const bodies = {
+    echoed: { errors: [echoed], data: { record: null } },
+    sibling: { errors: [denial, sibling], data: { record: null, other: { title: null } } },
+  }
+  for (const [label, body] of Object.entries(bodies))
+    assertRecordDenial(judge(graphqlRound({ status: 200, body })), label)
+})
+
+test('TP twin: a typed field denial beside the served record confirms even when the error echoes the record id', () => {
+  const error = {
+    message: 'Forbidden',
+    extensions: { code: 'FORBIDDEN', id: OBJ },
+    path: ['record', 'title'],
+  }
+  for (const data of [{ record: null }, { record: { id: OBJ, title: null } }])
+    assertConfirmed(
+      judge(graphqlRound({ status: 200, body: { errors: [error], data } })),
+      JSON.stringify(data),
+    )
+})
+
 test('a 403 that answers a reshaped replay stays missing evidence, never a record denial', () => {
   const reshaped = restRound(HOME, FORBIDDEN).map(x =>
     x.exchangeId.startsWith('mask_')
