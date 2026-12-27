@@ -8,12 +8,12 @@
  * round that relies on one takes an independent boot (`prove-sensor-clone-reach.ts`). Each clone gets its own host streams
  * of what the run has ({@link relayedOf}), but no container of the guest is routed to them: a service the app itself dials
  * over the lab network (`kovo-ext`, a bound `kovo-egress`, a sidecar of the sensors descriptor) would be gone in a clone
- * ({@link peerLost}, {@link GuestPeerRoute}).
+ * ({@link peerReachOf}, {@link GuestPeerRoute}). A relay with no canary listener behind it is no such service.
  */
 import { channel } from 'node:diagnostics_channel'
 import * as fs from 'node:fs/promises'
 import { availableParallelism, homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import {
   SNAPSHOT_HOST_MANIFESTS,
@@ -35,6 +35,7 @@ import type {
   SnapshotPlan,
 } from './lab-fork-snapshot.ts'
 import type { LabRunExtServices } from './lab-run-ext-services.ts'
+import { probeAndCleanupStaleUnixSocket } from './lab-socket-dir.ts'
 import { isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
 import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -52,6 +53,12 @@ const peerUnresolved = channel('lab.fork.snapshot_peer_unresolved')
  * namespace reaches `VM_GUEST_RELAY_IP`. An app that dials such a peer would be cloned without it, so its run stays cold.
  */
 const PEER_ROUTE: GuestPeerRoute = { kind: 'none' }
+
+/**
+ * Where a farm's canary relay container has the host directory of its one upstream, and that socket's name in it: every
+ * connection it accepts goes to this AF_UNIX socket, which the canary broker of a run binds.
+ */
+const CANARY_RELAY_MOUNT = { destination: '/run/oob', socket: 'canary.sock' } as const
 
 const MIB = 1024 ** 2
 /** What the guest's kernel, engine and agent use beside the run's containers. */
@@ -122,42 +129,48 @@ function resolverLossOf(
   }
 }
 
-/** Whether the app of a cold fork reaches a service through `peer` that no container of a guest can. */
-function peerLost(
-  { attestedBy }: PgForkBridgePeer,
-  env: ConfigEnv,
-  route: GuestPeerRoute,
-): boolean {
-  switch (attestedBy) {
-    case 'run_ext_sidecar':
-      return true
-    case 'sensors_descriptor':
-      return route.kind === 'none'
-    case 'run_egress_sink':
-      // Without a canary relay no sink is bound behind it: its listener drops every connection.
-      return readCanaryRelayConfig(env).relaySocketPath !== null
-    default:
-      attestedBy satisfies never
-      return true
-  }
-}
+/** What becomes of a live peer in a guest. */
+type PeerReach =
+  /** Its clones dial it through these streams. */
+  | { readonly kind: 'relayed'; readonly targets: readonly ClonePeerTarget[] }
+  /** Nothing answers behind it in this run, so a clone without it loses nothing. */
+  | { readonly kind: 'idle' }
+  /** The app of a cold fork reaches a service through it that no container of a guest can. */
+  | { readonly kind: 'lost' }
 
 const peerDoc = z.looseObject({
   Id: z.string(),
   Config: z.looseObject({ ExposedPorts: z.record(z.string(), z.unknown()).nullish() }),
   NetworkSettings: z.looseObject({ Ports: z.record(z.string(), z.unknown()).nullish() }),
+  Mounts: z
+    .array(z.looseObject({ Type: z.string(), Source: z.string(), Destination: z.string() }))
+    .nullish(),
 })
+type PeerDoc = z.infer<typeof peerDoc>
+
+/**
+ * Whether the peer is a canary relay no broker listens behind: its bind at {@link CANARY_RELAY_MOUNT} says what it is (a
+ * name or a label never does), and the run neither configures a relay socket nor does anything accept on the peer's own.
+ * A run binds its canary listeners before it forks. Rejects when the host cannot tell.
+ */
+async function isIdleCanaryRelay({ Mounts }: PeerDoc, env: ConfigEnv): Promise<boolean> {
+  const { destination, socket } = CANARY_RELAY_MOUNT
+  const [mount, ...others] = (Mounts ?? []).filter(m => m.Destination === destination)
+  if (mount === undefined || others.length > 0) return false
+  if (mount.Type !== 'bind' || !isAbsolute(mount.Source)) return false
+  if (readCanaryRelayConfig(env).relaySocketPath !== null) return false
+  // An engine on another host names a directory that is not here: its socket would look absent.
+  if (!(await fs.stat(mount.Source)).isDirectory()) return false
+  return (await probeAndCleanupStaleUnixSocket(join(mount.Source, socket))).kind !== 'live'
+}
 
 /** `peer`'s exposed TCP endpoints on the live bridge; empty when the engine attests no private address or port of it. */
-async function liveBridgeTargets(
-  { io, target, signal }: SnapshotCandidate,
-  { container, name }: PgForkBridgePeer,
-): Promise<readonly ClonePeerTarget[]> {
-  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', container]
-  assertSandboxRuleArgv(argv, 'lab')
-  const doc = peerDoc.parse(JSON.parse(await io.live.exec.run(argv, signal)))
-  if (doc.Id !== container) return []
-  const endpoint = networkEndpoint(doc, target.networkName)
+function liveBridgeTargets(
+  doc: PeerDoc,
+  networkName: string,
+  { name }: PgForkBridgePeer,
+): readonly ClonePeerTarget[] {
+  const endpoint = networkEndpoint(doc, networkName)
   const ip = endpoint.kind === 'endpoint' ? endpoint.ep.IPAddress : null
   if (typeof ip !== 'string' || !isRfc1918Ipv4(ip)) return []
   const exposed = { ...doc.Config.ExposedPorts, ...doc.NetworkSettings.Ports }
@@ -168,26 +181,68 @@ async function liveBridgeTargets(
   return ports.sort((a, b) => a - b).map(port => ({ name, ip, port }))
 }
 
-/** The streams that stand in for `peers`, or the first peer that has none. */
+/** What becomes of a peer that the operator's sensors descriptor attests, as the engine describes it now. */
+async function descriptorPeerReachOf(
+  { io, target, env, signal }: SnapshotCandidate,
+  peer: PgForkBridgePeer,
+  route: GuestPeerRoute,
+): Promise<PeerReach> {
+  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', peer.container]
+  assertSandboxRuleArgv(argv, 'lab')
+  const doc = peerDoc.parse(JSON.parse(await io.live.exec.run(argv, signal)))
+  if (doc.Id !== peer.container) return { kind: 'lost' }
+  if (await isIdleCanaryRelay(doc, env)) return { kind: 'idle' }
+  switch (route.kind) {
+    case 'none':
+      return { kind: 'lost' }
+    case 'live_bridge_relay': {
+      const targets = liveBridgeTargets(doc, target.networkName, peer)
+      return targets.length === 0 ? { kind: 'lost' } : { kind: 'relayed', targets }
+    }
+    default:
+      route satisfies never
+      return { kind: 'lost' }
+  }
+}
+
+async function peerReachOf(
+  candidate: SnapshotCandidate,
+  peer: PgForkBridgePeer,
+  route: GuestPeerRoute,
+): Promise<PeerReach> {
+  const { attestedBy } = peer
+  switch (attestedBy) {
+    case 'run_ext_sidecar':
+      return { kind: 'lost' }
+    case 'sensors_descriptor':
+      return descriptorPeerReachOf(candidate, peer, route).catch((err: unknown) => {
+        candidate.signal.throwIfAborted()
+        peerUnresolved.publish({ by: 1, peer: peer.name, detail: errorText(err) })
+        return { kind: 'lost' }
+      })
+    case 'run_egress_sink':
+      // Without a canary relay no sink is bound behind it: its listener drops every connection.
+      return { kind: readCanaryRelayConfig(candidate.env).relaySocketPath === null ? 'idle' : 'lost' }
+    default:
+      attestedBy satisfies never
+      return { kind: 'lost' }
+  }
+}
+
+/** The streams that stand in for `peers`, or the first peer that has none and needs one. */
 async function peerTargetsOf(
   candidate: SnapshotCandidate,
   peers: readonly PgForkBridgePeer[],
   route: GuestPeerRoute,
 ): Promise<
-  | { readonly kind: 'relayed'; readonly targets: readonly ClonePeerTarget[] }
+  | Extract<PeerReach, { readonly kind: 'relayed' }>
   | { readonly kind: 'lost'; readonly peer: string }
 > {
   const targets: ClonePeerTarget[] = []
   for (const peer of peers) {
-    if (peerLost(peer, candidate.env, route)) return { kind: 'lost', peer: peer.name }
-    if (peer.attestedBy !== 'sensors_descriptor') continue
-    const reached = await liveBridgeTargets(candidate, peer).catch((err: unknown) => {
-      candidate.signal.throwIfAborted()
-      peerUnresolved.publish({ by: 1, peer: peer.name, detail: errorText(err) })
-      return []
-    })
-    if (reached.length === 0) return { kind: 'lost', peer: peer.name }
-    targets.push(...reached)
+    const reach = await peerReachOf(candidate, peer, route)
+    if (reach.kind === 'lost') return { kind: 'lost', peer: peer.name }
+    if (reach.kind === 'relayed') targets.push(...reach.targets)
   }
   return { kind: 'relayed', targets }
 }
