@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   denialOutcomeOf,
   isSameObjectDenial,
@@ -108,7 +109,12 @@ test('TP-1: the probed-object RPC 403 after an unrelated 403 is kept; the cross-
     row('GET', '/api/docs/target-1', 'member_a_token', 403),
     row('GET', '/api/docs/target-1', 'owner_a', 200),
   ]
-  const facts = observedDenialIndexOf({ rows, routes: ROUTES, personas: PERSONAS })(lead)
+  const facts = observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
+    rows,
+    routes: ROUTES,
+    personas: PERSONAS,
+  })(lead)
   assert.deepEqual(
     facts.map(f => `${f.routeTemplate} ${f.refused.persona.handle} ${f.refused.path}`),
     [
@@ -160,7 +166,12 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, h, 200),
     row('GET', '/api/docs/target-1', h, 200),
   ])
-  const open = observedDenialIndexOf({ rows: served, routes: ROUTES, personas: PERSONAS })(lead)
+  const open = observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
+    rows: served,
+    routes: ROUTES,
+    personas: PERSONAS,
+  })(lead)
   assert.deepEqual(open, [], 'no refusal recorded: nothing fabricated')
   assert.ok(!projectDefenseCaseFile(docOf(open)).includes('observed denials'))
 
@@ -170,7 +181,12 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_b', 403),
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_a', 200),
   ]
-  const facts = observedDenialIndexOf({ rows: nonPeer, routes: ROUTES, personas: PERSONAS })(lead)
+  const facts = observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
+    rows: nonPeer,
+    routes: ROUTES,
+    personas: PERSONAS,
+  })(lead)
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
   const shown = docOf(facts)
   assert.equal(
@@ -187,7 +203,12 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'owner_a', 403),
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_b', 200),
   ]
-  const up = observedDenialIndexOf({ rows: superior, routes: ROUTES, personas: PERSONAS })(lead)
+  const up = observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
+    rows: superior,
+    routes: ROUTES,
+    personas: PERSONAS,
+  })(lead)
   assert.deepEqual(
     docOf(up).observedDenials.map(d => d.refusedParty),
     ['peer'],
@@ -215,8 +236,8 @@ test('a sibling denial reads the canonical wire outcome: 401 / 403 refused, 404 
   const pairs = (refused: number, served: number): boolean =>
     isSameObjectDenial(
       '/items/{id}',
-      { path: '/items/7', status: refused, universe: { kind: 'unattested' } },
-      { path: '/items/7', status: served, universe: { kind: 'unattested' } },
+      { path: '/items/7', status: refused },
+      { path: '/items/7', status: served },
     )
   assert.equal(pairs(403, 200), true)
   assert.equal(pairs(404, 204), true)

@@ -165,6 +165,7 @@ const SEAM_COUNTERS = [
   'policy.review.candidates_argued',
   'policy.review.witnesses_settled',
   'policy.review.observed_denials',
+  'policy.review.actor_identity_reads',
   'policy.review.excluded.already_acquitted',
   'policy.review.excluded.unwitnessed_source_only',
   'policy.review.pollution_fork_scoped',

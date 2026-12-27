@@ -18,6 +18,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { templateIdOf, type CheckedOutForkEntropy } from '../../core/ports/fork-entropy.ts'
 import type { ForkHopSession, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
+import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
 import type {
@@ -27,6 +28,7 @@ import type {
   ProveRoleWitnessPort,
 } from './prove-host-ports.ts'
 import type { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveTwinRun, ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 
 /** The fork role one `kovo.prove({ twins })` twin rides: a race burst / serial twin, or a prerequisite sibling. */
@@ -145,10 +147,44 @@ export const UNREAD_FORK_SESSION: ForkHopSession = Object.freeze({
   reason: 'channel_unread',
 })
 
+/** Every row of every database of one fork (by database, then row key), or why the host could not read them all. */
+export type ForkRows =
+  | {
+      readonly kind: 'read'
+      readonly rows: ReadonlyMap<string, readonly [number, DbRowObservation]>
+    }
+  | { readonly kind: 'unread'; readonly reason: string }
+
+/** One run of a twin's setup: what it returned, what it sent, and the fork's rows right before it. */
+export interface TwinSetupRun {
+  readonly value: unknown
+  readonly recorded: readonly RecordedProveExchange[]
+  readonly before: ForkRows
+}
+
+/**
+ * The twins a met race runs as, derived from its burst pass: `race_2` = the burst and one serial twin, `race_mutual_3` =
+ * the burst and both serial orders (two distinct operations that may exclude each other).
+ */
+export type RaceTwinPlan = 'race_2' | 'race_mutual_3'
+
+/** One running pass of a race replay, wholly on its own fork. */
+export interface RaceTwinPass {
+  readonly index: number
+  readonly universe: ProveTwinUniverse
+  /** The snapshot port over the pass's own fork (`runTwinForks`). */
+  readonly db: ProveDbSnapshotPort
+  /** The fork's rows at its checkout, before the script started. */
+  readonly checkout: ForkRows
+  /** The last setup the pass's script ran (`null`: none completed yet); the pass's twin starts from it. */
+  setup: TwinSetupRun | null
+}
+
 /**
  * The round's whole-round race replay. `demanded`: a race was met on the round's own fork after it had sent requests, so
  * the runner replays the round. `replaying`: this round is that replay; its script runs once per race twin
- * (`prove-twin-race.ts` `runRaceTwinPasses`), `pass` is the running one (`null`: between passes) and `runs` the twins so far.
+ * (`prove-twin-race.ts` `runRaceTwinPasses`), `pass` is the running one (`null`: between passes), `runs` the twins so far
+ * and `plan` the twins the burst pass called for (`null` until that pass ended).
  * `off_target`: live twins of a forkable target are running, so no hop of theirs may reach that target's own origin.
  */
 export type RaceTwinReplay =
@@ -157,13 +193,9 @@ export type RaceTwinReplay =
   | { readonly kind: 'off_target' }
   | {
       readonly kind: 'replaying'
-      pass: {
-        readonly index: number
-        readonly universe: ProveTwinUniverse
-        /** The snapshot port over the pass's own fork (`runTwinForks`). */
-        readonly db: ProveDbSnapshotPort
-      } | null
+      pass: RaceTwinPass | null
       readonly runs: ProveTwinRun[]
+      plan: RaceTwinPlan | null
     }
 
 /**

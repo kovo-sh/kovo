@@ -3,8 +3,9 @@
  * again on unchanged evidence when the run is resumed (each further draw could only fish for a conviction).
  *
  * The key is a pure function of the pinned intake commit, the operation, the reviewed question and the case's own
- * evidence: the ids of its sealed witnesses and the sibling denials its case file shows. It never covers the packet hash,
- * whose label order and neutral tokens are fresh host draws. A new commit, witness or shown denial is a new key and earns
+ * evidence: the ids of its sealed witnesses and the sibling facts its case file shows (`shownDenialKeysOf`: denials, and
+ * actor identity reads with a digest of what each answered). It never covers the packet hash,
+ * whose label order and neutral tokens are fresh host draws. A new commit, witness, shown denial or identity answer is a new key and earns
  * its own review; a denial the case file leaves out (another object, a repeat of a shown one) changes nothing. No other
  * abstain (insufficient evidence, an unverified span, a failed conversation) carries a key, and a lead the operator asked
  * to re-verify is always argued again.

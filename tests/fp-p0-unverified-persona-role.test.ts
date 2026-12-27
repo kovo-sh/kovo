@@ -130,6 +130,7 @@ function capsule(actor: KisPersona, extra: readonly KisFact[] = []): KernelInput
 
 /** The sibling update refused `who` (403) the runbook the owner was served. */
 const updateRefused = (who: KisPersona): ObservedDenialFact => ({
+  kind: 'object_denial',
   method: 'PUT',
   routeTemplate: TEMPLATE,
   refused: { persona: who, path: RUNBOOK, status: 403, universe: { kind: 'unattested' } },

@@ -209,6 +209,16 @@ describe('every taught Wave-0 script', () => {
       assert.deepEqual(strictTypeDiagnostics(script), [])
     })
 
+  it('kovo.control callbacks take the setup value, named or not, or nothing', () => {
+    const script = `const alice = kovo.user('alice')
+      await kovo.setup(async () => ({ id: 'i1' }))
+      await kovo.control(made => alice.fetch('/api/items/' + made.id))
+      await kovo.control('named', made => alice.fetch('/api/items/' + made.id))
+      await kovo.control('bare', () => alice.fetch('/api/items/i1'))
+      await kovo.probe(made => alice.fetch('/api/items/' + made.id), { observe: made => alice.fetch('/' + made.id) })`
+    assert.deepEqual(strictTypeDiagnostics(script), [])
+  })
+
   it('the type check is not vacuous', () => {
     const typo = strictTypeDiagnostics('await kovo.probee(() => kovo.users.anon.fetch("/x"))')
     assert.ok(

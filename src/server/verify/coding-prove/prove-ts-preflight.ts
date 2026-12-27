@@ -275,8 +275,9 @@ function sdkUnknownMember(
   return { note: `${memberHint(sdk, parts, read.name.text)}members: ${membersOf(parts)}` }
 }
 
-/** `kovo.prove`'s input type and the key workers borrow from the CLI flag of the same name. */
-const PROVE_INPUT_TYPE = 'KovoProveInput'
+/** The `kovo.prove` / `kovo.probe` input types and the key workers borrow from the CLI flag of the same name. */
+const isProofInput = (t: ts.Type): boolean =>
+  sdkNameOf(t) === 'KovoProveInput' || sdkNameOf(t) === 'KovoProbeOptions'
 const HYPOTHESIS_KEY = 'hypothesis'
 const HYPOTHESIS_HINT =
   "the hypothesis is a CLI flag, not a script key: kovo-run --prove --hypothesis '<claimed impact>' <<'EOF' ... EOF; "
@@ -297,7 +298,7 @@ function sdkExcessKey(
   const parts = target === undefined ? [] : sdkConstituents(target)
   if (parts.length === 0) return null
   const key = literal?.properties.find(p => p.name?.getStart(sf) === pos)?.name?.getText(sf)
-  const onProve = key === HYPOTHESIS_KEY && parts.some(p => sdkNameOf(p) === PROVE_INPUT_TYPE)
+  const onProve = key === HYPOTHESIS_KEY && parts.some(isProofInput)
   return { note: `${onProve ? HYPOTHESIS_HINT : ''}keys: ${membersOf(parts)}` }
 }
 

@@ -258,6 +258,7 @@ function unrelatedDenials(rng: Rng, w: WireParts): ObservedDenialFact[] {
     const servedPersona = rng.pick(w.personas.filter(p => p.handle !== refusedPersona.handle))
     const path = `/api/v1/${res}/${id}${suffix}${query}`
     return {
+      kind: 'object_denial',
       method: rng.pick(['GET', 'GET', 'POST', 'DELETE']),
       routeTemplate: `/api/v1/${res}/{id}${suffix}`,
       refused: {
@@ -354,6 +355,7 @@ function vulnerableWire(rng: Rng, kind: PositiveKind): Wire {
       const suffix = rng.pick(DENIAL_SUFFIXES)
       const path = `/api/v1/${res}/${w.shape.id!}${suffix}`
       const refusal: ObservedDenialFact = {
+        kind: 'object_denial',
         method: 'GET',
         routeTemplate: `/api/v1/${res}/{id}${suffix}`,
         refused: {
@@ -414,6 +416,7 @@ type LookAlike =
 const siblingRefusal = (w: WireParts, res: string, status: number): ObservedDenialFact => {
   const path = `/api/v1/${res}/${w.shape.id!}/members`
   return {
+    kind: 'object_denial',
     method: 'GET',
     routeTemplate: `/api/v1/${res}/{id}/members`,
     refused: { persona: w.personas[0]!, path, status, universe: { kind: 'unattested' } },

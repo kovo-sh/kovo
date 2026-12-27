@@ -164,6 +164,8 @@ async function listenCards(t: TestContext, kind: Card, nth: number) {
       if (req.url === '/') return send(200, { page: 'home' })
       if (req.method === 'POST' && req.url === '/cards')
         return send(201, { id: issue(), currency: 'USD' })
+      if (req.url === '/cards/newest')
+        return send(200, db.prepare('SELECT id FROM cards ORDER BY rowid DESC LIMIT 1').get())
       const [, , segment = '', action] = (req.url ?? '/').split('/')
       const id = segment === 'spend' ? String(JSON.parse(body).card) : decodeURIComponent(segment)
       const seen = cardOf(id)
@@ -238,6 +240,17 @@ const MET_RACE = `
     after: c => kovo.http('member', '/cards/' + c.id),
   })`
 
+/** The script made another random-id card first: it differs on every fork, and is no part of the raced state. */
+const SIDE_CARD = MET_RACE.replace(
+  "await kovo.http('member', '/')",
+  "await kovo.http('member', 'POST /cards', { json: {} })",
+)
+/** The script made the raced card before its setup, which only looks it up. */
+const EARLIER_CARD = SIDE_CARD.replace(
+  "setup: () => kovo.http('member', 'POST /cards', { json: {} })",
+  "setup: () => kovo.http('member', '/cards/newest')",
+)
+
 describe('own-object twins end to end', () => {
   const cases = [
     { race: 'twins', kind: 'check_then_act', db: 'fork_db', reason: null },
@@ -253,7 +266,12 @@ describe('own-object twins end to end', () => {
       db: 'no_fork_db',
       reason: 'twin_state_unbound',
     },
+    { race: 'side_card', kind: 'check_then_act', db: 'fork_db', reason: null },
+    { race: 'side_card', kind: 'atomic', db: 'fork_db', reason: 'burst_conserved' },
+    { race: 'earlier_card', kind: 'check_then_act', db: 'fork_db', reason: null },
+    { race: 'earlier_card', kind: 'atomic', db: 'fork_db', reason: 'burst_conserved' },
   ] as const
+  const scripts = { met_mid_round: MET_RACE, side_card: SIDE_CARD, earlier_card: EARLIER_CARD }
   for (const { race, kind, db, reason } of cases)
     it(`a random-id card (${race}, ${kind}, ${db})`, async t => {
       const live = await listenCards(t, kind, 0)
@@ -268,9 +286,9 @@ describe('own-object twins end to end', () => {
       const out = await rt.kernel.runProofScript({
         oracle: 'economic_conservation',
         script:
-          race === 'met_mid_round'
-            ? MET_RACE
-            : scriptOf(kind === 'reserved_id' ? SPEND_BY_BODY : SPEND),
+          race === 'twins'
+            ? scriptOf(kind === 'reserved_id' ? SPEND_BY_BODY : SPEND)
+            : scripts[race],
       })
       const dump = JSON.stringify(out)
       if (reason === null) assert.equal(out.confirmed, true, dump)

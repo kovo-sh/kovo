@@ -4,9 +4,10 @@
  * (`thin-wire-effect.ts`), which settles Tier 2.
  *
  * Whatever has no host-sealed effect is excluded before a brief is built (`unwitnessed_source_only`): a sealed lead that
- * was only `served`, one of a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), one
- * whose run changed a grant, a role or the state under test (its effect proves nothing), a sink claim whose probe reached
- * its handler and was answered without a `2xx` (`wireReachabilityOf`), and every `kovo-board lead` post.
+ * was only `served`, one of a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), a
+ * sink claim whose probe reached its handler and was answered without a `2xx` (`wireReachabilityOf`), and every
+ * `kovo-board lead` post. A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
+ * that change may have reached: a lead with no other witness is excluded as `state_pollution`.
  * A publicly served object and a sensor-confirmed no-op are refused for every review, and a lead with an unreadable
  * witness is never argued.
  *
@@ -21,7 +22,11 @@ import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import {
   defenseCaseDocOf,
@@ -32,6 +37,7 @@ import {
   type DefenseCaseDoc,
   type ObservedDenialFact,
 } from './case-file.ts'
+import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
@@ -122,6 +128,8 @@ export interface SourceOnlyCase {
 export type SourceReviewExclusion =
   /** The host sealed no live effect for it: a board post, or a lead whose recorded wire proves none. */
   | 'unwitnessed_source_only'
+  /** The run changed a grant, a role or the state under test on every universe the lead was witnessed on. */
+  | 'state_pollution'
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
   | 'already_acquitted'
 
@@ -253,12 +261,27 @@ const reachedSinkUnserved = ({ wire, snapshot }: SettledWitness): boolean => {
   return probe !== undefined && wireReachabilityOf(probe).kind === 'sink_reached_non_2xx'
 }
 
-const unwitnessed = (sourceLeadRef: string): ReviewIntake => ({
+const excluded = (sourceLeadRef: string, reason: SourceReviewExclusion): ReviewIntake => ({
   kind: 'excluded',
   sourceLeadRef,
-  reason: 'unwitnessed_source_only',
+  reason,
   absorbed: [],
 })
+
+const probeOf = ({ snapshot }: LeadWitness): KisFact | undefined =>
+  snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+
+/**
+ * Whether what polluted one of `polluted` may have reached `w` too: always, unless each ran its probe on a lab fork that
+ * `w`'s probe is host-attested off (a live-target, unattested or same-fork pollution isolates nothing).
+ */
+function taintedByPolluted(w: LeadWitness, polluted: readonly LeadWitness[]): boolean {
+  const probe = probeOf(w)
+  return polluted.some(p => {
+    const source = probeOf(p)
+    return probe === undefined || source === undefined || !ranOnForeignFork(source, [probe])
+  })
+}
 
 function decideLead(
   input: UnifiedIntakeInput,
@@ -278,35 +301,33 @@ function decideLead(
       denied: probeObjectSiblingDenied(observedDenials, w.snapshot, caseLead),
     }
   }
-  const settled = [settle(own), ...alternates.map(settle)] as const
-  const witness = argumentWitnessOf(settled)
-  // One vetoed witness vetoes the lead: a cleaner attempt on the same operation never argues around it.
-  const [veto] = settled.flatMap(({ wire }) =>
-    wire.kind === 'refused' && vetoesEveryReview(wire.reason) ? [wire] : [],
-  )
+  const settled = [settle(own), ...alternates.map(settle)]
   const refused = (
     refusal: Extract<ThinWireSettlement, { readonly kind: 'refused' }>,
   ): ReviewIntake => ({ kind: 'refused', lead, refusal })
-  if (read.kind === 'partial')
-    return veto === undefined ? { kind: 'snapshot_unresolved', lead } : refused(veto)
+  // One vetoed witness vetoes the lead, whatever fork it ran on: a cleaner attempt never argues around it.
+  const [veto] = settled.flatMap(({ wire }) =>
+    wire.kind === 'refused' && vetoesEveryReview(wire.reason) ? [wire] : [],
+  )
+  if (veto !== undefined) return refused(veto)
+  if (read.kind === 'partial') return { kind: 'snapshot_unresolved', lead }
+  // Pollution stays on the fork it ran on: an attempt it may have reached is never argued, one isolated from it is.
+  const polluted = settled.filter(w => w.pollution !== null)
+  const [first, ...others] = settled.filter(
+    w => w.pollution === null && !taintedByPolluted(w, polluted),
+  )
+  if (first === undefined) return excluded(lead.id, 'state_pollution')
+  const witness = argumentWitnessOf([first, ...others])
   const admitClass = admitClassOf(lead)
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
-  const unproved = (): ReviewIntake => (veto === undefined ? unwitnessed(lead.id) : refused(veto))
-  // One polluted witness keeps the lead out of Tier 2: a cleaner attempt on the same operation never argues around it.
-  if (settled.some(w => w.pollution !== null)) {
-    const obtained = settled.some(
-      ({ wire }) => wire.kind !== 'refused' || wire.reason === 'intervening_state_pollution',
-    )
-    if (obtained || unsettleable || reachedSinkUnserved(witness)) return unproved()
-  }
   const { snapshot, wire: thinWire, caseLead } = witness
   switch (thinWire.kind) {
-    case 'refused': {
-      if (unsettleable || reachedSinkUnserved(witness)) return unproved()
-      return refused(veto ?? thinWire)
-    }
+    case 'refused':
+      return unsettleable || reachedSinkUnserved(witness)
+        ? excluded(lead.id, 'unwitnessed_source_only')
+        : refused(thinWire)
     case 'source_only':
-      return unproved()
+      return excluded(lead.id, 'unwitnessed_source_only')
     case 'live_effect': {
       const oracle = kisOracleIdentityOf(snapshot)
       return {
@@ -344,6 +365,6 @@ export function selectUnifiedReviewCandidates(
 ): readonly ReviewIntake[] {
   return [
     ...input.leads.map(lead => decideLead(input, lead, draw)),
-    ...input.source.boardLeads.map(post => unwitnessed(post.id)),
+    ...input.source.boardLeads.map(post => excluded(post.id, 'unwitnessed_source_only')),
   ]
 }

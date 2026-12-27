@@ -94,6 +94,7 @@ const storedLead: StoredVerificationLead = {
 
 /** The probe actor refused the restricted object on a sibling route another persona was served. */
 const SIBLING_DENIAL: ObservedDenialFact = {
+  kind: 'object_denial',
   method: 'GET',
   routeTemplate: '/api/orgs/{id}/members',
   refused: {

@@ -591,7 +591,8 @@ export const NO_TWIN_DB: ProveDbSnapshotPort = Object.freeze({
 })
 
 /**
- * `kovo.prove({ twins })` custody: the round's one fork scope runs `twin(i, universe)` for each role in order, each on
+ * `kovo.prove({ twins })` custody: the round's one fork scope runs `twin(i, universe)` for each role in order (`roleAt(i)`
+ * is asked once twin `i - 1` ended, so a finished twin may decide the ones after it; `null`: no further twin), each on
  * its own fresh fork of `S_0` (with the snapshot port over that fork's own databases) checked out after the previous twin's fork was disposed (never interleaved). When the
  * target is attested as never forkable (the FIRST checkout is `unforkable` and the lab never served one), every twin runs in order on the live target
  * instead (`live_fresh_state`): the caller then owes the proof that each twin's setup minted state no other twin shares.
@@ -605,7 +606,7 @@ export function runTwinForks<T>(
     'fork' | 'signal' | 'clock' | 'exchanges' | 'explore' | 'round' | 'mints' | 'oobMints'
   >,
   usage: string,
-  roles: readonly TwinForkRole[],
+  roleAt: (i: number) => TwinForkRole | null,
   twin: (i: number, universe: ProveTwinUniverse, db: ProveDbSnapshotPort) => Promise<T>,
 ): Promise<T[]> {
   return withForkEntry(state, 'kovo.prove', usage, async () => {
@@ -615,10 +616,11 @@ export function runTwinForks<T>(
       core.onCounter?.(`${FORK_COUNTER}.twins_live_fresh_state`)
       state.fork.universe = { kind: 'twins_live' }
       const live = liveTwinUniverse(first.witness)
-      for (const i of roles.keys()) out.push(await twin(i, live, NO_TWIN_DB))
+      while (roleAt(out.length) !== null) out.push(await twin(out.length, live, NO_TWIN_DB))
       return out
     }
-    for (const [i, role] of roles.entries()) {
+    for (let role = roleAt(0); role !== null; role = roleAt(out.length)) {
+      const i = out.length
       const fork = ({ forkId, dbSnapshots }: ProveForkUniverse) =>
         twin(i, { kind: 'fork', forkId }, dbSnapshots)
       const checkedOut = i === 0 ? first : null

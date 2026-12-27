@@ -2443,10 +2443,13 @@
     {
       "file": "src/server/kernel/causal/html-form-document.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
     },
     {
       "file": "src/server/kernel/causal/linked-existence.ts",

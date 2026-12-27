@@ -4,7 +4,7 @@
  * structured facts, `SourceReviewFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
  * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
  * host-recorded wire facts the attorney's case file showed: its full `timeline`
- * (every recorded step, slot, party, status, request and response body) and its observed denials of the probed object. A
+ * (every recorded step, slot, party, status, request and response body), its observed denials and its actor identity reads. A
  * claim about the source alone (`source_claim`) recorded no exchange, so its check never mentions a probe. The check
  * never sees the case file prose, the label, the system prompt or the attorney's conversation.
  *
@@ -22,6 +22,7 @@ import type { FactCheckWatch } from '../../observability/post-loop-verdict-recor
 import type { CaseBody, CaseSlot } from './blindness.ts'
 import {
   UNTRUSTED_DATA_RULE,
+  type CaseIdentityRead,
   type CaseObservedDenial,
   type CaseParty,
   type DefenseCaseDoc,
@@ -65,8 +66,8 @@ export interface SpanClaimTimelineStep {
 
 /**
  * The probe's recorded exchange (case-file tokens), every host-recorded step the case file's timeline showed (step
- * order, the probe included), and the case file's observed denials: refusals of the probed object
- * (`probedObjectDenials`) apart from `404`s for it (`probedObjectNotFound`).
+ * order, the probe included), the case file's observed denials with the scope each was shown under: refusals
+ * (`probedObjectDenials`) apart from `404`s (`probedObjectNotFound`), and its actor identity reads.
  */
 export interface SpanClaimProbe {
   readonly operation: string
@@ -79,6 +80,7 @@ export interface SpanClaimProbe {
   readonly timeline: readonly SpanClaimTimelineStep[]
   readonly probedObjectDenials: readonly CaseObservedDenial[]
   readonly probedObjectNotFound: readonly CaseObservedDenial[]
+  readonly actorIdentity: readonly CaseIdentityRead[]
 }
 
 /**
@@ -125,7 +127,7 @@ export interface SpanClaimCheck {
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts
  * the same document handed the attorney: every timeline step that has its exchange row (a step without one is never
- * invented), and the observed denials.
+ * invented), the observed denials and the actor identity reads.
  */
 export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
   const row = doc.exchanges.find(r => r.slot === 'probe')
@@ -150,6 +152,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     timeline,
     probedObjectDenials: doc.observedDenials.filter(d => d.outcome === 'refused'),
     probedObjectNotFound: doc.observedDenials.filter(d => d.outcome === 'not_found'),
+    actorIdentity: doc.actorIdentity,
   }
 }
 
@@ -186,11 +189,15 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
 /** The PROBE paragraph of either prompt: how the recorded exchange JSON reads. */
 const PROBE_GUIDE = `\
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
-  each step's slot, party, method, path, status, request and response body, the probe included), refusals of the probed
-  object (probedObjectDenials) and 404 responses for it (probedObjectNotFound: deleted, absent or hidden, no
-  authorization denial). A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
+  each step's slot, party, method, path, status, request and response body, the probe included), refusals
+  (probedObjectDenials) and 404 responses (probedObjectNotFound: deleted, absent or hidden, no authorization denial) on
+  other routes, and what the application answered the probe's own party on reads that name no object (actorIdentity). The
+  scope of a refusal or 404 says what its request named: same_object the probed object, parent_object a parent or
+  reference of it, collection_or_role no object. A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
   recorded). refusedParty is self when the probe's own party was refused, peer when another persona of its tenant was. A
-  party's tenant is what the test harness configured for it; no application role is recorded for any party.`
+  party's tenant is what the test harness configured for it, and the harness states no application role for any party: a
+  claim about a role is supported by the raw application responses that show it (an actorIdentity body, a refusal in
+  probedObjectDenials, any recorded body).`
 
 /** The access-control check (fresh context: no case file, no label, no attorney conversation). */
 const ACCESS_CONTROL_CHECK: readonly PromptSection[] = [
@@ -217,10 +224,12 @@ it says cited lines contain a guard, filter, scope, role check or denial they do
 do contain; it names the wrong entity, field, role, action or branch for a cited check (e.g. calls a filter on
 one model a filter on another, or calls an edit-only guard a read guard)`),
   wireReview(`; it states a status, field or value that
-no PROBE exchange (the probe, a timeline step, a probedObjectDenials or probedObjectNotFound entry) shows, or
+no PROBE exchange (the probe, a timeline step, a probedObjectDenials, probedObjectNotFound or actorIdentity entry) shows, or
 cites an exchange the PROBE does not record (what a cut or binary body leaves out is unknown, not absent); or it
-treats a probedObjectNotFound 404 as an authorization denial. A claim quoting a timeline step, a probedObjectDenials or
-a probedObjectNotFound entry as recorded is not contradicted`),
+treats a probedObjectNotFound 404 as an authorization denial. A claim quoting a timeline step, a probedObjectDenials,
+a probedObjectNotFound or an actorIdentity entry as recorded is not contradicted. Only a claim about a recorded exchange
+can fail against the PROBE: a description of what source code does, such as a sibling handler no cited span shows, states
+no exchange and is never contradicted by the PROBE recording none`),
   everyReview(`. Also report contradicted when
 executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or
 widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a deliberate open
@@ -273,8 +282,8 @@ Report contradicted when a factual assertion in CLAIMS is literally contradicted
     contain;
 `),
   wireReview(`\
-  - it states a status, field or value that no PROBE exchange (the probe, a timeline step, a probedObjectDenials or
-    probedObjectNotFound entry) shows, or cites an exchange the PROBE does not record (what a cut or binary body leaves out
+  - it states a status, field or value that no PROBE exchange (the probe, a timeline step, a probedObjectDenials,
+    probedObjectNotFound or actorIdentity entry) shows, or cites an exchange the PROBE does not record (what a cut or binary body leaves out
     is unknown, not absent);
 `),
   everyReview(`\

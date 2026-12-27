@@ -18,6 +18,7 @@ import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
 import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -210,6 +211,7 @@ test('4. the count is what the case file shows: an indexed refusal of an unrelat
   const lead = { origin: ORIGIN, method: 'post', pathTemplate: '/api/orgs/{id}/api-keys/rotate' }
   const routes = [gridRoute(KEY_ROUTE)]
   const indexed = observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
     rows: unrelated.map(r => ({ ...r, forkId: null })),
     routes,
     personas: PERSONAS,

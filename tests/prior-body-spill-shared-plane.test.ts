@@ -74,7 +74,7 @@ const caseOf = (snapshot: KernelInputSnapshotV1, path: string, seed: number) => 
     draw: hostDrawOf({ kind: 'seeded', seed }),
     observedDenials: [],
   })
-  return { text: projectDefenseCaseFile(doc), files: priorExchangeBodiesOf(doc.exchanges) }
+  return { text: projectDefenseCaseFile(doc), files: priorExchangeBodiesOf(doc) }
 }
 
 test('322 prior pages become file names in the case file, and nothing recorded is lost', () => {

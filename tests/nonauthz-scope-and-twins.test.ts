@@ -191,18 +191,20 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
 describe('scope-native reviewer contract', () => {
   // The two source reviewer texts (recorded wire, then source claim) and the last one, the claim check of a source claim,
   // changed after that measurement: their live FP is not re-measured yet. Nor is that of `system` (and `source` again) since
-  // `WIRE_READING_GUIDE` gained its unexecuted-scope and privileged-only-surface sentences.
-  test('the access_control texts are pinned byte for byte; sealed-effect texts are the ones 0% FP was measured on', () => {
+  // `WIRE_READING_GUIDE` gained its unexecuted-scope and privileged-only-surface sentences. Since p55-2 no wire text is a
+  // measured one: the platform-global rule is stated once, and both readers are told of the new denial scopes and the
+  // actor identity reads. Only `tool` is still the text 0% FP was measured on.
+  test('the access_control texts are pinned byte for byte', () => {
     const { system, source, sourceClaim, tool, span, spanSource, spanClaim } =
       textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, source, sourceClaim, tool, span, spanSource, spanClaim].map(sha), [
-      '16a697fbe5024b68a93d7db267a88eb1043ac230aa0419e8bbf91a12524ebc52',
-      '825bed0943acdbfb66265911c506fa4d20d12e95e98d39d0a77fc3478938c42d',
-      'f8b28cdd676e7e404d1ef14b2c0794726ae861718c155d65d9ef8ec5fc5c495e',
+      '9d30614e28e5c2ae40ec002fbee281c73bffdffa3bcb08780ae2fa662e806851',
+      'd2642e1fca107ab2a6a0045cd676b5b66d6dc50ccf93706f8f1412f0202eb1ff',
+      '10319cb08ffbde3e5ceab190496e2fad48a2a49a61e437f7e47560f1a16af15a',
       'b2a2c6627197f21f381ca36f86f4fe07d9427ff9f66047c178ffd4a6662e1b75',
-      '96bf8db4b76b48a6771911fb7222da913e77bd361b232b48abb3da1276c84e58',
-      '054125434295cdd0228c192e182e1d56838fb0251b013ee59b65bb24c5ac138d',
+      '3b6b8da89ec9dbf7d22ab31fa7607a2818013fbe320fc5e3ace11813ef3d4b1a',
+      '262839bebda5ff251f5ce7018670e7a5644d2ee43dfbaeef9261897caf456114',
       'fb790692182205abf7c20bdce7aff712235e17743a0c6cc8a01b3f9a3048cb0a',
     ])
   })

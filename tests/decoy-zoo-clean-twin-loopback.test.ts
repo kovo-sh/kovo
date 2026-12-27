@@ -45,7 +45,10 @@ import {
   runTier2JudgedPass,
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -274,6 +277,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
     const selection = accumulator.select([])
     const leads = selection.leads.map(storedLeadOf)
     const denialsOf = observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
       rows: brokerRows,
       routes: zoo.routes.map(r => ({
         origin: zoo.origin,
@@ -298,11 +302,13 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
           observedDenials,
         })
+        // The object-free 403 is shown under its own scope (p55-2); no other sibling refusal, its 404 included, is.
         assert.deepEqual(
-          doc.observedDenials,
-          [],
+          doc.observedDenials.map(d => [d.operation, d.outcome, d.refusedParty, d.scope]),
+          [['GET /admin/settings', 'refused', 'self', 'collection_or_role']],
           `${lead.operationKey}: an unrelated refusal reached the case file`,
         )
+        assert.ok(!projectDefenseCaseFile(doc).includes('\nobserved denials'))
       }
     })
 

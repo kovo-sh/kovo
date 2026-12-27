@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { createRepoContext, runInvariants } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/lead-pipeline-single-path.mts'
 import { streamRunWireSummaries } from '../src/server/verify/leads/run-wire-rows.ts'
+import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   authorityFlipsOf,
@@ -134,7 +135,9 @@ async function reviewed(t: TestContext, hits: readonly RecordedHit[]) {
   const lead = probedLeadOf(s)
   assert.ok(lead, 'the served read was admitted either way')
   assert.deepEqual(argued, briefs.length === 0 ? [] : [lead.id])
-  return { argued, briefs, flips, tiers: tiersOf(s), trace: session.graph.trace }
+  const settled = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
+  const outcomes = (settled?.detail['outcomes'] ?? {}) as Readonly<Record<string, number>>
+  return { argued, briefs, flips, outcomes, tiers: tiersOf(s), trace: session.graph.trace }
 }
 
 describe('G2: what a later session or an aborted one leaves behind', () => {
@@ -250,7 +253,7 @@ describe('G3: every protocol is read as its decoded call', () => {
       // A polluted sealed read is excluded, counted, and never argued.
       assert.equal(r.argued.length, tiers.tier2)
       assert.ok(
-        r.trace.get('policy.review.excluded.unwitnessed_source_only') >= 1 - tiers.tier2,
+        (r.outcomes['source_excluded.state_pollution'] ?? 0) >= 1 - tiers.tier2,
         'the exclusion is counted',
       )
     })

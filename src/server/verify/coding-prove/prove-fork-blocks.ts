@@ -13,7 +13,7 @@
  *   - `control` runs as a `kovo.diff` control phase (`runDiffPhaseAlone`): one attributed request, or page visits alone in
  *     a round holding a sink nonce. Several controls take distinct names; the unnamed (else the first) one is THE control.
  *   - `probe` is one `kovo.prove` call over the recorded setup and control. A probe that calls `kovo.sync([...])` runs as
- *     a burst twin and a serial twin (`runMetRace`), each re-running the registered setup on its own fresh state.
+ *     a burst twin and its serial twins (`runMetRace`), each on the fresh state its own run of the setup created.
  *     `raw429: true` sends every request of the phase, its `observe` reads included, as a rate-limit probe hop.
  *
  * Refused as `sandbox_api_misuse`, and the refusal stands for the rest of the script even when the script caught it: a
@@ -39,6 +39,7 @@ import { scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
 import { withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { runPassSetup } from './prove-twin-race.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const BLOCKS_USAGE =
@@ -156,7 +157,8 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
     return value
   }
 
-  // Every probe-side thunk receives what `kovo.setup` returned (a twin re-running setup passes its own value).
+  // Every thunk after setup (control, probe, observe, params) receives what `kovo.setup` returned (a twin re-running
+  // setup passes its own value).
   const callScript: KovoProveDeps['diff']['callScript'] = fn =>
     prove.diff.callScript(fn, [passNow().setupValue])
   const diff: KovoProveDeps['diff'] = { ...prove.diff, callScript }
@@ -184,7 +186,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
           withoutSinkNonce('setup', async () => {
             const from = state.exchanges.length
             const ran = await runExchangeScope({ seriesRead: false }, () =>
-              prove.diff.callScript(fn, []),
+              runPassSetup(prove.twins, () => prove.diff.callScript(fn, [])),
             )
             p.setupValue = ran.value
             p.planted = state.exchanges

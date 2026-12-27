@@ -21,7 +21,8 @@
  *     the operator's `--budget-usd` and the wall are the only limits.
  * Each case file of a sealed effect also carries the run's host-recorded same-origin observed denials
  * (`judged-observed-denials.ts`: the probe actor refused 401/403 on a sibling route an object another persona was served
- * 2xx; raw broker facts only).
+ * 2xx, a parent of it, or a request naming no object; raw broker facts only), and what the application answered that actor
+ * on reads that name no object.
  * Phase 2 starts on a fresh run provider circuit (Phase 1's cooldowns are not inherited) and its stall-credited horizon
  * is hard-stopped at the pass wall, so no provider wait can outlive `maxWallMs`. Each case settles on its own: one
  * still arguing at the wall never erases a sibling's persisted verdict.
@@ -38,7 +39,7 @@ import type { GridRoute } from '../engine/proxy-grid.ts'
 import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
-import { observedDenialIndexOf } from './judged-observed-denials.ts'
+import { siblingFactIndexOf } from './judged-observed-denials.ts'
 import { reviewLeadOriginsOf } from './review-lead-origins.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -211,6 +212,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.candidates_argued', summary.argued)
   trace.count('policy.review.witnesses_settled', summary.witnessesSettled)
   trace.count('policy.review.observed_denials', summary.observedDenialCount)
+  trace.count('policy.review.actor_identity_reads', summary.actorIdentityCount)
   for (const reason of ['unwitnessed_source_only', 'already_acquitted'] as const)
     trace.count(
       `policy.review.excluded.${reason}`,
@@ -472,7 +474,10 @@ export async function startTier2JudgedPass(
       (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
         const { personas } = session
         const rows = evidence.wire()
-        return (denialsOf ??= observedDenialIndexOf({ rows, routes, personas }))(lead)
+        const { readExchange } = evidence
+        const { flips } = evidence.authority
+        denialsOf ??= siblingFactIndexOf({ rows, routes, personas, flips, readExchange })
+        return denialsOf(lead)
       }
     const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.

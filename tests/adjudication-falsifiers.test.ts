@@ -318,6 +318,7 @@ const promotion = (over: Partial<KisFact> = {}): KernelInputSnapshotV1 =>
   )
 /** The guarded sibling `PUT` refused this very actor. */
 const SELF_REFUSED: ObservedDenialFact = {
+  kind: 'object_denial',
   method: 'PUT',
   routeTemplate: MEMBER_ROUTE,
   refused: { persona: ACTOR, path: MEMBER, status: 403, universe: { kind: 'unattested' } },

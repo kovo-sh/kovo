@@ -315,8 +315,15 @@ interface KovoProveInput {
   /** \`twins: 'prerequisite'\`: the step the \`control\` (terminal) thunk requires, run before it in the control twin. */
   readonly prerequisite?: (setup: any) => unknown
 }
-/** \`kovo.probe\` options; \`raw429\` sends every request of the phase as \`KovoHttpOptions.raw429\` does. */
-type KovoProbeOptions = Pick<KovoProveInput, 'observe' | 'witness' | 'params'> & { readonly raw429?: boolean }
+/** \`kovo.probe\` options: the \`kovo.prove\` keys a block script still passes. */
+interface KovoProbeOptions {
+  /** Owner readback the host runs right before and after the probe. */
+  readonly observe?: KovoProveInput['observe']
+  readonly witness?: KovoProveInput['witness']
+  readonly params?: KovoProveInput['params']
+  /** Send every request of the phase as \`KovoHttpOptions.raw429\` does. */
+  readonly raw429?: boolean
+}
 /** Each marked arm's response (\`null\`: not marked). */
 interface KovoProveResult {
   readonly probe: KovoResponse; readonly control: KovoResponse | null

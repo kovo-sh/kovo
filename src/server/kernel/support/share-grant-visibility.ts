@@ -25,7 +25,16 @@ import { custodyWitness, isOpaqueCustodyValue } from './custody-token.ts'
 import { isAnonExchange, isNamedTenant, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
 import { MAX_WIRE_BODY_CHARS, wireHeaderValues } from '../wire-leaves.ts'
 import { parseSseStream } from '../wire-event-leaves.ts'
+import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import {
+  decodeHtmlWireCharRefs,
+  htmlAttributeOf,
+  htmlTokens,
+  htmlWireValues,
+} from '../../core/http/html-wire-codec.ts'
+import { decodeHtmlFormDocument } from '../causal/html-form-document.ts'
 import { isEnumShaped, nk, pk, stripWhere } from './tenancy-server-default-primitives.ts'
 import { isGrantRouteWord } from './tenancy-third-party-reach.ts'
 import {
@@ -442,9 +451,88 @@ export const gqlSurvivingData = (j: unknown): boolean =>
       Object.values(d as Record<string, unknown>).some(v => v !== null && v !== undefined),
     )
   })
+/** The one media type of a header list (`null`: absent, repeated or comma-joined). */
+const soleMediaType = (values: readonly string[] | undefined): string | null =>
+  values?.length === 1 && !values[0]!.includes(',')
+    ? (values[0]!.split(';', 1)[0] ?? '').trim().toLowerCase()
+    : null
+/** A form name that may address one row of many (`to[]`, `to[0]`, `to_2`). */
+const indexedName = (k: string): boolean =>
+  k.includes('[]') || [...k].some(c => c >= '0' && c <= '9')
+/** A value a server may split into several recipients. */
+const listValue = (v: string): boolean =>
+  [...v].some(c => c === ',' || c === ';' || c.trim() === '')
+/**
+ * P55-1B: a urlencoded REST `POST` answered by a `200` HTML page that re-renders the very form it submitted with a
+ * submitted field refused: the server marks that control `aria-invalid="true"` (WAI-ARIA: the entered value fails
+ * validation) and serves the refused value back in it. Wire structure only: no message text, class or route word is
+ * read. Everything else keeps the veto:
+ *  - a cut / unsealed page or body, an undecidable form plane, a session / redirect header;
+ *  - a form that posts elsewhere, or does not declare every submitted name;
+ *  - a blank, hidden or reset control (a page may mark an untouched field invalid after a success);
+ *  - a refused value the page serves anywhere else (a member row or "already a member" text may show a held grant);
+ *  - a list value, a repeated name or an indexed / array name (a bulk form may land its valid rows).
+ */
+function isFailedFormRender(f: FactExchange): boolean {
+  if (f.transport !== 'rest' || f.method.toUpperCase() !== 'POST') return false
+  if (!isPlainOkStatus(f.status)) return false
+  const req = wireHeaderValues(f.requestHeaders),
+    res = wireHeaderValues(f.responseHeaders)
+  if (req.malformed || res.malformed || f.responseJson !== undefined) return false
+  if (res.values.has('set-cookie') || res.values.has('location')) return false
+  if (res.values.has('refresh') || res.values.has('authorization')) return false
+  if (soleMediaType(res.values.get('content-type')) !== 'text/html') return false
+  if (soleMediaType(req.values.get('content-type')) !== 'application/x-www-form-urlencoded')
+    return false
+  const sent = sealedRequestOf(f)?.text ?? '',
+    body = sealFactCustodyView([f])?.responsePayload(f)
+  if (sent.length > MAX_WIRE_BODY_CHARS || body?.kind !== 'wire') return false
+  const plane = parseDecodedFormUrlEncodedPlane(sent)
+  if (plane.kind !== 'unique' || plane.entries.some(([k]) => indexedName(k))) return false
+  const doc = decodeHtmlFormDocument(body.text)
+  if (doc.kind !== 'html_form' || doc.base !== null || htmlWireValues(body.text).truncated)
+    return false
+  const form = doc.forms.find(
+    ({ target: t }) =>
+      t.kind === 'declared' &&
+      t.method === 'POST' &&
+      (t.action === null || t.action === f.pathAndQuery),
+  )
+  if (form === undefined) return false
+  const rendered = new Map(
+    doc.controls.flatMap(({ path: [key, name], reading }) =>
+      key?.kind === 'key' && key.key === form.key && name?.kind === 'key'
+        ? [[name.key, reading] as const]
+        : [],
+    ),
+  )
+  const declared = (k: string): boolean =>
+    rendered.has(k) || form.submitters.some(s => s.name === k)
+  if (!plane.entries.every(([k]) => declared(k))) return false
+  const attr = (t: Parameters<typeof htmlAttributeOf>[0], n: string): string =>
+      decodeHtmlWireCharRefs(htmlAttributeOf(t, n) ?? ''),
+    live = htmlTokens(body.text).filter(t => !t.inTemplate),
+    page = decodeHtmlWireCharRefs(body.text).toLowerCase()
+  return plane.entries.some(([k, v]) => {
+    const [control, ...others] = live.filter(t => attr(t, 'name') === k),
+      reading = rendered.get(k)
+    return (
+      control !== undefined &&
+      others.length === 0 &&
+      attr(control, 'aria-invalid').trim().toLowerCase() === 'true' &&
+      attr(control, 'type').trim().toLowerCase() !== 'hidden' &&
+      v !== '' &&
+      !listValue(v) &&
+      reading?.kind === 'value' &&
+      reading.value === v &&
+      page.split(v.toLowerCase()).length === 2
+    )
+  })
+}
 /**
  * BH4-02: succeeded state-changing grant (VETO polarity). QA-4F35-A: a served 2xx beside a refusal member stays a grant:
- * a write that may have landed under the C47 reading ({@link mayHaveLanded}), a read that served its record.
+ * a write that may have landed under the C47 reading ({@link mayHaveLanded}), a read that served its record. P55-1B: a
+ * refused form served back as a `200` page ({@link isFailedFormRender}) landed nothing, whatever its route is named.
  */
 export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): boolean {
   const gqlData =
@@ -455,6 +543,7 @@ export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): bo
     fact.hasTypedDenialError ||
     !landed
   if (!gqlData && refused) return false
+  if (isFailedFormRender(fact)) return false
   if (!gqlData && fact.semanticOutcome === 'invalid' && !fact.isSubstantive) return false
   const pathPart = fact.pathAndQuery.split('?', 1)[0] ?? ''
   const safeRead = isSafeRead(fact) && explicitFlag !== true
