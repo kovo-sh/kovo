@@ -473,9 +473,7 @@ function caseDocOf(
   const isAnon = (f: ReviewerFact): boolean => f.isAnonymous
   const probe = facts.find(f => f.exchangeId === slots.probe)
   const denialPersonas = denials.flatMap(({ d }) =>
-    d.kind === 'unpaired_denial'
-      ? [d.refused.persona]
-      : [d.refused.persona, d.served.persona],
+    d.kind === 'unpaired_denial' ? [d.refused.persona] : [d.refused.persona, d.served.persona],
   )
   const personaTokens = tokensFor(
     [

@@ -44,9 +44,7 @@ const TENANTS = new Map([ACTOR, OWNER].map(handle => [handle, { tenantRef: 'tena
 const ROUTES = [
   ...[LEAD.pathTemplate, '/api/records', '/api/invoices', '/api/invoices/{invoiceId}'],
   '/graphql',
-].flatMap(pathTemplate =>
-  ['GET', 'POST'].map(method => ({ origin: ORIGIN, method, pathTemplate })),
-)
+].flatMap(pathTemplate => ['GET', 'POST'].map(method => ({ origin: ORIGIN, method, pathTemplate })))
 
 interface Hit {
   readonly who: string
@@ -120,7 +118,11 @@ describe('1. a lone refusal of the probe actor', () => {
     assert.match(text, /path="\/api\/records" status=403 refused_party=self$/m)
     assert.ok(!text.includes('another persona was served'), 'no serve is claimed')
     assert.ok(!/^ {4}served:/m.test(text), 'and none is made up')
-    assert.deepEqual(span?.probedObjectDenials, doc.observedDenials, 'the span check reads the same')
+    assert.deepEqual(
+      span?.probedObjectDenials,
+      doc.observedDenials,
+      'the span check reads the same',
+    )
     assert.equal(keys.length, 1)
   })
 
@@ -144,8 +146,7 @@ describe('1. a lone refusal of the probe actor', () => {
       ['another persona', [hit(OWNER, '/api/records', 403)]],
       ['a passing refusal', [LONE, hit(ACTOR, '/api/records', 200)]],
     ]
-    for (const [name, hits] of cases)
-      assert.deepEqual(shownOf(hits).doc.observedDenials, [], name)
+    for (const [name, hits] of cases) assert.deepEqual(shownOf(hits).doc.observedDenials, [], name)
   })
 
   test('the wire rank reads the same lone refusal, and invents no peer', () => {

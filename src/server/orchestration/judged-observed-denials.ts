@@ -144,7 +144,11 @@ function requestKindOf(template: string, path: string, wire: DecodedWire): Route
  * A `403` on a REST read naming no object, which never served the refused persona either (that would be a passing refusal,
  * no line). A `401` is a lapsed session, and a refused write may lack its anti-forgery token.
  */
-const isLoneRefusal = (g: RouteGroup, handle: string, { fact, ...asked }: IndexedExchange): boolean =>
+const isLoneRefusal = (
+  g: RouteGroup,
+  handle: string,
+  { fact, ...asked }: IndexedExchange,
+): boolean =>
   g.opId === '' &&
   asked.names === 'route_denial' &&
   asked.isReadOperation &&
