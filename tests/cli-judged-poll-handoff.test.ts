@@ -16,9 +16,18 @@ import {
   createTier2PollDeadline,
   POLLER_REVIEW_EXTENDED_EVENT,
 } from '../scripts/lib/tier2-poll-deadline.ts'
-import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
-import { TIER2_JUDGED_WALL_DEFAULTS } from '../src/server/run-safety-budgets.ts'
+import {
+  TIER2_JUDGED_EVENT,
+  type Tier2AttorneyBinder,
+} from '../src/server/orchestration/run-session-judged.ts'
+import {
+  TIER2_JUDGED_WALL_DEFAULTS,
+  TIER2_JUDGED_WALL_HARD_CEILINGS,
+} from '../src/server/run-safety-budgets.ts'
 import type { Store } from '../src/server/store.ts'
+import { closeScan, stripped } from './helpers/close-scan.ts'
+import { close } from './helpers/post-loop-close.ts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 const { closeGraceMs } = TIER2_JUDGED_WALL_DEFAULTS
@@ -63,9 +72,13 @@ test('scan CLI poll: a started Tier 2 Judged pass extends the hard stop until it
   const deadlineAt = Date.now()
   const { storage, runId, stopAt } = scanRun(t, deadlineAt)
 
-  // not_started: no pass recorded (Phase 1 still running), so the hard stop stops the run on schedule.
-  storage.event(runId, 'v9.option7.completed', 'completed', { stopReason: 'finished' })
+  // Phase 1 still running: the hard stop stops the run on schedule.
   assert.equal(stopAt(), deadlineAt)
+
+  // Phase 1 ended: the close may take longer than the drain reserve before the pass can start, and is waited for.
+  storage.event(runId, 'v9.option7.completed', 'completed', { stopReason: 'finished' })
+  const closingStopAt = deadlineAt + TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs
+  assert.equal(stopAt(), closingStopAt)
 
   // judging: the pass deadline lies past the hard stop, so the poll waits for it plus the close grace.
   const judgedDeadlineMs = deadlineAt + 3_000
@@ -82,7 +95,7 @@ test('scan CLI poll: a started Tier 2 Judged pass extends the hard stop until it
       .eventsAfter(runId, 0)
       .filter(e => e.kind === POLLER_REVIEW_EXTENDED_EVENT)
       .map(e => e.detail['stopAt']),
-    [judgedDeadlineMs + closeGraceMs],
+    [closingStopAt],
   )
 
   // ended: the settle event's recorded time + the close grace (the close tail settles the run right after).
@@ -112,4 +125,107 @@ test('scan CLI poll: a malformed pass deadline or an end without a start grants 
   orphan.storage.event(orphan.runId, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged bind failed.', {})
   orphan.storage.event(orphan.runId, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', {})
   assert.equal(orphan.stopAt(), deadlineAt, 'an end without a start never opens a window')
+})
+
+test('scan CLI poll: a failed engine run is waited for too, and an ended close gives the window back', t => {
+  const deadlineAt = Date.now()
+  const ceilingAt = deadlineAt + TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs
+  const ended = [
+    TIER2_JUDGED_EVENT.skipped, // nothing to review
+    TIER2_JUDGED_EVENT.failed, // the attorney could not be bound
+  ]
+  for (const kind of ended) {
+    const { storage, runId, stopAt } = scanRun(t, deadlineAt)
+    storage.event(runId, 'v9.option7.failed', 'failed', {})
+    assert.equal(stopAt(), ceilingAt)
+    storage.event(runId, kind, 'no pass', {})
+    const end = storage.eventsAfter(runId, 0).find(e => e.kind === kind)
+    assert.equal(stopAt(), Math.max(deadlineAt, end!.createdAt + closeGraceMs), kind)
+  }
+
+  const closed = scanRun(t, deadlineAt)
+  closed.storage.event(closed.runId, 'v9.option7.completed', 'completed', {})
+  assert.equal(closed.stopAt(), ceilingAt)
+  closed.storage.event(closed.runId, 'seam.session.closed', 'closed', {})
+  assert.equal(closed.stopAt(), deadlineAt, 'a session that closed without a pass keeps no window')
+
+  const malformed = scanRun(t, deadlineAt)
+  malformed.storage.event(malformed.runId, 'v9.option7.completed', 'completed', {})
+  malformed.storage.event(malformed.runId, TIER2_JUDGED_EVENT.started, 'started', {
+    deadlineMs: 'soon',
+  })
+  assert.equal(malformed.stopAt(), deadlineAt, 'a malformed pass deadline fails closed')
+})
+
+test('scan CLI poll: a pass begun late by a slow close keeps its whole wall', () => {
+  const deadlineAt = 1_000_000
+  const startedAt = deadlineAt + 42_000
+  const { maxWallMs } = TIER2_JUDGED_WALL_HARD_CEILINGS
+  const events = [
+    { id: 1, kind: 'v9.option7.completed', detail: {}, createdAt: deadlineAt - 15_000 },
+    {
+      id: 2,
+      kind: TIER2_JUDGED_EVENT.started,
+      detail: { deadlineMs: startedAt + maxWallMs },
+      createdAt: startedAt,
+    },
+  ]
+  const stopAt = createTier2PollDeadline({
+    deadlineAt,
+    readEventsAfter: id => events.filter(e => e.id > id),
+    onExtended: () => undefined,
+  })
+  assert.equal(stopAt(), startedAt + maxWallMs + closeGraceMs)
+})
+
+/** A real close whose reviewer spends $0.25 per argued case, then ends as `fault` says. */
+async function endsOf(
+  t: TestContext,
+  fault: 'none' | 'lead' | 'wall' | 'teardown' | 'after_bind' | 'bind',
+) {
+  const s = await closeScan(t)
+  s.seal(stripped())
+  let spent = 0
+  const binder: Tier2AttorneyBinder = () => {
+    if (fault === 'bind') throw new TypeError('no reviewer')
+    return {
+      kind: 'bound',
+      get model(): string {
+        if (fault !== 'after_bind') return 'scripted'
+        spent = 0.25
+        throw new RangeError('fault between the bind and the pass')
+      },
+      port: {
+        spanClaims: SCRIPTED_SPAN_CLAIMS,
+        argue: () => {
+          spent += 0.25
+          if (fault === 'lead') return Promise.reject(new Error('provider fault'))
+          if (fault === 'wall') return new Promise(() => undefined)
+          return Promise.resolve({ kind: 'no_verdict', detail: 'scripted abstain' })
+        },
+      },
+      spendUsd: () => spent,
+      close: async () => {
+        if (fault === 'teardown') throw new Error('container is stuck')
+      },
+    }
+  }
+  await close(s, binder, fault === 'wall' ? { wallMs: 200 } : {})
+  return s.storage
+    .eventsAfter(s.runId, 0)
+    .filter(e => e.kind === TIER2_JUDGED_EVENT.settled || e.kind === TIER2_JUDGED_EVENT.failed)
+    .map(e => [e.kind, e.detail['errorName'] ?? null, e.detail['spendUsd']])
+}
+
+test('every end event of a real pass persists what its reviewer spent', async t => {
+  const { settled, failed } = TIER2_JUDGED_EVENT
+  assert.deepEqual(await endsOf(t, 'none'), [[settled, null, 0.25]])
+  assert.deepEqual(await endsOf(t, 'lead'), [[failed, 'Tier2JudgedLeadFault', 0.25]])
+  assert.deepEqual(await endsOf(t, 'wall'), [[failed, 'Tier2JudgedWallBudgetExhausted', 0.25]])
+  assert.deepEqual(await endsOf(t, 'teardown'), [
+    [settled, null, 0.25],
+    [failed, 'Error', 0.25],
+  ])
+  assert.deepEqual(await endsOf(t, 'after_bind'), [[failed, 'RangeError', 0.25]])
+  assert.deepEqual(await endsOf(t, 'bind'), [[failed, 'TypeError', 0]])
 })

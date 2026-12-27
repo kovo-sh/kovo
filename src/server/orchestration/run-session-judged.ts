@@ -138,6 +138,7 @@ export type Tier2AttorneyBinder = (input: Tier2AttorneyBindInput) => Tier2Attorn
 /**
  * The pass's run event kinds. `started` carries `{ deadlineMs, maxWallMs }` (the pass wall) and is followed by
  * a `settled` or `failed` once the pass ends; outer pollers read the pair (`scripts/lib/tier2-poll-deadline.ts`).
+ * Every `settled` / `failed` carries `spendUsd`, what the reviewer spent so far.
  */
 export const TIER2_JUDGED_EVENT = {
   started: 'policy.tier2_judged.started',
@@ -434,12 +435,15 @@ export async function startTier2JudgedPass(
     skipJudged(session, timeline, 'repo_unpinned', { sealAborted: signal.aborted, detail })
     return
   }
+  // `0` until a reviewer is bound: nothing can have been spent.
+  let spendUsd = (): number => 0
   try {
     await judgeOver(intake.repo)
   } catch (err) {
     timeline.ended({ error: err })
     reviewEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
       errorName: err instanceof Error ? err.name : typeof err,
+      spendUsd: spendUsd(),
       ciExitPolicy: 0,
     })
   }
@@ -472,6 +476,7 @@ export async function startTier2JudgedPass(
         'Tier 2 Judged attorney could not be bound.',
         {
           errorName: err instanceof Error ? err.name : typeof err,
+          spendUsd: spendUsd(),
           ciExitPolicy: 0,
         },
       )
@@ -482,6 +487,7 @@ export async function startTier2JudgedPass(
       const { kind: _kind, reason, ...diag } = binding
       return skipJudged(session, timeline, reason, diag)
     }
+    spendUsd = binding.spendUsd
     reviewEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
       deadlineMs,
       maxWallMs,
@@ -606,7 +612,7 @@ export async function startTier2JudgedPass(
       maxWallMs,
       intakeHeadSha: repo.intakeHeadSha,
       intakeStore: repo.store,
-      spendUsd: binding.spendUsd(),
+      spendUsd: spendUsd(),
       ...(poolStats !== null ? { poolStats } : {}),
       ciExitPolicy: 0,
     }
