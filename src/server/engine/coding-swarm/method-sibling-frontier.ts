@@ -3,14 +3,17 @@
  * request reached, the paths `GET` was sent to and no state-changing method was, and the methods a `405` / `OPTIONS`
  * answer's `Allow` header declared that no request used.
  * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
- * Nothing is ranked, clipped or gated. Declarations are this session's only: a resumed run hears them again.
+ * Nothing is clipped or gated; the unsent writes on a path that already served a persona not declared admin come first. Declarations are this session's only: a resumed run hears them again.
  */
+import { ADMIN_RANK } from '../../core/auth/declared-role-rank.ts'
+import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
 import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
+import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
 
 /** One path template on its origin, spelled as the `operations` rows spell it. */
 interface SurfacePath {
@@ -22,6 +25,14 @@ interface SurfacePath {
 export interface UnsentMutatingRow {
   readonly op: string
   readonly origin: CanonicalOrigin
+  /** Personas not declared admin that another operation on the same path answered `2xx`, first-seen order. */
+  readonly sibling2xxPersonas: readonly string[]
+}
+
+/** One roster persona; without a declared role it counts as not declared admin. */
+export interface SiblingPersona extends Partial<TypedPersonaPrivilege> {
+  readonly id: string
+  readonly authenticated: boolean
 }
 
 /** A path `GET` reached and no state-changing method did. */
@@ -37,7 +48,7 @@ export interface UnsentAllowedRow extends SurfacePath {
   readonly exchangeId: string
 }
 
-/** The three lists, each in first-seen order. */
+/** The three lists, each in first-seen order; `unsentMutating` lists the rows with a `sibling2xxPersonas` first. */
 export interface MethodSiblings {
   readonly unsentMutating: readonly UnsentMutatingRow[]
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
@@ -73,6 +84,14 @@ const placeOf = ({ origin, operation }: OperationIdentity): string =>
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
   private readonly declared = new Map<string, AllowDeclaration>()
+  /** Personas the host's typed privilege ladder ranks admin or above. */
+  private readonly admins: ReadonlySet<string>
+
+  constructor(personas: readonly SiblingPersona[]) {
+    const isAdmin = (p: SiblingPersona): boolean =>
+      (declaredPersonaRank({ ...p, role: p.role ?? null }) ?? -1) >= ADMIN_RANK
+    this.admins = new Set(personas.filter(isAdmin).map(p => p.id))
+  }
 
   /** Keep the methods an answer on `at` declared (`[]`: it declared none). */
   observe(at: OperationIdentity, methods: readonly string[], exchangeId: string): void {
@@ -96,29 +115,41 @@ export class MethodSiblingFrontier {
   read(operations: readonly SurfaceOperationRecord[]): MethodSiblings {
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
-    const unsentMutating: UnsentMutatingRow[] = []
+    const served = new Map<string, Set<string>>()
+    const unsent: OperationIdentity[] = []
     for (const o of operations) {
       const { origin, operation } = o.identity
       if (!wasSent(o)) {
-        if (isStateChangingMethod(operation.method))
-          unsentMutating.push({ op: operation.key, origin })
+        if (isStateChangingMethod(operation.method)) unsent.push(o.identity)
         continue
       }
       const place = placeOf(o.identity)
       sent.set(place, (sent.get(place) ?? new Set()).add(operation.method))
+      for (const { persona, status, phase } of o.answers)
+        if (phase !== 'prior_run' && status >= 200 && status < 300 && !this.admins.has(persona))
+          served.set(place, (served.get(place) ?? new Set()).add(persona))
       if (operation.method !== 'GET') continue
       const row = gets.get(place) ?? { path: operation.template, origin, statuses: new Set() }
       for (const { status } of o.answers) row.statuses.add(status)
       gets.set(place, row)
     }
+    const rows = unsent.map((at): UnsentMutatingRow => ({
+      op: at.operation.key,
+      origin: at.origin,
+      sibling2xxPersonas: [...(served.get(placeOf(at)) ?? [])],
+    }))
+    const unsentMutating = [
+      ...rows.filter(r => r.sibling2xxPersonas.length > 0),
+      ...rows.filter(r => r.sibling2xxPersonas.length === 0),
+    ]
     const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
       [...(sent.get(place) ?? [])].some(isStateChangingMethod)
         ? []
         : [{ ...at, statuses: [...statuses] }],
     )
     const unsentAllowed = [...this.declared].flatMap(([place, { methods, ...at }]) => {
-      const unsent = [...methods].filter(m => sent.get(place)?.has(m) !== true)
-      return unsent.length === 0 ? [] : [{ ...at, methods: unsent }]
+      const untried = [...methods].filter(m => sent.get(place)?.has(m) !== true)
+      return untried.length === 0 ? [] : [{ ...at, methods: untried }]
     })
     return { unsentMutating, getOnlyPaths, unsentAllowed }
   }

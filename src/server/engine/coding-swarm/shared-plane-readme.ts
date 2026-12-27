@@ -177,14 +177,16 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
+      'unproved_single_persona_2xx: [{op, origin, access, personas, otherPersonas}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], ' +
       'anchoredDirs, declared_spec_ops, ' +
-      'unsent_mutating_ops: [{op, origin}], ' +
+      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
-      '(unproved: no prove of this run reached the kernel on it; ' +
+      '(unproved: no prove of this run reached the kernel on it; otherPersonas: answered there, never 2xx; ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
+      'sibling2xxPersonas: not declared admin, answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
       'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +

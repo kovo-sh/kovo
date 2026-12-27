@@ -165,6 +165,9 @@ const fullFacts: RootFooterFacts = {
           { op: 'GET /b', origin, access: 'read', personas: ['alice', 'bob'] },
           { op: 'POST /c', origin, access: 'write', personas: ['alice', 'bob'] },
         ],
+        singlePersona2xx: [
+          { op: 'GET /f', origin, access: 'read', personas: ['alice'], otherPersonas: [] },
+        ],
         deleteBesideCollection403: [
           {
             op: 'DELETE /d/:id',
@@ -183,7 +186,7 @@ const fullFacts: RootFooterFacts = {
     getOnlyPaths: 1,
     unsentAllowedPaths: 1,
     siblings: {
-      unsentMutating: [{ op: 'POST /e', origin }],
+      unsentMutating: [{ op: 'POST /e', origin, sibling2xxPersonas: ['alice'] }],
       getOnlyPaths: [{ path: '/a', origin, statuses: [200, 404] }],
       unsentAllowed: [{ path: '/b', origin, methods: ['PUT', 'DELETE'], exchangeId: 'x1' }],
     },
@@ -211,11 +214,13 @@ describe('typed Root footer legend + delta footer', () => {
     const first = renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
-    // The full footer states each count beside the coverage file; only the collection-403 DELETEs are named in it.
+    // The full footer states each count beside the coverage file and samples the operations behind three of them.
     assert.ok(
       footer.includes(
         ' unproved_source_routes=4 unproved_cross_persona_2xx=3 (reads=2 writes=1) ' +
-          'unproved_delete_beside_collection_403=1 [DELETE /d/:id] unsent_mutating_ops=1 get_only_paths=1 ' +
+          'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) [GET /f] ' +
+          'unproved_delete_beside_collection_403=1 [DELETE /d/:id] ' +
+          'unsent_mutating_ops=1 (sibling_2xx=1) [POST /e] get_only_paths=1 ' +
           'unsent_allowed_methods=1 idle_worker_slots=2 ',
       ),
       footer,

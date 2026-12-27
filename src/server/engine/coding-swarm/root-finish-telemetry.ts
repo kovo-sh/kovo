@@ -1,7 +1,7 @@
 /**
  * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
  * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
- * no threshold, no share cap, no list clipping and no gate. `finish_scan` is held solely by the structural
+ * no threshold, no share cap and no gate; the footer samples two long lists beside their exact totals. `finish_scan` is held solely by the structural
  * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
  * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
  */
@@ -41,7 +41,13 @@ import type {
 } from './seam-surface-adapter.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
-import { renderRefusedCollectionRows, type UnprovedTally } from './unproved-operations.ts'
+import {
+  isTriedByOthers,
+  renderOpSample,
+  renderRefusedCollectionRows,
+  type SinglePersonaRow,
+  type UnprovedTally,
+} from './unproved-operations.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -247,6 +253,24 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
+/** `N (reads=R writes=W untried_by_others=U) [op; ...; +M more]`, elided at zero. */
+function singlePersonaSegment(rows: readonly SinglePersonaRow[]): RootFooterSegment[] {
+  if (rows.length === 0) return []
+  const key = 'unproved_single_persona_2xx'
+  const writes = rows.filter(r => r.access === 'write').length
+  const untried = rows.filter(r => !isTriedByOthers(r)).length
+  const split = `reads=${rows.length - writes} writes=${writes} untried_by_others=${untried}`
+  return [{ key, text: `${key}=${rows.length} (${split}) ${renderOpSample(rows)}` }]
+}
+
+/** `N (sibling_2xx=S) [op; ...; +M more]`, elided at zero. */
+function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFooterSegment[] {
+  if (rows.length === 0) return []
+  const key = 'unsent_mutating_ops'
+  const beside = rows.filter(r => r.sibling2xxPersonas.length > 0).length
+  return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside}) ${renderOpSample(rows)}` }]
+}
+
 /**
  * The `unproved_*` counts, elided (lossless) at zero. The collection-403 `DELETE`s are named in full beside their count:
  * each is one concrete prove. `route-coverage.json` holds every row, and `finish-facts.json`
@@ -262,6 +286,7 @@ function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
     ...(reads + writes === 0
       ? []
       : [{ key, text: `${key}=${reads + writes} (reads=${reads} writes=${writes})` } as const]),
+    ...singlePersonaSegment(u.rows.singlePersona2xx),
     ...(deletes === '' ? [] : [{ key: deleteKey, text: `${deleteKey}=${deletes}` } as const]),
   ]
 }
@@ -271,7 +296,7 @@ function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
  * `route-coverage.json` names every row under the same key, and `finish-facts.json` under `footer.surface.siblings`.
  */
 const siblingSegments = (m: MethodSiblings): RootFooterSegment[] => [
-  ...counted('unsent_mutating_ops', m.unsentMutating.length),
+  ...unsentMutatingSegment(m),
   ...counted('get_only_paths', m.getOnlyPaths.length),
   ...counted('unsent_allowed_methods', m.unsentAllowed.length),
 ]
