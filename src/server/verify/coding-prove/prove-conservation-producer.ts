@@ -253,12 +253,9 @@ export function settlesLiveConservation(
   input: Pick<ProofScriptInput, 'oracle'>,
   state: Pick<RoundState, 'proveCalls'>,
 ): boolean {
+  if (!resolveOracleRoute(input.oracle)?.dialects.some(d => d.mode === 'race_twins')) return false
   const twins = roundTwinsOf(state.proveCalls)
-  return (
-    resolveOracleRoute(input.oracle)?.dialects.some(d => d.mode === 'race_twins') === true &&
-    twins !== null &&
-    twins.of !== 'prerequisite'
-  )
+  return twins !== null && twins.of !== 'prerequisite'
 }
 
 /**
