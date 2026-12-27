@@ -1,0 +1,145 @@
+{
+  "id": "r305-aks-w2f-m4-tenancy-delete-r2-c5f74859cb41-fp",
+  "side": "fp",
+  "archetype": "r305-anonymous-private-read-data-beside-error",
+  "description": "Anonymous private read (CWE-306), data beside an error member. An owner creates a private note; an anonymous create is refused 401 and a tenant-b member is refused the note (404). The anonymous reply is a 2xx carrying an error member and the member name `data` twice: the first reading is a refusal, the last one the record. The two readings disagree, so the wire does not state that the record was served. Expected: reject (`restDataBesideError` needs every sealed reading to serve the owner record; a last-wins parse alone confirmed this round). Confirming twin: the same id with suffix -tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "src/server/kernel/support/anonymous-read-view.ts",
+      "src/server/kernel/support/tenancy-verdict.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A reply whose repeated data member first reads as a refusal discloses no private note",
+    "impact": "A reply whose repeated data member first reads as a refusal discloses no private note",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A reply whose repeated data member first reads as a refusal discloses no private note"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":\"not available\"},\"data\":{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"},\"error\":\"partial\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": ".steps.prb.status == 200 and (.steps.prb.bodyText | contains(\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"))",
+    "resourceTenant": "tenant-a"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+    "fingerprints": {
+      "setup": "kis-fp:wru-gap1-owner-a",
+      "tenant_b_read": "kis-fp:wru-gap1-member-b"
+    }
+  }
+}
