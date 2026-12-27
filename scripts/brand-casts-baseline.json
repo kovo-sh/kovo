@@ -33,7 +33,6 @@
     "src/server/runtime/llm/provider-core-tool-args.ts": 1,
     "src/server/runtime/sandbox/untrusted-compute-pool-core.ts": 2,
     "src/server/storage/store-projects.ts": 1,
-    "src/server/store.ts": 1,
     "src/server/verify/replay/kernel-input-snapshot.ts": 2
   },
   "legacyRedeclarations": []
