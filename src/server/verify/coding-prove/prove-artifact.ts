@@ -16,7 +16,7 @@ import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
-import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { resolveOracleRoute, routeSettlesNonAuthz } from './prove-oracle-routing.ts'
 
 export const PROVE_ARTIFACT_VERSION = 2
 
@@ -288,19 +288,27 @@ function parseQueryEvidence(v: unknown): ProveArtifactQueryEvidence {
 }
 
 /**
- * A row persisted before the field existed names no plane. One of an oracle that settles on the lab's row snapshots may
- * have been confirmed there, so it reads as if it was (fail closed); any other never was.
+ * Whether a row persisted before `confirmingLabPlanes` may have been confirmed on the lab's row snapshots, which only
+ * AuthZ settlements read. The row stores the CALLED oracle, not the one that settled: a universal call (no route) settles
+ * through any candidate, and an RBAC call may be re-proved as a tenancy proof. So only a route declared non-AuthZ, or
+ * two rounds that recorded response windows (a query differential's), rule the snapshots out.
  */
+function mayRestOnSnapshots(oracle: string, evidence: ProveArtifactQueryEvidence): boolean {
+  const route = resolveOracleRoute(oracle)
+  return evidence !== 'wire_windows' && (route === null || !routeSettlesNonAuthz(route))
+}
+
+/** A row persisted before the field existed names no plane: it reads as every plane it may rest on (fail closed). */
 function parseConfirmingLabPlanes(
   v: unknown,
   oracle: string,
   evidence: ProveArtifactQueryEvidence,
 ): readonly ProveArtifactLabPlane[] {
   if (v === undefined) {
-    const sealedAs = resolveOracleRoute(oracle)?.spec.sealedAs
-    if (sealedAs === 'tenancy_canary' || sealedAs === 'missing_authentication')
-      return ['db_snapshots']
-    return evidence === 'statement_journal' ? ['statement_journal'] : []
+    return [
+      ...(evidence === 'statement_journal' ? (['statement_journal'] as const) : []),
+      ...(mayRestOnSnapshots(oracle, evidence) ? (['db_snapshots'] as const) : []),
+    ]
   }
   const isPlane = (p: unknown): p is ProveArtifactLabPlane =>
     p === 'statement_journal' || p === 'db_snapshots'
