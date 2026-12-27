@@ -18,6 +18,7 @@ import { tappedBodyOf } from './wire-tap-resource-types.ts'
 import type {
   CapturedLiveRequestCustody,
   LiveContinueOverrides,
+  LiveLocatorOptions,
   LiveRequestMatcher,
   LiveTimeoutOptions,
   ScopedLiveLocator,
@@ -116,8 +117,7 @@ export function capturedLiveRequestOf(req: ScopedLiveRequest): CapturedLiveReque
 }
 
 /** Scrubbed body bytes: a UTF-8 body is scrubbed as text, any other byte-for-byte through its latin1 view. */
-function scrubBytes(g: LivePageGuards, bytes: Buffer | null): Uint8Array | null {
-  if (bytes === null) return null
+function scrubBytes(g: LivePageGuards, bytes: Buffer): Uint8Array {
   const utf8 = bytes.toString('utf8')
   if (Buffer.from(utf8, 'utf8').equals(bytes)) return Buffer.from(g.scrub(utf8), 'utf8')
   return Buffer.from(g.scrub(bytes.toString('latin1')), 'latin1')
@@ -140,6 +140,7 @@ export function liveResponse(response: Response, g: LivePageGuards): ScopedLiveR
     headers: () => scrubHeaders(g, response.headers()),
     text,
     json: async (): Promise<unknown> => JSON.parse(await text()),
+    body: async () => scrubBytes(g, await response.body()),
     request: () => liveRequest(response.request(), g),
   })
 }
@@ -150,7 +151,10 @@ function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
     method: () => request.method(),
     headers: () => scrubHeaders(g, request.headers()),
     postData: () => scrubNullable(g, request.postData()),
-    postDataBuffer: () => scrubBytes(g, request.postDataBuffer()),
+    postDataBuffer: () => {
+      const bytes = request.postDataBuffer()
+      return bytes === null ? null : scrubBytes(g, bytes)
+    },
     resourceType: () => request.resourceType(),
   })
   if (g.requestCustody.kind === 'custodied') {
@@ -250,6 +254,25 @@ export type LocatorClickDispatch = (
   options: Parameters<ScopedLiveLocator['click']>[0],
 ) => Promise<void>
 
+/** The Playwright locator behind each scoped one: a `has` / `hasNot` inner locator resolves here, or is refused. */
+const NATIVE_LOCATOR = new WeakMap<ScopedLiveLocator, Locator>()
+
+function nativeLocatorOf(inner: ScopedLiveLocator): Locator {
+  const native = NATIVE_LOCATOR.get(inner)
+  if (native === undefined) throw new TypeError('has / hasNot needs a locator of a live page')
+  return native
+}
+
+function nativeOptions(o: LiveLocatorOptions | undefined): Parameters<Locator['filter']>[0] {
+  if (o === undefined) return undefined
+  const { has, hasNot, ...text } = o
+  return {
+    ...text,
+    ...(has !== undefined ? { has: nativeLocatorOf(has) } : {}),
+    ...(hasNot !== undefined ? { hasNot: nativeLocatorOf(hasNot) } : {}),
+  }
+}
+
 function liveFactory(
   target: Page | Locator | FrameLocator,
   g: LivePageGuards,
@@ -257,9 +280,9 @@ function liveFactory(
 ): ScopedLiveLocatorFactory {
   const wrap = (loc: Locator) => liveLocator(loc, g, click)
   return {
-    locator: selector => {
+    locator: (selector, options) => {
       g.screenSelector(selector)
-      return wrap(target.locator(selector))
+      return wrap(target.locator(selector, nativeOptions(options)))
     },
     getByRole: (role, options) => wrap(target.getByRole(role, options)),
     getByText: (text, options) => wrap(target.getByText(text, options)),
@@ -297,16 +320,23 @@ function liveLocator(
     first: () => liveLocator(loc.first(), g, click),
     last: () => liveLocator(loc.last(), g, click),
     nth: (index: number) => liveLocator(loc.nth(index), g, click),
+    filter: options => liveLocator(loc.filter(nativeOptions(options)), g, click),
     click: options => input(() => click(loc, options)),
     fill: (value, options) => {
       g.screenValue(value, 'fill')
       return input(() => loc.fill(value, options))
     },
+    clear: options => input(() => loc.clear(options)),
     hover: options => input(() => loc.hover(options)),
     check: options => input(() => loc.check(options)),
+    uncheck: options => input(() => loc.uncheck(options)),
     press: (key, options) => {
       g.screenValue(key, 'press')
       return input(() => loc.press(key, options))
+    },
+    pressSequentially: (text, options) => {
+      g.screenValue(text, 'pressSequentially')
+      return input(() => loc.pressSequentially(text, options))
     },
     selectOption: (values, options) => {
       const list = typeof values === 'string' ? [values] : [...values]
@@ -318,13 +348,18 @@ function liveLocator(
       return input(() => loc.setInputFiles(payloads, options))
     },
     textContent: async options => scrubNullable(g, await run(() => loc.textContent(options))),
+    allTextContents: async () => (await run(() => loc.allTextContents())).map(t => g.scrub(t)),
     innerText: async options => g.scrub(await run(() => loc.innerText(options))),
     inputValue: async options => g.scrub(await run(() => loc.inputValue(options))),
     getAttribute: async (name, options) =>
       scrubNullable(g, await run(() => loc.getAttribute(name, options))),
     count: () => run(() => loc.count()),
-    isVisible: () => run(() => loc.isVisible()),
+    isVisible: options => run(() => loc.isVisible(options)),
+    isHidden: options => run(() => loc.isHidden(options)),
+    isEnabled: options => run(() => loc.isEnabled(options)),
+    isChecked: options => run(() => loc.isChecked(options)),
     waitFor: options => run(() => loc.waitFor(options)),
   }
+  NATIVE_LOCATOR.set(scoped, loc)
   return Object.freeze(scoped)
 }

@@ -37,6 +37,7 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 describe('live witness -> browser_exec settlement (hermetic, untouched kernel)', () => {
   test('genuine cross-principal stored execution on a clean live page confirms', async () => {
@@ -324,6 +325,7 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
       dialogNonces: nonces,
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
+      ...PLAIN_LIVE_PAGE,
     })
   }
 

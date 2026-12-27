@@ -467,6 +467,9 @@ export function openRoundSandbox(
     gate: op => callGate(op),
     callScript,
     signal: state.signal,
+    capture: io.browserScratch
+      ? { kind: 'scratch', scratch: { ...io.browserScratch, onCounter: core.onCounter } }
+      : { kind: 'none' },
     emitCounter: (name, delta) => core.onCounter?.(name, delta),
     // Every root script page binds to the round's C-8 live witness ledger at its first `goto`.
     liveEntry: withLiveWitnessEntry(state, roundLiveEntry(state)),

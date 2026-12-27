@@ -15,7 +15,8 @@
  * script typed or submitted that carries it (`fill`, `press`, `selectOption`, `setInputFiles`, `route.continue`
  * headers / body, `dialog.accept`). The live surface exposes no `addInitScript` / `evaluate`, so the only init
  * scripts a lease runs are the host's own (WireTap guards, this attestor's shim). A tainted witness is never a
- * cross-principal stored-execution witness; the verify layer rejects it before the kernel.
+ * cross-principal stored-execution witness; the verify layer rejects it before the kernel, except a lone URL taint, which
+ * is how a reflected / DOM payload is delivered and is judged only beside an inert-mint control.
  *
  * The witness is read through the lease's host-only `LiveNavCustody.execWitness` (never handed to a script); a page no
  * live lease backs answers {@link NO_LIVE_LEASE} (fail closed: no witness, no confirmation).
@@ -158,9 +159,9 @@ export class LiveExecAttestation {
 
   /**
    * `nonces` = the round's host-minted `browserExecNonce` plaintexts at open time (the latest one is armed); `scrub` =
-   * the lease's egress scrub (applied to every URL the witness keeps); `signal` = the lease signal and
-   * `sealDeadlineMs` = the seal's own deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`), together bounding the seal's in-flight
-   * frame-ancestry drain (an unsettled callback never counts) and markup reads.
+   * the lease's egress scrub (applied to every URL the witness keeps); `signal` = the lease signal,
+   * which stops the seal's markup reads; `sealDeadlineMs` = the seal's own deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`),
+   * bounding those reads and the in-flight frame-ancestry drain (an unsettled callback never counts).
    */
   constructor(deps: {
     readonly nonces: readonly string[]
@@ -359,8 +360,8 @@ export class LiveExecAttestation {
 
   /**
    * Seal the lease's witness once (memoized): read every window, settle the calls still in flight, then snapshot the
-   * attestor. The lease signal or the seal deadline aborting first fails closed: a lease with an unjudged call names no
-   * execution and the markup reads `null` (a wedged page never stalls the lease teardown).
+   * attestor. Either the lease signal or the seal deadline stops the markup read (`null`); only the deadline stops the
+   * calls, and a lease with an unjudged call then names no execution (a wedged page never stalls the lease teardown).
    */
   async #seal(attestor: ShortAliasHostExecutionAttestor): Promise<LiveExecWitnessSnapshot> {
     const deadline = new AbortController()
@@ -370,7 +371,7 @@ export class LiveExecAttestation {
     )
     timer.unref()
     try {
-      return await this.#sealBefore(attestor, AbortSignal.any([this.#signal, deadline.signal]))
+      return await this.#sealBefore(attestor, deadline.signal)
     } finally {
       clearTimeout(timer)
     }
@@ -391,15 +392,17 @@ export class LiveExecAttestation {
 
   async #sealBefore(
     attestor: ShortAliasHostExecutionAttestor,
-    signal: AbortSignal,
+    deadline: AbortSignal,
   ): Promise<LiveExecWitnessSnapshot> {
+    const signal = AbortSignal.any([this.#signal, deadline])
     const windows = await Promise.all(
       [...this.#windows.values()].map(w => this.#sealWindow(w, signal)),
     )
     if (signal.aborted)
       console.warn('C-8 live witness seal aborted before it settled: markup recorded as null')
     // Settled last, so the snapshot right after it holds every call that arrived while the windows were read.
-    const calls = await attestor.settle(signal)
+    // Under the deadline alone: a round ends by aborting its lease, often right after the `goto` that executed.
+    const calls = await attestor.settle(deadline)
     const a = attestor.snapshot()
     if (calls.kind === 'unsettled')
       console.warn(`C-8 live witness unsettled: ${calls.pendingReads} call(s) never judged`)

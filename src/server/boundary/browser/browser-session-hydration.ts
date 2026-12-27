@@ -43,6 +43,7 @@ import type { ClearedCookieSlot, JarRotationDelta } from '../transport/broker-ja
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
+import type { LivePageEmulation } from './scoped-browser-live-page-types.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { WireTapBrokerScope } from './wire-tap.ts'
@@ -532,6 +533,16 @@ export function scopedContextOptions(
     userAgent,
   }
 }
+
+/** Context options with the script's viewport and locale; one it did not set keeps Chromium's default. */
+export const emulatedContextOptions = (
+  options: HardenedBrowserContextOptions,
+  { viewport, locale }: LivePageEmulation,
+): HardenedBrowserContextOptions => ({
+  ...options,
+  ...(viewport === null ? {} : { viewport }),
+  ...(locale === null ? {} : { locale }),
+})
 
 /** Context options that open the context on `seed`. */
 export const seededContextOptions = (

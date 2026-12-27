@@ -25,6 +25,7 @@ import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import { FEED, liveRound } from './helpers/live-witness-round.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 const APP = 'http://127.0.0.1:4100'
 
@@ -208,6 +209,7 @@ describe('SPA routing over real Chromium (loopback app)', () => {
       dialogNonces: [NONCE],
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
+      ...PLAIN_LIVE_PAGE,
     })
     try {
       await live.goto(`${origin}/old`)

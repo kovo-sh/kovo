@@ -55,6 +55,7 @@ import {
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -222,6 +223,7 @@ function roundLab() {
         scrub: text => text,
         entry: { kind: 'navigate' },
         jar: { jar: 'round', tap },
+        ...PLAIN_LIVE_PAGE,
       },
       grant,
       signal,

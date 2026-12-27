@@ -27,6 +27,7 @@ import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { callLongBinding, FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const APP = 'https://app-a.example'
@@ -168,6 +169,7 @@ describe('live pages and their windows (real Chromium, loopback apps)', () => {
       dialogNonces,
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
+      ...PLAIN_LIVE_PAGE,
     })
     t.after(() => live.close())
     const seal = async () => {

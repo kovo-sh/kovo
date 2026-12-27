@@ -15,6 +15,7 @@ import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from '../v4-tier-helpers.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
+import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
 
 /** The persona's vault cookie: the broker alone holds it, so a request without it never crossed the broker. */
 export const VAULT_COOKIE = 'viewersession=loopbackLiveViewerSecret42'
@@ -80,6 +81,7 @@ export async function loopbackLivePages(
       dialogNonces: ['loopbackLiveNonce0123456789abcdefABCDEF'],
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
+      ...PLAIN_LIVE_PAGE,
     })
   return { origin, hits, open }
 }

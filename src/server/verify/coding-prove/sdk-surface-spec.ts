@@ -245,7 +245,8 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'Host-tracked `browser_exec` sink nonce: the writer plants a payload executing the handle (`user.fetch`); a ' +
       'page a DIFFERENT persona opens with `newPage()` after the mint is auto-armed with it (popups included), and ' +
       'its clean `goto` of the rendering page is the probe; the host renders the pre-write clean twin itself. A ' +
-      '`route`, or the nonce in its URL or typed values, voids the witness. An attested `kovo.browser.visit` ' +
+      '`route` or a typed nonce voids the witness; a nonce in the URL proves only `xss_reflected` / `xss_dom`, beside a ' +
+      'second page of the same user on the same route with a plain value. An attested `kovo.browser.visit` ' +
       "(`{ attestationNonce: handle, role: 'probe' | 'control' }`) also works.",
   },
 }

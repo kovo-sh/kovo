@@ -39,7 +39,9 @@ import { isXhrRecord, type BrowserQuiesceOf } from './wire-tap.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type {
   HostScopedLivePage,
+  LiveCaptureSinks,
   LiveJarBinding,
+  LivePageEmulation,
   LivePageEntry,
   LivePageSession,
 } from './scoped-browser-live-page-types.ts'
@@ -77,7 +79,14 @@ export interface ScopedBrowserLivePageOptions {
   readonly jar: LiveJarBinding
   /** Host-minted nonces the passive dialog observer watches (`dialog_nonce_seen` diagnostics, never attestation). */
   readonly dialogNonces: readonly string[]
+  readonly emulation: LivePageEmulation
+  readonly capture: LivePageCapture
 }
+
+/** A live page's explore capture: a visit's own HAR, wire-index and script-chunk files, or none (a proof round). */
+export type LivePageCapture =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'scratch'; readonly scratch: RuntimeBrowserScratch }
 
 /**
  * `persona` is a configured run persona handle or an unauthenticated alias (`canonicalPersonaId` -> `anonymous`); the
@@ -316,6 +325,53 @@ function reportLiveLeaseCloseFailure(error: unknown): void {
   )
 }
 
+/** One live lease's open capture files; `finish` closes them once and rethrows a failed write on every call. */
+interface OpenLiveCapture {
+  readonly sinks: LiveCaptureSinks
+  readonly noteExchange: (exchangeId: string) => void
+  readonly finish: () => void
+  /** Drop the files of a page that never opened. */
+  readonly release: () => void
+}
+
+function openLiveCapture(
+  capture: LivePageCapture,
+  persona: string,
+  allowed: ReadonlySet<string>,
+  scrub: (text: string) => string,
+): OpenLiveCapture {
+  if (capture.kind === 'none') {
+    const none = (): void => undefined
+    return { sinks: { kind: 'none' }, noteExchange: none, finish: none, release: none }
+  }
+  const { scratch } = capture
+  const visit = openBrowserScratchVisit(scratch, { scrub, onCounter: scratch.onCounter })
+  const chunks = openJsChunkArchiveSink(scratch, persona, allowed, scrub)
+  const exchangeIds: string[] = []
+  let outcome:
+    | { readonly failed: false }
+    | { readonly failed: true; readonly error: unknown }
+    | null = null
+  const close = (): NonNullable<typeof outcome> => {
+    try {
+      visit.close(exchangeIds)
+      chunks.settle()
+      return { failed: false }
+    } catch (error) {
+      return { failed: true, error }
+    }
+  }
+  return {
+    sinks: { kind: 'scratch', onCapturedFrame: visit.onFrame, onJsChunk: chunks.onChunk },
+    noteExchange: id => void exchangeIds.push(id),
+    finish: () => {
+      outcome ??= close()
+      if (outcome.failed) throw outcome.error
+    },
+    release: visit.release,
+  }
+}
+
 export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): ScopedBrowserRuntime {
   if (options.allowedOrigins.length === 0 || !options.allowedOrigins.every(isCanonicalHttpOrigin)) {
     throw new TypeError(
@@ -493,7 +549,11 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       opts.signal,
     )
     let session: LivePageSession
+    let capture: OpenLiveCapture | null = null
     try {
+      const files = openLiveCapture(opts.capture, persona, allowed, scrub)
+      capture = files
+      const { onExchange } = options
       session = await lease.browser.openLivePage(
         {
           persona: credentialed,
@@ -503,25 +563,43 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           quiesceOf: opts.quiesceOf,
           requestGuard: opts.requestGuard,
           dialogNonces: [...opts.dialogNonces],
-          onExchange: options.onExchange ?? null,
+          onExchange:
+            onExchange === undefined
+              ? null
+              : (exchange, raw) => {
+                  const id = onExchange(exchange, raw)
+                  if (id) files.noteExchange(id)
+                  return id
+                },
           scrub,
           entry: opts.entry,
           jar: opts.jar,
+          emulation: opts.emulation,
+          capture: files.sinks,
         },
         grant,
         lease.signal,
       )
     } catch (error) {
-      await lease.close()
+      try {
+        capture?.release()
+      } finally {
+        await lease.close()
+      }
       throw error
     }
-    // However the page ends (script close, lease / round abort, owner teardown), its pool slot is released.
-    session.closed.then(() => lease.close()).catch(reportLiveLeaseCloseFailure)
+    const { finish } = capture
+    // However the page ends (script close, lease / round abort, owner teardown), its files close and its slot is released.
+    session.closed
+      .then(() => lease.close())
+      .then(finish)
+      .catch(reportLiveLeaseCloseFailure)
     return Object.freeze({
       ...session.page,
       close: async () => {
         await session.page.close()
         await lease.close()
+        finish()
       },
       navCustody: session.navCustody,
     })

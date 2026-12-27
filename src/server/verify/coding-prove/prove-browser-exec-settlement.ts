@@ -612,7 +612,8 @@ export async function sweptNavigationsOf(
  * manual slot ambiguity) stays authoritative and seals as {@link sealBrowserExecRound}, paired with the host's
  * pre-write twin when the script recorded no `control` visit, or only a silent one at parity drift
  * (`manualOrPrewriteTwin`). With no manual probe, an
- * executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`); else the host sweeps the
+ * executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`; one sent to a nonce-carrying URL
+ * passes the same inert-mint control as a manual reflected probe); else the host sweeps the
  * round's read templates as `principal_b` after the planting write and supplies the swept render as the judged probe
  * (with its pre-write twin, else the `control` visit); nothing swept settles as the missing-probe reject.
  * A manual reflected probe first passes the host's B4 inert-mint control ({@link reflectedInertGate}) on the same
@@ -643,8 +644,17 @@ export async function sealBrowserExecRoundWithRenderSweep(
   const live = await liveWitnessNavigationsOf(state, {
     prewrite,
     credentialOf: host.credentialOf,
+    unplantedClassOf: (p, mint) => judgedVulnClassOf(state, input, p, mint, undefined),
     emitCounter,
   })
+  if (live.kind === 'reflected') {
+    // Only an execution can confirm, so only one needs the inert control; a silent probe is the kernel's to refute.
+    const gated =
+      live.probe.callbackCount > 0
+        ? await reflectedInertGate(state, input, live.probe, sweep)
+        : null
+    return gated ?? seal({ probe: live.probe, twin: live.twin ?? twinSlot })
+  }
   if (live.kind === 'tainted') {
     const path = inferPathTemplate(input, state)
     return settledReject(path, 'browser_exec_live_witness_self_tainted', live.hint)

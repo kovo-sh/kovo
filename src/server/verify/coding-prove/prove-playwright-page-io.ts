@@ -13,7 +13,8 @@
  * url and from the fill's own error, and the round's `dispose` releases it (R7).
  */
 import { randomUUID } from 'node:crypto'
-import { isRegExp } from 'node:util/types'
+import { isUtf8 } from 'node:buffer'
+import { isRegExp, isUint8Array } from 'node:util/types'
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
 import {
@@ -46,6 +47,21 @@ const SECRET_REFUSED_COUNTER = 'coding_prove.live_page.secret_refused'
 export const stringArg = (v: unknown, what: string): string => {
   if (typeof v === 'string') return v
   throw new ProveSandboxApiMisuseError(`live page: ${what} must be a string`, PAGE_USAGE)
+}
+
+/**
+ * A `setInputFiles` file in the host's own record shape. Playwright's `buffer` of UTF-8 text is a text file, so a mint
+ * handle in it resolves like a `fill` value; any other bytes cross unchanged. An older `{ content, encoding }` record
+ * passes through.
+ */
+export function playwrightFilePayload(file: unknown): unknown {
+  const buffer = (file as { readonly buffer?: unknown } | null | undefined)?.buffer
+  if (!isUint8Array(buffer)) return file
+  const { name, mimeType } = file as { readonly name?: unknown; readonly mimeType?: unknown }
+  const bytes = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+  return isUtf8(bytes)
+    ? { name, mimeType, content: bytes.toString('utf8'), encoding: 'utf8' }
+    : { name, mimeType, content: bytes.toString('base64'), encoding: 'base64' }
 }
 
 /** The round deps the page text projections read (`RoundUserPagesDeps` extends it). */

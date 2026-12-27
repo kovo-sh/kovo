@@ -175,7 +175,7 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     const dts = renderKovoSdkDts()
     assert.match(CORE, /await alice\.newPage\(\) is a Playwright page/)
     assert.match(CORE, /Pages load the same copy of the target user\.fetch does/)
-    assert.match(dts, /newPage\(\): Promise<KovoPage>/)
+    assert.match(dts, /newPage\(options\?: KovoNewPageOptions\): Promise<KovoPage>/)
     assert.match(dts, /on the same copy of the target, closed at round end/)
     assert.match(
       dts,

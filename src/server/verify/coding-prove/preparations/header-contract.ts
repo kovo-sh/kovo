@@ -18,10 +18,11 @@
  * keeps its fail-closed rejection and the gap is returned for the rejection hint.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import type {
-  HostScopedLivePage,
-  LiveNavCustody,
-  SealedEntryDocument,
+import {
+  DEFAULT_LIVE_EMULATION,
+  type HostScopedLivePage,
+  type LiveNavCustody,
+  type SealedEntryDocument,
 } from '../../../boundary/browser/scoped-browser-live-page-types.ts'
 import { assertNever } from '../../../run-status.ts'
 import { createHostVerifiedExchangeWitness, evaluateHeaderContract } from '../../../kernel/index.ts'
@@ -193,6 +194,8 @@ async function renderArm(
       entry: { kind: 'sealed', document: doc },
       // A sealed arm rides its own forked jar: one arm's rotations never reach its twin.
       jar: 'lease',
+      emulation: DEFAULT_LIVE_EMULATION,
+      capture: { kind: 'none' },
     })
   } catch (err) {
     // Round cancellation stays a cancellation; any other open failure is the arm's gap.

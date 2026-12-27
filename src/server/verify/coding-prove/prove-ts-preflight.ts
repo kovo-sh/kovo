@@ -7,7 +7,8 @@
  *   - an unguarded member no SDK type of the receiver declares (TS2339 / TS2551: `kovo.htttp`, `res.data`,
  *     `owner?.fetchh`); a `typeof` / optional-chain feature probe (`typeof kovo.x`, `kovo.x?.()`) can never throw, and a
  *     member some constituent of an un-narrowed union has is a real read, so both stay warnings;
- *   - an unknown key of an object literal an SDK type describes (TS2353: `user.fetch(url, { role })`);
+ *   - an unknown key of an object literal an SDK type describes (TS2353: `user.fetch(url, { role })`; TS2561 when it is a
+ *     near spelling of a declared key: `page.goto(url, { timeoutMs })`);
  *   - a string literal an SDK call does not take (TS2345 / TS2559 / TS2769: an unknown persona id or mint kind);
  *   - a call of an SDK-declared function missing an argument every declared signature requires (TS2554 / TS2555 /
  *     TS2575, `kovo.mint()`);
@@ -29,6 +30,7 @@ import type ts from 'typescript-v6'
 import { compiler } from './ts-compiler.ts'
 import { renderKovoSdkBaseDts } from './kovo-sdk-dts.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
+import { deniedPageMethodMessage, pagePolicyKeyOf } from './prove-page-policy.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
 import { expressionSourceOf } from './prove-round-source.ts'
 import { type KovoPersonaBinding, personaIdDeclaration } from './sdk-persona-ids.ts'
@@ -91,8 +93,8 @@ const optionsOf = (): ts.CompilerOptions =>
 const UNKNOWN_MEMBER_CODES: ReadonlySet<number> = new Set([2339, 2551])
 /** Argument count mismatch (`Expected N arguments`, `at least N`, `No overload expects N`). */
 const ARITY_CODES: ReadonlySet<number> = new Set([2554, 2555, 2575])
-/** Excess object-literal key (`Object literal may only specify known properties`). */
-const EXCESS_KEY_CODE = 2353
+/** Excess object-literal key (`Object literal may only specify known properties`, 2561 with a `Did you mean`). */
+const EXCESS_KEY_CODES: ReadonlySet<number> = new Set([2353, 2561])
 /** An argument no signature takes (`not assignable to parameter`, no property in common, no overload matches). */
 const ARGUMENT_CODES: ReadonlySet<number> = new Set([2345, 2559, 2769])
 /** `Cannot find name 'x'. Did you mean 'y'?` */
@@ -223,6 +225,33 @@ const declaresEveryMember = (t: ts.Type): boolean => t.getProperties().every(dec
 const membersOf = (parts: readonly ts.Type[]): string =>
   [...new Set(parts.flatMap(p => p.getProperties().map(s => s.getName())))].join(', ')
 
+/** The name `kovo.d.ts` gives `t` (`KovoPage`); `''` for a shape it writes inline. */
+const sdkNameOf = (t: ts.Type): string => (t.aliasSymbol ?? t.getSymbol())?.getName() ?? ''
+
+/** Every `kovo.d.ts` interface declaring a member `name`: where a member read off the wrong receiver really lives. */
+function sdkOwnersOf(sdk: ts.SourceFile, name: string): readonly string[] {
+  const ts = compiler()
+  const owners = new Set<string>()
+  const visit = (n: ts.Node): void => {
+    if (ts.isInterfaceDeclaration(n) && n.members.some(m => m.name?.getText(sdk) === name))
+      owners.add(n.name.text)
+    ts.forEachChild(n, visit)
+  }
+  visit(sdk)
+  return [...owners]
+}
+
+/** What to run instead of an unknown member: its page-policy refusal, else the interfaces that do declare it. */
+function memberHint(sdk: ts.SourceFile, parts: readonly ts.Type[], name: string): string {
+  for (const part of parts) {
+    const key = pagePolicyKeyOf(sdkNameOf(part), name)
+    const denied = key === null ? null : deniedPageMethodMessage(key)
+    if (denied !== null) return `${denied}; `
+  }
+  const owners = sdkOwnersOf(sdk, name)
+  return owners.length === 0 ? '' : `'${name}' is a member of ${owners.join(', ')}; `
+}
+
 /**
  * An unguarded `<receiver>.<name>` reported at `pos` whose receiver is an SDK value (`kovo`, a user, a response, a mint
  * record; a shadowing local never is) none of whose constituents has `name`: its note, listing what the receiver has.
@@ -232,6 +261,7 @@ function sdkUnknownMember(
   chain: readonly ts.Node[],
   pos: number,
   sf: ts.SourceFile,
+  sdk: ts.SourceFile,
 ): SdkMisuse | null {
   const ts = compiler()
   const read = chain.find(
@@ -242,8 +272,14 @@ function sdkUnknownMember(
   const parts = sdkConstituents(checker.getTypeAtLocation(read.expression))
   if (parts.length === 0 || !parts.every(declaresEveryMember)) return null
   if (parts.some(p => p.getProperty(read.name.text) !== undefined)) return null
-  return { note: `members: ${membersOf(parts)}` }
+  return { note: `${memberHint(sdk, parts, read.name.text)}members: ${membersOf(parts)}` }
 }
+
+/** `kovo.prove`'s input type and the key workers borrow from the CLI flag of the same name. */
+const PROVE_INPUT_TYPE = 'KovoProveInput'
+const HYPOTHESIS_KEY = 'hypothesis'
+const HYPOTHESIS_HINT =
+  "the hypothesis is a CLI flag, not a script key: kovo-run --prove --hypothesis '<claimed impact>' <<'EOF' ... EOF; "
 
 /** An unknown key at `pos` of an object literal whose whole contextual type is SDK-declared (never a DOM / lib type). */
 function sdkExcessKey(
@@ -259,7 +295,10 @@ function sdkExcessKey(
   )
   const target = literal && checker.getContextualType(literal)
   const parts = target === undefined ? [] : sdkConstituents(target)
-  return parts.length === 0 ? null : { note: `keys: ${membersOf(parts)}` }
+  if (parts.length === 0) return null
+  const key = literal?.properties.find(p => p.name?.getStart(sf) === pos)?.name?.getText(sf)
+  const onProve = key === HYPOTHESIS_KEY && parts.some(p => sdkNameOf(p) === PROVE_INPUT_TYPE)
+  return { note: `${onProve ? HYPOTHESIS_HINT : ''}keys: ${membersOf(parts)}` }
 }
 
 /** The string literals a parameter type admits, as TypeScript spells them (template patterns are not listed). */
@@ -533,13 +572,14 @@ function sdkMisuseOf(
   checker: ts.TypeChecker,
   sf: ts.SourceFile,
   d: ts.Diagnostic,
+  sdk: ts.SourceFile,
 ): SdkMisuse | null {
   if (d.start === undefined) return null
   const chain = nodesAt(sf, d.start)
-  if (UNKNOWN_MEMBER_CODES.has(d.code)) return sdkUnknownMember(checker, chain, d.start, sf)
+  if (UNKNOWN_MEMBER_CODES.has(d.code)) return sdkUnknownMember(checker, chain, d.start, sf, sdk)
   if (ARITY_CODES.has(d.code)) return sdkMissingArgument(checker, chain, d.start, sf)
   if (ARGUMENT_CODES.has(d.code)) return sdkRefusedLiteral(checker, chain, d.start, sf)
-  return d.code === EXCESS_KEY_CODE ? sdkExcessKey(checker, chain, d.start, sf) : null
+  return EXCESS_KEY_CODES.has(d.code) ? sdkExcessKey(checker, chain, d.start, sf) : null
 }
 
 /** The first sentence of a diagnostic: an overload error repeats every candidate signature below it. */
@@ -562,9 +602,10 @@ function classify(
   checker: ts.TypeChecker,
   sf: ts.SourceFile,
   d: ts.Diagnostic,
+  sdk: ts.SourceFile,
 ): { readonly hard: TsPreflightHardError } | { readonly warning: TsPreflightFinding } {
   const finding = findingOf(sf, d)
-  const misuse = sdkMisuseOf(checker, sf, d)
+  const misuse = sdkMisuseOf(checker, sf, d, sdk)
   if (misuse !== null)
     return { hard: { ...finding, message: `${headOf(d)} (${misuse.note})`, kind: 'sdk_misuse' } }
   const id =
@@ -601,11 +642,12 @@ export function preflightProofTypeScript(
   if (last !== null && last.key === key) return last.result
   const program = programOf(personaDts, round)
   const sf = program.getSourceFile(SCRIPT_FILE)!
+  const sdk = program.getSourceFile(SDK_FILE)!
   const checker = program.getTypeChecker()
   const hard: TsPreflightHardError[] = []
   const warnings: TsPreflightFinding[] = []
   for (const d of [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)]) {
-    const c = classify(checker, sf, d)
+    const c = classify(checker, sf, d, sdk)
     if ('hard' in c) hard.push(c.hard)
     else warnings.push(c.warning)
   }
