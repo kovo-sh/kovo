@@ -11,12 +11,14 @@ await kovo.control(() => upload('ok.txt', 'x'))
 kovo.mint('fsSnapshot')
 await kovo.probe(() => upload('../..' + s.dir + '/k', s.nonce))
 kovo.mint('fsSnapshot')`
-/** Two-stage write: each upload sits in its own snapshot window, right before the extract its block judges. */
+/**
+ * Two-stage write: each upload sits in its own snapshot window, right before the extract its block judges. The archive
+ * travels as base64 text: the kernel reads every stage's request body whole, and raw archive bytes are not text.
+ */
 const stagedExtractEx = `const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
 const upload = async (name, data) => {
-  const body = new FormData()
-  body.append('file', new Blob([archive.zip([{ name, data }])]), 'a.zip')
-  return (await a.fetch('/fixture-c/archives', { method: 'POST', body })).json()
+  const zip = Buffer.from(archive.zip([{ name, data }])).toString('base64')
+  return (await a.fetch('/fixture-c/archives', { method: 'POST', json: { zip } })).json()
 }
 const extract = id => a.fetch('/fixture-c/extract/' + id, { method: 'POST' })
 kovo.mint('fsSnapshot')
@@ -44,7 +46,8 @@ export const spec: RouteRow = {
     '`variant` body must carry it, write modes ' +
     "need kovo.mint('fsSnapshot') before / after `benignControl` and after `variant`; " +
     'upload, then extract: each upload is a bare user.fetch in its own fsSnapshot window, right before the ' +
-    'kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup); ' +
+    'kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup), its body text (base64 in JSON; raw ' +
+    'archive bytes in a multipart upload reject request_unrecorded); ' +
     "archive_entry_traversal: a's `upload` stores a name carrying kovo.mint('archiveEntryCanary'), b's ZIP " +
     "`variant` has a ../ entry carrying it, b's same-route `benignControl` ZIP none.",
   modes: [

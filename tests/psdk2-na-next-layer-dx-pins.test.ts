@@ -72,21 +72,28 @@ describe('file_boundary: upload, then extract', () => {
         void res
           .writeHead(status, { 'content-type': 'application/json' })
           .end(JSON.stringify(body))
-      if (req.url === '/fixture-c/archives') {
-        const type = req.headers['content-type'] ?? ''
-        const form = await new Response(Buffer.concat(chunks), {
-          headers: { 'content-type': type },
-        }).formData()
+      const raw = Buffer.concat(chunks)
+      const type = req.headers['content-type'] ?? ''
+      if (type.startsWith('multipart/')) {
+        const form = await new Response(raw, { headers: { 'content-type': type } }).formData()
         const file = form.get('file')
         if (file === null || typeof file === 'string') return answer(400, { error: 'no file' })
         return answer(201, { id: stored.push(new Uint8Array(await file.arrayBuffer())) })
       }
-      const bytes = stored[Number(/^\/fixture-c\/extract\/(\d+)$/.exec(req.url ?? '')?.[1]) - 1]
+      const body = JSON.parse(raw.toString() || '{}') as { zip?: string; id?: number }
+      if (req.url === '/fixture-c/archives') {
+        if (body.zip === undefined) return answer(400, { error: 'no archive' })
+        return answer(201, { id: stored.push(new Uint8Array(Buffer.from(body.zip, 'base64'))) })
+      }
+      // `/extract/:id`, or `/extract` with the id in the body.
+      const id = /^\/fixture-c\/extract\/(\d+)$/.exec(req.url ?? '')?.[1] ?? body.id
+      const bytes = stored[Number(id) - 1]
       if (bytes === undefined) return answer(404, { error: 'not found' })
       const archive = archiveMembers(bytes, 'zip')
       if (archive.kind !== 'members') return answer(400, { error: 'bad archive' })
       for (const { path, text } of archive.texts) {
-        const at = posix.resolve(WEB_ROOT, path)
+        // The walker labels a member `!zip:"<entry name>"`.
+        const at = posix.resolve(WEB_ROOT, JSON.parse(path.slice('!zip:'.length)) as string)
         if (build === 'hardened' || !at.startsWith(`${mount.writeDir}/`)) continue
         const rel = posix.relative(mount.writeDir, at).split('/')
         writeFileSync(join(mount.hostDir, 'write', ...rel), text)
@@ -103,10 +110,7 @@ describe('file_boundary: upload, then extract', () => {
       fsSentinels: labFsSentinelPortOf(mount, 'unused'),
       send: async (_persona: string, req: RuntimeHttpRequest) => {
         const wire = req.multipartParts && multipartWireOf(req.multipartParts)
-        const headers = {
-          ...req.headers,
-          ...(wire && { 'content-type': wire.contentType }),
-        }
+        const headers = { ...req.headers, ...(wire && { 'content-type': wire.contentType }) }
         const body = wire ? new Uint8Array(wire.bytes) : req.body
         const res = await fetch(req.url, { method: req.method, headers, body })
         return {
@@ -136,6 +140,7 @@ describe('file_boundary: upload, then extract', () => {
     }
     assert.doesNotMatch(example, /kovo\.setup/)
     assert.match(route?.note ?? '', /own fsSnapshot window[\s\S]*never both uploads in kovo\.setup/)
+    assert.match(route?.note ?? '', /multipart upload reject request_unrecorded/)
   })
 
   for (const [name, call] of [
@@ -153,31 +158,38 @@ describe('file_boundary: upload, then extract', () => {
     })
   }
 
+  it('raw archive bytes in a multipart upload reject as the note says', async t => {
+    const json = "{ method: 'POST', json: { zip } }"
+    assert.ok(example.includes(json))
+    const script = example.replace(
+      json,
+      "{ method: 'POST', body: (() => { const f = new FormData(); " +
+        "f.append('file', new Blob([Buffer.from(zip, 'base64')]), 'a.zip'); return f })() }",
+    )
+    const out = await prove(t, 'vulnerable', { oracle: 'file_boundary', mode: 'archive_slip', script })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'request_unrecorded', JSON.stringify(out))
+  })
+
   /** The example with its uploads and arms replaced by `arms`. */
   const misplaced = (arms: string) =>
     example.slice(0, example.indexOf("kovo.mint('fsSnapshot')")) + arms
-  for (const [code, arms] of [
-    [
-      'foreign_activity_in_window',
-      `let ok, bad
+  const bothInSetup = (extract: string) => `let ok, bad
 await kovo.setup(async () => {
   ok = await upload('ok.txt', 'x')
   bad = await upload('../..' + s.dir + '/k', s.nonce)
 })
+const run = ${extract}
 kovo.mint('fsSnapshot')
-await kovo.control(() => extract(ok.id))
+await kovo.control(() => run(ok.id))
 kovo.mint('fsSnapshot')
-await kovo.probe(() => extract(bad.id))
-kovo.mint('fsSnapshot')`,
-    ],
+await kovo.probe(() => run(bad.id))
+kovo.mint('fsSnapshot')`
+  for (const [code, arms] of [
+    ['control_surface_mismatch', bothInSetup('extract')],
     [
-      'control_surface_mismatch',
-      `const bad = await upload('../..' + s.dir + '/k', s.nonce)
-kovo.mint('fsSnapshot')
-await kovo.control(() => a.fetch('/fixture-c/archives', { method: 'POST', body: new FormData() }))
-kovo.mint('fsSnapshot')
-await kovo.probe(() => extract(bad.id))
-kovo.mint('fsSnapshot')`,
+      'foreign_activity_in_window',
+      bothInSetup("id => a.fetch('/fixture-c/extract', { method: 'POST', json: { id } })"),
     ],
   ] as const)
     it(`${code} names the per-window order`, async t => {
@@ -350,7 +362,7 @@ describe('oob_custody: configure, then trigger', () => {
   it('the documented script confirms on the answer its trigger got from the vulnerable target', async t => {
     const { out, counters } = await proveDoc(t, 'vulnerable')
     assert.equal(out.confirmed, true, JSON.stringify(out))
-// Settled on the callback secret the probe's own `afterRead` trigger answered, in both rounds.
+    // Settled on the callback secret the probe's own `afterRead` trigger answered, in both rounds.
     assert.equal(counters['coding_prove.oob.causal.confirmed.response_secret_readback'], 2)
   })
 
