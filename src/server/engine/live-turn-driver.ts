@@ -10,10 +10,7 @@
  * stall trip preempts sibling attempts still waiting on the same profile without any streamed content.
  */
 import { normalizeContext, type Tool } from '@earendil-works/pi-ai'
-import {
-  DEFAULT_NO_TOKEN_WATCHDOG_MS, overflowHalveWindow, providerOptionsFor,
-  resolveProviderRuntimePolicy, resolveTurnTimeouts,
-} from '../provider-runtime-policy.ts'
+import { overflowHalveWindow, providerOptionsFor, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { BudgetExceededError, classifyProviderFailure, ProviderFailureError } from '../runtime/llm/provider.ts'
@@ -51,7 +48,7 @@ import { earliestPoolRecovery, exhaustedTurnError, TurnExhaustion } from './live
 import {
   emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead, noteFailbackPinReleased,
 } from './live-turn-failback-telemetry.ts'
-import { PROVIDER_FAILOVER_WINDOW_BOUNDS, resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
+import { resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
 import type { HostRuntime, HostTimer } from '../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { createLlmSpendLedger, LLM_SPEND_PERSIST_FAILED_COUNTER, type LlmSpendLedger } from './llm-spend-ledger.ts'
@@ -65,13 +62,8 @@ import { LLM_COUNTERS } from '../core/ports/llm-telemetry.ts'
 import {
   type AssistantContentPart, createLlmTurnTally, extractActionsFromContent, type LlmTurnTally,
 } from './live-turn-output.ts'
+import { resolveV9TurnTimeouts, type V9TurnTimeoutOverrides } from './live-turn-timeouts.ts'
 import { LLM_REPLAY_ARGS_WIRE_COERCED_COUNTER, LLM_REPLAY_PARTS_PRESERVED_COUNTER } from './assistant-parts-codec.ts'
-
-export interface V9TurnTimeoutOverrides {
-  readonly firstEventTimeoutMs?: number
-  readonly idleTimeoutMs?: number
-  readonly totalTimeoutMs?: number
-}
 
 export interface V9TurnDriverMetrics {
   costUsd: number
@@ -138,56 +130,8 @@ export function option7ActiveTools(toolNames: readonly string[], declared: reado
   return declared.filter(t => allowed.has(t.name))
 }
 
-function clampTimeoutMs(raw: number, remainingMs: number): number {
-  return Math.max(50, Math.floor(Math.min(Math.max(50, remainingMs), raw)))
-}
-
-/**
- * Resolve bounded per-turn timeouts for a v9 candidate from ITS `ProviderRuntimePolicy` (no shadow table): a worker
- * turn with a routable backup waits at most the policy no-token watchdog for its first event, and idles at most the
- * watchdog for reasoning tiers, else the slow-turn threshold floored at the default watchdog. Without a backup (lone
- * profile, last hop, every sibling cooling) cutting early buys nothing, so the full policy windows apply. A one-shot
- * planner uses the policy's `connection`-purpose windows. `resolveTurnTimeouts` then adds the prefill allowance for
- * `uncachedPromptTokens` and applies the per-tier `hasBackup` switch windows (`PROVIDER_FAILOVER_WINDOW_BOUNDS`).
- * Explicit `overrides` always win; every window clamps to the remaining run deadline.
- */
-export function resolveV9TurnTimeouts(
-  candidate: ResolvedModelProfile,
-  remainingMs: number,
-  overrides?: V9TurnTimeoutOverrides,
-  opts?: {
-    readonly isOneShotPlanner?: boolean; readonly hasBackup?: boolean
-    readonly uncachedPromptTokens?: number; readonly rollingLatencyP99Ms?: number | null
-  },
-): { firstEventTimeoutMs: number; idleTimeoutMs: number; totalTimeoutMs: number } {
-  const isPlanner = opts?.isOneShotPlanner === true
-  const policy = resolveProviderRuntimePolicy(candidate, { role: 'tactical', purpose: isPlanner ? 'connection' : 'worker' })
-  const watchdog = policy.noTokenWatchdogMs
-  const slowTurnIdle = Math.max(policy.slowTurnThresholdMs, DEFAULT_NO_TOKEN_WATCHDOG_MS)
-  const turnIdle = policy.reasoningCapable ? watchdog : Math.min(watchdog, slowTurnIdle)
-  const fastSwitch = opts?.hasBackup === true
-  const turnPolicy = isPlanner || !fastSwitch ? policy : { ...policy, firstEventTimeoutMs: watchdog, idleTimeoutMs: turnIdle }
-  const windows = resolveTurnTimeouts(turnPolicy, {
-    hasBackup: fastSwitch && !isPlanner, rollingLatencyP99Ms: opts?.rollingLatencyP99Ms ?? null,
-    ...(opts?.uncachedPromptTokens !== undefined ? { uncachedPromptTokens: opts.uncachedPromptTokens } : {}),
-  })
-  // A planner's queued backup switches at the planner first-byte window (its prompt is one large cold prefill).
-  const plannerSwitch = isPlanner && fastSwitch
-  const baseFirst = plannerSwitch
-    ? Math.min(windows.firstEventTimeoutMs, PROVIDER_FAILOVER_WINDOW_BOUNDS.plannerFirstEventSwitchMs)
-    : windows.firstEventTimeoutMs
-  const baseIdle = plannerSwitch ? resolveTurnTimeouts(turnPolicy, { hasBackup: true }).idleTimeoutMs : windows.idleTimeoutMs
-  const baseTotal = resolveTurnTimeouts(turnPolicy, {}).totalTimeoutMs + windows.prefillAllowanceMs
-  const firstRaw = typeof overrides?.firstEventTimeoutMs === 'number' && overrides.firstEventTimeoutMs > 0 ? overrides.firstEventTimeoutMs : baseFirst
-  const idleRaw = typeof overrides?.idleTimeoutMs === 'number' && overrides.idleTimeoutMs > 0 ? overrides.idleTimeoutMs : baseIdle
-  const totalRaw = typeof overrides?.totalTimeoutMs === 'number' && overrides.totalTimeoutMs > 0 ? overrides.totalTimeoutMs : baseTotal
-  const firstEventTimeoutMs = clampTimeoutMs(firstRaw, remainingMs)
-  const idleTimeoutMs = clampTimeoutMs(idleRaw, remainingMs)
-  const totalTimeoutMs = Math.max(firstEventTimeoutMs, idleTimeoutMs, clampTimeoutMs(totalRaw, remainingMs))
-  return { firstEventTimeoutMs, idleTimeoutMs, totalTimeoutMs }
-}
-
 export { v9SessionKey } from './v9-session-key.ts'
+export { resolveV9TurnTimeouts, type V9TurnTimeoutOverrides } from './live-turn-timeouts.ts'
 export { extractActionsFromContent, type LlmTurnCounters, readTurnLlmCounters } from './live-turn-output.ts'
 
 /** Prompt-token estimate of one request (BPE prior); feeds the prefill-aware first-event window. */
