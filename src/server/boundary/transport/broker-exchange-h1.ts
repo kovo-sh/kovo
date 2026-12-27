@@ -317,7 +317,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           includePersona: s.includePersona,
           personaHeaders: atom
             ? Object.fromEntries(
-                Object.entries(s.personaHeaders ?? {}).filter(([k]) => stagedWithVaultAtom(atom, k)),
+                Object.entries(s.personaHeaders ?? {}).filter(([k]) =>
+                  stagedWithVaultAtom(atom, k),
+                ),
               )
             : s.personaHeaders,
           outboundHeaders,
