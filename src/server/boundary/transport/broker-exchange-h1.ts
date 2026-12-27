@@ -315,9 +315,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const atom = req.hostOnlyVaultAtom
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
-          personaHeaders: atom
-            ? vaultAtomPersonaHeaders(s.personaHeaders, atom)
-            : s.personaHeaders,
+          personaHeaders: atom ? vaultAtomPersonaHeaders(s.personaHeaders, atom) : s.personaHeaders,
           outboundHeaders,
           stripSensitiveHeaders: s.stripSensitiveHeaders,
           crossOriginSensitiveHeaders: CREDENTIAL_HEADERS,

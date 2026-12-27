@@ -372,9 +372,7 @@ export function hopVaultAtomOf(
 ): PreparedExchange['hostCookieCustody'] {
   const named =
     v.kind === 'lone_atom' &&
-    v.reads.some(
-      r => r.persona === hop.persona && r.method === hop.method && r.path === hop.path,
-    )
+    v.reads.some(r => r.persona === hop.persona && r.method === hop.method && r.path === hop.path)
   return named ? { kind: 'vault_atom', atom: v.atom } : { kind: 'none' }
 }
 
