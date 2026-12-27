@@ -261,7 +261,10 @@ function fileBoundaryCustodyOf({
     case 'out_of_root_read': {
       const distinct = new Set([baseline, benignControl, variant]).size === 3
       if (!baseline || !benignControl || !variant || !distinct) {
-        return reject('missing_file_boundary_arms', missingArmsWhy(mode, 'baseline', 'benignControl'))
+        return reject(
+          'missing_file_boundary_arms',
+          missingArmsWhy(mode, 'baseline', 'benignControl'),
+        )
       }
       if (prepared.kind === 'file_boundary_vfs')
         return vfsReadCustody(core, state, rec, prepared.run)

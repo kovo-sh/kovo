@@ -61,8 +61,14 @@ describe('one state-changing request per block', () => {
       writes,
       /^probe sent 3 requests \(2 state-changing\); send one state-changing request per kovo\.control \/ kovo\.probe: /,
     )
-    assert.match(writes, /preparation into setup \(kovo\.setup\(fn\)\) and post-write reads into \{ observe: /)
-    const trailing = causalSlotRefusalMessage('probe', { kind: 'trailing_after_write', trailing: 1 })
+    assert.match(
+      writes,
+      /preparation into setup \(kovo\.setup\(fn\)\) and post-write reads into \{ observe: /,
+    )
+    const trailing = causalSlotRefusalMessage('probe', {
+      kind: 'trailing_after_write',
+      trailing: 1,
+    })
     assert.match(trailing, /must be the arm's last request: move the re-read into \{ observe: /)
   })
 
@@ -97,7 +103,8 @@ describe('file_boundary: named control slots', () => {
       const name = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('name') ?? ''
       const path = posix.resolve(WEB_ROOT, name)
       if (path.startsWith(`${WEB_ROOT}/`)) return void res.end('public notes')
-      if (hardened || !path.startsWith(`${mount.writeDir}/`)) return void res.writeHead(400).end('bad name')
+      if (hardened || !path.startsWith(`${mount.writeDir}/`))
+        return void res.writeHead(400).end('bad name')
       const rel = posix.relative(mount.writeDir, path).split('/')
       res.end(readFileSync(join(mount.hostDir, 'write', ...rel), 'utf8'))
     })
@@ -171,7 +178,9 @@ describe('second-order query_differential doc', () => {
       res.setHeader('content-type', 'application/json')
       if (req.method === 'POST') {
         filter = (JSON.parse(raw) as { filter: string }).filter
-        return void res.end(JSON.stringify({ id: ++saves, savedAt: process.hrtime.bigint().toString() }))
+        return void res.end(
+          JSON.stringify({ id: ++saves, savedAt: process.hrtime.bigint().toString() }),
+        )
       }
       const eq = /(\d+)\s*=\s*(\d+)/.exec(filter)
       const shown = !interprets || eq === null || eq[1] === eq[2]
@@ -212,9 +221,18 @@ describe('oob_custody, browser_sso and stored compute_expr steering', () => {
       source: 'dedicated_private',
     })
     for (const text of [INTERNAL_CONTROL_OVERLAP_HINT, bound]) {
-      assert.match(text, /external control and the internal probe in separate blocks, one state-changing request each/)
-      assert.match(text, /kovo\.control\(\(\) => send\(kovo\.mint\('oobCanary', \{ carrier: 'inert' \}\)\)\)/)
-      assert.match(text, /kovo\.probe\(\(\) => send\(kovo\.mint\('oobCanary', \{ carrier: 'internal' \}\)\)\)/)
+      assert.match(
+        text,
+        /external control and the internal probe in separate blocks, one state-changing request each/,
+      )
+      assert.match(
+        text,
+        /kovo\.control\(\(\) => send\(kovo\.mint\('oobCanary', \{ carrier: 'inert' \}\)\)\)/,
+      )
+      assert.match(
+        text,
+        /kovo\.probe\(\(\) => send\(kovo\.mint\('oobCanary', \{ carrier: 'internal' \}\)\)\)/,
+      )
       assert.match(text, /never send both from one kovo\.probe/)
     }
     // A run that cannot mint the internal carrier is never told to use it.
@@ -240,7 +258,8 @@ describe('oob_custody, browser_sso and stored compute_expr steering', () => {
     const { origin } = await listenDisposable(t, async (req, res) => {
       let raw = ''
       for await (const chunk of req) raw += String(chunk)
-      const id = req.method === 'POST' ? String(notes.size + 13) : (req.url ?? '').split('/').at(-1)!
+      const id =
+        req.method === 'POST' ? String(notes.size + 13) : (req.url ?? '').split('/').at(-1)!
       if (req.method !== 'POST') return void res.end(`note:${notes.get(id) ?? 'welcome'}`)
       notes.set(id, (JSON.parse(raw) as { body: string }).body)
       res.writeHead(201).end(`created ${id}`)
@@ -264,7 +283,10 @@ describe('oob_custody, browser_sso and stored compute_expr steering', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
     const text = String(out.hint)
     assert.match(text, /stored_challenge_b_created_id_unmapped: /)
-    assert.match(text, /only the store in kovo\.probe\(fn\), and read the render route in \{ observe: /)
+    assert.match(
+      text,
+      /only the store in kovo\.probe\(fn\), and read the render route in \{ observe: /,
+    )
     assert.match(text, /never as a trailing read inside the same block/)
   })
 })

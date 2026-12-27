@@ -76,9 +76,7 @@ export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): s
         'preparation into setup, its re-read into observe and its restore into an afterEach(fn) registered in setup'
       )
     case 'ambiguous_writes':
-      return (
-        `${label} sent ${r.sent} requests (${r.writes} state-changing); ${ONE_WRITE_PER_PHASE}`
-      )
+      return `${label} sent ${r.sent} requests (${r.writes} state-changing); ${ONE_WRITE_PER_PHASE}`
     case 'trailing_after_write':
       return (
         `${label} sent ${r.trailing} request(s) after its state-changing request; the write must be the arm's last ` +
