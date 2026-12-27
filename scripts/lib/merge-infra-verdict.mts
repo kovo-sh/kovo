@@ -390,7 +390,7 @@ export function reviewOutcome(r: KernelReviewResult): MergeOutcome {
   }
 }
 
-/** `host` of a remote-only gate no headless node took: no gate process started. */
+/** `host` of a remote-only gate whose placement was attempted and that no headless node took: no gate process started. */
 export const NO_HEADLESS_NODE = 'no-headless-node'
 
 /**

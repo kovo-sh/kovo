@@ -3,6 +3,8 @@
  * placeable, no gate process starts for any member, so the pool outage is an environment fault: every ticket must stay
  * queued with its head's infra budget untouched. Charging it would end the whole queue `failed` after RETRY_BUDGET
  * drain cycles without one gate run.
+ * A ticket enqueued with a local landing (`--remote-gate local`) asks the pool too: it paces like any other and lands
+ * once a node is back. A custom gate command is never placed at all, so refusing it is charged and bounded.
  * Clean twin: a gate that did run on a node and died without a verdict stays charged to the head and bounded.
  * Real process: drainRollingTrain -> runQueuedBatch -> makeDefaultGate -> in-process pool pick, on a scratch git repo
  * and a fixed pool probe (no ssh). Only the kernel review and landing checks, which no unplaced gate reaches, are stubs.
@@ -25,8 +27,21 @@ const BRANCHES = ['agents/docs-a', 'agents/docs-b']
 type Ticket = { branch: string; state: string; status: string; infraFaults: number; reason: string }
 type Drain = { budget: number; cycles: number; tickets: Ticket[]; stderr: string }
 
-/** Drain two queued branches for at most RETRY_BUDGET cycles; `gate` replaces the default gate (JS source). */
-async function drain(t: TestContext, probe: string | null, gate = ''): Promise<Drain> {
+interface DrainOpts {
+  /** Replaces the default gate (JS source). */
+  readonly gate?: string
+  /** The tickets' own placement (`merge-stream.sh --remote-gate`). */
+  readonly remoteGate?: 'auto' | 'local'
+  /** KOVO_MERGE_BATCH_GATE_CMD of the consumer. */
+  readonly customCmd?: string
+}
+
+/** Drain two queued branches for at most RETRY_BUDGET cycles. */
+async function drain(
+  t: TestContext,
+  probe: string | null,
+  { gate = '', remoteGate = 'auto', customCmd }: DrainOpts = {},
+): Promise<Drain> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-unplaced-gate-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
@@ -51,6 +66,7 @@ async function drain(t: TestContext, probe: string | null, gate = ''): Promise<D
   }
   for (const k of ['NODE_TEST_CONTEXT', 'KOVO_COMPUTE_POOL', 'KOVO_MERGE_BATCH_GATE_CMD'])
     delete env[k]
+  if (customCmd) env.KOVO_MERGE_BATCH_GATE_CMD = customCmd
   writeFileSync(
     join(state, 'compute-pool.json'),
     JSON.stringify({ nodes: [{ name: 'local', disabled: true }, NODE] }),
@@ -70,13 +86,17 @@ async function drain(t: TestContext, probe: string | null, gate = ''): Promise<D
   commit('README.md')
   const tickets = BRANCHES.map((branch, i) => {
     git('checkout', '-q', '-b', branch, 'main')
-    return { branch, sha: commit(`note-${i}.md`) }
+    return {
+      branch,
+      sha: commit(`note-${i}.md`),
+      landing: { push: 'default', remoteGate, syncWarmFarm: false },
+    }
   })
   git('checkout', '-q', 'main')
   const script = `
     import { join } from 'node:path'
     const q = await import(${url('lib/merge-train-queue.mjs')})
-    const { runQueuedBatch } = await import(${url('merge-batch.mjs')})
+    const { runQueuedBatch, makeDefaultGate } = await import(${url('merge-batch.mjs')})
     const { RETRY_BUDGET } = await import(${url('lib/merge-infra-verdict.mts')})
     const { repo, stateDir, tickets } = ${JSON.stringify({ repo, stateDir: state, tickets })}
     const file = join(stateDir, 'merge-train-queue.json')
@@ -117,26 +137,47 @@ async function drain(t: TestContext, probe: string | null, gate = ''): Promise<D
 }
 
 describe('merge-train settlement of a gate without a verdict', { concurrency: true }, () => {
-  test('a gate never placed on any node leaves every ticket queued and uncharged', async t => {
-    const r = await drain(t, null)
-    // Premise: the real default gate was asked on every cycle and the offline pool placed nothing.
-    const waits = r.stderr.match(/gate placement wait reason=nodes_unavailable /g) ?? []
-    assert.equal(waits.length, r.budget, r.stderr)
-    assert.doesNotMatch(r.stderr, /remote gate @/, 'no gate was ever sent to a node')
-    assert.equal(r.cycles, r.budget, r.stderr)
-    assert.deepEqual(
-      r.tickets.map(({ branch, state, infraFaults }) => ({ branch, state, infraFaults })),
-      BRANCHES.map(branch => ({ branch, state: 'queued', infraFaults: 0 })),
-      `no gate ran on any head, yet: ${JSON.stringify(r.tickets)}`,
-    )
-  })
+  for (const remoteGate of ['auto', 'local'] as const)
+    test(`${remoteGate} landing: a gate never placed on any node leaves every ticket queued and uncharged`, async t => {
+      const r = await drain(t, null, { remoteGate })
+      // Premise: the real default gate was asked on every cycle and the offline pool placed nothing.
+      const waits = r.stderr.match(/gate placement wait reason=nodes_unavailable /g) ?? []
+      assert.equal(waits.length, r.budget, r.stderr)
+      assert.doesNotMatch(r.stderr, /remote gate @/, 'no gate was ever sent to a node')
+      assert.equal(r.cycles, r.budget, r.stderr)
+      assert.deepEqual(
+        r.tickets.map(({ branch, state, infraFaults }) => ({ branch, state, infraFaults })),
+        BRANCHES.map(branch => ({ branch, state: 'queued', infraFaults: 0 })),
+        `no gate ran on any head, yet: ${JSON.stringify(r.tickets)}`,
+      )
+    })
 
   test('clean twin: a gate that ran on a node and died stays charged and bounded', async t => {
     const died = `async () => ({ ok: false, unavailable: true, host: '${NODE}', rc: 137, logPath: '', fault: 'killed' })`
-    const r = await drain(t, IDLE_PROBE, died)
+    const r = await drain(t, IDLE_PROBE, { gate: died })
     for (const x of r.tickets) {
       assert.equal(x.state, 'failed', JSON.stringify(x))
       assert.equal(x.infraFaults, r.budget)
+    }
+  })
+
+  test('a local-landing ticket gates on a pool node while local is parked, and lands', async t => {
+    // The real default gate as the consumer builds it for a local landing; only its remote-gate child is replaced.
+    const gate = `makeDefaultGate({ repo, base: 'main', stateDir, remoteGate: 'off' }, {
+      runLogged: async (cmd, args) => (process.stderr.write('GATE_CHILD ' + [cmd, ...args].join(' ') + '\\n'), 0),
+    })`
+    const r = await drain(t, IDLE_PROBE, { gate, remoteGate: 'local' })
+    assert.match(r.stderr, new RegExp(`GATE_CHILD .*remote-gate.*${NODE}`))
+    for (const x of r.tickets) assert.equal(x.state, 'landed', `${JSON.stringify(x)}\n${r.stderr}`)
+  })
+
+  test('a custom gate command refused because local is parked is charged and bounded', async t => {
+    const r = await drain(t, IDLE_PROBE, { customCmd: 'exit 0' })
+    assert.doesNotMatch(r.stderr, /gate placement wait/, 'a custom command never asks the pool')
+    for (const x of r.tickets) {
+      assert.equal(x.state, 'failed', JSON.stringify(x))
+      assert.equal(x.infraFaults, r.budget)
+      assert.match(x.reason, /a custom gate command only runs locally/)
     }
   })
 })
