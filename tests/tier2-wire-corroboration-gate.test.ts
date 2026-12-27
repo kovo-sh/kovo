@@ -387,7 +387,7 @@ test('runner: one polluted alternate witness keeps the whole lead out of review'
   const { summary, calls } = await passOf(control, () => conviction(control), alternate)
   assert.deepEqual(
     [calls, summary.judged, summary.outcomes],
-    [0, 0, { 'source_excluded.unwitnessed_source_only': 1 }],
+    [0, 0, { 'source_excluded.state_pollution': 1 }],
   )
 })
 
@@ -443,7 +443,7 @@ test('(6a) G4: early-exit share pollution is never argued by the production pass
   )
   assert.deepEqual(
     [calls, summary.judged, summary.outcomes],
-    [0, 0, { 'source_excluded.unwitnessed_source_only': 1 }],
+    [0, 0, { 'source_excluded.state_pollution': 1 }],
   )
 })
 

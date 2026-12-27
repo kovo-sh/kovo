@@ -217,7 +217,7 @@ describe('2. one settlement per witness', () => {
       [own, clean],
       [clean, own],
     ])
-      assert.equal(exclusionOf(decide(witnesses)), 'unwitnessed_source_only')
+      assert.equal(exclusionOf(decide(witnesses)), 'state_pollution')
     assert.equal(decide([clean])?.kind, 'review', 'TP twin: the clean witness alone is argued live')
   })
 
@@ -228,7 +228,7 @@ describe('2. one settlement per witness', () => {
       WRITE,
       recorded('member_a', 'GET', DOC, 200),
     )
-    assert.equal(exclusionOf(decide([clean], flipped)), 'unwitnessed_source_only')
+    assert.equal(exclusionOf(decide([clean], flipped)), 'state_pollution')
     const { pollution } = settleWitnessEffect(clean, WIRE_ONLY, flipped)
     assert.equal(pollution?.code, PERSONA_AUTHORITY_CHANGED)
     assert.deepEqual(pollution?.events, [

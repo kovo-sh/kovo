@@ -13,7 +13,14 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
-import { handleUniverseOf, onForeignFork } from '../../kernel/support/tenancy-foreign-fork.ts'
+import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
+import { namesToken } from '../../kernel/support/response-leaves.ts'
+import {
+  handleUniverseOf,
+  onForeignFork,
+  opaqueRun,
+} from '../../kernel/support/tenancy-foreign-fork.ts'
+import { percentDecode } from '../../kernel/support/tenancy-grant-scope-helpers.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import {
   NonAuthzLeafDepthExceededError,
@@ -21,8 +28,10 @@ import {
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
+import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
-import { requestTextOf, responseLeavesOf } from './wire-facts.ts'
+import { argumentReadingsOf } from './exact-object-args.ts'
+import { decodedRequestOf, objectArgsOf, requestTextOf, responseLeavesOf } from './wire-facts.ts'
 
 /** Where one exchange ran: the live target, one lab fork, or nowhere the host attests. */
 export type StateUniverse = NonNullable<KisFact['stateUniverse']>
@@ -96,21 +105,59 @@ export function ranOnForeignFork(f: KisFact, reads: readonly KisFact[]): boolean
   )
 }
 
-const isTokenChar = (c: string): boolean =>
-  c.toLowerCase() !== c.toUpperCase() ||
-  (c >= '0' && c <= '9') ||
-  c === '-' ||
-  c === '_' ||
-  c === '.'
+const NO_ORIGIN = 'http://base.invalid'
 
-/** The runs of word characters in folded text (a dotted signed token stays one). */
-function tokensOf(text: string): ReadonlySet<string> {
-  const spaced = Array.from(text, c => (isTokenChar(c) ? c : ' ')).join('')
-  return new Set(spaced.split(' ').filter(Boolean))
+/**
+ * What a link or a path names: its decoded segments, query values and fragment, folded. Its authority only says where it
+ * points, and the path as a whole is a route.
+ */
+function linkValuesOf(link: string): string[] {
+  if (!URL.canParse(link, NO_ORIGIN)) return []
+  const { pathname, searchParams, hash } = new URL(link, NO_ORIGIN)
+  const segments = [...pathname.split('/'), hash.slice(1)].map(percentDecode)
+  // A bare `?token` names nothing: the name is itself the value.
+  const pairs = [...searchParams].map(([name, v]) => (v === '' ? name : v))
+  return [...segments, ...pairs].map(v => v.toLowerCase())
 }
 
-/** Every string and number an answer shows, folded (a bare `{"ok":true}` shows none); `null`: it cannot be read whole. */
-function shownValuesOf(f: KisFact): readonly string[] | null {
+/** `value` whole and folded, and what it names as a link (a token shown inside an invite link is presented on its own). */
+const wholeValuesOf = (value: string): string[] => [
+  value.trim().toLowerCase(),
+  ...linkValuesOf(value.trim()),
+]
+
+/** A header's value whole, and each credential or `name=value` its list grammar carries (`Bearer <token>`, `a=<token>; b=1`). */
+function headerValuesOf(value: string): string[] {
+  const words = value.replaceAll(';', ' ').replaceAll(',', ' ').split(' ').filter(Boolean)
+  return [value, ...words, ...words.map(w => w.slice(w.indexOf('=') + 1))]
+}
+
+/**
+ * Every whole value a request presents: path segments, decoded query and body leaves, and non-transport header values
+ * (never a header name). `null`: its arguments cannot be read whole.
+ */
+function presentedValuesOf(f: KisFact): ReadonlySet<string> | null {
+  const args = objectArgsOf(f, decodedRequestOf(f))
+  const leaves = args === null ? null : argumentReadingsOf(args)
+  if (leaves === null) return null
+  const headers = Object.entries(f.requestHeaders ?? {}).flatMap(([name, value]) =>
+    isTransportHeaderKey(name) ? [] : headerValuesOf(String(value)),
+  )
+  const pairs = kisQueryPairsOf(f).map(([name, value]) => (value === '' ? name : value))
+  const values = [...pairs, ...headers, ...[...leaves.values()].flat()]
+  return new Set([...linkValuesOf(f.path), ...values.flatMap(wholeValuesOf)])
+}
+
+/**
+ * What an answer shows, folded: the scalar leaves of a JSON body, or the runs of text of a page, a CSV or any other body
+ * (a value may sit anywhere inside one).
+ */
+type ShownAnswer =
+  | { readonly kind: 'leaves'; readonly shown: readonly string[] }
+  | { readonly kind: 'text'; readonly shown: readonly string[] }
+
+/** Every string and number an answer shows (a bare `{"ok":true}` shows none); `null`: it cannot be read whole. */
+function shownAnswerOf(f: KisFact): ShownAnswer | null {
   if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return null
   const parsed =
     f.responseBody === undefined && f.responseJson !== undefined
@@ -118,39 +165,48 @@ function shownValuesOf(f: KisFact): readonly string[] | null {
       : parseJsonSafe(f.responseBody)
   if (parsed.ok) {
     try {
-      return scalarLeaves(parsed.value).flatMap(([, value]) =>
+      const shown = scalarLeaves(parsed.value).flatMap(([, value]) =>
         typeof value === 'boolean' ? [] : [String(value).toLowerCase()],
       )
+      return { kind: 'leaves', shown }
     } catch (err) {
       if (err instanceof NonAuthzLeafDepthExceededError) return null
       throw err
     }
   }
-  if (f.responseBody?.trim() === '' || statusFramesNoContent(f.status)) return []
+  if (f.responseBody?.trim() === '' || statusFramesNoContent(f.status))
+    return { kind: 'leaves', shown: [] }
   const answer = responseLeavesOf(f)
-  return answer.kind === 'markup' ? [...answer.leaves.values()] : null
+  return answer.kind === 'markup' ? { kind: 'text', shown: [...answer.leaves.values()] } : null
 }
 
 /**
- * Whether `f` may have handed one of `reads` a value it sent: a token of the answer that `f` itself never sent. An answer
- * that cannot be read whole, or that issued a credential (a sealed one no longer compares), counts as handing one. A
- * `Set-Cookie` does not: the host keeps each fork's sessions in that fork's own jar (`forkSessionKey`).
+ * Whether `f` may have handed one of `reads` a value it sent: a whole value the read presents that `f` showed, never sent
+ * itself, and that could redeem something (the kernel's `opaqueRun`: never a 1-3 digit id, a year or a short word). An
+ * answer or a read that cannot be read whole, or an answer that issued a credential (a sealed one no longer compares),
+ * counts as handing one. A `Set-Cookie` does not: the host keeps each fork's sessions in that fork's own jar
+ * (`forkSessionKey`).
  */
 function mayHandValueTo(f: KisFact, reads: readonly KisFact[]): boolean {
   if ([...CREDENTIAL_HEADERS].some(name => headerCI(f.responseHeaders, name) !== '')) return true
-  const values = shownValuesOf(f)
-  if (values === null) return true
+  const answer = shownAnswerOf(f)
+  if (answer === null) return true
   const sent = requestTextOf(f)
   const location = headerCI(f.responseHeaders, 'location').toLowerCase()
-  const shown = [...values, location]
+  const shown = [...answer.shown, location]
   if (shown.some(v => v.includes(REDACTED) || (showsSealedCredential(v) && !sent.includes(v))))
     return true
-  const own = tokensOf(sent)
-  const issued = [...tokensOf(shown.join('\n'))].filter(token => !own.has(token))
-  if (issued.length === 0) return false
+  const own = presentedValuesOf(f)
+  const mayRedeem = (v: string): boolean => opaqueRun(v) && own?.has(v) !== true
+  const issued = new Set(shown.flatMap(wholeValuesOf).filter(mayRedeem))
+  const texts = answer.kind === 'text' ? answer.shown : []
+  if (issued.size === 0 && texts.length === 0) return false
   return reads.some(read => {
-    const carried = tokensOf(requestTextOf(read))
-    return issued.some(token => carried.has(token))
+    const presented = presentedValuesOf(read)
+    if (presented === null) return true
+    return [...presented].some(
+      v => issued.has(v) || (mayRedeem(v) && texts.some(text => namesToken(text, v))),
+    )
   })
 }
 
