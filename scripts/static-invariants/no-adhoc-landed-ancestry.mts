@@ -122,11 +122,11 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('review vouching: the reviewed head equals or descends from the passing review head'),
   ],
   [
-    'scripts/lib/kovo-dispatch-kernel-review.mjs#runAuthorRevision',
+    'scripts/lib/kovo-dispatch-kernel-review-session.mts#runAuthorRevision',
     not('history rewrite guard: an author revision must descend from the prior head'),
   ],
   [
-    'scripts/lib/kovo-dispatch-kernel-review.mjs#reviewerHeadMoveProblem',
+    'scripts/lib/kovo-dispatch-kernel-review-guards.mts#reviewerHeadMoveProblem',
     not('history rewrite guard: a head moved during review must descend from its start'),
   ],
   [

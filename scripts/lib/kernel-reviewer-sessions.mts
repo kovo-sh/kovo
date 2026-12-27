@@ -1,7 +1,7 @@
 /**
  * Host-custody ledger of passed independent R3-05 reviewer sessions (`<state>/kernel-reviewer-sessions.jsonl`).
  *
- * One record `{ branch, from, to }` per reviewer pass the HOST ran (kovo-dispatch-kernel-review.mjs `runReviewPass`):
+ * One record `{ branch, from, to }` per reviewer pass the HOST ran (kovo-dispatch-kernel-review-pass.mts `runReviewPass`):
  * `from` is the branch head the host read before spawning the reviewer (the implement head, or the auto-revise head),
  * `to` the head after the host's `Reviewed-by:` trailer commit and the kernel gates passed. The landing gate's
  * reviewer/worker split (kovo-dispatch-dag-lease.mjs `reviewerOnlyFiles`) anchors on these ranges ONLY: a commit's own
