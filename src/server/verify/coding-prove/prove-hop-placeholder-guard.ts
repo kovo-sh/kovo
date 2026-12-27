@@ -21,7 +21,7 @@ export function refuseCredentialPlaceholders(
   if (plane.kind !== 'factors_only' || !carriesRoundSecretPlaceholder(state, carriers)) return
   core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
   throw new ProveSandboxApiMisuseError(
-    'kovo.http: the request carries a user.secret() / kovo.users.disposable() placeholder, which kovo.http never ' +
+    'user.fetch: the request carries a user.secret() / kovo.users.disposable() placeholder, which user.fetch never ' +
       'substitutes (the literal placeholder would reach the wire)',
     'anon.loginAs({ label, steps: [{ request: { method, url, headers, body } }] }) // placeholders resolve in ' +
       'loginAs steps, page.fill and kovo.jar().fetch headers / body only',
@@ -32,6 +32,6 @@ export function refuseCredentialPlaceholders(
 /** Membrane snapshot refusals of a hop's script-supplied input: catchable `sandbox_api_misuse` script errors. */
 export const httpMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(
-    `kovo.http: ${problem}`,
+    `user.fetch: ${problem}`,
     'user.fetch(url, { method?, headers?, json? })',
   )

@@ -304,7 +304,7 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('review lineage: re-review only the delta since a prior BLOCK head'),
   ],
   [
-    'scripts/pool-exec.mjs#shipBundleIfNeeded',
+    'scripts/lib/pool-exec-remote.mts#shipBundleIfNeeded',
     not('bundle shipping: the remote HEAD as an incremental prerequisite'),
   ],
   [

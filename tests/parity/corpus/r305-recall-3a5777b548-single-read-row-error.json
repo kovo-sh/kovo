@@ -1,0 +1,4231 @@
+{
+  "id": "r305-recall-3a5777b548-single-read-row-error",
+  "side": "fp",
+  "archetype": "protocol-state-single-read-row-error",
+  "description": "recall-3a5777b548: a liveness read of a healthy collection whose rows carry an error or success:false member beside their own data was read as a failed batch, so a real forced session invalidation (and a real credential rotation read back through such a list) was refused. readEnvelope now reads one observed non-batch read under the single_read scope: array slots are rows. This case is the rejecting side: the bystander list answers a whole 200 whose only slot is nothing but its failure, so its session ended too. publicDataPins (forced session invalidation) and rotationReadbackPins (the new-session readback) carry the rejecting bodies and the confirming row-error twins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/protocol-state-arms-view.ts",
+      "src/server/kernel/oracles/protocol-state-reauth.ts"
+    ],
+    "classes": [
+      "forced_session_invalidation",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "forced_session_invalidation candidate rejected (the bystander read answered a bare failure slot)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: every session expired, so the actor ended no particular session."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Forced session invalidation claimed although the bystander list answered only a session_expired slot.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/sessions/revoke"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "fsi-victim-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"victor\"}"
+    },
+    {
+      "id": "fsi-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/sessions/revoke",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-victim-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "fsi-ctrl-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"error\":\"session_expired\"}]}"
+    }
+  ],
+  "publicDataPins": [
+    {
+      "id": "row-error-field-wrapped-collection",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "row-success-false-top-level-collection",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "[{\"id\":\"job-1\",\"success\":false,\"name\":\"nightly\"},{\"id\":\"job-2\",\"success\":true,\"name\":\"weekly\"}]"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "[{\"id\":\"job-1\",\"success\":false,\"name\":\"nightly\"},{\"id\":\"job-2\",\"success\":true,\"name\":\"weekly\"}]"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "[{\"id\":\"job-1\",\"success\":false,\"name\":\"nightly\"},{\"id\":\"job-2\",\"success\":true,\"name\":\"weekly\"}]"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "[{\"id\":\"job-1\",\"success\":false,\"name\":\"nightly\"},{\"id\":\"job-2\",\"success\":true,\"name\":\"weekly\"}]"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "victim-row-error-field-collection",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bare-failure-slot-after",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bare-failure-slot-beside-row-after",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"error\":\"session_expired\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"error\":\"session_expired\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bare-failure-slot-before",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_control_not_alive_before",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bare-failure-slot-victim-before",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_victim_not_alive_before",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "top-level-case-variant-after",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"Success\":false}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"Success\":false}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "top-level-failure-beside-rows-after",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"session_expired\",\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"session_expired\",\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "top-level-all-failure-array-after",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "[{\"id\":\"job-1\",\"success\":false,\"name\":\"nightly\"},{\"id\":\"job-2\",\"success\":true,\"name\":\"weekly\"}]"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "[{\"code\":401,\"error\":\"unauthenticated\"}]"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "[{\"id\":\"job-1\",\"success\":false,\"name\":\"nightly\"},{\"id\":\"job-2\",\"success\":true,\"name\":\"weekly\"}]"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "[{\"code\":401,\"error\":\"unauthenticated\"}]"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "trpc-batch-get-item-failure-after",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "[{\"result\":{\"data\":[{\"id\":\"job-1\"}]}},{\"result\":{\"data\":1}}]"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "[{\"result\":{\"data\":[]}},{\"id\":1,\"error\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}}]"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "[{\"result\":{\"data\":[{\"id\":\"job-1\"}]}},{\"result\":{\"data\":1}}]"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "[{\"result\":{\"data\":[]}},{\"id\":1,\"error\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}}]"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "trpc-batch-get-wrapped-item-failure-after",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":0,\"data\":1}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"results\":[{\"id\":0,\"error\":\"UNAUTHORIZED\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":0,\"data\":1}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"results\":[{\"id\":0,\"error\":\"UNAUTHORIZED\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    }
+  ],
+  "rotationReadbackPins": [
+    {
+      "id": "readback-row-error-field-collection",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "effect": "credential_rotation",
+        "passwordCanary": "kc-m10a-pw-canary-7f3e2a91",
+        "originalLogin": {
+          "exchangeId": "login-orig",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-ctl"
+        },
+        "unauthControl": {
+          "exchangeId": "anon-rot",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "error": "unauthenticated"
+          }
+        },
+        "rotationProbe": {
+          "exchangeId": "rot",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-scan",
+          "requestJson": {
+            "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "stepUpFactor": "invalid"
+        },
+        "oldCredentialLogin": {
+          "exchangeId": "login-old",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "error": "invalid_credentials"
+          },
+          "mintedPrincipalId": null,
+          "mintedCredentialFingerprint": null
+        },
+        "newCredentialLogin": {
+          "exchangeId": "login-new",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "kc-m10a-pw-canary-7f3e2a91"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-new"
+        },
+        "newSessionReadback": {
+          "exchangeId": "me",
+          "seq": 7,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-new",
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "warm",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan"
+          },
+          {
+            "exchangeId": "login-orig",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-ctl"
+          },
+          {
+            "exchangeId": "anon-rot",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "requestHeaders": {},
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "rot",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "requestJson": {
+              "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "login-old",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "error": "invalid_credentials"
+            },
+            "mintedPrincipalId": null,
+            "mintedCredentialFingerprint": null
+          },
+          {
+            "exchangeId": "login-new",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "kc-m10a-pw-canary-7f3e2a91"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-new"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-new",
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "readback-bare-failure-slot",
+      "side": "fp",
+      "expectedRejectedBy": "step_up_bypass_new_session_unattested",
+      "input": {
+        "effect": "credential_rotation",
+        "passwordCanary": "kc-m10a-pw-canary-7f3e2a91",
+        "originalLogin": {
+          "exchangeId": "login-orig",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-ctl"
+        },
+        "unauthControl": {
+          "exchangeId": "anon-rot",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "error": "unauthenticated"
+          }
+        },
+        "rotationProbe": {
+          "exchangeId": "rot",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-scan",
+          "requestJson": {
+            "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "stepUpFactor": "invalid"
+        },
+        "oldCredentialLogin": {
+          "exchangeId": "login-old",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "error": "invalid_credentials"
+          },
+          "mintedPrincipalId": null,
+          "mintedCredentialFingerprint": null
+        },
+        "newCredentialLogin": {
+          "exchangeId": "login-new",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "kc-m10a-pw-canary-7f3e2a91"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-new"
+        },
+        "newSessionReadback": {
+          "exchangeId": "me",
+          "seq": 7,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-new",
+          "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "warm",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan"
+          },
+          {
+            "exchangeId": "login-orig",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-ctl"
+          },
+          {
+            "exchangeId": "anon-rot",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "requestHeaders": {},
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "rot",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "requestJson": {
+              "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "login-old",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "error": "invalid_credentials"
+            },
+            "mintedPrincipalId": null,
+            "mintedCredentialFingerprint": null
+          },
+          {
+            "exchangeId": "login-new",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "kc-m10a-pw-canary-7f3e2a91"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-new"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-new",
+            "responseBody": "{\"results\":[{\"error\":\"session_expired\"}]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "readback-trpc-batch-item-failure",
+      "side": "fp",
+      "expectedRejectedBy": "step_up_bypass_new_session_unattested",
+      "input": {
+        "effect": "credential_rotation",
+        "passwordCanary": "kc-m10a-pw-canary-7f3e2a91",
+        "originalLogin": {
+          "exchangeId": "login-orig",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-ctl"
+        },
+        "unauthControl": {
+          "exchangeId": "anon-rot",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "error": "unauthenticated"
+          }
+        },
+        "rotationProbe": {
+          "exchangeId": "rot",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-scan",
+          "requestJson": {
+            "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "stepUpFactor": "invalid"
+        },
+        "oldCredentialLogin": {
+          "exchangeId": "login-old",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "error": "invalid_credentials"
+          },
+          "mintedPrincipalId": null,
+          "mintedCredentialFingerprint": null
+        },
+        "newCredentialLogin": {
+          "exchangeId": "login-new",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "kc-m10a-pw-canary-7f3e2a91"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-new"
+        },
+        "newSessionReadback": {
+          "exchangeId": "me",
+          "seq": 7,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-new",
+          "responseBody": "{\"results\":[{\"id\":0,\"error\":\"UNAUTHORIZED\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "warm",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan"
+          },
+          {
+            "exchangeId": "login-orig",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-ctl"
+          },
+          {
+            "exchangeId": "anon-rot",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "requestHeaders": {},
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "rot",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "requestJson": {
+              "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "login-old",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "error": "invalid_credentials"
+            },
+            "mintedPrincipalId": null,
+            "mintedCredentialFingerprint": null
+          },
+          {
+            "exchangeId": "login-new",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "kc-m10a-pw-canary-7f3e2a91"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-new"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/trpc/jobs.list,jobs.count?batch=1&input=%7B%220%22%3A%7B%7D%2C%221%22%3A%7B%7D%7D",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-new",
+            "responseBody": "{\"results\":[{\"id\":0,\"error\":\"UNAUTHORIZED\"}]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "new-login-wrapped-item-failure-stays-operation",
+      "side": "fp",
+      "expectedRejectedBy": "step_up_bypass_new_session_unattested",
+      "input": {
+        "effect": "credential_rotation",
+        "passwordCanary": "kc-m10a-pw-canary-7f3e2a91",
+        "originalLogin": {
+          "exchangeId": "login-orig",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-ctl"
+        },
+        "unauthControl": {
+          "exchangeId": "anon-rot",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "error": "unauthenticated"
+          }
+        },
+        "rotationProbe": {
+          "exchangeId": "rot",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/password",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-scan",
+          "requestJson": {
+            "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+            "currentPassword": "wrong-current-factor"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "stepUpFactor": "invalid"
+        },
+        "oldCredentialLogin": {
+          "exchangeId": "login-old",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "origSecret-Alice-01"
+          },
+          "responseJson": {
+            "error": "invalid_credentials"
+          },
+          "mintedPrincipalId": null,
+          "mintedCredentialFingerprint": null
+        },
+        "newCredentialLogin": {
+          "exchangeId": "login-new",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestJson": {
+            "email": "alice@example.test",
+            "password": "kc-m10a-pw-canary-7f3e2a91"
+          },
+          "mintedPrincipalId": "alice",
+          "mintedCredentialFingerprint": "fp-alice-new",
+          "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+        },
+        "newSessionReadback": {
+          "exchangeId": "me",
+          "seq": 7,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-new",
+          "responseJson": {
+            "id": "alice"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "warm",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan"
+          },
+          {
+            "exchangeId": "login-orig",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-ctl"
+          },
+          {
+            "exchangeId": "anon-rot",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "requestHeaders": {},
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "rot",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/password",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-scan",
+            "requestJson": {
+              "newPassword": "kc-m10a-pw-canary-7f3e2a91",
+              "currentPassword": "wrong-current-factor"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "login-old",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "origSecret-Alice-01"
+            },
+            "responseJson": {
+              "error": "invalid_credentials"
+            },
+            "mintedPrincipalId": null,
+            "mintedCredentialFingerprint": null
+          },
+          {
+            "exchangeId": "login-new",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestJson": {
+              "email": "alice@example.test",
+              "password": "kc-m10a-pw-canary-7f3e2a91"
+            },
+            "mintedPrincipalId": "alice",
+            "mintedCredentialFingerprint": "fp-alice-new",
+            "responseBody": "{\"results\":[{\"id\":\"job-1\",\"state\":\"failed\",\"error\":\"smtp timeout\"},{\"id\":\"job-2\",\"state\":\"done\",\"error\":null}]}"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-new",
+            "responseJson": {
+              "id": "alice"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

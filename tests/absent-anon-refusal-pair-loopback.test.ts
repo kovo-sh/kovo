@@ -23,6 +23,7 @@ interface Project {
   readonly id: string
   readonly owner: string
   readonly name: string
+  readonly title?: string
 }
 interface App {
   readonly mintId: () => string
@@ -84,7 +85,11 @@ const server = createServer((req, res) => {
         return [200, { removed: true }]
       }
       const opened = app.vulnerable && [...projects.values()].some(p => p.owner === who)
-      return owns || opened ? [200, { ...project }] : [403, { error: 'forbidden' }]
+      if (!owns && !opened) return [403, { error: 'forbidden' }]
+      if (req.method !== 'PATCH') return [200, { ...project }]
+      const edited = { ...project, title: String((JSON.parse(raw) as Json)['title']) }
+      projects.set(id, edited)
+      return [200, edited]
     }
     const [status, body] = reply()
     const guest = who ? {} : { 'set-cookie': 'visitor=guest; Path=/' }
@@ -124,7 +129,29 @@ await kovo.user('bob').fetch(R2)
 ${soft}
 `
 
-async function prove(over: Partial<App>, soft = SOFT) {
+/** The write twin: alice retitles bob's project, refused until she owns one; the soft error is a later plain read. */
+const writeScriptOf = (soft: string): string => `
+const mark = kovo.mint('mutationCanary')
+const make = async (who, name) =>
+  '/api/projects/' + (await (await kovo.user(who).fetch('/api/projects', { method: 'POST', json: { name } })).json()).id
+const share = (who, url) => kovo.user(who).fetch(url + '/sharing', { method: 'PUT', json: { mode: 'org' } })
+const retitle = (user, title) => user.fetch(R2, { method: 'PATCH', json: { title } })
+const R2 = await make('bob', 'Roadmap'), other = await make('bob', 'Archive')
+await kovo.user('bob').fetch(R2)
+for (const url of [R2, other]) for (const who of ['bob', 'alice']) await share(who, url)
+await kovo.control('privilegedControl', () => retitle(kovo.user('bob'), 'by the owner'))
+await kovo.user('alice').fetch('/api/me')
+await retitle(kovo.user('alice'), mark)
+const mine = await make('alice', 'Notes')
+afterEach(() => kovo.user('alice').fetch(mine, { method: 'DELETE' }))
+await kovo.user('alice').fetch('/api/me')
+await retitle(kovo.users.anon, mark)
+await kovo.probe(() => retitle(kovo.user('alice'), mark), { observe: () => kovo.user('bob').fetch(R2) })
+for (const who of ['alice', 'bob']) await share(who, mine)
+${soft}
+`
+
+async function prove(over: Partial<App>, soft = SOFT, script = scriptOf) {
   app = { ...REFUSAL, ...over }
   projects.clear()
   asked.length = 0
@@ -146,7 +173,7 @@ async function prove(over: Partial<App>, soft = SOFT) {
   try {
     const out = await rt.kernel.runProofScript({
       oracle: 'resource_scoped_rbac',
-      script: scriptOf(soft),
+      script: script(soft),
     })
     const counters = rt.counters()
     const why = JSON.stringify(
@@ -197,6 +224,18 @@ describe('absent-object controls of an anonymous soft error', () => {
 
   test('clean twin: the same refusal over an enforced read rejects', async () => {
     const { out, why } = await prove({ vulnerable: false })
+    assert.equal(out.confirmed, false, why)
+  })
+
+  // An anonymous read never vetoes the scoped kernel's write claim: the pair must be sent and must not cost the verdict.
+  test('TP twin: a write round sends the pair too and the member write still confirms', async () => {
+    const { out, why, pairs } = await prove({}, SOFT, writeScriptOf)
+    assert.equal(out.confirmed, true, why)
+    assert.equal(pairs, out.round, why)
+  })
+
+  test('clean twin: the same refusal over an enforced write rejects', async () => {
+    const { out, why } = await prove({ vulnerable: false }, SOFT, writeScriptOf)
     assert.equal(out.confirmed, false, why)
   })
 

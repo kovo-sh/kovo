@@ -303,9 +303,9 @@ export async function runIsolatedAnonControl(
   send: AnonControlSend,
 ): Promise<void> {
   await sendIsolatedControl(core, state, probe, plan, send)
-  // A script's call that stood in for the control may be the soft error, so this never hangs on a host send.
-  if (plan.placement !== 'before_probe' && isReplaySafeReadMethod(probe.method))
-    await sendAbsentObjectControls(core, state, probe, send)
+  // A soft error at the probe's address vetoes a write or delete round too, and it may be a script's own read, so this
+  // hangs on no placement, probe method or host send (no such reply: nothing is sent).
+  await sendAbsentObjectControls(core, state, probe, send)
 }
 
 async function sendIsolatedControl(
@@ -541,12 +541,21 @@ function decodedSlot(raw: string): string | null {
   }
 }
 
-/** Two distinct ids of `id`'s shape that no recorded reply of the round holds (`null`: `id` has no shape to redraw). */
+/**
+ * Two distinct ids of `id`'s shape that no recorded request or reply of the round holds, the planes the kernel's custody
+ * check reads (`null`: `id` has no shape to redraw, or a draw is already on the wire).
+ */
 function absentIdsOf(state: RoundState, id: string): readonly [string, string] | null {
   const drawn = [absentIdLike(id), absentIdLike(id)] as const
   const [a, b] = drawn
   if (a === null || b === null || a.toLowerCase() === b.toLowerCase()) return null
-  const texts = state.exchanges.flatMap(e => [e.responseBody, ...Object.values(e.responseHeaders)])
+  const texts = state.exchanges.flatMap(e => [
+    e.pathAndQuery,
+    e.requestBody ?? '',
+    e.responseBody,
+    ...Object.values(e.requestHeaders),
+    ...Object.values(e.responseHeaders),
+  ])
   const held = (d: string): boolean => texts.some(t => t.toLowerCase().includes(d.toLowerCase()))
   return held(a) || held(b) ? null : [a, b]
 }

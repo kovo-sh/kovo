@@ -32,6 +32,13 @@ interface Hop {
   readonly json: unknown
   /** Host stamps override (default: strictly sequential hops). */
   readonly span?: readonly [number, number]
+  /** Response header lines as recorded (default: custody recorded no response header plane). */
+  readonly answered?: readonly (readonly [string, string])[]
+  readonly setCookieCut?: boolean
+  readonly bodyCut?: boolean
+  readonly sentHeaders?: Readonly<Record<string, string>>
+  /** Response body text that is no JSON document (default: `json`). */
+  readonly text?: string
 }
 const hop = (id: string, who: Who, line: string, json: unknown, over: Partial<Hop> = {}): Hop => {
   const [method, target] = line.split(' ') as [string, string]
@@ -91,10 +98,11 @@ function judge(hops: readonly Hop[], shape: Shape = {}): string {
     accept: 'application/json',
     ...(h.who === null ? {} : { authorization: `Bearer tok-${h.who}` }),
     ...(h.body === null ? {} : { 'content-type': 'application/json' }),
+    ...h.sentHeaders,
   })
   const view = sealLiveEvidenceView(
     hops.map((h, i) => {
-      const text = JSON.stringify(h.json)
+      const text = h.text ?? JSON.stringify(h.json)
       const [sent, done] = h.span ?? [i * 10 + 1, i * 10 + 5]
       return {
         exchangeId: h.id,
@@ -109,7 +117,7 @@ function judge(hops: readonly Hop[], shape: Shape = {}): string {
           text,
           wireBytes: Buffer.byteLength(text),
           declaredBytes: null,
-          captureTruncated: false,
+          captureTruncated: h.bodyCut ?? false,
         },
         request: {
           origin: 'https://app-a.example.test',
@@ -118,6 +126,15 @@ function judge(hops: readonly Hop[], shape: Shape = {}): string {
           attestedAuthHeaders: ['authorization'],
           body: h.body,
         },
+        ...(h.answered === undefined
+          ? {}
+          : {
+              wire: {
+                requestHeaders: Object.entries(headersOf(h)),
+                responseHeaders: h.answered,
+                responseSetCookieTruncated: h.setCookieCut ?? false,
+              },
+            }),
       }
     }),
   )
@@ -387,6 +404,110 @@ describe('closed round: only named arms run between the plant and the probe', ()
     assert.equal(judge(inWindow(peer), { effect: effect(['peer']) }), 'isolated', 'TP twin')
     assert.equal(judge(inWindow(peer), { effect: effect([]) }), 'in_fork_intervening_mutation')
     assert.equal(judge(inWindow(peer), { effect: effect(['ghost']) }), 'round_arms_unbound')
+  })
+})
+
+describe('closed round: attested plain reads are named apart from a possible mutation, and never confirm', () => {
+  const JSON_TYPE = ['content-type', 'application/json'] as const
+  const MUTATION = 'in_fork_intervening_mutation'
+  const SAFE_READ = 'in_fork_intervening_safe_read'
+  const read = (who: Who, target: string, json: unknown, over: Partial<Hop> = {}): Hop =>
+    hop('extra', who, `GET ${target}`, json, { answered: [JSON_TYPE], ...over })
+  const readback = read('bob', locator.target, { title: CANARY })
+  const refused = (status: number, who: Who): Hop =>
+    read(who, probe.target, { error: 'refused' }, { status })
+
+  it('an owner readback, a refused read and a repeat of the control are safe reads, still refused', () => {
+    const safe: Readonly<Record<string, Hop>> = {
+      'owner readback': readback,
+      'owner HTML page': { ...readback, text: '<html><body>Notes</body></html>' },
+      'an empty request body': { ...readback, body: '' },
+      'host control 401': refused(401, null),
+      'host control 403': refused(403, 'alice'),
+      'host control 404': refused(404, 'alice'),
+      'control repeat': read('alice', control.target, { title: 'mine' }),
+    }
+    for (const [name, extra] of Object.entries(safe))
+      assert.equal(judge(inWindow(extra)), SAFE_READ, name)
+    assert.equal(judge(ROUND), 'isolated', 'TP twin: the round without the extra read')
+  })
+
+  it('a query is a safe read only on a target the round itself names', () => {
+    const paged = (h: Hop): Hop => ({ ...h, target: `${h.target}?view=a` })
+    const round = [paged(control), plant, paged(locator)]
+    assert.equal(judge([...round, paged(readback), paged(probe)]), SAFE_READ)
+    const other = { ...readback, target: `${locator.target}?view=b` }
+    assert.equal(judge([...round, other, paged(probe)]), MUTATION)
+  })
+
+  it('FP: a hop that may have changed state, or cannot be read whole, stays a mutation', () => {
+    const answered = (name: string, value: string): Partial<Hop> => ({
+      answered: [JSON_TYPE, [name, value]],
+    })
+    const { answered: _plane, ...unrecorded } = readback
+    const unsafe: Readonly<Record<string, Hop>> = {
+      'sets a cookie': { ...readback, ...answered('Set-Cookie', 'sid=1') },
+      'a cut set-cookie plane': { ...readback, setCookieCut: true },
+      'a 200 naming a location': { ...readback, ...answered('Location', '/joined') },
+      'a 200 refreshing elsewhere': { ...readback, ...answered('Refresh', '0;url=/joined') },
+      'a 302': { ...readback, status: 302, ...answered('location', '/joined') },
+      'a 302 without a location': { ...readback, status: 302 },
+      'a refusal setting a cookie': {
+        ...refused(403, 'alice'),
+        ...answered('set-cookie', 'sid=1'),
+      },
+      'a redeemed code': { ...readback, target: `${locator.target}?code=48192` },
+      'a bare ack': { ...readback, json: { ok: true } },
+      'an empty object': { ...readback, json: {} },
+      'an empty list': { ...readback, json: [] },
+      'a bare true': { ...readback, json: true },
+      'a null': { ...readback, json: null },
+      'an empty string': { ...readback, json: { message: '' } },
+      'an empty body': { ...readback, text: '' },
+      'a repeated JSON key': { ...readback, text: '{"title":"a","title":"b"}' },
+      'a prober read of an unlisted route': read('alice', '/teams/482913/join', { team: 'Joined' }),
+      'a prober read of the probed object': read('alice', probe.target, { title: CANARY }),
+      'an anonymous served read': read(null, '/api/notes', { title: 'public' }),
+      'a method override': { ...readback, sentHeaders: { 'X-HTTP-Method-Override': 'POST' } },
+      'a refused method override': {
+        ...refused(403, 'alice'),
+        sentHeaders: { 'X-HTTP-Method-Override': 'POST' },
+      },
+      'a GET with a body': { ...readback, body: '{"a":1}' },
+      'a POST': { ...readback, method: 'POST' },
+      'a multi-status': { ...readback, status: 207 },
+      'a server error': { ...readback, status: 500 },
+      'a cut body': { ...readback, bodyCut: true },
+      'a cut refusal': { ...refused(403, 'alice'), bodyCut: true },
+      'an unrecorded header plane': unrecorded,
+      'a header plane folded to an empty one': { ...readback, answered: [] },
+    }
+    for (const [name, extra] of Object.entries(unsafe))
+      assert.equal(judge(inWindow(extra)), MUTATION, name)
+  })
+
+  it('TP twin: the same hops before the plant or after the probe leave the round isolated', () => {
+    const redeem = read('alice', '/teams/482913/join', { team: 'Joined' })
+    for (const extra of [readback, refused(403, 'alice'), redeem])
+      assert.equal(judge([...ROUND, extra]), 'isolated')
+    assert.equal(judge([redeem, ...ROUND]), 'isolated')
+  })
+
+  it('FP: one unsafe hop beside safe ones keeps the whole round a mutation', () => {
+    const share = hop('share', 'bob', `POST /api/notes/${NOTE_B}/share`, { ok: true })
+    assert.equal(judge(inWindow(readback, share)), MUTATION)
+    assert.equal(judge(inWindow(share, readback)), MUTATION)
+  })
+
+  it('FP: a redeemed link cited as the own-object control is no safe read beside a refusal', () => {
+    const redeem = { ...control, target: '/invites/inv_8Wd3Lq5Zr1Tk/accept.gif' }
+    assert.equal(judge([plant, locator, refused(403, 'alice'), redeem, probe]), MUTATION)
+    const own = [plant, locator, refused(403, 'alice'), control, probe]
+    assert.equal(
+      judge(own),
+      SAFE_READ,
+      'twin: a control that is the probe with its address swapped',
+    )
   })
 })
 

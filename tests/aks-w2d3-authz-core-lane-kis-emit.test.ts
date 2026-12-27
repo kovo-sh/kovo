@@ -58,17 +58,41 @@ function coreCapsulesOf({ rows, counters, why }: Proved, family: Family): Kernel
 const cross = { oracle: 'cross_tenant_read', tenants: TWO_WORKSPACES }
 const rbac = { oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE }
 
-/** Mia re-reads her own report between Olga's plant and the probe: a hop the effect core refuses to look past. */
-const INTERVENING = `
+/** `hops` run between Olga's plant and the probe, beside the round's own arms: the effect core refuses to look past them. */
+const intervening = (hops: string): string => `
 const make = async (who, note) =>
   (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
 const own = await make('mia', 'mine')
 await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
 await kovo.user('olga').fetch('/api/reports/' + id)
-await kovo.user('mia').fetch('/api/reports/' + own)
+${hops}
 await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
+/** What ran in the window, and the refusal it earns: a plain read is told apart from a hop that may have changed state. */
+const INTERVENING = [
+  [
+    'mia re-reads her own report',
+    "await kovo.user('mia').fetch('/api/reports/' + own)",
+    'in_fork_intervening_safe_read',
+  ],
+  [
+    'olga reads her plant again',
+    "await kovo.user('olga').fetch('/api/reports/' + id)",
+    'in_fork_intervening_safe_read',
+  ],
+  [
+    'the app answers olga 404',
+    "await kovo.user('olga').fetch('/api/reports/rep_none')",
+    'in_fork_intervening_safe_read',
+  ],
+  [
+    'mia is served a route the round never names',
+    "await kovo.user('mia').fetch('/api/reports/' + own + '/comments')",
+    'in_fork_intervening_mutation',
+  ],
+  ['olga writes', "await make('olga', 'another')", 'in_fork_intervening_mutation'],
+] as const
 
 /** A live round with its sibling control: Mia asks for a report Olga has yet to write; nothing refuses her the probed one. */
 const LIVE_OPEN = `
@@ -152,11 +176,15 @@ describe('the AuthZ core lane seals replayable capsules', () => {
     }
   })
 
-  test('authz_effect: a refused round replays the same refusal', async () => {
-    const r = await proveOnForks({ ...cross, script: INTERVENING, guard: 'none' })
-    for (const s of coreCapsulesOf(r, 'authz_effect'))
-      assert.equal(evaluateSnapshot(s)?.reasonCode, 'in_fork_intervening_mutation', r.why)
-  })
+  for (const [name, hops, code] of INTERVENING)
+    test(`authz_effect: a refused round replays the same refusal (${name})`, async () => {
+      const r = await proveOnForks({ ...cross, script: intervening(hops), guard: 'none' })
+      assert.equal(r.out.confirmed, false, r.why)
+      for (const s of coreCapsulesOf(r, 'authz_effect')) {
+        assert.equal(s.verdict.confirmed, false, r.why)
+        assert.equal(evaluateSnapshot(s)?.reasonCode, code, r.why)
+      }
+    })
 
   const EARLIER = [
     ['a grant', earlierProof(GRANT), SEALED_GRANT_BEFORE_PROBE],

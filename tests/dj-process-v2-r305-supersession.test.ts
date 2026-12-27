@@ -78,6 +78,13 @@ function makeRepo(t: { after: (fn: () => void) => void }) {
   }
   const land = (files: readonly string[], message: string): string =>
     landTogether([[files, message]])[0]!
+  /** A fast-forward landing: the commit itself goes onto main's first-parent line. */
+  const landFastForward = (files: readonly string[], message: string): string => {
+    for (const f of files) put(f, `export const ff = 0 // ${f}\n`)
+    git('add', '-A')
+    git('commit', '-q', '-m', message)
+    return git('rev-parse', 'HEAD')
+  }
   /** A closer on main: a rejecting FP corpus case (`side: fp` + `confirmed: false`, unless `tp`) + both trailers. */
   const close = (id: string, kind: 'fp' | 'tp' = 'fp') => {
     const caseId = `${id}-case`
@@ -116,7 +123,7 @@ function makeRepo(t: { after: (fn: () => void) => void }) {
       encoding: 'utf8',
       env,
     })
-  return { repo, env, land, landTogether, close, listPending, failOnPending }
+  return { repo, env, land, landTogether, landFastForward, close, listPending, failOnPending }
 }
 
 const OLD = 'feat(kernel): optimistic\n\nPost-review: pending old-rev'
@@ -224,6 +231,31 @@ test('negative pin 3 (pmr-297a9749a462): a later landing touching the same kerne
       f =>
         f.includes('superseding review window omits commit(s)') && f.includes(oldSha.slice(0, 12)),
     ),
+    old.closeFailures.join('\n'),
+  )
+  assert.equal(r.failOnPending().status, 1)
+})
+
+test('negative pin 4 (pmr-b3500b69f824): without stamps, the next merge never closes a fast-forwarded old-id', t => {
+  // No refs/notes/merge-gate here (as in a pool node's bundle). old-rev is on main's first-parent line, so the oldest
+  // merge above it is new-rev's landing, whose base is old-rev itself: that window never shows old-rev's changes.
+  const r = makeRepo(t)
+  const oldSha = r.landFastForward([KA, KB], OLD)
+  r.land([KA, KB], NEW)
+  r.close('new-rev')
+  const scan = r.listPending()
+  assert.deepEqual(
+    scan.closed.map(e => e.reviewId),
+    ['new-rev'],
+  )
+  assert.deepEqual(
+    scan.open.map(e => e.reviewId),
+    ['old-rev'],
+  )
+  const old = scan.open[0]!
+  assert.equal(old.supersession.kind, 'none')
+  assert.ok(
+    old.closeFailures.some(f => f.includes(`fast-forward landing of ${oldSha.slice(0, 12)}`)),
     old.closeFailures.join('\n'),
   )
   assert.equal(r.failOnPending().status, 1)

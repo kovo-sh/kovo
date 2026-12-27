@@ -34,7 +34,7 @@ export interface ModeRow {
   readonly ex: string
   readonly aliases?: Readonly<Record<string, readonly string[]>>
   /**
-   * Roles a `kovo.diff` round of this mode leaves to the host: its `protocol_state` variant's diff hooks send each one
+   * Roles a `kovo.probe` round of this mode leaves to the host: its `protocol_state` variant's diff hooks send each one
    * the round leaves unbound (`prove-protocol-state-diff-synthesis.ts`); a subset of the mode's roles.
    */
   readonly hostRoles?: readonly string[]
@@ -76,7 +76,7 @@ export type RouteEffectPlane = 'state' | 'sink_boundary' | 'cross_site_boundary'
 /**
  * Who sends the anonymous denied control a route's `+anon` mode contracts read:
  * - `host_replay`: the settlement asks the negative-control planner for the host's anonymous replay of its probe.
- * - `host_role_legs`: a `kovo.diff` round leaves registry host roles (`hostRoles`) of a `+anon` mode to the host, which
+ * - `host_role_legs`: a `kovo.probe` round leaves registry host roles (`hostRoles`) of a `+anon` mode to the host, which
  *   sends one leg per unbound role, never a same-operation replay.
  * - `script_bound`: the kernel reads the control the script binds; the host never sends one.
  * - `none`: no mode of the route reads an anonymous control.

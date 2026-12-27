@@ -174,6 +174,7 @@ async function restore(input: RestoreCloneInput, scope: RunScope): Promise<Pause
   const overlayDisk = join(overlayDir, 'disk.qcow2')
   await createOverlayDisk(host.qemuImg, { path: overlayDisk, backing: files.disk }, signal)
   const relays = await ports.openRelays({ forkId, socketBaseDir, overlayDir })
+  // `launchVm` registers the end of the VM's processes after this, so they are gone before their sockets are.
   scope.defer(() => relays.close())
   const { pid, qmp, agent, appHostPort } = await launchVm(scope, {
     ...{ host, vm, guest, relays, signal: vmStepSignal(signal, target) },

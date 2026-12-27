@@ -90,10 +90,10 @@ export function renderDiffSettle(id: string, settle: ExploreAutoSettle): readonl
       const why =
         settle.cause === 'cleanup_warnings'
           ? 'an afterEach restore of this round failed'
-          : 'this round wrote state no kovo.diff victimSetup created'
+          : 'this round wrote state no kovo.setup created'
       return [
         `diff_settle: held ${matchFactOf(settle.match)}: ${why}, and a proof replays the script twice more. ` +
-          'Create the mutated object in victimSetup (or fix the restore), ' +
+          'Create the mutated object in kovo.setup (or fix the restore), ' +
           `or replay explicitly: ${diffSettleProveOf(id, settle)}`,
       ]
     }
@@ -102,7 +102,7 @@ export function renderDiffSettle(id: string, settle: ExploreAutoSettle): readonl
       const ops = matches.map(matchFactOf).join('; ')
       const why =
         diffCalls > 1
-          ? `${diffCalls} kovo.diff calls in one round`
+          ? `${diffCalls} kovo.probe calls in one round`
           : `${candidates.length} registry (oracle, mode) fit`
       const head = `diff_settle: ambiguous ${ops}: ${why}`
       // No registry fit: no concrete proof command to cite (never a placeholder `--prove` line).

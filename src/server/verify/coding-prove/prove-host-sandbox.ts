@@ -347,7 +347,7 @@ export function openRoundSandbox(
   const http = (...scriptArgs: unknown[]) => {
     // Read at the call, as Fetch does: the gate normalizes later, when the script may have changed its `URL`.
     const args = scriptArgs.map((arg, i) => (i === 1 ? urlArgumentOf(arg) : arg))
-    const framed = frameAt(captureScriptCall(http, scriptFile, 'kovo.http'))
+    const framed = frameAt(captureScriptCall(http, scriptFile, 'user.fetch'))
     // Inside a `kovo.sync` thunk the request is captured (sent at the barrier release), never sent here.
     const captured = captureSyncArm(() => normalizeProveHttpCall(...args))
     if (captured !== null) return captured

@@ -259,7 +259,7 @@ describe('VOBM-2 id-less collection page: public / shared boards and clean twins
     }
     assert.equal(
       verdict({ earlier: [own], create: { form: `to=u7731&title=${CANARY}` } }),
-      'in_fork_intervening_mutation',
+      'in_fork_intervening_safe_read',
     )
   })
   it('a tenant_ref swap onto the prober own-scope URL never binds (membership-only third-tenant denial)', () => {

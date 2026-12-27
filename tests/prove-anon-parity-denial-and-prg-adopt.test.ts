@@ -5,7 +5,7 @@
  *      resolved `Location`, or the same 404) has NO host raw-status short-circuit: it never confirms, and an unserved probe's gap facts say `probeServed: false` with no pivot / intent-review cell;
  *   b) PRG (302 / 303) owner creates: the same-origin `Location` names the created id, an adopted
  *      binding re-anchors on an echoing owner read tagged `victimSetup`, and a seed-canary PRG setup whose only echoing
- *      readback could not bind settles `setup_rejected_non2xx`.
+ *      readback could not bind settles `setup_prg_readback_missing`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -196,7 +196,7 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     assert.equal(adoptedOwnerBinding([login, echo, probe], adopted), null)
   })
 
-  test('a seed-canary PRG setup whose echoing readback could not bind settles setup_rejected_non2xx', () => {
+  test('a seed-canary PRG setup whose echoing readback could not bind settles setup_prg_readback_missing', () => {
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
     const setup = { ...create, roleTag: 'victimSetup', usedHandles: ['h1'] }
     const read = (seq: number, over: Partial<RecordedProveExchange> = {}) =>
@@ -217,7 +217,7 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     ])
       assert.equal(
         missingOwnerCanaryDiagnostic(seed, exchanges).reasonCode,
-        'setup_rejected_non2xx',
+        'setup_prg_readback_missing',
       )
   })
 })

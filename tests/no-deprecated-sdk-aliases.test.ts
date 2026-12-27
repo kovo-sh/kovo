@@ -49,7 +49,9 @@ const DELETED_MEMBERS = [
 ]
 /** The v1 proof / transport members the `kovo.setup` / `kovo.control` / `kovo.probe` blocks and `user.*` replaced. */
 const SUPERSEDED_MEMBERS = ['prove', 'diff', 'bind', 'http', 'browser']
-/** The modules that carried them. */
+/** Every member no script-facing text or member table may name again. */
+const RETIRED_MEMBERS = [...DELETED_MEMBERS, ...SUPERSEDED_MEMBERS]
+/** The modules that carried the superseded members. */
 const SUPERSEDED_MODULES = [
   'prove-bind-setup.ts',
   'prove-playwright-page-wrap.ts',
@@ -70,7 +72,7 @@ const DELETED_TYPES = [
 // A `kovo.<member>` reference (call, value or sub-member such as `kovo.oob.received`), never a longer member such as
 // `kovo.getX` or `kovo.post-land`; a per-user member (`kovo.users.owner.secret`) is not a top-level `kovo.<member>`.
 const DELETED_ALIAS = new RegExp(
-  String.raw`\bkovo\s*\.\s*(${DELETED_MEMBERS.join('|')})\b(?![-\w])`,
+  String.raw`\bkovo\s*\.\s*(${RETIRED_MEMBERS.join('|')})\b(?![-\w])`,
   'g',
 )
 
@@ -109,7 +111,7 @@ describe('SDK v2: deleted SDK v1 aliases stay deleted', () => {
     for (const m of ['setup', 'control', 'probe', 'sync', 'user', 'users'])
       assert.ok(members.includes(m), `the v2 surface has kovo.${m}`)
     assert.deepEqual(
-      members.filter(m => [...DELETED_MEMBERS, ...SUPERSEDED_MEMBERS].includes(m)),
+      members.filter(m => RETIRED_MEMBERS.includes(m)),
       [],
     )
   })
@@ -156,13 +158,13 @@ describe('SDK v2: deleted SDK v1 aliases stay deleted', () => {
   })
 
   it('the alias pattern catches every deleted spelling (negative control)', () => {
-    const probe = DELETED_MEMBERS.map(m => `await kovo.${m}(x)`).join('\n')
-    assert.equal(hitsOf('probe', probe).length, DELETED_MEMBERS.length)
+    const probe = RETIRED_MEMBERS.map(m => `await kovo.${m}(x)`).join('\n')
+    assert.equal(hitsOf('probe', probe).length, RETIRED_MEMBERS.length)
     assert.equal(hitsOf('probe', 'await kovo.oob.received()').length, 1)
     assert.deepEqual(
       hitsOf(
         'probe',
-        "kovo.probe(x); kovo.getX; 'kovo.post-land/v1'; kovo.mint.race; kovo.users.owner.secret('p'); kovo-secret-1",
+        "kovo.probe(x); kovo.getX; 'kovo.post-land/v1'; kovo.mint.race; kovo.users.owner.secret('p'); kovo-secret-1; kovo.bindFromHop(h)",
       ),
       [],
     )

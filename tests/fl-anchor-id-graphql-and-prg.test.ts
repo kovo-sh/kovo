@@ -229,7 +229,7 @@ describe('PRG 303 Location create anchor: host owner readback binds the created 
     const app = await startConsole(t, 'clean')
     const { out } = await runScript(t, app.origin, prgPersonas, prgScript)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'setup_rejected_non2xx')
+    assert.equal(out.reasonCode, 'setup_prg_readback_missing')
   })
   it('negative control: an unrelated 303 Location never confirms', async t => {
     const app = await startConsole(t, 'unrelated')
@@ -325,7 +325,7 @@ describe('PRG 302 change-page create: a static nav link at the id slot hides no 
     const app = await startAdmin(t, 'clean')
     const { out } = await runScript(t, app.origin, prgPersonas, adminScript('clean'))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'setup_rejected_non2xx')
+    assert.equal(out.reasonCode, 'setup_prg_readback_missing')
   })
   for (const twin of ['board', 'slug-board'] as const) {
     it(`negative control (${twin}): a board page linking sibling records never confirms`, async t => {

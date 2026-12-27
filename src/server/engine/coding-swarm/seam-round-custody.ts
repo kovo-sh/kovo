@@ -91,7 +91,7 @@ function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): Pr
         // guard) and the round itself (the page's refusals latch with the round's, whichever jar the page rides).
         const quiesce = await quiesceOf(origin)
         return {
-          ...roundHopAdmission(quiesce, leases, 'kovo.browser'),
+          ...roundHopAdmission(quiesce, leases, 'user.newPage'),
           hopCustody: quiesce.hopCustody,
           round: quiesce.round,
         }

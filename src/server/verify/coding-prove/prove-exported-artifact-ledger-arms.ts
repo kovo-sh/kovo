@@ -68,7 +68,7 @@ export function ledgerArmsOf(state: LedgerSource): LedgerArms {
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const [call, ...more] = state.proveCalls
   if (call === undefined || more.length > 0)
-    return { kind: 'gap', role: 'kovo.prove', count: state.proveCalls.length }
+    return { kind: 'gap', role: 'kovo.probe', count: state.proveCalls.length }
   const plant = call.setup === null ? undefined : byId.get(call.setup)
   if (plant === undefined) return { kind: 'gap', role: 'setup', count: 0 }
   const probe = byId.get(call.probe)

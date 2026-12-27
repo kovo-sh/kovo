@@ -9,6 +9,7 @@
  *   `guest` {@link EngineEndpoint}, so no host lookup mistakes a guest container for one of the host's.
  */
 import { randomBytes } from 'node:crypto'
+import { channel } from 'node:diagnostics_channel'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { join } from 'node:path'
@@ -17,7 +18,10 @@ import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qm
 import { RunScope } from '../../../core/fx/run-scope.ts'
 import type { TeardownHost } from '../../../core/fx/run-scope.ts'
 import type { EngineEndpoint } from '../../../core/ports/engine-endpoint.ts'
-import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../../run-safety-budgets.ts'
+import {
+  HOSTFWD_BIND_MAX_ATTEMPTS,
+  LAB_CONTAINER_RM_TIMEOUT_MS,
+} from '../../../run-safety-budgets.ts'
 import { listenDisposableStream, spawnDisposable } from '../../disposable-handles.ts'
 import { LAB_VM_DIR_PREFIX } from '../../sandbox/container-supervisor-contract.ts'
 import type { RunArtifact } from '../../sandbox/container-supervisor-contract.ts'
@@ -25,6 +29,7 @@ import {
   PROC_VM_PROCESSES,
   VM_EXIT_POLL_MS,
   killVmGroup,
+  vmNameIn,
 } from '../../sandbox/container-supervisor-reaper.ts'
 import type { ContainerSupervisor } from '../../sandbox/container-supervisor.ts'
 import { runEngineArgv } from '../container-engine-runner.ts'
@@ -44,6 +49,9 @@ import {
 import type { VmGuestAgentTarget, VmGuestAppRoute } from './vm-guest-agent.ts'
 import { buildCanonicalVmArgv } from './vm-machine-spec.ts'
 import type { VmLauncher, VmMachineShape, VmMachineSpec } from './vm-machine-spec.ts'
+
+/** One message per QEMU start repeated on fresh ports, after another process took one of its own: `{ by, attempt }`. */
+const hostfwdRetried = channel('lab.fork.vm_hostfwd_retry')
 
 export type KvmSnapshotHost = Extract<HostVmCapability, { readonly kind: 'kvm_snapshot' }>
 
@@ -154,11 +162,8 @@ export const runHostToolCapture = (
 
 type VmCloneArtifact = Extract<RunArtifact, { readonly kind: 'vm_clone' }>
 
-const carries = (cmdline: string, vm: VmCloneArtifact): string | undefined =>
-  [vm.vmToken, vm.socketDir].find(name => cmdline.includes(name))
-
 const vmPids = (vm: VmCloneArtifact): number[] =>
-  PROC_VM_PROCESSES.pids().filter(pid => carries(PROC_VM_PROCESSES.cmdline(pid), vm) !== undefined)
+  PROC_VM_PROCESSES.pids().filter(pid => vmNameIn(PROC_VM_PROCESSES.cmdline(pid), vm) !== undefined)
 
 /** SIGKILL every process of the VM until none is left; throws when one outlives the removal bound. */
 async function killVm(vm: VmCloneArtifact): Promise<void> {
@@ -171,7 +176,7 @@ async function killVm(vm: VmCloneArtifact): Promise<void> {
     if (Date.now() >= deadlineAtMs)
       throw new Error(`VM ${vm.vmToken}: pids ${live.join(', ')} still run after SIGKILL`)
     for (const pid of live) {
-      const name = carries(PROC_VM_PROCESSES.cmdline(pid), vm)
+      const name = vmNameIn(PROC_VM_PROCESSES.cmdline(pid), vm)
       if (name !== undefined) killVmGroup(PROC_VM_PROCESSES, pid, name, pidNs)
     }
     await delay(VM_EXIT_POLL_MS)
@@ -208,15 +213,49 @@ export function claimVm(
 
 // ---- Process ----
 
-/** Free loopback ports, one per guest port; QEMU refuses to start when another process takes one first. */
+/** Loopback ports handed to a QEMU of this process that has not bound them yet, or ended. */
+const IN_FLIGHT_HOSTFWD_PORTS = new Set<number>()
+
+/** Lease `count` loopback ports to {@link IN_FLIGHT_HOSTFWD_PORTS}, all free and none leased before. */
 async function reserveLoopbackPorts(count: number): Promise<readonly number[]> {
-  await using scope = new RunScope()
   const ports: number[] = []
-  for (let i = 0; i < count; i += 1) {
-    const listener = await listenDisposableStream(scope, socket => socket.destroy(), {})
-    if (listener.kind === 'tcp') ports.push(listener.port)
+  try {
+    // A leased port stays bound here until all are chosen, so the kernel never offers it twice.
+    await using scope = new RunScope()
+    while (ports.length < count) {
+      const listener = await listenDisposableStream(scope, socket => socket.destroy(), {})
+      if (listener.kind !== 'tcp' || IN_FLIGHT_HOSTFWD_PORTS.has(listener.port)) continue
+      IN_FLIGHT_HOSTFWD_PORTS.add(listener.port)
+      ports.push(listener.port)
+    }
+  } catch (err) {
+    releaseLoopbackPorts(ports)
+    throw err
   }
   return ports
+}
+
+function releaseLoopbackPorts(ports: readonly number[]): void {
+  for (const port of ports) IN_FLIGHT_HOSTFWD_PORTS.delete(port)
+}
+
+/** QEMU could not bind a `hostfwd` port. A malformed rule, or any `guestfwd` error, reads differently. */
+const isHostfwdBindCollision = (err: unknown): boolean =>
+  errorText(err).includes('Could not set up host forwarding rule')
+
+/**
+ * QEMU's own error first, then the whole of `detail`: QEMU echoes the option it refused before saying why, and a
+ * `-netdev` with its `guestfwd` relays is longer than what readers of the error keep.
+ */
+function formatQemuExitError(detail: string): string {
+  // `<program>: -<option> <value>: <reason>`
+  const reasons = detail.split('\n').map(line => {
+    const option = line.indexOf(': -')
+    const end = option < 0 ? -1 : line.indexOf(': ', option + 1)
+    return end < 0 ? undefined : line.slice(end + 2)
+  })
+  const reason = reasons.findLast(found => found !== undefined)
+  return reason === undefined ? detail : `${reason} (${detail})`
 }
 
 export interface LaunchedVm {
@@ -228,7 +267,10 @@ export interface LaunchedVm {
   readonly topologyDigest: string
 }
 
-/** Start the claimed VM's QEMU and negotiate QMP. The claim's teardown ends the process. */
+/**
+ * Start the claimed VM's QEMU and negotiate QMP. `scope` ends every process of the VM before it closes `relays`, whose
+ * sockets they use. A start that lost one of its ports to another process is repeated on fresh ones.
+ */
 export async function launchVm(
   scope: TeardownHost,
   input: {
@@ -244,20 +286,44 @@ export async function launchVm(
   },
 ): Promise<LaunchedVm> {
   const { host, vm, guest, relays, signal } = input
-  const [agentHostPort = 0, appHostPort = 0] = await reserveLoopbackPorts(2)
+  scope.defer(() => killVm(vm))
   const pidfile = join(vm.overlayDir, 'vm.pid')
   const qmpSocket = join(relays.socketDir, 'qmp.sock')
-  const { argv, topologyDigest } = buildCanonicalVmArgv({
-    ...input.machine,
-    ...{ shape: guest.shape, firmwareDir: host.firmwareDir, socat: host.socat },
-    ...{ qmpSocket, pidfile, guestForwards: relays.guestForwards },
-    hostForwards: [
-      { hostPort: agentHostPort, guestPort: guest.agentPort },
-      { hostPort: appHostPort, guestPort: guest.appPort },
-    ],
-  })
-  assertSandboxRuleVmArgv(argv)
-  await runHostTool([...host.qemu.argv, ...argv], { ...host.qemu.env }, signal)
+  const start = async () => {
+    const ports = await reserveLoopbackPorts(2)
+    try {
+      const [agentHostPort = 0, appHostPort = 0] = ports
+      const { argv, topologyDigest } = buildCanonicalVmArgv({
+        ...input.machine,
+        ...{ shape: guest.shape, firmwareDir: host.firmwareDir, socat: host.socat },
+        ...{ qmpSocket, pidfile, guestForwards: relays.guestForwards },
+        hostForwards: [
+          { hostPort: agentHostPort, guestPort: guest.agentPort },
+          { hostPort: appHostPort, guestPort: guest.appPort },
+        ],
+      })
+      assertSandboxRuleVmArgv(argv)
+      await runHostTool([...host.qemu.argv, ...argv], { ...host.qemu.env }, signal)
+      return { agentHostPort, appHostPort, topologyDigest }
+    } finally {
+      // QEMU holds them itself by now (`-daemonize` returns once it serves), or ended.
+      releaseLoopbackPorts(ports)
+    }
+  }
+  const startOnFreePorts = async () => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await start()
+      } catch (err) {
+        if (signal.aborted) throw err
+        if (!isHostfwdBindCollision(err) || attempt >= HOSTFWD_BIND_MAX_ATTEMPTS)
+          throw new Error(formatQemuExitError(errorText(err)), { cause: err })
+        rmSync(pidfile, { force: true })
+        hostfwdRetried.publish({ by: 1, attempt })
+      }
+    }
+  }
+  const { agentHostPort, appHostPort, topologyDigest } = await startOnFreePorts()
   const pid = Number(readFileSync(pidfile, 'utf8').trim())
   const socket = connect({ path: qmpSocket })
   const opened = await openCorrelatedQmpSession(socket, { replyTimeoutMs: QMP_REPLY_TIMEOUT_MS })

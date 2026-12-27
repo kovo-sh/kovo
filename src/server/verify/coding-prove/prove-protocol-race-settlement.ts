@@ -621,7 +621,7 @@ export function armWitnessOf(
 }
 
 const MIXED_RUN_FIX =
-  `${TWINS_RACE_FIX} (twins: 'race_mutual' adds the reversed serial order; count_exceeds_serial reads ` +
+  `${TWINS_RACE_FIX} (a kovo.sync([...]) of two different requests also runs the reversed serial order; count_exceeds_serial reads ` +
   "params.allowedLimit); every probe arm carries ONE own kovo.mint('mutationCanary') handle"
 
 /**

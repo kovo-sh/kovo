@@ -84,10 +84,8 @@ export async function settleResourceScopedRound(
   // The controls replay the probe as recorded: `probe` carries the member's credential stamp on its header plane.
   const asSent = state.exchanges.find(e => e.exchangeId === probe.exchangeId) ?? probe
   await armPlannedAnonReplay(core, state, input, asSent)
-  const recorded = [
-    ...exchanges,
-    ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),
-  ]
+  // Read after the controls: they also rewrite earlier exchanges in place (`absentAnonControls`).
+  const recorded = state.exchanges.map(withAttestedCredential)
   const round = {
     exchanges: recorded,
     probe,

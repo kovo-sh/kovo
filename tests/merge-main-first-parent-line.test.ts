@@ -82,3 +82,35 @@ test('a line a synced branch took over still gives each review the landing it wa
   assert.deepEqual(landingRange(r.run, r.pending, r.feature), { base: r.init, head: r.landed })
   assert.deepEqual(landingRange(r.run, r.feature, r.feature), { base: r.landed, head: r.feature })
 })
+
+test('a stamp left on a tip whose push was refused is never taken for the main tip before a landing', t => {
+  const r = synced(t)
+  const stamp = (tip: string) =>
+    r.git('notes', '--ref=refs/notes/merge-gate', 'add', '-m', 'merge-gate: PASS', tip)
+  const refused = r.git('rev-parse', 'feature~1') // gated and stamped on init, then main moved under its push
+  const head = r.commit('feature', 'later.txt')
+  for (const tip of [r.init, refused, r.landed, head]) stamp(tip)
+  assert.match(String(landingRange(r.run, head, head)), /no stamped main tip bounds the branch/)
+  // Landed as the train now lands it, the first parent settles which tip was main.
+  r.git('notes', '--ref=refs/notes/merge-gate', 'remove', head)
+  const { tip } = buildTip(r.repo, r.landed, [{ name: 'agents/feature', sha: head }])
+  stamp(tip)
+  assert.deepEqual(landingRange(r.run, head, tip), { base: r.landed, head: tip })
+})
+
+test('each branch of a batch landing keeps its own review range', t => {
+  const r = synced(t)
+  r.git('branch', 'second', r.init)
+  const second = r.commit('second', 'second.txt')
+  const { tip } = buildTip(r.repo, r.init, [
+    { name: 'agents/other', sha: r.pending },
+    { name: 'agents/second', sha: second },
+  ])
+  for (const sha of [r.init, tip])
+    r.git('notes', '--ref=refs/notes/merge-gate', 'add', '-m', 'merge-gate: PASS', sha)
+  assert.deepEqual(landingRange(r.run, second, tip), {
+    base: r.git('rev-parse', `${tip}^1`),
+    head: tip,
+  })
+  assert.deepEqual(landingRange(r.run, r.pending, tip), { base: r.init, head: r.pending })
+})

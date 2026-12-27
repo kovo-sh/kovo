@@ -167,11 +167,15 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
         'anonymous GET /',
         `member_a POST ${FILES}`,
         `member_a GET ${FILES}/101`,
-        `member_b POST ${FILES}/101`,
-        // The settlement: the anonymous control and the owner's readback pair, on the same fork.
+        // The write carries no mutation canary: the owner baseline, the anonymous control and the reread precede it.
+        `member_a GET ${FILES}/101`,
         `anonymous POST ${FILES}/101`,
         `member_a GET ${FILES}/101`,
+        `member_b POST ${FILES}/101`,
+        // The settlement: the owner's readback pair and the post-probe anonymous control, on the same fork.
         `member_a GET ${FILES}/101`,
+        `member_a GET ${FILES}/101`,
+        `anonymous POST ${FILES}/101`,
       ],
     )
   })

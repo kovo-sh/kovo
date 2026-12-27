@@ -1,4 +1,4 @@
-// @kernel @fixes pmr-cb14f72fc53c pmr-e085e56d03ee
+// @kernel @fixes pmr-cb14f72fc53c pmr-e085e56d03ee kernel-r305-c60-be83cb1ef4-p-bebabd71fa70-p0-ad28b0c61a
 /**
  * Whose exchange `provenancePrincipal` calls a signed-out read: public only when it is `GET /` or its exact target was
  * linked by an earlier public read and, for a guest jar, every earlier signed-out hop was public too.
@@ -21,6 +21,8 @@ interface Hop {
   readonly who: Who
   readonly path: string
   readonly got?: unknown
+  /** Set: the hop answers 302 to this target instead of serving `got`. */
+  readonly redirectsTo?: string
 }
 
 const custodyOf = (who: Who): WireAuthCustodyPlane => {
@@ -56,9 +58,13 @@ function principalOf(id: string, hops: readonly Hop[]): string {
       method: 'GET',
       pathAndQuery: h.path,
       requestHeaders: { accept: 'application/json' },
-      status: 200,
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: JSON.stringify(h.got ?? { ok: true }),
+      ...(h.redirectsTo === undefined
+        ? {
+            status: 200,
+            responseHeaders: { 'content-type': 'application/json' },
+            responseBody: JSON.stringify(h.got ?? { ok: true }),
+          }
+        : { status: 302, responseHeaders: { location: h.redirectsTo }, responseBody: '' }),
       wireAuthCustody: custodyOf(h.who),
     })),
   )
@@ -99,4 +105,18 @@ test('TP twin: a plain read, or one whose target a public page linked, is public
   }
   const later: Hop = { id: 'join', who: 'guest', path: `/join?code=${CODE}` }
   assert.equal(principalOf('read', [plain('guest'), later]), 'public')
+})
+
+const bounce: Hop = { id: 'bounce', who: 'nobody', path: '/', redirectsTo: `/api/shared/${CODE}` }
+
+test('FP: a read of a link a redirect minted for one visitor is not public, nor is a later read in its jar', () => {
+  for (const who of ['guest', 'nobody'] as const)
+    assert.notEqual(principalOf('read', [bounce, linked(who)]), 'public')
+  assert.notEqual(principalOf('read', [bounce, plain('guest')]), 'public')
+})
+
+test('TP twin: beside that redirect, a home page or a page it links is public to a read with no credential', () => {
+  assert.equal(principalOf('read', [bounce, plain('nobody')]), 'public')
+  assert.equal(principalOf('read', [bounce, shows('nobody'), linked('nobody')]), 'public')
+  assert.equal(principalOf('read', [plain('guest'), bounce]), 'public')
 })

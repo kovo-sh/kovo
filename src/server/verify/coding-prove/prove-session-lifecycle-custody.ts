@@ -424,7 +424,7 @@ export function unsealedRedemptionGap(
     case 'cross_run':
       return (
         `credential_redemption arm '${role}' is not recorded in run ${seal.runId}'s host fact log: send every ` +
-        'redemption step through user.fetch / kovo.http in this run'
+        'redemption step through user.fetch in this run'
       )
     case 'cross_round':
       return (

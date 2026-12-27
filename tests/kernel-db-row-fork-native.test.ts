@@ -8,7 +8,7 @@
  *   - TP twin: the app lets alice past the owner check, and the bracket confirms;
  *   - clean twins: the app checks the owner; or it checks the owner and a stateless share link bob minted for alice on the FIRST
  *     fork opens the record on the second, sent in the query (whole, or composed into a longer value) or in a credential
- *     header the script sets (pmr-785fbefba5cc).
+ *     header the script sets (pmr-785fbefba5cc), masked by the fact log or read by no address slot included.
  *     State stays on its fork, a value travels, so that link keeps its veto.
  */
 import assert from 'node:assert/strict'
@@ -26,6 +26,7 @@ import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import type { AttestedRound } from '../src/server/verify/coding-prove/projector/attested-round.ts'
 import { buildAuthzEffectInput } from '../src/server/verify/coding-prove/projector/authz-effect-input.ts'
+import { sentBy } from '../src/server/verify/coding-prove/prove-fork-native-run.ts'
 import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import { withoutOwnEarlierRounds } from '../src/server/verify/coding-prove/prove-own-earlier-round.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -110,8 +111,15 @@ type Check = 'legacy_skip' | 'enforced'
 const shareOf = (id: string, invitee: string): string =>
   createHmac('sha256', 'app-key').update(`${invitee}:${id}`).digest('hex')
 
-/** The headers the app also reads a share link from. */
-const LINK_HEADERS = ['x-access-token', 'x-token'] as const
+/**
+ * The headers the app also reads a share link from: credential names, names only the fact log masks, and one no address
+ * slot reads.
+ */
+const LINK_HEADERS = [
+  ...['x-access-token', 'x-api-key', 'x-token'],
+  ...['apikey', 'x-goog-api-key', 'x-csrf-token'],
+  'x-request-id',
+] as const
 
 /** How a client may send the link the app handed it as `{ link }`: under a prefix the app strips, plain or encoded. */
 const COMPOSED = {
@@ -150,12 +158,13 @@ async function serveUniverse(t: TestContext, check: Check) {
     const shared =
       LINK_HEADERS.some(h => headers[h] === share) ||
       [share, ...Object.values(COMPOSED).map(compose => compose(share))].includes(
-        url.searchParams.get('share') ?? '',
+        url.searchParams.get('share') ?? url.searchParams.get('token') ?? '',
       )
     const allowed =
       row.owner_id === USER[actor] || shared || (check === 'legacy_skip' && actor === 'alice')
     if (!allowed) return [403, { error: 'forbidden' }]
-    if (leaf === 'share') return [200, { link: shareOf(id, String(json.with)) }]
+    if (leaf === 'share')
+      return [200, { [String(json.as ?? 'link')]: shareOf(id, String(json.with)) }]
     if (method === 'GET') return [200, { id, title: row.title }]
     db.prepare('UPDATE records SET status = ? WHERE id = ?').run(Number(json.status), id)
     return [200, { ok: true }]
@@ -220,8 +229,9 @@ const FOREIGN_WRITE = (query = '', headers: Readonly<Record<string, string>> = {
   await kovo.probe(() =>
     kovo.user('alice').fetch('${RECORD}${query}', { method: 'PATCH', headers: ${JSON.stringify(headers)}, json: { status: 200 } }));`
 /** bob mints alice's stateless share link; the app keeps no record of it. */
-const MINT_SHARE = `
-  await kovo.user('bob').fetch('${RECORD}/share', { method: 'POST', json: { with: 'alice' } });`
+const mintShare = (as: string) => `
+  await kovo.user('bob').fetch('${RECORD}/share', { method: 'POST', json: { with: 'alice', as: '${as}' } });`
+const MINT_SHARE = mintShare('link')
 const SHARE = shareOf(PLANTED.pk, 'alice')
 
 describe('a DB bracket on a fork is judged beside that fork alone', () => {
@@ -249,6 +259,43 @@ describe('a DB bracket on a fork is judged beside that fork alone', () => {
       assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
     })
   }
+
+  test('clean twin: that link keeps its veto where the fact log masks it in the query or in the answer', async t => {
+    for (const [mint, query] of [
+      [MINT_SHARE, `?token=${SHARE}`],
+      [mintShare('token'), `?share=${SHARE}`],
+    ] as const) {
+      const r = await proveTwice(t, 'enforced', mint, FOREIGN_WRITE(query))
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
+    }
+  })
+
+  test('TP twin: a request id no foreign answer showed leaves the bracket its own fork', async t => {
+    const write = FOREIGN_WRITE('', { 'x-request-id': '8c41f7d2a96b3e05' })
+    const r = await proveTwice(t, 'legacy_skip', OWNER_WRITE, write)
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.ok(r.count('db_bracket.foreign_fork_set_aside') > 0, r.dump)
+  })
+
+  test('an anti-forgery header the broker bound is readable, one the script set is not', () => {
+    const sent = (headerName: string | null) =>
+      sentBy(
+        new HostFactLog().recordExchange({
+          ...{
+            exchangeId: 'x',
+            method: 'PATCH',
+            pathAndQuery: RECORD,
+            status: 200,
+            actor: 'alice',
+          },
+          ...{ origin: 'https://a.test', requestHeaders: { 'x-csrf-token': '[redacted]' } },
+          csrfWireBinding: { headerName, mirroredCookie: null, bodyFields: [] },
+        }),
+      )
+    assert.notEqual(sent('x-csrf-token'), null)
+    assert.equal(sent(null), null)
+  })
 
   for (const [form, compose] of Object.entries(COMPOSED)) {
     test(`clean twin: that link sent in the query under ${form} keeps its veto`, async t => {

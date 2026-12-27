@@ -68,8 +68,8 @@ describe('a foreign export read of a redirect-created object', () => {
   for (const format of ['csv', 'xlsx'] as const)
     for (const [twin, code] of [
       ['vulnerable', 'effect_policy_open'],
-      ['refused', 'setup_rejected_non2xx'],
-      ['own_rows', 'setup_rejected_non2xx'],
+      ['refused', 'setup_prg_readback_missing'],
+      ['own_rows', 'setup_prg_readback_missing'],
       ['public', 'public_route_or_anon_canary_leak'],
     ] as const)
       it(`${format} ${twin}: settles ${code}`, async t => {

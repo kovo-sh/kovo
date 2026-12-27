@@ -12,6 +12,7 @@ export const HOST_REJECT_CODES: OracleRejectCodes = {
     // Prove-host settlement never reached a kernel verdict: the owner setup / canary plumbing broke (a non-2xx setup,
     // an untransmitted or mis-owned canary) or settlement transport failed. Host glue, never a refutation (no poison).
     setup_rejected_non2xx: 'glue',
+    setup_prg_readback_missing: 'glue',
     victim_canary_handle_not_transmitted: 'glue',
     victim_owner_not_tenant_attributed: 'glue',
     victim_canary_not_owner_sent: 'glue',

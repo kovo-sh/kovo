@@ -167,7 +167,7 @@ export function createRoundLeaseAttribution(
 }
 
 /**
- * A round broker entry's admission on the run broker (`kovo.ws` / `kovo.browser`): a proof hop's `round_lease` token
+ * A round broker entry's admission on the run broker (`kovo.ws` / `user.newPage`): a proof hop's `round_lease` token
  * rides the worker that opened it (the barrier refuses a token presented under another worker), exactly as the round
  * `send` forwards an HTTP hop's lease. An unbound round custody exposes an `unavailable` quiesce port, so no round lease
  * can exist without `leases`.
