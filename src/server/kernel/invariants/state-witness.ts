@@ -1460,31 +1460,100 @@ function preWriteDelta(
   return { delta: routeBaselineDelta(rb, termEx, entriesById, fp), baselines }
 }
 /**
- * S1-RK1 binding (pre-baseline absence): the readback serves a scalar pair the committed write's own request wrote and
- * no pre-write baseline served (an unread request, readback or baseline binds nothing).
+ * S1-RK1 binding (pre-baseline absence): the scalar `[key, value]` pairs the readback serves that the committed write's
+ * own request wrote and no pre-write baseline served (an unread request, readback or baseline binds nothing).
  */
 function writtenFirstSeen(
   rb: HydratableEntry,
   termEx: HydratableEntry,
   baselines: readonly HydratableEntry[],
-): boolean {
+): string[] {
   const body = wireRequest(termEx)
   const read = responseRecords(rb, false, 1),
     prior = baselines.map(b => responseRecords(b, false, 1))
-  if (body === UNREAD || read === null || prior.some(r => r === null)) return false
+  if (body === UNREAD || read === null || prior.some(r => r === null)) return []
   const written = new Set(scalarRecords(body.json, false, 1)?.flatMap(r => [...r]) ?? [])
   const seen = new Set(prior.flatMap(r => r ?? []).flatMap(r => [...r]))
-  return read.some(r => [...r].some(kv => written.has(kv) && !seen.has(kv)))
+  return read.flatMap(r => [...r].filter(kv => written.has(kv) && !seen.has(kv)))
 }
 /**
  * c60-e4f5019ac5: a readback is a proven read. An arm or evidence-role label may only vouch for an exchange whose state
- * effect is `unknown` (a WS frame); it never makes a proven write, whose response echoes its own effect, a read. This gates
- * credit alone: a GraphQL document id is classed a write yet may read, so its unchanged state still proves zero delta.
+ * effect is `unknown` (a WS frame); it never makes a proven write, whose response echoes its own effect, a read (a REST
+ * `POST` that reads is credited by `isPostBodyRead` alone). This gates credit alone: a GraphQL document id is classed a
+ * write yet may read, so its unchanged state still proves zero delta.
  */
 const mayServeReadback = (e: HydratableEntry): boolean =>
   stepReadsState(e.step) ||
   (stepMayReadState(e.step) &&
     (e.step.arm === 'control' || e.step.evidenceRole === 'post_chain_readback'))
+/**
+ * The reader's own request may carry the value of `[key, value]` entry `kv`, case-folded: as a path segment, query or
+ * body argument (a string value anywhere inside one), a body member name, or inside any body string (an embedded
+ * statement). An unread, non-JSON (form, text) or over-budget body may send anything (fail closed).
+ */
+function requestSends(e: HydratableEntry, kv: string): boolean {
+  const w = wireRequest(e),
+    args = requestArgs(e),
+    pair = parseWireJsonText(kv)
+  if (w === UNREAD || typeof w.json === 'string' || args === null) return true
+  if (pair.kind !== 'unique' || !Array.isArray(pair.value)) return true
+  const v: unknown = pair.value[1],
+    want = String(v).toLowerCase()
+  const carries = (text: string, inside: boolean): boolean =>
+    inside ? text.toLowerCase().includes(want) : text.toLowerCase() === want
+  if ([...pathSegs(resourcePathOf(e)), ...args.flat()].some(s => carries(s, typeof v === 'string')))
+    return true
+  let sent = false
+  const see = (leaf: unknown): void => {
+    sent ||= carries(String(leaf), typeof leaf === 'string')
+  }
+  const onEntry = (key: string): 'descend' => {
+    see(key)
+    return 'descend'
+  }
+  return walkJsonBounded(w.json, leafVisitor(see, { onEntry })).kind !== 'complete' || sent
+}
+/**
+ * recall-e95226b824: a REST `POST` is classed a write, yet `POST /tables/:id/query` reads. Its label is no proof, so it is
+ * credited as a readback only on a delta its own request cannot explain: the same actor's identical request succeeded
+ * before the terminal without a pair the terminal wrote, it now serves that pair, and that value is nowhere in the
+ * request (c60-e4f5019ac5: a control-arm write echoes its own mutation). No other write may overlap the
+ * baseline -> readback window, and every later repeat of the request serves the same state (one that moves is no read).
+ */
+function isPostBodyRead(
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): boolean {
+  if (rb.step.arm !== 'control' && rb.step.evidenceRole !== 'post_chain_readback') return false
+  if (rb.step.method.toUpperCase() !== 'POST' || decodedRequest(rb)?.transport !== 'rest')
+    return false
+  const who = (e: HydratableEntry) => e.actorPersona ?? e.step.actor.handle ?? null
+  const repeats = [...entriesById.values()].filter(
+    e =>
+      e.exchangeId !== rb.exchangeId &&
+      e.exchangeId !== termEx.exchangeId &&
+      who(e) !== null &&
+      who(e) === who(rb) &&
+      sameImpactTarget(bindingStep(e), bindingStep(rb)) &&
+      readbackPlanesBind(rb, e, 'same'),
+  )
+  const baselines = repeats.filter(e => before(e, termEx)),
+    state = observedStateFp(rb)
+  if (baselines.length === 0 || state === null) return false
+  const stable = repeats.every(e =>
+    baselines.includes(e)
+      ? succeeded(e) && observedStateFp(e) !== null
+      : before(termEx, e) && observedStateFp(e) === state,
+  )
+  const others = new Map([...entriesById].filter(([, e]) => !repeats.includes(e)))
+  return (
+    stable &&
+    soleWriter(rb, termEx, baselines, others, before) &&
+    writtenFirstSeen(rb, termEx, baselines).some(kv => !requestSends(rb, kv))
+  )
+}
 /**
  * Veto polarity: `e` names itself a write (a non-`POST` write verb, a GraphQL mutation document). Any other `POST` (a
  * registered document id, a server action, an RPC call) hides whether it reads, so it never does.
@@ -1571,11 +1640,11 @@ function selectReadback<T extends HydratableEntry>(
         return unreachableDelta(delta)
     }
     // Credit polarity only: the zero-delta veto above already read this candidate, whatever its state effect.
-    if (!mayServeReadback(e)) continue
+    if (!mayServeReadback(e) && !isPostBodyRead(e, termEx, entriesById, before)) continue
     if (pre !== null && !soleWriter(e, termEx, pre.baselines, entriesById, before)) continue
     if (
       pre !== null
-        ? !writtenFirstSeen(e, termEx, pre.baselines)
+        ? writtenFirstSeen(e, termEx, pre.baselines).length === 0
         : !isReadbackBoundToTerminal(e, termEx, entriesById, isCrossTenantCls, before)
     )
       continue
