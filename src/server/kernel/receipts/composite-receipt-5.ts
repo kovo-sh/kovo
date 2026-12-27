@@ -656,9 +656,9 @@ const memberWentTo = (reads: Place, ids: readonly string[], k: string, v: string
 /**
  * recall-2b1ea43404: a readback proves the write although the terminal answered like a refusal (an API that answers `{}`
  * to both). The terminal's 2xx says nothing here, so nothing but its write may explain the readback: it shows a member
- * the terminal sent, where two alike reads right before showed one other value of it at the same place. No other write may have landed since
- * the first of them, whatever its route, actor or members, nor may any other request have read the object since the
- * second. An earlier write that sent the value, under any name, may land late. The owner-planted core (`vsiOk`) holds a
+ * the terminal sent, where two alike reads right before showed one other value of it at the same place. No other write may
+ * have landed since the first of them, whatever its route, actor or members, nor may any other request have read the object
+ * since the second. An earlier write that sent the value, under any name, may land late. The owner-planted core (`vsiOk`) holds a
  * `DELETE` alone to two alike reads: any other write it qualifies may be a member that moved on its own.
  */
 const readbackProvesWrite = (c: ReceiptCtx, rb: Ex | undefined, vsiOk: boolean): boolean => {
