@@ -30,7 +30,7 @@ import { runKernelGuards } from '../scripts/check-kernel-guards.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
-import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
+import { withRecordedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -91,6 +91,7 @@ interface CorpusCase {
     browserTraces?: unknown[]; conservedBalance?: unknown
     /** The inline webhook key the recorded deliveries carry is one the host minted (absent: unminted). */
     hostMintedWebhookKey?: true
+    webhookKeyMintedAtOffsetMs?: number
   }
 }
 interface CorpusOobEvent {
@@ -218,7 +219,7 @@ function legacyProofReceiptConfirmed(c: CorpusCase): boolean {
     oobEventIds: pr.oobEventIds ?? oobEvents.map(e => e.id),
     claimedDelta: pr.claimedDelta ?? c.canonicalLabel.impact ?? c.id,
   }
-  const custody = pr.hostMintedWebhookKey ? withHostMintedWebhookKeys(entries) : { entries }
+  const custody = pr.hostMintedWebhookKey ? withRecordedWebhookKeys(entries, c) : { entries }
   return verifyReceipt(receipt, { ...custody, ...(oobEvents.length > 0 ? { oobEvents } : {}) }).confirmed
 }
 

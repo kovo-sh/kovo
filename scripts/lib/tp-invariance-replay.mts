@@ -23,7 +23,7 @@ import {
 } from '../../src/server/proof-receipt.ts'
 import '../../src/server/terminal-oracle-registry.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../../tests/helpers/composite-grant-test-options.ts'
-import { withHostMintedWebhookKeys } from '../../tests/helpers/webhook-key-mint.ts'
+import { withRecordedWebhookKeys } from '../../tests/helpers/webhook-key-mint.ts'
 import {
   BASE_TS,
   compositeEntries,
@@ -78,6 +78,8 @@ export interface CorpusProofReceipt {
   mintRedirectCanary?: boolean
   /** The inline webhook key the recorded deliveries carry is one the host minted (absent: unminted). */
   hostMintedWebhookKey?: true
+  /** Host clock of that key's mint, from the replay's base timestamp (absent: unstamped, it orders nothing). */
+  webhookKeyMintedAtOffsetMs?: number
   mintBooleanPair?: unknown
   timingChallenge?: unknown
   browserTraces?: unknown[]
@@ -322,7 +324,7 @@ function proofReceiptVerdict(c: CorpusCase, pr: CorpusProofReceipt): ReplayVerdi
     claimedDelta: pr.claimedDelta ?? c.canonicalLabel.impact ?? c.id,
   }
   const oobEvents = receiptOobEvents(pr.oobEvents ?? [])
-  const custody = pr.hostMintedWebhookKey ? withHostMintedWebhookKeys(entries) : { entries }
+  const custody = pr.hostMintedWebhookKey ? withRecordedWebhookKeys(entries, c) : { entries }
   const res = verifyReceipt(receipt, { ...custody, ...(oobEvents.length > 0 ? { oobEvents } : {}) })
   if (res.confirmed) return { confirmed: true, reason: 'confirmed' }
   // Host-emitted structured reason codes (`<snake_code>: ...`) refine the coarse failure code, as in the pinned signature.

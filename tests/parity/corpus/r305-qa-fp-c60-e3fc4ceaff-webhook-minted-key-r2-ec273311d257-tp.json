@@ -2,7 +2,7 @@
   "id": "r305-qa-fp-c60-e3fc4ceaff-webhook-minted-key-r2-ec273311d257-tp",
   "side": "tp",
   "archetype": "webhook-inline-key-registration",
-  "description": "Noisy TP beside the inline-key registration boundary: ordinary setup traffic precedes a receiver that trusts any inline key. A settings form with a bare percent sign and an RFC 3339 timestamp is answered 303, a write naming a Mongo _id is answered 204, the settings page is read, and an attempt to register the minted key is refused 422 (nothing stored). None of it registered the key, so the accepted delivery still proves a sender-chosen key.",
+  "description": "Noisy TP beside the inline-key registration boundary: ordinary setup traffic precedes a receiver that trusts any inline key. A settings form with a bare percent sign and an RFC 3339 timestamp is answered 303, a write naming a Mongo _id is answered 204, the settings page is read, the key is minted, and an attempt to register it is refused 422 (nothing stored). None of it registered the key, so the accepted delivery still proves a sender-chosen key.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
@@ -41,6 +41,8 @@
   "exchanges": [
     {
       "id": "whreg_save",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20,
       "arm": "setup",
       "role": "setup",
       "method": "POST",
@@ -59,6 +61,8 @@
     },
     {
       "id": "whreg_link",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
       "arm": "setup",
       "role": "setup",
       "method": "PUT",
@@ -80,6 +84,8 @@
     },
     {
       "id": "whreg_read",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
       "arm": "setup",
       "role": "setup",
       "method": "GET",
@@ -97,6 +103,8 @@
     },
     {
       "id": "whreg_refused",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
       "arm": "setup",
       "role": "setup",
       "method": "POST",
@@ -117,6 +125,8 @@
     },
     {
       "id": "whreg_ctl",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -148,6 +158,8 @@
     },
     {
       "id": "whreg_prb",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520,
       "arm": "probe",
       "role": "probe",
       "method": "POST",
@@ -180,6 +192,7 @@
   ],
   "proofReceipt": {
     "hostMintedWebhookKey": true,
+    "webhookKeyMintedAtOffsetMs": 250,
     "vulnClass": "webhook_forgery",
     "targetMethod": "POST",
     "targetPathAndQuery": "/hooks/inbound",
