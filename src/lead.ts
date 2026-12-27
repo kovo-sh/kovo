@@ -58,6 +58,8 @@ export interface SealedWitnessRef {
 }
 /** The oracle, family and admit class of a lead no prove round sealed: a host-internal label no reviewer is shown. */
 export const EXPLORE_UNPROVED_ORACLE = 'explore_unproved'
+/** The class a raw served exchange is reviewed and stored under: who may run the operation, about no named actors. */
+export const EXPLORE_REVIEW_CLASS = 'broken_access_control'
 /**
  * What shows that the app restricts what an explore probe was served:
  *   - `same_operation_peer`: another persona was refused the probe's own operation;

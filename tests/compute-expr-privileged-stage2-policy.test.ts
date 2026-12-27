@@ -70,7 +70,12 @@ describe('compute_expr privileged-actor Stage-2 policy corpus pins (@kernel)', (
 })
 
 describe('compute_expr privileged-actor policy on the algebraic_eval round (@kernel)', () => {
-  const denied = { kind: 'whole', outcome: 'auth_denied', text: 'denied' } as const
+  const denied: DraftArm['response'] = {
+    kind: 'whole',
+    outcome: { kind: 'auth_denied' },
+    text: 'denied',
+    locations: [],
+  }
   const slotOf = (a: DraftArm) =>
     a.request.kind === 'decoded' ? a.request.leaves.find(l => l.path === KIT_SLOT) : undefined
   const outcomeOf = (mode: 'same_exchange' | 'stored', edit: (lower: DraftArm) => void) => {
@@ -85,8 +90,26 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
       assert.equal(v.unsat.reason, CODE)
     })
     const twins: [string, (lower: DraftArm) => void][] = [
-      ['reachable replay', l => (l.response = { kind: 'whole', outcome: 'ok', text: '<p>ok</p>' })],
-      ['non-auth refusal', l => (l.response = { kind: 'whole', outcome: 'refused', text: 'bad' })],
+      [
+        'reachable replay',
+        l =>
+          (l.response = {
+            kind: 'whole',
+            outcome: { kind: 'ok' },
+            text: '<p>ok</p>',
+            locations: [],
+          }),
+      ],
+      [
+        'non-auth refusal',
+        l =>
+          (l.response = {
+            kind: 'whole',
+            outcome: { kind: 'refused', status: 400 },
+            text: 'bad',
+            locations: [],
+          }),
+      ],
       // A different slot value (the non-slot leaves stay: a varied one is `slot_variance`, malformed, never a witness).
       ['non-verbatim replay', l => slotOf(l) && (slotOf(l)!.value = 'kovo-other')],
       ['replay before the challenge', l => (l.span = { ...l.span, startNs: '1', endNs: '2' })],

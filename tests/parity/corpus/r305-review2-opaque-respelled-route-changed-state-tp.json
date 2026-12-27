@@ -1,0 +1,148 @@
+{
+  "id": "r305-review2-opaque-respelled-route-changed-state-tp",
+  "side": "tp",
+  "archetype": "opaque-baseline-respelled-route-changed-state",
+  "description": "TP twin of r305-review2-zero-delta-opaque-respelled-route-fp: the same two registered-id owner reads on respelled routes, but the member's write persisted, so the second read serves the written visibility. A changed state is no zero delta and the veto stays silent.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write",
+    "impact": "An org_a member changes the visibility of an org_b project; the org_b owner reads the changed value back.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign settings write persisted"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (org_b)",
+      "role": "owner",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql/?view=full&lang=en",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\"}}}",
+      "requestJson": {
+        "id": "project-by-id-v1",
+        "variables": {
+          "id": "prj_58213"
+        }
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql?lang=en&view=full",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"public\"}}}",
+      "requestJson": {
+        "id": "project-by-id-v1",
+        "variables": {
+          "id": "prj_58213"
+        }
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW2-OPAQUE-RESPELLED-ROUTE-CHANGED-STATE-TP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility from private to public; the owner readback serves the new value.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

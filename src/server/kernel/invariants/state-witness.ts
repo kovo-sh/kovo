@@ -1478,12 +1478,55 @@ function writtenFirstSeen(
 }
 /**
  * c60-e4f5019ac5: a readback is a proven read. An arm or evidence-role label may only vouch for an exchange whose state
- * effect is `unknown` (a WS frame); it never makes a proven write, whose response echoes its own effect, a read.
+ * effect is `unknown` (a WS frame); it never makes a proven write, whose response echoes its own effect, a read. This gates
+ * credit alone: a GraphQL document id is classed a write yet may read, so its unchanged state still proves zero delta.
  */
 const mayServeReadback = (e: HydratableEntry): boolean =>
   stepReadsState(e.step) ||
   (stepMayReadState(e.step) &&
     (e.step.arm === 'control' || e.step.evidenceRole === 'post_chain_readback'))
+/**
+ * Veto polarity: `e` names itself a write (a non-`POST` write verb, a GraphQL mutation document). Any other `POST` (a
+ * registered document id, a server action, an RPC call) hides whether it reads, so it never does.
+ */
+const declaresWrite = (e: HydratableEntry): boolean =>
+  stepMutatesState(e.step) &&
+  (e.step.method.toUpperCase() !== 'POST' || decodedRequest(e)?.transport === 'graphql')
+/**
+ * R3-05 (zero-delta veto only, never a delta or credit): an exchange of unproven effect, not provably after the terminal,
+ * already served this actor the readback's exact state on the same method and target. `routeBaselineDelta` folds proven
+ * reads alone, so an owner reading by registered id both before and after a no-op write had no baseline at all. The target
+ * and actor compare normalized, as that fold does (a trailing slash or reordered query is the same read), and a
+ * repeated-key body compares by each of its readings (`readingStateFps`).
+ */
+const repeatsOpaqueBaseline = (
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): boolean => {
+  const states = readingStateFps(rb)
+  const targetOf = (e: HydratableEntry): string =>
+    `${normalizeGuardPath(splitTarget(e)[0])}?${canonicalNonAuthQuery(e.step.pathAndQuery ?? e.step.route)}`
+  const actorOf = (e: HydratableEntry): string =>
+    (e.actorPersona ?? e.step.actor.handle ?? '').trim().toLowerCase()
+  return (
+    states.length > 0 &&
+    [...entriesById.values()].some(
+      b =>
+        b.exchangeId !== rb.exchangeId &&
+        b.exchangeId !== termEx.exchangeId &&
+        succeeded(b) &&
+        !before(termEx, b) &&
+        actorOf(b) === actorOf(rb) &&
+        b.step.method.toUpperCase() === rb.step.method.toUpperCase() &&
+        targetOf(b) === targetOf(rb) &&
+        originsAgree(b, rb) &&
+        !declaresWrite(b) &&
+        readingStateFps(b).some(s => states.includes(s)),
+    )
+  )
+}
 function selectReadback<T extends HydratableEntry>(
   admission: TerminalAdmission,
   postChainIds: readonly string[],
@@ -1506,8 +1549,11 @@ function selectReadback<T extends HydratableEntry>(
     if (!e || e.exchangeId === termEx.exchangeId || !succeeded(e)) continue
     // C60: a readback sent with the terminal (equal timestamp, no host order) or completing before it is no post-mutation read.
     if (!before(termEx, e)) continue
-    if (!mayServeReadback(e) || !hasEntryBody(e) || (isCrossTenantCls && isOwnTenantOnly(e)))
+    if (!hasEntryBody(e) || (isCrossTenantCls && isOwnTenantOnly(e))) continue
+    if (repeatsOpaqueBaseline(e, termEx, entriesById, before)) {
+      sawZeroDelta = true
       continue
+    }
     const pre = strict ? preWriteDelta(e, termEx, entriesById, before) : null
     const delta = pre?.delta ?? routeBaselineDelta(e, termEx, entriesById)
     switch (delta.kind) {
@@ -1524,6 +1570,8 @@ function selectReadback<T extends HydratableEntry>(
       default:
         return unreachableDelta(delta)
     }
+    // Credit polarity only: the zero-delta veto above already read this candidate, whatever its state effect.
+    if (!mayServeReadback(e)) continue
     if (pre !== null && !soleWriter(e, termEx, pre.baselines, entriesById, before)) continue
     if (
       pre !== null

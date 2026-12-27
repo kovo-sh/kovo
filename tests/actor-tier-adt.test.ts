@@ -89,7 +89,7 @@ function privilegedRound(tier: ActorTier<ComputeExprLowerReplay>): BuiltRound {
     exchangeId: 'low-replay',
     span: { ...probe.span, startNs: String(end + 10n), endNs: String(end + 20n) },
     request: structuredClone(probe.request),
-    response: { kind: 'whole', outcome: 'auth_denied', text: 'forbidden' },
+    response: { kind: 'whole', outcome: { kind: 'auth_denied' }, text: 'forbidden', locations: [] },
   })
   b.round.actorBoundary = cited(actorTierBoundary(tier))
   return b

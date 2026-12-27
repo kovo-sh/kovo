@@ -1,5 +1,5 @@
 /**
- * What a probe's recorded evidence shows it did, and the disjoint port a DB / OS sensor binds to strengthen it
+ * What a probe's recorded evidence shows it did, and the disjoint port a DB sensor binds to strengthen it
  * (`layer: core` leaf: pure, zero I/O, zero imports).
  *
  * The wire alone cannot tell a silent zero-row write from a persisted one: both answer `204` or `200 {"ok":true}`
@@ -7,12 +7,12 @@
  * cleanly bracketed, complete fact decides anything (`settleDbEffect`). Every other fact is reported, never acted on.
  */
 
-/** Where an effect was observed. */
-export type EffectPlane = 'http_readback' | 'db_row' | 'os_runtime'
+/** Where a state change was observed: an HTTP readback, or a sensor's row bracket. */
+export type MutationSensorPlane = 'http_readback' | 'db_row'
 
 interface SealedDbEffectCustody {
   readonly probeExchangeId: string
-  readonly plane: Exclude<EffectPlane, 'http_readback'>
+  readonly plane: Exclude<MutationSensorPlane, 'http_readback'>
   /** `window_intruded`: another writer ran inside the before/after bracket, so the change has no single author. */
   readonly custody: 'bracketed_clean' | 'window_intruded'
   readonly captureIntegrity: 'complete' | 'truncated'
@@ -29,33 +29,39 @@ export type SealedDbEffectFact =
     })
   | (SealedDbEffectCustody & { readonly kind: 'db_row_noop' })
 
+/** Whose data a disclosed body is. `mint`: whose host mint it carries. */
+export interface DisclosureBearing {
+  readonly kind: 'principal'
+  readonly mint: 'counterparty' | 'own' | 'none'
+}
+
 /**
- * What a disclosed body bears on:
- *   - `principal`: whose data it is, the question of an access-control / tenancy claim. `mint`: whose host mint it carries;
- *   - `answer`: nothing by itself. The claim is a defect of the code, and a safe implementation answers just the same.
+ * What of the served body was read:
+ *   - `decoded_leaves`: its decoded JSON, markup or export text;
+ *   - `opaque_bytes`: the exact bytes of a whole binary body no codec reads, which hold a counterparty's host mint.
  */
-export type DisclosureBearing =
-  | { readonly kind: 'principal'; readonly mint: 'counterparty' | 'own' | 'none' }
-  | { readonly kind: 'answer' }
+export type MintCarrier =
+  | { readonly kind: 'decoded_leaves'; readonly leafCount: number }
+  | { readonly kind: 'opaque_bytes'; readonly byteLength: number }
 
 export type SealedEffectWitness =
   | {
       readonly kind: 'disclosure'
       readonly probeExchangeId: string
       readonly bearing: DisclosureBearing
-      readonly leafCount: number
+      readonly carrier: MintCarrier
     }
   | {
       readonly kind: 'state_delta'
       readonly probeExchangeId: string
-      readonly plane: EffectPlane
+      readonly plane: MutationSensorPlane
       readonly changed: readonly [string, ...string[]]
     }
   /** A success status with neither disclosed data nor an observed state change. */
   | { readonly kind: 'served_only'; readonly probeExchangeId: string; readonly status: number }
 
 export type SealedDbEffectPort =
-  /** No DB / OS sensor on this run: the wire witness stands alone. */
+  /** No DB sensor on this run: the wire witness stands alone. */
   | { readonly kind: 'wire_only' }
   | {
       readonly kind: 'bound'
@@ -90,7 +96,7 @@ const isDecisive = (fact: SealedDbEffectFact): boolean =>
 
 /**
  * The one fact that speaks for a probe several sensors reported on. A decisive mutation outranks a no-op (another
- * plane or table simply saw nothing); an indecisive fact outranks a no-op too, so a no-op stands only unopposed.
+ * table simply saw nothing); an indecisive fact outranks a no-op too, so a no-op stands only unopposed.
  */
 export function standingDbEffect(facts: readonly SealedDbEffectFact[]): SealedDbEffectFact | null {
   return (

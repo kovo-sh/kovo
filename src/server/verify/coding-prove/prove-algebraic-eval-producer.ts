@@ -9,6 +9,9 @@
  *    `query:` leaves, the canonical body leaves of `extractWireLeafSet` or, for a body no media decoder reads, the whole
  *    body as one `body` leaf, and every raw plane: request line, header lines, body); a malformed path escape has no
  *    decoded reading, so its request is `truncated`;
+ *  - `EvalResponse`: the whole recorded body, every `Location`, and the adapter's closed outcome fold
+ *    (`evalResponseOutcomeOf`). A sealed round whose probe answered on a non-2xx plane (`302` / `303` `Location`, `404`
+ *    body) counts `coding_prove.compute_expr.non_2xx_plane`;
  *  - the slot: the one decoded leaf of challenge A's request holding both host-minted operands; each challenge's
  *    `prefix` / `separator` / `suffix` is its host-minted expression around its operands, and the leaf text around
  *    challenge A's expression (a serialized-JSON or markup string leaf) is the round's leaf `frame` (the effect fails a
@@ -19,11 +22,12 @@
  * verdict).
  */
 import type { OrderEpochId } from '../../core/ports/kernel-host-ports.ts'
-import type {
-  AlgebraicEvalRound,
-  CitedActorBoundary,
-  CitedEvalDelivery,
-  CitedTwin,
+import {
+  evalResponseOutcomeOf,
+  type AlgebraicEvalRound,
+  type CitedActorBoundary,
+  type CitedEvalDelivery,
+  type CitedTwin,
 } from '../../kernel/causal/adapters/algebraic-eval-adapter.ts'
 import type {
   AlgebraicOp,
@@ -31,11 +35,6 @@ import type {
   EvalArm,
   LeafFrame,
 } from '../../kernel/causal/effects/algebraic-eval-effect.ts'
-import {
-  foldOutcome,
-  outcomeIsAuthDenial,
-  outcomeIsOk,
-} from '../../kernel/support/typed-outcome.ts'
 import {
   decodeComponentOrNull,
   extractWireLeafSet,
@@ -130,7 +129,6 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
   const planes = [`${ex.method} ${ex.pathAndQuery}`, headerLines.join('\n'), body ?? '']
   const order = roundHostOrder(state, ex.exchangeId)
   const text = ex.responseBody
-  const outcome = foldOutcome(ex)
   const arm: EvalArm = {
     exchangeId: ex.exchangeId,
     span: {
@@ -142,15 +140,7 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
     response:
       typeof text !== 'string'
         ? { kind: 'truncated' }
-        : {
-            kind: 'whole',
-            outcome: outcomeIsOk(outcome)
-              ? 'ok'
-              : outcomeIsAuthDenial(outcome)
-                ? 'auth_denied'
-                : 'refused',
-            text,
-          },
+        : { kind: 'whole', ...evalResponseOutcomeOf(ex), text },
   }
   return { arm, leaves }
 }
@@ -244,5 +234,11 @@ export function produceAlgebraicEvalRound(
     challenges,
     actorBoundary,
   }
+  const probed = ledger.get(input.probe)?.response
+  if (
+    probed?.kind === 'whole' &&
+    (probed.outcome.kind === 'redirect_location' || probed.outcome.kind === 'not_found_body')
+  )
+    core.onCounter?.('coding_prove.compute_expr.non_2xx_plane')
   return { kind: 'sealed', round }
 }

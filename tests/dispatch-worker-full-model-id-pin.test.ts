@@ -9,9 +9,21 @@
  *    pinned Node bin dir, and a host without the pin refuses the worker (NODE_RUNTIME_MISMATCH, exit 78).
  *  - `kovo-dispatch.mjs worker-exec` runs that same pin preflight for every backend (claude, the fable seam probe,
  *    codex) before any worker-env build: the typed exit-78 line, never an untyped `resolveWorkerEnv` throw or a spawn.
+ *  - mise launchers: a bare `claude` that resolved to mise's command wrapper (or shim) started under a PATH mise had
+ *    rebuilt with the system dirs first, so the pin above was undone in the started process. The worker CLI now starts
+ *    as the real binary, and a host where mise names none refuses the worker.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -135,6 +147,126 @@ test('runDispatch --dry-run plans the worker PATH with the pinned mise bin dir f
   const res = await runDispatch(argv, { env, nodeRuntime: OFF_PIN, stdout: silent, stderr: silent })
   assert.equal(res.exitCode, 0)
   assert.equal(res.plan?.workerEnv.PATH, `${bin}${delimiter}/usr/bin${delimiter}/bin`)
+})
+
+/**
+ * A host whose `claude` / `codex` are links to a fake mise that, like the real one, puts the system dir ahead of the
+ * pinned Node before it execs the real CLI. The real CLI records the first `node` on the PATH it was started with.
+ */
+function miseLauncherHost(t: TestContext, linkDir: string, { installed = true } = {}) {
+  const [dataDir, pinnedBin] = fakeMise(t)
+  const root = scratch(t, 'dw-launcher-')
+  const exe = (path: string, body: string) => {
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, `#!/bin/sh\n${body}\n`)
+    chmodSync(path, 0o755)
+  }
+  const sys = join(root, 'sys')
+  const real = join(root, 'real')
+  const seen = join(root, 'first-node')
+  const frames = [
+    { type: 'system', subtype: 'init', model: DEFAULT_EXPECTED_MODEL },
+    { type: 'result', subtype: 'success', is_error: false, result: 'ok' },
+  ]
+  exe(join(sys, 'node'), 'exit 0')
+  exe(
+    join(sys, 'mise'),
+    `case "\${0##*/}" in
+  mise) [ "$1" = which ] && [ -x "${real}/$2" ] && echo "${real}/$2" ;;
+  *) PATH="${sys}:$PATH" exec "${real}/\${0##*/}" "$@" ;;
+esac`,
+  )
+  const links = join(dataDir, linkDir)
+  mkdirSync(links, { recursive: true })
+  for (const cli of ['claude', 'codex']) {
+    const say = frames.map(f => `echo '${JSON.stringify(f)}'`).join('\n')
+    if (installed) exe(join(real, cli), `cat >/dev/null\ncommand -v node >"${seen}"\n${say}`)
+    symlinkSync(join(sys, 'mise'), join(links, cli))
+  }
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    MISE_DATA_DIR: dataDir,
+    PATH: [links, sys, '/usr/bin', '/bin'].join(delimiter),
+    KOVO_STATE_DIR: root,
+    KOVO_DISPATCH_CODEX_BIN: join(links, 'codex'),
+  }
+  delete env.KOVO_DISPATCH_CLAUDE_BIN
+  return { env, seen, links, sys, pinnedBin, pinnedNode: join(pinnedBin, 'node') }
+}
+
+const { runCodexWorker } = (await import(
+  new URL('../scripts/lib/dispatch-codex.mjs', import.meta.url).href
+)) as {
+  runCodexWorker: (o: Record<string, unknown>) => Promise<{ exitCode: number; reason: string }>
+}
+const claudeArgv = (worktree: string) => [
+  '--mode',
+  'research',
+  '--worktree',
+  worktree,
+  '--prompt',
+  'x',
+]
+
+for (const linkDir of ['command-wrappers/bin', 'shims']) {
+  test(`a claude started from mise ${linkDir} still has the pinned node first`, async t => {
+    const host = miseLauncherHost(t, linkDir)
+    const res = await runDispatch(claudeArgv(scratch(t)), {
+      env: host.env,
+      stdout: silent,
+      stderr: silent,
+    })
+    assert.equal(readFileSync(host.seen, 'utf8').trim(), host.pinnedNode)
+    assert.equal(res.exitCode, 0)
+  })
+
+  test(`a codex started from mise ${linkDir} still has the pinned node first`, async t => {
+    const host = miseLauncherHost(t, linkDir)
+    const worktree = scratch(t)
+    await runCodexWorker({
+      mode: 'research',
+      model: 'sol',
+      worktree,
+      prompt: 'x',
+      env: host.env,
+      logPath: join(worktree, 'codex.log'),
+    })
+    assert.equal(readFileSync(host.seen, 'utf8').trim(), host.pinnedNode)
+  })
+}
+
+test('the worker PATH leaves out the mise command-wrapper dir and keeps the rest in order', t => {
+  const { env, sys, pinnedBin } = miseLauncherHost(t, 'command-wrappers/bin')
+  const PATH = resolveWorkerEnv(env as Record<string, string>).PATH
+  assert.equal(PATH, [pinnedBin, sys, '/usr/bin', '/bin'].join(delimiter))
+})
+
+test('a host with only the mise wrapper refuses the worker with a clear reason, never a mise start', async t => {
+  const host = miseLauncherHost(t, 'command-wrappers/bin', { installed: false })
+  const worktree = scratch(t)
+  let err = ''
+  const res = await runDispatch(claudeArgv(worktree), {
+    env: host.env,
+    stdout: silent,
+    stderr: { write: (s: string) => ((err += s), true) },
+  })
+  assert.equal(res.exitCode, NODE_RUNTIME_MISMATCH_EXIT)
+  assert.equal(res.action, NODE_RUNTIME_MISMATCH)
+  assert.ok(err.includes(`launcher=${join(host.links, 'claude')}`), err)
+  assert.match(err, /remediation: mise install claude/)
+
+  const logPath = join(worktree, 'codex.log')
+  const codex = await runCodexWorker({
+    mode: 'research',
+    model: 'sol',
+    worktree,
+    prompt: 'x',
+    env: host.env,
+    logPath,
+  })
+  assert.equal(codex.reason, 'requires_codex')
+  assert.match(readFileSync(logPath, 'utf8'), /remediation: mise install codex/)
+  assert.equal(existsSync(host.seen), false)
 })
 
 type Sink = { write: (s: string) => boolean }

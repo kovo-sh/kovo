@@ -12,6 +12,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
+import { opaqueMintCarrierOf } from '../policy-corroboration/opaque-mint-carrier.ts'
 import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
 import { carriesCounterpartyMint, readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
@@ -56,8 +57,11 @@ function disclosesCounterpartyMint(s: KernelInputSnapshotV1, probe: KisFact): bo
   if (!outcomeIsOk(foldStatus(probe.status)) || carriesBrokerCutMark(probe.responseHeaders))
     return false
   const projected = responseLeavesOf(probe)
-  if (projected.kind !== 'json' && projected.kind !== 'markup') return false
-  return carriesCounterpartyMint(s, probe, projected.leaves) && !isAddressedToProber(s, probe)
+  const isDecoded = projected.kind === 'json' || projected.kind === 'markup'
+  const carries =
+    (isDecoded && carriesCounterpartyMint(s, probe, projected.leaves)) ||
+    opaqueMintCarrierOf(s, probe) !== null
+  return carries && !isAddressedToProber(s, probe)
 }
 
 export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): ControlGapEffect {
