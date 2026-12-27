@@ -4,8 +4,9 @@
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode (checkpoint
  *     resets re-deliver the brief verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
- *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
- *     no lens, lane or class cue and no Turn-0 fan-out imperative, only the timing fact that initial spawns made before
+ *     run-shared wire index. The Root owns the full loop (read, explore, prove) and is
+ *     told to fan out over disjoint unvisited areas before its own deep-dives; how many workers and which areas stay
+ *     its judgment (no lens, lane, class cue or worker count), beside the timing fact that initial spawns made before
  *     the first `kovo-run` overlap the host's fork prewarm. On a `--focus-report` run 2 factual lines name the
  *     staged report doc; on a dev-only
  *     `--focus-endpoint` run 1 line naming the operator endpoints to explore and verify first.
@@ -114,6 +115,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
       'to add facts for a running worker, message_worker it.',
+    'Fan-out first: while idle_worker_slots > 0 and disjoint unvisited areas remain, make parallel spawn_worker calls, ' +
+      'one area each, before a solo deep-dive or a kovo.prove script of your own.',
     'Worker briefs: give each worker an area and concrete starting points, taken from the unvisited_graph_dirs and ' +
       'unsent operations of route-coverage.json.',
     ...focusReportLines(f.focusReport),
