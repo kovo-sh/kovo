@@ -59,9 +59,7 @@ function harness() {
   const stop = (workerId: string, cause: WorkerStopCause = FINISHED) =>
     board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause })
   const states = () =>
-    leads
-      .rows()
-      .map(({ state: s }) => (s.kind === 'claimed' ? `${s.kind} ${s.workerId}` : s.kind))
+    leads.rows().map(({ state: s }) => (s.kind === 'claimed' ? `${s.kind} ${s.workerId}` : s.kind))
   return { board, leads, open, post, claim, ok, acquit, confirm, stop, states }
 }
 

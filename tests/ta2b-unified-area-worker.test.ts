@@ -144,9 +144,6 @@ describe('the unified area worker', () => {
       assert.equal(messages[0]!.content?.includes('[area worker]'), false)
       forkWorkerPrefix(guard, 'spawns', turn, workerId, messages)
     }
-    assert.deepEqual(
-      [guard.telemetry().guardedTurns, guard.telemetry().kvPrefixMutations],
-      [2, 0],
-    )
+    assert.deepEqual([guard.telemetry().guardedTurns, guard.telemetry().kvPrefixMutations], [2, 0])
   })
 })

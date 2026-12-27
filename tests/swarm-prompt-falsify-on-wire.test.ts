@@ -86,7 +86,9 @@ test('a spawn on a lead opens on the same brief, then the lead: source triage, t
   const { seq } = board.postLead('w9', 'src/items', 'owner check skipped', {
     kind: 'model_authored',
   }).event
-  assert.ok(spawnedBrief({ lead: seq }, board).startsWith(`${AREA_WORKER_LINE}\n[lead] #${seq} lead`))
+  assert.ok(
+    spawnedBrief({ lead: seq }, board).startsWith(`${AREA_WORKER_LINE}\n[lead] #${seq} lead`),
+  )
   const [stepA, stepB] = [AREA_WORKER_LINE.indexOf('Step A,'), AREA_WORKER_LINE.indexOf('Step B,')]
   assert.ok(stepA > 0 && stepB > stepA, 'Step A precedes Step B')
   const triage = AREA_WORKER_LINE.slice(stepA, stepB)
@@ -105,7 +107,10 @@ test('a lead is ruled out only by an observed live differential, never by a guar
     /Only an observed live differential rules a lead out; a guard read in source never does/,
   )
   assert.doesNotMatch(AREA_WORKER_LINE, /acquit|host refuses/)
-  assert.match(AREA_WORKER_LINE, /live scheduling only: the post-run blind review still checks every lead/)
+  assert.match(
+    AREA_WORKER_LINE,
+    /live scheduling only: the post-run blind review still checks every lead/,
+  )
   assert.ok(WORKER_WORKFLOW_LINE.endsWith(WIRE_ONLY_SENTENCE))
   const head = staticHead(prompt('child_verify'))
   assert.ok(head.includes(WIRE_ONLY_SENTENCE))

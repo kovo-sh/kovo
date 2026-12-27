@@ -374,7 +374,8 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
     assert.equal(judged?.['tier'], 'tier_2_live_verified')
     assert.equal(judged?.['operationKey'], TENANT_RBAC.route)
-    for (const s of Object.values(twins)) assert.match(s.outputs.explored[0]!, /return: \[200,403\]/)
+    for (const s of Object.values(twins))
+      assert.match(s.outputs.explored[0]!, /return: \[200,403\]/)
   })
 
   it('template evaluation: compute_expr settles alone, with no AuthZ arm on the wire', async t => {

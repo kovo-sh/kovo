@@ -169,9 +169,7 @@ describe('area workers through the real engine', () => {
           return reply('', [['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }]])
         case 1:
           await posted.opened
-          return reply('', [
-            ['spawn_worker', { area: 'src/api', brief: 'settle it', lead: 2 }],
-          ])
+          return reply('', [['spawn_worker', { area: 'src/api', brief: 'settle it', lead: 2 }]])
         case 2:
           await bothOpen.opened
           return reply('narrating only')
@@ -195,7 +193,8 @@ describe('area workers through the real engine', () => {
     assert.ok(plain.messages[2]!.content?.includes(`${AREA_WORKER_LINE}\nsweep`))
     assert.ok(onLead.messages[2]!.content?.includes(`${AREA_WORKER_LINE}\n[lead] #2 lead`))
     for (const { messages } of [plain, onLead])
-      for (const m of messages.slice(0, 2)) assert.doesNotMatch(m.content ?? '', /^\[area worker\]/m)
+      for (const m of messages.slice(0, 2))
+        assert.doesNotMatch(m.content ?? '', /^\[area worker\]/m)
 
     assert.deepEqual(plain.tools, onLead.tools)
     assert.deepEqual(
@@ -218,7 +217,8 @@ describe('spawn arguments and framing', () => {
   const { seq: lead } = board.postLead('w9', 'src/items', 'owner check skipped', {
     kind: 'model_authored',
   }).event
-  const parse = (args: Readonly<Record<string, unknown>>) => parseSpawnFocus(args, board, () => null)
+  const parse = (args: Readonly<Record<string, unknown>>) =>
+    parseSpawnFocus(args, board, () => null)
 
   it('spawns with or without a lead, and refuses any mode', () => {
     for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }])

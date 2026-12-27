@@ -250,7 +250,10 @@ describe('(b) spawned lead seqs', () => {
 test('(c) the Root head carries one dispatch sentence beside the untouched scoring objective', () => {
   const { head } = sessionPromptText('root')
   assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
-  assert.equal(head.split('Board leads: the session that posts a kovo-board lead proves it itself').length, 2)
+  assert.equal(
+    head.split('Board leads: the session that posts a kovo-board lead proves it itself').length,
+    2,
+  )
   const child = sessionPromptText('child_verify').head
   assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads'))
 })

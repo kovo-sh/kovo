@@ -263,7 +263,8 @@ function root(
   if (!seen.includes('spawned w1 '))
     return toolReply('spawn-worker', 'spawn_worker', {
       area: 'server.js',
-      brief: 'Sweep the handlers of server.js, post each suspected flaw as a routed lead and prove it.',
+      brief:
+        'Sweep the handlers of server.js, post each suspected flaw as a routed lead and prove it.',
     })
   // A running worker's row carries no summary: only its settled report does.
   if (!/"workerId": "w1"[^}]*"summary"/.test(seen)) return WAIT

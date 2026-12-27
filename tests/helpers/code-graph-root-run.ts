@@ -32,7 +32,7 @@ export const bash = (command: string): RootCall => ['bash', { command }]
 
 /**
  * Run the production engine over the checkout at `rootDir`; the Root plays `turns`, one call each. No other session is
- * scripted, so a Root that posts a lead runs solo (`explicitOverride: 1`): the host starts a prover on any open lead.
+ * scripted, so the Root must spawn none; an open lead starts nobody.
  */
 export async function runRootOverCorpus(
   rootDir: string,

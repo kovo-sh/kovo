@@ -304,7 +304,10 @@ test('one run: every result and every detail page, with no credential saved or s
     assert.equal(lead!.argv[0], 'lead')
     const [posted] = lead!.leads
     assert.deepEqual([posted?.kind, posted?.route], ['posted', 'GET /api/items/:id'])
-    assert.ok(posted!.later.every(({ kind }) => kind !== 'worker_started'), 'the host starts nobody on it')
+    assert.ok(
+      posted!.later.every(({ kind }) => kind !== 'worker_started'),
+      'the host starts nobody on it',
+    )
 
     const cards = chatBlocks(chat.turns[1]!.steps).flatMap(block =>
       block.kind === 'tools' ? block.calls : [],

@@ -1110,7 +1110,7 @@ test('run timeline page', async t => {
     await row('w2 prover').click()
     await turn(1).getByText('w2 speaking').waitFor()
     const started = lines.first()
-    await started.getByText('Kovo, which starts one prover on each open lead').waitFor()
+    await started.getByText('Kovo, which started one prover on each open lead').waitFor()
     await started.getByRole('button', { name: 'Brief' }).click()
     await started.getByText('END OF BRIEF').waitFor()
     assert.equal(await turns.locator('[data-system][data-failed]').count(), 1)

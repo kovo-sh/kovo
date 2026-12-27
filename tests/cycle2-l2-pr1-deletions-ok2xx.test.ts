@@ -48,7 +48,10 @@ describe('deleted spawn cages', () => {
     const focus = parse({ lens: 'nope', lead: lead.seq })
     assert.deepEqual(focus, { attempt: null, lead, packet: null })
     for (const mode of ['prover', 'finder'])
-      assert.match(String(parse({ mode, lead: lead.seq })), /there is no mode: every spawned worker/)
+      assert.match(
+        String(parse({ mode, lead: lead.seq })),
+        /there is no mode: every spawned worker/,
+      )
   })
 })
 
