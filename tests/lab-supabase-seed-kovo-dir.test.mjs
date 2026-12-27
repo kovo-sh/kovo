@@ -92,7 +92,10 @@ test('refuses a symlink that leaves its folder, and a .kovo folder that leaves t
   t.after(() => rmSync(away, { recursive: true, force: true }))
   const linked = lab(t, block({ seed: ['../.kovo/seed.sql'] }), files)
   mkdirSync(join(away, 'lab'))
-  writeFileSync(join(away, 'lab', 'lab.json'), JSON.stringify(block({ seed: ['../.kovo/seed.sql'] })))
+  writeFileSync(
+    join(away, 'lab', 'lab.json'),
+    JSON.stringify(block({ seed: ['../.kovo/seed.sql'] })),
+  )
   writeFileSync(join(away, 'lab', 'seed.sql'), '')
   rmSync(join(linked.repo, '.kovo'), { recursive: true })
   symlinkSync(join(away, 'lab'), join(linked.repo, '.kovo'))
