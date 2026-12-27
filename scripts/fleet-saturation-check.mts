@@ -43,7 +43,7 @@ import {
   liveDispatchOwners,
   readProcessTable,
 } from './lib/merge-train-dispatch-owners.mts'
-import { queuePath } from './lib/merge-train-queue.mjs'
+import { queuePath } from './lib/merge-train-queue-store.mts'
 import { streamKeyOf } from './lib/merge-train-stream-key.mts'
 import { SSH_KILL_GRACE_MS } from './lib/pool-remote-run.mts'
 

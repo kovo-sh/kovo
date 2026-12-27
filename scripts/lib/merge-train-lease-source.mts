@@ -1,6 +1,6 @@
 /**
  * Who a merge-train ticket lease belongs to (QA bug-hunts c0b301515, f13de8358). A landing lease reaches
- * `enqueueBranch` (merge-train-queue.mjs) only as a `LeaseSource`:
+ * `enqueueBranch` (merge-train-queue-store.mts) only as a `LeaseSource`:
  *   - `owner`: the owner's enqueue lease (a leased `--dag` node, a re-merge carrying the recorded ticket lease). Stored
  *     as `ticket.lease`: it fences the owner's moved heads, re-enqueues and re-merges.
  *   - `derived`: the orphan sweep's repair scope for an unleased ticket (merge-train-orphan-derived-lease.mts), derived
@@ -12,7 +12,7 @@
  * `nodeTicketFacts` (kovo-dispatch-dag-lease.mjs) turns it back into the typed source.
  *
  * Legacy queue state: tickets saved before 0a648f0fa may hold a derived lease in `lease` with `leaseSource: 'derived'`.
- * `migrateLegacyDerivedLeases` (run by merge-train-queue `readQueue`) moves it to `derivedLease` (idempotent).
+ * `migrateLegacyDerivedLeases` (run by merge-train-queue-store.mts `readQueue`) moves it to `derivedLease` (idempotent).
  */
 
 export interface LeaseGlobs {

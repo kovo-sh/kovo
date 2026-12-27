@@ -16,13 +16,13 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { after, test, type TestContext } from 'node:test'
 import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
+import { criticalClaimable } from '../scripts/lib/merge-train-queue.mjs'
 import {
-  QUEUE_LOCK_BUSY,
-  criticalClaimable,
   enqueueBranch,
+  QUEUE_LOCK_BUSY,
   queuePath,
   readQueue,
-} from '../scripts/lib/merge-train-queue.mjs'
+} from '../scripts/lib/merge-train-queue-store.mts'
 import {
   attemptRedFixForward,
   readRedFixForwardRecord,

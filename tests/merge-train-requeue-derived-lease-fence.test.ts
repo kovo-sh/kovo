@@ -18,7 +18,10 @@ import {
 } from '../scripts/lib/merge-train-orphan-derived-lease.mts'
 import { handOffMovedHead } from '../scripts/lib/merge-train-requeue-moved-head.mts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 const BRANCH = 'agents/hand-fix'
 
 test('an orphan-sweep derived lease does not fence the owner pushing a new file (fails on main)', t => {

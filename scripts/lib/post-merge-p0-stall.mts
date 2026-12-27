@@ -7,7 +7,7 @@
  * post-merge-p0-dispatch.mts ledgers `p0_stalled`, logs `POST_MERGE_P0_STALLED` and re-dispatches the same stream
  * as a continuation on the existing branch (kovo-dispatch resumes `agents/<stream>`), quoting the failure tail.
  *
- * The train state is read through the queue API (merge-train-queue.mjs `readQueue`); no new state file.
+ * The train state is read through the queue API (merge-train-queue-store.mts `readQueue`); no new state file.
  */
 import { readFileSync } from 'node:fs'
 import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
@@ -15,7 +15,7 @@ import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MergeInfraFault } from './merge-train-thrown-fail.mts'
 import type { DispatchObservation } from './merge-train-orphan-dispatch.mts'
-import type { MergeTrainTicket } from './merge-train-queue.mjs'
+import type { MergeTrainTicket } from './merge-train-queue-store.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import type { FoldedOwner } from './post-merge-review-ledger.mts'
 import { isKernelLaneInfraStall } from './post-merge-p0-retry-schedule.mts'
@@ -64,7 +64,7 @@ export function p0AttemptSlice(owner: FoldedOwner | undefined, file: string): P0
 /** The merge-train queue's tickets (`queuePath(env)`); an unreadable queue throws. */
 async function trainTickets(env: NodeJS.ProcessEnv) {
   // Lazy: the queue module's import graph reaches the post-merge backstop, which lazily loads this dispatcher.
-  const { queuePath, readQueue } = await import('./merge-train-queue.mjs')
+  const { queuePath, readQueue } = await import('./merge-train-queue-store.mts')
   return readQueue(queuePath(env)).entries
 }
 /** The `agents/<stream>` tickets of the merge-train queue. */

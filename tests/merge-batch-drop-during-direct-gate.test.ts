@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
-import { enqueueBranch, queuePath, readQueue } from '../scripts/lib/merge-train-queue.mjs'
+import { enqueueBranch, queuePath, readQueue } from '../scripts/lib/merge-train-queue-store.mts'
 import {
   attemptRedFixForward,
   defaultRedFixForwardDeps,
@@ -26,7 +26,7 @@ import { defaultFastLaneDeps, runFastLane } from '../scripts/lib/merge-train-sta
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const QUEUE_LIB = pathToFileURL(
-  join(import.meta.dirname, '..', 'scripts', 'lib', 'merge-train-queue.mjs'),
+  join(import.meta.dirname, '..', 'scripts', 'lib', 'merge-train-queue-store.mts'),
 ).href
 const ENV_KEYS = [
   'KOVO_STATE_DIR',

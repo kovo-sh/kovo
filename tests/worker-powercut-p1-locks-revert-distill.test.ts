@@ -69,7 +69,15 @@ import {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
 const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
-const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+}
 const fast = (await import(pathToFileURL(join(ROOT, 'scripts', 'run-fast-tests.mjs')).href)) as {
   createTestSlotPool(o: { dir: string; slots: number }): { contendedByOther(): boolean }
 }

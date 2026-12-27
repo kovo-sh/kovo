@@ -29,7 +29,10 @@ import { spawnDetachedDispatch } from '../scripts/lib/merge-train-orphan-dispatc
 import { sweepOrphanRepairs } from '../scripts/lib/merge-train-orphan-sweep.mts'
 import type { ScopeProbe } from '../scripts/lib/post-merge-review-spawn.mts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 
 /** A host whose user systemd answers the probe (`scoped`), or has none (`unscoped`). */
 const probe = (host: 'scoped' | 'unscoped'): ScopeProbe => ({

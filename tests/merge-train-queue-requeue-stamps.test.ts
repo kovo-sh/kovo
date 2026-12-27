@@ -1,5 +1,5 @@
 /**
- * Every settle-time re-queue stamps `requeues[].at` (scripts/lib/merge-train-queue.mjs settle ->
+ * Every settle-time re-queue stamps `requeues[].at` (scripts/lib/merge-train-settlement.mts settle ->
  * merge-train-first-enqueue.mts `settleRequeue`): a RETRY_STATUSES verdict, a binary split's member with no verdict,
  * a neutral verdict, an infra fault, released claims and a reclaimed dead claim. The latest-enqueue readers
  * (merge-train-e2l.mts `latestEnqueueMs`, pressure liveTickets) then count the wait from the re-queue, and the
@@ -14,7 +14,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const lib = (f: string) => pathToFileURL(join(ROOT, 'scripts', 'lib', f)).href
-const q = await import(lib('merge-train-queue.mjs'))
+const q = {
+  ...(await import(lib('merge-train-queue-store.mts'))),
+  ...(await import(lib('merge-train-queue.mjs'))),
+  ...(await import(lib('merge-train-settlement.mts'))),
+}
 const { latestEnqueueMs } = await import(lib('merge-train-e2l.mts'))
 const { firstEnqueueToLand } = await import(lib('merge-train-first-enqueue.mts'))
 

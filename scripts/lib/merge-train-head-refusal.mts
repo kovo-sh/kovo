@@ -86,7 +86,7 @@ export interface FailedTicketView {
   readonly sha: string
   readonly state: string
   readonly failure?: {
-    /** The head this verdict was recorded on (merge-train-queue.mjs `failureRecord`). */
+    /** The head this verdict was recorded on (merge-train-settlement.mts `failureRecord`). */
     readonly sha?: string | null
     readonly logPath?: string | null
     readonly failedMainSha?: string | null

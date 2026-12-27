@@ -1,7 +1,7 @@
 /**
  * The ONE merge-train host guard. Exactly one host runs the merge train; a queue file on any other host is a retired
  * local queue whose tickets never land. `<state>/merge-train-host.json` (state = the queue's own directory, i.e.
- * merge-train-queue.mjs `queueStateDir`) names the train host: `{ "host", "ssh", "repo" }`.
+ * merge-train-queue-store.mts `queueStateDir`) names the train host: `{ "host", "ssh", "repo" }`.
  *
  *   - this_host (record host === os.hostname()): the caller runs locally, unchanged.
  *   - remote, CLI: the exact argv of the train-state CLI (`TrainCli`: the queue CLI) is forwarded over

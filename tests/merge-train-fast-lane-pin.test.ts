@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { enqueueBranch, readQueue } from '../scripts/lib/merge-train-queue.mjs'
+import { enqueueBranch, readQueue } from '../scripts/lib/merge-train-queue-store.mts'
 import { type FastLaneDeps, runFastLane } from '../scripts/lib/merge-train-stall.mts'
 import { branchAdmission } from '../scripts/lib/merge-train-operator.mts'
 

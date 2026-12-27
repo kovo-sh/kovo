@@ -32,7 +32,7 @@ import {
   unresolvedConflictMessage,
 } from '../scripts/lib/merge-conflict-message.mts'
 import { dateMergeLogLines, formatMergeLogClockLine } from '../scripts/lib/merge-log-clock.mts'
-import type { MergeTrainTicket } from '../scripts/lib/merge-train-queue.mjs'
+import type { MergeTrainTicket } from '../scripts/lib/merge-train-queue-store.mts'
 import { reducePreEnqueue } from '../scripts/lib/perf-telemetry-layers.mts'
 import { formatPreEnqueueLine, type PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import {

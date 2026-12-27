@@ -17,7 +17,7 @@ import {
   runQueuedDaemon,
   spawnGroup,
 } from '../scripts/lib/merge-queue-consumer.mts'
-import { enqueueBranch, queuePath } from '../scripts/lib/merge-train-queue.mjs'
+import { enqueueBranch, queuePath } from '../scripts/lib/merge-train-queue-store.mts'
 import { overlapSpawn } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
 
 /** A consume-cycle child that leaves a detached stdout holder behind (pid appended to argv[2]), prints, exits. */

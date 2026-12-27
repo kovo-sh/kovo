@@ -21,7 +21,10 @@ const QUEUE = resolve(
   'merge-train-queue.mjs',
 )
 // The untyped queue module (its .d.mts declares the public surface only).
-const q = await import(pathToFileURL(QUEUE).href)
+const q = {
+  ...(await import(pathToFileURL(QUEUE).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+}
 const MIN = 60_000
 const NOW = Date.parse('2026-12-18T17:00:00Z')
 const at = (minAgo: number) => new Date(NOW - minAgo * MIN).toISOString()

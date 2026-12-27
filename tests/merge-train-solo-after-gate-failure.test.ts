@@ -32,7 +32,16 @@ import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // The untyped queue module (its .d.mts declares the public surface only).
-const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href)),
+}
 
 const NOW = Date.parse('2026-12-24T19:40:00Z')
 const sha = (i: number) => i.toString(16).padStart(40, 'd')

@@ -105,7 +105,10 @@ async function drain(
   git('checkout', '-q', 'main')
   const script = `
     import { join } from 'node:path'
-    const q = await import(${url('lib/merge-train-queue.mjs')})
+    const q = {
+      ...(await import(${url('lib/merge-train-queue-store.mts')})),
+      ...(await import(${url('lib/merge-train-queue.mjs')})),
+    }
     const { runQueuedBatch, makeDefaultGate } = await import(${url('merge-batch.mjs')})
     const { RETRY_BUDGET } = await import(${url('lib/merge-infra-verdict.mts')})
     const { repo, stateDir, tickets } = ${JSON.stringify({ repo, stateDir: state, tickets })}

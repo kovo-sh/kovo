@@ -59,7 +59,7 @@ interface QueueLock {
 type AcquireLock = (lockPath: string, waitSeconds: number) => QueueLock | null
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
 const { acquireQueueLock, queueStateDir, queuePath, readQueue } = (await import(
-  sibling('./merge-train-queue.mjs')
+  sibling('./merge-train-queue-store.mts')
 )) as {
   acquireQueueLock: AcquireLock
   queueStateDir(env: Env): string

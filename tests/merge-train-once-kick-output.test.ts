@@ -1,5 +1,5 @@
 /**
- * systemic-cbbb688870 P2-3: the DAG landing wait's one-shot `--once` drain (merge-train-queue.mjs `createDagMergeTrain`
+ * systemic-cbbb688870 P2-3: the DAG landing wait's one-shot `--once` drain (merge-train-dag-train.mts `createDagMergeTrain`
  * `kick` -> merge-train-once-kick.mts `runOnceDrain`) streams the child's output, never buffers it.
  *
  * Real path: a DAG train enqueues a branch in a temp repo + queue state dir with no standing consumer, so its waiter
@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { DEFAULT_LANDING } from '../scripts/lib/merge-batch-ticket-landing.mts'
 import { runOnceDrain } from '../scripts/lib/merge-train-once-kick.mts'
-import { createDagMergeTrain } from '../scripts/lib/merge-train-queue.mjs'
+import { createDagMergeTrain } from '../scripts/lib/merge-train-dag-train.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const LINE = 'x'.repeat(1023) // 1 KiB with its newline

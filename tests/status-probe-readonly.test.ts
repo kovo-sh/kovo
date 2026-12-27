@@ -23,7 +23,7 @@ import ts from 'typescript-v6'
 import { acquireRepairClaim, repairClaimPath } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 import { invariant } from '../scripts/static-invariants/no-lock-acquire-as-probe.mts'
 
-const { acquireQueueLock } = (await import('../scripts/lib/merge-train-queue.mjs')) as {
+const { acquireQueueLock } = (await import('../scripts/lib/merge-train-queue-store.mts')) as {
   acquireQueueLock(p: string, w: number): { release(): void } | null
 }
 

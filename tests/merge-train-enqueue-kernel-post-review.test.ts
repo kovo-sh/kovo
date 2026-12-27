@@ -17,7 +17,7 @@ import type { PostMergeLaneJob } from '../scripts/lib/kernel-async-post-review.m
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const LIB = join(ROOT, 'scripts', 'lib')
-const q = await import(pathToFileURL(join(LIB, 'merge-train-queue.mjs')).href)
+const q = await import(pathToFileURL(join(LIB, 'merge-train-queue-store.mts')).href)
 const kl = await import(pathToFileURL(join(LIB, 'merge-train-enqueue-kernel-lane.mts')).href)
 const post = await import(pathToFileURL(join(LIB, 'kernel-async-post-review.mts')).href)
 

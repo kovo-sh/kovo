@@ -226,7 +226,7 @@ function gitOut(cwd: string, args: readonly string[]): string {
 
 /** Live (`in_flight`) merge-train ticket priority of each branch (null: no live ticket). */
 async function ticketPriorities(branches: readonly string[]): Promise<(TicketPriority | null)[]> {
-  const { readQueue, queuePath } = await import('./merge-train-queue.mjs')
+  const { readQueue, queuePath } = await import('./merge-train-queue-store.mts')
   const { entryPriority } = await import('./merge-train-priority.mts')
   const live = readQueue(queuePath()).entries.filter(e => e.state === 'in_flight')
   return branches.map(b => {

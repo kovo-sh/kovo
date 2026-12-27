@@ -740,7 +740,7 @@ export const readTrainLandingRecords: (queueFile: string) => readonly LandingRec
 /** The merge-train queue path for `env` (lazy: merge-train-queue.mjs is a heavy module graph). */
 export async function trainQueueFile(env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const { queuePath } = (await import(
-    new URL('./merge-train-queue.mjs', import.meta.url).href
+    new URL('./merge-train-queue-store.mts', import.meta.url).href
   )) as {
     queuePath(env: NodeJS.ProcessEnv): string
   }

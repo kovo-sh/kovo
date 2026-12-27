@@ -6,7 +6,7 @@
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
-const QUEUE = 'scripts/lib/merge-train-queue.mjs'
+const QUEUE = 'scripts/lib/merge-train-dag-train.mts'
 const DISPATCHERS = [
   'scripts/kovo-dispatch.mjs',
   'scripts/lib/kovo-dispatch-auto-repair.mts',

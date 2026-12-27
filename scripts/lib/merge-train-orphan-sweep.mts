@@ -184,7 +184,7 @@ export interface QueueEntry {
     readonly reason: EscalationReason
     readonly detail: string
   }
-  /** Pushed landing tip of a landed ticket (merge-train-queue `markLanded`); null / absent on legacy landings. */
+  /** Pushed landing tip of a landed ticket (merge-train-settlement.mts `markLanded`); null / absent on legacy landings. */
   landedSha?: string | null
   /** A moved head unqueued by a fact of its own, surfaced once until the next push (merge-train-requeue-moved-head). */
   movedHeadUnqueuedSha?: string
@@ -208,7 +208,7 @@ interface Queue {
 }
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
 const { queuePath, queueStateDir, readQueue, withQueue } = (await import(
-  sibling('./merge-train-queue.mjs')
+  sibling('./merge-train-queue-store.mts')
 )) as {
   queuePath(env: Env): string
   queueStateDir(env: Env): string

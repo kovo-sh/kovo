@@ -34,12 +34,11 @@ import {
   coalesceSingleTicket,
   coalesceWindowMs,
   drainRollingTrain,
-  queuePath,
-  readQueue,
-  trainPush,
   type CoalesceYield,
   type ConsumeCycleResult,
 } from './merge-train-queue.mjs'
+import { queuePath, readQueue } from './merge-train-queue-store.mts'
+import { trainPush } from './merge-train-git-facts.mts'
 
 export interface ConsumerOpts {
   repo: string

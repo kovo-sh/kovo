@@ -78,7 +78,7 @@ import {
 } from './lib/kovo-state-dir.mts'
 import { dateMergeLogLines, mergeLogFileStartMs } from './lib/merge-log-clock.mts'
 import { STANDING_LOG } from './lib/merge-train-critpath.mts'
-import { readQueue } from './lib/merge-train-queue.mjs'
+import { readQueue } from './lib/merge-train-queue-store.mts'
 import {
   type Breach,
   evaluateBreaches,

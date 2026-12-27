@@ -29,7 +29,7 @@ import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.
 import { landingOverheads } from './lib/merge-batch-landing-timing.mts'
 import { classifyGatePhases } from './lib/merge-gate-phases.mts'
 import { BOUNCE_STATUSES, isMergeStatus, MERGE_STATUS } from './lib/merge-status.mts'
-import { queuePath, readQueue } from './lib/merge-train-queue.mjs'
+import { queuePath, readQueue } from './lib/merge-train-queue-store.mts'
 
 export const THRESHOLDS = Object.freeze({
   merge_overhead_median_sec: 60,

@@ -693,7 +693,7 @@ function branchHead(git: Git, repoRoot: string, branch: string): string {
 export interface PreEnqueueTicket {
   sha: string
   state: string
-  /** The last rejecting verdict's record (merge-train-queue.mjs `failureRecord`; null = none): the refail check's input. */
+  /** The last rejecting verdict's record (merge-train-settlement.mts `failureRecord`; null = none): the refail check's input. */
   failure: unknown
 }
 

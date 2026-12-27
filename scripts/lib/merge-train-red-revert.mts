@@ -96,13 +96,15 @@ interface QueueTicket {
   branch: string
   sha: string
   state: string
-  /** Pushed landing tip (merge-train-queue markLanded / applyBatchResults); null on legacy / unrecorded landings. */
+  /** Pushed landing tip (merge-train-settlement.mts markLanded / applyBatchResults); null on legacy / unrecorded landings. */
   landedSha?: string | null
   [k: string]: unknown
 }
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const { parseRedLock, withQueue } = (await import(sibling('./merge-train-queue.mjs'))) as {
+const { parseRedLock } = (await import(sibling('./merge-train-queue.mjs'))) as {
   parseRedLock(text: string): { source?: string; sha?: string; failedTests: string[] }
+}
+const { withQueue } = (await import(sibling('./merge-train-queue-store.mts'))) as {
   withQueue<T>(file: string, mutate: (q: { entries: QueueTicket[] }) => T): T
 }
 const kernelReview = (await import(sibling('./kovo-dispatch-kernel-review.mjs'))) as {

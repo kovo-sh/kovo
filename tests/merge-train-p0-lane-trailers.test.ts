@@ -1,6 +1,6 @@
 /**
  * A P0 fix-forward is floored to the `high` lane by its commit trailers, never its branch or stream name
- * (STRICT-CRITICAL: a post-merge P0 is not critical): merge-train-queue.mjs `branchLaneFacts` reads every
+ * (STRICT-CRITICAL: a post-merge P0 is not critical): merge-train-git-facts.mts `branchLaneFacts` reads every
  * `Fixes-post-merge:` / `Closes-post-review:` id of the real `main..head` commits (`claimedP0s`, stored on the ticket)
  * and `admitTicketLane` floors the first open, non-deferred P0 among them to `high`. Real process: the queue CLI over a temp git repo (relaunched-branch case: a `-nr1` name carrying no
  * P0 id). Hermetic: temp state dir / queue file / repo.

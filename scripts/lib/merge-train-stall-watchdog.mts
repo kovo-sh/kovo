@@ -3,7 +3,7 @@
 /**
  * Merge-train consumer stall watchdog. `merge-train-stall.mts` `evaluateTrainStall` explains why a train with a
  * consumer is not landing (`no_landing`, `long_lock`, `dead_claims`); this check answers the question before it: is
- * anything consuming the queue at all? It reads the queue file (merge-train-queue.mjs `readQueue`) and the standing
+ * anything consuming the queue at all? It reads the queue file (merge-train-queue-store.mts `readQueue`) and the standing
  * consumer's liveness record (merge-train-standing-consumer.mts `liveStandingConsumer`) and alerts
  * `MERGE_TRAIN_CONSUMER_STALLED` when ready tickets wait while nothing is in flight and either
  *   - `consumer_dead`: no live standing consumer drains the queue (record absent, pid gone, or pid reused), or
@@ -29,7 +29,7 @@
  */
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { queuePath, readQueue } from './merge-train-queue.mjs'
+import { queuePath, readQueue } from './merge-train-queue-store.mts'
 import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { type HoldView, heldBranches } from './merge-train-operator.mts'
 import { liveStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'

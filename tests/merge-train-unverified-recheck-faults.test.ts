@@ -18,7 +18,10 @@ import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { deferredResult, recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-recheck.mts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)),
+}
 
 const MAIN = 'f'.repeat(40)
 const NO_HOST = deferredResult('setup', 'pre-enqueue unplaced: local_disabled', 0)

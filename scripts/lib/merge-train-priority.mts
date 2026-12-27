@@ -32,7 +32,7 @@
  * run-batch job `priority`). Age boost: a ticket/job that has waited `KOVO_PRIORITY_AGE_BOOST_SEC` (default 20m;
  * 0 = off) climbs one lane per elapsed interval, never above P0, so P2/P3 work cannot starve behind a P0/P1 flood.
  *
- * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue.mjs `enqueueBranch`): a branch whose
+ * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue-store.mts `enqueueBranch`): a branch whose
  * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` / `Closes-post-review:` trailers) is floored to `high`,
  * whatever lower lane the caller passed (stall re-own, orphan repair, manual re-dispatch): a post-merge review finding
  * is not an emergency (STRICT-CRITICAL). A requested `critical` is admitted only while `main-red.lock` is present,
@@ -414,7 +414,7 @@ export function lastClaimStatusLine(q: { readonly lastClaim?: unknown }): string
 
 /**
  * Non-kernel fast lane: inside the chosen lane, ready non-kernel tickets (`nonKernel: true`, classified at enqueue by
- * merge-train-queue.mjs `isNonKernelBranch`; unclassified tickets count as kernel) form the batch without the lane's
+ * merge-train-git-facts.mts `isNonKernelBranch`; unclassified tickets count as kernel) form the batch without the lane's
  * kernel tickets, so they never wait on an R3-05 kernel review. Starvation guard: after NON_KERNEL_SWEEP_LIMIT
  * consecutive claims that passed over a ready kernel ticket the lane's kernel tickets form the batch alone (a kernel
  * batch never carries non-kernel tickets: GATE-KERNEL-LANE a); a ticket enqueued `critical` turns the fast lane off
@@ -738,7 +738,7 @@ export function keptOperatorReason(
 }
 
 /**
- * The single critical-lane admission point (applied by merge-train-queue.mjs `enqueueBranch` to every enqueue path).
+ * The single critical-lane admission point (applied by merge-train-queue-store.mts `enqueueBranch` to every enqueue path).
  * `requested` is the already-resolved lane (explicit, kept, or `normal`). Critical = fix-forwards that repair main:
  *   (a) `critical` requested while `main-red.lock` is present in the gate state dir (a main-red fix-forward);
  *   (b) `critical` requested with an explicit operator `criticalReason` (queue CLI `--critical-reason`); a

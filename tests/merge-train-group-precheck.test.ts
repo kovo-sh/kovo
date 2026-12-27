@@ -29,7 +29,9 @@ import { runBatchRemote } from '../scripts/lib/merge-train-queued-recheck.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'scripts', 'lib', 'merge-train-queued-recheck.mts')
-const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const q = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+)
 
 /** Fixture tree entries: the batch runs these from the merged tree itself. */
 const FIXTURE: Record<string, string> = {

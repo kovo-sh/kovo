@@ -17,7 +17,7 @@ import {
 } from '../scripts/lib/merge-train-lease-source.mts'
 
 const QUEUE_LIB = new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url)
-const q = await import(QUEUE_LIB.href)
+const q = await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)
 const SHA_A = 'a'.repeat(40)
 const SHA_B = 'b'.repeat(40)
 

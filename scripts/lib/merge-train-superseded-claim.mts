@@ -1,5 +1,5 @@
 /**
- * A live claim whose ticket was re-enqueued at a newer head (merge-train-queue.mjs `enqueueBranch`): the gate on the
+ * A live claim whose ticket was re-enqueued at a newer head (merge-train-queue-store.mts `enqueueBranch`): the gate on the
  * old head keeps running after the ticket re-arms as `queued`, so the queue records it here instead of nulling the
  * claim. While its claimant lives the new head stays queued (never two gates on one branch); every other ticket is
  * claimed as usual, whatever the old head's pre-enqueue fact. The old gate's own settle (stale: the head moved) or its

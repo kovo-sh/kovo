@@ -68,7 +68,7 @@ import {
   resolveKovoStatePath,
   resolveMergeTrainQueueDir,
 } from './lib/kovo-state-dir.mts'
-import { acquireQueueLock, readQueue } from './lib/merge-train-queue.mjs'
+import { acquireQueueLock, readQueue } from './lib/merge-train-queue-store.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './lib/merge-train-stream-key.mts'
 
 type Env = Record<string, string | undefined>

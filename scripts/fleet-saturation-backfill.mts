@@ -42,7 +42,7 @@ import type { BlFileScan } from './lib/bl-audit-debt.mts'
 import type { BacklogInput, BacklogItem } from './lib/coord-backlog.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
 import { isLiveOpenRun, readDagRuns } from './lib/dag-run-dir-reap.mts'
-import { readQueue } from './lib/merge-train-queue.mjs'
+import { readQueue } from './lib/merge-train-queue-store.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 
 const { readUsageQuota } = (await import(

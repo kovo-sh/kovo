@@ -32,9 +32,18 @@ import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 import { RETRY_STATUSES } from '../scripts/lib/merge-status.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const q = await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
-)
+const q = {
+  ...(await import(
+    pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+  ...(await import(
+    pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href
+  )),
+  ...(await import(
+    pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+}
 
 const MIN = 60_000
 const NOW = Date.parse('2026-12-17T10:00:00Z')

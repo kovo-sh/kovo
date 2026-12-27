@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { writeFileAtomic } from './coord-backlog.mts'
 import type { BacklogItem } from './coord-backlog.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
-import { readQueue } from './merge-train-queue.mjs'
+import { readQueue } from './merge-train-queue-store.mts'
 import { stageTracks } from './value-stream-funnel.mts'
 
 export const DRAINER_MODES = ['proof-gt-war-room', 'balanced', 'paused'] as const

@@ -14,11 +14,8 @@ import {
   fastLaneWaitBeside,
   writeFastLaneWait,
 } from '../scripts/lib/merge-train-fast-lane-wait.mts'
-import {
-  acquireQueueLock,
-  drainRollingTrain,
-  type CoalesceYield,
-} from '../scripts/lib/merge-train-queue.mjs'
+import { acquireQueueLock } from '../scripts/lib/merge-train-queue-store.mts'
+import { drainRollingTrain, type CoalesceYield } from '../scripts/lib/merge-train-queue.mjs'
 
 function stateDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-coalesce-fast-lane-'))

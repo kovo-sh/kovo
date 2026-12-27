@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { bootIdentity, ownerAlive, type BootIdentity } from './boot-safe-lock.mts'
 import { fastLaneWaitBeside, type FastLaneWait } from './merge-train-fast-lane-wait.mts'
-import { acquireQueueLock } from './merge-train-queue.mjs'
+import { acquireQueueLock } from './merge-train-queue-store.mts'
 
 export type ConsumerFlock = NonNullable<ReturnType<typeof acquireQueueLock>>
 

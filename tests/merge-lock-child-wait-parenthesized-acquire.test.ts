@@ -31,7 +31,7 @@ function fixture(t: TestContext, callee: string, body: string): string {
   writeFileSync(join(dir, 'scripts/lib/kovo-dispatch-merge-lock.mjs'), LOCK)
   writeFileSync(join(dir, 'scripts/lib/child-wait.mts'), WAIT)
   writeFileSync(
-    join(dir, 'scripts/lib/merge-train-queue.mjs'),
+    join(dir, 'scripts/lib/merge-train-queue-store.mts'),
     [
       "import { awaitStart } from './child-wait.mts'",
       'export function acquireQueueLock(path, wait) { return { path, wait } }',

@@ -18,7 +18,7 @@
  *      new id and blocks it — and gates exactly the claimed sha: a push to the branch after the head check never lands under
  *      the waived lock (a claimed sha no longer on the branch: MISSING naming the new head, nothing gated). A reported
  *      row of another head than the claim (or a MERGED tip without it) never lands the ticket: `head_moved`;
- *   4. settles the claim through the shared verdict classifier (merge-train-queue.mjs `applyBatchResults`). A gate
+ *   4. settles the claim through the shared verdict classifier (merge-train-settlement.mts `applyBatchResults`). A gate
  *      failure fails the ticket and leaves the lock: a `MAIN_RED` verdict (the gate's failing tests also fail on the
  *      red base) is the fix not fixing the red, so it settles `GATE_FAILED`, never a neutral re-queue that would
  *      re-gate it every wake. A gate the stop signal killed before any verdict returns the claim unsettled; any other
@@ -54,12 +54,11 @@ import { rowHeadMismatch } from './merge-batch-pin.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import {
   applyBatchResults,
-  criticalClaimable,
-  dequeueReadyBatch,
   markFailed,
   releaseClaims,
   releaseOwnedClaim,
-} from './merge-train-queue.mjs'
+} from './merge-train-settlement.mts'
+import { criticalClaimable, dequeueReadyBatch } from './merge-train-queue.mjs'
 import {
   type BaseObservation,
   type ClearProvenLock,

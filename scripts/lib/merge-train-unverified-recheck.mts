@@ -36,7 +36,7 @@ import { hostFaultPreEnqueueReason } from './kovo-dispatch-red-main.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { awaitsRecheck } from './merge-train-batch-size.mts'
-import * as queueLib from './merge-train-queue.mjs'
+import { markFailed } from './merge-train-settlement.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
   deferredResult,
@@ -72,11 +72,10 @@ export interface RecheckTally {
   readonly skipped: number
 }
 
-// `withQueue` is a queue internal outside the typed `.d.mts` surface: typed at a dynamic import (as in
-// merge-train-orphan-sweep.mts), never an escape cast.
-const { markFailed } = queueLib
+// `withQueue` typed at a dynamic import (as in merge-train-orphan-sweep.mts) over the raw stored ticket fields this
+// module reads, never an escape cast.
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const { withQueue } = (await import(sibling('./merge-train-queue.mjs'))) as {
+const { withQueue } = (await import(sibling('./merge-train-queue-store.mts'))) as {
   withQueue<T>(file: string, mutate: (q: { entries: QueueEntry[] }) => T): T
 }
 

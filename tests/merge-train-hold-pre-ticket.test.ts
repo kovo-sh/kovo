@@ -13,7 +13,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const QUEUE = join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')
-const q = await import(pathToFileURL(QUEUE).href)
+const q = {
+  ...(await import(pathToFileURL(QUEUE).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 const hs = await import(
   pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-hold-sweep.mts')).href
 )
