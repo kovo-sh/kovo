@@ -50,7 +50,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unproved_cross_persona_2xx:
     'operations with no kernel prove yet that answered two or more personas 2xx',
   unproved_delete_beside_collection_403:
-    'item DELETE operations with no kernel prove yet whose parent collection answered a persona 403',
+    'open assigned formal proves: unproved item DELETEs whose collection answered some persona 403',
   unsent_mutating_ops: 'discovered state-changing operations no request has reached',
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:

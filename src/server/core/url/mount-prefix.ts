@@ -4,7 +4,8 @@
  * the root `GET /` redirect. Pure literal-segment arithmetic: no regex, no framework vocabulary, no config parser.
  *
  * Residual Heuristic (Debt; delete with `RUNTIME_DECLARED_SPEC_PATH_TABLE`): the dominance thresholds only pick where the
- * served-spec probe looks (`inferSpecProbeMountPrefixes`, `expandMountPrefixAncestors`); no operation is re-keyed by one.
+ * served-spec probe looks (`inferSpecProbeMountPrefixes`, `expandMountPrefixAncestors`) and which unmounted source spelling
+ * `route-coverage.json` lists as its live mounted operation (`joinMountedSourceRoutes`); no ledger key is rewritten by one.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeRouteShape, type NumericMount } from '../coverage/obligation-priority.ts'
