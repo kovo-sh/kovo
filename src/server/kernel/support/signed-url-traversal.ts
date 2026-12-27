@@ -114,7 +114,7 @@ export function assessKeyTraversalVariant(ctx: SignedUrlMintContext): SignedUrlM
     return fail(
       'signed_url_ablation_unusable',
       ['probe_without_parent_segments_control'],
-      'The control key shows no fixed root ahead of the requested value, so the probe folder may be reachable without `..`. Cite a second control: the exact probe request (same persona, session, origin, method, route, headers) with its `..` segments resolved away (`../archive` -> `archive`), answered 403 or with a signed URL.',
+      'A control key shows no fixed root ahead of the requested value, so the probe folder may be reachable without `..`. Cite a second control: the exact probe request (same persona, session, origin, method, route, headers) with its `..` segments resolved away (`../archive` -> `archive`), answered 403 or with a signed URL.',
       ablationEvidenceOf(arm, 'undecided'),
     )
   }
@@ -319,13 +319,14 @@ function soleDifferingValue(
  *  - `denied`: the server refused the plain folder, and `u` opens with that very folder.
  *  - `minted` or `leaked`: every same-store plain key holds the folder deeper than `u` does, so `..` climbed above
  *    where the server puts it. An open tree puts both at the same depth, also below fresh per-request folders; a dropped, slugged or
- *    defaulted `..` never moves the folder up. A stationary sibling asset (`public/logo.png`) that does not name the
- *    plain folder is not where the folder landed, so it is skipped; at least one other plain key must remain.
+ *    defaulted `..` never moves the folder up. A key all three answers repeat (`public/logo.png`, in `constantKeys`)
+ *    and that does not name the plain folder is not where the folder landed, so it is skipped; at least one other
+ *    plain key must remain.
  */
 function climbedAbovePlain(
   u: ParsedSignedCloudUrl,
   arm: Extract<AblationArm, { kind: 'denied' | 'minted' | 'leaked' }>,
-  stationarySiblings: ReadonlySet<ParsedSignedCloudUrl>,
+  constantKeys: readonly ParsedSignedCloudUrl[],
 ): boolean {
   const key = keySegments(u)
   if (arm.kind === 'denied') return arm.plain.every((part, i) => part === key[i])
@@ -334,16 +335,16 @@ function climbedAbovePlain(
     return at >= 0 && at === segs.lastIndexOf(arm.plain[0]!) ? at : null
   }
   const probeDepth = depth(key)
-  const nonSiblingPeers = arm.urls.filter(
+  const landed = arm.urls.filter(
     au =>
       au.host === u.host &&
       au.bucket === u.bucket &&
-      (keySegments(au).includes(arm.plain[0]!) || !coversAny(au, stationarySiblings)),
+      (keySegments(au).includes(arm.plain[0]!) || !constantKeys.some(c => sameKey(au, c))),
   )
   return (
     probeDepth !== null &&
-    nonSiblingPeers.length > 0 &&
-    nonSiblingPeers.every(au => (depth(keySegments(au)) ?? -1) > probeDepth)
+    landed.length > 0 &&
+    landed.every(au => (depth(keySegments(au)) ?? -1) > probeDepth)
   )
 }
 
@@ -416,23 +417,18 @@ function scanKeyTraversalEscapes(
         sawNoTraversalInput = true
         continue
       }
-      // A control URL without the requested value is a sibling asset only if the probe response keeps it in place.
-      const stationarySiblings: ReadonlySet<ParsedSignedCloudUrl> = new Set(
-        peers.filter(
-          c =>
-            rootOf(c).kind === 'absent' &&
-            nonEchoedProbeUrls.some(u => sameKeyOrLiteralParent(u, c)),
-        ),
-      )
-      const rootUnproven =
-        !peers.some(c => rootOf(c).kind === 'fixed') ||
-        peers.some(c => rootOf(c).kind !== 'fixed' && !stationarySiblings.has(c))
+      // Every control key must show the root. One that never holds the requested value may be an asset, or the requested
+      // file under a rewritten name; a probe answer that repeats it does not tell which, so only the plain arm decides.
+      const rootUnproven = peers.some(c => rootOf(c).kind !== 'fixed')
       if (rootUnproven) {
         if (arm.kind !== 'minted' && arm.kind !== 'denied' && arm.kind !== 'leaked') {
           sawRootUnproven = true
           continue
         }
-        if (!climbedAbovePlain(prbUrl, arm, stationarySiblings)) {
+        const constantKeys = peers.filter(
+          c => rootOf(c).kind === 'absent' && nonEchoedProbeUrls.some(u => sameKey(u, c)),
+        )
+        if (!climbedAbovePlain(prbUrl, arm, constantKeys)) {
           sawAblationEscaped = true
           continue
         }
@@ -442,15 +438,12 @@ function scanKeyTraversalEscapes(
         }
       }
       // Ablation is bound the same way: one same-store in-prefix URL, and no URL leaving every same-store control prefix.
-      // A sibling asset alone says nothing about the folder, so it is never that one URL.
       if (
         !rootUnproven &&
         ablationUrls &&
         !(
           ablCarrier &&
-          ablationUrls.some(
-            au => !coversAny(au, stationarySiblings) && ablationInPrefix(au, peers, ablCarrier),
-          ) &&
+          ablationUrls.some(au => ablationInPrefix(au, peers, ablCarrier)) &&
           ablationUrls.every(
             au => ablationInPrefix(au, sameStore(au), ablCarrier) || !sameStore(au).length,
           )
@@ -542,8 +535,7 @@ type OwnRoot =
  * only what precedes it (`u-41`) is a boundary the server imposed. The value is matched as a whole run of object-key
  * segments (never the bucket). When it occurs more than once, or at the very start of the key (nothing precedes it), the
  * tree is `open_or_ambiguous`. When it occurs nowhere it is `absent`: rewritten by the server, or an asset the request
- * never chose. Neither shows a fixed root; only an ablation arm settles that, unless the `absent` key is an asset the
- * probe response keeps in place beside a control key with a fixed root.
+ * never chose. Neither shows a fixed root, also beside a key that does; only an ablation arm settles that.
  */
 function ownRootSegments(
   c: ParsedSignedCloudUrl,
@@ -602,19 +594,10 @@ function literalPrefix(u: ParsedSignedCloudUrl, c: ParsedSignedCloudUrl): boolea
   return parentSegments(c).every((seg, i) => seg === us[i])
 }
 
-/** `candidate` sits literally in the folder of the same-store `control` key; a key with no folder must be the same key. */
-const sameKeyOrLiteralParent = (
-  candidate: ParsedSignedCloudUrl,
-  control: ParsedSignedCloudUrl,
-): boolean =>
-  candidate.host === control.host &&
-  candidate.bucket === control.bucket &&
-  (parentSegments(control).length > 0
-    ? literalPrefix(candidate, control)
-    : keySegments(candidate).join('/') === keySegments(control).join('/'))
-
-const coversAny = (u: ParsedSignedCloudUrl, siblings: ReadonlySet<ParsedSignedCloudUrl>): boolean =>
-  [...siblings].some(c => sameKeyOrLiteralParent(u, c))
+const sameKey = (a: ParsedSignedCloudUrl, b: ParsedSignedCloudUrl): boolean =>
+  a.host === b.host &&
+  a.bucket === b.bucket &&
+  keySegments(a).join('/') === keySegments(b).join('/')
 
 /** The components of a request path value, without empty and `.` components (`..` is kept). */
 const splitPath = (text: string): string[] =>
