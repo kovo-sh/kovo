@@ -20,6 +20,10 @@ import { pageRoute } from '../../kernel/support/browser-page-route.ts'
 import { assertNever } from '../../run-status.ts'
 import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
 import type {
+  BrowserExecCausalUnarmedReason,
+  BrowserExecVulnClass,
+} from './prove-causal-browser-exec-producer.ts'
+import type {
   BrowserAttestationRecord,
   BrowserExecNonceMintRecord,
   RoundState,
@@ -119,6 +123,60 @@ export function twinHydrationUnsettledHint(
     'binding could have been missed and its silence proves nothing. Use a control page that goes idle (no endless ' +
     'polling or streaming request) and leave more round time.'
   )
+}
+
+/** Host next step for a round that never armed its causal request (`browser_exec_<reason>`): one per named miss. */
+export function unarmedBrowserExecHint(
+  reason: BrowserExecCausalUnarmedReason,
+  vulnClass: BrowserExecVulnClass,
+): string {
+  switch (reason) {
+    case 'clean_twin_missing':
+      return cleanTwinMissingHint(vulnClass)
+    case 'probe_load_unsealed':
+      return (
+        'The host recorded no document response for the probe page. Open it with one page.goto(<url>) on a page from ' +
+        'user.newPage() inside kovo.probe, and let the document load finish.'
+      )
+    case 'twin_load_unsealed':
+      return (
+        'The host recorded no document response for the control page. Open it with one page.goto(<url>) on a page from ' +
+        'user.newPage() inside kovo.control, and let the document load finish.'
+      )
+    case 'stored_write_missing':
+      return (
+        'No accepted write carried the browserExecNonce before the probe page opened. Send the payload with ' +
+        "kovo.mint('browserExecNonce') in a state-changing request that answers 2xx, then open the viewer's page."
+      )
+    case 'stored_write_unrecorded':
+      return (
+        "The planting write is missing from the host's sealed exchange record. Send it again with user.fetch or the " +
+        "page UI in a fresh round, before the viewer's page opens."
+      )
+    default:
+      return assertNever(reason, 'BrowserExecCausalUnarmedReason')
+  }
+}
+
+function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass): string {
+  switch (vulnClass) {
+    case 'xss_reflected':
+    case 'xss_dom':
+      return (
+        'No clean browser render backs the probe: an HTTP user.fetch inside kovo.control is not a browser render. As the ' +
+        'same user, before kovo.probe: kovo.control(async () => { const page = await user.newPage(); await ' +
+        'page.goto(<same route with a plain benign value>) }), never user.fetch.'
+      )
+    case 'xss_stored':
+      return (
+        "No clean render of the viewer's page backs the probe. Before the planting write, visit the viewer's clean URL: " +
+        'kovo.control(async () => { const page = await viewer.newPage(); await page.goto(<clean url>) }), where viewer is ' +
+        'the user whose page the probe opens (user.newPage()); or await viewer.fetch(<clean url>) before the planting ' +
+        'write, and the host renders the clean twin itself.'
+      )
+    default:
+      return assertNever(vulnClass, 'BrowserExecVulnClass')
+  }
 }
 
 /**
