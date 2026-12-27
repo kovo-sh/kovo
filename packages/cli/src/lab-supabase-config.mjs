@@ -3,8 +3,8 @@
 // The Kovo CLI has no dependencies, so no TOML parser: the agent reads `supabase/config.toml` and writes what it sets here,
 // and Kovo checks it. A setting left out is the Supabase CLI's own default, and the ready envelope says which is which
 // (`SettingReport.from`), so a finding that rests on a default can be traced to it. A setting the lab cannot run is refused:
-// the agent lists it in `unmapped`, and the envelope reports it as untested. Migrations and seed files are read from the
-// app's `supabase` folder and only named here; they run inside the lab.
+// the agent lists it in `unmapped`, and the envelope reports it as untested. Migrations are read from the app's
+// `supabase` folder, seed files from there or from the repo's `.kovo` folder. They are only named here; they run inside the lab.
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { readSeed } from './lab-emulate.mjs'
@@ -24,8 +24,8 @@ import { containment } from './path-containment.mjs'
  *   skipped: Migration[], seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
  *   adminEmail: string, external: ExternalProvider[], hooks: { env: string, uri: string }[], accounts: SupabaseAccount[],
  *   buckets: StorageBucket[], untested: string[] }} SupabaseOn `env`: the settings as each service reads them; `hooks`: `env`, the prefix
- *   of its variables; `skipped`: the migrations `skipMigrations` leaves out; `untested`:
- *   what the lab leaves out
+ *   of its variables; `seeds`: relative to `folder`, so one in the repo's `.kovo` folder starts with `../`; `skipped`:
+ *   the migrations `skipMigrations` leaves out; `untested`: what the lab leaves out
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | SupabaseOn} LabSupabase
  * @typedef {'auth' | 'rest' | 'migrate' | 'storage'} SettingTarget
  * @typedef {{ kind: 'sign_in_fake', name: keyof typeof SUPABASE_PROVIDERS }
@@ -140,8 +140,11 @@ const HOOKS = Object.freeze({
 const HOOK_URI = /^pg-functions:\/\/postgres\/[A-Za-z_][A-Za-z0-9_]*\/[A-Za-z_][A-Za-z0-9_]*$/
 /** The CLI's own rule for a migration's file name. */
 const MIGRATION_FILE = /^([0-9]+)_.*\.sql$/
-/** A seed path is written into a SQL string, so only plain file names. */
+/** The repo's folder for lab files, where a lab-only seed goes. */
+const LAB_FOLDER = '.kovo'
+/** A seed's path in its folder. It is written into a SQL string, so only plain file names. */
 const SEED_FILE = /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.sql$/
+const SEED_FOLDERS = "the supabase folder or the repo's .kovo folder"
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** Parts of a hosted Supabase project the lab does not run. */
 const NOT_RUN = Object.freeze(['storage-image-transformation', 'realtime', 'edge-functions'])
@@ -254,10 +257,11 @@ export function readLabSupabase(repo, signIn, alias) {
     return invalid('.dir must be a folder in the repo')
   const root = join(repo, dir)
   if (!isFolder(root) && block.dir !== undefined) return invalid(`.dir names ${dir}, which does not exist`)
-  const sql = readSql(root, block.seed, skipMigrations)
+  const inRepo = posix.normalize(dir.replaceAll('\\', '/'))
+  const sql = readSql(repo, inRepo, block.seed, skipMigrations)
   if (sql.kind === 'invalid') return invalid(sql.why)
   /** @type {SupabaseFolder} */
-  const folder = isFolder(root) ? { kind: 'folder', dir: posix.normalize(dir.replaceAll('\\', '/')) } : { kind: 'none' }
+  const folder = isFolder(root) ? { kind: 'folder', dir: inRepo } : { kind: 'none' }
   return {
     kind: 'on', url: supabaseOrigin(alias), alias, postgres, folder, migrations: sql.migrations,
     skipped: sql.skipped, seeds: sql.seeds,
@@ -344,12 +348,27 @@ function readAccounts(raw) {
 }
 
 /**
+ * Whether a seed is a `.sql` file in the app's `supabase` folder or in the repo's `.kovo` folder, with symlinks followed.
+ * @param {string} repo host path @param {string} dir the `supabase` folder, repo-relative @param {string} seed normalized,
+ *   relative to `dir`
+ */
+function isSeedFile(repo, dir, seed) {
+  const path = posix.join(dir, seed)
+  const inLab = seed.startsWith('../') && path.startsWith(`${LAB_FOLDER}/`)
+  const [folder, name] = inLab ? [LAB_FOLDER, path.slice(LAB_FOLDER.length + 1)] : [dir, seed]
+  const inside = (parent, child) => containment(parent, child, process.platform).kind === 'inside'
+  const file = join(repo, path)
+  return SEED_FILE.test(name) && inside(repo, join(repo, folder)) && inside(join(repo, folder), file) && isFile(file)
+}
+
+/**
  * The app's migrations in the CLI's order (by version, as text) and its seed files.
- * @param {string} root the `supabase` folder on the host @param {unknown} seed `supabase.seed`, undefined for the CLI's
- *   default @param {unknown} skip `supabase.skipMigrations`
+ * @param {string} repo host path @param {string} dir the `supabase` folder, repo-relative
+ * @param {unknown} seed `supabase.seed`, undefined for the CLI's default @param {unknown} skip `supabase.skipMigrations`
  * @returns {{ kind: 'sql', migrations: Migration[], skipped: Migration[], seeds: string[], untested: string[] } | { kind: 'invalid', why: string }}
  */
-function readSql(root, seed, skip) {
+function readSql(repo, dir, seed, skip) {
+  const root = join(repo, dir)
   const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why })
   if (!isTextList(skip) || !skip.every(v => /^[0-9]+$/.test(v)))
     return invalid('.skipMigrations must list migration versions, the digits their file names start with')
@@ -379,13 +398,14 @@ function readSql(root, seed, skip) {
     const seeds = migrations.length > 0 && isFile(join(root, 'seed.sql')) ? ['seed.sql'] : []
     return { kind: 'sql', migrations, skipped, seeds, untested }
   }
-  if (!isTextList(seed)) return invalid('.seed must list SQL files in the supabase folder')
+  if (!isTextList(seed)) return invalid(`.seed must list SQL files in ${SEED_FOLDERS}`)
   const seeds = seed.map(s => posix.normalize(s))
-  for (const file of seeds) {
-    const inside = SEED_FILE.test(file) && containment(root, join(root, file), process.platform).kind === 'inside'
-    if (!inside || !isFile(join(root, file)))
-      return invalid(`.seed names ${file}, which is not a .sql file in the supabase folder (write each file's own path, no pattern)`)
-  }
+  const refused = seeds.find(file => !isSeedFile(repo, dir, file))
+  if (refused !== undefined)
+    return invalid(
+      `.seed names ${refused}, which is not a .sql file in ${SEED_FOLDERS} (write each file's own path, relative to the ` +
+        `supabase folder, no pattern; a lab-only seed is ${posix.join(posix.relative(dir, LAB_FOLDER), 'seed.sql')})`,
+    )
   if (seeds.length > 0 && migrations.length === 0)
     return invalid(
       ".seed needs migrations to create the tables it fills. Seed from the service that runs the app's own migrations instead",

@@ -409,9 +409,9 @@ describe('the lab file', () => {
       [block({ dir: 'db' }), /which does not exist/],
       [block({ seed: ['*.sql'] }), /not a \.sql file in the supabase folder/, MIGRATIONS],
       [
-        block({ seed: ['../.kovo/x.sql'] }),
-        /not a \.sql file in the supabase folder/,
-        { ...MIGRATIONS, '.kovo/x.sql': '' },
+        block({ seed: ['../db/x.sql'] }),
+        /not a \.sql file in the supabase folder or the repo's \.kovo folder/,
+        { ...MIGRATIONS, 'db/x.sql': '' },
       ],
       [block({ seed: ['seed.sql'] }), /\.seed needs migrations/, { 'supabase/seed.sql': '' }],
       [block({ skipMigrations: ['009'] }), /no migration has that version/, MIGRATIONS],

@@ -56,7 +56,7 @@ export function override(world) {
   }
   const full = withLabSupabase('{"services":{}}', model, supabase, {
     origin: ORIGIN,
-    mount: '/repo/supabase',
+    inRepo: path => `/repo/${path}`,
   })
   const text = egressOverride(full.aliases, full.model, [], { default: NET }, { kind: 'off' })
   const doc = JSON.parse(text.replaceAll(/!override (\[[^\]]*\])/g, '$1'))

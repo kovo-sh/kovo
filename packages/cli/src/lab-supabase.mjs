@@ -17,6 +17,7 @@
 //
 // Nothing else may start a `supabase-*` container (`tests/lab-fakes-one-path.test.ts`).
 import { createHash, randomBytes } from 'node:crypto'
+import { posix } from 'node:path'
 import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
 import { composeLiteral as literal, GATE_IMAGE } from './lab-egress.mjs'
 import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
@@ -456,11 +457,11 @@ function authEnvironment({ url, env, redirectPaths, adminEmail, external, hooks 
 
 /**
  * Every Supabase service of the lab, as compose reads them. @param {SupabaseOn} supabase
- * @param {{ origin: string, mount: string, networks: string[] }} lab `origin`: the app's; `mount`: the app's `supabase`
- *   folder as the engine sees it; `networks`: the lab's network keys
+ * @param {{ origin: string, inRepo: (path: string) => string, networks: string[] }} lab `origin`: the app's; `inRepo`: a
+ *   repo-relative path as the engine sees it; `networks`: the lab's network keys
  * @returns {Record<string, any>}
  */
-function supabaseServices(supabase, { origin, mount, networks }) {
+function supabaseServices(supabase, { origin, inRepo, networks }) {
   const joined = aliases => Object.fromEntries(networks.map(key => [key, aliases.length === 0 ? {} : { aliases }]))
   const hardened = {
     cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], read_only: true, tmpfs: ['/tmp'], networks: joined([]),
@@ -475,12 +476,16 @@ function supabaseServices(supabase, { origin, mount, networks }) {
   })
   // The app's folder, read-only. Its files may be readable by the user alone (umask 077), and on an engine that runs as
   // root the container's root is another user: DAC_OVERRIDE lets it read them.
-  const app = supabase.folder.kind === 'none'
-    ? {}
-    : {
-        cap_add: ['DAC_OVERRIDE'],
-        volumes: [{ type: 'bind', source: literal(mount), target: APP_DIR, read_only: true, bind: { create_host_path: false } }],
-      }
+  // A seed outside the folder (in `.kovo`) is mounted by itself, where its path from APP_DIR leads: `.kovo/.env` stays out.
+  const app = (files = []) => {
+    if (supabase.folder.kind === 'none') return {}
+    const { dir } = supabase.folder
+    const mount = path => ({
+      type: 'bind', source: literal(inRepo(posix.join(dir, path))), target: posix.join(APP_DIR, path), read_only: true,
+      bind: { create_host_path: false },
+    })
+    return { cap_add: ['DAC_OVERRIDE'], volumes: ['', ...new Set(files.filter(f => f.startsWith('../')))].map(mount) }
+  }
   const run = (script, args = []) => ['sh', '-c', literal(script), 'sh', ...args.map(literal)]
   const db = dbImage(supabase)
   return {
@@ -541,7 +546,7 @@ function supabaseServices(supabase, { origin, mount, networks }) {
     // After Auth and Storage, which create the `auth` and `storage` tables the app's migrations refer to.
     [MIGRATE]: {
       ...hardened,
-      ...app,
+      ...app(),
       image: db,
       entrypoint: run(MIGRATE_SCRIPT, supabase.migrations.map(m => m.file)),
       environment: { ...psqlAs('postgres'), ...supabase.env.migrate },
@@ -562,7 +567,7 @@ function supabaseServices(supabase, { origin, mount, networks }) {
     },
     [SEED]: {
       ...hardened,
-      ...app,
+      ...app(supabase.seeds),
       image: db,
       entrypoint: run(SEED_SCRIPT, supabase.seeds),
       environment: psqlAs('postgres'),
@@ -628,10 +633,10 @@ function supabaseServices(supabase, { origin, mount, networks }) {
  * The returned model holds those services and those waits too, so the egress gate and the mail catcher treat them like
  * the lab's own and the boot classes the Supabase one-shots.
  * @param {string} aliases `aliasesOverride` JSON @param {any} model normalized compose model
- * @param {LabSupabase} supabase @param {{ origin: string, mount: string }} lab see {@link supabaseServices}
+ * @param {LabSupabase} supabase @param {{ origin: string, inRepo: (path: string) => string }} lab see {@link supabaseServices}
  * @returns {{ aliases: string, model: any }}
  */
-export function withLabSupabase(aliases, model, supabase, { origin, mount }) {
+export function withLabSupabase(aliases, model, supabase, { origin, inRepo }) {
   if (supabase.kind !== 'on') return { aliases, model }
   const parsed = JSON.parse(aliases)
   const services = (parsed.services ??= {})
@@ -644,7 +649,7 @@ export function withLabSupabase(aliases, model, supabase, { origin, mount }) {
     // The model carries the edges too: `oneShotServices` reads them to class the buckets as a one-shot.
     waiting[name] = { ...service, depends_on: { ...service?.depends_on, ...ready } }
   }
-  const added = supabaseServices(supabase, { origin, mount, networks: Object.keys(model.networks ?? {}).sort() })
+  const added = supabaseServices(supabase, { origin, inRepo, networks: Object.keys(model.networks ?? {}).sort() })
   added[KONG].labels = settingsLabel(added)
   Object.assign(services, added)
   parsed.volumes = { ...parsed.volumes, [DB_VOLUME]: {}, [DB_CONFIG_VOLUME]: {}, [STORAGE_VOLUME]: {} }
@@ -658,7 +663,8 @@ export function withLabSupabase(aliases, model, supabase, { origin, mount }) {
  */
 export function recordsSupabase(override, supabase, origin) {
   if (supabase.kind !== 'on') return !override.includes(`"${SETTINGS_LABEL}":`)
-  return override.includes(JSON.stringify(settingsLabel(supabaseServices(supabase, { origin, mount: '', networks: [] }))).slice(1, -1))
+  const services = supabaseServices(supabase, { origin, inRepo: path => path, networks: [] })
+  return override.includes(JSON.stringify(settingsLabel(services)).slice(1, -1))
 }
 
 /**
