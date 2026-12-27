@@ -6,6 +6,7 @@
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { settleAuthBypassLedger } from '../../../kernel/index.ts'
 import { assertNever } from '../../../run-status.ts'
+import { HANDSHAKE_HOP_ROLE } from '../prove-handshake-ledger.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
 import { withSettledProbe } from '../prove-receipt-probe.ts'
@@ -45,12 +46,15 @@ export function settleAuthBypassRound(
       return assertNever(evidence, 'ProveEvidenceBinding')
   }
   const { factLog, recordedIds } = evidence
-  const recorded = envelope.exchanges.filter(e => recordedIds.has(e.exchangeId))
-  if (recorded.length === 0 || recorded.length < envelope.exchanges.length)
+  // A host sign-in hop rides under its own ledger id, never the recorder's: it is no evidence step of the script. The
+  // kernel still reads it in `factExchanges`, where a non-arm exchange can only refuse the proof.
+  const evidenceSteps = envelope.exchanges.filter(e => e.roleTag !== HANDSHAKE_HOP_ROLE)
+  const recorded = evidenceSteps.filter(e => recordedIds.has(e.exchangeId))
+  if (recorded.length === 0 || recorded.length < evidenceSteps.length)
     return rejectedSettlement(
       pathTemplate,
       'evidence_not_in_fact_log',
-      `Oracle "${AUTH_BYPASS_ORACLE}": ${recorded.length} of the round's ${envelope.exchanges.length} exchange(s) ` +
+      `Oracle "${AUTH_BYPASS_ORACLE}": ${recorded.length} of the round's ${evidenceSteps.length} exchange(s) ` +
         'are in the host fact log; send every evidence step through user.fetch / kovo.http in this round.',
     )
   const target = selectTerminalTarget(
