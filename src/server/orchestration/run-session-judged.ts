@@ -694,9 +694,9 @@ export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBi
       {
         submit: (turnToolCalls, raw) => {
           const checked = submissions.submit(turnToolCalls, raw)
-          return checked.kind === 'accepted'
-            ? { kind: 'accepted', end: checked.invocation }
-            : { kind: 'rejected', toolResult: checked.toolResult }
+          return checked.kind === 'rejected'
+            ? { kind: 'rejected', toolResult: checked.toolResult }
+            : { kind: 'accepted', end: checked.invocation }
         },
         turnEnded: submissions.turnEnded,
         unfinished: submissions.unfinished,

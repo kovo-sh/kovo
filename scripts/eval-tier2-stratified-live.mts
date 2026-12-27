@@ -363,6 +363,7 @@ export interface Trial {
 
 type ConversationEnd =
   | { readonly kind: 'accepted'; readonly invocation: AttorneyInvocation }
+  /** No accepted verdict: the reviewer ran out of turns, or the model repeated a rejected call verbatim. */
   | { readonly kind: 'unfinished' }
 
 const WALL_ENDED = 'the run refused another LLM turn: the review wall is exhausted'
@@ -389,9 +390,9 @@ async function runTrial(
         const call = arm.callOf(raw)
         if (call.kind === 'refuse') return { kind: 'rejected', toolResult: call.toolResult }
         const checked = submissions.submit(turnToolCalls, call.raw)
-        return checked.kind === 'accepted'
-          ? { kind: 'accepted', end: { kind: 'accepted', invocation: checked.invocation } }
-          : { kind: 'rejected', toolResult: arm.toolResultOf(checked.toolResult) }
+        return checked.kind === 'rejected'
+          ? { kind: 'rejected', toolResult: arm.toolResultOf(checked.toolResult) }
+          : { kind: 'accepted', end: checked }
       },
       turnEnded: submissions.turnEnded,
       unfinished: () => ({ kind: 'unfinished' }),
