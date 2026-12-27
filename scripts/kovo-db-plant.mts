@@ -17,8 +17,9 @@
  * Exit (`--spec`) 0 every bug planted and bound, 1 any bug failed, 2 usage / spec error.
  *
  * `--auto` (MATRIX-WIRE a, lab startup): the ONE entrypoint external lab harnesses call right after boot / seed and
- * before `kovo scan --personas <out.json>`. By default it is READ-ONLY: it never writes the lab DB, and only the
- * `--adopt-markers` seed adoption below attests rows the app already holds (`outcome: "adopt_only"`). `--plant` opts in to
+ * before `kovo scan --personas <out.json>`. By default it is READ-ONLY: it never writes the lab DB. The `--adopt-markers`
+ * seed adoption below only reads too, attesting rows the app already holds (`outcome: "adopt_only"`); a run that requested
+ * it then raises the lab's integer key counters in one separate write step (below; no row is written). `--plant` opts in to
  * SQL planting: it loads the `0600` persona bundle, finds the lab's SQL DB container(s) in
  * the compose project (`--compose-project`, else the project of the container publishing the personas' loopback
  * origin), inserts one fresh FK-owned marker row per persona and table (`runLabDbPlantStartup`; never an app row) and
@@ -44,15 +45,16 @@
  * or unchecked marker exits 1, and a PARTIAL adoption (some markers adopted and written, others refused / unchecked)
  * exits 3 (`ADOPTION_PARTIAL_EXIT_CODE`), never 0 (full success) or 2 (usage / crash). `--adopt-bundle-markers` also
  * requests the bundle's own unadopted `canaryMarkers` (exit 0 keeping every proven row; 1 on `engine_unavailable`).
- * After rows are planted, every
+ * Every adoption run that planted nothing raises the same sequence floors itself once the read-only adoption is done
+ * (`raiseLabBootSequenceFloors`: report `sequenceFloors`, counter `lab_db_boot.sequences_bumped`, typed skips; a counter
+ * that could not be raised is named on stderr and never changes the exit code). After rows are planted, every
  * persona whose `--whoami-path` readback was `2xx` re-presents its credential (`scripts/lib/db-plant-rollback.mts`):
  * a session the plant broke deletes every planted row again, keeps the bundle unchanged and exits 1.
  */
 import { createHash } from 'node:crypto'
-import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
 import {
   type LabRuntimeRequest,
@@ -93,7 +95,11 @@ import {
   mergeRowMaps,
   adoptRequestSourceOf,
   type AdoptRequestSource,
+  raiseLabBootSequenceFloors,
+  sequenceFloorsDiagnostic,
+  sequenceFloorsReport,
 } from './lib/db-plant-adopt.mts'
+import { mergeBundleMarkers, writeBundle } from './lib/db-plant-bundle.mts'
 import { ownerReadbackPortOf } from './lib/db-plant-owner-readback.mts'
 import { postPlantLiveness, rollbackDiagnostic, rollbackPlant } from './lib/db-plant-rollback.mts'
 import {
@@ -313,7 +319,7 @@ interface AutoOptions {
   readonly json: boolean
 }
 
-/** `--auto` default: read-only (no SQL write); `--plant` opts in to SQL planting under its `--expect-plant` expectation. */
+/** `--auto` default: read-only (no row written); `--plant` opts in to SQL planting under its `--expect-plant` expectation. */
 type PlantRequest =
   | { readonly kind: 'read_only' }
   | { readonly kind: 'plant'; readonly expectation: LabDbPlantExpectation }
@@ -444,48 +450,6 @@ function hostPortsOf(ports: unknown): Set<string> {
     }
   }
   return out
-}
-
-/**
- * The raw bundle with planted markers appended (deduplicated) to each owner's `canaryMarkers`, and each planted row's
- * host-attested `{ plaintext, table, pk }` handle to its `plantedRows` (one handle per marker; a re-plant replaces it).
- */
-function mergeBundleMarkers(
-  raw: unknown,
-  rowsByPersona: ReadonlyMap<string, readonly PersonaPlantedRow[]>,
-): unknown {
-  const merge = (row: unknown): unknown => {
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) return row
-    const entry = row as Record<string, unknown>
-    const planted =
-      typeof entry['handle'] === 'string' ? rowsByPersona.get(entry['handle']) : undefined
-    if (planted === undefined) return row
-    const prior = Array.isArray(entry['canaryMarkers']) ? (entry['canaryMarkers'] as unknown[]) : []
-    const markers = planted.map(r => r.plaintext)
-    const priorRows = Array.isArray(entry['plantedRows']) ? (entry['plantedRows'] as unknown[]) : []
-    const kept = priorRows.filter(
-      r => !markers.includes(String((r as { plaintext?: unknown } | null)?.plaintext)),
-    )
-    return {
-      ...entry,
-      canaryMarkers: [...new Set([...prior, ...markers])],
-      plantedRows: [...kept, ...planted],
-    }
-  }
-  if (Array.isArray(raw)) return raw.map(merge)
-  const envelope = raw as { personas: unknown[] }
-  return { ...envelope, personas: envelope.personas.map(merge) }
-}
-
-function writeBundle(path: string, value: unknown): void {
-  const staged = `${path}.kovo-db-plant-${process.pid}`
-  try {
-    writeFileSync(staged, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-    chmodSync(staged, 0o600)
-    renameSync(staged, path)
-  } finally {
-    rmSync(staged, { force: true })
-  }
 }
 
 /**
@@ -640,15 +604,22 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
   const rows = mergeRowMaps(planted, adopted)
   writeBundle(opts.out, rows.size > 0 ? mergeBundleMarkers(raw, rows) : raw)
   loadPersonaBundleFile(opts.out)
+  // Seed adoption only reads: a pre-seeded lab's key counters are raised here, unless the plant already raised them.
+  const floors =
+    adoption === null || outcome.kind === 'planted' || scoped.kind !== 'scope'
+      ? null
+      : await raiseLabBootSequenceFloors(engineExec(env), scoped.scope, signal)
   const report = {
     ...autoReport(outcome, opts.out, whoami, resolved),
     ...(liveness.length === 0 ? {} : { liveness }),
     ...(adoption === null ? {} : { adoption: adoptionReport(adoption, adopt.explicitCount) }),
+    ...(floors === null ? {} : { sequenceFloors: sequenceFloorsReport(floors) }),
   }
+  if (floors !== null) process.stderr.write(sequenceFloorsDiagnostic(floors))
   if (opts.json) console.log(JSON.stringify(report))
   else if (outcome.kind === 'not_requested')
     console.log(
-      'MATRIX-WIRE: a  db plant not requested (read-only; --plant opts in to SQL planting)',
+      'MATRIX-WIRE: a  db plant not requested (no row planted; --plant opts in to SQL planting)',
     )
   else if (outcome.kind === 'skipped')
     console.log(`MATRIX-WIRE: a  db plant skipped (${outcome.reason}): ${redact(outcome.detail)}`)
@@ -676,6 +647,8 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
     console.log(
       `MATRIX-WIRE: a  seed adoption ${JSON.stringify(adoptionReport(adoption, adopt.explicitCount))}`,
     )
+  if (!opts.json && floors !== null)
+    console.log(`MATRIX-WIRE: a  sequence floors ${JSON.stringify(sequenceFloorsReport(floors))}`)
   const adoptExit = adoption === null ? null : adoptionExitOf(adoption, adopt.explicitCount)
   if (adoptExit?.kind === 'exit') {
     process.stderr.write(adoptExit.diagnostic)

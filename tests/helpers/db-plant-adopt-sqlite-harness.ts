@@ -104,7 +104,7 @@ export async function runSqliteAuto(
     },
   )
   const report = JSON.parse(res.stdout.trim()) as { adoption: Record<string, unknown> }
-  return { res, report, entries: loadPersonaBundleFile(out) }
+  return { res, report, entries: loadPersonaBundleFile(out), dbFile }
 }
 
 /** `runSqliteAuto` with an explicit `--adopt-markers` file only. */
