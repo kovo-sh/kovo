@@ -34,7 +34,7 @@ import { kernelLaneChain, kernelReviewModeFor } from './kernel-async-post-review
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-git-facts.mts'
 import { recordDispatchRejection } from './dispatch-rejections.mts'
-import { deferUnwiredForTarget, withUnwiredDeferEnv } from './dispatch-preflight.mts'
+import { deferUnwiredForTarget } from './dispatch-preflight.mts'
 import {
   POST_JOB_KIND,
   logPostJobFallback,
@@ -42,27 +42,27 @@ import {
   remoteFallbackReason,
 } from './post-job-placement.mts'
 import { runPostJobSession, withPostJobPlacement } from './post-job-placement.mts'
-import {
-  assertNever,
-  childVerdict,
-  closeExit,
-  foldInfraVerdict,
-  gateVerdict,
-  inconclusive,
-  WORKER_GATE_EXITS,
-} from './merge-infra-verdict.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 import { gateRangeBase } from './kovo-dispatch-target-ref.mts'
 import { preflightGateCauseLines } from './preflight-gate-cause.mts'
 import { PREFLIGHT_INFRA_FAULT } from './dag-runner.mts' // gate / repair / regen faulted: no verdict, no blame
 import { regenTargetManifests } from './dispatch-target-manifest-regen.mts'
 import {
   PREFLIGHT_GATE_CMD,
-  PREFLIGHT_TAIL_LINES,
   buildSelfRepairPrompt,
   preflightAutoRepair,
   preflightGateCommand,
 } from './kovo-dispatch-preflight-repair.mts'
+import {
+  PREFLIGHT_GATE_CMD_ENV,
+  PREFLIGHT_GATE_TIMEOUT_SEC,
+  preflightGateSpec,
+  runPreflightGate,
+  runVerdict,
+  unplacedGate,
+} from './kovo-dispatch-preflight-gate.mts'
 export { PREFLIGHT_GATE_CMD, buildSelfRepairPrompt, preflightGateCommand }
+export { PREFLIGHT_GATE_CMD_ENV, PREFLIGHT_GATE_TIMEOUT_SEC, runPreflightGate }
 
 /** Default review / gate base; a `--target-branch` integration ref replaces it (`preflightReviewBase`). */
 export const PREFLIGHT_REVIEW_BASE = 'main'
@@ -71,8 +71,6 @@ export const PREFLIGHT_REVIEW_FAILED = 'preflight-review-failed'
 export const PREFLIGHT_GATE_FAILED = 'preflight-gate-failed'
 /** A pre-merge head no chain attests (moved past the reviewed head, or again by the R3-05 re-review): fail closed. */
 export const PREMERGE_HEAD_UNATTESTED = 'premerge-head-unattested'
-/** Custom / hermetic preflight gate command (`bash -c`, in the worktree), like merge-batch's KOVO_MERGE_BATCH_GATE_CMD. */
-export const PREFLIGHT_GATE_CMD_ENV = 'KOVO_PREFLIGHT_GATE_CMD'
 export const REVIEW_SCRIPT_REL = 'scripts/opus-diff-review.mjs'
 /** The dispatcher checkout's reviewer (like merge-batch.mjs), not the branch's possibly-edited copy. */
 const REVIEW_SCRIPT = fileURLToPath(new URL('../opus-diff-review.mjs', import.meta.url))
@@ -80,8 +78,6 @@ const REVIEW_SCRIPT = fileURLToPath(new URL('../opus-diff-review.mjs', import.me
 export const MAX_SELF_REPAIR = 1
 /** P1 findings on these rules also trigger repair (R7 / R8 P1 are advisory); any un-overridden P0 always does. */
 export const REPAIR_P1_RULES = Object.freeze(['R1', 'R2', 'R3', 'R4', 'R5', 'R6'])
-/** Backstop wall-clock for the preflight gate (worker-gate targets <= 15s warm; tsc cold can be slower). */
-export const PREFLIGHT_GATE_TIMEOUT_SEC = 900
 /** Backstop for the review subprocess; opus-diff-review enforces its own (smaller) deadline first. */
 export const REVIEW_TIMEOUT_SEC = 600
 /**
@@ -99,7 +95,6 @@ const NOTE_ID = {
   GIT_COMMITTER_EMAIL: 'preflight-review@kovo.local',
 }
 const SHA_RE = /^[0-9a-f]{40}$/
-const TAIL_LINES = PREFLIGHT_TAIL_LINES
 /** Claim prefix on each `PREFLIGHT_FINDING` log line (the full proof lands in the dispatch-rejections ledger). */
 const FINDING_LOG_CHARS = 200
 
@@ -154,9 +149,6 @@ export function premergeJobCtx(job, premerge, opts = {}) {
   }
 }
 
-const output = r => `${r?.stdout ?? ''}\n${r?.stderr ?? ''}`.trim()
-const tail = r => output(r).split('\n').slice(-TAIL_LINES).join('\n')
-
 /** Issues that trigger self-repair: un-overridden P0 (any rule) or P1 on R1–R6. */
 export function repairFindings(review) {
   return (review?.findings ?? []).filter(
@@ -193,80 +185,6 @@ export function classifyRound({ gate, review }) {
   const findings = repairFindings(review)
   const blocked = review?.verdict === 'BLOCK'
   return { clean: gate.ok && !findings.length && !blocked, gateFailed: !gate.ok, findings }
-}
-
-/**
- * `{ cmd, args, opts }` of the preflight gate (shared by `runPreflightGate` and the concurrent gate + review round).
- * `deferUnwired` (a non-main `--target-branch`, `deferUnwiredForTarget`) sets `KOVO_GATE_DEFER_UNWIRED=1`; otherwise
- * the var is stripped so an ambient value can never defer check-unwired on a main-targeted preflight.
- */
-function preflightGateSpec({ worktree, base, env, deferUnwired }) {
-  const custom = env[PREFLIGHT_GATE_CMD_ENV]
-  const [cmd, ...args] = custom ? ['bash', '-c', custom] : PREFLIGHT_GATE_CMD
-  const opts = {
-    env: withUnwiredDeferEnv({ ...ensureKovoTmpEnv(env), KOVO_GATE_BASE_REF: base }, deferUnwired),
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-    cwd: worktree,
-    timeout: PREFLIGHT_GATE_TIMEOUT_SEC * 1000,
-  }
-  return { cmd, args, opts }
-}
-/**
- * A spawnSync-shaped gate / session run -> `{ ok, tail, output, infra }` (`output`: full stdout + stderr). Only a run
- * that exited names a verdict; exit 75 (worker-gate INFRA_FAULT / remote transport), 124 / 126 / 127 / > 128, a timeout
- * kill or a spawn error is `infra`
- * (the detail): never a FAIL on the branch, so it neither earns a self-repair turn nor a rejection.
- */
-/** A gate no host may run (`local` disabled, no remote placed): no verdict, never a FAIL on the branch. */
-function unplacedGate(reason) {
-  const line = `preflight gate unplaced: ${reason}`
-  return foldInfraVerdict(inconclusive('setup', line), {
-    conclusive: ok => ({ ok, tail: line, output: line, infra: null }),
-    inconclusive: (_fault, detail) => ({ ok: false, tail: detail, output: detail, infra: detail }),
-  })
-}
-
-function runVerdict(r, label = 'preflight gate') {
-  const error = r.error
-    ? typeof r.error === 'string'
-      ? r.error
-      : (r.error.code ?? r.error.message)
-    : ''
-  const exit = error
-    ? error === 'ETIMEDOUT'
-      ? { kind: 'timed_out', detail: error }
-      : { kind: 'spawn_error', message: String(error) }
-    : closeExit(r.status ?? null, r.signal ?? null, '')
-  const v =
-    exit.kind === 'exited'
-      ? gateVerdict(exit.code, label, WORKER_GATE_EXITS)
-      : childVerdict(exit, label, () => null)
-  return foldInfraVerdict(v, {
-    conclusive: rc => ({ ok: rc === 0, tail: tail(r), output: output(r), infra: null }),
-    inconclusive: (_fault, detail) => ({
-      ok: false,
-      tail: tail(r),
-      output: output(r),
-      infra: detail,
-    }),
-  })
-}
-
-/**
- * `bash scripts/worker-gate.sh --preflight` in `worktree` with `KOVO_GATE_BASE_REF=<base>` (so the size /
- * contract / trailer / format checks diff against the stream's real base) -> `{ ok, tail }`. Shared by this
- * chain and the pre-`fastMergeOntoTarget` fail-fast (kovo-dispatch-helpers.mjs).
- */
-export function runPreflightGate({
-  worktree,
-  base,
-  env = process.env,
-  spawnSync = nodeSpawnSync,
-  deferUnwired = false,
-}) {
-  const { cmd, args, opts } = preflightGateSpec({ worktree, base, env, deferUnwired })
-  return runVerdict(spawnSync(cmd, args, opts))
 }
 
 /** `{ cmd, args, opts }` of the `opus-diff-review.mjs --json` seam review over `base..head`. */
