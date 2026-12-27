@@ -39,9 +39,10 @@
 #   1. preflight  ONE BatchMode SSH probe; fatal: CPU/RAM below the floor (the heaviest headless JOB_PROFILES job on
 #                 top of the headless RESERVES), `docker info`, node (>= package.json engines), git, rsync, claude,
 #                 loginctl linger, /dev/kvm read+write, ~/.npmrc (ignore-scripts + min-release-age)
-#                 and ~/.config/uv/uv.toml (exclude-newer). Root-only gaps (packages, docker/kvm groups, linger, kvm
-#                 module) also print ONE copy-paste `ssh -t <node> 'sudo ...'` REMEDIATE line. Reflink CoW of the
-#                 remote $HOME and a system qemu-system-x86_64 are advisory (WARN). No remote codex probe (CODEX-LOCAL-ONLY).
+#                 and ~/.config/uv/uv.toml (exclude-newer), kernel.keys.maxkeys < 2000 (an unreadable value passes).
+#                 Root-only gaps (packages, docker/kvm groups, linger, kvm module, maxkeys) also print ONE copy-paste
+#                 `ssh -t <node> 'sudo ...'` REMEDIATE line. Reflink CoW of the remote $HOME and a system qemu-system-x86_64 are
+#                 advisory (WARN). No remote codex probe (CODEX-LOCAL-ONLY).
 #                 SANDBOX-RULE runtime (advisory): rootless Podman, cgroup v2 + memory/cpu/pids delegated to the user
 #                 manager, user namespaces, subuid/subgid -> one `SANDBOX runtime=<SandboxRuntime>` line (classified by
 #                 scripts/lib/pool-registry.mts; step 6 records it as the entry's `sandboxRuntime`) and, for any gap, a
@@ -363,9 +364,9 @@ frozen_targets_warning() {
 print_plan() {
   emit "PLAN node=${NAME} host=${TARGET} pool-config=${POOL_CONFIG} foundry-dir=${FOUNDRY_DIR}"
   emit "  1. preflight  ssh -o BatchMode=yes ${TARGET} (PATH+=${PATH_PREFIX}): cpus>=${CPU_FLOOR}, ram>=${RAM_FLOOR_GB}G," \
-    "docker info, node>=${NODE_MIN}, git>=${GIT_MIN}, rsync, claude, linger, /dev/kvm rw, ~/.npmrc, uv.toml;" \
-    "system qemu-system-x86_64, btrfs/reflink CoW (advisory); rootless podman + cgroup v2 memory/cpu/pids delegation + userns + subuid/subgid" \
-    "-> sandboxRuntime (advisory, print-only REMEDIATE)"
+    "docker info, node>=${NODE_MIN}, git>=${GIT_MIN}, rsync, claude, linger, /dev/kvm rw, ~/.npmrc, uv.toml," \
+    "kernel.keys.maxkeys; system qemu-system-x86_64, btrfs/reflink CoW (advisory); rootless podman + cgroup v2 memory/cpu/pids delegation" \
+    "+ userns + subuid/subgid -> sandboxRuntime (advisory, print-only REMEDIATE)"
   emit "  2. bootstrap  mkdir+chmod 700 ${REMOTE_REPO} ${REMOTE_FOUNDRY} ${REMOTE_DATA}/credentials;" \
     "git init -b ${GUARDIAN_BRANCH:-<default>}/${FOUNDRY_BRANCH:-<default>} where absent;" \
     "git-bundle sync guardian ${REF}@${GUARDIAN_SHA:0:12} -> ${REMOTE_REPO}, foundry ${FOUNDRY_REF}@${FOUNDRY_SHA:0:12} -> ${REMOTE_FOUNDRY}" \
@@ -472,15 +473,16 @@ if [ ! -e /dev/kvm ]; then echo kvm=absent; elif [ -r /dev/kvm ] && [ -w /dev/kv
 kvs() { grep -Eq "^[[:space:]]*$2[[:space:]]*=" "$1" 2>/dev/null; }
 if kvs "$HOME/.npmrc" ignore-scripts && kvs "$HOME/.npmrc" min-release-age; then echo npmrc=ok; else echo npmrc=missing; fi
 if kvs "$HOME/.config/uv/uv.toml" exclude-newer; then echo uvtoml=ok; else echo uvtoml=missing; fi
+printf "maxkeys=%s\n" "$(cat /proc/sys/kernel/keys/maxkeys 2>/dev/null)"
 for p in pacman apt-get dnf; do if command -v "$p" >/dev/null 2>&1; then echo "pkg=$p"; break; fi; done'
 remote_step preflight "$PREFLIGHT_SH"
 CPUS="$(kv cpus)" RAM_KB="$(kv ram_kb)" DOCKER="$(kv docker)" NODE_V="$(kv node)" GIT_V="$(kv git)"
 FSTYPE="$(kv fstype)" COW="$(kv cow)" RSYNC="$(kv rsync)" CLAUDE="$(kv claude)" QEMU="$(kv qemu)" RUSER="$(kv user)"
-LINGER="$(kv linger)" KVM="$(kv kvm)" NPMRC="$(kv npmrc)" UVTOML="$(kv uvtoml)" PKG="$(kv pkg)"
+LINGER="$(kv linger)" KVM="$(kv kvm)" NPMRC="$(kv npmrc)" UVTOML="$(kv uvtoml)" PKG="$(kv pkg)" MAXKEYS="$(kv maxkeys)"
 [[ "$CPUS" =~ ^[0-9]+$ ]] || CPUS=0
 [[ "$RAM_KB" =~ ^[0-9]+$ ]] || RAM_KB=0
 [[ "$RUSER" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || RUSER='$USER'
-problems=() root_fix=() pkgs=() groups=()
+problems=() root_fix=() pkgs=() groups=() MAXKEYS_FLOOR=2000
 ((CPUS >= CPU_FLOOR)) || problems+=("cpus-${CPUS}-below-${CPU_FLOOR}")
 ((RAM_KB / 1048576 >= RAM_FLOOR_GB)) || problems+=("ram-$((RAM_KB / 1048576))G-below-${RAM_FLOOR_GB}G")
 [[ "$DOCKER" == "ok" ]] || { problems+=("docker-unreachable"); groups+=(docker); }
@@ -501,6 +503,12 @@ case "$KVM" in
   *) problems+=("kvm-absent"); root_fix+=("(sudo modprobe kvm_intel || sudo modprobe kvm_amd)") ;;
 esac
 [[ "$LINGER" == "yes" ]] || { problems+=("linger-off"); root_fix+=("sudo loginctl enable-linger ${RUSER}"); }
+# Every container takes a session key from its user's quota (kernel default 200); an unreadable value is no problem.
+if [[ "$MAXKEYS" =~ ^[0-9]+$ ]] && ((MAXKEYS < MAXKEYS_FLOOR)); then
+  problems+=("maxkeys-${MAXKEYS}-below-${MAXKEYS_FLOOR}")
+  root_fix+=("printf \"kernel.keys.maxkeys=${MAXKEYS_FLOOR}\\n\" | sudo tee /etc/sysctl.d/90-kovo-keys.conf >/dev/null")
+  root_fix+=("sudo sysctl -e --system >/dev/null")
+fi
 ((${#groups[@]} == 0)) || root_fix=("sudo usermod -aG $(IFS=,; echo "${groups[*]}") ${RUSER}" "${root_fix[@]}")
 case "$PKG" in
   pacman) pkg_install="pacman -S --needed --noconfirm" ;;
@@ -517,7 +525,8 @@ else
 fi
 emit "PREFLIGHT node=${NAME} cpus=${CPUS} ram_gb=$((RAM_KB / 1048576)) docker=${DOCKER:-unknown} node=${NODE_V:-none}" \
   "git=${GIT_V:-none} rsync=${RSYNC:-missing} claude=${CLAUDE:-missing} linger=${LINGER:-unknown} kvm=${KVM:-absent}" \
-  "qemu=${QEMU:-missing} npmrc=${NPMRC:-missing} uv_toml=${UVTOML:-missing} fstype=${FSTYPE:-unknown} cow=${COW:-none}"
+  "qemu=${QEMU:-missing} npmrc=${NPMRC:-missing} uv_toml=${UVTOML:-missing} fstype=${FSTYPE:-unknown} cow=${COW:-none}" \
+  "maxkeys=${MAXKEYS:-unknown}"
 [[ "$COW" == "reflink" ]] || emit "WARN node=${NAME} no reflink CoW on remote \$HOME (fstype=${FSTYPE:-unknown}); warm-farm clones fall back to full copies"
 # Snapshot forks run the pinned bundle of step 3; the scheduler's `kvm` capability probe gates jobs that need this one.
 [[ "$QEMU" == "ok" ]] || emit "WARN node=${NAME} no system qemu-system-x86_64; the release VM smoke cannot run there"
