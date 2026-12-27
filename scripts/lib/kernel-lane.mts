@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 export const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
 export const KERNEL_DIR_PREFIX = 'src/server/kernel/'
-/** The merge train's `special` predicate (merge-train-queue.mjs `isKernelPath`): must stay identical to it. */
+/** The merge train's `special` predicate (merge-train-git-facts.mts `isKernelPath`): must stay identical to it. */
 export const isTrainSpecialPath = (p: string): boolean =>
   p === KERNEL_MANIFEST_REL || p.startsWith(KERNEL_DIR_PREFIX)
 /** Sorted kernel-lane paths: manifest-listed files ∪ `src/server/kernel/**` ∪ the manifest itself. */

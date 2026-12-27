@@ -22,7 +22,10 @@ import { orphanTicket } from '../scripts/lib/merge-train-orphan-ticket.mts'
 import { handOffMovedHead } from '../scripts/lib/merge-train-requeue-moved-head.mts'
 import { runKovoDispatchCli } from './helpers/dispatch-cli.ts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 const { nodeTicketFacts } = (await import(
   new URL('../scripts/lib/kovo-dispatch-dag-lease.mjs', import.meta.url).href
 )) as { nodeTicketFacts: (job: unknown) => Record<string, unknown> }

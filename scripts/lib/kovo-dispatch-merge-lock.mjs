@@ -267,7 +267,7 @@ export function withoutMergeLockLease(env) {
 }
 
 /**
- * The merge-train queue lock (`<state>/merge-queue.lock` flock + `.owner` record, merge-train-queue.mjs
+ * The merge-train queue lock (`<state>/merge-queue.lock` flock + `.owner` record, merge-train-queue-store.mts
  * `acquireQueueLock`) is handed off the same way: its holder passes the acquisition's `{ lockPath, pid, nonce }`
  * lease to exactly one child in QUEUE_LOCK_TOKEN_ENV; process ancestry never confers ownership.
  */

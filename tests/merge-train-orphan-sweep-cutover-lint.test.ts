@@ -21,7 +21,10 @@ import {
   type LedgerRecord,
 } from '../scripts/lib/post-merge-review-ledger.mts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 const LINT = new URL('../scripts/check-worker-brief.mjs', import.meta.url).pathname
 const STREAM = 'app-cutover-real-r2'
 const BRANCH = `agents/${STREAM}`

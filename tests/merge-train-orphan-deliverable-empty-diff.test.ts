@@ -16,7 +16,10 @@ import type { DispatchLaunch } from '../scripts/lib/merge-train-orphan-dispatch.
 import { sweepOrphanRepairs } from '../scripts/lib/merge-train-orphan-sweep.mts'
 import { defaultBacklogPath, readBacklog } from '../scripts/lib/coord-backlog.mts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 const STREAM = 'app-cutover-landed-r2'
 const BRANCH = `agents/${STREAM}`
 

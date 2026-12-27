@@ -617,7 +617,7 @@ async function refreshNorthStar(opts, stateDir, repoDir) {
       await readOrgBenchRecall(join(runsDir, ORG_BENCH_SCOREBOARD), process.env),
       readGate0Ceiling(runsDir),
     ]
-    const queueDir = resolveMergeTrainQueueDir() // the merge-train queue dir (merge-train-queue.mjs queueStateDir)
+    const queueDir = resolveMergeTrainQueueDir() // the merge-train queue dir (merge-train-queue-store.mts queueStateDir)
     syncNorthStar({
       path,
       runsDir,

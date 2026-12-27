@@ -30,7 +30,10 @@ import {
 import { sweepOrphanRepairs } from '../scripts/lib/merge-train-orphan-sweep.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 
 /** A pid whose process has already exited (the stream's previous, ended dispatcher). */
 function deadPid(): number {

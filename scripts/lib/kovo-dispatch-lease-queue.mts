@@ -196,7 +196,7 @@ async function missingBranchPresence(
     return `pressure-ledger-unreadable:${JSON.stringify(errText(err))}`
   }
   const { queuePath, readQueue } = (await import(
-    new URL('./merge-train-queue.mjs', import.meta.url).href
+    new URL('./merge-train-queue-store.mts', import.meta.url).href
   )) as {
     queuePath(env: Env): string
     readQueue(file: string): { entries: readonly { branch?: string; state?: string }[] }
@@ -390,7 +390,7 @@ export interface QueueWaitOptions {
   claim: QueueClaimStep
   isPidAlive?: IsPidAlive
   git?: GitRun
-  /** Merge-train MERGED records; default: the train queue file (merge-train-queue.mjs queuePath()). */
+  /** Merge-train MERGED records; default: the train queue file (merge-train-queue-store.mts queuePath()). */
   landingRecords?: () => Promise<readonly LandingRecord[]>
   pid?: number
   now?: () => number

@@ -41,7 +41,7 @@ import { respectsGateCores } from './pool-gate-core-reserve.mts'
 import type { GateDemand } from './pool-gate-demand.mts'
 import { withoutGateCoreFold } from './pool-scheduler-priority.mts'
 
-/** The merge-train queue file name inside resolveMergeTrainQueueDir (merge-train-queue.mjs `queuePath`). */
+/** The merge-train queue file name inside resolveMergeTrainQueueDir (merge-train-queue-store.mts `queuePath`). */
 const QUEUE_FILE = 'merge-train-queue.json'
 
 /** The live claim groups in flight: counted, or not countable (a live claim without a `claimedAt`). */

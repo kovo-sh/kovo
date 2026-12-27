@@ -18,7 +18,10 @@ import { runKovoDispatchCli } from './helpers/dispatch-cli.ts'
 
 type Job = Record<string, unknown>
 const load = (rel: string) => import(new URL(rel, import.meta.url).href)
-const q = await load('../scripts/lib/merge-train-queue.mjs')
+const q = {
+  ...(await load('../scripts/lib/merge-train-queue-store.mts')),
+  ...(await load('../scripts/lib/merge-train-settlement.mts')),
+}
 const { nodeTicketFacts } = (await load('../scripts/lib/kovo-dispatch-dag-lease.mjs')) as {
   nodeTicketFacts: (job: Job) => Job
 }

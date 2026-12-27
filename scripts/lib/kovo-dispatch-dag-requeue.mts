@@ -126,7 +126,7 @@ export async function defaultTargetRequeueDeps(budget: {
   // Dynamic: the queue lib imports back into the dispatcher graph.
   const [{ requeueTargetHead }, { QUEUE_LOCK_BUSY }] = await Promise.all([
     import('./merge-train-requeue-moved-head.mts'),
-    import('./merge-train-queue.mjs'),
+    import('./merge-train-queue-store.mts'),
   ])
   return {
     requeue: (ref, io) => requeueTargetHead(ref, io),

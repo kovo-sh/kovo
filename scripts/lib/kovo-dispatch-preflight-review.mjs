@@ -32,7 +32,7 @@ import {
 } from './kovo-dispatch-kernel-review.mjs'
 import { kernelLaneChain, kernelReviewModeFor } from './kernel-async-post-review.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-queue.mjs'
+import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-git-facts.mts'
 import { recordDispatchRejection } from './dispatch-rejections.mts'
 import { deferUnwiredForTarget, withUnwiredDeferEnv } from './dispatch-preflight.mts'
 import {

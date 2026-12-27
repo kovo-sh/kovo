@@ -53,7 +53,7 @@ import {
 import { assertNever } from './merge-infra-verdict.mts'
 import { type StreamLiveWork, streamLiveWork } from './kovo-dispatch-lease-queue.mts'
 import { createLandingMemo, type LandingMemo } from './landing-judge-memo.mts'
-import { queuePath, readQueue } from './merge-train-queue.mjs'
+import { queuePath, readQueue } from './merge-train-queue-store.mts'
 import { statCached } from './stat-cached-read.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import {

@@ -107,7 +107,7 @@ const LEDGER_LOCK = {
   label: 'merge-train-pressure',
   busyCode: 'DISPATCH_BACKPRESSURE_LOCK_BUSY',
 } as const
-const QUEUE_SCHEMA = 'kovo.merge-train-queue/v1' // merge-train-queue.mjs QUEUE_SCHEMA (not imported: ~0.6 s load)
+const QUEUE_SCHEMA = 'kovo.merge-train-queue/v1' // merge-train-queue-store.mts QUEUE_SCHEMA (not imported: ~0.6 s load)
 const LIVE_TICKET_STATES = ['queued', 'in_flight'] as const
 /** NEVER-AGAIN (a) stream fallback: the prefixes the repair producers mint, for callers without structured fields. */
 const REPAIR_STREAM_PREFIXES: readonly (readonly [string, RepairClass])[] = [

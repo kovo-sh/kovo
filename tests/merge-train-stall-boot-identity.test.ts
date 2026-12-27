@@ -21,7 +21,7 @@ const stall = (await import(
 const bsl = (await import(
   lib('boot-safe-lock.mts')
 )) as typeof import('../scripts/lib/boot-safe-lock.mts')
-const q = await import(lib('merge-train-queue.mjs'))
+const q = await import(lib('merge-train-queue-store.mts'))
 const DAEMON = join(ROOT, 'scripts', 'merge-queue-daemon.mjs')
 
 const LIVE = bsl.bootIdentity(process.pid)

@@ -22,9 +22,9 @@ import {
   readLedger,
 } from '../scripts/lib/post-merge-review-ledger.mts'
 
-const { enqueueBranch, queuePath } = (await import(
-  new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href
-)) as {
+const { enqueueBranch, queuePath } = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+} as {
   enqueueBranch(t: { branch: string; sha: string }, o: { file: string }): unknown
   queuePath(env: NodeJS.ProcessEnv): string
 }

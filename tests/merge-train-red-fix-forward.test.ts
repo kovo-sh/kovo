@@ -39,15 +39,14 @@ import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
 import { runQueuedDaemon } from '../scripts/lib/merge-queue-consumer.mts'
 import { type RedLockProofIo, clearProvenRedLock } from '../scripts/lib/main-red-lock-proof.mts'
 import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
+import { applyBatchResults } from '../scripts/lib/merge-train-settlement.mts'
+import { criticalClaimable, dequeueReadyBatch } from '../scripts/lib/merge-train-queue.mjs'
 import {
-  QUEUE_LOCK_BUSY,
-  applyBatchResults,
-  criticalClaimable,
-  dequeueReadyBatch,
   enqueueBranch,
+  QUEUE_LOCK_BUSY,
   queuePath,
   readQueue,
-} from '../scripts/lib/merge-train-queue.mjs'
+} from '../scripts/lib/merge-train-queue-store.mts'
 import {
   attemptRedFixForward,
   readRedFixForwardRecord,

@@ -57,7 +57,7 @@ import { DISPATCH_LOG_PREFIX, formatPreEnqueueLine } from '../scripts/lib/pre-en
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 
 const { queuePath, readQueue } = (await import(
-  new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href
+  new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href
 )) as {
   queuePath(env: NodeJS.ProcessEnv): string
   readQueue(file: string): { schema: unknown }

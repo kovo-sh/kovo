@@ -15,7 +15,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const LIB = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'scripts', 'lib')
-const q = await import(pathToFileURL(join(LIB, 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(pathToFileURL(join(LIB, 'merge-train-queue-store.mts')).href)),
+  ...(await import(pathToFileURL(join(LIB, 'merge-train-settlement.mts')).href)),
+  ...(await import(pathToFileURL(join(LIB, 'merge-train-dag-train.mts')).href)),
+}
 const binding = await import(pathToFileURL(join(LIB, 'merge-train-repair-binding.mts')).href)
 const ledger = await import(pathToFileURL(join(LIB, 'post-merge-review-ledger.mts')).href)
 

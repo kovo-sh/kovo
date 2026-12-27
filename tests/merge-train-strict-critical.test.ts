@@ -5,7 +5,7 @@
  *      critical wave claims it together with the other critical tickets;
  *  (c) only a `main_red` admission (lock present, or operator `main-red`) is `emergency`;
  *  (d) the P0 dispatcher passes `--merge-priority high`.
- * A stored legacy `open_p0` critical admission reads as `high` (merge-train-queue.mjs `readQueue`).
+ * A stored legacy `open_p0` critical admission reads as `high` (merge-train-queue-store.mts `readQueue`).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -27,7 +27,10 @@ const QUEUE = resolve(
   'lib',
   'merge-train-queue.mjs',
 )
-const q = await import(pathToFileURL(QUEUE).href)
+const q = {
+  ...(await import(pathToFileURL(QUEUE).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+}
 const OPEN_ID = 'pmr-open000000001'
 const sha = (i: number) => i.toString(16).padStart(40, 'a')
 

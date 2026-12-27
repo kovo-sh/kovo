@@ -15,8 +15,11 @@ import { forceLandCli, readForceLandRows } from '../scripts/lib/merge-train-forc
 import { forceLandFixture } from './helpers/force-land-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const { readQueue, trainPush } = await import(
-  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
+const { readQueue } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+)
+const { trainPush } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-git-facts.mts')).href
 )
 
 const BRANCH = 'agents/tool'

@@ -62,7 +62,7 @@ export function resolveKovoStatePath(location: KovoStateLocation, env: Env = pro
  * The merge-train queue dir (merge-train-queue.json, its train-host / standing-consumer records, the pre-enqueue tree
  * attestations, the `main-landings.jsonl` landing bus and its hooks, the flake ledger): the state root when `KOVO_STATE_DIR` is set,
  * else the `gate` location. Producers sandbox a child by setting only the root, so the root outranks an inherited gate
- * override here (merge-train-queue.mjs `queueStateDir`, main-landing-bus.mts, run-fast-tests.mjs `flakeLedgerPath`).
+ * override here (merge-train-queue-store.mts `queueStateDir`, main-landing-bus.mts, run-fast-tests.mjs `flakeLedgerPath`).
  */
 export function resolveMergeTrainQueueDir(env: Env = process.env): string {
   return nonEmpty(env.KOVO_STATE_DIR) ? resolveKovoStateDir(env) : resolveKovoStatePath('gate', env)

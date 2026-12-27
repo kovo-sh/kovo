@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)
 const CLI = fileURLToPath(new URL('../scripts/lib/merge-train-queued-recheck.mts', import.meta.url))
 
 type Entry = {

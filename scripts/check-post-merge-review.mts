@@ -93,7 +93,7 @@ interface Opts {
   snapshotPendingWait: boolean
   dryRun: boolean
   concurrency: number
-  /** Merge-train queue file for --replay-errors ('' = merge-train-queue.mjs queuePath(env)). */
+  /** Merge-train queue file for --replay-errors ('' = merge-train-queue-store.mts queuePath(env)). */
   queue: string
   stateDir: string
   ledger: string
@@ -307,12 +307,12 @@ export function planReplay(
   })
 }
 
-/** The merge-train queue's tickets (`queueFile` '' = merge-train-queue.mjs queuePath(env)). */
+/** The merge-train queue's tickets (`queueFile` '' = merge-train-queue-store.mts queuePath(env)). */
 export async function readReplayQueue(
   queueFile: string,
   env: NodeJS.ProcessEnv,
 ): Promise<ReplayQueueTicket[]> {
-  const q = await import('./lib/merge-train-queue.mjs')
+  const q = await import('./lib/merge-train-queue-store.mts')
   const out: ReplayQueueTicket[] = []
   for (const e of q.readQueue(queueFile || q.queuePath(env)).entries)
     if ('updatedAt' in e && typeof e.updatedAt === 'string')

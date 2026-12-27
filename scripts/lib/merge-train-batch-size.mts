@@ -73,9 +73,9 @@ export interface SettledTicket {
   readonly status: unknown
   readonly attempts: unknown
   readonly updatedAt: unknown
-  /** Shepherd record of the latest rejecting verdict (merge-train-queue.mjs `failureRecord`), or null. */
+  /** Shepherd record of the latest rejecting verdict (merge-train-settlement.mts `failureRecord`), or null. */
   readonly failure: unknown
-  /** Enqueue-time fast-lane class (merge-train-queue.mjs `enqueueBranch`); absent (legacy) = kernel. */
+  /** Enqueue-time fast-lane class (merge-train-queue-store.mts `enqueueBranch`); absent (legacy) = kernel. */
   readonly nonKernel?: unknown
 }
 
@@ -138,7 +138,7 @@ function gateFailure(failure: unknown): { readonly sha: string; readonly status:
 }
 
 /**
- * `failure` a ticket keeps when it is re-enqueued on a new head (merge-train-queue.mjs `enqueueBranch`) or lands
+ * `failure` a ticket keeps when it is re-enqueued on a new head (merge-train-queue-store.mts `enqueueBranch`) or lands
  * (`applyBatchResults`) at `sha`: an unlanded branch's gate failure on an EARLIER head (the repair's first try);
  * null otherwise (a landed branch re-used for new work starts clean, other rejecting verdicts are not carried).
  */
@@ -388,7 +388,7 @@ function settleLane(
 }
 
 /**
- * Settle-path hook (merge-train-queue.mjs `applyBatchResults`, inside `withQueue`): fold a sized-lane (non-critical)
+ * Settle-path hook (merge-train-settlement.mts `applyBatchResults`, inside `withQueue`): fold a sized-lane (non-critical)
  * batch's outcome into its own lane's N (`settleLane`: a failed kernel batch lowers only `q.kernelBatchSize`), clamped
  * to the ceiling recorded at claim time (`q.batchCeiling`). Critical single-ticket batches never resize a lane.
  * Returns the log line.
@@ -636,7 +636,7 @@ export function reclaimDeadClaims(
       case 'infra_exhausted': {
         const reason = `infra retry budget exhausted after ${infra.infraFaults} dead claim(s) on this head`
         const status = MERGE_STATUS.UNRESOLVED
-        // No main is observed here: `failedMainSha: null` (unknown) makes merge-train-queue enqueueBranch anchor it to
+        // No main is observed here: `failedMainSha: null` (unknown) makes merge-train-queue-store.mts enqueueBranch anchor it to
         // the first same-head enqueue's main, so only a main move re-arms the budget (never the next discovery tick).
         Object.assign(e, {
           state: 'failed',

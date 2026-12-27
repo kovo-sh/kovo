@@ -40,7 +40,7 @@ interface Regate {
 
 type Git = (args: readonly string[]) => { readonly ok: boolean; readonly out: string }
 type MoverLane = 'critical' | 'head' | 'other'
-/** A merge-train queue ticket (merge-train-queue.mjs `readQueue().entries`), fields the attribution reads. */
+/** A merge-train queue ticket (merge-train-queue-store.mts `readQueue().entries`), fields the attribution reads. */
 interface Ticket {
   readonly branch: string
   readonly priority?: unknown

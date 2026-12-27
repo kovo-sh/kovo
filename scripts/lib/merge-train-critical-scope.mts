@@ -51,7 +51,7 @@ function assertNever(x: never): never {
 }
 
 /**
- * STRICT-CRITICAL migration (merge-train-queue.mjs `readQueue`, persisted on the next write): a ticket stored
+ * STRICT-CRITICAL migration (merge-train-queue-store.mts `readQueue`, persisted on the next write): a ticket stored
  * `critical` by the retired `open_p0` admission reads as `high` (`p0_floor`), so it is never claimed as critical.
  */
 export function migrateLegacyOpenP0Admissions(

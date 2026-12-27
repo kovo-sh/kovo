@@ -91,7 +91,7 @@ export function productionHolderSources(repo: string, env: NodeJS.ProcessEnv): P
     async queue() {
       try {
         // Lazy: the queue module's import graph reaches the post-merge backstop, which loads this dispatcher.
-        const { queuePath, readQueue } = await import('./merge-train-queue.mjs')
+        const { queuePath, readQueue } = await import('./merge-train-queue-store.mts')
         const holds = new Map<string, string[]>()
         for (const t of readQueue(queuePath(env)).entries) {
           if (t.state !== 'queued' && t.state !== 'in_flight') continue

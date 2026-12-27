@@ -21,7 +21,7 @@
  *        - `flaky_unreachable`: merge-batch-flake-attribution.mts (open FLAKY record, the branch's import-graph
  *          closure never reaches it);
  *      or the gate returned no verdict (an infra fault on the ticket's LAST attempt: a real verdict clears
- *      `infraFaults` and the gate log, merge-train-queue `markFailed` / `verdictPatch`) with zero failing tests, no
+ *      `infraFaults` and the gate log, merge-train-settlement.mts `markFailed` / `verdictPatch`) with zero failing tests, no
  *      FAIL phase and no unnamed failure (`no_verdict`). Any failed gate phase other than the fast-test phase is
  *      unattributable.
  * A head that holds code of an upstream that has not landed is refused too (`unlanded_upstream`,
@@ -406,13 +406,13 @@ export interface ForceLandDeps {
   readonly queueFile: string
   readonly queueDir: string
   readonly readQueue: (file: string) => { readonly entries: readonly ForceLandTicket[] }
-  /** Settle the failed ticket landed with its pushed landing tip (merge-train-queue `markLanded`, from `failed`). */
+  /** Settle the failed ticket landed with its pushed landing tip (merge-train-settlement.mts `markLanded`, from `failed`). */
   readonly markLanded: (
     branch: string,
     sha: string,
     o: { readonly file: string; readonly landedSha: string; readonly from: readonly string[] },
   ) => boolean
-  /** Whether the train pushes landings to origin (merge-train-queue `trainPush`). */
+  /** Whether the train pushes landings to origin (merge-train-git-facts.mts `trainPush`). */
   readonly push: (o: { readonly push: null; readonly repo: string }) => boolean
   /** merge-batch's `buildTip`, loaded only once every check passed (refusals never load it). */
   readonly loadBuildTip: () => Promise<BuildTip>

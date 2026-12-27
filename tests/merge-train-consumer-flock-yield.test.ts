@@ -23,7 +23,7 @@ import {
   fastLaneWaitPath,
   writeFastLaneWait,
 } from '../scripts/lib/merge-train-fast-lane-wait.mts'
-import { acquireQueueLock } from '../scripts/lib/merge-train-queue.mjs'
+import { acquireQueueLock } from '../scripts/lib/merge-train-queue-store.mts'
 
 const DAEMON = fileURLToPath(new URL('../scripts/merge-queue-daemon.mjs', import.meta.url))
 

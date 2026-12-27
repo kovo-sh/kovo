@@ -14,7 +14,7 @@ import {
 } from './coord-backlog.mts'
 import type { BacklogItem, DagJob } from './coord-backlog.mts'
 import { shouldRelayDispatchToHost } from './dispatch-from-node.mts'
-import { readQueue } from './merge-train-queue.mjs'
+import { readQueue } from './merge-train-queue-store.mts'
 import {
   type LandingRecord,
   landedOnMain,

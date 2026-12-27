@@ -457,7 +457,7 @@ const isFaultKind = (v: unknown): v is FaultKind => typeof v === 'string' && FAU
 
 /**
  * The ONE bounded retry budget of the merge train: re-queues a ticket may spend on RETRY_STATUSES (merge-status.mts;
- * merge-train-queue MAX_ATTEMPTS) and, separately counted, `head`-class infra faults one head may be re-queued for
+ * merge-train-settlement.mts MAX_ATTEMPTS) and, separately counted, `head`-class infra faults one head may be re-queued for
  * free (`infraFaults`). A persistent head fault (a gate the branch hangs, a review that never names a verdict) ends
  * terminal after RETRY_BUDGET claims instead of re-queueing forever.
  */

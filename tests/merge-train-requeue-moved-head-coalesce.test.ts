@@ -15,7 +15,10 @@ import {
   type HandOffCaller,
 } from '../scripts/lib/merge-train-requeue-moved-head.mts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 const BRANCH = 'agents/rewritten'
 
 function rewrittenTicket(t: TestContext) {

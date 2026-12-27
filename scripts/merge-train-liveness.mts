@@ -50,7 +50,7 @@ import { ownerAlive, type BootIdentity } from './lib/boot-safe-lock.mts'
 import { DISPATCH_SCRIPT_NAME } from './lib/merge-train-dispatch-owners.mts'
 import { heldBranches } from './lib/merge-train-operator.mts'
 import { release, status as pressureStatus, type Released } from './lib/merge-train-pressure.mts'
-import { queuePath, readQueue } from './lib/merge-train-queue.mjs'
+import { queuePath, readQueue } from './lib/merge-train-queue-store.mts'
 import { mergeLockDir, readMergeLockOwner, type MergeLockOwner } from './lib/merge-train-stall.mts'
 import { readStateRecord, type StateRecordRead } from './lib/state-record-read.mts'
 

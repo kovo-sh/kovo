@@ -56,7 +56,7 @@ import { publishDispatchedStream, settleDispatchedStream } from './worker-inbox.
 import type { ResumeBatchJob, ResumeSettledRow } from './deliverable-retry-resume.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
 import type { RecoveredRow } from './kovo-dispatch-recovered-attest.mts'
-import type { MergeTrainOutcome } from './merge-train-queue.mjs'
+import type { MergeTrainOutcome } from './merge-train-dag-train.mts'
 import type {
   BatchRow,
   DispatchDeps,

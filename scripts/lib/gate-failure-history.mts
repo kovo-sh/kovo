@@ -9,7 +9,7 @@
  * branch and a renamed re-dispatch (`<stream>-v2`) of the same fix alike, which a branch-name key would miss.
  *
  * Source: the merge-train queue's tickets (`<queue dir>/merge-train-queue.json`, `resolveMergeTrainQueueDir`), whose
- * GATE_FAILED `failure.failedTests` field merge-train-queue.mjs `failureRecord` already read off the gate log
+ * GATE_FAILED `failure.failedTests` field merge-train-settlement.mts `failureRecord` already read off the gate log
  * (`gateLogFailedTests`, minus main's own base-red tests). The gate log is not re-parsed here: a batch log also holds
  * its batch-mates' verdicts, which the per-ticket record already scoped.
  *

@@ -2,7 +2,7 @@
  * Standing merge-train consumer liveness (`merge-queue-daemon.mjs --daemon`, merge-queue-consumer.mts).
  *
  * The standing consumer registers `{ pid, owner, host, at }` in `<queue state dir>/merge-queue-standing-consumer.json`
- * (merge-train-queue.mjs queueStandingConsumerPath: beside the queue file it drains, not the gate dir)
+ * (merge-train-dag-train.mts queueStandingConsumerPath: beside the queue file it drains, not the gate dir)
  * for its whole lifetime and removes it on exit. Ticket waiters (merge-train-dag-wait.mts via
  * createDagMergeTrain: kovo-dispatch DAG waits and merge-train-land) read it: while a consumer is live it wakes
  * on every queue-file change and drains claimable tickets, so a waiter only re-reads its ticket and never kicks a
@@ -46,7 +46,7 @@ export interface StandingProbe {
   readonly cmdline: (pid: number) => string[] | null
 }
 
-/** Record path inside a queue state dir (production callers: merge-train-queue.mjs queueStandingConsumerPath). */
+/** Record path inside a queue state dir (production callers: merge-train-dag-train.mts queueStandingConsumerPath). */
 export function standingConsumerPath(stateDir: string): string {
   return join(stateDir, STANDING_CONSUMER_FILE)
 }

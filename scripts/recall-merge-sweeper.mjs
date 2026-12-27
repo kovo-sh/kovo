@@ -44,7 +44,7 @@ import {
   NEUTRAL_STATUSES,
   RETRY_STATUSES,
 } from './lib/merge-status.mts'
-import { MAX_ATTEMPTS } from './lib/merge-train-queue.mjs'
+import { MAX_ATTEMPTS } from './lib/merge-train-settlement.mts'
 import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { withQueueLock } from './recall-feeder.mjs'

@@ -53,7 +53,10 @@ interface Queue {
   entries: QueueEntry[]
 }
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const queueLib = (await import(sibling('./merge-train-queue.mjs'))) as {
+const queueLib = {
+  ...(await import(sibling('./merge-train-queue-store.mts'))),
+  ...(await import(sibling('./merge-train-git-facts.mts'))),
+} as {
   enqueueBranch(
     ticket: {
       branch: string

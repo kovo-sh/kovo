@@ -16,7 +16,7 @@
  */
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-// The queue's state dir (merge-train-queue.mjs `queueStateDir`), imported from its leaf: the queue imports this module.
+// The queue's state dir (merge-train-queue-store.mts `queueStateDir`), imported from its leaf: the queue imports this module.
 import { resolveMergeTrainQueueDir as queueStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>

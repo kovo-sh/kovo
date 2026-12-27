@@ -27,7 +27,10 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(ROOT, 'scripts', 'kovo-housekeeping.mts')
 const lib = (name: string) => pathToFileURL(join(ROOT, 'scripts', 'lib', name)).href
-const q = await import(lib('merge-train-queue.mjs'))
+const q = {
+  ...(await import(lib('merge-train-queue-store.mts'))),
+  ...(await import(lib('merge-train-settlement.mts'))),
+}
 const { appendDispatchRejection } = await import(lib('dispatch-rejection-ledger.mts'))
 const { readDispatchRejections } = await import(lib('merge-queue-silent-failures.mts'))
 const { scheduleHousekeeping } = await import(lib('housekeeping-throttle.mts'))

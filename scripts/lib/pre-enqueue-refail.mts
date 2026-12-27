@@ -3,7 +3,7 @@
  * NEW head only after the exact test files that failed in that gate pass on the new head (merged with current main).
  *
  * The failing files are recorded at failure time as the failure record's required `failedTests` field
- * (merge-train-queue.mjs `failureRecord`, read off the gate log by `gateLogFailedTests`: the runner's per-file FAIL
+ * (merge-train-settlement.mts `failureRecord`, read off the gate log by `gateLogFailedTests`: the runner's per-file FAIL
  * verdict rows, `FLAKE_RETRY_FAIL:` included). The enqueue path (`preEnqueueCheckCli`) runs them as a pinned list on
  * the same placed pre-enqueue runner before its impacted-suite check; a failure refuses the enqueue
  * (`ENQUEUE_REFUSED_REFAIL`, ledgered in the `--status` dispatch-rejection ledger). An inconclusive run (infra fault,

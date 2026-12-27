@@ -1,6 +1,6 @@
 /**
  * First-enqueue-to-land (feat-first-enqueue-to-land): a branch's time from its FIRST enqueue to landing, across every
- * re-queue. A re-enqueue replaces the branch's one ticket (merge-train-queue.mjs `enqueueBranch`, the one enqueue
+ * re-queue. A re-enqueue replaces the branch's one ticket (merge-train-queue-store.mts `enqueueBranch`, the one enqueue
  * path) and resets its `enqueuedAt`, so time lost to failed gates, flakes, conflicts, pre-enqueue refusals and repairs
  * used to vanish. The ticket now carries:
  *

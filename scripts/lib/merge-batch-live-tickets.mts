@@ -39,7 +39,7 @@ interface QueueDoc {
   readonly entries: ReadonlyArray<AdmissionTicket>
   readonly holds?: readonly OperatorHold[]
 }
-/** merge-train-queue.mjs `withQueue`: `fn` over the queue document under the queue flock. */
+/** merge-train-queue-store.mts `withQueue`: `fn` over the queue document under the queue flock. */
 export type WithQueue = <T>(file: string, fn: (q: QueueDoc) => T) => T
 
 /** Why `name` may not publish at `pin` under the fast lane's admission check, or null when it may. */

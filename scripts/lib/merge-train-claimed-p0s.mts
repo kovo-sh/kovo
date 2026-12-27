@@ -1,7 +1,7 @@
 /**
  * The post-merge P0 ids a branch head claims to fix, read from its real commits (`base..head`): every
  * `Fixes-post-merge: <id>` line (post-merge-p0-fixes-line.mts, the parser the landing close uses) and every
- * `Closes-post-review: <id>` trailer (kernel-post-review.ts). merge-train-queue.mjs `branchLaneFacts` stores them on
+ * `Closes-post-review: <id>` trailer (kernel-post-review.ts). merge-train-git-facts.mts `branchLaneFacts` stores them on
  * the ticket (`claimedP0s`) so `admitTicketLane` raises an open-P0 fix-forward to critical from its commits, never from
  * its branch or stream name (a relaunched / renamed fix keeps its claim).
  */

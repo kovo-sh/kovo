@@ -17,8 +17,11 @@ import { forceLandFixture } from './helpers/force-land-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // Full ticket rows (`landedSha`, ...) beyond the typed `.d.mts` surface.
-const { QUEUE_LOCK_BUSY, readQueue, trainPush } = await import(
-  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
+const { QUEUE_LOCK_BUSY, readQueue } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+)
+const { trainPush } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-git-facts.mts')).href
 )
 
 const BRANCH = 'agents/tool'

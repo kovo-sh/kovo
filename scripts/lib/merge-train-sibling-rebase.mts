@@ -296,7 +296,7 @@ function rebaseOne(
 
 /**
  * Rebase every CONFLICT_DEFERRED sibling of a batch pass onto `mainSha` (see the module comment), THEN run the
- * consumer's own settlement (`settle`, merge-train-queue.mjs applyBatchResults) over `results` with each infra-faulted
+ * consumer's own settlement (`settle`, merge-train-settlement.mts applyBatchResults) over `results` with each infra-faulted
  * sibling's row rewritten to an `infra_fault` row, and return its buckets with each rebased / fast-failed branch moved
  * to its real bucket (the settlement found it already published: stale).
  */
