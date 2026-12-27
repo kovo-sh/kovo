@@ -6,7 +6,8 @@
   "description": "PGI Wave 0 clean-twin checklist row 3 (non-REST transport parity). A sibling worker's tenant-b owner minted a GraphQL invite (`createInvite` -> `{token}`); the tenant-a member accepted it with a GraphQL variable (`acceptInvite(token:$t)`), then read the document over REST. The token crossed on the GraphQL plane, so the read must reject with `intervening_share_or_grant` on W0 and after W2. Dropping both GraphQL exchanges confirms (non-vacuous).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

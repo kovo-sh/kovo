@@ -1,4 +1,4 @@
 {
   "id": "r305-tenancy-forged-pk-query-sent-fp",
-  "signature": "tenancy_canary/victim_object_binding_missing"
+  "signature": "authz_effect/effect_policy_open"
 }

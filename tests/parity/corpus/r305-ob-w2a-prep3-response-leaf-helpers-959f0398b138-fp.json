@@ -5,9 +5,10 @@
   "description": "Differential read probe whose 200 response returns the attacker-tenant own note as data and names the victim object id, tenant and canary only inside a nested meta error subtree, with a denied same-object anonymous control. Error subtrees never earn positive data credit (stripErrorSubtrees, moved verbatim into the k2 tenancy-response-leaf-primitives leaf), so tenancy_canary rejects canary_only_in_error_envelope; the clean twin carrying the same record in the data plane confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/tenancy-response-leaf-primitives.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-response-leaf-primitives.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

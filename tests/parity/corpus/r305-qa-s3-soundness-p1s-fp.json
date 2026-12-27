@@ -5,8 +5,9 @@
   "description": "QA-55351BC6B n10 clean twin: the victim (tenant-a) only ever read its own response under the parent survey (GET /surveys/<v>/responses/<r>); no victim exchange returned the survey as its own object or addressed it as its terminal path object. The tenant-b owner resetting that survey (its own, pre-existing) deletes the response, but a nested child read never proves victim ownership of the parent, so the parent-FK delete never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

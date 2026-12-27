@@ -5,7 +5,8 @@
   "description": "VOBM-A clean twin (FP pin a): the owner page still carries TWO distinct id segments (`4`, `5`) after the shared mount prefix `/en/123/a` is stripped, so it names no one object and the binding fails closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

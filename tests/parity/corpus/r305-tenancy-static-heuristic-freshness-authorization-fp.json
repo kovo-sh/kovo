@@ -5,8 +5,9 @@
   "description": "TENANCY-STATIC-HEURISTIC-FRESHNESS rejecting bypass variant. Same shape as the TP, but the prober's bearer-credentialed session makes the font fetch. RFC 9111 \u00a73.5 bars a shared cache from reusing a response to an Authorization request without an explicit public directive, so the heuristic rule does not apply: the hop keeps redeeming the stylesheet token principal_b's page issued and the probe rejects with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-static-media.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-static-media.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

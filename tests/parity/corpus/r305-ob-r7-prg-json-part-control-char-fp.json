@@ -5,8 +5,8 @@
   "description": "OB-R7 P0 59c955bc77 rejecting counterexample for the PRG create's own id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-prg-mention.ts` `extractVerifiedFormTextLeaves`). The victim's create `POST /notes/add/` declares `multipart/form-data` and is recorded as the live JSON part list (`{ name, value }` per part): a text `title` part carrying the canary and an untyped `ref` part whose value is `prefix` + LF + `77`, JSON-escaped on the record as `prefix\\n77`. It answers `302 Location: /notes/77/`, the owner reads the show page twice on the create's credential, the anonymous reads are refused and tenant-B is served the victim canary. Before the fix the whole-token reading scanned the raw JSON wrapper, where the escape's final letter `n` glues onto `77` (no `77` token: `absent`), so the client-supplied id bound as a fresh owner mint and the canary confirmed, while the same value spelled urlencoded or in a prove transcript vetoed. Each part value is now JSON-decoded into its leaf before the token reading: the id is a whole token, the create is no fresh mint and the canary rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-controls.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

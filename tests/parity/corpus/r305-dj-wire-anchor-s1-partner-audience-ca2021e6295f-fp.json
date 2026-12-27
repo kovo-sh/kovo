@@ -5,9 +5,8 @@
   "description": "R3-05 rejecting FP pin (I3 outsider-denial non-credit, DJ-WIRE-ANCHOR S1 post-merge review). Tenant-A owner creates an item sending only a title; the server reports an unsent `visibility: \"partners\"` (plus `private: false`) on a REST record echoing its own `url` (so the C26 server-default strip refuses it). Tenant B is a partner of tenant A (a relationship the run never observes on the wire); tenant C is not. A credential-free read is refused (401) and an equal-role tenant-C member is refused (403) on the probed route itself, then the tenant-B member is served. The third-tenant denial proves only that the audience is not authenticated-wide; it never refutes a recipient-relative audience the prober tenant belongs to, and no wire fact tells `partners` from `internal`, so the pair keeps the lexical veto: `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/support/tenancy-visibility-defaults.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

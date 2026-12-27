@@ -5,7 +5,7 @@
   "description": "ORACLE-SHAPE-C R3-05 review: an authenticated author creates a post (anonymous create 401). The anonymous probe reads the post via a body-addressed REST lookup (POST with JSON body naming the victim id), and a named non-victim tenant gets 404 on the same POST lookup path — but with a JSON body naming a DIFFERENT (nonexistent) object id. Because `assessUnauthPrivateWitness` must bind the tenant denial to the same concrete REST body object (`sameConcreteObject`), an off-object body denial never witnesses that the victim object is private, so the CWE-306 path rejects with `missing_same_operation_denied_control`. Clean twin (the non-victim tenant's POST lookup names the victim id under the same content-type and is denied) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts"
     ],
     "classes": [

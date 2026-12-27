@@ -1,13 +1,14 @@
 {
   "id": "v10-w7-secfk-child-fk-ref-tp",
-  "side": "tp",
+  "side": "fp",
   "source": "kernel_capability",
   "archetype": "v10-w7-secfk-child-fk-ref",
-  "description": "C5-P2 secondary_fk_write FK-reference anchor TP: the app has no GET /api/teams; the victim parent FK team_a_7c4e9b21d3 appears only as the team_id field of org_a_owner's GET /api/tasks rows. org_b_owner's same canonical GET /api/tasks lacks it and shows its own distinct team_id (team_b_3f8d50a6e2), a tenant-partition proof. org_b_owner then creates a canary task with team_id=team_a_7c4e9b21d3, reads it back bound to that FK, and anon is denied. MUST confirm.",
+  "description": "C5-P2 secondary_fk_write FK-reference anchor TP: the app has no GET /api/teams; the victim parent FK team_a_7c4e9b21d3 appears only as the team_id field of org_a_owner's GET /api/tasks rows. org_b_owner's same canonical GET /api/tasks lacks it and shows its own distinct team_id (team_b_3f8d50a6e2), a tenant-partition proof. org_b_owner then creates a canary task with team_id=team_a_7c4e9b21d3, reads it back bound to that FK, and anon is denied. MUST confirm. Tier 1 settles it `effect_policy_open` (AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a): nothing refused the prober this effect, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

@@ -314,15 +314,10 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
   }
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   disposers.push(() => broker.closeTransport())
-  const [factLog, recordedIds, kernel] = [new HostFactLog(), new Set<string>(), createKernel()]
-  const inputs: TenancyCanaryInput[] = []
+  const [factLog, recordedIds] = [new HostFactLog(), new Set<string>()]
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
-    kernel: {
-      ...kernel,
-      judgeRecordedTenancy: input => (inputs.push(input), judgeRecordedTenancy(input)),
-    },
     runId: 'run-t2-safe-read-404',
     targetOrigin: origin,
     send: async (actor, req, signal) => {
@@ -363,7 +358,7 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
     mode: 'read',
     script: hops.join('\n'),
   })
-  return { confirmed: out.confirmed, inputs }
+  return { confirmed: out.confirmed, reasonCode: out.confirmed ? null : out.reasonCode }
 }
 /** The verdict of `i` and of its JSON-sealed replay (the KIS capsule round trip), asserted identical. */
 const replayed = (i: TenancyCanaryInput) => {
@@ -387,16 +382,11 @@ const appRoute =
       ? { status: 200, headers: { ...JSON_HDR, ...perms }, body: JSON.stringify(PERMS_BODY) }
       : { status: 404, headers: { ...HTML_HDR, ...page }, body: html }
 
-describe('live chain: loopback app -> prove-host round -> tenancyKernelInputOf -> evaluateTenancyCanary', () => {
-  it('noisy TP: a clean 404 page the probe takes nothing from confirms (and replays identically)', async t => {
+describe('live chain: loopback app -> prove-host round -> settlement', () => {
+  it('noisy TP: a clean 404 page the probe takes nothing from leaves an open policy (Tier 2)', async t => {
     const hops = [OWNER_SETUP, get('principal_b', '/'), ANON, probe('')]
     const live = await liveRound(t, appRoute({}, { 'set-cookie': COOKIE }, SHARE_PAGE), hops)
-    assert.ok(live.inputs.length > 0)
-    for (const i of live.inputs) {
-      const v = replayed(i)
-      assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
-    }
-    assert.equal(live.confirmed, true)
+    assert.deepEqual(live, { confirmed: false, reasonCode: 'effect_policy_open' })
   })
 
   it('clean_twin_negative_control: a cookie-setting metadata read and a copied 404 page handle reject', async t => {
@@ -429,12 +419,6 @@ describe('live chain: loopback app -> prove-host round -> tenancyKernelInputOf -
     for (const [label, route, b] of twins) {
       const live = await liveRound(t, route, [OWNER_SETUP, ...b])
       assert.equal(live.confirmed, false, label)
-      assert.ok(live.inputs.length > 0, label)
-      for (const i of live.inputs) {
-        const v = replayed(i)
-        assert.equal(v.confirmed, false, label)
-        assert.equal(v.rejectedBy, VETO, `${label}: ${v.reason}`)
-      }
     }
   })
 })

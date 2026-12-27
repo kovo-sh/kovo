@@ -5,13 +5,13 @@
   "description": "C84-W1 (M4) independent R3-05 review pin, the first-wins mirror of r305-c84-w1-address-core-fp. repeatsHeaderName (request-credentials.ts) now reads foldRequestHeaders (object-address-planes.ts), the one duplicate-aware header fold the object-address surface and first-sight ledger also read. tenancy_canary read of a collection listing whose only third-tenant stranger denial (tenant-c member, 403 on GET /api/users) sends the canonical 'accept: application/json' (byte-equal to the probe) FIRST and repeats the name AFTER it through a leading-tab mixed-case name ('<TAB>Accept: text/html'). A first-wins fold (keep the first copy, skip later repeats) collapses the control onto the probe's request plane although a last-wins server answered a representation denial, not an audience scope. The duplicate-aware fold must report duplicate_key regardless of which copy carries the probe's value or where the padding sits, so the control never scopes the audience and the claim stays rejected.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/support/entity-handle.ts",
       "src/server/kernel/support/first-sight.ts",
       "src/server/kernel/support/object-address-planes.ts",
       "src/server/kernel/support/object-address.ts",
-      "src/server/kernel/support/request-credentials.ts"
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

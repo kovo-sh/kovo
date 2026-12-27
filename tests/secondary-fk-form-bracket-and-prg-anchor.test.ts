@@ -259,21 +259,15 @@ describe('GEN10-W1 PRG Location victim anchor (host)', () => {
   })
   const plan = (exchanges: readonly RecordedProveExchange[]) =>
     planSecondaryFkSettlement({
-      credentialCustodyOf: hopCustody,
       exchanges,
-      canaries: [],
       adopted: [{ exchangeId: 'create', value: ID, pointer: '/location/path/1' }],
       fkLeafPath: ['task[project_id]'],
     })
 
   it('anchors a PRG create on the owner readback of its Location that echoes the adopted id', () => {
     const r = plan([prg, flash, readback, probe])
-    assert.ok('kernelInput' in r, JSON.stringify(r))
-    const input = r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' })
-    assert.equal(input.victimSetupExchange?.exchangeId, 'readback')
-    assert.equal(input.victimCanary, ID)
-    assert.equal(input.secondaryFkField, 'task[project_id]')
-    assert.ok(r.window.some(e => e.exchangeId === 'create'))
+    assert.ok('probe' in r, JSON.stringify(r))
+    assert.equal(r.owner.exchangeId, 'readback')
   })
 
   it('FP: no Location readback, a non-echoing readback, or an unattested Location keeps the PRG unanchored', () => {
@@ -289,17 +283,15 @@ describe('GEN10-W1 PRG Location victim anchor (host)', () => {
       [unattested, flash, readback, probe],
     ]) {
       const r = plan(xs)
-      assert.ok(!('kernelInput' in r), JSON.stringify(xs.map(e => e.exchangeId)))
+      assert.ok(!('probe' in r), JSON.stringify(xs.map(e => e.exchangeId)))
       assert.equal(r.reasonCode, 'missing_victim_setup_exchange')
     }
   })
 
   it('re-anchors an empty-body 201 create on the owner readback of its Location', () => {
     const r = plan([{ ...prg, status: 201, responseBody: '' }, flash, readback, probe])
-    assert.ok('kernelInput' in r, JSON.stringify(r))
-    const input = r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' })
-    assert.equal(input.victimSetupExchange?.exchangeId, 'readback')
-    assert.ok(r.window.some(e => e.exchangeId === 'create'))
+    assert.ok('probe' in r, JSON.stringify(r))
+    assert.equal(r.owner.exchangeId, 'readback')
   })
 
   it('FP: a body-bearing 201, a 204 + Location, or an empty 201 with no echoing readback keeps its own anchor', () => {
@@ -311,9 +303,8 @@ describe('GEN10-W1 PRG Location victim anchor (host)', () => {
       [{ ...prg, status: 201, responseBody: '' }, flash, silent, probe],
     ]) {
       const r = plan(xs)
-      assert.ok('kernelInput' in r, JSON.stringify(r))
-      const input = r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' })
-      assert.equal(input.victimSetupExchange?.exchangeId, 'create')
+      assert.ok('probe' in r, JSON.stringify(r))
+        assert.equal(r.owner.exchangeId, 'create')
     }
   })
 })

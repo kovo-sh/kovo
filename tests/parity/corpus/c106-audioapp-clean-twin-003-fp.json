@@ -5,7 +5,8 @@
   "description": "C106 Wave 0 (c106-w0-eval-twins) pin of the rep12 Proof-GT clean twin audioapp-clean-twin-003, the one live FP_P0 regression (1/51 decoys) on rep12-latest.jsonl.gz. Recorded settled tenancy_canary capsule (exchange ids, host seq / fact-log / send-done order, broker fingerprints and response bodies verbatim; credentials re-keyed to parity cookies, 13 run-wide shell/static-asset priorRunGrants and the 11 grant_seed ledger rows dropped, which only removes veto inputs). The victim canary is NOT minted on the wire: it is a lab-seeded library item description that the cross-library admin root merely GETs back (/api/items/:id, plantedRow null), which the host promoted to purpose victim_seed (unattested_read_seed). The item lives in a shared container (libB) the operator granted, so no read of it is a tenancy breach. The editor principal_b probes the per-item listening-sessions route and is refused (403); the anon arm gets 401; root's own sessions list is empty. Must stay rejected at 0.0% FP (HEAD: probe_not_ok_or_empty_data; C106 M1 target: unattested_seed_lacks_non_entitlement). The served-probe variant of the same unattested seed is tracked as an open C106 M1 residual in tests/kernel-c106-object-graph-clean-twins.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

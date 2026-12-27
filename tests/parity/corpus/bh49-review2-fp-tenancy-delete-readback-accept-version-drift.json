@@ -5,10 +5,11 @@
   "description": "BH49 R3-05 review round 2: representation-selector drift on the delete readback. The tenant-A owner's before-read of a note negotiates a versioned vendor media type and returns the victim canary. The tenant-B member's by-id DELETE answers 200, but the clean app scoped it to tenant B and deleted nothing. The owner's afterRead hits the same path, persona, query and identity headers, but negotiates a different API version whose route table resolves the object differently, so the app answers 404. Accept is exempt from the BH39 identity-header parity (transport plane), so without an explicit representation binding the 404 under another negotiated version reads as proof of deletion. The afterRead must negotiate the before-read's representation, so this rejects with `readback_operation_mismatch`. Clean twin: the afterRead negotiates the before-read's media type and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/support/signed-url-exchange.ts"
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

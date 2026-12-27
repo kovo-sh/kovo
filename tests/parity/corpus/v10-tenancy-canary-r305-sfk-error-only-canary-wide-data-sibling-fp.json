@@ -5,9 +5,10 @@
   "description": "R3-05 review (blk-p1-sec-fk-window-and-depth): the cross-tenant probe returns 200 with the attacker tenant's own row; the victim canary appears ONLY inside a nested `error` subtree, next to an over-wide (4097-item) data array. The C47 depth-walk rewrite made `stripErrorSubtrees` return no data view past the wire-walk bounds and `dataPayloadContainsCanary` fall back to the unstripped body, so the error-only canary earned positive data credit and the read confirmed. Must keep rejecting with canary_only_in_error_envelope.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

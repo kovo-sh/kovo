@@ -5,7 +5,7 @@
   "description": "pmr-2f6447fda66b (R3-05 rejecting FP, tenancy_aggregate_count): the verdict of one candidate leaf for one reader must never depend on where its failing steps fall in host order. A listing summary serves {\"visible\":N} (one integer leaf). The owner tenant B creates a listing, every panel reader (prober A, control C, owner B) reads twice (the null step comes AFTER the first plant), B creates a second listing and deletes it. Every reader's count steps 0 on the first plant, +1 on the null step (background churn), +1 on the second plant and -1 on the delete; the anonymous replay is denied and the origin is quiesced. The churning null step means the count is not quiet, so the 0 plant step may be a concurrent foreign delete masking the plant: the round is ambiguous (aggregate_count_null_step_changed, inconclusive). The pre-fix kernel returned the FIRST failing step in host order, so it REFUTED the round through the 0 plant step (aggregate_count_non_unit_step: a confident negative that marks a retest 'fixed' and escrows the lead) and never saw the later churn, while the same deltas with the null step placed first settled inconclusive. Run by tests/kernel-count-only-aggregate-witness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-count-delta-witness.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

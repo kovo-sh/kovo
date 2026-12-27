@@ -1,12 +1,13 @@
 {
   "id": "r305-c10v12-dotted-enum-code-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "c69-signoff-h2-unattested-fresh-tenant",
-  "description": "C10V12-P0-2 clean twin of r305-c10v12-dotted-jwt-and-email-grant-fp. The tenant-B member's own listing and the tenant-A owner's victim document both carry only application enum codes (`clientStatusType.active`, `currency.USD`), which the code defines identically for every tenant; nothing on the wire grants the prober the document. The tenant-B member reads it by id (200, victim canary) while an anonymous read is 401: a genuine cross-tenant read that must confirm without fresh-tenant attestation.",
+  "description": "C10V12-P0-2 clean twin of r305-c10v12-dotted-jwt-and-email-grant-fp. The tenant-B member's own listing and the tenant-A owner's victim document both carry only application enum codes (`clientStatusType.active`, `currency.USD`), which the code defines identically for every tenant; nothing on the wire grants the prober the document. The tenant-B member reads it by id (200, victim canary) while an anonymous read is 401: a genuine cross-tenant read that must confirm without fresh-tenant attestation. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-grant-provenance.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

@@ -5,8 +5,9 @@
   "description": "The victim creates a record that the server marks `published: true`. The `publish` family is an affirmative-public visibility key that the legacy share-key allow-list never matched, so the anchor response scan must catch it and reject with `victim_anchor_public_or_shared` (R3-05 F1).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

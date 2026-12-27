@@ -5,8 +5,9 @@
   "description": "R3-05 independent review rejecting pin (4D-01). `rfc3339Parts` treats a `%XX` escape neighbour as a standalone edge, so the raw (undecoded) layer of a probe cuts an escaped-glued timestamp out as one whole token. The veto must still see the decoded layer, where the escape becomes a glue char and the literal keeps its legacy fragments. Here the tenant-B owner's dashboard issues an invite code that is an offset RFC 3339 literal hyphen-glued to a short suffix (its only handle-grade token is the timestamp's date+hour fragment), beside a `createdAt`. The tenant-A member reads the tenant-B document by id presenting that code with every `:` / `+` / joining `-` percent-encoded, beside a distinct same-hour `since` filter (200, victim canary) while an anonymous replay is 401. Only the decoded-layer fragment of the glued code links the probe to the victim-issued code, so the read must reject with `intervening_share_or_grant`; dropping decoded-layer fragments at an escape edge would confirm it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/rfc3339-token.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/rfc3339-token.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

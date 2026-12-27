@@ -6,7 +6,8 @@
   "description": "FL-GQL-NULL-READ clean twin (R3-05 rejecting counterexample). In an earlier round the tenant-b owner created a document and the tenant-a prober sent an inline GraphQL MUTATION `acceptInvite(docId:$id)` naming it, answered `200 {\"data\":{\"acceptInvite\":null}}` (a void mutation returns null yet may have granted membership). In the settling round the owner creates a second document and the prober reads it. The null-data exemption covers only a wire-attested GraphQL read query, so this void mutation stays a run-wide redeemer and the read must reject with `intervening_share_or_grant`. Dropping the mutation confirms (non-vacuous); `tests/fl-gql-null-read-poison.test.ts` pins the read-query twin confirming.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

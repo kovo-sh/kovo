@@ -5,10 +5,11 @@
   "description": "Write mode on a Location-named id. A non-JSON victim create (`POST /api/posts`, `303`, empty body) Post-Redirect-Gets to `Location: /api/posts/trending`, a design-global feed view. `trending` is a fresh, never-reflected child segment and the victim before-read `{\"id\": \"trending\", \"titles\": [<canary>]}` owns it with the canary on that record, but the attacker's `PUT /api/posts/trending` only adds the attacker's OWN post (`p_att9`) to the feed: the after-read carries the mutation canary solely inside that embedded foreign-id record, never on the `trending` record itself. A Location-named binding must never widen the after-read tie past `objectBoundCanary` (the JSON-create twin already rejects), so the oracle must reject with `mutation_canary_not_in_bound_object`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

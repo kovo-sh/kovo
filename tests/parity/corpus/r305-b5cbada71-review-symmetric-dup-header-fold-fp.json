@@ -9,7 +9,7 @@
       "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/oracles/identity-binding.ts",
       "src/server/kernel/oracles/query-differential.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
       "src/server/proof-kernel/boolean-differential.ts"
     ],
     "classes": [

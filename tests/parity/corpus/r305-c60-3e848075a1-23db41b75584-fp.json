@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review negative control for the listed-canary veto (`listedCanaryTarget`, QA-12c462955 n3): `owner_a` creates item `rec7a91c` carrying the victim canary. Cross-tenant `member_b` reads `GET /api/items/rec7a91c` and is served a JSON listing whose FIRST element is an id-less record carrying the canary, followed by canary-free, id-free filler elements that push the element naming the targeted id past the registered bounded-walk node budget (`KERNEL_JSON_WALK_MAX_NODES`). The target-id search is `exhausted`, which the veto reads as the target being named on another element (unknown, never absent), so `victimId` stays unbound; the canary never sits on the addressed record and the transcript must not confirm on any entry point. The in-budget twin is r305-c10-cliff5-nested-id-wrong-object-fp.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/support/tenancy-context-helpers.ts"
     ],
     "classes": [

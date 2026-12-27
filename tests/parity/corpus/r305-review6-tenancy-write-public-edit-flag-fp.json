@@ -5,9 +5,10 @@
   "description": "R3-05 sixth review: the reason the JUDGE-C-PUBLIC write-mode read-audience strip was withdrawn (pmr-b0d32e6c9335). The tenant-A page record carries `visibility: \"public\"` beside an open-write flag `public_edit: true`: anyone may edit the page. An open-write flag alone never vetoes, so on the write path only the read-audience pair beside it keeps this rejected; any write-mode strip of that pair confirms an open-collaboration overwrite. The tenant-B member updates the page with an attacker-minted mutation canary; the anonymous update is denied (login required). tenancy_canary rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,4 +1,4 @@
 {
   "id": "r305-bh95-review2-fp-tenancy-attacker-feed-straddles-probe",
-  "signature": "tenancy_canary/baseline_object_in_attacker_collection"
+  "signature": "authz_effect/effect_policy_open"
 }

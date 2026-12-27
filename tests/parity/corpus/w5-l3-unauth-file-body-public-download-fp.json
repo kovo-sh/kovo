@@ -5,8 +5,9 @@
   "description": "W5-L3-UNAUTH-FILE-BODY-ID rejecting FP pin: same upload-anchored file download, but the authenticated tenant-b member is served the canary bytes (200) instead of being refused. Without a non-owner 403 the object is public by design, so the file-body anchor binding never applies and CWE-306 rejects (invalid_tenant_attribution).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

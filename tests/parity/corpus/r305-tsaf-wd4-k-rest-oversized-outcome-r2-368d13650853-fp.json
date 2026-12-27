@@ -5,10 +5,10 @@
   "description": "The cross-tenant read is refused in a 200 envelope whose prose names the item. The JSON body starts with a byte order mark and a notes member takes it past the host parse ceiling, so only its raw text is recorded. A reply the host did not read credits no served record, so the refused read never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
       "src/server/protocol/codecs/rest.ts",
       "src/server/protocol/wire-error.ts",
-      "src/server/protocol/wire-outcome.ts"
+      "src/server/protocol/wire-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

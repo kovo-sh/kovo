@@ -5,8 +5,9 @@
   "description": "R3-05 review near-miss (omission arm): principal_b creates a numeric-id record (42) carrying the host-minted canary plus owner-supplied fields the setup echo serves back. principal_a POSTs the record's duplicate endpoint and receives a NEW object (43, adjacent numeral, re-keyed under uuid) that copies the shared fields (canary included) but drops an owner field the owner's own response view served and keeps a nested config. The only denied control is an anonymous 401. The derived view is a sanitized subset of the owner's setup body, so the verdict rejects (cross_tenant_read_sanitized_subset), never confirming cross_tenant_read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

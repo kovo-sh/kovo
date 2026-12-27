@@ -7,10 +7,10 @@
     "files": [
       "src/server/protocol/codecs/graphql.ts",
       "src/server/protocol/operation-ir.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
       "src/server/kernel/support/canonical-refusal.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

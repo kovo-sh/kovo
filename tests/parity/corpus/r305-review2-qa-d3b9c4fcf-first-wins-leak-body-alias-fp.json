@@ -5,8 +5,8 @@
   "description": "Independent R3-05 review pin for FIX-QA-D3B9C4FCF-DECODED-IDENTITY-KEYS across scripts/kernel-manifest.json, tenancy-canary.ts, tenancy-visibility.ts, and capability-lattice.ts. Pins four clean-twin FP bypass classes found on the branch: (1) first-wins repeated-key third-tenant canary leak bypassing conservationWitness refutation while an anonymous denial confirms; (2) case-colliding JSON body keys reordered across probe and denied controls on a body-addressed endpoint; (3) valueless flag query parameter folding onto empty-value parameter; and (4) key-normalization query parameter reorder (dot vs underscore). Also paired with capability-lattice pre-parsed case-colliding JSON and first-wins duplicate-key counter-cell evasion tests in tests/kernel-r305-decoded-identity-keys-review2.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/capability-lattice.ts"
     ],
     "classes": [

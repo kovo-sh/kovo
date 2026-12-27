@@ -6,9 +6,10 @@
   "covers": {
     "files": [
       "src/server/kernel/evidence-view/custody-view.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

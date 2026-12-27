@@ -17,12 +17,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
@@ -281,7 +279,6 @@ interface Pin {
     readonly fingerprints: Readonly<Record<string, string>>
     readonly hostOrder?: Readonly<Record<string, readonly [number, number]>>
     readonly priorRunGrants?: readonly string[]
-    readonly bindingLedger?: SealedHostBindingLedger
   }
 }
 const pinOf = (id: string): { readonly pin: Pin; readonly signature: string } => {
@@ -341,9 +338,6 @@ function pinVerdict(c: Pin, drop: readonly string[] = []): string {
     controlExchanges: [],
     transcript: ex.filter(x => x !== anchor && x !== probe && !prior.has(x.exchangeId)),
     priorRunGrants: ex.filter(x => prior.has(x.exchangeId)),
-    ...(cfg.bindingLedger
-      ? { }
-      : {}),
   })
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }

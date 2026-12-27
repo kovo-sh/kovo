@@ -8,7 +8,7 @@
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/fact-graph/types.ts",
       "src/server/kernel/authz/wire-rbac-core.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/support/clean-wire-refusal.ts",
       "src/server/kernel/support/declared-policy-binding.ts"
     ],

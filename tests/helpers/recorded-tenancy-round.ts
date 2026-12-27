@@ -17,6 +17,7 @@ import { rejectVerdict } from '../../src/server/kernel/support/tenancy-verdict.t
 import { isAnonExchange } from '../../src/server/kernel/support/tenant-identity.ts'
 import { EFFECT_POLICY_OPEN } from '../../src/server/core/ports/reject-reason-codes.ts'
 import { buildAuthzEffectInput } from '../../src/server/verify/coding-prove/projector/authz-effect-input.ts'
+import { exchangeIsPostRedirectGet } from '../../src/server/kernel/support/typed-outcome.ts'
 import { isHttp2xx } from '../../src/server/verify/coding-prove/prove-request-targets.ts'
 import { sealRecordedRound } from './recorded-role-round.ts'
 
@@ -54,7 +55,8 @@ function judgeOnEffectCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   })
   if (build.kind !== 'input') {
     // The standing settlement (`prove-tenancy-standing.ts`): a probe the target never served leaves no policy open.
-    const code = isHttp2xx(probe.status) ? EFFECT_POLICY_OPEN : 'probe_not_ok_or_empty_data'
+    const isServed = isHttp2xx(probe.status) || (mode !== 'read' && exchangeIsPostRedirectGet(probe))
+    const code = isServed ? EFFECT_POLICY_OPEN : 'probe_not_ok_or_empty_data'
     return rejected(code, build.reason)
   }
   const settled = settleAuthzEffect(build.input)
@@ -65,8 +67,10 @@ function judgeOnEffectCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     : rejected(verdict.rejectedBy ?? 'unnamed_refusal', verdict.reason)
 }
 
+/** The round claims an anonymous read, the one tenancy claim the kernel still judges by itself. */
+export const isAnonymousReadRound = (input: TenancyCanaryInput): boolean =>
+  input?.mode === 'read' && !!input.probeExchange && isAnonExchange(input.probeExchange)
+
 export function judgeRecordedTenancy(input: TenancyCanaryInput): TenancyCanaryVerdict {
-  const isAnonymousRead =
-    input?.mode === 'read' && !!input.probeExchange && isAnonExchange(input.probeExchange)
-  return isAnonymousRead ? evaluateAnonymousPrivateRead(input) : judgeOnEffectCore(input)
+  return isAnonymousReadRound(input) ? evaluateAnonymousPrivateRead(input) : judgeOnEffectCore(input)
 }

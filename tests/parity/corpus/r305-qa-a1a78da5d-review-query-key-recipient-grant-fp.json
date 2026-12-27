@@ -5,8 +5,8 @@
   "description": "R3-05 independent review of QA-A1A78DA5D n1 (rejecting FP) on tenancy-prior-grant-scope.ts grantLeaves. The n1 fix made a recipient-shaped JSON object key unenumerable, beside form keys, but the request-target QUERY keys were still never inspected: an owner-tenant invite on doc 20 whose JSON body names one witnessed non-prober mailbox as a value and whose query names a recipient only as a key (the prober's own mailbox in a bracket key, or a numeric principal id) with an identifier-free role value read as addressed elsewhere (exempt), so the cross-tenant write on doc 20 stayed confirmed. Query keys now share the per-plane form-key rule (veto). scopePins run in tests/kernel-grant-debit-visibility-soundness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
       "src/server/kernel/receipts/proof-receipt-2.ts"
     ],
     "classes": [

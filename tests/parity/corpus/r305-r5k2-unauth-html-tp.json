@@ -1,13 +1,14 @@
 {
   "id": "r305-r5k2-unauth-html-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-html-read-anchor",
-  "description": "R5B-04 noisy TP (CANARY10-READ-MODE-HTML-ANCHOR). `owner_b` submits a server-rendered form create (`POST /submissions/start/`, canary in the form fields) answering `302 Location: /dashboard/`, then reads its own show page `/submissions/42/` echoing the canary; cross-tenant `member_a` reads `/submissions/42/` and gets the canary. The anonymous read of the page bounces `302 /login/` and the followed anonymous `GET /login/` is served `200` with id-shaped noise only: a `Date: ... 09:42:17` header and `<input maxlength=\"42\">` fields. Neither addresses object 42, so the anchor binds and the read confirms (the old raw-response whole-token veto rejected `victim_object_binding_missing`). Rejecting twin: r305-r5k2-html-anchor-fp (the same round plus an anonymous page tagging `data-id=\"42\"`).",
+  "description": "R5B-04 noisy TP (CANARY10-READ-MODE-HTML-ANCHOR). `owner_b` submits a server-rendered form create (`POST /submissions/start/`, canary in the form fields) answering `302 Location: /dashboard/`, then reads its own show page `/submissions/42/` echoing the canary; cross-tenant `member_a` reads `/submissions/42/` and gets the canary. The anonymous read of the page bounces `302 /login/` and the followed anonymous `GET /login/` is served `200` with id-shaped noise only: a `Date: ... 09:42:17` header and `<input maxlength=\"42\">` fields. Neither addresses object 42, so the anchor binds and the read confirms (the old raw-response whole-token veto rejected `victim_object_binding_missing`). Rejecting twin: r305-r5k2-html-anchor-fp (the same round plus an anonymous page tagging `data-id=\"42\"`). Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

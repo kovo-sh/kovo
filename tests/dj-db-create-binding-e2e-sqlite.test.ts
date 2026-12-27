@@ -132,16 +132,6 @@ const itemLogSeed = (collide: boolean): string => `
   INSERT INTO activity (id, member_id, body) VALUES (${collide ? 2 : 6}, 6, 'seeded');
   INSERT INTO audit_log (id, actor_id, body) VALUES (6, 103, 'seeded');`
 
-/** Every sealed `db_create_span` of an input (entries and refusals alike), as the binding ledger carries it. */
-const dbSpansOf = (input: TenancyCanaryInput): unknown[] => [
-  ...(input.bindingLedger?.entries ?? []).flatMap(e =>
-    e.observation.kind === 'db_create_span' ? [e.observation.span] : [],
-  ),
-  ...(input.bindingLedger?.refusals ?? []).flatMap(x =>
-    x.claim.kind === 'db_create_span' ? [x.claim.span] : [],
-  ),
-]
-
 describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (true positives)', () => {
 
   it('TP-1 is non-vacuous: with no lab DB the same write binds no victim object', async t => {

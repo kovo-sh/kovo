@@ -5,8 +5,8 @@
   "description": "R3-05 independent review negative control for the PRG create id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-prg-mention.ts` `extractVerifiedFormTextLeaves` / `wireEnvelopeLeaves`). The victim create `POST /notes/add/` declares `multipart/form-data` and is recorded as its wire envelope: a text `title` part carrying the canary and a second text part whose quoted `name` parameter spells the location id with an RFC 9110 quoted-pair inside it, so the raw head carries no whole id token while a quoted-string parser reads the id. It answers `302 Location` to that id, the owner reads the show page twice, anonymous reads are refused and tenant-B is served the canary. The part head is now also read with quoted-pairs unescaped, so the client-supplied id is no fresh owner mint and the canary rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-controls.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

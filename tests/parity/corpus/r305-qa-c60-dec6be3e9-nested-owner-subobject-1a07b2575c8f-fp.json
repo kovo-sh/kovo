@@ -5,8 +5,8 @@
   "description": "P0 kernel-r305-qa-c60-dec6be3e9-78ecb3164086 (parent_mint, servedRecordsAttested): the owner mints list P (sending only its name, served back exactly) and creates a canary item inside P; the item create's served record (holding P as its list_id) nests an unrelated sub-object (meta.layout = grid) the owner never sent. The cross-tenant probe of P is served the canary item record declaring layout = grid at its own top level, a declaration no owner record carried at that path. Keying every subtree leaf by its nearest key only, on the attesting side too, let the nested meta pair attest the top-level declaration, so the earlier owner parent mint still promoted the list as a private victim object (confirmed before the fix). A served pair is now attested only by a pair the owner sent or a direct pair of an owner record of P (by key), or by a leaf an owner record of P was served at the same JSON path, so the promotion is refused (probe_target_object_mismatch, as before the c60-dec6be3e92 landing). Confirming clean twins (the nested pair echoed at its own path; a child record embedded in the parent record) live in tests/object-binding-parent-guards-path-qualified.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-parent-guards.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

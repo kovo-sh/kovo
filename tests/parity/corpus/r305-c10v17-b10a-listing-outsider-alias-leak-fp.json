@@ -5,8 +5,8 @@
   "description": "FIX-C10V17-P0-4B R3-05 rejecting bypass variant of B10a nested-FK listing binding. The victim create returns its record (`id` 41) and a single unique server-minted `<noun>_id` FK (`media_id`), and the tenant-B cross-tenant HTML listing probe addresses that FK as an exact path segment beside a named third-tenant (tenant-C) 403 denial and an anon 401 control. A fourth authenticated outsider tenant (tenant-D) fetches a case-variant path alias of the same listing and receives the victim canary, proving an all-authenticated audience even though tenant-C was denied. Folding `b10a_listing` into `seedCollection` previously turned off `conservationWitness` (`crossTenantExactRead: false`), skipping the `audienceLeak` alias sweep while `outsiderServedListing` missed path-alias and encoded-canary leaks. Keeping the conservation refutation sweep enabled (without granting conservation credit) refutes the case as `victim_anchor_public_or_shared` while the clean twin without the outsider alias leak still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

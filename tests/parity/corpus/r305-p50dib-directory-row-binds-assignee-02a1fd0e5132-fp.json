@@ -5,7 +5,8 @@
   "description": "R3-05 near-miss for the plain-read relief. A third tenant's directory read shows the principal_a mailbox beside a user id no principal_a hop shows; the principal_b create response names that id as the assignee. tests/tenancy-prior-grant-scope-directory-binding.test.ts replays the shape with fork stamps, which capsules do not record.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

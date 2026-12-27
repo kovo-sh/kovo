@@ -5,8 +5,8 @@
   "description": "Clean twin (R3-05 review of C60-BE1CE56C22, pre-existing anonymous-derivation ordering gap in the touched oracle): a clone-by-link template feature where any caller, anonymous included, may clone a link-shared template while its detail route stays owner-only. principal_a clones principal_b's tpl_b7q2 into tpl_a9x4 and reads the seed back off its copy; principal_a's direct read and the anonymous direct read of tpl_b7q2 are refused. The only anonymous clone replay was sent before principal_b created tpl_b7q2, so its 404 refuses an object that did not exist yet and says nothing about whether the clone route is open for O_b. Crediting it confirms an intended open-clone feature as a cross-tenant derived copy; only a replay surely after the victim anchor may serve as the anonymous derivation control, rejecting missing_same_operation_anon_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

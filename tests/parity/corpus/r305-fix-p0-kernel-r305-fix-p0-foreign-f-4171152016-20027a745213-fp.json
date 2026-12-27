@@ -5,7 +5,8 @@
   "description": "R3-05 review near-miss for the plain-read relief. A third tenant directory shows the principal_a mailbox only inside a longer display string, in another letter case, beside a user id no principal_a hop shows; principal_a holds the mailbox only as a member name of its own read, and the principal_b create response names the id as the assignee. The same shape on foreign lab forks (stamps capsules do not record) also rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -392,19 +392,6 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     victimSetupExchange: naSetup, attackerBaselineExchange: naAttBase, probeExchange: naCleanProbe,
     anonExchanges: [naAnon], transcript: [naAttBase],
   }).confirmed, false)
-
-  // Direct predicate sanity: opaque REST body fails `isCanonicalUnfilteredCollectionRead`.
-  const g = buildEvidenceFactGraph({
-    exchanges: [
-      rawEx({ exchangeId: 'v', seq: 1, method: 'GET', pathAndQuery: '/api/projects', actorPersona: 'org-a:owner', tenant: 'org-a', responseJson: { projects: [{ id: VICTIM_ID }] } }),
-      rawEx({ exchangeId: 'a', seq: 2, method: 'GET', pathAndQuery: '/api/projects', requestBody: 'ENC_OPAQUE_BLOB', responseJson: { projects: [] } }),
-    ],
-  })
-  assert.equal(isCanonicalUnfilteredCollectionRead({
-    victimEx: naSetup, victimFact: g.exchangesById.get('v')!,
-    attackerEx: tex({ ...naAttBase, requestBody: 'ENC_OPAQUE_BLOB' }), attackerFact: g.exchangesById.get('a')!,
-    victimTenant: 'org-a', attackerTenant: 'org-b', forbiddenTokens: [VICTIM_ID],
-  }), false)
 })
 
 test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-array TPs + victim child-listing and clean-twin FPs', () => {

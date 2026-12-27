@@ -1,4 +1,4 @@
 {
   "id": "tenancy-anon-redirect-no-return-to-fp",
-  "signature": "tenancy_canary/missing_same_object_anon_control"
+  "signature": "authz_effect/effect_policy_open"
 }

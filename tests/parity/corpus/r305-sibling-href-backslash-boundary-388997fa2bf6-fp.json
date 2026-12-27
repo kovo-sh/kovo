@@ -5,9 +5,10 @@
   "description": "Bypass variant of wave2c-location-sibling-prior-member-fp (R3-05 post-merge P0 on the context-free decoder): before the create, the owner's page `/en/123/` links `&#x2f;en&#x2f;123&#x2f;lead&#x2f;3\\x41change&#x2f;`. The browser decodes the HTML numeric references and its URL parser reads the backslash as a path separator, so the link lands on the member `/en/123/lead/3/x41change/`. A single context-free decode that also applies the script escape `\\x41` reads `/en/123/lead/3Achange/` and drops the veto; reading every escape grammar keeps it, so the `302 Location: /en/123/lead/3/change/` of `POST /en/123/lead/add/` names a pre-existing member: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

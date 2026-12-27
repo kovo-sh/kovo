@@ -5,8 +5,9 @@
   "description": "C10V3-RC3 seam A rejecting pin. Read mode over a bare JSON create. The owner (tenant-a) creates `POST /api/savingsaccounts {externalId: <canary>}`, which answers a non-echoing `{officeId: 3, clientId: 1, resourceId: 8, entityId: 9}`: two generic primary keys DISAGREE, so the body names no single created object. The owner reads `/api/savingsaccounts/8` back on the create's credential lineage (record 8 holds the canary) and the cross-tenant probe reads the same `/api/savingsaccounts/8`. Disagreeing generic ids bind nothing, so the oracle rejects with `victim_object_binding_missing`. The twin `{officeId: 3, clientId: 1, savingsId: 8, resourceId: 8, gsimId: 0}` confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

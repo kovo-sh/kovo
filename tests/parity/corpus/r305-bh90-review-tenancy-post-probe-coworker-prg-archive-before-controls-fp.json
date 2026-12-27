@@ -5,10 +5,11 @@
   "description": "R3-05 review of BH90 (bypass variant). The tenant-B member reads the tenant-A note and gets it back. A different tenant-A persona (an admin, not the note's owner) then archives the note through a body-addressed form endpoint that answers 303 (post/redirect/get: the archive may have committed, but the response is neither 2xx nor addressed by path). Only afterwards do the anonymous control and a named third-tenant control read the same note and get 404. Both controls witness the post-archive state, not the state the probe saw, so neither may count as proof the note was private. Exercises the owner-tenant (any persona) clause, the commit-uncertain 3xx clause and the body-addressed exact-target clause together, across both the boundary-witness anon pool and the denied-control pool. Pre-fix this confirmed through the anonymous control; it must reject with `missing_same_object_anon_control`. Clean twin: the archive lands strictly after both controls and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/support/host-window.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

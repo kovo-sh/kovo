@@ -5,10 +5,11 @@
   "description": "A non-JSON victim create (`POST /api/posts`, `303`, empty body) Post-Redirect-Gets to `Location: /api/posts/recent`, a static collection view, not the created object. `recent` is a single never-reflected, never-seen child segment, so it currently binds as the victim object id and the probe `GET /api/posts/recent` (a design-global feed listing every tenant's posts) confirms. The feed's records carry their own ids (`p_...`), none equal to the Location segment, so the canary is never bound to an object whose id is the Location id; the oracle must reject with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

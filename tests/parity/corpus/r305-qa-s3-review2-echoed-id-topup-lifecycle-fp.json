@@ -7,8 +7,8 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/identity-binding.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
       "src/server/kernel/receipts/composite-terminal-2.ts",
       "src/server/kernel/receipts/composite-terminal-3.ts",
       "src/server/kernel/support/hydrate-4.ts"

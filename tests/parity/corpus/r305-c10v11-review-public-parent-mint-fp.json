@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review bypass variant for C10V11-P1-PARENT-FK-ANCHOR-BINDING: the victim's earlier parent create returns parent `P` with server-defaulted public/shared visibility attributes, while the subsequent child-create anchor omits parent visibility metadata and the anonymous control receives 401 on an auth-required API. Because the parent mint response declares `P` public/shared, `roundParentMinted` must refuse to bind `P` and the cross-tenant read probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

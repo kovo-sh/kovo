@@ -5,8 +5,8 @@
   "description": "C62-AUDIT-MIDTIER-SOUNDNESS (R3-05 rejecting FP pin). Two `editor` members of one tenant. editor_b is denied `GET /api/pages/:id` (403, exact object) and then edits editor_a's page with `PUT /api/pages/:id`. The only owner read between the denial and the edit is a 200 REST error envelope (session-expired login shell, codec outcome `denied`): no proof the owner's session and the object stayed live after the denial, so the 403 may be an auth-plane churn window refusing every principal. The mid-tier monotone denial witness has no owner `alive` leg and must reject with `missing_peer_isolation_denial_witness`. Twins (owner readback serving the page confirms; stale-generation witness / contrast / alive and markup login shells reject): tests/kernel-c62-audit-midtier-soundness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-midtier.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

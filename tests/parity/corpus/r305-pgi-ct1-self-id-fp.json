@@ -6,7 +6,8 @@
   "description": "PGI Wave 0 clean-twin checklist row 1 (self-ID attestation). The probe actor is the tenant-b owner that created the record, so the read crosses no tenant boundary and must reject. The twin re-pointing the probe at the tenant-a member confirms (non-vacuous).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

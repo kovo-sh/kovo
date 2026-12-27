@@ -5,11 +5,12 @@
   "description": "BH49 peer-isolation baseline object binding. Two equal-tier members of tenant A. The victim creates task 88213 with a fresh canary in team-shared project 4410. The peer's baseline lists the tasks of the peer's own project 7731, which trivially omits the victim task; project 4410 is never listed by the peer. Numeric ids collapse to `:id`, so the template-only parent match accepted the sibling collection and the anonymous 401 on the task confirmed a horizontal peer IDOR on a team-shared object. The baseline must be the probe's own concrete parent collection (as `assessUnauthPrivateWitness` already requires), so this rejects with `missing_attacker_baseline_control`. Clean twin: the peer's baseline lists project 4410's tasks (omitting 88213) and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/support/tenancy-wire-primitives.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-wire-primitives.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

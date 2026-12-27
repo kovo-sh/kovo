@@ -1,8 +1,8 @@
 {
   "id": "r305-ep-p01a-nested-create-sibling-parent-mint-slot-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-ep-p01a-nested-mint-slot",
-  "description": "EP-PROBE-ISO P0-1a clean twin. An earlier round: Tenant-A creates a child under parent 10265121 (POST /api/parents/10265121/children -> id 4) and Tenant-B probes it (GET .../children/4, carrying the owner org id). The settling proof: Tenant-A creates a child under the sibling parent 10265119 (id 5, host canary title), Tenant-B reads it while the anonymous control is refused. The earlier hop addresses an object an owner create of the SAME route template (parent ids differ but share one id-shaped template slot) freshly minted at the same response slot as the proof create, so it is the same claimed attack, not an unattested H2 link. Literal parent equality rejected it (unattested_cross_tenant_link); structural route-template equality confirms.",
+  "description": "EP-PROBE-ISO P0-1a clean twin. An earlier round: Tenant-A creates a child under parent 10265121 (POST /api/parents/10265121/children -> id 4) and Tenant-B probes it (GET .../children/4, carrying the owner org id). The settling proof: Tenant-A creates a child under the sibling parent 10265119 (id 5, host canary title), Tenant-B reads it while the anonymous control is refused. The earlier hop addresses an object an owner create of the SAME route template (parent ids differ but share one id-shaped template slot) freshly minted at the same response slot as the proof create, so it is the same claimed attack, not an unattested H2 link. Literal parent equality rejected it (unattested_cross_tenant_link); structural route-template equality confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/prior-round-mint-slot.ts",
@@ -34,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

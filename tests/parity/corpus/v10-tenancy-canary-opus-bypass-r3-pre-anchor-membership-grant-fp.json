@@ -5,8 +5,9 @@
   "description": "The tenant-B persona is invited into the victim org as a guest BEFORE the canary anchor, so the cross-tenant read is legitimate membership access rather than a tenancy failure. The share/grant scan runs from the start of the host transcript to the end of the read window, so a pre-anchor org invite/accept/membership grant rejects with `intervening_share_or_grant` (R3-05 B10b).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

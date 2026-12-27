@@ -5,9 +5,10 @@
   "description": "C69-SIGNOFF-H1 rejecting FP pin (tenancy_canary delete, I3): the tenant-a owner's before-read reports a server-set `isPublic: true`. Before the probe, an anonymous DELETE is denied (401) and a tenant-c outsider's DELETE that differs from tenant-b's probe only by an `x-team-id` header is denied (403); tenant-b never sends a self-control. H1 lets the self-denied differential refute reported booleans in write and delete modes, but only the prober's own denial on its own request plane says the object was not open to it: an outsider's denial never credits. Must reject with victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

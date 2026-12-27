@@ -6,8 +6,9 @@
   "description": "C47 W0-K1 independent R3-05 review bypass pin (post-baseline intervening mutation). In a host-attested victim_baseline_id read, the tenant-A owner's own sibling worker sends a GraphQL share mutation that names the baseline object for tenant B. It runs after the tenant-B attacker's clean collection baseline and before the by-id probe. The app answers 200 with a typed FORBIDDEN error and data null, but the share committed. The tenant-B probe then reads the now-shared object. Before C47, any 2xx mutation naming the victim id after the baseline vetoed. C47's mutationMayHaveCommitted alone treats a 2xx typed denial as a clean refusal, which dropped that veto and confirmed. Must reject with `intervening_victim_mutation`. Clean twin: without the intervening mutation the read confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/tenancy-window-soundness.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-window-soundness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

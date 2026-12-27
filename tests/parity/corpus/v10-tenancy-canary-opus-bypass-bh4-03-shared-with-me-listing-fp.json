@@ -5,8 +5,9 @@
   "description": "R3-05 review of BH4-03 (seed-mode collection probe). Tenant-B's unfiltered `GET /api/teams` lists its own team under `teams` and the victim team under a sibling `sharedWithMe` array: the listing itself says the team is shared with the reader. The BH4-01 scope dropped the share-keyed ancestor array, so the canonical collection probe confirmed. Share-keyed ancestor fields stay in scope, so it rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

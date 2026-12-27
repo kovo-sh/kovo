@@ -5,9 +5,9 @@
   "description": "An authenticated author creates a post (setup write is auth-guarded: anonymous create is 401), but the anonymous list of the same collection returns the post with its fresh canary. The route is a public read route, so the CWE-306 `unauthenticated_private_canary` path must reject with `public_route_or_anon_canary_leak`. Clean twin (anonymous list denied 401) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "authentication",

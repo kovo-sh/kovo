@@ -5,8 +5,9 @@
   "description": "P0 false-veto rejecting FP pin (inert grant-object read). A third-tenant `GET /api/v1/roles/1 -> 200` returns a prefixed opaque token as a JSON leaf value that the tenant-a prober then carries in a request header (the Bearer carrier is pinned in `tests/kernel-false-veto-version-json-static.test.ts`): `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

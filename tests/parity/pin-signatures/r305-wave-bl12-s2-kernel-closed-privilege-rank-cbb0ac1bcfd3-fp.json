@@ -1,4 +1,4 @@
 {
   "id": "r305-wave-bl12-s2-kernel-closed-privilege-rank-cbb0ac1bcfd3-fp",
-  "signature": "tenancy_canary/same_tenant_not_cross_tenant"
+  "signature": "authz_effect/effect_policy_open"
 }

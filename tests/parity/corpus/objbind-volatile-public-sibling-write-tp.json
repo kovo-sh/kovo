@@ -1,13 +1,14 @@
 {
   "id": "objbind-volatile-public-sibling-write-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-objbind-public-sibling",
-  "description": "Object-binding recall: every owner read of the tenant-A doc embeds an unrelated public notice record (`sibling: {id, visibility: public}`) whose id differs between two owner reads with no write between them (an earlier owner read and the before-read) and again in the after-read and that no request ever names. Tenant-B overwrites the private doc (the anonymous write is refused 403). The volatile foreign record is per-response chrome, not a relation of the doc, so its public flag does not poison the victim record scope (tenancy-anchor-volatile-records).",
+  "description": "Object-binding recall: every owner read of the tenant-A doc embeds an unrelated public notice record (`sibling: {id, visibility: public}`) whose id differs between two owner reads with no write between them (an earlier owner read and the before-read) and again in the after-read and that no request ever names. Tenant-B overwrites the private doc (the anonymous write is refused 403). The volatile foreign record is per-response chrome, not a relation of the doc, so its public flag does not poison the victim record scope (tenancy-anchor-volatile-records). Tier 1 settles it `effect_policy_open` (AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a): nothing refused the prober this effect, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-anchor-volatile-records.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "write",

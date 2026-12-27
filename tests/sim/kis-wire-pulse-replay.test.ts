@@ -270,31 +270,6 @@ const prgCreate = (location: string) =>
     headerCustody: { locationCount: 1, headerTruncated: false },
   })
 
-const crossTenantWrite = recorded({
-  exchangeId: 'p',
-  seq: 2,
-  method: 'POST',
-  pathAndQuery: MOUNT_VIEW,
-  requestBody: 'title=overwritten',
-  actorPersona: 'org_b',
-  actorTenant: 'tenant-b',
-  credentialFingerprint: 'fp-b',
-  roleTag: 'probe',
-})
-
-const unboundOwnerFacts = (anchor: RecordedProveExchange) =>
-  tenancyRejectFactsOf(
-    [anchor, crossTenantWrite],
-    {
-      rejectedBy: 'victim_object_binding_missing',
-      citations: undefined,
-      victimSetup: anchor,
-      probe: crossTenantWrite,
-      victimTenant: 'tenant-a',
-    },
-    CANARY,
-    () => null,
-  )
 
 describe('pulse replay b: PRG next= redirect + leaf small-int id under a numeric mount prefix', () => {
   it('the created Location names the leaf object 5, never the mount prefix 123', () => {
@@ -306,20 +281,11 @@ describe('pulse replay b: PRG next= redirect + leaf small-int id under a numeric
       'view-snapshot',
       '5',
     ])
-    const facts = unboundOwnerFacts(anchor)
-    assert.equal(facts?.kind, 'denied_read_pair_gap', JSON.stringify(facts))
-    assert.ok(facts.kind === 'denied_read_pair_gap')
-    assert.equal(facts.smallIntId, '5')
-    assert.notEqual(facts.smallIntId, '123')
-    // The next move reads the created object itself (the host's resolved `Location` path), never the save form.
-    assert.equal(facts.ownerGetUrl, '/en/123/analytics/view-snapshot/5')
   })
 
   it('a login-sink 302 echoing the client next= never names a created object (no id invented)', () => {
     const login = prgCreate(`/accounts/login/?next=${MOUNT_VIEW}`)
     assert.equal(createdLocationDocument(login), null)
-    const facts = unboundOwnerFacts(login)
-    assert.ok(facts !== null && facts.kind !== 'denied_read_pair_gap', JSON.stringify(facts))
   })
 })
 

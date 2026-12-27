@@ -5,8 +5,9 @@
   "description": "FIX-C10V16-P0-4 R3-05 independent review rejecting bypass pin. Treating raw `%XX` escapes as separators in `toks()` must not blind the veto when a victim response carries a redirect-wrapped double-encoded share capability (e.g. a login/SSO `next=` link carrying `%252D`-encoded share token `ab%252D9f3c2d1e`) and the second tenant redeems the single-encoded share token (`?token=ab%2D9f3c2d1e`) on a cross-tenant read (200, victim canary) while an anonymous replay is 401. Single-pass `pctDecode` left only the hex-glued fragment `2d9f3c2d1e` on the victim side while the separator fix removed `2d9f3c2d1e` on the single-encoded redeemer side, flipping a `main` reject into a false confirmation; bounded iterative percent-decoding (`pctSteps`) restores the decoded handle on both sides so the read rejects with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

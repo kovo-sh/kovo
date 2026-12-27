@@ -180,7 +180,7 @@ describe('authz facade witness (Tier 1 Proven)', () => {
   it('binds all 5 authz / RLS facades', () => {
     const kernel = createKernel()
     for (const name of [
-      'evaluateTenancyCanary',
+      'evaluateAnonymousPrivateRead',
       'evaluateSelfRoleGrant',
       'evaluateResourceScopedRbac',
       'evaluateSameTenantRefusedThenDone',

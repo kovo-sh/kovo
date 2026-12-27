@@ -5,8 +5,9 @@
   "description": "WAVE5-L2 rejecting pin (prgQueryPkBound): clean twin of wave5-l2-prg-query-small-int-third-tenant-denied-tp where the tenant-c member is SERVED the exact /memos/new/?content_type=57&object_id=3 target instead of refused. A query value equal to the server-minted small-int PRG id never binds on its own (a shared filter, list or page number may coincide); without a pk-specific third-tenant refusal the read must stay rejected (victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,7 +5,8 @@
   "description": "R3-05 independent review pin for COHORT-B-N1-CLIPPED-JSON-KEYS. The principal_b owner creates a document, then reads a paged account list whose recorded JSON body was clipped at 8,192 B (unparseable). One list row carries a string VALUE that is itself a serialized JSON document (an event payload) whose only object key is an opaque share token. The principal_a member submits that token as a JSON body KEY (the key-only redeemer plane) to an opaque route (200), then reads the principal_b document by id. Only keys of the clipped OUTER document are schema: everything inside a string value, including text that looks like a nested key, is principal_b-issued value data and must still veto with `intervening_share_or_grant`. A prefix reader that re-parses serialized JSON inside values, or mis-tracks escaped quotes as string boundaries, would drop the token and flip this to confirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

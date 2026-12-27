@@ -1,11 +1,12 @@
 {
   "id": "r305-c60-handle-veto-complete-body-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-handle-veto-complete-body",
-  "description": "C60-1FILE-HANDLE-VETO clean twin of `r305-c60-handle-veto-lossy-body-fp`: the roster export is complete (its `Content-Length` matches the captured body) and issues no invite code, so the code principal_a submits is its own and the cross-tenant read of the principal_b document confirms on both the pre-C60 and the sealed veto.",
+  "description": "C60-1FILE-HANDLE-VETO clean twin of `r305-c60-handle-veto-lossy-body-fp`: the roster export is complete (its `Content-Length` matches the captured body) and issues no invite code, so the code principal_a submits is its own and the cross-tenant read of the principal_b document confirms on both the pre-C60 and the sealed veto. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -33,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

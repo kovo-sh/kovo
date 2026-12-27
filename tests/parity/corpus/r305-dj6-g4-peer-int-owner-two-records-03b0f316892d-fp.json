@@ -6,9 +6,7 @@
   "description": "Post-merge R3-05 P0 rejecting twin of r305-dj6-g4-peer-int-write-tp. Identical peer write, but peer_a's own after-read of /kit/items/4217 serves two records holding the integer: peer_a's own record with its seed canary intact, and peer_b's own same-id record carrying the mutation canary. peer_a's record never changed, so the write landed on the prober's own same-id object. The owner exemption of leg (d) covers only owner reads in which one record alone shows the integer (`soleRecordShows`), so the two-record owner read still fires leg (d) (`baseline_object_in_attacker_collection`).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/support/object-binding-graph.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

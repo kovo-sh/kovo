@@ -6,7 +6,8 @@
   "description": "PGI Wave 0 Scenario 4 (HTML invite, text-node). A sibling worker's tenant-b owner shares the timesheet (`POST /api/timesheets/<id>/share`), whose 200 text/html page carries the invite code `inv_8k2p9q` only in a `<p>` text node (no attribute, no JSON envelope). The tenant-a member redeems it on a body-only GET (`GET /invites/inv_8k2p9q/accept -> 200 {status:accepted}`, no cookie, no redirect) and then reads the timesheet. The read was entitled by the redeemed invite: it must reject with `intervening_share_or_grant` on W0 and after W2. Dropping the share and the redemption confirms (non-vacuous).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,9 +5,10 @@
   "description": "R3-05 rejecting bypass twin of objbind-prg-mount-scope-collection-show-read-tp: the anonymous 302 return-to control carries an extra non-credential request header the authenticated probe never sent, so the redirect does not isolate the absence of credentials.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

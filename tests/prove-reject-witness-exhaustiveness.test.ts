@@ -36,7 +36,6 @@ const KINDS = {
   private_read_custody_gap: true,
   public_veto: true,
   seed_custody_fact: true,
-  denied_read_pair_gap: true,
   stored_render_gap: true,
   stored_twin_parity_drift: true,
   false_arm_response: true,
@@ -127,20 +126,6 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         missingLeg: 'db_plant_custody',
         remedy: 'create_fresh_object_in_round',
         tier2JudgedEligible: true,
-      }
-    case 'denied_read_pair_gap':
-      return {
-        kind,
-        rejectedBy: 'victim_object_binding_missing',
-        smallIntId: 'T7',
-        ownerGetUrl: 'T/items/7',
-        ownerReadStep: 2,
-        nextMove: {
-          kind: 'observe_denied_read_pair',
-          ownerExpect: '2xx',
-          proberExpect: '403_or_404',
-          order: 'before_write_probe',
-        },
       }
     case 'stored_render_gap':
       return {

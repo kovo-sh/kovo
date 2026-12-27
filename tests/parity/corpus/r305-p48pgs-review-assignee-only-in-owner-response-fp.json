@@ -5,7 +5,8 @@
   "description": "R3-05 review near-miss. principal_a posts an avatar whose file part the host only hashed; its own user id is shown only in a response header, never in a JSON leaf. The app assigns the new principal_b record to that id and shows it only in the create response, so the read is authorized. tests/tenancy-prior-grant-scope-foreign-fork-causal.test.ts replays it with fork stamps, which capsules do not record.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

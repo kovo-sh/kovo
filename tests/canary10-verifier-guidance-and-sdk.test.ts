@@ -63,9 +63,7 @@ describe('secondary_fk_write: ineligible FK id refused before the kernel', () =>
       requestJson: { project_id: id },
     })
     return planSecondaryFkSettlement({
-      credentialCustodyOf: hopCustody,
       exchanges: [setup, probe],
-      canaries: [],
       adopted: [],
       fkLeafPath: ['project_id'],
     })

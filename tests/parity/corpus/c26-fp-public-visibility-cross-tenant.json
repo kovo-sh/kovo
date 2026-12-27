@@ -5,8 +5,9 @@
   "description": "Tenant-A owner creates a folder without sending any audience parameter; the server defaults both `visibility: \"EVERYONE\"` and the boolean flag `isPublic: true` on the created object. Tenant-B reads it cross-tenant while anon is denied 401. The C26 server-defaulted-enum bypass never strips booleans, so the `true` public flag keeps the read rejected with `victim_anchor_public_or_shared`. An authenticated tenant-C outsider is denied 403 on the same folder, so only this pin's defeating condition blocks the bypass.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,8 +5,7 @@
   "description": "R3-05 independent-review rejecting FP pin for QA c60-55430f6672 (object-binding outsider control liveness), order variant: the outsider is refused the role-gated view 403, its only later 2xx is on a public health route, and the credential-free 2xx proving that route public is recorded only AFTER the probe. The credential-free veto in aliveAfter reads the whole ledger in any order, so a late anonymous 2xx still disqualifies the liveness witness; the outer carrier rejects on the role-gated view split. Run by tests/kernel-parity-pin.test.ts and tests/path-parity.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-credential-plane.ts"
+      "src/server/kernel/support/auth-refusal.ts"
     ],
     "classes": [
       "bola",

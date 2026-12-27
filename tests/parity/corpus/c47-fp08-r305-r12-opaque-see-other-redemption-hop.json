@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 12 (C47-FP08-10 status-fold pin). The tenant-A owner's document read issues a login-required share code. The tenant-B member is first refused on `/api/docs/<id>` (403), then posts the code to a neutral continuation endpoint in the same round (`POST /api/onboarding/continue {\"ticket\":\"<code>\"}` -> 303 See Other to a generic landing path: no victim id, no cookie, no victim data, no echoed code). The member then reads `/api/docs/<id>` by id and receives the document while an anonymous read is 401. The hop's only redemption signal is an opaque 3xx success, so it is a redeemer hop only through the redirect arm of the TypedOutcome fold (`outcomeIsOk || outcomeIsRedirect`); dropping the redirect arm, or narrowing the band to 2xx, confirms the shared read as a cross-tenant read. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

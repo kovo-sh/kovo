@@ -27,9 +27,7 @@ const planReasonOf = (fk: ReturnType<typeof secondaryFkBindingsOf>): string => {
   if (fk.kind === 'rejected') return fk.reasonCode
   const plan = planSecondaryFkSettlement({
     exchanges: [],
-    canaries: [],
     ...fk,
-    credentialCustodyOf: hopCustody,
   })
   return 'probe' in plan ? 'planned' : plan.reasonCode
 }

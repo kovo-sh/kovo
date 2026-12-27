@@ -5,8 +5,8 @@
   "description": "QA-7D42-A (c60-fdcd666e57) R3-05 FP pin: between the anchor and the cross-tenant read, the victim owner's safe-read publish route answers 200 declaring a public audience beside a FORBIDDEN error member. A served refusal is no refusal: the audience it declares still legitimizes the read (intervening grant), and the causal tenancy_canary effect's tookGrantEffect gate now reads it in veto polarity (`sealedMayHaveLanded`, never the credit `served`), so the publish vetoes on every path.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts",
-      "src/server/kernel/fact-graph/predicates.ts"
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

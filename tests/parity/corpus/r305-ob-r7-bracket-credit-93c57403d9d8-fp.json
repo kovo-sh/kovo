@@ -5,9 +5,7 @@
   "description": "R3-05 independent review rejecting clean twin for the sealed creation bracket in credit polarity (`bracketCreditedId`). The tenant-a owner silently creates a note (`POST /notes`, canary in the body, `303 Location: /notes`), bracketed by two sealed owner reads of `/notes`; `L1` newly shows exactly ONE value, `77`, in the member slot of the mint's own collection, so the bracket truly mints note 77, which is assigned to tenant-B's user whose own user id is also 77. Tenant-B's benign read of its own profile (listing the notes assigned to it, canary included) is spelled with dot segments so that the request target LEXICALLY opens with the mint's collection and the minted id (`/notes/<id>/` then two parent segments then `users/<id>`), while the server's normalized route is another collection's slot. A probe-collection check that reads raw segments by prefix would bind the leading slot; the sealed address plane treats dot segments as an unmodeled envelope, so no scoped slot spells the key and the claim stays `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket-credit.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

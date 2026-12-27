@@ -5,8 +5,9 @@
   "description": "P0 false-veto rejecting FP pin (TENANCY-STATIC-HEURISTIC-FRESHNESS). Same short-id shape, but the heuristically fresh chunk embeds the host-minted victim canary: it points at the victim object, so it is no static hop and the carried bundle token keeps the veto: `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-static-media.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-static-media.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

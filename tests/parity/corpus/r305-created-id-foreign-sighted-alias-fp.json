@@ -5,10 +5,11 @@
   "description": "COHORT-B-N2 cross-surface alias clean twin. A server-rendered form create (`POST /partners/requests`, form fields carrying the victim canary) answers `302 Location: /partners/requests/42`; the owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary. The cross-tenant probe reads the alias route `/requests/42/cancelation/new` (same collection segment before the id, another static prefix) and its HTML echoes the canary. But before the probe the prober's own `GET /requests/` page linked `/requests/42/`: the id was sighted by a named non-owner tenant (a per-tenant id counter gives the prober its own object 42), so the alias route is not proven to address the owner's created object and `foreignSighting` vetoes the alias binding (`victim_object_binding_missing`). Without the prober listing the same transcript confirms (COHORT-B-N2-CROSS-SURFACE-ALIAS-PRG).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

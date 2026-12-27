@@ -5,7 +5,8 @@
   "description": "TENANCY-SIBLING-SLOT-WRITE review near-miss (independent R3-05 review of the lossless slot serializer). principal_b's two byte-identical creates return the id inside an array element of a nested envelope; each element's own `__proto__` member carries an app-issued kind code (2 on the round-1 create, 1 on the probed create). A slot serializer that rebuilds nested array elements by assignment drops the element's own `__proto__` member, so both creates read as one slot shape and the prober's run-wide PATCH of the round-1 id reads as vid's sibling. The kind codes differ between the mints, so the witness must fail closed at every nesting depth and the hop keeps redeeming: the probe rejects with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

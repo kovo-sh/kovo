@@ -1,14 +1,14 @@
 {
   "id": "int-key-plane-sfk-small-int-html-styling-decimal-only-tp",
-  "side": "tp",
+  "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "secondary-fk-small-int-response-plane",
-  "description": "Int-key response plane recall pin (`support/int-key-plane.ts`): a secondary-FK write names the victim team by its small SQL auto-increment id 3, minted in-run by the victim create. Before the probe a credential-free GET served one text/html page whose only `3` tokens are decimal numerals (3.5, 0.3, 99.3 in text and cells). A decimal is not the integer, so first sight never reads the id as public and the cross-tenant FK write MUST confirm. (Styling / class / <style> spellings are real sightings: see the *-ac3b8d0278a3-fp twins.)",
+  "description": "Int-key response plane recall pin (`support/int-key-plane.ts`): a secondary-FK write names the victim team by its small SQL auto-increment id 3, minted in-run by the victim create. Before the probe a credential-free GET served one text/html page whose only `3` tokens are decimal numerals (3.5, 0.3, 99.3 in text and cells). A decimal is not the integer, so first sight never reads the id as public and the cross-tenant FK write MUST confirm. (Styling / class / <style> spellings are real sightings: see the *-ac3b8d0278a3-fp twins.) Tier 1 settles it `effect_policy_open` (AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a): nothing refused the prober this effect, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/int-key-plane.ts",
       "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -36,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

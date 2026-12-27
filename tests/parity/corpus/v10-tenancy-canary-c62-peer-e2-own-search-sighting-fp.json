@@ -5,9 +5,10 @@
   "description": "C62 M3 (peer E2). Two equal-tier members of one tenant. The peer's own unfiltered folder list omits the victim's fresh folder, but the peer's own earlier activity read already returned it (canary and id). Main passed an empty attacker tenant for peers, so boundary-witness E2 never ran. `peerIsolation` must reject with persona-scoped E2 `attacker_already_entitled` (the victim persona's own reads never count). Clean twin (no peer activity read) confirms (tests/peer-soundness-and-created-binding.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

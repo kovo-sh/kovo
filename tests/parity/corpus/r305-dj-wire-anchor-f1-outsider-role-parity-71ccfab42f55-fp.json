@@ -5,9 +5,8 @@
   "description": "R3-05 rejecting FP pin (DJ-WIRE-ANCHOR F1, DRV002 outsider refutation role binding). Tenant-A owner creates an item sending only a title; the server reports unsent, recipient-free boolean audience flags (`is_restricted: false`, `private: false`) on a REST record echoing its own `url`. A credential-free read is refused (401) before and after the probe, and a tenant-C principal holding a LOWER host-attested role (viewer) than the tenant-B member prober is refused (403) on the probed route itself, with the same credentials alive (2xx) afterwards. The viewer refusal is its role's, never evidence that the prober's role is outside the record's audience (a member-wide audience reads alike on the wire), so liveOutsiderDenials credits no outsider witness and the read stays rejected with `victim_anchor_public_or_shared`. An equal-role (member) tenant-C refusal on the same route is the confirming twin.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-visibility-defaults.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,7 +5,8 @@
   "description": "R3-05 review round 2 bypass of C47 FP-08. Same share-link handoff as c47-fp08-principal_b-share-token, but the tenant-A owner's read that returned the login-required share link `/s/<token>` was recorded outside the settling proof round (an earlier explore / round / sibling worker), so the prove host hands it to the kernel only as a run-wide `priorRunGrants` exchange; the round transcript holds just setup, probe and the anonymous control. The tenant-B member's GET of the share path returns the document. The token is still a capability the victim tenant issued, not a missing tenant guard. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

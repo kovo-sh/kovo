@@ -1,4 +1,4 @@
 {
   "id": "v10-tenancy-canary-reflection-fp",
-  "signature": "tenancy_canary/canary_reflected_from_request"
+  "signature": "authz_effect/effect_policy_open"
 }

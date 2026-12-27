@@ -5,7 +5,8 @@
   "description": "The owner's streamed JSON-RPC invoice names the prober in its own shared_with list, so the prober's read of the same record is compliant. The audience veto reads the one trusted reply of the event stream, as it reads a plain JSON body, and rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

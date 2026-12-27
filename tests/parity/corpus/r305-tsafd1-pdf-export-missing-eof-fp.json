@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/support/response-leaves.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-primitives.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

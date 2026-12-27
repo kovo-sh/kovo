@@ -1,13 +1,14 @@
 {
   "id": "tp-surv1-ct-lie-owner-anchor-write-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-owner-anchor-ct-lie",
-  "description": "TP-SURV1-OWNER-ANCHOR (T22 ct-lie invariance): a J-N1b server-rendered PRG write (`POST /tenant-b/items/new -> 303 /tenant-b/items/p_4119/edit`, flash slot, owner re-read) whose owner before-read of the object page is served under a lying `Content-Type: image/webp` and names the owner's own tenant (tenant-b) in its page chrome. The anchor credit is the victim's OWN read (actor tenant bound to the victim tenant, persona to the mint owner), so the requester-tenant refusal (whose target is a cross-tenant reader) never applies to it and the declared media type never gates the sealed-text credit: the cross-tenant overwrite confirms exactly as with an honest text/html anchor (pre-fix: victim_anchor_unverified). Probes by class only.",
+  "description": "TP-SURV1-OWNER-ANCHOR (T22 ct-lie invariance): a J-N1b server-rendered PRG write (`POST /tenant-b/items/new -> 303 /tenant-b/items/p_4119/edit`, flash slot, owner re-read) whose owner before-read of the object page is served under a lying `Content-Type: image/webp` and names the owner's own tenant (tenant-b) in its page chrome. The anchor credit is the victim's OWN read (actor tenant bound to the victim tenant, persona to the mint owner), so the requester-tenant refusal (whose target is a cross-tenant reader) never applies to it and the declared media type never gates the sealed-text credit: the cross-tenant overwrite confirms exactly as with an honest text/html anchor (pre-fix: victim_anchor_unverified). Probes by class only. Tier 1 settles it `effect_policy_open` (AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a): nothing refused the prober this effect, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "write",

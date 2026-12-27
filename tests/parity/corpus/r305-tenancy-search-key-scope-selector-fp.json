@@ -5,7 +5,8 @@
   "description": "R3-05 review bypass variant (PMR-3E06ADEBFC3C search-key wordlist): principal_a sends a listing read carrying ONE search-named query key whose value is a scope selector (a saved team-folder filter principal_a legitimately holds), not free text. The value is canary-free and victim-id-free, so a key-name search admission would strip it before the narrowing-args check and treat the scoped listing as an unfiltered seed collection read; the clean app serves the folder-shared record only through that selector (no share marker in the body), while the unfiltered listing and a third tenant are denied. With no wire evidence that the param leaves the listing unscoped, the probe never becomes a seed collection read (probe_target_object_mismatch).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

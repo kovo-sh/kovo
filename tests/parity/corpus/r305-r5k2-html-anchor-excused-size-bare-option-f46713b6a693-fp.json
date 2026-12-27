@@ -5,9 +5,10 @@
   "description": "Independent R3-05 review near-miss of the excused non-identity positions: the anonymous `GET /recent/` page served `200` offers the object as a value-less `<option>42</option>` (its submitted value is its text) inside a `<select>` whose own `size=\"42\"` is an excused length attribute. Only the attribute value is blanked, never the control or its content, so the publicly offered object is no tenant-owned HTML anchor and the claim rejects `victim_object_binding_missing`. The confirming noisy TP beside this boundary is r305-r5k2-unauth-html-tp.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

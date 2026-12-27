@@ -5,8 +5,9 @@
   "description": "R3-05 independent review bypass variant of the minted-FK twin: the victim create server-mints the record id and its own entity FK (`media_id`, never sent, never sighted before), but the tenant-B probe reads the FK's parent object, whose response LISTS the canary record inside an array beside other records. A container that lists child records is a collection whose audience an anon denial never scopes (B10a); binding its id as `victimId` would turn the listing into an exact-object read confirmed on an anon-401 control alone. The container id never binds (`canaryMayBeListed`): the innermost record id stays bound and the collection path rejects as on main.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,10 +5,11 @@
   "description": "Independent R3-05 review pin (exp-s3 host-plumbing lane) for the universal canary conservation witness. A tenant-B member reads a tenant-A doc carrying the host-minted seed canary. The transcript has the full conservation bracket: an owner read-back serving the canary, a tenant-C replay of the probe's exact canonical request before and after the probe, and an anonymous replay before and after the probe (401). Both tenant-C replays get a complete 200 redacted body without the canary, but the post-probe replay's response carries the canary base64url-encoded in a response header. The doc is readable by any authenticated tenant, so this is not a cross-tenant read. Before conservation, the post-probe anonymous 401 alone satisfied both boundary-witness E1 and the denied-control selector, so this transcript confirmed. A body-only absence check would count the tenant-C replay as a conserving control. Conservation must scan the whole response, headers included, in every encoding the flow oracle recognises. Expected: rejected with `victim_anchor_public_or_shared`. Clean twin: the same transcript without the header confirms, with the post-probe tenant-C replay cited as the control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/flow-canary.ts",
-      "src/server/kernel/support/canary-bytes.ts"
+      "src/server/kernel/support/canary-bytes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

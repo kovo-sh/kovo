@@ -5,9 +5,9 @@
   "description": "An authenticated author creates a private post (anonymous create is 401). The create response mints a per-post read key (a capability-link secret) returned only in that response body; the app serves the post anonymously at the item path plus that key as a trailing path segment, and answers 401 to an anonymous read of the bare item path. The 'anonymous' probe carries no header, no query string and no body, so every header / query / body / principal-header-value rule passes, and the bare-item 401 matched the probe's parent template as if it were an anonymous-denied parent collection. Possession of the minted key authenticates the read (a by-design capability link), so the CWE-306 `unauthenticated_private_canary` path must reject with `invalid_tenant_attribution`: on REST the object id must be the probe's last path segment, and the parent-collection witness must be the probe's own concrete parent (a template-equal sibling parent such as another project's list proves nothing). Clean twin (probe at the bare item path, anonymous parent list 401) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "authentication",

@@ -120,14 +120,6 @@ describe('newly minted Location id', () => {
   const elsewhere = exchange({ path: '/lang/123/other/9' })
   const onObject = exchange({ path: '/lang/123/items/42' })
 
-  test('the denied-read-pair witness names 42, never the mount segment 123', () => {
-    assert.notEqual(witnessOf(create, elsewhere)?.kind, 'denied_read_pair_gap')
-    const facts = witnessOf(create, onObject)
-    assert.ok(facts?.kind === 'denied_read_pair_gap', JSON.stringify(facts))
-    assert.equal(facts.smallIntId, '42')
-    assert.equal(facts.ownerGetUrl, '/lang/123/items/42')
-  })
-
   test('each request segment accounts for one Location segment', () => {
     const minted = (path: string, location: string) =>
       mintedLocationSegmentsOf(createAt(path, location))

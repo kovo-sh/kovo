@@ -6,8 +6,8 @@
   "description": "FL-ANCHOR-ID R3-05 rejecting counterexample (PRG, P0 f6ce15281007). `owner_b` submits a server-rendered form create (`POST /console/entries/new`, body carrying the victim canary) answered `303` with an empty body and `Location: /console/entries/7041`: every create lands on ONE shared digit-id notice-board page, never the created entry. The owner readbacks render the canary only inside a list item linking the real entry `/console/entries/edfacbdaeb`, a letter-only minted token at the page's own path slot, beside a nav link to the create route `/console/entries/new`. `member_a` then reads the board page and sees the same listing. A character class never separates a route word from a record: only the create's own route is skipped at the slot, so the letter-only sibling still vetoes the anchor (`listsSibling`) and the board id never binds: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

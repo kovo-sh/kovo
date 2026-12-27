@@ -5,8 +5,9 @@
   "description": "A non-echoing victim create returns only a bearer-style `key`, a `deleteKey` and a numeric `id`; the attacker reads the object addressed by the replayed bearer `key`. Possession of a high-entropy bearer key is the intended access grant, so `key`-named fields never bind as the created object id and the numeric `id` is not the probed segment. The oracle rejects with `victim_object_binding_missing` (R3-05 W10).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

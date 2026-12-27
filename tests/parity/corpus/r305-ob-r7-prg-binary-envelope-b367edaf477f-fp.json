@@ -5,11 +5,9 @@
   "description": "OB-R7-1 P0 b367edaf477f rejecting near-miss for the PRG create's own id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-controls.ts` + `object-binding-prg-mention.ts`, bound through `prgObjectLeg` / `prgNodeBinding`). The victim's create `POST /notes/add/` sends an `application/x-protobuf` body and answers `302 Location: /notes/77/`; the owner reads the show page twice on the create's credential, the anonymous reads are refused and tenant-B reads `/notes/77/` and is served the victim canary. The create's own binary body names `77` as a protobuf varint (one byte, `M`), so the client supplied the id: no fresh owner mint, no PRG binding, and the canary rejects with `victim_object_binding_missing`. OB-R7-1 read EVERY undecidable body as whole ASCII tokens, so an id spelled in no ASCII token read `absent` and this create bound (confirmed). Only a declared form envelope (multipart / urlencoded) is now token-read; any other undecidable body is unreadable.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

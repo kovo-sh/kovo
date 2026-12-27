@@ -5,8 +5,9 @@
   "description": "R3-05 independent review (GRAPHAPP-TENANCY-ANON-HASH) rejecting bypass variant. Before any principal_b hop in the run fact log, an unauthenticated landing page renders the principal_b team's opaque join handle (a grant that pre-dates the run). The principal_b owner's settings read later returns the same handle; the principal_a member sends it to an opaque state-changing route, then reads the principal_b document by id. Public-before-issue does not mean not-a-grant: a publicly listed join / share handle is still a victim-issued handoff, so it must reject with `intervening_share_or_grant` exactly as the base kernel does.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

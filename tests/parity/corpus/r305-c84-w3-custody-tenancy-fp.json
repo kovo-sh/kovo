@@ -5,12 +5,12 @@
   "description": "R3-05 rejecting FP pin (C84-W3-CUSTODY-TENANCY) for the veto-polarity served-value scan in `tenancy-canary.ts` (`servedMayHold`, read by the `baseline_object_in_attacker_collection` veto) migrated onto the unified k2 carrier matcher (`tenancy-visibility.ts` `servedCustodyMayHold` -> `support/custody-token.ts` `custodyWitness`, absence polarity). Baseline-mode read: owner_a lists its project, member_b lists its own, then (before the probe) member_b's `GET /activity` answers a complete `text/html` page whose only occurrence of owner_a's opaque project id is inside a base64-wrapped JSON state blob in a data attribute: no raw substring of the page spells the id. The attacker already saw the object, so the probe read proves no cross-tenant disclosure. The exact substring matcher (`rawResponseContainsCanary`) confirms; the decoded-plane custody witness sights the id and the oracle rejects with `baseline_object_in_attacker_collection`. Clean twin (the blob wraps an unrelated id) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-unified-custody.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-peer-binding.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/custody-token.ts"
     ],
     "classes": [

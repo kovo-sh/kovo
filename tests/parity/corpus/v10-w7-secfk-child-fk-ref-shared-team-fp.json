@@ -6,8 +6,9 @@
   "description": "C5-P2 FK-reference anchor FP bypass pin: team_id team_shared_8b2f6d41c9 appears on org_a_owner's GET /api/tasks rows AND on org_b_owner's own GET /api/tasks rows (no GET /api/teams exists). A shared/global FK value is never victim-owned; MUST fail closed with baseline_object_in_attacker_collection (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

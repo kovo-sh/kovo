@@ -5,7 +5,7 @@
   "description": "The tenant-A owner creates a canary record and the tenant-B member later reads it by the id its create minted, while the anonymous replay of that read is refused. In an earlier run, though, the tenant-A owner issued a served, cookie-free method-safe `GET` on a sharing route that names the tenant-B member's tenant: an app may mutate access state on a GET (a one-click share link), and its JSON reply carries no handle any in-round relay / link rule could trace. That hop may have granted the member access, so the read is no cross-tenant disclosure. A safe HTTP method is no proof the hop granted nothing: every non-refused host-declared prior-run hop vetoes with `prior_run_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

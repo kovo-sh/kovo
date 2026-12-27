@@ -5,7 +5,8 @@
   "description": "R3-05 independent review pin (pmr-cf1cea4b9d9c, FIX-HANDLE-VETO-RUN-READ-OWN-CRED), bearer-plane sibling of the cut custody-key pin. A principal_b owner's run-wide `priorRunGrants` safe read (host fact #4, before principal_a sent anything) of the tenant's API tokens page was cut by the broker (reserved `x-kovo-truncated` mark): only the opening bytes are readable, any token value sits past the cut. It set no cookie, did not redirect and does not name the victim object. The principal_a admin then reads the principal_b timesheet by id with a host-attested `Authorization` bearer (`attestedAuthHeaders: [authorization]`, credential fingerprint set) whose whole scheme-stripped value appears on no other request plane. A blind issuer may have issued that bearer past the cut: the own-custody exemption must not apply on the Authorization plane either, and the read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

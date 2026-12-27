@@ -6,8 +6,8 @@
   "description": "FN-R3-20 FP pin: the probe answers 403 with a typed FORBIDDEN error. A denied write never commits, whatever a later readback shows. Must reject probe_not_ok_or_empty_data.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

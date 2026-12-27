@@ -5,8 +5,9 @@
   "description": "R3-05 independent review (GRAPHAPP-TENANCY-ANON-HASH) second rejecting bypass variant. Before any principal_b hop in the run fact log, an unauthenticated landing page renders a principal_b document share link (a grant that pre-dates the run). The principal_b owner's settings read later returns the same share handle. The principal_a member's read-only GET probe carries it as a query argument, so there is no separate state-changing redeem hop. Restricting the public-before-issue exemption to the probe request or to read-only hops does not close it: a published share handle is a victim-issued handoff and must reject with `intervening_share_or_grant` exactly as the base kernel does.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/tenant-boundary-relation.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

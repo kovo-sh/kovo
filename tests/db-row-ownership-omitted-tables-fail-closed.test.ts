@@ -147,40 +147,6 @@ describe('pmr-d6581f3c532d: the write stage (evaluateDbRowDiffStage) keeps rejec
     })
 })
 
-// ---- the owner-create binding, over the DB-BINDING corpus TP seed's sealed span ----
-
-const SEED_ID = 'tests/parity/corpus/r305-dbob-create-binding-tp.json#tenancyPin'
-const seedSubject = loadAllCorpusSeeds().dbCreate.find(f => f.fixture === SEED_ID)?.subject
-const seedInput = (): TenancyCanaryInput => {
-  assert.ok(seedSubject !== undefined && seedSubject.kind === 'oracle_input')
-  return (seedSubject as { readonly input: TenancyCanaryInput }).input
-}
-const spanOf = (i: TenancyCanaryInput): DbOwnerCreateSpan => {
-  const o = i.bindingLedger?.entries.find(e => e.observation.kind === 'db_create_span')
-  assert.ok(o !== undefined && o.observation.kind === 'db_create_span')
-  return o.observation.span
-}
-/** The seed with its span's `slot` read re-signed to name an uncovered table. */
-function withOmittingSpanRead(
-  i: TenancyCanaryInput,
-  slot: 'sCreatePre' | 'sCreatePost' | 'sPreProbe',
-  omitted: unknown = ALIASES,
-): TenancyCanaryInput {
-  const ledger = i.bindingLedger
-  assert.ok(ledger !== undefined)
-  const entries = ledger.entries.map(e => {
-    if (e.observation.kind !== 'db_create_span') return e
-    const span = { ...e.observation.span, [slot]: omitting(e.observation.span[slot], omitted) }
-    return { ...e, observation: { ...e.observation, span } }
-  })
-  return { ...i, }
-}
-
-describe('pmr-d6581f3c532d: the owner-create binding (attestDbOwnerCreate) rejects an omitting span read', () => {
-  it('positive control: the TP seed span attests and the canary confirms; an empty signed list changes nothing', () => {
-    assert.equal(judgeRecordedTenancy(seedInput()).confirmed, true)
-  })
-})
 
 describe('pmr-d6581f3c532d: the create-binding corpus pin replays to a rejection with a truncated span', () => {
   const PIN = 'r305-pmr-d6581f3c532d-create-binding-omitted-table-fp'

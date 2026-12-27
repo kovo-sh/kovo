@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 7 bypass. The tenant-A owner's document read issues a login-required share link carrying the handle in the query string (`/api/docs/<id>?share=<token>`). The tenant-B member POSTs `/api/docs/<id>/render?share=<token>` with a `text/plain` body and receives the document; an anonymous identical request is 401. Because the body is neither a JSON object nor a form, request args fail to decode (`selectorValues` = null), so `argText` falls back to the raw body and `reqText` drops everything after `?`: the redeemed handle never enters the probe token set and the share redemption confirmed. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

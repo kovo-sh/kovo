@@ -5,8 +5,9 @@
   "description": "PGT-B-WIRE-PRIVACY-WRITE-SPLIT rejecting clean twin (0% FP guard): a wiki page whose record the server reports as public (`public: true`, never sent by the owner) is world-writable: an anonymous PUT of the probe's exact body is accepted (200) between the owner's beforeRead and the tenant-b member's PUT (a tenant-c member's identical PUT is refused 403), and the owner's afterRead observes the member's mutation canary. The write split lets a public-READ flag leave the lexical veto only when the wire attests write protection against both audiences (an anonymous replay of the exact write refused with 401, or 403 without an anti-forgery plane, AND a live third named principal's identical replay refused 403); an anonymous write the server accepted fails closed, so tenancy_canary rejects as victim_anchor_public_or_shared. Clean twin: the same run with the anonymous PUT refused (401) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

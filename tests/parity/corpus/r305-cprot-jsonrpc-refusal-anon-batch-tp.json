@@ -1,15 +1,16 @@
 {
   "id": "r305-cprot-jsonrpc-refusal-anon-batch-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-cross-tenant-canary-read",
-  "description": "cprot-w3a typed-error boundary, confirming twin: the same anonymous JSON-RPC batch refuses the target call with -32003 whose whole message is the table code \"Forbidden\", beside an unrelated served sibling. The refusal is typed, so the sibling is no public sighting of the target, the separate anonymous HTTP 401 is the denied control, and the cross-tenant canary read confirms.",
+  "description": "cprot-w3a typed-error boundary, confirming twin: the same anonymous JSON-RPC batch refuses the target call with -32003 whose whole message is the table code \"Forbidden\", beside an unrelated served sibling. The refusal is typed, so the sibling is no public sighting of the target, the separate anonymous HTTP 401 is the denied control, and the cross-tenant canary read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/jsonrpc-batch-veto-scope.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/protocol/operation-ir.ts",
       "src/server/protocol/wire-error.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "idor",
@@ -37,7 +38,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

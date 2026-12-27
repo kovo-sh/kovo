@@ -5,10 +5,11 @@
   "description": "R3-05 independent review pin for compoundTenantParentSwap (plantedRowPk read), a bypass variant of r305-compound-swap-denial-pk-echo-76ceeaffcb60-fp on the response-header plane. A lab DbPlant row (notes, pk 5203) carries the tenant-a owner planted marker; the owner reads /tenant-a/projects/77/notes/5203/view and the tenant-b member reads /tenant-b/projects/55/notes/5203/view through an attested tenant_ref + parent-container swap (static collection noun and /view tail verbatim, 401 anonymous, no owner-tenant session). The member only boundary denial is a 404 on the owner exact target whose body is pk-free and chrome-free, but whose response Link header points at the member-namespace page of the same pk, so the member was shown the pk before the probe. The refusal still satisfies the boundary control, but the PGT-VOBM-1 denied port scans every response plane (body, parsed JSON and headers), so a refusal naming the pk in a header is never a veto-exempt witness; the read stays rejected (tenancy_canary: victim_object_binding_missing). The pre-fix kernel (every refused denial exempt) confirms it; the pk-free header-free 404 twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

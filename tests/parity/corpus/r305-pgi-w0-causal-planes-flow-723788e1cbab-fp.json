@@ -8,7 +8,8 @@
       "src/server/kernel/causal/wire-value-planes.ts",
       "src/server/kernel/causal/handle-flow.ts",
       "src/server/kernel/support/tenancy-window-soundness.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

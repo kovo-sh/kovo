@@ -5,8 +5,9 @@
   "description": "GRAPHAPP-TENANCY-ANON-HASH clean_twin_negative_control. The principal_b owner's document read returns a build-hash asset path as a JSON value; only AFTER that issuance (host fact-log order) does an unauthenticated login page render the same hash. The principal_a member's by-id read carries the hash in a request header. The pre-issuance anonymous-token exemption requires an anonymous response strictly before EVERY possible issuer hop, so a post-issuance anonymous echo never exempts it. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

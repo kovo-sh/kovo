@@ -5,7 +5,8 @@
   "description": "FIX-C10V9-VISIBILITY-SAFE-NAV rejecting bypass variant. The safe-GET HTML issuer-action navigation-page exemption admits decimal id segments and an issuer-side last segment only; a recipient-side redemption last segment (`join`) must keep the hop a candidate grant. Between the tenant-A owner's document creation and the probe, the tenant-B member sends a bodyless `GET /teams/482913/join` whose 200 answer is a `text/html` page with no query, no Set-Cookie, no Location and no Refresh. The tenant-B member, refused on the document (403), then reads it by id while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

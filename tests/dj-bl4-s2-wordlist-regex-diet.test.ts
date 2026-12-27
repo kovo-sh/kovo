@@ -7,7 +7,6 @@
  *     header vocabulary: a paired TP (a header-less anonymous 401 control confirms) and clean twins (the same control
  *     presenting any floor credential header is not anonymous and rejects).
  *   - family-1 stub classification keeps epoch timestamps and `estado` HTTP codes as metadata.
- *   - `tenancy-peer-midtier.ts` no longer re-exports `peerTierOf`.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -23,7 +22,6 @@ import {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
 import { isJobOrHandleStub } from '../src/server/kernel/oracles/family-2.ts'
-import * as midtier from '../src/server/kernel/oracles/tenancy-peer-midtier.ts'
 
 const ORIGIN = 'https://app.example.test'
 const SIGNING_KEY = 'dj-bl4-s2-wordlist-regex-diet-test-key'

@@ -6,8 +6,9 @@
   "description": "V10-W7 secondary_fk_write FP bypass pin: clean twin accepts POST /api/tasks with mutationCanary and foreign team_id=team_a_9f3c2a1b, but silently overwrites team_id to attacker's own team_b_own_4410 in persisted storage. tenancy_canary secondary_fk_write MUST fail closed with secondary_fk_not_persisted_in_object (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

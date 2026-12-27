@@ -5,11 +5,12 @@
   "description": "Any signed-in user may comment on a note; notes and comments use separate integer id sequences, so the new comment's id equals the note's id. The tenant-B member creates a comment on the tenant-A note carrying the attacker-minted mutation canary; the anonymous create is denied (login required). The owner's readback embeds the comment in an array, and the child record's own id collides with the note id, so a same-id check alone treats it as the note itself. objectBoundCanary treats object elements of arrays as sub-records, so tenancy_canary rejects with `mutation_canary_not_in_bound_object`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

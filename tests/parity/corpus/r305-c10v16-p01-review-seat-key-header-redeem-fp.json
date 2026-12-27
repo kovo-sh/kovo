@@ -5,8 +5,9 @@
   "description": "FIX-C10V16-P0-1 R3-05 rejecting bypass pin. Run-wide (`priorRunGrants`): a third-tenant admin (tenant-hq, neither principal_b's nor the prober's tenant) runs a fresh-login provisioning POST on a kebab context-root collection (username = mailbox local part, a numeric role) whose JSON response mints the new seat id plus an opaque API key. The principal_a member then reads the principal_b document by id (200, victim canary) presenting that minted key as its Authorization bearer, while an anonymous read is 401. The fresh-seat exemption must read the header plane: a prober hop presenting a minted credential (header, cookie or decoded Basic login) is a redemption of the seat, so the read must still reject with `intervening_share_or_grant`. Clean twin: the same POST with the prober on its own credential confirms (`tests/tenancy-prior-grant-semver-and-scoped-post.test.ts`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

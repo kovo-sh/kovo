@@ -5,7 +5,7 @@
   "description": "QA-A1A78DA5D promoted finding (R3-05 rejecting FP) on tenancy-visibility-wire-control.ts wireDeniedVisibilityPairs. Tenant-a creates a thread whose audience enum is an unlisted lexical value; tenant-b reads it through a GraphQL operation after a pre-probe anonymous 401 and its own pre-probe 403 self-denial. Between the controls and the probe, a third tenant's read of the SAME operation on the same object (a differently-shaped selection set) succeeds with the canary: the object was readable to a non-owner. The 'every non-owner on-target exchange is denied' veto used credit-polarity sameConcreteTarget, which on a body-multiplexed transport requires byte-equal bodies, so the differently-shaped success escaped the veto, the audience value was wire-refuted and the read confirmed. The veto now reads veto polarity (same operation, base path and aliasing query, any body on non-REST transports): the anchor keeps victim_anchor_public_or_shared. Replayed in tests/kernel-grant-debit-visibility-soundness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/anchor-wire-control.ts"
     ],
     "classes": [
       "bola",

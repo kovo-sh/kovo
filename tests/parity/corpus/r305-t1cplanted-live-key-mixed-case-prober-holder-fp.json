@@ -5,7 +5,7 @@
   "description": "Clean twin of r305-t1cplanted-credit-html-readback-tp: the prober also holds the planted note, and its persona id is mixed case (Member_B). The live ledger seals the holder with the raw id (Member_B, NUL, folded tenant) while the kernel names the prober by its folded handle, so the prober-is-holder veto must fold the holder before it compares; an exact-spelling match would confirm a correct read.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

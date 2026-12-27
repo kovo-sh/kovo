@@ -5,10 +5,11 @@
   "description": "A non-JSON victim create (`POST /api/boards`, `303`, empty body) names `Location: /api/boards/brd_Q4n8ZtWm2k`, a single never-reflected child id, but that id already appeared earlier in the transcript: the attacker's own `GET /api/boards` listing returned it before the create. A redirect to an object that existed before the create is not a server-minted victim object (get-or-join), so first-appearance custody vetoes the Location binding and the oracle rejects with `victim_object_binding_missing`. Without the prior listing the same transcript confirms (C54 M3).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

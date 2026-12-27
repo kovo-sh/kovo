@@ -1,0 +1,4 @@
+{
+  "id": "tenancy-anon-return-to-redirect-read-tp",
+  "signature": "authz_effect/effect_policy_open"
+}

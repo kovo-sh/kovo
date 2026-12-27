@@ -5,10 +5,11 @@
  "description": "R3-05 independent review rejecting FP (tenancy_canary conservation witness over the scrubbed prove-host seam; review of agents/exp-uc-g3-cross-route-visibility-contradiction). The owner's doc is served to every authenticated tenant through a share-landing redirect. A tenant-B member reads the tenant-A doc carrying the host-minted seed canary. A credentialed tenant-C member (attested fingerprint) gets 403 on the probe's exact request before the probe, and after the probe the same replay is answered 302 with an empty body whose Location header carries the canary fully percent-encoded in a query value. The anonymous replays before and after the probe get 401. The redirect hands the canary to an authenticated outsider, so this is no cross-tenant read. The pre-probe tenant-C 403 alone would satisfy the legacy denied-control selector and the anonymous 401 boundary-witness E1; conservation must refute on the redirect-header carrier (any same-object third-tenant replay whose response carries the canary in any encoding), never treat a 3xx as a conclusive denial.",
  "covers": {
   "files": [
-   "src/server/kernel/oracles/boundary-witness.ts",
-   "src/server/kernel/oracles/tenancy-canary.ts",
+   "src/server/kernel/support/boundary-witness.ts",
+   "src/server/kernel/support/tenancy-verdict.ts",
    "src/server/kernel/oracles/flow-canary.ts",
-   "src/server/kernel/support/canary-bytes.ts"
+   "src/server/kernel/support/canary-bytes.ts",
+   "src/server/kernel/authz/scope-proof-core.ts"
   ],
   "classes": [
    "bola",

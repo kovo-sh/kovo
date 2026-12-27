@@ -6,8 +6,9 @@
   "description": "C10V4 R3-05 round-2 rejecting bypass variant (claude-opus-5-5 review). Inside the anchor..probe window the victim-tenant owner shares item `3999` under project 77. An owner read attested that path before the anchor, and no exchange carries both `3999` and the proof id 4101. The share response echoes the victim canary, so `3999` resolves to (or holds) the proof object and the share may authorize the prober. It must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

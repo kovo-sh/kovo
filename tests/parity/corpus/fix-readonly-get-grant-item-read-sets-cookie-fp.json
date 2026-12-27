@@ -5,8 +5,9 @@
   "description": "FIX-READONLY-GET-GRANT-VETO bypass variant. A tenant-b admin `GET /api/v1/roles/1` (host fact #4) is a short-decimal grant-object read, but its 200 response sets a cookie: a session effect, not an inert read. The short-decimal item exemption requires an inert 2xx (no Set-Cookie / Authorization / Location / Refresh), so the cross-tenant read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

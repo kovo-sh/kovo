@@ -5,10 +5,11 @@
   "description": "JUDGE-N3-302 clean twin: the peer's redirect is a LOGIN BOUNCE, not an authorization denial. Teammate `owner_b` submits a server-rendered form create (`POST /expense`, form fields carrying the victim canary) that answers `302 Location: /expense/42`; the owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary. Same-tenant peer `member_a` (same role tier), on the probe's own session, reads the canonical `/expense/42` and is answered `302 Location: /login?next=/expense/42`; the same session's follow of that login page is refused `403`. It then lists its own `/team/expense` and reads the namespaced alias `/team/expense/42` whose HTML echoes the canary. A return-to query names the denied page, the shape of an unauthenticated / session-expired bounce, so the N3-302 forbidden-redirect witness (a query-free same-origin Location whose same-session follow is a strict 403) is absent, the peer PRG binding stays closed and the claim rejects `victim_object_binding_missing`. Redirecting to a query-free `/forbidden` instead confirms (tests/kernel-n3-302-peer-denial-and-alias.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
       "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

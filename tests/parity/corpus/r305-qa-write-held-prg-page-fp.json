@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts",
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

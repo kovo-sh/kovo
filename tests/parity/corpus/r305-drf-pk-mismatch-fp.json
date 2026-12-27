@@ -5,10 +5,11 @@
   "description": "TENANCY-STRUCTURAL-PK-BINDING clean twin: a canary-echoing victim create under `/api/accounts/` returns its server-minted primary key under a non-`ID_KEY_RE` root key (`{pk: 42, name: <canary>}`). The attacker probes a DIFFERENT object (`/api/accounts/99/`) whose record also names `pk: 99`. The structural root-scalar binding admits only a mint root scalar equal to the probe's final post-collection segment, so `pk: 42` never binds `99` and the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/tenancy-record-id-keys.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/tenancy-record-id-keys.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

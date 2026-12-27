@@ -5,8 +5,9 @@
   "description": "Delete mode on a victim-created object addressed by its server-assigned uid (R3-05 W10 write/delete). The victim create `POST /api/folders` is non-echoing and returns only the created uid, and the cross-tenant delete path ends in that uid, but the before-read at that path returns a DIFFERENT record: its own plain `uid` is another value and the created uid appears only as a `<collection>Uid` foreign key. Delete mode has no after-read record check, so the before-read's own `id|uid|uuid` precedence is the only gate: the readback never proves it is the created object, and a later not-found readback must not be attributed to it. The oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

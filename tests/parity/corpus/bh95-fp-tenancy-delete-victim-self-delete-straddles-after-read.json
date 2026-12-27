@@ -5,9 +5,10 @@
   "description": "BH95 host-ordered proof window. The tenant-B member's by-id DELETE of a tenant-A note answers 200, but the clean app scoped it to tenant B and deleted nothing. The tenant-A owner's own DELETE of the note is sent before the owner's afterRead is sent and lands after it (seq is completion order, so it sorts after the afterRead). The afterRead 404 is explained by the owner's own delete. Before BH95 the intervening-mutation window compared seq only and dropped the straddling delete. Must reject with `intervening_mutation`. Clean twin: the same owner delete sent after the afterRead completed confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

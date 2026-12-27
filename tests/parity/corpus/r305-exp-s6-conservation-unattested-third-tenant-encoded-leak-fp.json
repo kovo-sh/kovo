@@ -5,8 +5,9 @@
   "description": "EXP-S6 R3-05 independent review rejecting FP (tenancy_canary conservation over the scrubbed prove-host seam): the owner doc is readable by every authenticated principal. Request credential headers are scrubbed before the kernel and the third-tenant-labelled replays carry NO host credential attestation (no fingerprint), so they can never earn conservation credit. The post-probe third-tenant replay is served the victim canary base64-encoded; the leak audience is label-based and attestation-independent, so it must still refute conservation (authenticated-wide audience) instead of falling back to the anon 401 denied control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

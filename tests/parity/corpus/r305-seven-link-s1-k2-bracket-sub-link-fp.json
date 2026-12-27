@@ -5,7 +5,7 @@
   "description": "K2 R3-05 rejecting FP: the HTML creation bracket (object-binding-bracket.ts bracketFreshId) now admits exactly one fresh member id plus fresh slots of path-only sub-links below [...collection, id] whose verbatim template an older L0 row already carried (/items/<old>/edit). Each pin is an (L0, L1) page pair whose delta must still bind nothing: two fresh rows, an unrelated fresh path (/users/77), a capability tail no older row carried (/items/<id>/<readKey>), an empty L0 (no template), and a sub-link carrying a query. sevenLinkPins are replayed by tests/seven-link-recall-k-s1.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "idor",

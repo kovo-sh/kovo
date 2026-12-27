@@ -5,7 +5,8 @@
   "description": "Rejecting FP pin for COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA. The principal_b owner creates an invoice with a JSON body (declaring the `amountCents` schema key), uploads a multipart file, reads a workspace summary whose JSON response issues an opaque workspace code (a share handle), and reads a CSV export whose header row names `amountCents`. The principal_a member then sends a JSON body to an opaque route (200) carrying `amountCents` (a principal_b write-declared schema key, exempt) AND the issued share token ONLY as a JSON key principal_b never sent, then reads the principal_b document by id. The schema-key exemption covers only keys principal_b itself sent in a write, and the file-part exemption covers only file bytes: the share token redeemed as a JSON key must still veto with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

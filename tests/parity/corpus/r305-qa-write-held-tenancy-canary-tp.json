@@ -1,12 +1,12 @@
 {
   "id": "r305-qa-write-held-tenancy-canary-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "r305-qa-write-held",
-  "description": "R3-05 (c60-b50602e34c) confirming noisy-TP twin of the write-held FP pin beside it: the same round, whose later owner read still shows the written value, confirms. More twins: tests/tenancy-write-after-state-hold.test.ts.",
+  "description": "R3-05 (c60-b50602e34c) confirming noisy-TP twin of the write-held FP pin beside it: the same round, whose later owner read still shows the written value, confirms. More twins: tests/tenancy-write-after-state-hold.test.ts. Tier 1 settles it `effect_policy_open` (AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a): nothing refused the prober this effect, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts",
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

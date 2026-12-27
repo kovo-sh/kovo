@@ -5,8 +5,7 @@
   "description": "R3-05 review near-miss of P0 6d8a517d38b4 (owner-sent capability veto, decoded multipart). principal_b creates a canary-seeded template with a framed REST `multipart/form-data` upload whose file part carries a decoy plain `filename` and the owner-chosen clone key only in its RFC 5987 extended `filename*` parameter (UTF-8 charset, empty language tag); no response ever serves the key. principal_a clones the template presenting that key and reads the copy. The decoded multipart args are part bodies only, so the key lives solely in a part header block; owner-sent-capability.ts reads every part header block of a decoded owner hop, so the read must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

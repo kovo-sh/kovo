@@ -6,8 +6,7 @@
   "description": "P38 two-create witness R3-05 independent-review FP pin (case-variant spelling of the same id). Two owner form creates on `POST /console/entries/new` redirect to `/console/entries/e7041` and then `/console/entries/E7041`: the second Location spells the SAME id under a different letter case, so the server may route both to one record. Each page renders only its own host-minted canary and both share identical nav chrome at the id slot (the exact shape of the confirming witness twin with distinct ids), but the witness id never differs from the node id under identity folding and the second id is not fresh (case-insensitively named before the witness create), so no differential injectivity witness holds and the id never binds: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-source.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

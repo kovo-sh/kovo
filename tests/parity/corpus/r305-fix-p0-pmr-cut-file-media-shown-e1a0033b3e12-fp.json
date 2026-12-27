@@ -5,7 +5,8 @@
   "description": "Post-merge R3-05 P0 pmr-e1a0033b3e12 rejecting FP pin (2nd fix-forward of QA c60-42b6b6753b). The principal_b owner creates a document, reads its workspace (a JSON response issuing a join code), then downloads a server-generated report PDF (`application/pdf`, never uploaded) that the recorder CUT (`x-kovo-truncated`); its `Content-Disposition` file name carries a reference token. The principal_a member submits the join code to an opaque link route (200) whose JSON reply volunteers that reference token, then reads the principal_b document by id. A cut issuer response is blind: it may have issued anything and never feeds an exemption, so its header-only reading cannot make the join hop's reply 'victim-issued data'. The join hop still redeems the principal_b-issued code and the read vetoes with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

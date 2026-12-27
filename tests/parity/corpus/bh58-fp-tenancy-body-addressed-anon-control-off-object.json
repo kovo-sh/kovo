@@ -5,11 +5,11 @@
   "description": "BH58 body-addressed control binding. An RPC-style REST read (POST /api/notes.info) carries the object id only in the JSON body. The tenant-B member posts the tenant-A note id and gets the note back. The only anonymous exchange posts a different note id to the same path and gets 401, so anonymous access to the probed note itself was never tested (it may be public). Before BH58 sameConcreteTarget compared REST requests by operation, path and query only, so the off-object anonymous 401 counted as the same-object denied control. The control must carry the probe's body-borne object id at the same position, so this rejects with `missing_same_object_anon_control`. Clean twin: the anonymous request posts the probed id and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/tenancy-server-default-primitives.ts",
-      "src/server/kernel/support/tenancy-share-grant-primitives.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

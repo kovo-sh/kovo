@@ -5,7 +5,7 @@
   "description": "The owner created document 42 shared with every workspace member tenant and read it canonically. The prober read the owner canonical address `/api/docs/42` (a wire 403) and the anonymous exact-query search answered empty BEFORE the probe; the prober then searched the directory for the token `id 42` and was served the owner record. AFTER the probe the owner changed the document (a served PATCH, a host-recorded grant candidate), and only then was the prober exact-slot swap of ONLY the key token for a fresh host mint recorded (an empty 200). A swap recorded after an owner grant change never witnesses that the probe-time slot was key-selective: an owner write between the probe and a post-probe swap control MUST veto (P-2c query_swap leg: the swap control lies in the anchor-opened quiet grant window, `swap_window_intruded`).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

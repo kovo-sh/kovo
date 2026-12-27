@@ -5,9 +5,7 @@
   "description": "R3-05 independent review rejecting clean twin for the unread F-18 PRG query site (`directSite`). The tenant-a owner silently creates a note (`POST /notes`, canary in the form body) answered `303 Location: /dashboard?toast=<fresh hex>`: the path names no id and the ONE query value is a fresh high-entropy one-shot nonce. The owner's only read of that landing renders the canary as a flash message (the first render after the create, a flash slot), so no non-flash owner lineage readback selects the value and the query site is no PRG source: the mint falls through to the sealed creation bracket. L1 newly shows TWO rows (`/notes/4821` with the canary and `/notes/4822`, an untitled draft), so the bracket names no single fresh id and credits nothing. Tenant-B's `GET /notes/4821` serves the canary, yet without a proven binding the claim must stay `victim_object_binding_missing` (its one-row twin confirms).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-source.ts",
-      "src/server/kernel/support/object-binding-bracket-credit.ts",
-      "src/server/kernel/support/object-binding-bracket.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,8 +5,7 @@
   "description": "The host planted note 2 for owner_a. The probed address is a shared notice board, `/board?page=2`: 2 is the page number, not the note's key, and the board shows owner_a's published text to every subscribed tenant. The named third tenant has no subscription (404). The prober's same request for page 9041, an integer no one was ever issued, is served an empty page rather than refused, which shows that the slot does not resolve an object. The planted integer key must not bind.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,8 +6,8 @@
   "description": "FL-ANCHOR-ID R3-05 rejecting counterexample (PRG). `owner_b` submits a server-rendered form create (`POST /console/entries`, body carrying the victim canary) answered `303` with an empty body and `Location: /console/entries/<board>`: every create lands on ONE shared notice-board page, never the created entry. The host's owner readback arm reads that `Location` once and the settlement's flash drain re-reads it; both 2xx HTML pages render the canary, but only inside a list item linking the real entry `/console/entries/<entry>`, a different object at the page's own path slot. `member_a` then reads the board page and sees the same listing. A `302` / `303` `Location` alone never proves its target holds the created record: the PRG leg's anchoring readback must not list a sibling object at the node's slot (`listsSibling`), so the board id never binds: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

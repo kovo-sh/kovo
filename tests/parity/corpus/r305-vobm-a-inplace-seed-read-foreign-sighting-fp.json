@@ -5,8 +5,9 @@
   "description": "VOBM-A clean twin (FP pin c): every floor holds, but tenant-B itself requested a URL naming record 45 before the probe (a foreign sighting: it may be entitled to the object), so the binding fails closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

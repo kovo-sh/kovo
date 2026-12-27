@@ -5,7 +5,8 @@
   "description": "C60-TINY-BATCH-2 E1 straddle pin (C60-TB2-1). Tenant-B deletes tenant-A's note. The only same-object anon replay completes before the delete (completion seq: before < anon < prb), but host order stamps show it was sent while the delete was still in flight (prb [3,7], anon [4,6]). It may have read the note already deleted, so its 401/404 is no evidence that the object was ever anon-denied. Sealed host order places it `overlapping`, never `inside` the (anchor, probe) window, so the E1 control is missing (`missing_same_object_anon_control`). The base kernel compared raw completion seq and confirms this transcript.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

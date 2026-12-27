@@ -6,8 +6,9 @@
   "description": "C10V4 in-window grant scoping, R3-05 round 3. The probe addresses item 4101 by query (`/api/projects/77/items?id=4101`), so the probe's deepest path id segment is the project container 77, not the proof object. Inside the anchor..probe window the victim-tenant owner shares onto sibling project 78 (owner-attested before the anchor) and the grant body names `04101`, a zero-padded alias of the proof object. The in-window leaf-sibling exemption must not treat a container as the proof leaf, nor clear proof-id aliases against the container id, so this must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

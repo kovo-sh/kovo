@@ -5,9 +5,10 @@
   "description": "FIX-C10V14-P0-2 R3-05 independent review rejecting bypass pin. Causal grant provenance (H2, unattested fresh tenants) exempts a volunteered value via `publicBeforeIssue` only when a public read showed it before every non-public exchange that may carry it. Here the tenant-A owner creates workspace `ws_Mq9Rn4Vx7Lp2` via `POST /api/workspaces` whose 201 response carries the workspace id in its `Location` header with an empty body before the anonymous directory lists that workspace; the owner later reads the workspace and the tenant-B member's listing volunteers it. Because the owner response header already carried the workspace id before the public sighting, `publicBeforeIssue` must fail closed and reject with `intervening_share_or_grant` (`unattested_cross_tenant_link`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-grant-provenance.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

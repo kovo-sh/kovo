@@ -6,9 +6,8 @@
   "description": "KFIX-B R3-05 rejecting FP (tenancy_canary secondary_fk_write): victim-minted small-int FK 42 with a refused unissued-id control and no prober-tenant collision, BUT the prober read of /api/teams/42 was answered by a same-origin 302 to the login page (/accounts/login/?next=/dashboard/) and the prober's only 2xx read of its OWN team (17, minted by its own create) on the same template precedes that 302: nothing shows the session was still live, so the login bounce may be a dead session, never a refusal of an authenticated principal. mintedIntReplay replays the real oracle: as recorded it MUST reject with baseline_id_invalid (subReason small_int_fk_unproven); canonical / alternate (incl. a key-free slug address) / parent-listing-showing-the-key / cross-origin / Set-Cookie / Refresh / key-carrying redirects (incl. a login bounce whose next= names /api/teams/42) MUST reject even beside a live own-record read; the 1-change twins moving the own-record read after the 302 (login sink, or a path-prefix bounce to /api/teams whose prober listing lacks 42) confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-minted-int-legs.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

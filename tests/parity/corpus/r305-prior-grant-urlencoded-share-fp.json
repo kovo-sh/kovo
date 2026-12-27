@@ -5,10 +5,11 @@
   "description": "FIX-C10V9-PRIOR-GRANT-URLENCODED rejecting FP (tenancy_canary): a sibling worker's tenant-a owner sends a strictly media-typed application/x-www-form-urlencoded DELETE on the proof annotation (4101) whose decoded form field sets a public audience. Decoding form leaves must not turn it into a plain revocation (DELETE exemption): the public reading of any one form pair is public intent. Must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/authz/wire-rbac-core.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

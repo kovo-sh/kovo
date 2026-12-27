@@ -5,7 +5,8 @@
   "description": "Clean twin of objbind-prg-short-int-query-pk-read-tp: the create redirects to `/preview/1001` (the id the server issued), yet the owner and the prober read `/preview?id=7`, a short integer the server never issued to the victim. A query value that is not the PRG-issued id binds no object; the read must stay rejected (victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

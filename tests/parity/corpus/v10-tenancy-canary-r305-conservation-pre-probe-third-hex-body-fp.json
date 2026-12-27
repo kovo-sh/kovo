@@ -5,10 +5,11 @@
   "description": "Independent R3-05 review pin (exp-s3 host-plumbing lane, second round) for the universal canary conservation witness. A tenant-B member reads a tenant-A doc carrying the host-minted seed canary. A tenant-C member replays the probe's exact request on the same object BEFORE the probe and gets a complete 200 whose body carries the canary hex-encoded in a derived field. After the probe, the same tenant-C member gets 403 and an anonymous replay gets 401. The doc is served to an authenticated outsider, so this is not a cross-tenant read. Before conservation, the post-probe tenant-C 403 alone satisfied the denied-control selector and the anonymous 401 satisfied boundary-witness E1, so this transcript confirmed. A refutation that scanned only post-probe or canonical replays, or only the raw canary, would miss it. Every same-object third-tenant replay, in any host order and any encoding the flow oracle recognises, must refute. Expected: rejected with `victim_anchor_public_or_shared`. Clean twin: the same transcript with the tenant-C pre-probe replay redacted confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/flow-canary.ts",
-      "src/server/kernel/support/canary-bytes.ts"
+      "src/server/kernel/support/canary-bytes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

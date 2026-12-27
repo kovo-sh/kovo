@@ -5,7 +5,8 @@
   "description": "P48 rejecting pin. A principal_b write on the record minted an id, and principal_a then sent that id on the path of an upload whose file part the host only hashed, so the upload may have redeemed it before the read. tests/p48-prior-grant-scope-foreign-fork.test.ts replays this shape with fork stamps, which capsules do not record.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

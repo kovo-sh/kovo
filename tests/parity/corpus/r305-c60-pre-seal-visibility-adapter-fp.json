@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

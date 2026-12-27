@@ -6,9 +6,10 @@
   "description": "COUNCIL-ARM-IDENTITY W0-NEG default-accept pin (c60-54db0bb06b, QA c60-31457d59f2): recorded negotiation is the wire negotiation, and an omitted `Accept` line is never the RFC 9110 wildcard. The tenant-A owner's before-read of a note is recorded with an observed header plane that genuinely omits `Accept` (`requestHeaders: {}`) and returns the victim canary. The tenant-B member's by-id DELETE answers 200, but the clean app scoped it to tenant B and deleted nothing. The owner's afterRead hits the same path, persona and query with an explicit `Accept: */*`, which the app routes to a different representation handler that answers 404 while still serving `application/json` without `Vary`. Read as `absent == */*`, the read pairing bound and the 404 looked like proof of deletion. Proactive negotiation now binds only by exact recorded value (absent binds only absent; an unrecorded plane never binds: `negotiation_unobserved`), so this round must not confirm. Clean twin: the afterRead also omits `Accept` and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-isolation.ts",
-      "src/server/kernel/support/negotiation-binding.ts"
+      "src/server/kernel/support/negotiation-binding.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,8 +5,8 @@
   "description": "QA-0B992CAB0 rejecting pin (tenancy_canary mid-tier peer witness, duplicate header). Two `editor` members of one tenant. The only pre-probe read denial (403, exact object) of the prober carries two case-variant `Authorization` lines: first another principal's bearer, then editor_b's own. The fact plane lower-cases headers and keeps the last copy, so the pre-fix principal / request-plane binding equated the denial with the probe's credential and the monotone witness confirmed the peer write; a first-wins server authenticated the shadowed copy, so the 403 is another principal's denial. A witness (or probe) whose raw request headers repeat a case-insensitive name never binds: missing_peer_isolation_denial_witness. The same transcript with a single `authorization` line still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-midtier.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

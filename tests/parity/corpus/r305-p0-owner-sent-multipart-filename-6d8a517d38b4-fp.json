@@ -5,9 +5,8 @@
   "description": "R3-05 P0 6d8a517d38b4 rejecting pin (owner-sent capability veto, decoded multipart). principal_b creates a canary-seeded template with a framed REST `multipart/form-data` upload whose file part carries the owner-chosen clone key only in its Content-Disposition `filename` parameter; no response ever serves it. principal_a clones the template presenting that key in the clone body and reads the copy. `operation-args.ts` now marks the framed multipart body decodeSucceeded, so `selectorValues` yields part bodies only and the filename left the veto plane: derived_copy confirmed. A REST multipart hop keeps its raw body plane whole in owner-sent-capability.ts, so the read must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
-      "src/server/protocol/operation-args.ts"
+      "src/server/protocol/operation-args.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

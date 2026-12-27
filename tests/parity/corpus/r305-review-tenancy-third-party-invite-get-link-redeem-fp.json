@@ -5,9 +5,10 @@
   "description": "R3-05 review rejecting FP (tenancy_canary, Gate-2 #3a): a sibling worker's tenant-a owner invites a third-party mailbox to org 1 (recipient unlinked to the prober, whose own mailbox identity is attested); the invite response mints only a short numeric invite id. The prober then follows the emailed accept link as a plain GET presenting that minted id and is redirected into the org (3xx, no cookie). A GET / redirect redemption is still a redemption, so the third-party addressing exemption must not apply: fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

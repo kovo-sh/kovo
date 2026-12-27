@@ -5,8 +5,8 @@
   "description": "R5B-11 rejecting clean-twin pin for the Post-Redirect-Get clone admission in derived_copy. principal_b creates private template 7 carrying the host-minted canary; principal_a posts the server-rendered clone form `POST /templates/7/clone` and the server answers `303 Location: /templates?error=forbidden` (a refused clone bounced back to the gallery with an error flag). principal_a then reads `GET /api/v1/templates/9`, which carries the canary, while its direct read of template 7 and every anonymous replay are refused. A same-origin, non-auth-sink `303` is now admitted as a derivation, but its created `Location` must name the copy as one path segment past the request's shared prefix with only static segments after it and no query: `/templates?error=forbidden` never names template 9, the clone response carries no record and its request never addresses 9, so nothing binds the read object to this derivation: tenancy_canary rejects with `derived_object_binding_missing` (0 FP).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

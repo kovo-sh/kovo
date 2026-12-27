@@ -5,7 +5,7 @@
   "description": "The owner is served a nested record that carries its own `Errors` list, the canary field and a `hint` sentence naming the item. The cross-tenant read is refused in a 200 envelope that repeats the same sentence at the same nested position but serves no canary field. A sentence beside an owner error is no owned member at any depth, so it never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

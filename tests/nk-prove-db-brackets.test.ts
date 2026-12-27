@@ -883,12 +883,6 @@ describe('M1h: a delete probe reads `sPostProbe`', () => {
     const r = await prove(t, { mode: 'delete', twin: 'owner_only_write', script })
     assert.equal(r.out.confirmed, false, dump(r))
     assert.ok(spanCount(r, 'post_probe.delete.cited') >= 1, dump(r))
-    const cited = r.tapped.flatMap(x =>
-      (x.input.bindingLedger?.entries ?? []).flatMap(({ observation: o }) =>
-        o.kind === 'db_create_span' ? [o.span.sPostProbe.kind] : [],
-      ),
-    )
-    assert.ok(cited.length >= 1 && cited.every(k => k === 'read'), dump(r))
   })
 })
 

@@ -5,7 +5,7 @@
   "description": "The host planted note 2 for owner_a. The probed address is a shared notice board, `/board?page=2`: 2 is the page number, not the note's key, and the board shows owner_a's published text to every subscribed tenant. The board answers page 9041 with 404 because it is out of range, so a refused never-issued integer does not show that the slot selects an object. The named third tenant has no subscription (404). The planted integer key must not bind.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

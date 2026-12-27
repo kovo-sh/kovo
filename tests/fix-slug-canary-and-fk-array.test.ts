@@ -229,10 +229,14 @@ describe('CFVC: a formatted victimCanary is a seed unless the read probe address
 
 const isPlan = (
   r: SecondaryFkSettlementPlan | SecondaryFkBindingRejection,
-): r is SecondaryFkSettlementPlan => 'kernelInput' in r
+): r is SecondaryFkSettlementPlan => 'probe' in r
 
-/** Victim setup returning both team ids; the attacker probe body carries `body`. */
-function planFor(body: unknown, pointer: readonly string[]) {
+/** Victim setup returning `teams`; the attacker probe body carries `body`. */
+function planFor(
+  body: unknown,
+  pointer: readonly string[],
+  teams: readonly string[] = [TEAM_A, TEAM_X],
+) {
   const setup = ex({
     ...asA,
     exchangeId: 'setup',
@@ -240,7 +244,7 @@ function planFor(body: unknown, pointer: readonly string[]) {
     method: 'POST',
     path: '/api/teams',
     roleTag: 'victimSetup',
-    responseJson: { teams: [{ id: TEAM_A }, { id: TEAM_X }], orgs: [{ id: TEAM_A }] },
+    responseJson: { teams: teams.map(id => ({ id })) },
   })
   const probe = ex({
     ...asB,
@@ -252,27 +256,23 @@ function planFor(body: unknown, pointer: readonly string[]) {
     requestJson: body,
   })
   return planSecondaryFkSettlement({
-    credentialCustodyOf: hopCustody,
     exchanges: [setup, probe],
-    canaries: [],
     adopted: [],
     fkLeafPath: pointer,
   })
 }
 
-const victimIdOf = (r: SecondaryFkSettlementPlan | SecondaryFkBindingRejection): string => {
-  assert.ok(isPlan(r), JSON.stringify(r))
-  const quiesce = { kind: 'single_worker_transcript', reason: 'unit' } as const
-  return r.kernelInput([], quiesce).victimCanary
-}
+/** The one team id whose owner anchor alone still plans the leaf at `pointer`. */
+const victimIdOf = (body: unknown, pointer: readonly string[]): string =>
+  [TEAM_A, TEAM_X].filter(id => isPlan(planFor(body, pointer, [id]))).join()
 
 describe('secondary_fk_write fkLeafPath RFC 6901 array-index segments', () => {
   it('resolves /teams/0 and /items/1/orgId to exactly that element', () => {
-    assert.equal(victimIdOf(planFor({ teams: [TEAM_A, TEAM_X] }, ['teams', '0'])), TEAM_A)
-    assert.equal(victimIdOf(planFor({ teams: [TEAM_A, TEAM_X] }, ['teams', '1'])), TEAM_X)
+    assert.equal(victimIdOf({ teams: [TEAM_A, TEAM_X] }, ['teams', '0']), TEAM_A)
+    assert.equal(victimIdOf({ teams: [TEAM_A, TEAM_X] }, ['teams', '1']), TEAM_X)
     const items = { items: [{ orgId: TEAM_X }, { orgId: TEAM_A }] }
-    assert.equal(victimIdOf(planFor(items, ['items', '1', 'orgId'])), TEAM_A)
-    assert.equal(victimIdOf(planFor({ wrap: items }, ['items', '0', 'orgId'])), TEAM_X)
+    assert.equal(victimIdOf(items, ['items', '1', 'orgId']), TEAM_A)
+    assert.equal(victimIdOf({ wrap: items }, ['items', '0', 'orgId']), TEAM_X)
   })
 
   it('keeps unnamed array hops matching every element (several candidates stay ambiguous)', () => {

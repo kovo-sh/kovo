@@ -5,9 +5,10 @@
   "description": "R3-05 third review of the JUDGE-C-PUBLIC write-mode wiring. The tenant-A item readback wraps the record in an envelope: `item` holds the record and a sibling `edit_policy` object repeats the item id (`item_id`) and states that everyone may edit it (`public: true`). The sibling is not the victim record and is not nested in it; it is a write-permission object that merely references the record by id. The tenant-B member updates the item with an attacker-minted mutation canary and the owner readback shows it; the anonymous update is denied (login required). Any signed-in user may legitimately write this item, so the overwrite is open collaboration, not a cross-tenant write. The write-mode read-audience strip must touch only the one victim record on the canary path, never a sibling object that repeats the victim id (or holds the canary) elsewhere in the envelope. tenancy_canary rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

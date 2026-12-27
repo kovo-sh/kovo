@@ -5,8 +5,7 @@
   "description": "R3-05 independent review pin for DJ-WIRE-ANCHOR F2 (rejecting FP). Outer case: the owner creates a note under an ancestor flagged public; a same-route anonymous 401, a live equal-tier third-tenant 403 and a prober-tenant 404 precede the prober's 200, but an anonymous caller is served the same note on a query variant of the probed route before the probe (the record went public: never a cross-tenant leak); it must reject through the live entrypoints. `objectGraphPins` replay resolveObjectBindingGraph on the share-veto lift's `served` leg: a non-control third-tenant member served a query variant (before or after the probe) and an anonymous caller served a request naming the node in the query plane keep victim_anchor_public_or_shared (each bound at the pre-F2 base); a variant naming another node still lifts the flag (tp near miss). Run by tests/kernel-graph-shadow-parity.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-graph.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,9 +5,10 @@
   "description": "R3-05 P0 8641fef4ad clean twin of r305-r5k2-html-anchor-fp with only the attribute spelling changed: the anonymous `GET /recent/` listing served `200` addresses the object through `<img src=\"/thumb?submission=42\">` (no `href` / `action`, no `/42` path segment, no id-suffixed key, no canary). The object is anonymously listed, so it is no tenant-owned HTML anchor and the claim rejects `victim_object_binding_missing`: an anonymous response vetoes on any whole-token id except at a proven non-identity position (`maxlength=\"42\"`, `Date`, `Content-Length`). The confirming noisy TP beside this boundary is r305-r5k2-unauth-html-tp.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

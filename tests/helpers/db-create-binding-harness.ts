@@ -32,7 +32,6 @@ import { createBrowserVisitRecorder } from '../../src/server/engine/live-browser
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
 import { LiveRoleDenialLedger } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import { attestDbOwnerCreate } from '../../src/server/kernel/causal/db-row-create-binding.ts'
 import { sealLiveEvidenceView } from '../../src/server/kernel/evidence-view/seal.ts'
 import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../../src/server/kernel/index.ts'

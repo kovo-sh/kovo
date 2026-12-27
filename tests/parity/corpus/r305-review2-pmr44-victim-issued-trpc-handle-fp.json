@@ -5,9 +5,10 @@
   "description": "Independent R3-05 review of pmr-44c5fa9b2861 (grant-provenance deletion) rejecting FP (tenancy_canary, tRPC): the tenant-a owner's entitled read of the proof object returns a server-issued opaque access key alongside the object. The tenant-b owner's later tRPC read names the exact proof object id AND carries that victim-issued access key inside the JSON-encoded GET input argument; an anonymous read of the object is 401. The key is a capability the victim tenant handed out, not a missing tenant guard, so the victimIssuedHandle path in canaryCore (the second return the diff rewrote from withGrant(...) to a bare fail) must still fail closed with intervening_share_or_grant. Clean twin: the same read without the key confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,7 +5,8 @@
   "description": "R3-05 near-miss for the response-header filter. principal_a's upload and the principal_b create both answer with the same x-assignee header naming principal_a, beside a security header every caller gets. Only the pair an anonymous caller is also served is boilerplate, so the assignee still counts. tests/p49-foreign-fork-header-body-veto.test.ts replays it with fork stamps, which capsules do not record.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,7 +6,8 @@
   "description": "Opus R3-05 R2 N4 FP bypass pin: victim baseline object and probe response omit victim tenant markers and only echo ID-derived / probe-segment-derived fields (permalink:'/p/proj_idder_9f2a1c8e', slug:'proj_idder_9f2a1c8e-roadmap'). verifyBaselineAttribution skips candidate values containing victimId or any >=4-char probe URL path segment and fails closed with baseline_victim_marker_absent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

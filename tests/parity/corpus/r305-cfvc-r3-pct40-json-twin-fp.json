@@ -7,8 +7,8 @@
   "covers": {
     "files": [
       "src/server/kernel/support/formatted-canary-custody.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

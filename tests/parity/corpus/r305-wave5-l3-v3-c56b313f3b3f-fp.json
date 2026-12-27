@@ -5,8 +5,9 @@
   "description": "R3-05 independent review of W5-L3-UNAUTH-FILE-BODY-ID (bypass variant: visibility change inside the window). An authenticated owner uploads a file whose bytes carry the fresh canary; the upload response names only a sub-floor record id. An authenticated tenant-b member is refused 403 on the download path after the upload (so the file-body anchor id binds), the anonymous upload and the anonymous collection listing are both 401, and then the OWNER switches the file's visibility to public on a sub-route of the same record before the anonymous download serves the canary bytes. The non-owner denial predates the owner's own publish, so it is no private-object witness at probe time: an owner-intended public file is a clean twin and must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

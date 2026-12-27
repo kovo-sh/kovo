@@ -5,10 +5,11 @@
   "description": "R3-05 independent review pin for foreignSightingOnSurface (compoundTenantParentSwap, plantedRowPk read), a bypass variant of r305-compound-short-pk-idkey-sighting-24b587ead048-fp on the request id-key plane. A lab DbPlant row (notes, short pk 1) carries the tenant-a owner's planted marker; the owner reads /tenant-a/projects/77/notes/1/view and the tenant-b member reads /tenant-b/projects/55/notes/1/view through an attested tenant_ref + parent-container swap (404 on the owner's exact target, 401 anonymous). Before the probe the member sent its own canary-free search request (/tenant-b/api/search: no template mate, no /notes/1 URL, an id-free JSON answer) that names pk 1 only in an id-named request header. A request id-named header is an id-key plane, so it is a foreign sighting (plantedRowPk invariant 5), exactly as the same transcript with a long pk is vetoed; the case stays rejected (tenancy_canary: victim_object_binding_missing). The unfixed kernel (response-only and mate-only short-pk planes) confirms it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

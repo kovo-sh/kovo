@@ -5,10 +5,11 @@
   "description": "R305-GRANT-01 rejecting FP (tenancy_canary): a sibling worker's owner persona of tenant-a legitimately invites tenant-b's owner into tenant-a (2xx org invite) earlier in the run. A later cross-tenant read of a tenant-a annotation by tenant-b's owner succeeds because that membership now authorizes it. The invite is not in the proof's own transcript, only in the run-wide host fact log (`priorRunGrants`). Must fail closed with intervening_share_or_grant. Recall twins (no owner grant, refused owner grant, prober self-invite, third-tenant grant) are pinned in tests/tenancy-run-wide-grant-poisoning.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/authz/wire-rbac-core.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

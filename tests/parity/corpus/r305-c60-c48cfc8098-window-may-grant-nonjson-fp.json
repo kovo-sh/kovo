@@ -5,8 +5,7 @@
   "description": "R3-05 c60-c48cfc8098 rejecting pin for the wire-denied window reading (`tenancy-window-grant.ts` `windowMayGrant`): as `p2b6-inert-refusal-hands-ref-to-prober-fp`, but the intervening hop is principal_b's own share write refused `403` with a non-JSON (HTML) body that hands on a fresh reference value the prober then presents on its read. A non-JSON denial body may hand on anything, so the refused write is no proof it was harmless and stays a grant: never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-window-grant.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

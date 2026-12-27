@@ -76,12 +76,6 @@ function recordingPorts(): { readonly ports: NegControlPorts; readonly log: stri
     onCounter: name => log.push(`counter:${name}`),
     anonReplay: (probe, plan: AnonControlPlan) =>
       slow({ kind: 'anon', persona: probe.actorPersona, detail: plan.placement })(),
-    smallIntFk: (probe, premise) =>
-      slow({ kind: 'int', persona: probe.actorPersona, detail: premise.kind })(),
-    ownFk: (probe, premise) =>
-      slow({ kind: 'own', persona: probe.actorPersona, detail: premise.kind })(),
-    smallIntPath: (probe, premise) =>
-      slow({ kind: 'path', persona: probe.actorPersona, detail: premise.kind })(),
     redirectTwin: (variant, canaryOrigin) =>
       slow({ kind: 'twin', persona: variant.actorPersona, detail: canaryOrigin })(),
     hostRoleLeg: (role, send) => slow({ kind: 'role', persona: role, detail: send.kind })(),

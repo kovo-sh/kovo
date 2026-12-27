@@ -6,7 +6,7 @@
   "description": "C85-W1-K1-TENANCY-UNSAT (R3-05 independent review, rejecting near-miss). secondary_fk_write on a collection anchor with a VICTIM-tenant readback pair: org_a_owner reads its own team object before and after org_b_owner's cross-tenant attach, and the after-read shows the attacker's mutation canary bound under the victim team. The before-read is sealed before the probe (Before(beforeRead, probe) discharges) but was handed to the transport (sent 15) before the victim anchor listing completed (done 20): it straddles the anchor, so it is no post-anchor baseline of the victim object. The branch rewrote the `victimRbOrder` short-circuit into a staged `rbFirst` obligation selector; this pins that the second obligation (Before(anchor, victim readback)) still runs when the first discharges, rejecting before_readback_not_before_probe with the anchor->readback UNSAT diff (tests/kernel-tenancy-obligation-unsat.test.ts). Clean twin: the same before-read sent after the anchor completed confirms with no diff. The proofReceipt path still rejects at the receipt layer.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts"
     ],
     "classes": [

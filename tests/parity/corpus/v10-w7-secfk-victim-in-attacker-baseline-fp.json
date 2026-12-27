@@ -6,8 +6,9 @@
   "description": "V10-W7 secondary_fk_write FP bypass pin: parent FK team_shared_9f3c2a1b appears in org_a_owner's GET /api/teams AND ALSO appears in org_b_owner's own GET /api/teams baseline collection. Attaching a task to a shared/entitled FK MUST fail closed with baseline_object_in_attacker_collection (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

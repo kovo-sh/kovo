@@ -5,10 +5,11 @@
   "description": "R3-05 rejecting FP pin (P0 DRV-002 structural-discriminator echo, review r2). Clean twin: the victim's anchor create and a fourth tenant's create both place the new folder in the same parent container by a digit-free slug under a key with no share stem (space: alpha), a container whose audience holds the cross-tenant prober but not the denied outsider. The server reports has_shares true only for folders inheriting such a container share, on both creates, so the flag is no server default; anonymous 401 and a live third-tenant 403 on the exact folder do not refute the inherited share and the prober's read is authorized. The prober's own read of the fourth-tenant folder is served (200), so the echoing create is no wire-proven unshared baseline and the lexical veto keeps victim_anchor_public_or_shared. A digit-bearing or numeric placement ref (parent_id: 7) is never an echo at all (tests/kernel-visibility-wire-refusals-structural-fp.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/support/viewer-planes.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/viewer-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

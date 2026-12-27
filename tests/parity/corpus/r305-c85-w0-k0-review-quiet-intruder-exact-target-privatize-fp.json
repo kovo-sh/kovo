@@ -5,17 +5,17 @@
   "description": "R3-05 independent review (C85-W0-K0 canonical ObligationUnsat diff over the `Quiet` obligation): the BH90 probe -> control window discharges through evaluateObligationTree's quiet(probe, control, muts), whose failure is now the frozen intruder diff (cause `intruder`, role `intervening`, move `quiesce_window`) derived through the 1:1 tables. Near-miss: the tenant-B member reads the tenant-A note (200, canary echoed); then, strictly after the probe completed and strictly before the anonymous same-object control was sent, the tenant-A owner flips the exact probed note to private. Sealed host order places that victim-tenant write wholly inside the window (no straddle), so the later anonymous 404 only reflects the owner's own visibility change, never the state the probe saw. The Quiet leaf must stay unmet and the control must not count (rejects with `missing_same_object_anon_control`); the C85 refactor of how the UNSAT diff is assembled must not change this verdict.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/support/boundary-witness.ts",
       "src/server/kernel/authz/wire-rbac-core.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",
-      "src/server/kernel/primitives/obligation-types.ts"
+      "src/server/kernel/primitives/obligation-types.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

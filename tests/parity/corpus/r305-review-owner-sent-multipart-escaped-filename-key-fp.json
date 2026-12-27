@@ -6,8 +6,7 @@
   "covers": {
     "files": [
       "src/server/protocol/codecs/multipart-envelope.ts",
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

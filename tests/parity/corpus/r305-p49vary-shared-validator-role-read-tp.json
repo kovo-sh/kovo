@@ -1,8 +1,8 @@
 {
   "id": "r305-p49vary-shared-validator-role-read-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-shared-etag-role-read",
-  "description": "Confirming twin for the response transport headers. The record owner reads one role object and principal_a revalidates the deployment's static settings document; both answers carry the same build ETag, which principal_a repeats in If-None-Match. A cache validator is no capability, so the role read hands nothing over and the cross-tenant read confirms.",
+  "description": "Confirming twin for the response transport headers. The record owner reads one role object and principal_a revalidates the deployment's static settings document; both answers carry the same build ETag, which principal_a repeats in If-None-Match. A cache validator is no capability, so the role read hands nothing over and the cross-tenant read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-third-party-reach.ts",
@@ -35,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

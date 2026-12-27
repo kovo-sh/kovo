@@ -5,7 +5,8 @@
   "description": "FIX-HANDLE-VETO-RUN-READ-OWN-CRED R3-05 review rejecting bypass pin. A principal_b owner's run-wide `priorRunGrants` safe read (host fact #4, before principal_a sent anything) answered a COMPLETE, readable JSON listing of the tenant's partner access keys; it set no cookie, did not redirect, and does not name the victim object. The principal_a admin then reads the principal_b timesheet by id. Its host-attested custody cookie (`attestedAuthHeaders: [cookie]`, credential fingerprint set) carries that exact listed key as a whole cookie value, on no other request plane. Host attestation proves where a custody value was injected from, never that the victim did not issue it: a readable victim read DISPLAYING a whole custody credential value may have issued it (a partner key or invite cookie the vault later carried), so the own-custody exemption must not apply and the read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

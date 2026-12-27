@@ -5,7 +5,8 @@
   "description": "Write-mode E2 causality pin. The tenant-B attacker's own unfiltered note list already returned the tenant-A note with its private canary strictly BEFORE the probe (seq < probe.seq), so the cross-tenant PATCH proves no boundary crossing. The post-probe attacker readback of the object (which the E2 causality fix now ignores in mutation modes) must not displace the genuine pre-probe witness. BoundaryWitness E2 rejects with `attacker_already_entitled` on `attacker_list`; removing only that exchange confirms (tests/boundary-witness-pre-probe-seq.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

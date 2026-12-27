@@ -1,8 +1,8 @@
 {
   "id": "rsr-w1-12b-nested-json-setup-create-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-rsr-w1-round-self-poisoning",
-  "description": "RSR-W1 #12b recall twin (nested JSON response id). Same as the REST collection case, but both setup creates return the new document under a nested data.doc envelope. The earlier round's same-route read addresses only the object its same-case setup create minted at the same response slot the settling create minted the probed document at: the round must confirm.",
+  "description": "RSR-W1 #12b recall twin (nested JSON response id). Same as the REST collection case, but both setup creates return the new document under a nested data.doc envelope. The earlier round's same-route read addresses only the object its same-case setup create minted at the same response slot the settling create minted the probed document at: the round must confirm. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-grant-provenance.ts",
@@ -34,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

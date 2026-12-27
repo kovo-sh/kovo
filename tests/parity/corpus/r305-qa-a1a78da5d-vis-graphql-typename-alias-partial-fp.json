@@ -5,8 +5,9 @@
   "description": "R3-05 independent review rejecting FP on tenancy-visibility-wire-control.ts wireDeniedVisibilityPairs. Tenant-a creates a thread with an unlisted lexical audience enum; tenant-b reads it via GraphQL after pre-probe anonymous 401 and self 403 controls. Between the controls and the probe, a third tenant's GraphQL read of the same operation aliases the root field to __typename and receives HTTP 200 serving the full thread and canary under data.__typename beside a typed field-level FORBIDDEN error. Fact-graph decoding folded the exchange to semanticOutcome=denied, and sealedPartialOkVeto skipped the __typename key in data unconditionally, returning false and letting the third-tenant read escape the non-owner veto to confirm a false positive. Fixed in wireDeniedVisibilityPairs so 2xx multiplexed envelope denials stay exempt only when positively proven dataless (every GraphQL data entry strictly null, no extra top-level payload keys, and no non-null RPC result): the anchor keeps victim_anchor_public_or_shared. Replayed in tests/kernel-grant-debit-visibility-soundness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/support/typed-outcome-control.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/typed-outcome-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

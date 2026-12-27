@@ -5,8 +5,9 @@
   "description": "R3-05 rejecting bypass variant for FIX-C10V8-PRIOR-GRANTS-PUBLIC-MAXAGE0. The principal_b owner fetches a script entry (GET, 200, application/javascript, Vary Accept-Encoding, no Set-Cookie) declared `Cache-Control: private, max-age=0`, whose body names a chunk handle; the response never names the victim document id. The principal_a member then fetches that chunk as a static subresource served with Express serve-static's default `public, max-age=0`, and its read-only GET probe returns the victim canary. Admitting a zero max-age without requiring `public` and the absence of private / no-store / no-cache / must-revalidate turns the per-requester issuer into a static issuer and lets the chunk hop redeem its handle freely; the issuer must stay a victim-side handoff and reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

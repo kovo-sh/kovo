@@ -5,8 +5,9 @@
   "description": "Rejecting twin of tenancy-anon-return-to-redirect-read-tp: the anonymous redirect target carries the victim canary beside the return-to (`?next=/records/rec_MTAwMQ&title=<canary>`), so the anonymous caller was handed the canary and the replay is no refusal.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

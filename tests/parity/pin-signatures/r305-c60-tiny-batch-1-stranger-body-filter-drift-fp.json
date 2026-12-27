@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-tiny-batch-1-stranger-body-filter-drift-fp",
-  "signature": "tenancy_canary/collection_audience_unscoped"
+  "signature": "authz_effect/effect_policy_open"
 }

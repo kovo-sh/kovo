@@ -5,8 +5,8 @@
   "description": "DJ-GFT S3 clean-twin FP: the prober of the tenant-A item is a declared platform-scope `superadmin` (homed in tenant-b). Its 200 read of the owner's canary record is its own declared instance-wide authority, never a cross-tenant isolation break: the tenancy kernel rejects it `prober_platform_scope` before any boundary witness is credited.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-admission.ts",
-      "src/server/kernel/support/tenant-boundary-relation.ts"
+      "src/server/kernel/support/tenant-boundary-relation.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,7 +5,8 @@
   "description": "FIX-C10V9-HANDLE-VETO-READONLY-EMPTY R3-05 review rejecting pin. Same shape as the clean twin `r305-handle-veto-get-invite-empty-read-tp`, except the principal_a member's query-free GET under the roster-listed token answers a framed non-JSON wire body (`text/x-component`) whose first frame acknowledges a grant; the host decode kept only the last frame, a scalar-free empty collection. The empty-collection exemption must read the sealed wire text, never the pre-parsed / decoded record: the hop stays a redeemer and the read vetoes with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

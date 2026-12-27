@@ -7,8 +7,8 @@
     "files": [
       "src/server/kernel/support/rbac-priv-control.ts",
       "src/server/kernel/authz/wire-rbac-core.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bfla",

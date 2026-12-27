@@ -5,7 +5,8 @@
   "description": "R3-05 review near-miss for the plain-read relief. A third tenant's directory is a map keyed by user name: the principal_a name is only a member name beside a user id no principal_a hop shows; principal_a's own read shows the name as a value, and the principal_b create response names the id as the assignee. tests/tenancy-prior-grant-scope-directory-binding.test.ts replays the shape with fork stamps, which capsules do not record.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,7 +5,8 @@
   "description": "R3-05 review rejecting pin. principal_a created a share inbox earlier in the run and was shown its own share address only in the response Location header; the principal_b create then addresses the record to that address, so the read is authorized. The causal scan reads whole prober JSON leaves, so with the share write on fork A and the round on fork B (stamps a capsule cannot record; replayed by tests/tenancy-prior-grant-scope-foreign-fork-causal.test.ts) it confirmed until the state-only skip read every plane of the grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

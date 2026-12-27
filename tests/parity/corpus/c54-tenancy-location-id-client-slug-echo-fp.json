@@ -5,10 +5,11 @@
   "description": "A non-JSON victim create (`POST /api/items`, `201 Created`, empty body) names its object only via `Location: /api/items/<id>`, but the id is client-chosen: the create request carries it in a `Slug` header. A client-chosen id is not server-minted, so the Location-named id never binds as the created victim object and the oracle rejects with `victim_object_binding_missing`. Without the `Slug` header the same transcript confirms (C54 M3).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

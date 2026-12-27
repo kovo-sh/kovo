@@ -5,9 +5,10 @@
   "description": "FIX-C10V8-TENANCY-PK-ID-KEY clean twin: a NON-echoing victim create under `/api/accounts/` returns only `{pk: 42}`, but the create request itself sent `pk: 42` (a client-chosen, forged primary key, not a server-minted one). The attacker reads `/api/accounts/42/` and sees the canary. The W10 created-id binding admits a `pk`-suffixed key only when the value is server-minted on first sight (never sent by the create, never seen before it), as the echoed-create structural binding does, so the oracle rejects with `victim_object_binding_missing`. The twin whose create never sent `pk` confirms (tests/kernel-tenancy-pk-binding.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

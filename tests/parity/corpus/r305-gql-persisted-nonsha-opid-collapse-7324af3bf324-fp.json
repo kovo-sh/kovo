@@ -7,7 +7,7 @@
     "files": [
       "src/server/protocol/codecs/graphql.ts",
       "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "missing_authentication",

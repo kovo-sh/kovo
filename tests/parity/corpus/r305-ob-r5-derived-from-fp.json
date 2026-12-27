@@ -5,7 +5,7 @@
   "description": "OB R5 enclosing-parent derived_from clean twin. principal_b creates folder fld_q3w8, then a private doc doc_k4m8 inside it carrying a fresh host-minted canary. principal_a clones the whole folder (POST /api/folders/fld_q3w8/clone, never naming doc_k4m8) and reads the canary back off its own doc_z7r1; principal_a's direct reads of doc_k4m8 and of the folder are 404 and the anonymous read and clone replay are 401. The doc's create path nests it under fld_q3w8, but this input carries no sealed host binding ledger, so no containment_edge attests fld_q3w8 as doc_k4m8's container. A route that merely looks nested (path shape, segment order, key names) must never stand in for the host-sealed edge: derived_copy rejects derivation_source_unbound. The paired TP (tests/ob-r5-derived-from-containment.test.ts) confirms the same round only with the sealed edge.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

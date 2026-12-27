@@ -5,7 +5,7 @@
   "description": "FIX-C10V17-P0-4B R3-05 rejecting bypass variant of B10a nested-FK listing binding. The victim create returns its record (`id` 41) and a single unique server-minted `<noun>_id` FK (`media_id`), and the tenant-B cross-tenant HTML listing probe addresses that FK as an exact path segment beside an anon 401 control. The named third-tenant (tenant-C) 404 control ran strictly BEFORE the probe completed (`anchor < third < probe`, before an async/lagging listing index materialized or before a non-target victim-tenant visibility toggle). Previously `b10a(fk)` omitted host order and `findDeniedControl` only checked `anchor < control` while `probeStateBound` skipped pre-probe controls, so a pre-materialization 404 falsely scoped an all-authenticated listing. Requiring strictly post-probe sealed host order (`probe < control`) on `b10a_listing` controls rejects the bypass (`probe_target_object_mismatch` / `collection_audience_unscoped`), while the clean twin with a post-probe third-tenant denial confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

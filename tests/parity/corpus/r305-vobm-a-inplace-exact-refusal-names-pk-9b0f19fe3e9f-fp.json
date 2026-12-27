@@ -5,8 +5,9 @@
   "description": "VOBM-A clean twin (pmr-9b0f19fe3e9f): the exact-target TP, but the named third tenant's `404` on that exact page echoes record 45 in its body. A refusal naming the pk is a sighting (R3-05), never a veto-exempt boundary denial, so the in-place exact-target binding fails closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

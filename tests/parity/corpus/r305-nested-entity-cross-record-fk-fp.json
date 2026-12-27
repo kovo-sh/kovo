@@ -5,8 +5,9 @@
   "description": "The prober's own create returned `mx7f3a2c` as ITS record id before the victim create; the server then links the victim record to it (`media_id`, never sent by the victim). The probe reads the prober's own record, which lists the victim entry. The FK was sighted before the anchor, so it is not server-minted on first sight and never binds. Rejected with `probe_target_object_mismatch` (R3-05 FIX-C10V9-NESTED-ENTITY-ID-BINDING).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

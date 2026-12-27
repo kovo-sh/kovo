@@ -6,8 +6,9 @@
   "description": "Opus R3-05 Blocker #1 FP bypass pin: setup GET /api/teams/<uuidA> and attacker baseline GET /api/teams/<uuidB> both normalize to GET /api/teams/:id, impersonating a parent-collection baseline while hiding that <uuidA> is a shared team in org_b's collection. Item-GET setup/baseline (dynamic tail segment / non-array payload) MUST fail closed with missing_attacker_baseline_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

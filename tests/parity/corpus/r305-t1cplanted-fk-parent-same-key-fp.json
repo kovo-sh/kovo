@@ -5,8 +5,7 @@
   "description": "Clean twin of r305-t1cplanted-credit-html-readback-tp with one changed fact: the planted row is a shared-primary-key child (its FK parent row carries the same key, spelled in upper case without separators). The key in the probed address may name the parent, which the application may share across tenants, so it does not identify the planted child row and must not bind.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

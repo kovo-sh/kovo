@@ -5,7 +5,7 @@
   "description": "The planted row of owner_a is keyed by a calendar period, `2026-2027`. The probed address is a calendar shared with subscribed tenants, filtered by the same period: `/calendar?period=2026-2027`. The page shows the period and owner_a's published text in one section. The named third tenant has no subscription (404). A natural text key is not unique to one row of the run, so an equal filter value must not bind the planted row.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-sanitized-subset-collection-read-tp",
+  "signature": "authz_effect/effect_policy_open"
+}

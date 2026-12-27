@@ -5,7 +5,8 @@
   "description": "Post-merge R3-05 P0 fix-forward rejecting FP pin (QA c60-42b6b6753b). The principal_b owner creates a document, reads its workspace (a JSON response issuing a join code), then downloads a server-generated report PDF (`application/pdf`, never uploaded) whose body carries an unrelated reference token. The principal_a member submits the join code to an opaque link route (200) whose JSON reply volunteers that same reference token inside a composite string, then reads the principal_b document by id. Scanning the server-made PDF on the issuer plane may only widen the veto side: the redeemer exemption ('the hop's reply is victim-issued data') reads the issuer plane without file-media bodies, so the join hop still redeems the principal_b-issued code and the read vetoes with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

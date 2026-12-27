@@ -5,8 +5,9 @@
   "description": "JUDGE-C-ANCHOR-TAG-CREATED-ID clean twin. The owner's `POST /api/loanproducts {name: <canary>}` answers a bare non-echoing `{resourceId: 3}`. The only readback of `/api/loanproducts/3` before the cross-tenant probe is issued by the probing tenant itself (member_b), not by the owner on the create's credential lineage, so the bare id is never tied to the canary-bearing created record (`victim_object_binding_missing`). The twin whose readback is the owner's own confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

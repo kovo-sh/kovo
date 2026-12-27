@@ -6,7 +6,8 @@
   "description": "PROOF-GT-BURNDOWN b2 rejecting pin (RFC 9110 303 See Other PRG writes). Write mode. The tenant-a owner submits a create carrying the host-minted victim canary and the server answers 303 See Other with a same-origin Location naming a record, but no owner readback ever serves the canary: the 303 alone is the only victim-side witness (a failed create redirects the same way). The tenant-b member writes its mutation canary to the Location record and the owner's after-read shows it. Without a persisted-state witness of the victim canary the 303 never anchors the victim object, so the chain must reject. Probes by class only: cross-tenant write whose victim setup is a bare 303 with no persistence readback.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

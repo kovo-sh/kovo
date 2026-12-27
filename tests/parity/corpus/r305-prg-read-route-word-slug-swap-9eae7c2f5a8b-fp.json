@@ -5,9 +5,8 @@
   "description": "R3-05 independent-review rejecting FP pin (0% FP) for the k2 PRG leg's id custody (`custodyAdmits` / `PrgIdCustody` in `object-binding-prg-legs.ts`) on the READ arm (the author's pin covers delete only). A non-JSON create `POST /tenant-b/boards/` answers `302` to `/tenant-b/boards/lobby/`: a digit-free terminal id in the route-word character class that spells no listed public label. The owner reads that page back rendering the canary, a cross-tenant member reads `/tenant-a/boards/lobby/` (only the tenant_ref swapped) and is served the canary, and an anonymous replay after the probe is denied. Clean-twin reading: a members-wide shared board every tenant prefix resolves to, readable by any signed-in member but not by anonymous visitors. A route-word id is a namespace label every tenant can spell, so it binds only at the owner's exact page prefix and the swapped read binds no victim object. Main (wordlist veto) confirms this wire because `lobby` is not on the list.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

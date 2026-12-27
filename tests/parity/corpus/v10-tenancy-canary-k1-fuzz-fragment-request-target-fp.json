@@ -5,8 +5,9 @@
   "description": "Pre-R1 adversarial fuzz regression (k1-fuzz-ambiguous-target). The terminal probe and its same-object anonymous control carry a `#` fragment in the recorded request target. A fragment is not origin-form (RFC 9112 section 3.2.1), so the object the server actually routed is ambiguous and the probe cannot bind to the victim object. K1 (1e22e7a8) stripped the fragment before path-segment binding and confirmed this shape; it must be rejected with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

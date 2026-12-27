@@ -5,8 +5,9 @@
   "description": "R3-05 independent review pin for the compoundTenantParentSwap owner-parent == planted-pk collision (plantedRowPk read), a bypass variant of r305-vobm-dup-pk-parent-collision-tp. A lab DbPlant row (reviews, short pk 1) carries the tenant-a owner's planted marker; the owner reads /tenant-a/review/article/1/review/1/view (its parent article id collides with the pk) and the tenant-b member, refused the owner's exact target (404) with a 401 anonymous control, reads /tenant-b/review/article/11/review/1/view. The swapped parent 11 merely CONTAINS the pk, so the probe carries the pk in two segments and the probe-side object slot is ambiguous; the collision relaxation applies only to an owner-side whole-pk parent the probe swaps to a pk-free id, so the swap must fail closed (hb.length !== 1) and bind no pk (tenancy_canary: victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

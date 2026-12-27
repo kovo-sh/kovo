@@ -5,9 +5,10 @@
   "description": "R3-05 P0 16490713db bypass pin (1a collection-Location PRG, a flash-slot sighting of another id). A server-rendered form create (`POST /items/new`, form field carrying the victim canary) answers `302 Location: /items/` (a digit-free collection); the owner's landing on `/items/` is canary-free. The owner then opens `/items/7`, which renders the canary from its flash slot (neither the create's landing nor an earlier render of that page), and renders `/items/4` twice with the canary; a cross-tenant `GET /items/4` shows the canary. Two distinct ids below the collection render the canary, so the created object is ambiguous: a stricter flash-slot consumer only removes `/items/7` from the anchoring readbacks, never from the one-distinct-id veto. The 1a binding stays unbound and the oracle rejects with `victim_object_binding_missing`. Never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

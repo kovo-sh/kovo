@@ -92,33 +92,6 @@ describe('canary mint custody', () => {
     assert.deepEqual([prg.mintedInExchangeId, prg.mintSettle], ['x2', undefined])
   })
 
-  test('a prg_witness surfaces as a second owner seed and is never the bound owner canary', () => {
-    const witness: ProveCanaryMint = { handle: 'h-w', kind: 'prg_witness', plaintext: 'kovo_tc_w' }
-    const mints = [witness, seed()]
-    const send = {
-      ...OWNER_SEND,
-      exchangeId: 'x2',
-      seq: 2,
-      settled: { kind: 'http', status: 302 },
-    } as const
-    attributeCanaryMints(mints, ['h-seed'], OWNER_SEND)
-    attributeCanaryMints(mints, ['h-w'], send)
-    assert.deepEqual(
-      hostMintLedgerOf(mints, null).map(r => [r.canary, r.purpose, r.mintedInExchangeId]),
-      [
-        ['kovo_tc_w', 'victim_seed', 'x2'],
-        ['kovo_tc_seed', 'victim_seed', 'x1'],
-      ],
-    )
-    const owner = { actorPersona: 'owner', actorTenant: 't-a', credentialFingerprint: 'fp-a' }
-    const sends = [
-      exchange({ ...owner, status: 201, usedHandles: ['h-w'] }),
-      exchange({ ...owner, exchangeId: 'x3', seq: 3, status: 201, usedHandles: ['h-seed'] }),
-    ]
-    assert.equal(bindOwnerCanary(mints, sends)?.handle, 'h-seed')
-    assert.equal(bindOwnerCanary([witness], sends), undefined)
-  })
-
   test('a mint whose secret is the bound baseline id is the baseline only, never also a seed', () => {
     const mint = seed()
     attributeCanaryMints([mint], ['h-seed'], OWNER_SEND)

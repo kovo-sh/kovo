@@ -5,8 +5,9 @@
   "description": "R3-05 independent review (P44-P2): clean twin of r305-p44-p2-prg-lineage-query-selector-tp whose id-less PRG create `POST /items/add/` also carries, under a neutral (non share-shaped) form field, the prober persona's host-attested email identity, one URL-escape layer and letter-case shifted. The owner reads item 7 echoing the canary, the prober is refused `/items/7/` and the exact-slot swap, the anonymous replay bounces to login, and the prober's query-selector read echoes the canary. The mint is an explicit recipient grant to the prober through a non-numeric attested identity value, so `mintNamesProber` (decoded, case-folded) vetoes every created-object leg: victim_object_binding_missing.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

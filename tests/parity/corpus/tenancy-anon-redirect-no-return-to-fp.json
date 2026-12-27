@@ -5,8 +5,9 @@
   "description": "Rejecting twin of tenancy-anon-return-to-redirect-read-tp: the anonymous replay is sent `302` to another app page with no return-to naming the request (`/org/9/entry/`), which demonstrates no refusal (a content hop may serve the object).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

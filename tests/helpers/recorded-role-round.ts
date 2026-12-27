@@ -115,6 +115,7 @@ export function sealRecordedRound(round: {
       pathAndQuery: raw.pathAndQuery!,
       requestBody: raw.requestBody ?? undefined,
       status: e.status,
+      responseHeaders: e.responseHeaders ?? {},
       responseBody: raw.responseBody ?? '',
       rawRequestHeaders: e.requestHeaders ?? {},
       requestHeaders: e.requestHeaders ?? {},

@@ -5,9 +5,7 @@
   "description": "OB R8 rejecting clean twin for the sealed creation bracket in credit polarity (`bracketCreditedId`, `object-binding-bracket-credit.ts`). The tenant-a owner's silent form create (`POST /notes`, canary in the body, `303 Location: /notes`) is bracketed by two sealed owner reads of `/notes`, and `L1` newly shows exactly one row, `/notes/4821`, holding the canary. But an exchange recorded run-wide by a sibling worker (`priorRunGrants`) already shows tenant-B reading `/notes/4821` before this round: the id existed outside the bracket, so `L1` showing it proves no fresh mint by the owner's create. The credit leg vetoes on any prior-run sighting and the claim stays `victim_object_binding_missing`. A credit leg blind to `priorRunGrants` binds 4821 and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket-credit.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

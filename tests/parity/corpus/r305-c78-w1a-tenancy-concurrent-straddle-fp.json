@@ -5,14 +5,15 @@
   "description": "C78-W1A (`Before` obligation, F3): the anchor -> probe causal order of tenancy_canary now discharges through evaluateObligationTree's need(before(anchor, probe)) on one sealed legacy host-window view. Near-miss: the tenant-B member's read returns the tenant-A note with its host-minted canary, but the tenant-A owner's setup write was still in flight when the probe was sent and completed only after the probe completed (host spans straddle; completion seq still lists the setup first). Completion order alone never proves the setup completed before the probe was sent, so the Before leaf stays unmet and the case rejects with `probe_precedes_victim_anchor`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",
-      "src/server/kernel/primitives/obligation-types.ts"
+      "src/server/kernel/primitives/obligation-types.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,7 +5,7 @@
   "description": "R3-05 P0 f65e1c945268 clean twin (veto polarity is monotone). principal_b creates workspace wsp_c5n2, folder fld_q3w8 inside it and the victim doc doc_k4m8 inside the folder; the sealed ledger records both containment hops. principal_a clones the workspace (a decoded path slot: strict credit) and the clone body's free-text note also quotes fld_q3w8 inside a longer value (an embedded, undecidable touch). principal_a's own direct read of fld_q3w8 is SERVED (the folder is readable to principal_a), so the clone is not shown unauthorized: derived_copy rejects victim_anchor_public_or_shared. Before the fix the strict credit filter dropped the embedded-mention parent from the per-parent veto loop and the round confirmed. Synthetic fill: the exchanges mirror r305-ob-r6-derived-from-strict-fp with a second, outer container.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

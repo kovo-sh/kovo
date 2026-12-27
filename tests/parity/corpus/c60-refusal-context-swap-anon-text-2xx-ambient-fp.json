@@ -5,9 +5,10 @@
   "description": "c60-4dbb02aa5b R3-05 rejecting FP (tenant-context swap invariant 4): the anonymous replay of the swapped tenant context is answered 200 with English denial prose only, or carries the victim session cookie / bearer. Neither is a refused credential-free anonymous replay under the canonical refusal reading, so invariant 4 fails (tenant_context_anon_not_denied). canonicalRefusalPins carry the oracle-level variants plus the wire-401 clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/support/canonical-refusal.ts",
-      "src/server/kernel/support/anon-replay-refusal.ts"
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

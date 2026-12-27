@@ -1,4 +1,4 @@
 {
   "id": "r305-c95-authz-review-facade-victim-as-outsider-fp",
-  "signature": "tenancy_canary/invalid_tenant_attribution"
+  "signature": "authz_effect/effect_policy_open"
 }

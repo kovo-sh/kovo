@@ -5,7 +5,8 @@
   "description": "pmr-cf1cea4b9d9c fix-forward pin (FIX-HANDLE-VETO-RUN-READ-OWN-CRED). A principal_b owner's run-wide `priorRunGrants` safe read (host fact #4, before principal_a sent anything) of the tenant's partner access keys was cut by the broker (reserved `x-kovo-truncated` mark): only the listing's opening bytes are readable, the key itself sits past the cut. It set no cookie, did not redirect, and does not name the victim object. The principal_a admin then reads the principal_b timesheet by id; its host-attested custody cookie (`attestedAuthHeaders: [cookie]`, credential fingerprint set) carries that partner key as a whole cookie value, on no other request plane. A blind issuer may have issued any handle: the readable-display check cannot see past the cut, so the own-custody exemption must not apply and the read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

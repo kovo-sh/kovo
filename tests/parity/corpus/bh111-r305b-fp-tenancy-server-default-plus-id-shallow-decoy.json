@@ -5,8 +5,9 @@
   "description": "R3-05 review of the BH111 probed-object id resolver. Tenant-A owner creates a folder without sending an audience; the server defaults an enum audience that on this clean app means any signed-in user. The folder id carries a literal plus sign and the create response also echoes a resource-type scalar equal to a probe path segment (a shallow decoy). The resolver form-decoded the probe path (plus became a space), so it missed the echoed id, resolved only the decoy, and left a tenant-D asynchronous archive job naming the folder only by body id (202: commit uncertain) out of the control window. The tenant-C 404 seen after that job then stripped the defaulted enum and the read confirmed. Request text never proves a mutation spares the probed object, so every committed-or-uncertain mutation between probe and control voids the control, and this keeps failing with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

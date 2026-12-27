@@ -5,7 +5,7 @@
   "description": "PGT2-K4 R3-05 independent review (rejecting FP, tenancy_aggregate_count). Correctly scoped inbox summary on an authenticated-only app: each reader counts the notices ADDRESSED to its own tenant. The owner tenant B posts 2 notices whose recipient list is every tenant (a cross-tenant broadcast feature), each carrying its own host victimCanary, and retracts one. Because every plant is addressed to every tenant, the prober A, the control C and the owner B each see their own inbound count step +1, +1, -1 with a 0 null step at the same path; the anonymous replay is denied and the origin is quiesced. The reader panel only excludes plants addressed to the prober alone (control flat); a plant addressed to all tenants moves the control exactly like a missing tenant filter. No cross-tenant disclosure occurs, so the kernel must keep rejecting this round.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-count-delta-witness.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

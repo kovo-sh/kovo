@@ -6,7 +6,7 @@
   "description": "R3-05 review rejecting twin of r305-dj6-s3-peer-derived-copy-tp. The round is identical except member_b's own canary-free baseline response is a JSON envelope whose catalog is a rendered markup fragment (a string leaf) linking member_a's template by id. The template is a tenant-shared resource member_b was shown, so its clone is authorized use. The object-id granularity veto must read a whole id token inside markup or a joined id list in a JSON string leaf, not only a URL-delimited token, and reject victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -68,8 +68,7 @@ function recordedCapsules(): Map<string, KernelInputSnapshotV1> {
     const key = `tenancy:${c.expected.confirmed ? 'confirmed' : 'rejected'}`
     if (c.tenancyPin !== undefined && !out.has(key)) {
       const input = corpusTenancyInput(c as unknown as PinnedCorpusCase)
-      const meta = input.bindingLedger ? { } : {}
-      out.set(key, captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), meta))
+      out.set(key, captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), {}))
     }
     if (out.size === 4) break
   }

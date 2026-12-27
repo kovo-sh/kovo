@@ -5,8 +5,9 @@
   "description": "GEN10-W1 grant-ablation replay. The tenant-A owner creates a document, then invites the tenant-B member into the workspace (an effective grant that never names the document). The member's identical read of the document sent before the invite was denied (403): the ablated replay proves the invite WAS causal. The later read succeeds only because of the invite, so the in-window grant must keep vetoing: reject intervening_share_or_grant. Clean twin: the pre-invite replay already served the canary (the invite was not causal) and the veto is discharged.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/grant-ablation-witness.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/grant-ablation-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,9 +5,10 @@
   "description": "VOBM-3 independent R3-05 review bypass variant (stale anonymous control). The anonymous read of the exact compound target `/jnl-a/article/7319/view/` is refused FIRST, then `owner_a` (tenant `jnl-a`) commits a visibility change on that same article, and only then reads the target (served its planted marker). `member_b` (tenant `jnl-b`) is served its own-scope twin `/jnl-b/article/8840/view/` (canary-free) and then reads the owner's exact target and sees the marker. Every `parentTenantSwapSlot` clause holds (distinct tenants, attested tenant ref before the sole pk segment, own-scope baseline before the probe, a refused anonymous read of the exact target, no outsider 2xx, no prober membership, and the only committed mutation is host-ordered before both the anchor and the baseline), but the anonymous refusal predates the state change, so it says nothing about the state the probe read (the change may have published the article). The claim must reject on the anonymous same-object control (`missing_same_object_anon_control`), never confirm; the sibling shape with the anonymous refusal recorded after the probe and no visibility change confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
       "src/server/kernel/support/planted-row-target.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

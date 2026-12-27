@@ -1,13 +1,14 @@
 {
   "id": "wave2c-location-sibling-create-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-prg-sibling-create",
-  "description": "Sibling-create PRG recall: tenant-A owner submits the create action `POST /en/123/lead/add/` (canary in the form body) and the server redirects `302 Location: /en/123/lead/3/change/`, a fresh short integer id beside the `add` leaf under the shared collection `/en/123/lead/`. The add-form page fetched just before the create mentions `3` only outside the collection (a `Server: ... CPython/3.12.16` header, a `<option value=\"3\">`, a link to `/en/123/userprofile/3/change/`), so same-collection first-appearance custody (`sibling_create` PrgIdScope) still binds id 3. The owner reads the change page twice (canary), anonymous reads are refused 403, and tenant-B reads the identical change page and is served the victim canary.",
+  "description": "Sibling-create PRG recall: tenant-A owner submits the create action `POST /en/123/lead/add/` (canary in the form body) and the server redirects `302 Location: /en/123/lead/3/change/`, a fresh short integer id beside the `add` leaf under the shared collection `/en/123/lead/`. The add-form page fetched just before the create mentions `3` only outside the collection (a `Server: ... CPython/3.12.16` header, a `<option value=\"3\">`, a link to `/en/123/userprofile/3/change/`), so same-collection first-appearance custody (`sibling_create` PrgIdScope) still binds id 3. The owner reads the change page twice (canary), anonymous reads are refused 403, and tenant-B reads the identical change page and is served the victim canary. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "read",

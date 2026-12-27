@@ -43,9 +43,8 @@ import {
 import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
-import { hasTenancyPin, ownFkWitnessOf, pinRunGrantCustody, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
+import { hasTenancyPin, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 import {
@@ -56,7 +55,8 @@ import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecP
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
 /**
  * The replay worker threads (`ModuleWorkerPool`) import THIS file for its harness only (`replayParityChunk`): off the
@@ -372,95 +372,16 @@ function assertTypedCitationParity(id: string, res: TypedKernelFields): void {
   assert.equal(typed, JSON.stringify(want), `${id}: typed kernel fields drifted from the reason (${res.reason})`)
 }
 
+/** The case's recorded tenancy round: the anonymous-read judge (`tenancy_canary/…`), else the effect core. */
 function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
-  const cfg = resolveTenancyPin(c)
-  const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
-    const hd = cfg.hostDecodedJson?.[ex.id], t0 = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1)
-    const rb = cfg.rawRequestBodies?.[ex.id], t1 = rb === undefined ? t0 : { ...t0, requestBody: rb }
-    const t = hd === undefined ? t1 : { ...t1, responseJson: hd }, fl = cfg.factLogSeq?.[ex.id]
-    const fp = cfg.fingerprints?.[ex.id], tf = fp === undefined ? t : { ...t, credentialFingerprint: fp }
-    const ho = cfg.hostOrder?.[ex.id], th = ho === undefined ? tf : { ...tf, sentOrder: ho[0], doneOrder: ho[1] }
-    const at = cfg.attestedAuthHeaders?.[ex.id], ta0 = at === undefined ? th : { ...th, attestedAuthHeaders: at }
-    const credName = c.personas.find(x => x.handle === ex.persona)?.headerName
-    const ta = cfg.credentialFree?.includes(ex.id) && credName
-      ? { ...ta0, requestHeaders: Object.fromEntries(Object.entries(ta0.requestHeaders ?? {}).filter(([k]) => k !== credName)) }
-      : ta0
-    const bin = cfg.responseBinary?.[ex.id], tb0 = bin === undefined ? ta : { ...ta, responseBinary: bin }
-    const absent = cfg.absentAnonControls?.[ex.id], tb = absent === undefined ? tb0 : { ...tb0, absentAnonControls: absent }
-    return fl === undefined ? tb : { ...tb, factLogSeq: fl }
-  })
-  const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
-  const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
-  const hasCanary = (ex: TenancyCanaryExchange): boolean =>
-    TENANCY_CANARY_RE.test(ex.responseBody ?? '') || TENANCY_CANARY_RE.test(JSON.stringify(ex.requestBody ?? ''))
-  const fallbackAnchor = (): TenancyCanaryExchange => {
-    if (cfg.mode === 'read') {
-      const setup = exchanges.find(ex => (c.exchanges.find(x => x.id === ex.exchangeId)?.arm === 'setup' || ex.exchangeId === 'setup') && hasCanary(ex))
-      const control = exchanges.find(ex => ex.exchangeId !== probe.exchangeId && ex.actorTenant !== null && hasCanary(ex))
-      return (setup ?? control ?? exchanges[0])!
-    }
-    return exchanges.find(ex => ex.exchangeId === 'before') ?? exchanges.find(ex => ex.exchangeId !== probe.exchangeId && ex.actorTenant !== null)!
-  }
-  const reid = (ex: TenancyCanaryExchange): TenancyCanaryExchange =>
-    cfg.exchangeIdOverrides?.[ex.exchangeId] !== undefined ? { ...ex, exchangeId: cfg.exchangeIdOverrides[ex.exchangeId]! } : ex
-  const anchor = cfg.anchor ? byId.get(cfg.anchor)! : fallbackAnchor()
-  const beforeRaw = cfg.before ? byId.get(cfg.before) : undefined
-  const afterRaw = cfg.after ? byId.get(cfg.after) : undefined
-  const before = beforeRaw ? reid(beforeRaw) : undefined
-  const after = afterRaw ? reid(afterRaw) : undefined
-  const anon = (cfg.anon
-    ? cfg.anon.map(id => byId.get(id)!).filter(Boolean)
-    : exchanges.filter(ex => ex.actorPersona === null && ex.exchangeId !== probe.exchangeId)).map(reid)
-  const controls = (cfg.controls ?? []).map(id => byId.get(id)!).filter(Boolean).map(reid)
-  const priorRunGrants = (cfg.priorRunGrants ?? []).map(id => ({ ...byId.get(id)!, exchangeId: cfg.priorRunGrantIds?.[id] ?? id }))
-  const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...(beforeRaw ? [beforeRaw.exchangeId] : []),
-    ...(afterRaw ? [afterRaw.exchangeId] : []), ...(cfg.priorRunGrants ?? []),
-    ...(cfg.ownFkWitness ? [...cfg.ownFkWitness.ownWrites.map(w => w.exchange), cfg.ownFkWitness.controlAfterRead] : [])])
-  const transcript = exchanges.filter(ex => !excluded.has(ex.exchangeId)).map(reid)
-  const victimCanary = cfg.victimCanary ?? TENANCY_CANARY_RE.exec(anchor.responseBody ?? '')?.[0]
-    ?? TENANCY_CANARY_RE.exec(JSON.stringify(anchor.requestBody ?? ''))?.[0]
-  const probeText = JSON.stringify(probe.requestBody ?? '')
-  const mutationCanary = cfg.mutationCanary ?? [...probeText.matchAll(new RegExp(TENANCY_CANARY_RE.source, 'gi'))]
-    .map(m => m[0]).find(token => token !== victimCanary)
-  const isWriteLike = cfg.mode === 'write' || cfg.mode === 'secondary_fk_write'
-  const ledger: TenancyCanaryInput['hostMintLedger'] = [
-    { canary: victimCanary ?? '', ownerPersona: anchor.actorPersona ?? '', ownerTenant: anchor.actorTenant ?? '',
-      purpose: cfg.purpose ?? 'victim_seed', mintedInExchangeId: cfg.mintedIn ?? anchor.exchangeId,
-      ...(cfg.strayMintFormat ? { format: cfg.strayMintFormat } : {}), ...(cfg.plantedRow ? { plantedRow: cfg.plantedRow } : {}),
-      ...(cfg.victimDraw ? { draw: { kind: 'formatted_mint' as const, format: cfg.victimDraw } } : {}) },
-    ...(isWriteLike && mutationCanary
-      ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '',
-          purpose: 'attacker_mutation' as const,
-          ...(cfg.mutationDraw ? { draw: { kind: 'formatted_mint' as const, format: cfg.mutationDraw } } : {}) }]
-      : []),
-    ...(cfg.requesterOwnedMint
-      ? [{ canary: victimCanary ?? '', ownerPersona: probe.actorPersona ?? '',
-          ownerTenant: (cfg.requesterMintInVictimTenant ? anchor.actorTenant : probe.actorTenant) ?? '', purpose: cfg.requesterOwnedMint }]
-      : []),
-  ]
-  const attackerBaseline = cfg.attackerBaseline ? byId.get(cfg.attackerBaseline) : undefined
-  const own = cfg.ownFkWitness ? ownFkWitnessOf(c.id, cfg.ownFkWitness, byId) : undefined
-  // PGI W1.11-C2: the pin's explicit per-persona `identities` ride as attested run-grant custody (absent: unattested).
-  const input: WithRunGrantCustody<TenancyCanaryInput> = {
-    runGrantCustody: pinRunGrantCustody(cfg, probe.actorPersona),
-    mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: [...ledger, ...(own?.mints ?? [])],
-    ...(own ? { secondaryFkAttachWitness: own.witness } : {}), ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
-    ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
-    ...(cfg.secondaryFkField ? { secondaryFkField: cfg.secondaryFkField } : {}),
-    ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' || cfg.mode === 'derived_copy'
-      ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
-    ...(before ? { beforeReadExchange: before } : {}),
-    ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
-    probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
-    anonExchanges: anon, controlExchanges: controls, transcript, priorRunGrants,
-    ...(cfg.bindingLedger ? { } : {}),
-    ...(cfg.smuggledFreshTenantAttestation
-      ? ({ freshTenantAttestation: cfg.smuggledFreshTenantAttestation } as unknown as Partial<TenancyCanaryInput>)
-      : {}),
-  }
+  const input = corpusTenancyInput(c as unknown as PinnedCorpusCase)
   const res = judgeRecordedTenancy(input)
-  assertTypedCitationParity(c.id, res)
-  return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
+  if (res.confirmed) return { confirmed: true, signature: 'confirmed', reason: res.reason }
+  const rejectedBy = res.rejectedBy ?? '-'
+  const isAnonymous = isAnonymousReadRound(input)
+  if (isAnonymous) assertTypedCitationParity(c.id, res)
+  const signature = `${isAnonymous ? 'tenancy_canary' : 'authz_effect'}/${rejectedBy}`
+  return { confirmed: false, signature, reason: res.reason, rejectedBy }
 }
 
 /** The case's recorded role round on the wire RBAC core (its run-wide earlier grants are no hop of the round). */

@@ -5,10 +5,11 @@
   "description": "R3-05 review round 3 of BH90 (bypass variant, left window edge). The tenant-B member's read of the tenant-A note is sent first; while it is still in flight the tenant-A owner sends a workspace-wide lockdown (no note id on the wire), and the lockdown's 200 lands before the probe's 200. Completion-ordered seq therefore places the lockdown before the probe, but host send/done order shows it overlapped the probe, so the probe may have read the pre-lockdown (readable) state. The anonymous control that reads the same note afterwards and gets 404 witnesses the post-lockdown state only. A seq-only window (`probe.seq < m.seq < control.seq`) misses the lockdown; the host-ordered window must void the control, so this rejects with `missing_same_object_anon_control`. Clean twin: the lockdown completes before the probe is sent (disjoint host order) and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/support/host-window.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

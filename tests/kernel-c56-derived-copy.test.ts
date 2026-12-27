@@ -730,25 +730,16 @@ function planned(over: Slots = {}) {
   return planDerivedCopySettlement({
     exchanges,
     canaries,
-    toKernel: ex => toTenancyExchange(ex, hopCustody(ex)),
   })
 }
-const SINGLE_WORKER = { kind: 'single_worker_transcript', reason: 'test' } as const
 
-describe('derived_copy settlement plan (role tags -> kernel input)', () => {
-  it('binds the seed, derivation, readback and controls; the vulnerable round confirms', () => {
+describe('derived_copy settlement plan (role tags -> bound hops)', () => {
+  it('binds the seed, derivation and readback', () => {
     const plan = planned()
     assert.ok('probe' in plan, JSON.stringify(plan))
     assert.equal(plan.probe.exchangeId, 'probe')
-    const v = judgeRecordedTenancy(plan.kernelInput([], SINGLE_WORKER))
-    assert.equal(v.confirmed, true, v.reason)
-    const gallery = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 200, { id: SRC, body: CANARY })
-    const g = planned({ direct: gallery })
-    assert.ok('probe' in g)
-    assert.equal(
-      judgeRecordedTenancy(g.kernelInput([], SINGLE_WORKER)).rejectedBy,
-      'victim_anchor_public_or_shared',
-    )
+    assert.equal(plan.owner.exchangeId, 'setup')
+    assert.equal(plan.afterRead?.exchangeId, 'after')
   })
 
   it('unbound hops fail closed before the kernel', () => {
@@ -766,27 +757,17 @@ describe('derived_copy settlement plan (role tags -> kernel input)', () => {
     )
     const peer = planned({ probe: { ...derivedSlots().probe!, actorTenant: OWNER.tenant } })
     assert.ok('probe' in peer, JSON.stringify(peer))
-    assert.equal(peer.kernelInput([], SINGLE_WORKER).peerIsolation, true)
-    assert.ok('probe' in planned())
-    assert.equal(
-      (planned() as Extract<ReturnType<typeof planned>, { probe: unknown }>).kernelInput(
-        [],
-        SINGLE_WORKER,
-      ).peerIsolation,
-      undefined,
-    )
     const exchanges = [recorded(derivedSlots().setup!)]
     const none = planDerivedCopySettlement({
       exchanges,
       canaries: [],
-      toKernel: ex => toTenancyExchange(ex, hopCustody(ex)),
-    })
+      })
     assert.equal(code(none), 'missing_victim_canary')
   })
 })
 
 describe('derived_copy prove-host settlement', () => {
-  it('vulnerable clone confirms; login-gated gallery and refusing clean twins reject (0 FP)', async t => {
+  it('a vulnerable clone is an open policy (Tier 2); login-gated gallery and refusing clean twins reject (0 FP)', async t => {
     const app = await templatesApp(t)
     const TOKENS: Readonly<Record<string, string>> = { org_a: 'tok-a', org_b: 'tok-b' }
     const host = createCodingProveHost({
@@ -832,11 +813,11 @@ describe('derived_copy prove-host settlement', () => {
         script: DERIVED_SCRIPT,
       })
     const vuln = await prove()
-    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.confirmed, false, JSON.stringify(vuln))
+    assert.ok(!vuln.confirmed && vuln.reasonCode === 'effect_policy_open', JSON.stringify(vuln))
     app.setMode('gallery')
     const gallery = await prove()
     assert.equal(gallery.confirmed, false)
-    assert.match(JSON.stringify(gallery), /victim_anchor_public_or_shared/)
     app.setMode('clean')
     const clean = await prove()
     assert.equal(clean.confirmed, false, JSON.stringify(clean))

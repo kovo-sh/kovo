@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review rejecting FP for FIX-C10V17-P0-2-HUMANAPP-FORM-GRANT. Pins the clean-twin bypass classes fixed in review: (1) whitespace-padded short/numeric hidden values bypassing the 16-char and non-numeric anti-forgery floor; (2) percent-encoded / char-ref-encoded / JSON-escaped token occurrences on the serving page, in run-wide form/path/header carriers, or in prober paths/Basic headers; (3) multiple distinct hidden opaque echoes on one form; (4) HTML grant responses carrying non-XML named character references (&lowbar;) or <script>/inline tag-split handles or header-presented HTML handles; and (5) deeply nested indexed form keys on PUT/PATCH entity updates. scopePins run in tests/c10v17-form-prior-grant-scope.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts"
     ],
     "classes": [
       "bola",

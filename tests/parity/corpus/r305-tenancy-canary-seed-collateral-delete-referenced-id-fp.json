@@ -5,8 +5,9 @@
   "description": "A cross-tenant `DELETE /api/notes/<victim id>` succeeds and the owner's readback answers 404, but between probe and readback the attacker also deleted `/api/notes/<other id>`, and the victim's own before-read names that id (`parentId`). TENANCY-CANARY-SEEDS-WRITE-PUB exempts an attacker's bare same-route delete of another object only when no victim-side view references its id, so this collateral delete still vetoes with `intervening_mutation`. Without the `parentId` reference the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

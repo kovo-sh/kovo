@@ -5,8 +5,7 @@
   "description": "QA-CAAB-B independent R3-05 review rejecting pin (owner-sent capability veto, codec-decoded raw query plane of a decoded hop). principal_b creates a canary-seeded template, then opens its share link with a multi-pair query whose owner-chosen token rides as a bare segment spelled with one percent-encoded octet after an ordinary key/value pair; the REST decode files the decoded bare segment as an argument NAME only. principal_a clones the template presenting the same token as a raw bare segment, reordered ahead of the ordinary pair, and reads the copy. At the base tree the token sat on the owner's name plane and the prober carried it only as its own decoded name, so derived_copy confirmed on a server honouring the owner's link by design. The raw query is now split into pairs and read through the shared urlencoded codec on every hop (a bare segment, raw or decoded, is a value), so the clone must reject with `intervening_share_or_grant` citing `ownerLink`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,7 +6,7 @@
   "description": "DET-M2 any-owner custody (tenancy-canary.ts holderConfinesValue). An admin of tenant A holds a host-planted integration signing secret, read back by the admin (the owner wire readback that binds the plant). A member of tenant A reads the same integration on the admin's exact operation and the server withholds the secret (the field-confinement differential), then reads the export sub-route that carries it. But the export sub-route is anonymous-readable and serves the very value: the column is public, so no tier ever confined it. The shared publicness veto must reject; the holder differential never waives it. Clean twin (tests/kernel-custody-any-owner.test.ts): the same round with the anonymous export read denied confirms as holder custody.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

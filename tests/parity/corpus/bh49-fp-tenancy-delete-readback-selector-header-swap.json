@@ -5,10 +5,11 @@
   "description": "BH49 delete readback request-plane binding. The tenant-A owner's before-read of a note carries a tenant-context selector header and returns the victim canary. The tenant-B member's by-id DELETE answers 200, but the clean app scoped it to tenant B and deleted nothing. The owner's afterRead hits the same path with the same persona but a different selector value, so the app resolves another workspace and answers 404. Before BH49 the delete-mode afterRead was bound to the before-read only by persona and concrete REST target (headers ignored), so the 404 was read as proof of deletion. The afterRead must be request-plane equal to the before-read (query, non-transport headers both ways, body) and carry no Range header, so this rejects with `readback_operation_mismatch`. Clean twin: the afterRead carries the before-read's selector value and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/support/signed-url-exchange.ts"
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

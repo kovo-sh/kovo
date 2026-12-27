@@ -6,7 +6,8 @@
   "description": "FL-ANCHOR-ID R3-05 independent-review rejecting counterexample (GraphQL, nested created id; prior-sighting leg). `member_a` creates its own workspace, whose response already serves a record id under a NON-id key (a pinned-record reference). `owner_b` then sends a non-echoing `createRecord(body: <canary>)` that sends NO id at all, and its response `{\"data\":{\"createRecord\":{\"id\":<that id>}}}` names the already-served id (an upsert / attach answer, never a server-minted record). `member_a` reads that record id through its own workspace and the response holds the canary. `graphqlCreatedId` binds a nested `data.<rootField>.id` only when it is server-minted on first sight, key-blind over the sealed run, so an id sighted in an earlier response under any key never binds as principal_b's created object: `victim_object_binding_missing`. Discriminating twin: dropping only the earlier sighting confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

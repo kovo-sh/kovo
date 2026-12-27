@@ -5,7 +5,7 @@
   "description": "FIX-C10V17-P0-2-HUMANAPP-FORM-GRANT rejecting FP (R3-05). The prior-grant scope now reads a server-rendered HTML form grant structurally: a same-actor served hidden anti-forgery token echo addresses no recipient (addressed-elsewhere / entity update only), a dense [0] form index names no principal, and an uncut text/html PRG page mints its id runs as handles instead of failing opaque. A sibling worker's real owner-tenant form invite that carries all three but addresses the prober mailbox, a mailbox-free collection add whose only id is a served hidden value, a redirect page minting a handle the prober redeems, and a served value the page also shows as data must all still veto with intervening_share_or_grant; the third-party twin stays exempt. scopePins run in tests/c10v17-form-prior-grant-scope.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts"
     ],
     "classes": [
       "bola",

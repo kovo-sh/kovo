@@ -5,10 +5,11 @@
   "description": "C56-M2B rejecting FP (tenancy_canary, tRPC): a sibling worker's tenant-a owner issues a closed (non-share-segment) run-wide permissions grant `docs.update_permissions` naming the PARENT folder id plus an opaque user id. The folder id is attested in the run only under a different argument slot (`folderId`) of the probe's own `docs.get` procedure, never in the proof object's `id` slot, so it is a parent container, not a same-type sibling of the proof object. The later cross-tenant tRPC read of a tenant-a doc by tenant-b's owner may be authorized by that folder grant; the non-REST sibling scope must not exempt it and must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-prior-grant-nonrest.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

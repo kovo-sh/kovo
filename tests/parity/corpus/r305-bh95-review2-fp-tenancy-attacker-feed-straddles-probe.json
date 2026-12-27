@@ -6,8 +6,9 @@
   "description": "BH95 R3-05 independent review 2 (baseline mode). A properly bound attacker collection baseline is empty, but a second attacker-tenant collection read (a feed on another route, not the probe's REST parent) is sent before the probe and lands after it, so it sorts after the probe by completion seq, and its response lists the victim object. Main skipped it as a post-probe crawl (`ex.seq > probe.seq`). That read was in flight before the probe was sent, so the object already sat in the attacker's own collection. Must reject with `baseline_object_in_attacker_collection`. Clean twin: a feed sent after the probe completed is still a post-probe crawl and never vetoes.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

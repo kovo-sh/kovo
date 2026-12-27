@@ -5,8 +5,9 @@
   "description": "BH91 (truncated-page wordlist fail-open). Two equal-tier members of one tenant. The peer's own unfiltered folder list is a Laravel simplePaginate envelope: one data row with next_page_url pointing at page 2. next_page_url was not in the main paging wordlist (confirmed); `peerIsolation` must reject with `missing_attacker_baseline_control`: truncation is decided structurally, and any envelope leaf besides null, an empty string or a self link marks the page incomplete. Clean twin (a bare row envelope) stays confirmable.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,8 +5,7 @@
   "description": "QA 6bade8aad n9 rejecting FP (tenancy_canary read, collection listing). The only stranger denial that could scope the listing audience (tenant-c member, 403 on GET /api/users) repeats the Accept header name in another case: a first copy Accept: text/html, then accept: application/json, while the probe sent accept: application/json. scopesAudience folded request header names last-wins, so before the fix the control matched the probe's request plane and the cross-tenant read confirmed. A first-wins server answered a different request (a representation denial, not an audience scope), so the control never binds and nothing scopes the listing. Clean twin (the first, shadowed copy dropped) confirms: tests/kernel-qa-6bade8aad-header-fold.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-control-audience.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

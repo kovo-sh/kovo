@@ -1,12 +1,13 @@
 {
   "id": "r305-pgi-s2-unrelated-json-list-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-r305-pgi",
   "source": null,
-  "description": "PGI Wave 0 Scenario 2 recall pin. Sibling prove rounds of the tenant-b owner and admin listed unrelated loans (`GET /app-context/api/v1/loans`, JSON). The tenant-a member then reads the tenant-b owner's code 51 while anonymous and authenticated third-tenant controls are denied. Neither listing names `codes` or `51`, so no handle crossed: the read confirms on W0 and must keep confirming after W2 (recall guard for the cutover). The recorded live rejection of this shape did not reproduce on synthetic wire at W0 (a listing that merely contains an unrelated loan id `51` also confirms today), so no W2-flip sibling is pinned for Scenario 2.",
+  "description": "PGI Wave 0 Scenario 2 recall pin. Sibling prove rounds of the tenant-b owner and admin listed unrelated loans (`GET /app-context/api/v1/loans`, JSON). The tenant-a member then reads the tenant-b owner's code 51 while anonymous and authenticated third-tenant controls are denied. Neither listing names `codes` or `51`, so no handle crossed: the read confirms on W0 and must keep confirming after W2 (recall guard for the cutover). The recorded live rejection of this shape did not reproduce on synthetic wire at W0 (a listing that merely contains an unrelated loan id `51` also confirms today), so no W2-flip sibling is pinned for Scenario 2. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

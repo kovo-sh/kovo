@@ -6,8 +6,7 @@
   "description": "P38 two-create witness R3-05 FP pin (sharded board). Two owner creates on `POST /console/entries/new` redirect to distinct fresh ids `7041` and `7042`, each page rendering only its own canary, but each page is a shard board listing a DIFFERENT letter-only record (`/console/entries/edfacbdaeb` on `7041`, `/console/entries/fabedcadbe` on `7042`) at the id slot. The slot references differ between the two pages (`S(r1) !== S(r2)`), so they are records, not id-independent chrome, and the canary may sit on the listed record: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-source.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

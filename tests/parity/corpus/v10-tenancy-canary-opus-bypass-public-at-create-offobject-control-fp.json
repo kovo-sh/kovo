@@ -5,10 +5,11 @@
   "description": "Tenant-A owner creates the canary record with public visibility inside the setup exchange itself, and the only anonymous control targets a DIFFERENT record of the same id-folded operation. A tenant-B read of a deliberately public record is not a tenancy-isolation failure; the anchor must be scanned for share/public intent and the anonymous control must be bound to the probed object.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/protocol/operation-ir.ts",
-      "src/server/core/url/path-shape.ts"
+      "src/server/core/url/path-shape.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },
