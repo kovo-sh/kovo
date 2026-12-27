@@ -21,6 +21,7 @@
  */
 import type {
   DbFkEdge,
+  DbLinkCatalogFact,
   DbOmittedTable,
   DbRowObservation,
   DbSnapshotCapture,
@@ -29,9 +30,10 @@ import type {
 import { createHash } from 'node:crypto'
 import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
 import type { DrainScope } from './db-plant-read-session.ts'
-import { unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
+import { linkIntegrityOf, projectLinkCatalog, upwardFkEdgesOf } from './db-catalog-facts.ts'
+import { unreadableTablesOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
-import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
+import { classifyLocated, type Located, type ReadFocus } from './lab-db-row-frontier-batch.ts'
 import { keyedRowSelect, readRowKey, type ObservedRowTarget } from './lab-db-row-frontier.ts'
 import {
   observeRow,
@@ -62,14 +64,16 @@ export interface DbSnapshotOwnershipContext {
 }
 
 /**
- * A later read of one bracket: `lastPresent` holds each keyed row as the latest earlier read that found it present saw
- * it, so a row gone by this read keeps its surviving grant frontier (`classifyDepartedFrontier`, read live).
+ * A read of one bracket: `judged` names its judged row, the probe's actor and its first read's frontier (`ReadFocus`),
+ * and `lastPresent` holds each keyed row as the latest earlier read that found it present saw it (none on the first), so
+ * a row gone by this read keeps its surviving grant frontier (`classifyDepartedFrontier`, read live).
  */
 export interface DbBracketReadContext extends DbSnapshotOwnershipContext {
+  readonly judged: Extract<ReadFocus, { readonly kind: 'judged_row' }>
   readonly lastPresent: readonly DbRowObservation[]
 }
 
-/** What a keyed capture is read under: a lone read, or a later read of a bracket. */
+/** What a keyed capture is read under: a lone read, or a read of a bracket. */
 export type DbReadContext = DbSnapshotOwnershipContext | DbBracketReadContext
 
 /**
@@ -83,7 +87,7 @@ export type DbRowRead =
       readonly links: readonly DbRowObservation[]
       /** The tables the read's claims span but it could not cover (sealed host-signed; `[]`: none). */
       readonly omittedTables: readonly DbOmittedTable[]
-      /** The captured tables' declared FK edges (`catalogFkEdgesOf`); `[]`: none, or a read that walks no frontier. */
+      /** The captured tables' declared FK edges upward (`upwardFkEdgesOf`); `[]`: none, or unread. */
       readonly fkEdges: readonly DbFkEdge[]
     }
   | Exclude<DbSnapshotCapture, { readonly kind: 'complete' }>
@@ -97,6 +101,10 @@ export interface DbSnapshotReadOutcome {
   readonly catalogDigest: string
   readonly tables: readonly string[]
   readonly ownershipDigest: string
+  /** Every declared key a value of the read could link rows through (`projectLinkCatalog`; `null`: no whole read). */
+  readonly linkCatalog: DbLinkCatalogFact | null
+  /** Possible undeclared links born since the bracket's first read, left out of `links` (`Classified.softLinksBorn`). */
+  readonly softLinksBorn: number
   readonly capture: DbRowRead
   readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
   /** Handles of the round personas the live plane resolved no identity row for (an actor among them never arms). */
@@ -137,6 +145,18 @@ export type DbPlantChoice =
 
 /** A read that names no row: why (a skipped / unreadable database, a ceiling breach, an abort). */
 export type DbLocateFailure = Exclude<DbRowRead, { readonly kind: 'complete' }>
+
+/** One row a request's keys address: by its whole primary key, or by one component of a composite one. */
+export interface AddressedRow {
+  readonly plantIndex: number
+  readonly match: 'primary_key' | 'key_component'
+  readonly row: DbRowObservation
+}
+
+/** Every row a request's keys address across every lab database (`locateAddressedRowsAll`). */
+export type AddressedRows =
+  | { readonly kind: 'complete'; readonly rows: readonly AddressedRow[] }
+  | DbLocateFailure
 
 /** Where the ONE row a request's keys address sits across every lab database (`locateAddressedRow`). */
 export type AddressedRowLocation =
@@ -230,26 +250,7 @@ function catalogDigestOf(graph: DbSchemaGraph, tables: readonly string[]): strin
   return sha256(JSON.stringify(slice))
 }
 
-/**
- * The declared FK edges `tables` reach upward, sorted and distinct: single-column FKs naming the single primary key of
- * a table of the graph. A composite FK is never flattened into one (its other components would go unsigned).
- */
-function catalogFkEdgesOf(graph: DbSchemaGraph, tables: readonly string[]): DbFkEdge[] {
-  const edges = new Map<string, DbFkEdge>()
-  const reached = new Set(tables)
-  // A `Set` iterates the members added while it is walked: one pass is the whole upward closure (cycles included).
-  for (const table of reached) {
-    const schema = graph.tables.get(table)
-    if (schema === undefined) continue
-    for (const fk of walkableFksOf(graph, schema)) {
-      if (fk.columns.length !== 1) continue
-      const edge = { table, column: fk.key.column, refTable: fk.refTable }
-      edges.set(JSON.stringify([edge.table, edge.column, edge.refTable]), edge)
-      reached.add(fk.refTable)
-    }
-  }
-  return [...edges.entries()].sort(([a], [b]) => byText(a, b)).map(([, e]) => e)
-}
+const EVERY_ROW: ReadFocus = { kind: 'every_row' }
 
 type Read =
   | { readonly kind: 'located'; readonly rows: readonly Located[] }
@@ -354,15 +355,15 @@ export async function captureDbRowSnapshot(
     catalogDigest: string,
     capture: DbRowRead,
     ownershipDigest = '',
-    ownerProofs: ReadonlyMap<string, LiveOwnershipProof> = none,
-    unresolvedParties: readonly string[] = [],
   ): DbSnapshotReadOutcome => ({
     catalogDigest,
     tables,
     ownershipDigest,
+    linkCatalog: null,
+    softLinksBorn: 0,
     capture,
-    ownerProofs,
-    unresolvedParties,
+    ownerProofs: none,
+    unresolvedParties: [],
   })
   // The owner plane, the target rows and their grant frontier are several statements: one transaction, one instant.
   const readKeyed = async (view: DbPlant): Promise<DbSnapshotReadOutcome> => {
@@ -385,16 +386,27 @@ export async function captureDbRowSnapshot(
       const read = await readTargets(view, graph, keyed, signal)
       if (read.kind === 'failed') return outcome(catalogDigest, read.capture, digest)
       const located = read.rows
-      const c = await classifyLocated(view, located, resolution, signal)
+      const focus = 'judged' in ownershipContext ? ownershipContext.judged : EVERY_ROW
+      const [c, integrity] = await Promise.all([
+        classifyLocated(view, located, resolution, signal, focus),
+        linkIntegrityOf(view, graph, signal),
+      ])
       const rows = observationsOf(graph, located, c.custody)
+      const catalog = projectLinkCatalog(graph, [...rows, ...c.links], integrity)
       const complete = {
         kind: 'complete',
         rows,
         links: c.links,
         omittedTables: c.omitted,
-        fkEdges: catalogFkEdgesOf(graph, tables),
+        fkEdges: upwardFkEdgesOf(catalog, tables),
       } as const
-      return outcome(catalogDigest, complete, digest, c.ownerProofs, resolution.unresolvedParties)
+      return {
+        ...outcome(catalogDigest, complete, digest),
+        linkCatalog: catalog,
+        softLinksBorn: c.softLinksBorn,
+        ownerProofs: c.ownerProofs,
+        unresolvedParties: resolution.unresolvedParties,
+      }
     } catch (err) {
       if (signal.aborted)
         return outcome(catalogDigest, { kind: 'truncated', cause: 'read_aborted' }, digest)
@@ -489,11 +501,18 @@ export async function captureDbScopeSnapshot(
     .filter(t => !keyedTable(t))
     .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' }))
   const read = await readTableRows(plant, graph, tables, 'deduplicate', signal)
+  const catalog =
+    read.kind === 'complete' ? projectLinkCatalog(graph, read.rows, { kind: 'unread' }) : null
   return {
     catalogDigest: catalogDigestOf(graph, tables),
     tables,
     ownershipDigest: '',
-    capture: read.kind === 'complete' ? { ...read, omittedTables } : read,
+    linkCatalog: catalog,
+    softLinksBorn: 0,
+    capture:
+      read.kind === 'complete' && catalog !== null
+        ? { ...read, omittedTables, fkEdges: upwardFkEdgesOf(catalog, tables) }
+        : read,
     ownerProofs: new Map(),
     unresolvedParties: [],
   }

@@ -137,10 +137,10 @@ describe('live fkEdges: the declared FKs a captured table reaches upward, host-s
     ])
   })
 
-  it('a capture with no such FK carries no fkEdges member and counts nothing', async () => {
+  it('a capture with no such FK signs an empty fkEdges (the catalog was read, never unknown) and counts nothing', async () => {
     for (const table of ['widgets', 'code_only']) {
       const { capture, sealed } = await sealedRead(table, '1')
-      assert.ok(!('fkEdges' in capture), table)
+      assert.deepEqual(capture.fkEdges, [], table)
       assert.equal(sealed, 0, table)
     }
   })

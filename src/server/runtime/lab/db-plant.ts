@@ -321,6 +321,19 @@ export type DbRowSelectOutcome =
       readonly reason: Extract<DbPlantRefusal, 'table_unknown' | 'column_unknown'>
     }
 
+/**
+ * Whole rows by a value any of several columns holds: rows of `table` where ANY of `within` equals (`exact`) or holds
+ * anywhere in its text form (`contains`, binary, wildcard-free) ANY of `values`. Unlike a `DbKeyLookup` it needs no
+ * single primary key. Callers own the token boundary of a `contains` match.
+ */
+export interface DbRowMatch {
+  readonly table: string
+  readonly match: 'exact' | 'contains'
+  readonly within: NonEmpty<string>
+  readonly values: NonEmpty<string>
+  readonly columns: readonly [string, ...string[]]
+}
+
 /** KU-3 whole-table scan: `columns` of EVERY row of `table` (`db-row-snapshot.ts` whole-scope reads). */
 export interface DbTableScan {
   readonly table: string
@@ -359,6 +372,8 @@ export interface DbPlant {
   ): Promise<DbKeyLookupOutcome[]>
   /** Batched exact row selects (FK graph walks): one outcome per request, admitted requests in batched reads. */
   selectRows(reqs: readonly DbRowSelect[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
+  /** Batched whole-row selects by a value of any named column (`DbRowMatch`): one outcome per request. */
+  selectMatching(reqs: readonly DbRowMatch[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /** Batched whole-table scans: one outcome per request, every row of each table. */
   scanRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
@@ -530,6 +545,18 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     return record(cell, plaintext, scope)
   }
 
+  /** The rows of `from.table` any of `within` matches any of `values` in. */
+  const matchSpec = (
+    from: { readonly table: string; readonly columns: readonly string[] },
+    match: DbRowMatch['match'],
+    within: NonEmpty<string>,
+    values: NonEmpty<string>,
+  ): SelectSpec => {
+    if (match === 'contains') return { ...from, match, keyColumns: within, keys: values }
+    const alone = (cell: string): NonEmpty<string> => [cell]
+    return { ...from, match, on: mapNonEmpty(within, alone), tuples: mapNonEmpty(values, alone) }
+  }
+
   /** Every request's matched primary keys in ONE batched read; catalog refusals are decided without a read. */
   const keyLookups = async (
     reqs: readonly DbKeyLookup[],
@@ -546,12 +573,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       if (pk === null) return { kind: 'refused', reason: 'no_single_primary_key' }
       const [first, ...rest] = req.columns
       if (first === undefined) return { kind: 'keys', keys: [] }
-      const from = { table: req.table, columns: [pk] }
-      const keyColumns = [first, ...rest] as const
-      if (match === 'contains') return { ...from, match, keyColumns, keys: req.values }
-      const alone = (cell: string): NonEmpty<string> => [cell]
-      const tuples = mapNonEmpty(req.values, alone)
-      return { ...from, match, on: mapNonEmpty(keyColumns, alone), tuples }
+      return matchSpec({ table: req.table, columns: [pk] }, match, [first, ...rest], req.values)
     })
     const specs = staged.filter((s): s is SelectSpec => !('kind' in s))
     const rows = await read(specs, signal)
@@ -578,6 +600,22 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       if (![...req.key.map(([column]) => column), ...req.columns].every(c => table.columns.has(c)))
         return { kind: 'refused', reason: 'column_unknown' }
       return keyedSpec(req.table, req.key, req.columns)
+    })
+    return selected(graph, staged, 'text', signal)
+  }
+
+  const selectMatching = async (
+    reqs: readonly DbRowMatch[],
+    signal: AbortSignal,
+  ): Promise<DbRowSelectOutcome[]> => {
+    const graph = state.schema ?? (await introspect(signal))
+    const staged = reqs.map((req): DbRowSelectOutcome | SelectSpec => {
+      const table = graph.tables.get(req.table)
+      if (!table) return { kind: 'refused', reason: 'table_unknown' }
+      if (![...req.within, ...req.columns].every(c => table.columns.has(c)))
+        return { kind: 'refused', reason: 'column_unknown' }
+      const from = { table: req.table, columns: req.columns }
+      return matchSpec(from, req.match, req.within, req.values)
     })
     return selected(graph, staged, 'text', signal)
   }
@@ -624,6 +662,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     lookupKeys: (reqs, signal) => keyLookups(reqs, 'exact', signal),
     lookupContainingKeys: (reqs, signal) => keyLookups(reqs, 'contains', signal),
     selectRows,
+    selectMatching,
     scanRows: (reqs, signal) => scan(reqs, 'text', signal),
     scanDigestRows: (reqs, signal) => scan(reqs, 'digest', signal),
     readSnapshot: (signal, body) =>

@@ -10,6 +10,13 @@
  * The view lives for ONE capture only: every later capture re-reads every row live, so a mid-bracket mutation is
  * always observed. A row the capture found gone whose bracket read it present before (`ObservedRowTarget`) keeps its
  * surviving frontier: the same walk from its last present cells, every link read live.
+ * Beside the walks, one capture reads the rows that may name its judged row with no FK declared for it
+ * (`softLinkedRowsOf`) and every row referencing the probe actor's own identity rows, so a grant the actor holds is seen
+ * even when no FK joins it to the judged row. A third party's data row (`ReadFocus`) is walked for its ancestors alone:
+ * the rows referencing it say nothing about the judged row, and the peer's own-row run moves them.
+ * An undeclared link is only ever a possible grant: an audit or request log row spelling the judged key looks the same,
+ * and every request of the bracket may write one. So a bracket holds the ones standing at its first read (changed or
+ * gone later, they move the frame) and one born after it is counted (`softLinksBorn`), never signed as a link.
  * Results are merged in located order exactly as the sequential walk did (the first thrown read error
  * or ceiling breach in located order wins), so the rows, links, custody and owner proofs are identical.
  */
@@ -18,13 +25,21 @@ import type {
   DbRowObservation,
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
-import type { DbPlant, DbRowSelect, DbRowSelectOutcome, DbSchemaGraph } from './db-plant.ts'
+import type {
+  DbPlant,
+  DbRowRef,
+  DbRowSelect,
+  DbRowSelectOutcome,
+  DbSchemaGraph,
+} from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import {
   canonicalOmitted,
   capturedCustodyWalk,
   classifyDepartedFrontier,
   classifyRowWithFrontier,
+  inboundRowsOf,
+  softLinkedRowsOf,
   type ObservedRowTarget,
   type RowFrontierRead,
 } from './lab-db-row-frontier.ts'
@@ -42,6 +57,20 @@ export interface Located {
   readonly values: readonly (string | null)[] | null
 }
 
+/**
+ * What a capture is read for: every row alike, or one bracket's judged row probed by `actor` (a persona handle; one with
+ * no live identity row has no rows to read). Every party's identity rows ride the frontier under both.
+ */
+export type ReadFocus =
+  | { readonly kind: 'every_row' }
+  | {
+      readonly kind: 'judged_row'
+      readonly target: DbRowRef
+      readonly actor: string
+      /** The frontier the bracket's first read held (`null`: this is the first read). */
+      readonly opening: readonly DbRowObservation[] | null
+    }
+
 /** Each present located row's live custody, the union of their grant frontiers, and each owned row's proof. */
 export type Classified = {
   readonly kind: 'classified'
@@ -50,6 +79,8 @@ export type Classified = {
   readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
   /** Every walk's uncovered tables (`FrontierClassification.omitted`), deduplicated and sorted. */
   readonly omitted: readonly DbOmittedTable[]
+  /** Rows naming the judged row with no FK declared for it that the bracket's first read did not hold (module doc). */
+  readonly softLinksBorn: number
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
@@ -125,6 +156,7 @@ function coalescingPlant(plant: DbPlant, seeded: ReadonlyMap<string, DbRowSelect
     lookupKeys: (reqs, signal) => plant.lookupKeys(reqs, signal),
     lookupContainingKeys: (reqs, signal) => plant.lookupContainingKeys(reqs, signal),
     selectRows,
+    selectMatching: (reqs, signal) => plant.selectMatching(reqs, signal),
     scanRows: (reqs, signal) => plant.scanRows(reqs, signal),
     scanDigestRows: (reqs, signal) => plant.scanDigestRows(reqs, signal),
     readSnapshot: (signal, body) => plant.readSnapshot(signal, body),
@@ -184,26 +216,78 @@ function settledLink(j: LinkJoin): DbRowObservation {
   return unowned !== undefined && moreUnowned.length === 0 ? unowned : { ...j.row, owner: U6 }
 }
 
+const norm = (s: string): string => s.trim().toLowerCase()
+
+/**
+ * The located rows that are a third party's data under `focus`: claimed for a principal who is neither the actor nor the
+ * judged row's owner, of a tenant neither of them is of. An unclaimed row, or a judged row with no claimed owner, leaves
+ * nothing provably unrelated.
+ */
+function thirdPartyRowsOf(
+  located: readonly Located[],
+  focus: ReadFocus,
+  { personas }: LiveOwnershipResolution,
+): ReadonlySet<Located> {
+  if (focus.kind === 'every_row') return new Set()
+  const judged = rowKey(focus.target)
+  const owner = located.find(l => rowKey(l.target) === judged)?.target.owner ?? null
+  const actor = personas.find(p => norm(p.handle) === norm(focus.actor))
+  if (owner === null || actor === undefined) return new Set()
+  const near = new Set([owner.tenant, ...(actor.tenant === null ? [] : [actor.tenant])].map(norm))
+  const known = new Set([owner.principal, actor.handle].map(norm))
+  return new Set(
+    located.filter(l => {
+      const who = l.target.owner
+      return who !== null && !near.has(norm(who.tenant)) && !known.has(norm(who.principal))
+    }),
+  )
+}
+
+/** The probe actor's live identity row, 1:1 facets and tenant roots (none: every row alike, or no resolved identity). */
+function actorRowsOf(focus: ReadFocus, resolution: LiveOwnershipResolution): DbRowRef[] {
+  if (focus.kind === 'every_row') return []
+  const own = [...resolution.anchorsOf].flatMap(([handle, a]) =>
+    norm(handle) === norm(focus.actor) && a.kind === 'anchors' ? [...a.own] : [],
+  )
+  // `own` holds `rowKey`s: `[table, pk]`.
+  return own.map(key => {
+    const [table, pk] = JSON.parse(key) as [string, string]
+    return { table, pk }
+  })
+}
+
 /** Classify every present located row live (module doc). Throws the first read failure in located order. */
 export async function classifyLocated(
   plant: DbPlant,
   located: readonly Located[],
   resolution: LiveOwnershipResolution,
   signal: AbortSignal,
+  focus: ReadFocus,
 ): Promise<Classified> {
   const reads = coalescingPlant(plant, seedsOf(resolution.graph, located))
   const custodyOf = capturedCustodyWalk()
-  const classify = async ({ target, values }: Located): Promise<RowFrontierRead | null> => {
+  const thirdParty = thirdPartyRowsOf(located, focus, resolution)
+  const classify = async (at: Located): Promise<RowFrontierRead | null> => {
+    const { target, values } = at
+    const reach = thirdParty.has(at) ? 'ancestors' : 'grants'
     if (values !== null)
-      return classifyRowWithFrontier(reads, target, resolution, signal, custodyOf)
+      return classifyRowWithFrontier(reads, target, resolution, signal, custodyOf, reach)
     if (!('lastPresent' in target)) return null
-    return classifyDepartedFrontier(reads, target, resolution, signal, custodyOf)
+    return classifyDepartedFrontier(reads, target, resolution, signal, custodyOf, reach)
   }
-  const settled = await Promise.allSettled(located.map(classify))
+  const { graph } = resolution
+  const omitted: DbOmittedTable[] = []
+  const named = focus.kind === 'judged_row' ? [focus.target] : located.map(l => l.target)
+  const [settled, beside] = await Promise.all([
+    Promise.allSettled(located.map(classify)),
+    Promise.allSettled([
+      softLinkedRowsOf(reads, graph, named, signal, omitted),
+      inboundRowsOf(reads, graph, actorRowsOf(focus, resolution), signal, omitted),
+    ]),
+  ])
   const custody: (RowOwnerCustody | null)[] = located.map(() => null)
   const joins = new Map<string, LinkJoin>()
   const ownerProofs = new Map<string, LiveOwnershipProof>()
-  const omitted: DbOmittedTable[] = []
   for (const [at, s] of settled.entries()) {
     if (s.status === 'rejected') throw s.reason
     const c = s.value
@@ -219,9 +303,20 @@ export async function classifyLocated(
     }
     for (const r of c.links) joins.set(rowKey(r), joinLink(joins.get(rowKey(r)), r))
   }
+  const [soft, held] = beside
+  if (soft.status === 'rejected') throw soft.reason
+  if (held.status === 'rejected') throw held.reason
+  for (const { key, row } of held.value) joins.set(key, joinLink(joins.get(key), row))
+  const opening = focus.kind === 'judged_row' ? focus.opening : null
+  const stood = opening === null ? null : new Set(opening.map(rowKey))
+  const bracketRows = new Set(located.map(l => rowKey(l.target)))
+  let softLinksBorn = 0
+  for (const { key, row } of soft.value)
+    if (stood === null || stood.has(key)) joins.set(key, joinLink(joins.get(key), row))
+    else if (!joins.has(key) && !bracketRows.has(key)) softLinksBorn += 1
   const links = new Map([...joins].map(([k, j]) => [k, settledLink(j)] as const))
   // A frontier row is never also a bracket row (the kernel refuses one row read twice).
-  for (const l of located) links.delete(rowKey(l.target))
+  for (const key of bracketRows) links.delete(key)
   const sorted = [...links.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
   return {
     kind: 'classified',
@@ -229,5 +324,6 @@ export async function classifyLocated(
     links: sorted,
     ownerProofs,
     omitted: canonicalOmitted(omitted),
+    softLinksBorn,
   }
 }
