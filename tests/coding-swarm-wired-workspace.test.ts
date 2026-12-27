@@ -213,7 +213,7 @@ describe('wired workspace over the production seam bridge', () => {
     const ws = await openProvisioned(rt, 'w1', controller.signal)
     assert.equal(ws.mountedAt, '/kovo-scratch')
     assert.equal(ws.shared.mountedAt, '/kovo-shared')
-    const explore = "kovo-run <<'EOF'\nawait kovo.http('victim', 'GET /big')\nEOF"
+    const explore = "kovo-run <<'EOF'\nawait kovo.user('victim').fetch('/big')\nEOF"
     const transcript: RuntimeTranscriptTurn[] = []
     const runtime: MinimalSwarmRuntime = {
       ...rt,

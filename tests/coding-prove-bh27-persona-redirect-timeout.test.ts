@@ -100,17 +100,26 @@ describe('BH27 phantom-persona identity laundering', () => {
     const unknown = await host.runProofScript({
       oracle: 'tenancy_canary',
       // A computed id: the preflight already refuses a literal one.
-      script: `const id = ['tenant', 'b', 'admin'].join('-'); await kovo.http(id, { method: 'GET', url: '/api/x' });`,
+      script: `const id = ['tenant', 'b', 'admin'].join('-'); await kovo.user(id).fetch('/api/x');`,
     })
     assert.equal(unknown.confirmed, false)
     assert.equal(unknown.failedStage, 'sandbox_api_misuse')
-    assert.equal(unknown.reasonCode, 'unknown_persona')
-    assert.match(unknown.hint ?? '', /unknown_persona/)
+    assert.equal(unknown.reasonCode, 'sandbox_api_misuse')
+    assert.match(unknown.hint ?? '', /kovo\.user: unknown persona id "tenant-b-admin"/)
+    assert.deepEqual(sent, [], 'unknown persona must never reach the transport')
+
+    // The dispatch gate itself, on the one member that still names its persona by argument.
+    const dialed = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `const id = ['tenant', 'b', 'admin'].join('-'); await kovo.ws(id, { url: '/ws' });`,
+    })
+    assert.equal(dialed.confirmed, false)
+    assert.match(JSON.stringify(dialed), /unknown_persona/)
     assert.deepEqual(sent, [], 'unknown persona must never reach the transport')
 
     const alias = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `const r = await kovo.http('anon', { method: 'GET', url: '/api/x' }); if (r.status !== 200) throw new Error('x')`,
+      script: `const r = await kovo.user('anon').fetch('/api/x'); if (r.status !== 200) throw new Error('x')`,
     })
     assert.notEqual(alias.failedStage, 'sandbox_api_misuse')
     assert.notEqual(alias.reasonCode, 'unknown_persona')
@@ -130,7 +139,7 @@ describe('BH27 redirect-hop exchange conflation', () => {
       oracle: 'tenancy_canary',
       targetPath: '/api/admin/x',
       script: `
-        const r = await kovo.http('anonymous', { method: 'POST', url: '/api/admin/x', json: {} });
+        const r = await kovo.users.anon.fetch('/api/admin/x', { method: 'POST', json: {} });
         if (r.status !== 302) throw new Error('hop conflated: status ' + r.status);
       `,
     })
@@ -193,8 +202,8 @@ describe('BH27 timeout releases route lock with in-flight writes', () => {
       timeoutMs: 60,
       targetPath: '/api/items/1',
       script: `
-        afterEach(async () => { await kovo.http('alice', { method: 'DELETE', url: '/api/items/cleanup' }) });
-        await kovo.http('alice', { method: 'POST', url: '/api/items/1', json: {} });
+        afterEach(async () => { await kovo.user('alice').fetch('/api/items/cleanup', { method: 'DELETE' }) });
+        await kovo.user('alice').fetch('/api/items/1', { method: 'POST', json: {} });
       `,
     })
     // Same route family, write mode: must queue behind the first round's lease.
@@ -202,7 +211,7 @@ describe('BH27 timeout releases route lock with in-flight writes', () => {
     const second = host.runProofScript({
       oracle: 'tenancy_canary',
       targetPath: '/api/items/2',
-      script: `await kovo.http('alice', { method: 'GET', url: '/api/items/second' });`,
+      script: `await kovo.user('alice').fetch('/api/items/second');`,
     })
     // The in-flight write spends the whole http_wait credit before the round budget runs out.
     await inFlight.promise

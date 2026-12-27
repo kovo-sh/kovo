@@ -139,20 +139,19 @@ async function startFixture(access: Access, opts: { consentWall?: boolean } = {}
 const writeScript = (scriptAnonTail = '') => `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }), {
+    observe: () => kovo.user('victim').fetch('/api/docs/' + id) });
   ${scriptAnonTail}
 `
 
 const readScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const id = (await created.json()).id;
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/' + id));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id));
 `
 
 const anonWrites = (wire: readonly WireLine[]) =>
@@ -248,7 +247,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
 
   it('body parity: a script anonymous write of the same op with another body never stands in', async () => {
     const { rt, wire } = await startFixture('public')
-    const tail = `await kovo.http('anonymous', { method: 'PUT', url: '/api/docs/' + id, json: { title: 'other' } });`
+    const tail = `await kovo.users.anon.fetch('/api/docs/' + id, { method: 'PUT', json: { title: 'other' } });`
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'write',

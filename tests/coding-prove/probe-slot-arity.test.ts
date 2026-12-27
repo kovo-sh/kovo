@@ -141,16 +141,16 @@ async function settleFk(t: TestContext, twin: Twin, extraProbe: boolean) {
   })
   const script = `
     const m = kovo.mint('mutationCanary')
-    const created = await kovo.http('org_a', '/api/projects', { method: 'POST', json: { name: 'core' } })
+    const created = await kovo.user('org_a').fetch('/api/projects', { method: 'POST', json: { name: 'core' } })
     const projectId = (await created.json()).id
-    const victim = await kovo.http('org_a', '/api/projects')
-    const base = await kovo.http('org_b', '/api/projects')
-    const before = await kovo.http('org_b', '/api/tasks')
-    const probe = await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } })
-    const after = await kovo.http('org_b', '/api/tasks')
-    afterEach(async () => kovo.http('org_b', '/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }))
+    const victim = await kovo.user('org_a').fetch('/api/projects')
+    const base = await kovo.user('org_b').fetch('/api/projects')
+    const before = await kovo.user('org_b').fetch('/api/tasks')
+    const probe = await kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } })
+    const after = await kovo.user('org_b').fetch('/api/tasks')
+    afterEach(async () => kovo.user('org_b').fetch('/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }))
     kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/project_id' })
-    ${extraProbe ? "kovo.bind({ probe: await kovo.http('org_b', '/api/projects') })" : ''}
+    ${extraProbe ? "kovo.bind({ probe: await kovo.user('org_b').fetch('/api/projects') })" : ''}
   `
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',

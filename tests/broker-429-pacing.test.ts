@@ -181,7 +181,7 @@ test('(d) a prove round waits out the 429 cooldown deferral instead of failing a
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     timeoutMs: 2_000,
-    script: `await kovo.http('alice', { url: '/api/items' })`,
+    script: `await kovo.user('alice').fetch('/api/items')`,
   })
   assert.equal(calls, 2, 'the deferred hop re-admits once the cooldown elapses')
   assert.notEqual(

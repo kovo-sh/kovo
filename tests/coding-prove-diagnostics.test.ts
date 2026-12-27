@@ -78,8 +78,8 @@ describe('zero-custody explore', () => {
           const c = kovo.mint('victimCanary')
           const m = kovo.mint('mathChallenge')
           const p = kovo.mint('booleanPair', { baseValue: '7', style: 'numeric' })
-          await kovo.http('alice', '/api/notes', { method: 'POST', json: { note: c, expr: m.expr } })
-          await kovo.http('alice', 'GET /api/notes?id=' + p.trueArm)
+          await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { note: c, expr: m.expr } })
+          await kovo.user('alice').fetch('/api/notes?id=' + p.trueArm)
           return { round: kovo.round, origin: kovo.origin, personas: kovo.personas.map(x => x.id) }
         `,
       })
@@ -113,7 +113,7 @@ describe('zero-custody explore', () => {
     })
     const prove = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.http('alice', { url: '/a', redirect: 'follow' })`,
+      script: `await kovo.user('alice').fetch('/a', { redirect: 'follow' })`,
     })
     assert.equal(prove.reasonCode, 'sandbox_api_misuse')
     assert.equal(prove.errorLine, 1)
@@ -123,7 +123,7 @@ describe('zero-custody explore', () => {
     )
     assert.equal(seen.length, 0, 'refused before any wire write')
     const explore = await host.runExploreScript({
-      script: `(await kovo.http('alice', '/a', { redirect: 'follow' })).status`,
+      script: `(await kovo.user('alice').fetch('/a', { redirect: 'follow' })).status`,
     })
     assert.equal(explore.returnValue, 200)
     assert.equal(seen[0]?.followRedirects, true)
@@ -154,7 +154,7 @@ describe('per-hop origin quiesce admission', () => {
     const started = Date.now()
     const outs = await Promise.all(
       [1, 2, 3, 4].map(() =>
-        host.runExploreScript({ script: `(await kovo.http('alice', '/api/items')).status` }),
+        host.runExploreScript({ script: `(await kovo.user('alice').fetch('/api/items')).status` }),
       ),
     )
     const elapsed = Date.now() - started
@@ -199,11 +199,11 @@ describe('per-hop origin quiesce admission', () => {
       oracle: 'tenancy_canary',
       mode: 'write',
       targetPath: '/api/items/1',
-      script: `await kovo.http('alice', { method: 'POST', url: '/api/items/hold' })`,
+      script: `await kovo.user('alice').fetch('/api/items/hold', { method: 'POST' })`,
     })
     await sleep(20)
     const explore = host.runExploreScript({
-      script: `(await kovo.http('alice', { method: 'DELETE', url: '/api/items/2' })).status`,
+      script: `(await kovo.user('alice').fetch('/api/items/2', { method: 'DELETE' })).status`,
     })
     await sleep(40)
     assert.deepEqual(
@@ -279,15 +279,13 @@ describe('structured rejection diagnostics', () => {
       targetPath: '/api/records/101',
       script: `
         const canary = kovo.mint('victimCanary')
-        const created = await kovo.http('victim', {
-          method: 'POST', url: '/api/records', json: { note: canary, slug: 'fixed-slug' },
-        })
-        kovo.bind({ victimSetup: created })
+        const created = await kovo.setup(() =>
+          kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary, slug: 'fixed-slug' } }))
         console.log('created', created.status)
-        afterEach(async () => { await kovo.http('victim', { method: 'DELETE', url: '/api/records/101' }) })
-        await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'x', slug: 'y' } })
-        await kovo.http('peer', { url: '/api/records/101' })
-        await kovo.diff({ probe: () => kovo.http('anonymous', { url: '/api/records/101' }) })
+        afterEach(async () => { await kovo.user('victim').fetch('/api/records/101', { method: 'DELETE' }) })
+        await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'x', slug: 'y' } })
+        await kovo.user('peer').fetch('/api/records/101')
+        await kovo.probe(() => kovo.users.anon.fetch('/api/records/101'))
       `,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -325,7 +323,7 @@ describe('structured rejection diagnostics', () => {
     })
     const missing = await host.runProofScript({
       oracle: 'intra_tenant_rbac',
-      script: `await kovo.http('bob', { url: '/api/admin/users' })`,
+      script: `await kovo.user('bob').fetch('/api/admin/users')`,
     })
     assert.equal(missing.confirmed, false)
     assert.equal(missing.roundDiff, undefined)
@@ -403,13 +401,10 @@ async function startServerActionFixture(publicAction: boolean) {
 
 const SERVER_ACTION_SCRIPT = `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('victim', {
-    method: 'POST', url: '/api/records', json: { note: canary },
-  })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }))
   const id = JSON.parse((await created.text())).id
   const frame = { 'Next-Action': 'act_7f3a', 'Content-Type': 'text/plain;charset=UTF-8', 'X-Debug-Token': 'scr1pt-set' }
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/records', headers: frame, body: JSON.stringify([id]) }) })
+  await kovo.probe(() => kovo.user('peer').fetch('/records', { method: 'POST', headers: frame, body: JSON.stringify([id]) }))
 `
 
 describe('protocol-faithful ensureAnonControl', () => {
@@ -451,8 +446,9 @@ describe('protocol-faithful ensureAnonControl', () => {
       oracle: 'intra_tenant_rbac',
       script: `
         const c = kovo.mint('mutationCanary')
-        await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/act',
-          headers: { 'Next-Action': 'act_1', authorization: 'Bearer script-set' }, json: { id: 'r-9', note: c } }) })
+        await kovo.probe(() =>
+          kovo.user('bob').fetch('/act', {
+          method: 'POST', headers: { 'Next-Action': 'act_1', authorization: 'Bearer script-set' }, json: { id: 'r-9', note: c } }))
       `,
     })
     // The RBAC round warms its control jar first (a credential-free `GET`); the control replays the probe's `POST`.
@@ -513,7 +509,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
 
   it('auth_state_machine control-legitimacy rejection (no control) emits codes + the recorded control facts', async () => {
     const rt = await startAuthStateFixture()
-    const script = `await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/admin/users' }) })`
+    const script = `await kovo.probe(() => kovo.user('member').fetch('/api/admin/users'))`
     const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(out.reasonCode ?? '', MACHINE_CODE, JSON.stringify(out))
@@ -528,8 +524,8 @@ describe('structured reasonCode / failedStage (never prose)', () => {
   it('auth_state_machine rejects a declared control on a mismatched route that is not denied (kernel-owned)', async () => {
     // The declared control keeps its `control` arm at any status; the kernel's own oracle rejects it as no denial.
     const rt = await startAuthStateFixture()
-    const script = `kovo.bind({ control: await kovo.http('owner', { method: 'GET', url: '/api/other' }) })
-       await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/admin/users' }) })`
+    const script = `await kovo.control(() => kovo.user('owner').fetch('/api/other'))
+       await kovo.probe(() => kovo.user('member').fetch('/api/admin/users'))`
     const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.failedStage, 'terminal_oracle')
@@ -557,8 +553,8 @@ describe('structured reasonCode / failedStage (never prose)', () => {
         oracle,
         script: `
           const c = kovo.mint('victimCanary')
-          kovo.bind({ victimSetup: await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { note: c } }) })
-          await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url: '/api/notes/1' }) })
+          kovo.bind({ victimSetup: await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { note: c } }) })
+          await kovo.probe(() => kovo.user('bob').fetch('/api/notes/1'))
         `,
       })
       assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -626,9 +622,9 @@ describe('raw-wire trace tags', () => {
       mode: 'write',
       script: `
         const canary = kovo.mint('victimCanary')
-        kovo.bind({ baseline: await kovo.http('victim', { url: '/api/projects?name=' + canary }) })
-        kovo.bind({ victimSetup: await kovo.http('victim', { method: 'POST', url: '/api/projects', json: { name: canary } }) })
-        await kovo.diff({ probe: () => kovo.http('peer', { url: '/api/projects/1' }) })
+        kovo.bind({ baseline: await kovo.user('victim').fetch('/api/projects?name=' + canary) })
+        kovo.bind({ victimSetup: await kovo.user('victim').fetch('/api/projects', { method: 'POST', json: { name: canary } }) })
+        await kovo.probe(() => kovo.user('peer').fetch('/api/projects/1'))
       `,
     })
     assert.equal(out.confirmed, false)

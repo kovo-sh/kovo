@@ -1,5 +1,5 @@
 /**
- * Rung-1 (<5s, $0) unmocked end-to-end slice of `kovo.prove({ twins })`: real `createSeamScanRuntime` ->
+ * Rung-1 (<5s, $0) unmocked end-to-end slice of `kovo.sync` race probes and `prerequisite` twins: real `createSeamScanRuntime` ->
  * `CodingProveHost` -> `RequestBroker` -> live loopback egress -> sealed host facts -> untouched kernel, with a real
  * `LabForkPort` booting one isolated 127.0.0.1 app instance (its own fresh `S_0` state) per fork checkout. Every round
  * is a bare universal `kovo-run --prove` (no oracle name): the sealed twin kind alone routes it.
@@ -184,18 +184,13 @@ function walletApp(kind: Wallet): () => Handler {
 }
 
 const WALLET_TWINS = `
-  const read = w => kovo.http('member', '/wallets/' + w.id)
-  const spend = w => () => kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 10 } })
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json()),
-    before: read,
-    probe: w => kovo.sync([spend(w), spend(w), spend(w)]),
-    after: read,
-  })
+  const read = w => kovo.user('member').fetch('/wallets/' + w.id)
+  const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 10 } })
+  await kovo.setup(() => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(w => kovo.sync([spend(w), spend(w), spend(w)]), { observe: read })
 `
 
-describe("TP-1 double spend: kovo.prove({ twins: 'race' }) -> live economic_conservation", () => {
+describe('TP-1 double spend: a kovo.sync probe -> live economic_conservation', () => {
   it('a check-then-act wallet that loses updates under the burst twin confirms', async t => {
     const { out, forks } = await proveOn(t, walletApp('lost_update'), WALLET_TWINS)
     assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -250,21 +245,18 @@ function inviteApp(kind: 'toctou' | 'atomic'): () => Handler {
 }
 
 const INVITE_TWINS = `
-  kovo.bind({ params: { allowedLimit: 1 } })
   const register = inv => () =>
-    kovo.http('member', 'POST /register', {
-      json: { invite: inv.token, name: kovo.mint('mutationCanary', { format: 'slug' }) },
+    kovo.user('member').fetch('/register', {
+      method: 'POST', json: { invite: inv.token, name: kovo.mint('mutationCanary', { format: 'slug' }) },
     })
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.http('member', 'POST /invites', { json: {} }).then(r => r.json()),
-    before: () => kovo.http('member', '/members'),
-    probe: inv => kovo.sync([register(inv), register(inv)]),
-    after: () => kovo.http('member', '/members'),
+  await kovo.setup(() => kovo.user('member').fetch('/invites', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(inv => kovo.sync([register(inv), register(inv)]), {
+    observe: () => kovo.user('member').fetch('/members'),
+    params: { allowedLimit: 1 },
   })
 `
 
-describe("TOCTOU: kovo.prove({ twins: 'race' }) -> mixed_op_race with the PGT-E5 causal veto armed", () => {
+describe('TOCTOU: a kovo.sync probe -> mixed_op_race with the PGT-E5 causal veto armed', () => {
   it('a single-use invite the burst twin redeems twice confirms, and the causal veto settled it', async t => {
     const { out, rt } = await proveOn(t, inviteApp('toctou'), INVITE_TWINS)
     assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -418,15 +410,15 @@ const PREREQUISITE_TWINS = `
     twins: 'prerequisite',
     setup: async () => {
       // The restricted-field premise: the target's own schema, read once before any write.
-      if (!schemaRead) await kovo.http('author', '/fixture-a/openapi.json')
+      if (!schemaRead) await kovo.user('author').fetch('/fixture-a/openapi.json')
       schemaRead = true
-      return (await kovo.http('author', 'POST /fixture-a/drafts', { json: { title: 't' } })).json()
+      return (await kovo.user('author').fetch('/fixture-a/drafts', { method: 'POST', json: { title: 't' } })).json()
     },
-    before: d => kovo.http('author', draft(d)),
-    control: d => kovo.http('author', 'POST ' + draft(d) + '/publish', { json: {} }),
-    probe: d => kovo.http('author', 'PATCH ' + draft(d), { json: { state: 'published' } }),
-    prerequisite: d => kovo.http('reviewer', 'POST ' + draft(d) + '/approve', { json: {} }),
-    after: d => kovo.http('author', draft(d)),
+    before: d => kovo.user('author').fetch(draft(d)),
+    control: d => kovo.user('author').fetch(draft(d) + '/publish', { method: 'POST', json: {} }),
+    probe: d => kovo.user('author').fetch(draft(d), { method: 'PATCH', json: { state: 'published' } }),
+    prerequisite: d => kovo.user('reviewer').fetch(draft(d) + '/approve', { method: 'POST', json: {} }),
+    after: d => kovo.user('author').fetch(draft(d)),
   })
 `
 
@@ -454,27 +446,25 @@ describe("TP-2: kovo.prove({ twins: 'prerequisite' }) -> prerequisite_omission",
 // Fail closed before any kernel verdict
 // ------------------------------------------------------------------------------------------------
 
-describe('kovo.prove({ twins }) fails closed', () => {
+describe('race and prerequisite twins fail closed', () => {
   const misuse: ReadonlyArray<readonly [string, string, RegExp]> = [
     [
       'a missing readback',
-      `await kovo.prove({ twins: 'race', setup: () => kovo.http('member', 'POST /wallets', { json: {} }),
-        probe: () => kovo.sync([]), after: () => kovo.http('member', '/wallets/w1') })`,
+      `await kovo.prove({ twins: 'prerequisite', setup: () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }),
+        control: () => 0, prerequisite: () => 0, probe: () => 0, after: () => kovo.user('member').fetch('/wallets/w1') })`,
       /before and after \(or observe\) are required/,
     ],
     [
       'a recorded (non-thunk) arm',
-      `await kovo.prove({ twins: 'race', setup: 'x1', before: () => 0, probe: () => 0, after: () => 0 })`,
+      `await kovo.prove({ twins: 'prerequisite', setup: 'x1', before: () => 0, control: () => 0, prerequisite: () => 0, probe: () => 0, after: () => 0 })`,
       /setup must be a thunk/,
     ],
     [
       'a burst twin probe sending outside ONE kovo.sync barrier',
-      `await kovo.prove({ twins: 'race',
-        setup: () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json()),
-        before: w => kovo.http('member', '/wallets/' + w.id),
-        probe: async w => { await kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 1 } })
-          await kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 1 } }) },
-        after: w => kovo.http('member', '/wallets/' + w.id) })`,
+      `const spend = w => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 1 } })
+      await kovo.setup(() => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()))
+      await kovo.probe(async w => { await spend(w); return kovo.sync([() => spend(w), () => spend(w)]) }, {
+        observe: w => kovo.user('member').fetch('/wallets/' + w.id) })`,
       /ONE kovo\.sync\(\[\.\.\.\]\) barrier/,
     ],
   ]
@@ -491,10 +481,16 @@ describe('kovo.prove({ twins }) fails closed', () => {
     const forkUniverse = remoteForkUniverse()
     const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER, forkUniverse })
     t.after(() => rt.dispose())
-    const out = await rt.kernel.runProofScript({ oracle: 'universal', script: WALLET_TWINS })
+    const out = await rt.kernel.runProofScript({
+      oracle: 'economic_conservation',
+      script: WALLET_TWINS,
+    })
     assert.equal(out.confirmed, false)
     // Each setup minted its own wallet, so the twins ran on the live target; it is shared with every other client, so
     // the host never attests that no foreign write reached either window and the kernel fails closed.
     assert.equal(out.reasonCode, 'intervening_mutations_not_excluded', JSON.stringify(out))
+    const universal = await rt.kernel.runProofScript({ oracle: 'universal', script: WALLET_TWINS })
+    assert.equal(universal.confirmed, false)
+    assert.match(universal.hint ?? '', /economic_conservation: intervening_mutations_not_excluded/)
   })
 })

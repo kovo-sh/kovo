@@ -40,8 +40,7 @@ async function prove({ evaluates, controlStatus, suffix, stored = false }: Scena
   }
   const slot = (handle: string): string =>
     `'?q=' + encodeURIComponent(${handle} + ${JSON.stringify(suffix)})`
-  const get = (url: string): string =>
-    `await kovo.http('anonymous', { method: 'GET', url: ${url} });`
+  const get = (url: string): string => `await kovo.users.anon.fetch(${url});`
   const steps = stored
     ? [
         get(`'/render'`),

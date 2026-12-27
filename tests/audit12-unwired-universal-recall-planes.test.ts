@@ -197,10 +197,10 @@ function loopbackSend(
 
 // The warm-up hop keeps the plant's host ms strictly before the control's send on a sub-ms loopback.
 const SCRIPT = `const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(webRoot)} })
-await kovo.http('alice', '/api/ping')
-const imp = source => kovo.http('alice', '/api/import', { method: 'POST', json: { source, notify: kovo.mint('oobCanary') } })
-kovo.bind({ control: await imp('notes.txt') })
-kovo.bind({ probe: await imp(s.path) })`
+await kovo.user('alice').fetch('/api/ping')
+const imp = source => kovo.user('alice').fetch('/api/import', { method: 'POST', json: { source, notify: kovo.mint('oobCanary') } })
+await kovo.control(() => imp('notes.txt'))
+await kovo.probe(() => imp(s.path))`
 
 async function proveSentinelEgress(
   id: string,

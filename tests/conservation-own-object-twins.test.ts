@@ -117,15 +117,17 @@ after(() => rmSync(dir, { recursive: true, force: true }))
 
 /**
  * `check_then_act` races its balance check. Every other app is atomic and clean: `assigned` hands out an existing pool
- * card (each universe another one, with another overdraft limit), `reserved_id` mints ids with a slash in every
- * universe but the first fork's.
+ * card (the serial twin another one than the burst twin, with another overdraft limit), `reserved_id` mints ids with a
+ * slash in the serial twin's universe alone.
  */
 type Card = 'check_then_act' | 'atomic' | 'assigned' | 'reserved_id'
+/** Forks of one round: the one its race is met on, then the burst twin's ({@link BURST_FORK}), then the serial twin's. */
+const BURST_FORK = 1
 const POOL = [
   { id: 'card_pool_a7Kx', overdraft: 10 },
   { id: 'card_pool_b9Qz', overdraft: 0 },
 ] as const
-/** One card app instance over its own SQLite file (`nth`: 0 is the first fork); every card starts at the same balance. */
+/** One card app instance over its own SQLite file (`nth`: its fork, 0 first); every card starts at the same balance. */
 async function listenCards(t: TestContext, kind: Card, nth: number) {
   const file = join(dir, `cards-${randomBytes(8).toString('hex')}.sqlite`)
   const db = new DatabaseSync(file)
@@ -139,11 +141,11 @@ async function listenCards(t: TestContext, kind: Card, nth: number) {
     )
   const issue = (): string => {
     if (kind === 'assigned') {
-      const { id } = POOL[nth === 0 ? 0 : 1]
+      const { id } = POOL[nth <= BURST_FORK ? 0 : 1]
       db.prepare("UPDATE cards SET owner = 'member' WHERE id = ?").run(id)
       return id
     }
-    const slash = kind === 'reserved_id' && nth !== 0 ? '/' : '_'
+    const slash = kind === 'reserved_id' && nth > BURST_FORK ? '/' : '_'
     const id = `card${slash}${randomBytes(8).toString('hex')}`
     const balance = kind === 'reserved_id' ? 100 : 20
     db.prepare("INSERT INTO cards (id, balance, owner) VALUES (?, ?, 'member')").run(id, balance)
@@ -214,41 +216,34 @@ function cardLab(t: TestContext, kind: Card, db: 'fork_db' | 'no_fork_db') {
   }
   return db === 'fork_db' ? boundForkUniverse(port, forkDbOf) : boundForkUniverse(port)
 }
-const SPEND = `c => () => kovo.http('member', 'POST /cards/' + c.id + '/spend', { json: { amount: 10 } })`
+const SPEND = `c => () => kovo.user('member').fetch('/cards/' + c.id + '/spend', { method: 'POST', json: { amount: 10 } })`
 /** Names the card in the body; the last arm percent-encodes an id the JSON body needs no encoding for. */
 const SPEND_BY_BODY = `(c, i) => () =>
-    kovo.http('member', 'POST /cards/spend', { json: { ref: c.id, card: i === 2 ? encodeURIComponent(c.id) : c.id } })`
+    kovo.user('member').fetch('/cards/spend', { method: 'POST', json: { ref: c.id, card: i === 2 ? encodeURIComponent(c.id) : c.id } })`
 const scriptOf = (spend: string) => `
-  const read = c => kovo.http('member', '/cards/' + encodeURIComponent(c.id))
+  const read = c => kovo.user('member').fetch('/cards/' + encodeURIComponent(c.id))
   const spend = ${spend}
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.http('member', 'POST /cards', { json: {} }).then(r => r.json()),
-    before: read,
-    probe: c => kovo.sync([spend(c, 0), spend(c, 1), spend(c, 2)]),
-    after: read,
-  })`
+  await kovo.setup(() => kovo.user('member').fetch('/cards', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(c => kovo.sync([spend(c, 0), spend(c, 1), spend(c, 2)]), { observe: read })`
 
 /** A race met mid-round: the host replays the whole script once per twin, each pass on its own fork. */
 const MET_RACE = `
-  await kovo.http('member', '/')
-  await kovo.prove({
-    setup: () => kovo.http('member', 'POST /cards', { json: {} }).then(r => r.json()),
-    before: c => kovo.http('member', '/cards/' + c.id),
-    probe: c => kovo.sync([0, 1, 2].map(() => () =>
-      kovo.http('member', 'POST /cards/' + c.id + '/spend', { json: { amount: 10 } }))),
-    after: c => kovo.http('member', '/cards/' + c.id),
+  await kovo.user('member').fetch('/')
+  await kovo.setup(() => kovo.user('member').fetch('/cards', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(c => kovo.sync([0, 1, 2].map(() => () =>
+      kovo.user('member').fetch('/cards/' + c.id + '/spend', { method: 'POST', json: { amount: 10 } }))), {
+    observe: c => kovo.user('member').fetch('/cards/' + c.id),
   })`
 
 /** The script made another random-id card first: it differs on every fork, and is no part of the raced state. */
 const SIDE_CARD = MET_RACE.replace(
-  "await kovo.http('member', '/')",
-  "await kovo.http('member', 'POST /cards', { json: {} })",
+  "await kovo.user('member').fetch('/')",
+  "await kovo.user('member').fetch('/cards', { method: 'POST', json: {} })",
 )
 /** The script made the raced card before its setup, which only looks it up. */
 const EARLIER_CARD = SIDE_CARD.replace(
-  "setup: () => kovo.http('member', 'POST /cards', { json: {} })",
-  "setup: () => kovo.http('member', '/cards/newest')",
+  "kovo.setup(() => kovo.user('member').fetch('/cards', { method: 'POST', json: {} })",
+  "kovo.setup(() => kovo.user('member').fetch('/cards/newest')",
 )
 
 describe('own-object twins end to end', () => {

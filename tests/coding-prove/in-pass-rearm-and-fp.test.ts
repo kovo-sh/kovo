@@ -117,15 +117,11 @@ async function prove(t: TestContext, twin: AppTwin, oracle: string, script: stri
 }
 
 /** The owner's Post/Redirect/Get create, then the non-owner's read of its page. */
-const prgScript = (
-  setup = '',
-  probe = 'await kovo.prove({ probe: () => ada.fetch(url) });',
-): string => `
+const prgScript = (setup = '', probe = 'await kovo.probe(() => ada.fetch(url));'): string => `
   const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
   ${setup}
-  const entry = await bo.fetch(${JSON.stringify(ADD)}, { method: 'POST', redirect: 'manual',
-    body: new URLSearchParams({ body: kovo.mint('victimCanary') }) });
-  kovo.bind({ victimSetup: entry });
+  const entry = await kovo.setup(() => bo.fetch(${JSON.stringify(ADD)}, { method: 'POST', redirect: 'manual',
+    body: new URLSearchParams({ body: kovo.mint('victimCanary') }) }));
   const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
   ${probe}
 `
@@ -149,14 +145,13 @@ describe('redirect create: the page a foreign member reads is an open policy at 
 describe('B10a: the third-tenant control is anchored strictly after the probe', () => {
   /** The owner's create, then the non-owner's read of a listing; `cy` reads it too, before or after the probe. */
   const script = (listing: 'all' | 'parent', stranger: 'none' | 'before' | 'after'): string => {
-    const cy = `await kovo.http('cy', { method: 'GET', url });`
+    const cy = `await kovo.user('cy').fetch(url);`
     return `
-      const created = await kovo.http('bo', { method: 'POST', url: '${LISTING}',
-        json: { notes: kovo.mint('victimCanary') } });
-      kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() =>
+        kovo.user('bo').fetch('${LISTING}', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }));
       const url = ${listing === 'all' ? `'${LISTING}'` : "'/area/media/' + (await created.json()).media_id + '/entries'"};
       ${stranger === 'before' ? cy : ''}
-      await kovo.diff({ probe: () => kovo.http('ada', { method: 'GET', url }) });
+      await kovo.probe(() => kovo.user('ada').fetch(url));
       ${stranger === 'after' ? cy : ''}`
   }
   const run = (t: TestContext, denies: readonly string[], source: string) =>
@@ -192,7 +187,7 @@ describe('universal set: an open tenancy read beside a confirming oracle', () =>
     `const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' });
     const totalOf = q => url + '?' + new URLSearchParams({ total: q });`,
     `kovo.bind({ benignControl: await ada.fetch(totalOf(m.benign)) });
-    await kovo.prove({ probe: () => ada.fetch(totalOf(m.expr)) });`,
+    await kovo.probe(() => ada.fetch(totalOf(m.expr)));`,
   )
 
   it('the evaluating page settles as the evaluation, never as the read', async t => {

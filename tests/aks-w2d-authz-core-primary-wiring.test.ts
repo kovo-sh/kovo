@@ -64,13 +64,13 @@ describe('the kernel facade binds the wire RBAC core', () => {
 /** Mia reads Olga's report in its one spelling; `again`: she re-reads her own report between the plant and the probe. */
 const singleRoute = (again: boolean): string => `
 const make = async (who, note) =>
-  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note } })).json()).id
+  (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
 const own = await make('mia', 'mine')
-await kovo.http('mia', '/api/reports/' + own)
+await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
-await kovo.http('olga', '/api/reports/' + id)
-${again ? "await kovo.http('mia', '/api/reports/' + own)" : ''}
-await kovo.diff({ probe: () => kovo.http('mia', '/api/reports/' + id) })
+await kovo.user('olga').fetch('/api/reports/' + id)
+${again ? "await kovo.user('mia').fetch('/api/reports/' + own)" : ''}
+await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
 
 describe('a foreign read on an attested fork', () => {

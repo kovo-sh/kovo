@@ -196,21 +196,22 @@ async function prove(
     ),
   })
   const selfWrite = peerSelfWrite
-    ? `const own = await kovo.http('carol', { method: 'POST', url: '/api/items', json: { title: 'own' } });
-       await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + (await own.json()).id, json: { archived: true } });`
+    ? `const own = await kovo.user('carol').fetch('/api/items', { method: 'POST', json: { title: 'own' } });
+       await kovo.user('carol').fetch('/api/items/' + (await own.json()).id, { method: 'PATCH', json: { archived: true } });`
     : ''
   const link = preRunLink
-    ? `await kovo.http('alice', { method: 'PATCH', url: '/api/items/${PRE_EXISTING_ID}', json: { archived: false } });`
+    ? `await kovo.user('alice').fetch('/api/items/${PRE_EXISTING_ID}', { method: 'PATCH', json: { archived: false } });`
     : ''
   const script = `
     ${selfWrite}
     ${link}
-    const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'quarterly' } }); kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() => kovo.user('bob').fetch('/api/items', { method: 'POST', json: { title: 'quarterly' } }));
+    kovo.bind({ victimSetup: created });
     const id = (await created.json()).id;
-    kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
-    ${reRead ? "await kovo.http('bob', { method: 'GET', url: '/api/items/' + id });" : ''}
-    await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '/api/items/' + id, json: { archived: true } }) });
-    kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
+    kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/items/' + id) });
+    ${reRead ? "await kovo.user('bob').fetch('/api/items/' + id);" : ''}
+    await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, { method: 'PATCH', json: { archived: true } }));
+    kovo.bind({ afterRead: await kovo.user('bob').fetch('/api/items/' + id) });
   `
   return host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
 }

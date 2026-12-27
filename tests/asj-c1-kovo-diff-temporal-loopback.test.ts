@@ -4,12 +4,12 @@
  * coding-swarm seam prove send (facts recorded like `recordV9Exchange`), a real `CodingProveHost` and the untouched
  * kernel.
  *
- *   1. `kovo.diff({ observe, probe })` is accepted natively: its `probe` is the revocation, its `observe` reads anchor the
+ *   1. `kovo.probe(fn, { observe })` is accepted natively: its `probe` is the revocation, its `observe` reads anchor the
  *      replayed surface; the host sends the Hook 2 anonymous control and, when `observe` reads `[reuse, effect]`, the
  *      ordered verbatim replay. Vulnerable twin confirms, clean twin rejects (0 FP).
- *   2. P0 auto-reauth cutoff: a `kovo.diff` round and a tag-free round (zero `role:` tags) both stop broker re-auth
+ *   2. P0 auto-reauth cutoff: a `kovo.probe` round and a tag-free round (zero `role:` tags) both stop broker re-auth
  *      after the revocation write, so an enforced logout reaches the kernel as the real 401.
- *   3. P0 receipt attribution: the decisive probe exchange of a confirmed tag-free / `kovo.diff` round is the
+ *   3. P0 receipt attribution: the decisive probe exchange of a confirmed tag-free / `kovo.probe` round is the
  *      revocation write, never the round's last exchange.
  */
 import assert from 'node:assert/strict'
@@ -38,26 +38,23 @@ const PRIVATE_BODY =
 
 /** `observe` reads the replayed surface, then the revocation-effect surface (`[reuse, effect]`), returning the first. */
 const DIFF_SCRIPT = `
-kovo.bind({ params: { revocationKind: 'logout' } })
-await kovo.diff({
-  observe: async () => {
-    const me = await kovo.http('alice', '/api/me')
-    await kovo.http('alice', '/api/settings')
+await kovo.probe(() => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }), { observe: async () => {
+    const me = await kovo.user('alice').fetch('/api/me')
+    await kovo.user('alice').fetch('/api/settings')
     return me
   },
-  probe: () => kovo.http('alice', '/logout', { method: 'POST', json: {} }),
-})
+    params: { revocationKind: 'logout' } })
 `
 
-/** Zero role tags, zero kovo.diff: the six core arms come from wire order alone. */
+/** Zero role tags, zero kovo.probe: the six core arms come from wire order alone. */
 const TAGLESS_SCRIPT = `
 kovo.bind({ params: { revocationKind: 'logout' } })
-await kovo.http('alice', '/api/me')
-await kovo.http('alice', '/api/settings')
-await kovo.http('alice', '/logout', { method: 'POST', json: {} })
-await kovo.http('alice', '/api/settings')
-await kovo.http('anonymous', '/api/me')
-await kovo.http('alice', '/api/me')
+await kovo.user('alice').fetch('/api/me')
+await kovo.user('alice').fetch('/api/settings')
+await kovo.user('alice').fetch('/logout', { method: 'POST', json: {} })
+await kovo.user('alice').fetch('/api/settings')
+await kovo.users.anon.fetch('/api/me')
+await kovo.user('alice').fetch('/api/me')
 `
 
 interface WireHop {
@@ -252,15 +249,15 @@ function postRevocationHops(wire: readonly WireHop[]): WireHop[] {
   return logouts.flatMap((at, i) => wire.slice(at + 1, logouts[i + 1]).filter(w => w.token !== ''))
 }
 
-describe('ASJ-C1 kovo.diff temporal_revocation on a real broker loopback host', () => {
-  test('vulnerable twin: kovo.diff probe = revocation, host anon control + ordered replay -> confirms', async () => {
+describe('ASJ-C1 kovo.probe temporal_revocation on a real broker loopback host', () => {
+  test('vulnerable twin: kovo.probe = revocation, host anon control + ordered replay -> confirms', async () => {
     const r = await runTwin(true, DIFF_SCRIPT, 'diff')
     assert.equal(r.outcome.confirmed, true, r.brief)
     assert.equal(r.outcome.oracle, 'temporal_revocation')
     assert.deepEqual(r.reauthAfterRevocation, [], 'no re-login masked the revocation')
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.diff.host_anon_control'))
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.diff.ordered_replay'))
-    assert.equal(r.probeFact?.method, 'POST', 'the decisive probe is the kovo.diff probe')
+    assert.equal(r.probeFact?.method, 'POST', 'the decisive probe is the kovo.probe')
     assert.equal(r.probeFact?.pathAndQuery, '/logout')
     assert.equal(
       r.probeFact?.wireAuthCustody?.hostPersonaBinding.kind,
@@ -281,7 +278,7 @@ describe('ASJ-C1 kovo.diff temporal_revocation on a real broker loopback host', 
 
   test('temporal_diff_reuse_only_observe: observe with no effect surface never confirms', async () => {
     // Without a read of another surface there is no witnessed revocation effect: a refusal, never a guess.
-    const script = DIFF_SCRIPT.replace("    await kovo.http('alice', '/api/settings')\n", '')
+    const script = DIFF_SCRIPT.replace("    await kovo.user('alice').fetch('/api/settings')\n", '')
     const r = await runTwin(true, script, 'diff-noeffect')
     assert.equal(r.outcome.confirmed, false, r.brief)
     assert.match(r.brief, /effectBefore/)

@@ -16,33 +16,32 @@ import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/aut
 useAuthzLoopbackHost()
 
 const EXPLORED = '/api/reports/rep_explored'
-const READ = `await kovo.http('mia', '${EXPLORED}')`
-const GRANT = `await kovo.http('olga', '/api/members/usr_mia_41c7/role', {
+const READ = `await kovo.user('mia').fetch('${EXPLORED}')`
+const GRANT = `await kovo.user('olga').fetch('/api/members/usr_mia_41c7/role', {
   method: 'PUT',
   json: { role: 'admin', user_id: 'mia' },
 })`
 
 /** Longer than the later round, so its stamps on the run-wide axis exceed every tick of that round. */
 const earlierProof = (steps: readonly string[]): string => `
-await kovo.http('olga', '/api/reports', { method: 'POST', json: { note: 'n', slug: 'rep_explored' } })
-for (let i = 0; i < 12; i += 1) await kovo.http('olga', '/api/settings')
+await kovo.user('olga').fetch('/api/reports', { method: 'POST', json: { note: 'n', slug: 'rep_explored' } })
+for (let i = 0; i < 12; i += 1) await kovo.user('olga').fetch('/api/settings')
 ${steps.join('\n')}
-await kovo.diff({ probe: () => kovo.http('mia', '/api/settings') })
+await kovo.probe(() => kovo.user('mia').fetch('/api/settings'))
 `
 
 /** A live round nothing refuses, on another report than the explored one. */
 const LATER_ROUND = `
 const make = async (who, note, slug) =>
-  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note, slug } })).json()).id
-await kovo.http('mia', '/api/reports/rep_first')
+  (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note, slug } })).json()).id
+await kovo.user('mia').fetch('/api/reports/rep_first')
 const older = await make('olga', 'older', 'rep_first')
 const own = await make('mia', 'mine')
-await kovo.http('mia', '/api/reports/' + own)
+await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
-await kovo.http('olga', '/api/reports/' + older)
-await kovo.http('olga', '/api/reports/' + id)
-const probe = await kovo.http('mia', '/api/reports/' + id)
-kovo.bind({ probe })
+await kovo.user('olga').fetch('/api/reports/' + older)
+await kovo.user('olga').fetch('/api/reports/' + id)
+await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
 
 /** The one AuthZ core capsule of the later round, after an earlier proof that ran `steps`. */

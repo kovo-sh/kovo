@@ -213,9 +213,9 @@ function host() {
  */
 const storedXssScript = (nonce: string, viewer = 'bob') => `
   const n = ${nonce}
-  const benign = await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })
+  const benign = await kovo.user('alice').fetch('/comments', { method: 'POST', json: { text: 'plain benign comment' } })
   await kovo.browser.visit('${viewer}', '/comments/' + (await benign.json()).id, { attestationNonce: n, role: 'control' })
-  const planted = await kovo.http('alice', '/comments', {
+  const planted = await kovo.user('alice').fetch('/comments', {
     method: 'POST',
     json: { text: '<script>${BINDING}("' + n + '")</script>' },
   })

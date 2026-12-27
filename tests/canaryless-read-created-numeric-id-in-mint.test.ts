@@ -70,8 +70,8 @@ async function proveRead(
   const json = `{ memo: kovo.mint('mutationCanary', { format: 'slug' }), ${o.extra ?? ''} }`
   const out = await live.host.runProofScript({
     oracle: 'cross_tenant_read',
-    script: `const made = await kovo.http('owner', 'POST /api/notes', { json: ${json} })
-kovo.bind({ probe: await kovo.http('viewer', 'GET /api/notes/' + (await made.json()).id) })
+    script: `const made = await kovo.user('owner').fetch('/api/notes', { method: 'POST', json: ${json} })
+await kovo.probe(async () => kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id))
 `,
   })
   const count = (name: string) => live.counters.get(`coding_prove.causal_read.${name}`) ?? 0

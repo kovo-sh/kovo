@@ -1,10 +1,10 @@
 /**
  * Rung-1 (<1s, `$0`) pure guards for ASJ sign-off Stream 1:
  *   1. P0 tag-free probe anchor (`prove-round-probe.ts`): receipt attribution (`roundProbeOf`) and the trailing-write
- *      guard (`postProbeMutationOf`) resolve the probe from the `probe` slot (a `kovo.diff` probe) or a settlement's
+ *      guard (`postProbeMutationOf`) resolve the probe from the `probe` slot (a `kovo.probe`) or a settlement's
  *      adjudicated probe, never the round tail; an adjudicated slot is declared evidence like a tagged one.
  *   2. P0 auto-reauth cutoff (`sessionEndingAutoReauth`): a temporal revocation round stops broker re-auth after its
- *      `kovo.diff` probe write or its first post-read authenticated write, with zero `role: 'revocationEvent'` tag.
+ *      `kovo.probe` write or its first post-read authenticated write, with zero `role: 'revocationEvent'` tag.
  *   3. `form` record fields may be `null` / `undefined` (omitted on the wire, like `query`).
  */
 import assert from 'node:assert/strict'
@@ -72,7 +72,7 @@ describe('ASJ-C1 P0: tag-free probe anchor (attribution + trailing-write guard)'
     assert.equal(roundProbeOf(unadjudicated(r.exchanges))?.exchangeId, 'ex-4')
   })
 
-  test('a kovo.diff probe slot anchors both readers before any adjudication', () => {
+  test('a kovo.probe slot anchors both readers before any adjudication', () => {
     const r = opened([
       ['GET', '/items/1', 'alice', 'beforeRead'],
       ['PUT', '/items/1', 'bob', 'probe'],
@@ -140,7 +140,7 @@ describe('ASJ-C1 P0: session-ending auto-reauth cutoff without a revocationEvent
     )
   })
 
-  test('kovo.diff: the probe slot write is the cause', () => {
+  test('kovo.probe: the probe slot write is the cause', () => {
     assert.equal(
       reauth(
         round([

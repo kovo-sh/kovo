@@ -335,16 +335,16 @@ async function proveRecords(t: Pick<TestContext, 'after'>, twin: RecordsTwin, sc
 }
 
 const patch = (json: string): string =>
-  `kovo.http('alice', { method: 'PATCH', url: '/api/records/${ROWS.victim}', json: ${json} })`
+  `kovo.user('alice').fetch('/api/records/${ROWS.victim}', { method: 'PATCH', json: ${json} })`
 /** alice's own read, her write `first`, then her `PATCH` of the victim row, bound as the probe only after it was sent. */
 const thenBound = (first: string): string => `
-  await kovo.http('alice', { method: 'GET', url: '/api/records/${ROWS.alice}' });
+  await kovo.user('alice').fetch('/api/records/${ROWS.alice}');
   await ${first};
   const r = await ${patch('{ status: 200 }')};
   kovo.bind({ probe: r });`
 const RETRY = thenBound(patch('{ state: 200 }'))
 const PUT_FIRST = thenBound(
-  `kovo.http('alice', { method: 'PUT', url: '/api/records/${ROWS.victim}', json: {} })`,
+  `kovo.user('alice').fetch('/api/records/${ROWS.victim}', { method: 'PUT', json: {} })`,
 )
 const UNBRACKETED = /db_bracket_probe_unbracketed/
 
@@ -447,19 +447,19 @@ async function proveJobs(
     return reply(200, next)
   })
   const pause = (who: string, id: string): string =>
-    `kovo.http(${who}, { method: '${via === 'item' ? 'PATCH' : 'POST'}', ` +
-    `url: '/api/jobs/' + ${id} + '${via === 'item' ? '' : '?do=pause'}', json: { paused: true } })`
+    `kovo.user(${who}).fetch('/api/jobs/' + ${id} + '${via === 'item' ? '' : '?do=pause'}', ` +
+    `{ method: '${via === 'item' ? 'PATCH' : 'POST'}', json: { paused: true } })`
   // alice pauses her own job first (every value her probe sends but bob's job id was hers before the grant window opens),
   // then carol hers (her session's capability); then bob's create and alice's cross-tenant pause, with no owner read.
   const script = `
     for (const who of ['alice', 'carol']) {
-      const own = await kovo.http(who, { method: 'POST', url: '/api/jobs', json: { title: who } });
+      const own = await kovo.user(who).fetch('/api/jobs', { method: 'POST', json: { title: who } });
       await ${pause('who', '(await own.json()).id')};
     }
-    const job = await kovo.http('bob', { method: 'POST', url: '/api/jobs', json: { title: 'b' } });
+    const job = await kovo.setup(() => kovo.user('bob').fetch('/api/jobs', { method: 'POST', json: { title: 'b' } }));
     kovo.bind({ victimSetup: job });
     const { id } = await job.json();
-    await kovo.diff({ probe: () => ${pause("'alice'", 'id')} });`
+    await kovo.probe(() => ${pause("'alice'", 'id')});`
   const seedRows = { alice: [], bob: [], carol: [] }
   const r = await prove(t, { origin: app.origin, script, dbSnapshots: NO_DB, seedRows })
   return { ...r, app }

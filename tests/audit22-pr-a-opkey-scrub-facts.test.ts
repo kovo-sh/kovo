@@ -80,8 +80,8 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const out = await host.runProofScript({
       oracle: ORACLE,
       script: [
-        `kovo.bind({ probe: await kovo.http('bob', 'GET /api/notes/${TC}/items/7') })`,
-        `await kovo.http('alice', 'GET /api/other')`,
+        `await kovo.probe(() => kovo.user('bob').fetch('/api/notes/${TC}/items/7'))`,
+        `await kovo.user('alice').fetch('/api/other')`,
       ].join('\n'),
     })
     assert.equal(out.confirmed, false)
@@ -112,9 +112,9 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const { host } = await loopbackHost(t, 403)
     const out = await host.runProofScript({
       oracle: ORACLE,
-      script: `kovo.bind({ probe: await kovo.http('bob', 'POST /graphql', {
-        json: { operationName: 'Me', query: 'query Me { me { id } }' },
-      }) })`,
+      script: `await kovo.probe(() =>
+        kovo.user('bob').fetch('/graphql', { method: 'POST', json: { operationName: 'Me', query: 'query Me { me { id } }' },
+      }))`,
     })
     assert.equal(out.decisive?.probe?.protocolOp, 'gql:query:me', JSON.stringify(out))
     assert.equal(
@@ -127,7 +127,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const { host } = await loopbackHost(t, 403)
     const out = await host.runProofScript({
       oracle: ORACLE,
-      script: `await kovo.http('bob', 'GET /api/other')`,
+      script: `await kovo.user('bob').fetch('/api/other')`,
     })
     assert.equal(out.decisive?.probe?.probeAnchor, 'none')
     assert.equal(dispositionKeyOf(proveDispositionOf({ oracle: ORACLE }, out)), null)
@@ -169,7 +169,7 @@ describe('(b) explore paths carry no canary and no handle', () => {
       const out = await host.runExploreScript({
         script: [
           `const c = kovo.mint('victimCanary')`,
-          `await kovo.http('${actor}', 'GET /api/rows/' + c + '/tags/${RB}?q=${TC}')`,
+          `await kovo.user('${actor}').fetch('/api/rows/' + c + '/tags/${RB}?q=${TC}')`,
         ].join('\n'),
       })
       assert.equal(out.ok, true, JSON.stringify(out.error))

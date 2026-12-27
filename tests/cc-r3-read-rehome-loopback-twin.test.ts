@@ -244,59 +244,60 @@ async function prove(
       })),
     ),
   })
-  const selfWrite = `const own = await kovo.http('carol', { method: 'POST', url: '/api/boards', json: {} });`
+  const selfWrite = `const own = await kovo.user('carol').fetch('/api/boards', { method: 'POST', json: {} });`
   const read = `
     ${selfWrite}
-    await kovo.http('bob', { method: 'GET', url: '/api/staff/u-1' });
-    await kovo.http('alice', { method: 'GET', url: '/api/staff/u-1' });
-    await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url: '/api/staff/u-1/card' }) });
-    await kovo.http('bob', { method: 'GET', url: '/api/staff/u-2' });
-    await kovo.http('alice', { method: 'GET', url: '/api/staff/u-2' });
-    await kovo.http('alice', { method: 'GET', url: '/api/staff/u-2/card' });
+    await kovo.user('bob').fetch('/api/staff/u-1');
+    await kovo.user('alice').fetch('/api/staff/u-1');
+    await kovo.probe(() => kovo.user('alice').fetch('/api/staff/u-1/card'));
+    await kovo.user('bob').fetch('/api/staff/u-2');
+    await kovo.user('alice').fetch('/api/staff/u-2');
+    await kovo.user('alice').fetch('/api/staff/u-2/card');
   `
   // carol's own same-operation write is the `session_capability` premise her third-tenant control needs.
   // The pins (before the anchor, outside the effect window): bob names alice's board handle (a refused re-home of his own
   // item onto it), or reads it off the shared board directory. The owner side held the handle before alice's write.
   const preProbe =
     flow === 'attach-owner-named'
-      ? `const bobs = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'mine' } });
-    await kovo.http('bob', { method: 'PATCH', url: '/api/items/' + (await bobs.json()).id, json: { boardId: mineId } });`
+      ? `const bobs = await kovo.user('bob').fetch('/api/items', { method: 'POST', json: { title: 'mine' } });
+    await kovo.user('bob').fetch('/api/items/' + (await bobs.json()).id, { method: 'PATCH', json: { boardId: mineId } });`
       : flow === 'attach-directory'
-        ? `await kovo.http('bob', { method: 'GET', url: '/api/boards' });`
+        ? `await kovo.user('bob').fetch('/api/boards');`
         : ''
   const write = `
     ${selfWrite}
-    const ownItem = await kovo.http('carol', { method: 'POST', url: '/api/items', json: { title: 'own' } });
-    await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + (await ownItem.json()).id, json: { boardId: (await own.json()).id } });
-    const mine = await kovo.http('alice', { method: 'POST', url: '/api/boards', json: {} });
+    const ownItem = await kovo.user('carol').fetch('/api/items', { method: 'POST', json: { title: 'own' } });
+    await kovo.user('carol').fetch('/api/items/' + (await ownItem.json()).id, {
+      method: 'PATCH', json: { boardId: (await own.json()).id } });
+    const mine = await kovo.user('alice').fetch('/api/boards', { method: 'POST', json: {} });
     const mineId = (await mine.json()).id;
     ${preProbe}
-    await kovo.http('bob', { method: 'POST', url: '/api/boards', json: {} });
-    const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'q3' } });
+    await kovo.user('bob').fetch('/api/boards', { method: 'POST', json: {} });
+    const created = await kovo.setup(() => kovo.user('bob').fetch('/api/items', { method: 'POST', json: { title: 'q3' } }));
     kovo.bind({ victimSetup: created });
     const id = (await created.json()).id;
-    kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
-    await kovo.http('bob', { method: 'GET', url: '/api/items/' + id });
-    await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '/api/items/' + id, json: { boardId: mineId } }) });
-    kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
+    kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/items/' + id) });
+    await kovo.user('bob').fetch('/api/items/' + id);
+    await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, { method: 'PATCH', json: { boardId: mineId } }));
+    kovo.bind({ afterRead: await kovo.user('bob').fetch('/api/items/' + id) });
   `
   const removal = `
-    const own = await kovo.http('carol', { method: 'POST', url: '/api/lists', json: {} });
-    const ownCard = await kovo.http('carol', { method: 'POST', url: '/api/cards', json: { title: 'own', listId: (await own.json()).id } });
-    await kovo.http('carol', { method: 'DELETE', url: '/api/cards/' + (await ownCard.json()).id });
-    const list = await kovo.http('bob', { method: 'POST', url: '/api/lists', json: {} });
+    const own = await kovo.user('carol').fetch('/api/lists', { method: 'POST', json: {} });
+    const ownCard = await kovo.user('carol').fetch('/api/cards', { method: 'POST', json: { title: 'own', listId: (await own.json()).id } });
+    await kovo.user('carol').fetch('/api/cards/' + (await ownCard.json()).id, { method: 'DELETE' });
+    const list = await kovo.user('bob').fetch('/api/lists', { method: 'POST', json: {} });
     const lid = (await list.json()).id;
-    await kovo.http('bob', { method: 'POST', url: '/api/cards', json: { title: 'keep', listId: lid } });
-    const created = await kovo.http('bob', { method: 'POST', url: '/api/cards', json: { title: 'q3', listId: lid } });
+    await kovo.user('bob').fetch('/api/cards', { method: 'POST', json: { title: 'keep', listId: lid } });
+    const created = await kovo.setup(() => kovo.user('bob').fetch('/api/cards', { method: 'POST', json: { title: 'q3', listId: lid } }));
     kovo.bind({ victimSetup: created });
     const id = (await created.json()).id;
-    kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/cards/' + id }) });
-    await kovo.http('bob', { method: 'GET', url: '/api/cards/' + id });
-    await kovo.http('bob', { method: 'GET', url: '/api/cards?list=' + lid });
-    await kovo.http('alice', { method: 'GET', url: '/api/cards?list=' + lid });
-    await kovo.diff({ probe: () => kovo.http('alice', { method: 'DELETE', url: '/api/cards/' + id }) });
-    kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url: '/api/cards/' + id }) });
-    await kovo.http('bob', { method: 'GET', url: '/api/cards?list=' + lid });
+    kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/cards/' + id) });
+    await kovo.user('bob').fetch('/api/cards/' + id);
+    await kovo.user('bob').fetch('/api/cards?list=' + lid);
+    await kovo.user('alice').fetch('/api/cards?list=' + lid);
+    await kovo.probe(() => kovo.user('alice').fetch('/api/cards/' + id, { method: 'DELETE' }));
+    kovo.bind({ afterRead: await kovo.user('bob').fetch('/api/cards/' + id) });
+    await kovo.user('bob').fetch('/api/cards?list=' + lid);
   `
   const script = flow === 'read' ? read : flow === 'removal' ? removal : write
   return host.runProofScript({

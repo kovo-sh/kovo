@@ -108,17 +108,13 @@ after(async () => {
 
 /** R3-05 D1: a collection read gate licenses only a durable delete; the owner's control disposes a fresh twin. */
 const deleteScript = (o: { creator?: string; prelude?: string } = {}): string => `
-  const twin = (await (await kovo.http('boss',
-    { method: 'POST', url: '/api/items', json: { title: 'twin' } })).json()).id;
-  const it = await (await kovo.http('${o.creator ?? 'boss'}',
-    { method: 'POST', url: '/api/items', json: { title: 'first' } })).json();
+  const twin = (await (await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { title: 'twin' } })).json()).id;
+  const it = await (await kovo.user('${o.creator ?? 'boss'}').fetch('/api/items', { method: 'POST', json: { title: 'first' } })).json();
   const url = '/api/items/' + it.id;
-  await kovo.http('member', { method: 'GET', url: '/api/me' });
+  await kovo.user('member').fetch('/api/me');
   ${o.prelude ?? ''}
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'DELETE', url: '/api/items/' + twin }) });
-  kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url }) });
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'DELETE', url }) });
-  kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url }) });
+  kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) });
+  await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('boss').fetch(url) });
 `
 
 async function prove(over: Partial<Guards>, script = deleteScript()) {

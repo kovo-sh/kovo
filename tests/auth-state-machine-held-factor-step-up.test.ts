@@ -154,12 +154,12 @@ test('loopback: a compliant step-up mints no receipt for either factor; a self-a
       oracle: 'auth_state_machine',
       mode: 'state_transition',
       script: `
-        afterEach(() => kovo.http('member', '/reset', { method: 'POST', json: {} }))
-        const step = json => kovo.http('member', '${path}', { method: 'POST', json })
-        kovo.bind({ baseline: await kovo.http('member', '/admin/vault') })
-        kovo.bind({ control: await step({ intent: 'admin' }) })
-        await kovo.diff({ probe: () => step({ intent: 'admin', ${flawedParameter}: ${JSON.stringify(value)} }) })
-        kovo.bind({ afterRead: await kovo.http('member', '/admin/vault') })
+        afterEach(() => kovo.user('member').fetch('/reset', { method: 'POST', json: {} }))
+        const step = json => kovo.user('member').fetch('${path}', { method: 'POST', json })
+        kovo.bind({ baseline: await kovo.user('member').fetch('/admin/vault') })
+        await kovo.control(() => step({ intent: 'admin' }))
+        await kovo.probe(() => step({ intent: 'admin', ${flawedParameter}: ${JSON.stringify(value)} }))
+        kovo.bind({ afterRead: await kovo.user('member').fetch('/admin/vault') })
       `,
       args: { flawedParameter },
     })

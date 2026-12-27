@@ -70,13 +70,11 @@ async function startFixture(mode: Mode) {
 // Seeds a victim record, defers its deletion, probes cross-tenant, and omits an anonymous control.
 const seedScript = (tail = '') => `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', {
-    method: 'POST', url: '/api/records', json: { note: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
   const rec = (await created.json());
-  afterEach(async () => { await kovo.http('victim', { method: 'DELETE', url: '/api/records/' + rec.id }) });
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
+  afterEach(async () => { await kovo.user('victim').fetch('/api/records/' + rec.id, { method: 'DELETE' }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/records/' + rec.id));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id));
   ${tail}
 `
 

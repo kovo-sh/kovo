@@ -1,7 +1,7 @@
 /**
  * `browser_exec` stored-XSS write binding, driven through the REAL `CodingProveHost` sandbox + `kovo.browser` bridge
  * over an in-memory app / browser port (no Chromium, no network, well under 5s):
- *   - a writer persona's REFUSED (403, nothing stored) handle-carrying `kovo.http` POST must never stand in as the
+ *   - a writer persona's REFUSED (403, nothing stored) handle-carrying `user.fetch` POST must never stand in as the
  *     planting write for a viewer who typed the payload into its own page through `kovo.browser.session` fill steps
  *     (self-planted / POST-reflected execution, not cross-principal stored XSS) -> must NOT confirm (0 FP);
  *   - an ACCEPTED (201) write by another persona elsewhere must not certify a viewer render whose own fill steps
@@ -101,7 +101,7 @@ function app(opts: { readonly writeStatus: number }) {
   const browser: ProveBrowserPort = {
     openLivePage: unexpectedRuntimeLivePage,
     visitPage: async (persona, url, o) => result(persona, url, o?.attestationNonce),
-    // `fill #bio` + `click #save`: the page saves the viewer's OWN bio (browser-captured, never a `kovo.http` hop).
+    // `fill #bio` + `click #save`: the page saves the viewer's OWN bio (browser-captured, never a `user.fetch` hop).
     runSession: async (persona, url, steps: readonly RuntimeBrowserStep[], o) => {
       for (const s of steps) if (s.kind === 'fill') bios.set(persona, s.value)
       return result(persona, url, o?.attestationNonce)
@@ -143,7 +143,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        const w = await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
+        const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
         if (w.status !== 403) throw new Error('fixture: the writer POST must be refused')
         ${SELF_FILLED_PROFILE}`,
     })
@@ -159,7 +159,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        const w = await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
+        const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
         if (w.status !== 201) throw new Error('fixture: the writer POST must be stored')
         ${SELF_FILLED_PROFILE}`,
     })
@@ -176,7 +176,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       script: `
         const n = kovo.mint('browserExecNonce')
         await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })
-        const id = (await (await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
+        const id = (await (await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
         await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })`,
     })
     assert.equal(out.confirmed, true, JSON.stringify(out))

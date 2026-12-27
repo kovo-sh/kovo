@@ -82,7 +82,7 @@ async function serveNotes(guard: NoteGuard, refusal: RefusalStatus): Promise<App
 const SCRIPT = `
 const ADD = 'mutation($text: String!, $visibility: String!) { addNote(text: $text, visibility: $visibility) { id } }'
 const gql = (who, query, variables) =>
-  kovo.http(who, '/graphql', { method: 'POST', json: { query, variables } })
+  kovo.user(who).fetch('/graphql', { method: 'POST', json: { query, variables } })
 const add = async (who, text) =>
   (await (await gql(who, ADD, { text, visibility: 'workspace' })).json()).data.addNote.id
 const plain = (who, id) =>
@@ -94,7 +94,7 @@ await plain('mia', own)
 await aliased('mia', own)
 const id = await add('olga', String(kovo.mint('victimCanary')))
 await plain('olga', id)
-await kovo.diff({ probe: () => aliased('mia', id), observe: () => plain('mia', id) })
+await kovo.probe(() => aliased('mia', id), { observe: () => plain('mia', id) })
 `
 
 const prove = (guard: NoteGuard, refusal: RefusalStatus) =>

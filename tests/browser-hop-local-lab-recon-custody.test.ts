@@ -1,7 +1,7 @@
 /**
  * P1 candidate proof: a `kovo.browser` page subrequest of a shared `S_0` explore round reaches `broker.executeHttp`
  * without the round's host-stamped `hopCustody`, so the local-lab recon guard (`localLabCustodyRefusal`) sees
- * `undefined` and auto-approves a destructive page XHR (`via: 'local_lab'`) that the same DELETE through `kovo.http`
+ * `undefined` and auto-approves a destructive page XHR (`via: 'local_lab'`) that the same DELETE through `user.fetch`
  * in that round is refused as `local_lab_recon_refused`. Drives the real `ScopedBrowser` visit + wire tap over a fake
  * Playwright page (the allowed headless-driver edge) and a real `RequestBroker` dialing a `127.0.0.1` loopback target
  * that counts the methods reaching it; hermetic, `$0`, <1s.
@@ -167,7 +167,7 @@ describe('kovo.browser page hops carry their shared explore round custody', () =
     )
     assert.equal(del.via, 'local_lab_recon_refused')
 
-    // Clean twin: the guard refuses this exact write when the hop is stamped `shared_explore` (the `kovo.http` path).
+    // Clean twin: the guard refuses this exact write when the hop is stamped `shared_explore` (the `user.fetch` path).
     const stamped = authorizeStateChange({
       origin: requireCanonicalOrigin(TARGET),
       method: 'DELETE',

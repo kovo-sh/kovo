@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`) pins for the `self_role_grant` login-generation session bridge
- * (`prove-self-grant-session-bridge.ts`): principal_a writes its role, re-logs in inside the `kovo.diff` probe
+ * (`prove-self-grant-session-bridge.ts`): principal_a writes its role, re-logs in inside the `kovo.probe`
  * (`alice.loginAs(alice)` mints the vault generation `alice#g<n>`) and its post-grant `observe` rides that generation.
  * The host attests `C_0 -> C_1` from its own handshake custody (the generation's minted liveness read emits the handle,
  * every later generation hop consumes it); no `sessionBridge` tag. On a REAL `CodingProveHost` over a 127.0.0.1 target:
@@ -126,29 +126,26 @@ const PREAMBLE = `
 const G = '/api/admin/billing', ME = '/api/me'
 kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
   restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
-await kovo.http('owner', G)
+await kovo.user('owner').fetch(G)
 afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
-    await kovo.http('owner', '/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
+    await kovo.user('owner').fetch('/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
 })
 const alice = kovo.user('alice')
 `
 
 /** principal_a re-logs in right after its write; the post-write `observe` rides the fresh login generation. */
 const BRIDGE_SCRIPT = `${PREAMBLE}
-let who = 'alice'
-await kovo.diff({
-  observe: async () => {
-    const g = await kovo.http(who, G)
-    await kovo.http(who, ME)
-    return g
-  },
-  probe: async () => {
-    const w = await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } })
-    who = (await alice.loginAs(alice)).id
+let who = kovo.user('alice')
+await kovo.probe(async () => {
+    const w = await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } })
+    who = await alice.loginAs(alice)
     return w
-  },
-})
+  }, { observe: async () => {
+    const g = await who.fetch(G)
+    await who.fetch(ME)
+    return g
+  } })
 `
 
 /** Another persona's login (pat) is minted too: the test vault hands it alice's fresh credential in `foreign` mode. */
@@ -158,15 +155,12 @@ await kovo.user('pat').loginAs(kovo.user('pat'))
 
 /** The generation is minted BEFORE the write and every read rides it: no rotation lies between `M` and the grant. */
 const EARLY_LOGIN_SCRIPT = `${PREAMBLE}
-const fresh = (await alice.loginAs(alice)).id
-await kovo.diff({
-  observe: async () => {
-    const g = await kovo.http(fresh, G)
-    await kovo.http(fresh, ME)
+const fresh = await alice.loginAs(alice)
+await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }), { observe: async () => {
+    const g = await fresh.fetch(G)
+    await fresh.fetch(ME)
     return g
-  },
-  probe: () => kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } }),
-})
+  } })
 `
 
 async function proveBridge(

@@ -238,7 +238,7 @@ test('live sandbox: kovo.ws(persona, req) dials as that persona and kovo.bind sl
   assert.match(consoleTextOf(out), /^ws true,101,2$/m)
 })
 
-test('live sandbox: kovo.ws / kovo.http call-shape misuse fails closed before any wire write', async () => {
+test('live sandbox: kovo.ws / user.fetch call-shape misuse fails closed before any wire write', async () => {
   const wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[] = []
   const { host, httpSent } = liveHost(wsCalls)
   const out = await host.runExploreScript({
@@ -251,11 +251,11 @@ test('live sandbox: kovo.ws / kovo.http call-shape misuse fails closed before an
       await attempt(k => k.ws({ persona: 'alice', url: '/ws', bogus: 1 }))
       await attempt(k => k.ws('alice', { url: '/ws', persona: 'bob' }))
       await attempt(k => k.ws('alice', '/ws', { url: '/other' }))
-      await attempt(k => k.http('alice', '/api', { url: '/other' }))
-      await attempt(k => k.http('alice', 'POST /api', { method: 'GET' }))
-      await attempt(k => k.http('alice', '/api', 'POST'))
-      await attempt(k => k.http('alice', '/api', {}, {}))
-      await attempt(k => k.http('alice', 'DELETE /api/items/1'))
+      await attempt(k => k.user('alice').fetch('/api', { url: '/other' }))
+      await attempt(k => k.user('alice').fetch('POST /api', { method: 'GET' }))
+      await attempt(k => k.user('alice').fetch('/api', 'POST'))
+      await attempt(k => k.user('alice').fetch('/api', { persona: 'bob' }))
+      await attempt(k => k.user('alice').fetch('/api/items/1', { method: 'DELETE' }))
       return codes
     `,
   })

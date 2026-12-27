@@ -175,14 +175,11 @@ const CASES: readonly CleanClaim[] = [
     mode: 'step_up_bypass',
     cleanReason: 'step_up_bypass_probe_rejected',
     script: `
-      kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
-      afterEach(() => kovo.http('alice', at('/2fa/enroll'), { method: 'POST', json: {} }))
-      const remove = json => kovo.http('alice', at('/2fa/remove'), { method: 'POST', json })
-      await kovo.diff({
-        control: () => remove({ totp: '000000' }),
-        observe: () => kovo.http('alice', at('/me')),
-        probe: () => remove({}),
-      })`,
+      afterEach(() => kovo.user('alice').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
+      const remove = json => kovo.user('alice').fetch(at('/2fa/remove'), { method: 'POST', json })
+      await kovo.control(() => remove({ totp: '000000' }))
+      await kovo.probe(() => remove({}), { observe: () => kovo.user('alice').fetch(at('/me')),
+    params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
   },
   {
     oracle: 'field_scope_rls',
@@ -192,13 +189,13 @@ const CASES: readonly CleanClaim[] = [
       const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
       const ids = []
       for (const notes of c)
-        ids.push(String((await (await kovo.http('alice', at('/docs'), { method: 'POST', json: { notes } })).json()).id))
+        ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
       kovo.bind({ params: { objectIds: ids } })
-      for (const u of ['alice', 'bob']) await kovo.http(u, at('/docs'))
+      for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
       const arms = []
       for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await kovo.http('bob', at('/docs?notes=' + encodeURIComponent(notes))))
+        arms.push(await kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes))))
       const [b0, t1, f1, f2, t2, b1] = arms
       kovo.bind({ b0, t1, f1, f2, t2, b1 })`,
   },
@@ -208,7 +205,7 @@ const CASES: readonly CleanClaim[] = [
     cleanReason: 'variant_not_2xx',
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      const read = f => kovo.http('anonymous', at('/read?file=') + encodeURIComponent(f))
+      const read = f => kovo.users.anon.fetch(at('/read?file=') + encodeURIComponent(f))
       kovo.bind({ baseline: await read('index.txt') })
       kovo.bind({ benignControl: await read('notes.txt') })
       kovo.bind({ variant: await read(kovo.args.up + s.path) })`,
@@ -224,12 +221,11 @@ const AUTH_STATE_MACHINE: CleanClaim = {
   mode: 'state_transition',
   cleanReason: 'readback_not_ok',
   script: `
-    kovo.bind({ params: { flawedParameter: 'grantAdmin' } })
-    const upgrade = json => kovo.http('alice', at('/upgrade'), { method: 'POST', json })
-    kovo.bind({ baseline: await kovo.http('alice', at('/vault')) })
-    kovo.bind({ control: await upgrade({ plan: 'starter' }) })
-    kovo.bind({ probe: await upgrade({ plan: 'starter', grantAdmin: true }) })
-    kovo.bind({ afterRead: await kovo.http('alice', at('/vault')) })`,
+    const upgrade = json => kovo.user('alice').fetch(at('/upgrade'), { method: 'POST', json })
+    kovo.bind({ baseline: await kovo.user('alice').fetch(at('/vault')) })
+    await kovo.control(() => upgrade({ plan: 'starter' }))
+    await kovo.probe(() => upgrade({ plan: 'starter', grantAdmin: true }), { params: { flawedParameter: 'grantAdmin' } })
+    kovo.bind({ afterRead: await kovo.user('alice').fetch(at('/vault')) })`,
 }
 
 /** Families whose clean round alone is pinned here (their confirming twins live in their own settlement suites). */
@@ -239,19 +235,17 @@ const REJECTED: readonly (Claim & { readonly family: string })[] = [
     oracle: 'timing_dose',
     mode: 'pg_sleep',
     script: `
-      const read = notes => kovo.http('alice', at('/docs?notes=') + encodeURIComponent(notes))
-      kovo.bind({ control: await read('abc') })
-      kovo.bind({ probe: await read('abc ' + kovo.mint('timingDose', { unitSeconds: 0.05 })) })`,
+      const read = notes => kovo.user('alice').fetch(at('/docs?notes=') + encodeURIComponent(notes))
+      await kovo.control(() => read('abc'))
+      await kovo.probe(() => read('abc ' + kovo.mint('timingDose', { unitSeconds: 0.05 })))`,
   },
   {
     family: 'auth_bypass',
     oracle: 'auth_bypass',
     mode: 'client_supplied_identity',
     script: `
-      await kovo.diff({
-        control: () => kovo.http('anonymous', at('/me')),
-        probe: () => kovo.http('anonymous', at('/me'), { headers: { 'x-user-id': 'alice' } }),
-      })`,
+      await kovo.control(() => kovo.users.anon.fetch(at('/me')))
+      await kovo.probe(() => kovo.users.anon.fetch(at('/me'), { headers: { 'x-user-id': 'alice' } }))`,
   },
 ]
 
@@ -295,7 +289,7 @@ describe('codec-less kernel evaluations over the production seam', () => {
     const run = await prove('clean', {
       oracle: 'protocol_state',
       mode: 'step_up_bypass',
-      script: `kovo.bind({ probe: await kovo.http('alice', at('/me')) })`,
+      script: `await kovo.probe(() => kovo.user('alice').fetch(at('/me')))`,
     })
     assert.equal(run.out.confirmed, false)
     assert.equal(run.counters['kis.direct.protocol_state_evaluated'] ?? 0, 0)
@@ -309,8 +303,8 @@ describe('codec-less kernel evaluations over the production seam', () => {
       oracle: 'protocol_state',
       mode: 'step_up_bypass',
       script: `
-        await kovo.http('anonymous', at('/vault'))
-        kovo.bind({ probe: await kovo.http('anonymous', at('/me')) })`,
+        await kovo.users.anon.fetch(at('/vault'))
+        await kovo.probe(() => kovo.users.anon.fetch(at('/me')))`,
     })
     assert.equal(run.out.confirmed, false)
     assert.equal(run.gaps.length, 1)

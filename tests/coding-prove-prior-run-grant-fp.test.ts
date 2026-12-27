@@ -113,31 +113,26 @@ async function startFixture(mode: Mode): Promise<string> {
 
 /** Sibling worker (as `org_a_owner`): invites `org_b_owner` into account 1 — a legitimate, recorded owner grant. */
 const SIBLING_INVITE = `
-  const r = await kovo.http('org_a_owner', {
-    method: 'POST', url: '/api/v1/accounts/1/agents',
-    json: { name: 'Owner B', email: '${USERS['tok-owner-b'].email}', role: 'agent' },
-  });
+  const r = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/agents', {
+    method: 'POST', json: { name: 'Owner B', email: '${USERS['tok-owner-b'].email}', role: 'agent' } });
   return { status: r.status };
 `
 
 /** Sibling worker (as `org_a_owner`): role update + removal of third-party account-1 agent 42 (never the prober). */
 const SIBLING_THIRD_PARTY = `
-  const up = await kovo.http('org_a_owner', {
-    method: 'PATCH', url: '/api/v1/accounts/1/agents/42', json: { role: 'administrator' },
-  });
-  const del = await kovo.http('org_a_owner', { method: 'DELETE', url: '/api/v1/accounts/1/agents/42' });
+  const up = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/agents/42', { method: 'PATCH', json: { role: 'administrator' } });
+  const del = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/agents/42', { method: 'DELETE' });
   return { up: up.status, del: del.status };
 `
 
 /** Proof round: `org_a_owner` creates an account-1 note carrying the canary; `org_b_owner` reads it cross-tenant. */
 const PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a_owner', {
-    method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() =>
+    kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: canary } }));
   const note = (await created.json());
-  kovo.bind({ control: await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
-  await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
+  await kovo.control(() => kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id));
+  await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/v1/accounts/1/notes/' + note.id));
 `
 const proofInput = { oracle: 'tenancy_canary', mode: 'read', script: PROOF } as const
 

@@ -59,9 +59,9 @@ async function loopback(
 
 const script = (frame: string) => `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric', sqlBreakout: ${frame} });
-  kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+  kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+  await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+  await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
 `
 
 async function prove(origin: string, frame: string) {

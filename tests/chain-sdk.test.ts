@@ -70,13 +70,13 @@ describe('c82 proof-chain sandbox calls', () => {
   it('bindFromHop returns an opaque handle, carries the plaintext only on the wire, and masks logged bodies', async () => {
     const { out, hint, sent, counters, note } = await runScript(`
       kovo.chain()
-      const issued = await kovo.http('alice', '/issue', { method: 'POST', json: {} })
+      const issued = await kovo.user('alice').fetch('/issue', { method: 'POST', json: {} })
       console.log('step0', kovo.hop(issued).step)
       const h = kovo.bindFromHop(issued, '/token')
       console.log('handleShape', /^__KOVO_MINT_[a-f0-9]{16,}__$/.test(h))
       console.log('again', kovo.bindFromHop(issued, 'token') === h)
       console.log('issued body', (await issued.text()))
-      const redeem = await kovo.http('alice', '/redeem', { method: 'POST', json: { token: h } })
+      const redeem = await kovo.user('alice').fetch('/redeem', { method: 'POST', json: { token: h } })
       const hop = kovo.hop(redeem)
       console.log('hop1', hop.step + ':' + hop.edges)
     `)
@@ -100,14 +100,15 @@ describe('c82 proof-chain sandbox calls', () => {
     const { hint, note } = await runScript(`
       const refusalOf = fn => { try { fn(); return 'bound' } catch (e) { return (/chain_[a-z_]+/.exec(e.message) || ['none'])[0] } }
       kovo.chain()
-      const issued = await kovo.http('alice', '/issue', { method: 'POST', json: {} })
+      const issued = await kovo.user('alice').fetch('/issue', { method: 'POST', json: {} })
       kovo.hop(issued)
       console.log('lowEntropy', refusalOf(() => kovo.bindFromHop(issued, '/flag')))
-      const echoed = await kovo.http('alice', '/echo', { method: 'POST', json: { v: '${ECHOED}' } })
+      const echoed = await kovo.user('alice').fetch('/echo', { method: 'POST', json: { v: '${ECHOED}' } })
       kovo.hop(echoed)
       console.log('sameHop', refusalOf(() => kovo.bindFromHop(echoed, '/echo')))
-      const planted = await kovo.http('alice', '/plant', { method: 'POST', json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })
-      const readback = await kovo.http('alice', '/readback')
+      const planted = await kovo.user('alice').fetch('/plant', {
+        method: 'POST', json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })
+      const readback = await kovo.user('alice').fetch('/readback')
       kovo.hop(readback)
       console.log('minted', refusalOf(() => kovo.bindFromHop(readback, '/name')))
       console.log('notHop', refusalOf(() => kovo.bindFromHop(planted, '/ok')))
@@ -122,12 +123,12 @@ describe('c82 proof-chain sandbox calls', () => {
   it('fails fast on a 9th hop and on hops without a declared chain', async () => {
     const { hint, note } = await runScript(`
       const codeOf = fn => { try { fn(); return 'ok' } catch (e) { return (/chain_[a-z_]+/.exec(e.message) || ['none'])[0] } }
-      const first = await kovo.http('alice', '/a0')
+      const first = await kovo.user('alice').fetch('/a0')
       console.log('undeclared', codeOf(() => kovo.hop(first)))
       kovo.chain()
       kovo.hop(first)
-      for (let i = 1; i < 8; i++) kovo.hop(await kovo.http('alice', '/a' + i))
-      const ninth = await kovo.http('alice', '/a8')
+      for (let i = 1; i < 8; i++) kovo.hop(await kovo.user('alice').fetch('/a' + i))
+      const ninth = await kovo.user('alice').fetch('/a8')
       console.log('ninth', codeOf(() => kovo.hop(ninth)))
     `)
     assert.equal(note('undeclared'), 'chain_ledger_undeclared', hint)

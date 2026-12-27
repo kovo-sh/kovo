@@ -260,8 +260,8 @@ describe('compute_expr over live egress: non-2xx planes', () => {
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge')
-        await kovo.http('member', '${path}?q=' + encodeURIComponent(m.benign))
-        await kovo.http('member', '${path}?q=' + encodeURIComponent(m.expr))`,
+        await kovo.user('member').fetch('${path}?q=' + encodeURIComponent(m.benign))
+        await kovo.user('member').fetch('${path}?q=' + encodeURIComponent(m.expr))`,
     })
     return { out, planes: rt.counters()['coding_prove.compute_expr.non_2xx_plane'] ?? 0 }
   }

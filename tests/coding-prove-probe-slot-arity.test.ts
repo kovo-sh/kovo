@@ -91,7 +91,7 @@ async function settleAnonymousCreate(t: TestContext, twin: Twin, sends: string) 
   })
   const { host, counters } = loopbackProveHost(t, origin, [OWNER])
   const script = `
-    const post = (who, path, name) => kovo.http(who, path, { method: 'POST', json: { name } })
+    const post = (who, path, name) => kovo.user(who).fetch(path, { method: 'POST', json: { name } })
     await post('anonymous', '/api/ops/exports', 'x')
     await post('owner', '/api/ops/exports', 'x')
     await post('owner', '/api/ops/jobs', kovo.mint('victimCanary'))
@@ -167,9 +167,9 @@ async function settleCounterCell(t: TestContext, extraProbe: boolean) {
     onCounter: name => void counters.add(name),
   })
   const script = `
-    kovo.bind({ privilegedControl: await kovo.http('bob', '/api/projects/p-bob') })
-    kovo.bind({ probe: await kovo.http('alice', '/api/projects/p-bob') })
-    ${extraProbe ? "kovo.bind({ probe: await kovo.http('alice', '/api/projects/p-alice') })" : ''}
+    kovo.bind({ privilegedControl: await kovo.user('bob').fetch('/api/projects/p-bob') })
+    kovo.bind({ probe: await kovo.user('alice').fetch('/api/projects/p-bob') })
+    ${extraProbe ? "kovo.bind({ probe: await kovo.user('alice').fetch('/api/projects/p-alice') })" : ''}
   `
   const out = await host.runProofScript({ oracle: 'intra_tenant_rbac', script })
   return { out, routed: counters.has('coding_prove.resource_rbac.auto_routed') }

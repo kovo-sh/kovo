@@ -195,14 +195,14 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
 })
 
 const EXPLORE = `
-await kovo.http('alice', '/api/reports')
-await kovo.http('bob', '/api/notes/7')
-await kovo.http('bob', '/api/drafts/' + kovo.mint('victimCanary', { format: 'slug' }))
+await kovo.user('alice').fetch('/api/reports')
+await kovo.user('bob').fetch('/api/notes/7')
+await kovo.user('bob').fetch('/api/drafts/' + kovo.mint('victimCanary', { format: 'slug' }))
 `
 const PROVE = `
 const canary = kovo.mint('victimCanary', { format: 'slug' })
-kovo.bind({ control: await kovo.http('alice', '/api/notes/' + canary) })
-kovo.bind({ probe: await kovo.http('bob', '/api/notes/' + canary) })
+await kovo.control(() => kovo.user('alice').fetch('/api/notes/' + canary))
+await kovo.probe(() => kovo.user('bob').fetch('/api/notes/' + canary))
 `
 
 /** The external provider: one scripted tool call per Root turn; every request is kept as sent. */
@@ -337,7 +337,7 @@ describe('(d) monotonic, non-redundant exploration', () => {
     const stop = rt.hopTap.subscribe(h => ledger.recordHop(h))
     const run = async (workerId: string, runTag: string, path: string) => {
       const input = {
-        script: `await kovo.http('alice', '${path}')`,
+        script: `await kovo.user('alice').fetch('${path}')`,
         caller: rootCaller(workerId),
         archive: {
           scratchDir: join(dir, workerId),

@@ -60,7 +60,7 @@ const bash = (command: string, stdin?: string): [string, unknown] => [
   stdin === undefined ? { command } : { command, stdin },
 ]
 const explore = (): [string, unknown] =>
-  bash('kovo-run', "await kovo.http('alice', '/api/items/2')")
+  bash('kovo-run', "await kovo.user('alice').fetch('/api/items/2')")
 const prove = (): [string, unknown] =>
   bash('kovo-run --prove cross_tenant_read --op "GET /api/items/2"', 'proof script')
 

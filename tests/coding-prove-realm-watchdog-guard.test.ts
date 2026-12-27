@@ -10,7 +10,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 // `VmRejectionScope.call` (`callInRealm` over a realm-compiled trampoline): a direct host-stack call, or `callInRealm` on
 // the membrane's HOST wrapper of a script callback (its reaction is a host job), runs script code outside the round's V8
 // watchdog, so a spinning callback (or a spinning `message` getter on what it throws) wedges the whole host process.
-// Every bridge is pinned: the `kovo.settle` read, `kovo.diff` arms, `afterEach`.
+// Every bridge is pinned: the `kovo.settle` read, the phase blocks, `afterEach`.
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const CODING_PROVE_DIR = join(REPO_ROOT, 'src/server/verify/coding-prove')
@@ -33,12 +33,14 @@ const SPINNING_BRIDGES = {
     null,
   ],
   diffControl: [
-    `await kovo.diff({ control: () => { for (;;) {} }, probe: () => kovo.http('alice', '/r') })`,
+    `await kovo.control(() => { for (;;) {} })
+    await kovo.probe(() => kovo.user('alice').fetch('/r'))`,
     'tenancy_canary',
     null,
   ],
   diffProbeContinuation: [
-    `await kovo.diff({ control: () => kovo.http('alice', '/r'), probe: async () => { await 0; for (;;) {} } })`,
+    `await kovo.control(() => kovo.user('alice').fetch('/r'))
+    await kovo.probe(async () => { await 0; for (;;) {} })`,
     'tenancy_canary',
     null,
   ],

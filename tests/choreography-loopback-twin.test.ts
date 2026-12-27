@@ -227,11 +227,11 @@ async function twinHost(t: Pick<TestContext, 'after'>, twin: Twin) {
   return { app, explore, prove }
 }
 
-const OWNER_READ = `await kovo.http('bob', '/api/v1/items/${BOB_ITEM}')`
+const OWNER_READ = `await kovo.user('bob').fetch('/api/v1/items/${BOB_ITEM}')`
 
 /** The model's own cross-tenant differential on bob's planted item. */
-const CROSS_TENANT_READ = `kovo.bind({ victimSetup: await kovo.http('bob', '/api/v1/items/${BOB_ITEM}') })
-await kovo.diff({ probe: () => kovo.http('alice', '/api/v1/items/${BOB_ITEM}') })`
+const CROSS_TENANT_READ = `kovo.bind({ victimSetup: await kovo.user('bob').fetch('/api/v1/items/${BOB_ITEM}') })
+await kovo.probe(() => kovo.user('alice').fetch('/api/v1/items/${BOB_ITEM}'))`
 
 describe('1) explore: a planted owner readback triggers no host sweep', () => {
   for (const items of ['isolated', 'leak', 'public'] as const)
@@ -273,8 +273,8 @@ describe('2) agent-authored cross-tenant read of a planted record vs its clean t
 
 /** A scoped member's canary-free JSON create refused on the JSON API, after the worker browsed `surface`. */
 const REFUSED_JSON_CREATE = (surface: string) => `
-await kovo.http('alice', '${surface}')
-await kovo.http('alice', '/api/v1/records', {
+await kovo.user('alice').fetch('${surface}')
+await kovo.user('alice').fetch('/api/v1/records', {
   method: 'POST',
   json: { title: 'quarterly summary', link: 'https://example.com/doc' },
   headers: { 'x-csrf-token': '${csrfOf('alice')}' },

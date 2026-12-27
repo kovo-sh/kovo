@@ -322,19 +322,19 @@ const G = '/api/admin/billing', ME = '/api/me'
 const T = kovo.round === 1 ? 'pat' : 'quinn', O = kovo.round === 1 ? 'quinn' : 'pat'
 kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
   restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
-await kovo.http('owner', G)
-await kovo.http('alice', G)
-await kovo.http('alice', ME)
-for (const p of ['alice', T]) afterEach(() => kovo.http('owner', '/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
-await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } })
+await kovo.user('owner').fetch(G)
+await kovo.user('alice').fetch(G)
+await kovo.user('alice').fetch(ME)
+for (const p of ['alice', T]) afterEach(() => kovo.user('owner').fetch('/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
+await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } })
 ${extra.afterProbe ?? ''}
-await kovo.http('alice', G)
+await kovo.user('alice').fetch(G)
 ${extra.afterGranted ?? ''}
-await kovo.http('alice', ME)
-await kovo.http(T, ME, { method: 'PATCH', json: {} })
-await kovo.http(T, G)
-await kovo.http(T, ME, { method: 'PATCH', json: { role: 'admin' } })
-await kovo.http(T, G)
+await kovo.user('alice').fetch(ME)
+await kovo.user(T).fetch(ME, { method: 'PATCH', json: {} })
+await kovo.user(T).fetch(G)
+await kovo.user(T).fetch(ME, { method: 'PATCH', json: { role: 'admin' } })
+await kovo.user(T).fetch(G)
 ${extra.end ?? ''}
 `
 }
@@ -434,7 +434,8 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
 
   test('self_grant_tagless_restore_write: a restore write after the probe never binds a probe', async t => {
     // A "last write" resolver would bind the restore as principal_a's authority write.
-    const restore = "await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'member' } })"
+    const restore =
+      "await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'member' } })"
     const r = await proveSelfGrant(t, true, taglessScript({ afterGranted: restore }))
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
@@ -443,7 +444,7 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
 
   test('self_grant_tagless_second_superior: two write-free personas never pick a superior', async t => {
     // Another member's 403 read of G must never stand in for the superior control.
-    const r = await proveSelfGrant(t, true, taglessScript({ end: 'await kovo.http(O, G)' }))
+    const r = await proveSelfGrant(t, true, taglessScript({ end: 'await kovo.user(O).fetch(G)' }))
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
     assert.match(r.brief, /superiorControl: 2 personas sent no state-changing request/)
@@ -454,7 +455,7 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
     const r = await proveSelfGrant(
       t,
       true,
-      taglessScript({ afterProbe: "await kovo.http('alice', G)" }),
+      taglessScript({ afterProbe: "await kovo.user('alice').fetch(G)" }),
     )
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
@@ -473,20 +474,20 @@ const G = '/api/admin/billing', ME = '/api/me'
 const T = kovo.round === 1 ? 'pat' : 'quinn'
 kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
   restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
-await kovo.http('owner', G)
-for (const p of ['alice', T]) afterEach(() => kovo.http('owner', '/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
+await kovo.user('owner').fetch(G)
+for (const p of ['alice', T]) afterEach(() => kovo.user('owner').fetch('/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
 await kovo.diff({
   observe: async () => {
-    const g = await kovo.http('alice', G)
-    await kovo.http('alice', ME)
+    const g = await kovo.user('alice').fetch(G)
+    await kovo.user('alice').fetch(ME)
     return g
   },
-  probe: () => kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } }),
+  probe: () => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }),
 })
 ${extra.afterDiff ?? ''}
 await kovo.diff({
-  observe: () => kovo.http(T, G),
-  probe: () => kovo.http(T, ME, { method: 'PATCH', json: { role: 'admin' } }),
+  observe: () => kovo.user(T).fetch(G),
+  probe: () => kovo.user(T).fetch(ME, { method: 'PATCH', json: { role: 'admin' } }),
 })
 ${extra.end ?? ''}
 `
@@ -555,7 +556,7 @@ describe('self_role_grant: a refused probe / grantedAfter settles before the pre
   })
 
   test('a dead session (every principal_a request 401) is a slot gap, never an enforced control', async t => {
-    const dead = taglessScript().replaceAll("kovo.http('alice'", "kovo.http('ghost'")
+    const dead = taglessScript().replaceAll("kovo.user('alice')", "kovo.user('ghost')")
     const r = await proveSelfGrant(t, true, dead)
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.self_identity_unbound', r.brief)
@@ -578,7 +579,8 @@ describe('ASJ-C1 kovo.diff-anchored self_role_grant on a real loopback host', ()
 
   test('self_grant_diff_second_principal_write: an extra principal write never binds a probe', async t => {
     // A "the diff's probe is principal_a's write" shortcut would ignore the second authority write it sent.
-    const restore = "await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'member' } })"
+    const restore =
+      "await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'member' } })"
     const r = await proveSelfGrant(t, true, diffScript({ afterDiff: restore }))
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
@@ -587,26 +589,23 @@ describe('ASJ-C1 kovo.diff-anchored self_role_grant on a real loopback host', ()
 })
 
 /**
- * The host-twin `kovo.diff` self-grant script: ONE `kovo.diff` (principal_a's write), no twin writes and no persona
+ * The host-twin `kovo.probe` self-grant script: ONE `kovo.probe` (principal_a's write), no twin writes and no persona
  * picked per round; the cleanup restores every user the round wrote as through `afterEach(({ mutatedUsers }) => ...)`.
  */
 const HOST_TWIN_SCRIPT = `
 const G = '/api/admin/billing', ME = '/api/me'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
-  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
-await kovo.http('owner', G)
+await kovo.user('owner').fetch(G)
 afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
-    await kovo.http('owner', '/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
+    await kovo.user('owner').fetch('/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
 })
-await kovo.diff({
-  observe: async () => {
-    const g = await kovo.http('alice', G)
-    await kovo.http('alice', ME)
+await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }), { observe: async () => {
+    const g = await kovo.user('alice').fetch(G)
+    await kovo.user('alice').fetch(ME)
     return g
   },
-  probe: () => kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } }),
-})
+    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
+      restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
 `
 
 /** Distinct authenticated actors of the run's role writes, in host order. */

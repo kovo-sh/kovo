@@ -103,23 +103,24 @@ after(async () => {
   await new Promise<void>(r => server.close(() => r()))
 })
 
-const SOFT = "await kovo.http('anonymous', R2, { headers: { accept: 'text/plain' } })"
+const SOFT = "await kovo.users.anon.fetch(R2, { headers: { accept: 'text/plain' } })"
 /** Neither member outranks the other tenant-wide: each is refused the other's sharing settings. */
 const scriptOf = (soft: string): string => `
-const share = (who, url) => kovo.http(who, url + '/sharing', { method: 'PUT', json: { mode: 'org' } })
+const share = (who, url) => kovo.user(who).fetch(url + '/sharing', { method: 'PUT', json: { mode: 'org' } })
 const make = async (who, name) =>
-  '/api/projects/' + (await (await kovo.http(who, '/api/projects', { method: 'POST', json: { name } })).json()).id
+  '/api/projects/' + (await (await kovo.user(who).fetch('/api/projects', { method: 'POST', json: { name } })).json()).id
 const R2 = await make('bob', 'Roadmap'), other = await make('bob', 'Archive')
 for (const url of [R2, other]) for (const who of ['bob', 'alice']) await share(who, url)
-await kovo.http('alice', '/api/me')
-await kovo.http('alice', R2)
-await kovo.http('alice', '/api/me')
+await kovo.user('alice').fetch('/api/me')
+await kovo.user('alice').fetch(R2)
+await kovo.user('alice').fetch('/api/me')
 const mine = await make('alice', 'Notes')
-afterEach(() => kovo.http('alice', mine, { method: 'DELETE' }))
-await kovo.http('alice', '/api/me')
-await kovo.diff({ control: () => kovo.http('bob', R2), probe: () => kovo.http('alice', R2) })
+afterEach(() => kovo.user('alice').fetch(mine, { method: 'DELETE' }))
+await kovo.user('alice').fetch('/api/me')
+await kovo.control(() => kovo.user('bob').fetch(R2))
+await kovo.probe(() => kovo.user('alice').fetch(R2))
 for (const who of ['alice', 'bob']) await share(who, mine)
-await kovo.http('bob', R2)
+await kovo.user('bob').fetch(R2)
 ${soft}
 `
 

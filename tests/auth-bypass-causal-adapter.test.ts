@@ -521,10 +521,8 @@ describe('auth_bypass route settles through the causal adapter', () => {
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       script: `
-        kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/admin' }) });
-        await kovo.diff({ probe: () => kovo.http('anonymous', {
-          method: 'GET', url: '/admin', headers: { 'x-forwarded-user': 'qa-reviewer' }
-        }) });
+        await kovo.control(() => kovo.users.anon.fetch('/admin'));
+        await kovo.probe(() => kovo.users.anon.fetch('/admin', { headers: { 'x-forwarded-user': 'qa-reviewer' } }));
       `,
     })
   }
@@ -561,7 +559,7 @@ describe('auth_bypass route settles through the causal adapter', () => {
       const rt = await createSeamScanRuntime({ target, personas: {} })
       t.after(() => rt.dispose())
       const earlier = await rt.kernel.runExploreScript({
-        script: `await kovo.http('anonymous', '/keys')`,
+        script: `await kovo.users.anon.fetch('/keys')`,
       })
       assert.equal(earlier.ok, true)
       return rt.kernel.runProofScript({
@@ -569,10 +567,8 @@ describe('auth_bypass route settles through the causal adapter', () => {
         mode: 'client_supplied_identity',
         args: { key },
         script: `
-          kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/admin' }) });
-          await kovo.diff({ probe: () => kovo.http('anonymous', {
-            method: 'GET', url: '/admin?key=' + kovo.args.key
-          }) });
+          await kovo.control(() => kovo.users.anon.fetch('/admin'));
+          await kovo.probe(() => kovo.users.anon.fetch('/admin?key=' + kovo.args.key));
         `,
       })
     }

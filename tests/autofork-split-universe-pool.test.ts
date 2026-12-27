@@ -123,9 +123,9 @@ const planes = (first: string) => `
   await reach(() => kovo.crossSite())
   await reach(() =>
     kovo.users.anon.loginAs({ label: 'idp', steps: [{ request: { method: 'POST', url: '/login' } }] }))
-  return (await kovo.http('alice', '/b')).status`
+  return (await kovo.user('alice').fetch('/b')).status`
 
-const HTTP_FIRST = `await kovo.http('alice', '/a')`
+const HTTP_FIRST = `await kovo.user('alice').fetch('/a')`
 const planesOn = (universe: string, custody: string) => [
   `ws@${universe}`,
   `visit@${universe}:${custody}`,
@@ -278,7 +278,7 @@ describe('fork checkout failure: the whole cause chain is persisted, redacted', 
       personas: attestedPersonas([testProvePersona('alice', 'tenant-a')]),
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
-    await host.runExploreScript({ script: `await kovo.http('alice', '/a')` })
+    await host.runExploreScript({ script: `await kovo.user('alice').fetch('/a')` })
     // The checkout is re-issued once: each attempt persists its own cause.
     assert.equal(persisted.length, 2)
     assert.equal(persisted[1], persisted[0])

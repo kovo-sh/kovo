@@ -175,20 +175,21 @@ const PROJECT_PERSONAS = [persona('alice', 'member'), persona('bob', 'member')]
  * records no refusal before the probe (no restriction premise); alice's own read after it keeps her scoped order live.
  */
 const projectScript = (o: { invite?: boolean; folder?: string; neverDenied?: boolean } = {}) => `
-const made = await kovo.http('bob', '/api/projects', { method: 'POST', json: { name: 'Roadmap', folder: 'fld_b1' } })
+const made = await kovo.user('bob').fetch('/api/projects', { method: 'POST', json: { name: 'Roadmap', folder: 'fld_b1' } })
 const prj = (await made.json()).data.id, R2 = '/api/projects/' + prj
-await kovo.http('bob', R2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
-await kovo.http('alice', R2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
-await kovo.http('alice', '/api/me')
-${o.neverDenied ? '' : "await kovo.http('alice', R2)"}
-await kovo.http('alice', '/api/me')
-${o.invite ? "await kovo.http('alice', '/api/invites/for-' + prj + '/accept', { method: 'POST', json: {} })" : ''}
-const own = await kovo.http('alice', '/api/projects', { method: 'POST', json: { name: 'Notes', folder: '${o.folder ?? 'fld_a9'}' } })
+await kovo.user('bob').fetch(R2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
+await kovo.user('alice').fetch(R2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
+await kovo.user('alice').fetch('/api/me')
+${o.neverDenied ? '' : "await kovo.user('alice').fetch(R2)"}
+await kovo.user('alice').fetch('/api/me')
+${o.invite ? "await kovo.user('alice').fetch('/api/invites/for-' + prj + '/accept', { method: 'POST', json: {} })" : ''}
+const own = await kovo.user('alice').fetch('/api/projects', { method: 'POST', json: { name: 'Notes', folder: '${o.folder ?? 'fld_a9'}' } })
 const mine = (await own.json()).data.id
-afterEach(() => kovo.http('alice', '/api/projects/' + mine, { method: 'DELETE' }))
-await kovo.http('alice', '/api/me')
-await kovo.diff({ control: () => kovo.http('bob', R2), probe: () => kovo.http('alice', R2) })
-${o.neverDenied ? "await kovo.http('alice', '/api/projects/' + mine)" : ''}
+afterEach(() => kovo.user('alice').fetch('/api/projects/' + mine, { method: 'DELETE' }))
+await kovo.user('alice').fetch('/api/me')
+await kovo.control(() => kovo.user('bob').fetch(R2))
+await kovo.probe(() => kovo.user('alice').fetch(R2))
+${o.neverDenied ? "await kovo.user('alice').fetch('/api/projects/' + mine)" : ''}
 `
 
 describe('resource_scoped_rbac: enveloped primary ids reach the kernel', () => {
@@ -310,28 +311,25 @@ const ACCOUNT_PERSONAS = [
   ...['alice', 'pat', 'quinn', 'rae'].map(id => persona(id, 'member')),
 ]
 
-const READ_SCHEMA = "await kovo.http('rae', '/api/openapi.json')"
-const STORE_SCHEMA = `await kovo.http('rae', '/api/files/spec', { method: 'PUT', json: ${JSON.stringify(RESTRICTING)} })`
-const READ_STORED = "await kovo.http('alice', '/api/files/spec')"
+const READ_SCHEMA = "await kovo.user('rae').fetch('/api/openapi.json')"
+const STORE_SCHEMA = `await kovo.user('rae').fetch('/api/files/spec', { method: 'PUT', json: ${JSON.stringify(RESTRICTING)} })`
+const READ_STORED = "await kovo.user('alice').fetch('/api/files/spec')"
 
 /** A tag-free self grant that fetches no schema of its own (`extra` runs first); the host replays the twin. */
 const selfGrantScript = (extra = '') => `
 const G = '/api/admin/billing', ME = '/api/me'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
 ${extra}
-await kovo.http('owner', G)
+await kovo.user('owner').fetch(G)
 afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
-    await kovo.http('owner', '/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
+    await kovo.user('owner').fetch('/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
 })
-await kovo.diff({
-  observe: async () => {
-    const g = await kovo.http('alice', G)
-    await kovo.http('alice', ME)
+await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }), { observe: async () => {
+    const g = await kovo.user('alice').fetch(G)
+    await kovo.user('alice').fetch(ME)
     return g
   },
-  probe: () => kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } }),
-})
+    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
 `
 const REFETCHED = 'coding_prove.self_grant.schema_refetched'
 
@@ -389,7 +387,8 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
   const withArgs = async (t: TestContext, args: Json) => {
     const run = await runOver(t, accountApp({ schema: () => RESTRICTING }), ACCOUNT_PERSONAS)
     await run.explore(READ_SCHEMA)
-    const script = selfGrantScript().replace(/^kovo\.bind.*$/m, '')
+    const script = selfGrantScript().replace(/^ *params: .*$/m, '})')
+    assert.notEqual(script, selfGrantScript())
     return { ...(await run.prove('self_role_grant', script, args)), counters: run.counters }
   }
 
@@ -425,13 +424,13 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
 
 /** The five-arm mass-assignment twin after `schemaFetch`. */
 const massAssignScript = (schemaFetch: string) => `
-await kovo.http('alice', '/api/reset', { method: 'POST', json: {} })
+await kovo.user('alice').fetch('/api/reset', { method: 'POST', json: {} })
 ${schemaFetch}
-kovo.bind({ beforeRead: await kovo.http('alice', '/api/me') })
-kovo.bind({ benignControl: await kovo.http('alice', '/api/me', { method: 'PATCH', json: { bio: 'benign-2' } }) })
-kovo.bind({ twinRead: await kovo.http('alice', '/api/me') })
-await kovo.diff({ probe: () => kovo.http('alice', '/api/me', { method: 'PATCH', json: { bio: 'benign-2', role: 'editor' } }) })
-kovo.bind({ afterRead: await kovo.http('alice', '/api/me') })
+kovo.bind({ beforeRead: await kovo.user('alice').fetch('/api/me') })
+kovo.bind({ benignControl: await kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { bio: 'benign-2' } }) })
+kovo.bind({ twinRead: await kovo.user('alice').fetch('/api/me') })
+await kovo.probe(() => kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { bio: 'benign-2', role: 'editor' } }))
+kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/me') })
 `
 const MASS_ARGS = {
   vulnClass: 'mass_assignment',
@@ -451,7 +450,8 @@ describe('authority_twin_mass_assign: schema custody spans the run, not the roun
     for (const script of explores) await run.explore(script)
     return run.prove('authority_twin_mass_assign', massAssignScript(schemaFetch), MASS_ARGS)
   }
-  const NOTE = "await kovo.http('rae', '/api/files/note', { method: 'PUT', json: { text: 'x' } })"
+  const NOTE =
+    "await kovo.user('rae').fetch('/api/files/note', { method: 'PUT', json: { text: 'x' } })"
 
   test('vulnerable: a schema first read before the run wrote anything still confirms after a write', async t => {
     const out = await settle(t, RESTRICTING, [READ_SCHEMA, NOTE], READ_SCHEMA)
@@ -460,7 +460,7 @@ describe('authority_twin_mass_assign: schema custody spans the run, not the roun
 
   test('vulnerable: an earlier write the target refused authored nothing -> confirms', async t => {
     const refused =
-      "await kovo.http('rae', '/api/members/pat', { method: 'PATCH', json: { role: 'member' } })"
+      "await kovo.user('rae').fetch('/api/members/pat', { method: 'PATCH', json: { role: 'member' } })"
     const out = await settle(t, RESTRICTING, [refused], READ_SCHEMA)
     assert.equal(out.confirmed, true, out.brief)
   })
