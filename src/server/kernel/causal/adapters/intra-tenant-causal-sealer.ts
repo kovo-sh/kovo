@@ -513,7 +513,10 @@ function plantedSmallDomainMiss(
       return miss('planted_marker_sent_by_non_owner')
     if (named.has(id) || !poisons(p, arm) || p.view.order(anchor.ref, arm.ref) === 'before')
       continue
-    if (inWindow.has(id) || (!isCleanClientRejection(p, arm) && armMayTouchPlantedRow(p, arm, row.pk)))
+    if (
+      inWindow.has(id) ||
+      (!isCleanClientRejection(p, arm) && armMayTouchPlantedRow(p, arm, row.pk))
+    )
       return miss('planted_entity_pre_anchor_poisoned')
   }
   return null

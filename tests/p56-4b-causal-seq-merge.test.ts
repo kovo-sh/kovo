@@ -254,8 +254,15 @@ describe('mergeRunLedger: one strictly sequenced run timeline', () => {
       ['p-old', 'r-1', 'p-read', 'r-2', 'p-write', 'r-3'],
     )
     assert.equal(merged[4], write, 'the fact itself, unrestamped')
-    assert.deepEqual([...(sealLedger(merged)?.arms.keys() ?? [])], merged.map(x => x.exchangeId))
-    assert.deepEqual(prior.map(x => x.seq), [0, 3, 5], 'the inputs are not reordered')
+    assert.deepEqual(
+      [...(sealLedger(merged)?.arms.keys() ?? [])],
+      merged.map(x => x.exchangeId),
+    )
+    assert.deepEqual(
+      prior.map(x => x.seq),
+      [0, 3, 5],
+      'the inputs are not reordered',
+    )
   })
 
   test('an empty prior run or round merges to the other list', () => {
