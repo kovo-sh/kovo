@@ -19,7 +19,10 @@ import { binaryExportPresence } from '../../kernel/support/response-leaves.ts'
 import { isAnonExchange } from '../../kernel/support/tenant-identity.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
-import type { MintFreeWriteMissFacts, OwnerObjectMismatchFacts } from './prove-reject-facts-types.ts'
+import type {
+  MintFreeWriteMissFacts,
+  OwnerObjectMismatchFacts,
+} from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'

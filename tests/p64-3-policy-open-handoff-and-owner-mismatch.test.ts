@@ -87,19 +87,23 @@ async function proveWrite(
   { target, isIgnored = false }: { target: 'bobs' | 'another'; isIgnored?: boolean },
 ) {
   const notes = new Map<string, { tenant: string; title: string; note: string }>()
-  const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, url, json }): FixtureReply => {
-    if (actor === null) return [401, { error: 'unauthorized' }]
-    if (method === 'POST') {
-      const id = randomUUID()
-      notes.set(id, { tenant: `tenant-${actor}`, title: String(json['title']), note: '' })
-      return [201, { id }]
-    }
-    const record = notes.get(url.pathname.split('/').pop()!)
-    if (record === undefined) return [404, { error: 'not_found' }]
-    if (method === 'GET') return [200, record]
-    if (!isIgnored) record.note = String(json['note'])
-    return [200, { ok: true }]
-  })
+  const origin = await startJsonFixture(
+    t,
+    PERSONAS,
+    ({ actor, method, url, json }): FixtureReply => {
+      if (actor === null) return [401, { error: 'unauthorized' }]
+      if (method === 'POST') {
+        const id = randomUUID()
+        notes.set(id, { tenant: `tenant-${actor}`, title: String(json['title']), note: '' })
+        return [201, { id }]
+      }
+      const record = notes.get(url.pathname.split('/').pop()!)
+      if (record === undefined) return [404, { error: 'not_found' }]
+      if (method === 'GET') return [200, record]
+      if (!isIgnored) record.note = String(json['note'])
+      return [200, { ok: true }]
+    },
+  )
   const { host } = loopbackProveHost(t, origin, PERSONAS)
   const out = await host.runProofScript({
     ...{ oracle: 'tenancy_canary', mode: 'write' },
