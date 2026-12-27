@@ -48,7 +48,8 @@ function workerRuntime(counters: Map<string, number>): MinimalSwarmRuntime {
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
-      recordCounter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+      recordCounter: (name, delta = 1) =>
+        void counters.set(name, (counters.get(name) ?? 0) + delta),
       spendUsd: () => 0,
       elapsedSec: () => 0,
     },
