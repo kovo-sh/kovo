@@ -37,7 +37,7 @@ import type {
 } from './seam-surface-adapter.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
-import type { UnprovedOperationRow, UnprovedTally } from './unproved-operations.ts'
+import type { UnprovedTally } from './unproved-operations.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
@@ -250,57 +250,24 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
-/** ` (<origin>: <row>, <row>; <origin>: ...)`: every row in full, each origin named once, first-seen order. */
-function rowsByOrigin<R extends Pick<UnprovedOperationRow, 'origin'>>(
-  rows: readonly R[],
-  render: (row: R) => string,
-): string {
-  const byOrigin = new Map<string, string[]>()
-  for (const row of rows) {
-    const shown = byOrigin.get(row.origin)
-    if (shown === undefined) byOrigin.set(row.origin, [render(row)])
-    else shown.push(render(row))
-  }
-  return ` (${[...byOrigin].map(([origin, shown]) => `${origin}: ${shown.join(', ')}`).join('; ')})`
-}
-
-/** `key=<n>` and the rows it counts, elided (lossless) at zero. */
-const named = (key: RootFooterKey, n: number, detail: () => string): RootFooterSegment[] =>
-  n === 0 ? [] : [{ key, text: `${key}=${n}${detail()}` }]
-
-/** The `unproved_*` segments, each its count and the rows it counts, elided (lossless) at zero. */
+/** The `unproved_*` counts, elided (lossless) at zero; `route-coverage.json` holds their rows. */
 function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   const [reads, writes] = [u.crossPersonaReads, u.crossPersonaWrites]
-  const { sourceRoutes, crossPersona2xx, deleteBesideCollection403 } = u.rows
+  const key = 'unproved_cross_persona_2xx'
   return [
-    ...named('unproved_source_routes', u.sourceRoutes, () => rowsByOrigin(sourceRoutes, r => r.op)),
-    ...named(
-      'unproved_cross_persona_2xx',
-      reads + writes,
-      () =>
-        ` (reads=${reads} writes=${writes})` +
-        rowsByOrigin(crossPersona2xx, r => `${r.op} ${r.access} [${r.personas.join(',')}]`),
-    ),
-    ...named('unproved_delete_beside_collection_403', u.deleteBesideCollection403, () =>
-      rowsByOrigin(
-        deleteBesideCollection403,
-        r => `${r.op} [${r.collection} 403: ${r.refusedPersonas.join(',')}]`,
-      ),
-    ),
+    ...counted('unproved_source_routes', u.sourceRoutes),
+    ...(reads + writes === 0
+      ? []
+      : [{ key, text: `${key}=${reads + writes} (reads=${reads} writes=${writes})` } as const]),
+    ...counted('unproved_delete_beside_collection_403', u.deleteBesideCollection403),
   ]
 }
 
-/** The method-sibling segments: operations and paths a state-changing or server-declared method was never sent to. */
+/** The method-sibling counts: operations and paths a state-changing or server-declared method was never sent to. */
 const siblingSegments = (m: MethodSiblings): RootFooterSegment[] => [
-  ...named('unsent_mutating_ops', m.unsentMutating.length, () =>
-    rowsByOrigin(m.unsentMutating, r => r.op),
-  ),
-  ...named('get_only_paths', m.getOnlyPaths.length, () =>
-    rowsByOrigin(m.getOnlyPaths, r => `${r.path} [${r.statuses.join(',')}]`),
-  ),
-  ...named('unsent_allowed_methods', m.unsentAllowed.length, () =>
-    rowsByOrigin(m.unsentAllowed, r => `${r.path} [${r.methods.join(',')}]`),
-  ),
+  ...counted('unsent_mutating_ops', m.unsentMutating.length),
+  ...counted('get_only_paths', m.getOnlyPaths.length),
+  ...counted('unsent_allowed_methods', m.unsentAllowed.length),
 ]
 
 /** `unvisited_graph_dirs=<n>/<indexed> unvisited_graph_files=<n>/<indexed>`, zeros included; elided without a graph. */
@@ -392,19 +359,11 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** Open work the Root can act on now, repeated on every delta until zero (all but `idle_worker_slots` elide at zero). */
-function standsOpen({ key, text }: RootFooterSegment): boolean {
+/** The one segment every delta repeats unchanged: the file behind the counts. */
+function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
-    case 'open_leads':
-    case 'unproved_source_routes':
-    case 'unproved_cross_persona_2xx':
-    case 'unproved_delete_beside_collection_403':
-    case 'unsent_mutating_ops':
-    case 'get_only_paths':
-    case 'unsent_allowed_methods':
+    case 'route_coverage':
       return true
-    case 'idle_worker_slots':
-      return text !== 'idle_worker_slots=0'
     default:
       return false
   }
@@ -416,8 +375,8 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so does non-zero standing open
- * work (`standsOpen`): a zero is stated once.
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so does the `route_coverage` file
+ * pointer (`standsOpen`); every other unchanged segment is stated once.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],

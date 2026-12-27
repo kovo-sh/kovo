@@ -16,7 +16,7 @@
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical). One no turn of
  *     the child read before it settled is listed in its report (`undelivered_messages=#N`), never silently dropped.
- *   - `wait()` wakes on ANY swarm event — a child exits, posts to the board, or a finding is confirmed — or a physical
+ *   - `wait()` wakes on a swarm event — a child exits, posts a board note other than a lead, or a finding is confirmed — or a physical
  *     heartbeat, never on a board event the Root's latest turn already read (`SwarmBoard.reads`), and returns raw per-child facts `{ workerId, area, mode, status, turns, wireHops, proves, confirmed,
  *     elapsedSec }` (host-counted at the child's own runtime / board seams, never model claims), plus the board's
  *     live open leads (`BoardLeadLifecycle.openSnapshot`): `openLeadCount`, and in `openLeads` the ones opened since the
@@ -124,12 +124,15 @@ function settledWithin(
 /** What woke `wait()` (a set per return: one entry per kind since the previous return). */
 export type SwarmWakeReason = 'worker_exit' | 'board_post' | 'confirmed' | 'heartbeat'
 
-/** The `wait()` wake a board event raises: notes and confirmations wake; lifecycle events are the pool's own. */
+/**
+ * The `wait()` wake a board event raises: notes and confirmations wake. A lead does not (the dispatcher starts its prover
+ * and the Root reads it on its next turn), and lifecycle events are the pool's own.
+ */
 function boardWake(e: SwarmBoardEvent): 'board_post' | 'confirmed' | null {
   if (isRootConversationId(e.workerId)) return null // the Root's (any outer wave's) own posts never wake its wait
   switch (e.kind) {
     case 'note':
-      return 'board_post'
+      return e.audience === 'lead' ? null : 'board_post'
     case 'confirmed':
       return 'confirmed'
     case 'lifecycle':

@@ -209,20 +209,24 @@ describe('typed Root footer legend + delta footer', () => {
     const first = renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
-    // Spend moved (left only) and nothing else: the delta is the runway and the standing open work.
-    const openLead =
-      'open_leads=1 (authz=1 non_authz=0 untagged=0) ' +
-      `unproved_source_routes=4 (${origin}: GET /a, GET /b, POST /c, DELETE /d/:id) ` +
-      `unproved_cross_persona_2xx=3 (reads=2 writes=1) (${origin}: GET /a read [alice,bob], ` +
-      'GET /b read [alice,bob], POST /c write [alice,bob]) ' +
-      `unproved_delete_beside_collection_403=1 (${origin}: DELETE /d/:id [/d 403: bob]) ` +
-      `unsent_mutating_ops=1 (${origin}: POST /e) get_only_paths=1 (${origin}: /a [200,404]) ` +
-      `unsent_allowed_methods=1 (${origin}: /b [PUT,DELETE])`
+    // The full footer states each count beside the coverage file, never a row it counts.
+    assert.ok(
+      footer.includes(
+        ' unproved_source_routes=4 unproved_cross_persona_2xx=3 (reads=2 writes=1) ' +
+          'unproved_delete_beside_collection_403=1 unsent_mutating_ops=1 get_only_paths=1 ' +
+          'unsent_allowed_methods=1 idle_worker_slots=2 ',
+      ),
+      footer,
+    )
+    assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
+    assert.equal(footer.includes(origin), false, footer)
+    // Spend moved (left only) and nothing else: the delta is the runway and the coverage file pointer.
+    const pointer = 'route_coverage=/kovo-shared/route-coverage.json'
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,
-      `${spent.slice(0, spent.indexOf(' active_children='))} ${openLead} idle_worker_slots=2`,
+      `${spent.slice(0, spent.indexOf(' active_children='))} ${pointer}`,
     )
     const changed = renderRootFooterDelta(
       rootFooterSegments({ ...fullFacts, activeChildren: 3, idleSlots: 1, boardLeads: 0 }),
@@ -230,7 +234,7 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.equal(
       changed.text,
-      `${left} active_children=3 ${openLead} idle_worker_slots=1 board_leads=none`,
+      `${left} active_children=3 idle_worker_slots=1 ${pointer} board_leads=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(

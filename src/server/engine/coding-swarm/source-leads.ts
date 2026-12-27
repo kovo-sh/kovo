@@ -9,8 +9,6 @@
  *                      anyone can acquit it or its worker can exit, and never read as the worker's own claim.
  *   - `final_reply` -> a child session's text-only final reply, persisted before its session ends (the Root's
  *                      replies never end its session, so it has none).
- *   - `wire_fact`   -> a host-authored lead (`workerId: 'host'`) for one bound wire anomaly of the run's route ledger
- *                      (`RunSurfaceAdapterOptions.onAnomaly` -> `postWireFactLead`), anchored to its exact origin and route.
  *
  * It also hands the lead verbs their run facts (`BoardLeadHost`): the checkout, the host-written route ledger rows, and
  * the durable `coding_swarm.board.lead_acquitted` run event, which outlives `board.dispose()`.
@@ -28,10 +26,9 @@ import {
   type LeadWireUniverse,
 } from './board-lead-lifecycle.ts'
 import type { MinimalSwarmRuntime, MinimalWorkerOptions } from './worker-loop.ts'
-import { ROOT_ONLY_LEAD_AREA, UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
+import { UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { ROUTE_LEDGER_FILE } from './seam-surface-adapter.ts'
-import { renderWireAnomaly, type WireAnomaly } from './seam-surface-anomaly.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -177,44 +174,4 @@ export class SourceLeadEmitter {
     const mode = role.kind === 'root' ? 'root' : 'child'
     rt.kernel.postSourceLead({ workerId, mode, area, ...post })
   }
-}
-
-/** Who posts a wire-fact lead and where: the host id and the area its lead targets (the Root's whole-target area). */
-export interface WireFactLeadSink {
-  readonly rt: Pick<MinimalSwarmRuntime, 'kernel'>
-  readonly board: SwarmBoard
-  readonly workerId: string
-  readonly area: string
-  /** Names the handler file of a source-registered route. */
-  readonly sources: Pick<SourceRouteSink, 'areaOfRoute'>
-}
-
-/**
- * One bound wire anomaly -> a host-authored board lead (anchored to its exact route, so only a confirmation of that
- * operation settles it) plus its durable `wire_fact` source lead. The ledger hands each anomaly over exactly once. A
- * browser `unexplored_template` is a coverage fact, not a wire differential: only the Root reads it, and dispatches it.
- * A route whose handler file is registered (`kovo-board route`) reaches only the workers on that code, never all of them.
- */
-export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
-  const { rt, board, workerId, area, sources } = sink
-  const text = renderWireAnomaly(a)
-  const { origin, target } = a.servedBy
-  const anchor = { origin, route: a.route, oracle: null }
-  // The checkout registers the target's handlers only.
-  const handler = target ? sources.areaOfRoute(a.route) : null
-  const targetArea = a.kind === 'unexplored_template' ? ROOT_ONLY_LEAD_AREA : (handler ?? area)
-  const post = board.postLead(workerId, targetArea, text, { kind: 'host_wire_anomaly' }, anchor)
-  if (post.kind === 'duplicate') return
-  // Same synchronous step as the post: the dispatch wake is a microtask, so it never sees this lead queued for a prover.
-  board.leads.bindWireFact(post.event.seq, a.kind)
-  rt.kernel.postSourceLead({
-    workerId,
-    mode: 'host',
-    area,
-    targetArea,
-    ...anchor,
-    routePath: null,
-    text,
-    source: 'wire_fact',
-  })
 }

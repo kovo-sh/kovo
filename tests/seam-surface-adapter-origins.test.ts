@@ -16,10 +16,7 @@ import {
   ROUTE_LEDGER_FILE,
   RunSurfaceAdapter,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import {
-  renderWireAnomaly,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { readLedgerRows } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { operationMatchesLeadRoute } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -88,7 +85,7 @@ describe('(a) an operation is its origin and its route', () => {
         [OTHER, false, OP],
       ],
     )
-    assert.match(renderWireAnomaly(posted[1]!), / · origin=http:\/\/svc-b\.test · /)
+    assert.equal(posted[1]!.servedBy.origin, 'http://svc-b.test')
 
     const { rows } = readLedgerRows(plane, 0, () => assert.fail(ROUTE_LEDGER_FILE))
     assert.deepEqual(
