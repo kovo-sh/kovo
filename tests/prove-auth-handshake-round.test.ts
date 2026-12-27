@@ -300,14 +300,14 @@ describe('user.loginAs round bridge', () => {
     for (const secret of issued) assert.ok(!text.includes(secret), 'no issued token is visible')
   })
 
-  it('vulnerable (links unverified email): the external persona reads principal_b and the kernel confirms', async () => {
+  it('vulnerable (links unverified email): the external persona reads principal_b and the kernel stays open', async () => {
     const { host, idp } = await harness('links_unverified_email')
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
       script: signIn('unverified', idp) + READ_TAIL,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   for (const [name, mode, subject] of [

@@ -315,12 +315,12 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     )
   })
 
-  it('vulnerable twin: an unshared cross-tenant read confirms although the fork wrote and deleted PK X', async () => {
+  it('vulnerable twin: an unshared cross-tenant read leaves open although the fork wrote and deleted PK X', async () => {
     const r = run('vulnerable')
     await exploreOnFork(r, { share: false })
     const out = await r.prover.runProofScript(proofOf(''))
     assertPkCollision(r)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('fail closed: an owner share issued on a fork stays a run-wide grant even unredeemed (unforked sidecars)', async () => {

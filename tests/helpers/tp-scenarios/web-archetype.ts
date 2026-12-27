@@ -8,6 +8,7 @@
  * Every archetype lives in its own file under `web-archetypes/` and is auto-discovered (no hand-edited registry hub).
  * The `recall` arm is a discriminated union:
  *   - `gated`:   the vulnerable twin must confirm today (an `active` scenario).
+ *   - `open_policy`: the vulnerable twin must settle at `effect_policy_open` (a Tier 2 lead), its clean twin refuted.
  *   - `pending`: the vulnerable twin runs in shadow (`tdd_target` with the kernel bucket it is rejected for) until the
  *                named in-flight wave lands.
  * `facet` names the archetype facet the record spine does not express yet (`none` = fully expressed), independent of
@@ -23,7 +24,11 @@ import {
   type RejectCode,
   type WireLevels,
 } from '../../../scripts/lib/tp-scenario.ts'
-import { SCENARIO_ACTIVE, scenarioTddTarget } from '../quirk-kit/neutral-tokens.ts'
+import {
+  SCENARIO_ACTIVE,
+  SCENARIO_OPEN_POLICY,
+  scenarioTddTarget,
+} from '../quirk-kit/neutral-tokens.ts'
 import { scenariosOf, type Substrate } from '../quirk-kit/substrates/contract.ts'
 import { assertNever } from '../quirk-kit/types.ts'
 import type { ScenarioEntry } from './record-cell.ts'
@@ -43,6 +48,7 @@ export type SpineGapFacet =
 
 export type ArchetypeRecall =
   | { readonly kind: 'gated' }
+  | { readonly kind: 'open_policy' }
   | {
       readonly kind: 'pending'
       readonly expectedPendingWave: PendingWave
@@ -71,9 +77,22 @@ export interface LoadedArchetype {
 
 const ITEM_DIR = join(fileURLToPath(new URL('.', import.meta.url)), 'web-archetypes')
 
+function statusOf(recall: ArchetypeRecall) {
+  switch (recall.kind) {
+    case 'gated':
+      return SCENARIO_ACTIVE
+    case 'open_policy':
+      return SCENARIO_OPEN_POLICY
+    case 'pending':
+      return scenarioTddTarget(recall.bucket)
+    default:
+      return assertNever(recall)
+  }
+}
+
 /** The archetype as the twin-cell spine's scenario entry (status derived from its recall arm). */
 export function entryOf(a: WebArchetype): ScenarioEntry {
-  const status = a.recall.kind === 'gated' ? SCENARIO_ACTIVE : scenarioTddTarget(a.recall.bucket)
+  const status = statusOf(a.recall)
   const substrate: Substrate = { ...a.substrate, wire: [a.wire], pk: [a.pk], status }
   const [scenario] = scenariosOf(substrate)
   if (scenario === undefined || scenariosOf(substrate).length !== 1)
@@ -99,12 +118,18 @@ export async function loadWebArchetypes(): Promise<LoadedArchetype[]> {
 }
 
 /** The recall progress line a vulnerable cell reports. */
-export type RecallProgress = 'RECALL_CONFIRMED' | 'RECALL_PENDING' | 'RECALL_FLIPPED'
+export type RecallProgress =
+  | 'RECALL_CONFIRMED'
+  | 'RECALL_TIER2'
+  | 'RECALL_PENDING'
+  | 'RECALL_FLIPPED'
 
 export function recallProgressOf(a: WebArchetype, vuln: TwinCellResult): RecallProgress {
   switch (a.recall.kind) {
     case 'gated':
       return 'RECALL_CONFIRMED'
+    case 'open_policy':
+      return 'RECALL_TIER2'
     case 'pending':
       return vuln.prove.confirmed ? 'RECALL_FLIPPED' : 'RECALL_PENDING'
     default:
@@ -116,7 +141,7 @@ export function formatRecallProgress(a: WebArchetype, vuln: TwinCellResult): str
   const progress = recallProgressOf(a, vuln)
   const verdict = vuln.prove.confirmed ? 'confirmed' : `rejected:${vuln.prove.reasonCode ?? '-'}`
   const head = `${progress} ${a.slug} facet=${a.facet}`
-  if (a.recall.kind === 'gated') return `${head} ${verdict}`
+  if (a.recall.kind !== 'pending') return `${head} ${verdict}`
   const { expectedPendingWave, bucket } = a.recall
   return `${head} wave=${expectedPendingWave} bucket=${bucket} ${verdict}`
 }

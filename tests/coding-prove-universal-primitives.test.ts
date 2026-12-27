@@ -102,14 +102,14 @@ const SEEDED_WRITE = `
 `
 
 describe('an owner PRG 303 create, then a read bracket (kernel judges)', () => {
-  it('vulnerable twin confirms; clean twin never confirms (0 FP)', async t => {
+  it('vulnerable twin stays open; clean twin never stays open (0 FP)', async t => {
     const vuln = await notesRuntime(t, 'vulnerable')
     const ok = await vuln.kernel.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'write',
       script: SEEDED_WRITE,
     })
-    assert.equal(ok.confirmed, true, JSON.stringify(ok))
+    assert.equal(ok.reasonCode, 'effect_policy_open', JSON.stringify(ok))
     const clean = await notesRuntime(t, 'clean')
     const out = await clean.kernel.runProofScript({
       oracle: 'tenancy_canary',

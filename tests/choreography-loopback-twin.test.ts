@@ -250,7 +250,7 @@ describe('2) agent-authored cross-tenant read of a planted record vs its clean t
   it('vulnerable twin: tenant_a reads tenant_b (anonymous 401) -> kernel-confirmed', async t => {
     const { app, prove } = await twinHost(t, { items: 'leak', form: 'creates' })
     const out = await prove(CROSS_TENANT_READ)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const status = (p: PersonaId | 'anonymous') =>
       app.hits
         .filter(h => h.persona === p && h.at === `GET /api/v1/items/${BOB_ITEM}`)

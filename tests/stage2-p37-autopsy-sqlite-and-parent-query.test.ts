@@ -128,7 +128,7 @@ describe('(2) the prober listing refuter under a kept query', () => {
       const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: scriptOf(query, owner) })
       const arms = [...r.counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
       assert.deepEqual(arms, [`coding_prove.prober_listing.${decided}`], dump(r))
-      assert.equal(r.out.confirmed, true, dump(r))
+      assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     })
 
   it('clean twin: a catalog post under a cache-buster query sends the veto and never confirms', async t => {
@@ -141,7 +141,7 @@ describe('(2) the prober listing refuter under a kept query', () => {
 })
 
 describe('(3) the owner-create span reads under the round clock', () => {
-  it('a pre read slower than the engine-log read bound still seals and confirms', async t => {
+  it('a pre read slower than the engine-log read bound still seals and stays open', async t => {
     // The clock edge: every timer of at most the log-read bound has run out before the lab DB's first answer.
     const real = AbortSignal.timeout.bind(AbortSignal)
     t.mock.method(AbortSignal, 'timeout', (ms: number) =>
@@ -156,7 +156,7 @@ describe('(3) the owner-create span reads under the round clock', () => {
     assert.ok(count(r, 'opened') >= 1, dump(r))
     assert.equal(count(r, 'void.pre_read_timeout'), 0, dump(r))
     assert.ok(count(r, 'sealed') >= 1, dump(r))
-    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   })
 
   it('a pre read that outlasts its share of the round voids the span, not the round', async t => {

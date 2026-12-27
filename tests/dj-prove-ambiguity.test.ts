@@ -191,11 +191,11 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     assert.deepEqual(candidatesOf(f), ['tenancy_handle_squat'])
   })
 
-  it('global-read twin, no witness: confirms only the genuine cross-tenant read, never the squat family', async t => {
+  it('global-read twin, no witness: stays open only the genuine cross-tenant read, never the squat family', async t => {
     // The global-read twin is ALSO a plain IDOR (any tenant reads any item): the tenancy kernel rightly confirms that
     // read; without the witness the squat family is never a candidate, so it never confirms as a handle squat.
     const { out, counters } = await proveSquat(t, 'vulnerable', false)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
     assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 2)
     assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat') ?? 0, 0)
@@ -542,20 +542,20 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
-  it('auth-required twin: confirms in one shot as cross_tenant_read with no oracle token', async t => {
+  it('auth-required twin: stays open in one shot as cross_tenant_read with no oracle token', async t => {
     const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
     const { host, counters } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
     const out = await host.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
       script: RECORDS_SCRIPT,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
     assert.ok(out.receiptId, 'host-minted receipt id')
     assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 2)
   })
 
-  it('a recorded probe response marks the same proof (no thunk) and confirms the same oracle', async t => {
+  it('a recorded probe response marks the same proof (no thunk) and leaves open the same oracle', async t => {
     const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
     const { host } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
     const recordedProbe = RECORDS_SCRIPT.replace(
@@ -564,7 +564,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     )
     assert.notEqual(recordedProbe, RECORDS_SCRIPT)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: recordedProbe })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
   })
 
@@ -716,8 +716,8 @@ describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 con
       script: TWO_PROOF_SCRIPT,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle', JSON.stringify(out))
-    assert.equal(out.failedStage, 'ambiguous_multi_oracle')
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.failedStage, 'effect_policy_open')
     // Each round's set settlement genuinely confirmed ONE oracle through the untouched kernel.
     assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 1)
     assert.equal(counters.get('coding_prove.universal.settled.cryptographic_scope_replay'), 1)

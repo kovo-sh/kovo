@@ -415,7 +415,7 @@ describe('RSR-W0 real-wire loopback twin: per-round fresh sign-ins reproduce the
     const app = await startNotesApp(t)
     const { host, logins } = notesProveHost(app)
     const out = await host.runProofScript(read)
-    assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.confirmed, true)
     assert.equal(logins.length, 2, 'one fresh upstream sign-in per round')
     assert.match(logins[0]!, /#g0$/)

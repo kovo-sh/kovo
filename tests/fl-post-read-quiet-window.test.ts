@@ -219,9 +219,13 @@ const REPLAYED = 'coding_prove.read_observe.observe_free_replay'
 const CONTROL_FIRST = 'coding_prove.read_observe.control_first'
 
 describe('kovo.diff over persisted POST /graphql: quiet probe -> control and create -> probe windows', () => {
-  it('vulnerable: confirms, the control right after each probe, no observe left between create and probe', async t => {
+  it('vulnerable: stays open, the control right after each probe, no observe left between create and probe', async t => {
     const { out, wire, count } = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint ?? ''}\n${wire.join('\n')}`)
+    assert.equal(
+      out.reasonCode,
+      'effect_policy_open',
+      `${out.reasonCode}: ${out.hint ?? ''}\n${wire.join('\n')}`,
+    )
     assert.equal(count('coding_prove.rejected.missing_same_object_anon_control'), 0)
     assert.equal(count('coding_prove.rejected.intervening_victim_mutation'), 0)
     assert.deepEqual([count(REPLAYED), count(CONTROL_FIRST)], [1, 3])
@@ -260,7 +264,7 @@ describe('kovo.diff over persisted POST /graphql: quiet probe -> control and cre
   it('observe publishes the workspace: replayed without it, the peer is refused', async t => {
     const { out, wire, count } = await prove(t, 'observe_publishes')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.equal(count(REPLAYED), 1)
     assert.ok(wire.includes('alice Workspace 200'), wire.join('\n'))
   })

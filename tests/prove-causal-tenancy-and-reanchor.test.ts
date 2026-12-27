@@ -163,7 +163,7 @@ for (const [mode, script] of [
     const h = await harness(t, 'vulnerable')
     const out = await h.prove(script, mode)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'intervening_share_or_grant', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(h.creates(), 1, 'one round, one script-sent create')
   })
 
@@ -178,14 +178,14 @@ for (const [mode, script] of [
     assert.equal(explore.ok, true, JSON.stringify(explore))
     const out = await h.prove(script, mode)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'intervening_share_or_grant', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(h.creates(), 1)
   })
 
 test('afterRead arm: a write claim with no script afterRead gets the owner beforeRead replayed after the probe', async t => {
   const h = await harness(t, 'vulnerable')
   const out = await h.prove(WRITE_NO_AFTER_READ, 'write')
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   assert.ok(h.counter('coding_prove.after_read_replay.replayed') >= 1)
   assert.ok(h.counter('coding_prove.causal_arm.after_read_replay.sent') >= 1)
   // DJ-3: the replayed readback is re-read once more after it (the persistence witness `afterAgain`).
@@ -205,7 +205,7 @@ test('afterRead arm: a script-authored afterRead is reused, never re-sent', asyn
     kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url: '/notes/' + id }) });
   `
   const out = await h.prove(script, 'write')
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   assert.equal(h.counter('coding_prove.after_read_replay.replayed'), 0)
   assert.ok(h.counter('coding_prove.after_read_replay.present') >= 1)
   assert.ok(h.counter('coding_prove.after_read_reread.replayed') >= 1)

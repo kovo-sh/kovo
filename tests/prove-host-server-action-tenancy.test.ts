@@ -128,7 +128,7 @@ const flightData = (call: string): string =>
 const restGet = (url: string, role: string, persona: string): string =>
   `kovo.bind({ ${role}: await kovo.http('${persona}', { method: 'GET', url: ${url} }) })`
 
-test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action read confirms; clean twin rejects', async () => {
+test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action read stays open; clean twin rejects', async () => {
   const h = await harness()
   const script = `
     const canary = kovo.mint('victimCanary');
@@ -137,7 +137,7 @@ test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action 
     ${action('read', '[id]', 'probe', 'other')};
   `
   const vulnerable = await h.prove(script)
-  assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+  assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
   h.state.clean = true
   const clean = await h.prove(script)
   assert.equal(clean.confirmed, false, JSON.stringify(clean))
@@ -156,7 +156,7 @@ test('Server Action write: POST before/after owner readbacks bind around a reque
     ${action('read', '[id]', 'afterRead', 'owner')};
   `
   const vulnerable = await h.prove(script, 'write')
-  assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+  assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
   h.state.clean = true
   const clean = await h.prove(script, 'write')
   assert.equal(clean.confirmed, false, JSON.stringify(clean))
@@ -192,7 +192,7 @@ test('rewritten default handle fails closed with an accurate code; slug mint pas
     ${restGet("'/records/' + id", 'probe', 'other')};
   `
   const vulnerable = await h.prove(slug)
-  assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+  assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
   h.state.clean = true
   const clean = await h.prove(slug)
   assert.equal(clean.confirmed, false, JSON.stringify(clean))

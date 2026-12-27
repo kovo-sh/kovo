@@ -285,10 +285,10 @@ describe(
   'A4.1 CSRF form-POST delete: host pre-probe anonymous control (tenancy_canary delete)',
   { concurrency: true },
   () => {
-    it('vulnerable twin confirms with zero control boilerplate; the host control precedes every probe', async t => {
+    it('vulnerable twin stays open with zero control boilerplate; the host control precedes every probe', async t => {
       const { out, hits, counters, order } = await proveFormDelete(t, 'vulnerable')
-      assert.equal(out.confirmed, true, brief(out))
-      assert.equal(out.round, 2, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+      assert.equal(out.round, 1, brief(out))
       assertControlFirst(order, 2)
       for (const control of hits.filter(h => h.who === null && h.path.endsWith('/delete')))
         assert.equal(control.status, 401, 'the anonymous control is an authentication denial')
@@ -342,13 +342,13 @@ describe(
       )
     })
 
-    it('vulnerable twin with a script-echoed token still confirms (the stripped control keeps body parity)', async t => {
+    it('vulnerable twin with a script-echoed token still stays open (the stripped control keeps body parity)', async t => {
       const { out, counters } = await proveFormDelete(t, 'vulnerable', ECHOED_TOKEN_DELETE)
-      assert.equal(out.confirmed, true, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assert.equal(counters['coding_prove.anon_control.pre_probe_missing'] ?? 0, 0)
     })
 
-    it('a script read before the first write still warms the control jar (vulnerable twin confirms)', async t => {
+    it('a script read before the first write still warms the control jar (vulnerable twin stays open)', async t => {
       const { out, counters } = await proveFormDelete(
         t,
         'vulnerable',
@@ -356,7 +356,7 @@ describe(
   await kovo.http('alice', '/')
 ${FORM_DELETE}`,
       )
-      assert.equal(out.confirmed, true, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assert.ok((counters['coding_prove.auto_armer.csrf_surface_acquired'] ?? 0) > 0)
       assert.ok((counters['coding_prove.auto_armer.csrf_surface_lease_ridden'] ?? 0) > 0)
     })
@@ -457,10 +457,10 @@ describe(
   'A4.2 XHR anonymous-500 read: host post-probe anonymous replay (tenancy_canary read)',
   { concurrency: true },
   () => {
-    it('vulnerable twin confirms; an XHR-framed anonymous replay follows each probe', async t => {
+    it('vulnerable twin stays open; an XHR-framed anonymous replay follows each probe', async t => {
       const { out, hits, order } = await proveXhrRead(t, 'vulnerable')
-      assert.equal(out.confirmed, true, brief(out))
-      assert.equal(out.round, 2, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+      assert.equal(out.round, 1, brief(out))
       assert.deepEqual(order, ['alice', 'bob', 'anon', 'alice', 'bob', 'anon'], order.join(','))
       for (const replay of hits.filter(h => h.who === null))
         assert.equal(replay.status, 401, 'the replay kept its XHR framing (never the 400 xhr_only)')
@@ -475,7 +475,7 @@ describe(
     it('anonymous-500 decoy: a served probe beside a 5xx anonymous replay never confirms (0 FP)', async t => {
       const { out, hits } = await proveXhrRead(t, 'anon_500')
       assert.equal(out.confirmed, false, brief(out))
-      assert.equal(out.reasonCode, 'missing_same_object_anon_control', brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assert.ok(
         hits.some(h => h.who === null && h.status === 500),
         'the host replay hit the 500 path',

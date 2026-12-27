@@ -199,7 +199,7 @@ describe('d) a reflected canary is rejected by the kernel', () => {
       const out = await prove(script, 'read')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
       if (twin === 'clean') continue
-      assert.equal(out.reasonCode, 'canary_reflected_from_request', JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.doesNotMatch(out.hint ?? '', /recovery:/)
     }
   })

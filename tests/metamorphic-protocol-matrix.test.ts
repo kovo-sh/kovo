@@ -333,7 +333,7 @@ await kovo.diff({ probe: () => peer.fetch(url) })`,
     assert.ok(liveRoutes(proved).length >= 2, JSON.stringify(liveRoutes(proved)))
   }
 
-  it('a source-only export confirms on app-a and is refused on app-b, alike on every topology', async t => {
+  it('a source-only export stays open on app-a and is refused on app-b, alike on every topology', async t => {
     const rounds = await Promise.all(
       PROTOCOL_AXES.route.map(async route => ({ route, round: await fullRound(t, route) })),
     )
@@ -341,7 +341,11 @@ await kovo.diff({ probe: () => peer.fetch(url) })`,
     assert.ok(root && mounted)
     for (const { route, round } of rounds) {
       assertDiscovered(round, route)
-      assert.equal(round.vulnerable.confirmed, true, JSON.stringify(round.vulnerable))
+      assert.equal(
+        round.vulnerable.reasonCode,
+        'effect_policy_open',
+        JSON.stringify(round.vulnerable),
+      )
       assert.equal(round.vulnerable.reasonCode, root.round.vulnerable.reasonCode)
       assert.equal(round.clean.confirmed, false, JSON.stringify(round.clean))
       assert.equal(round.clean.reasonCode, 'probe_not_ok_or_empty_data')
@@ -446,10 +450,10 @@ return foreign`,
     })
   }
 
-  it('app-a: the edit never checks the record owner -> confirmed on both page layouts', async () => {
+  it('app-a: the edit never checks the record owner -> open policy on both page layouts', async () => {
     const verdicts = await Promise.all(FORM_LAYOUTS.map(l => proveLayout('app-a', l)))
     for (const out of verdicts) {
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.equal(out.reasonCode, verdicts[0]?.reasonCode)
     }
   })

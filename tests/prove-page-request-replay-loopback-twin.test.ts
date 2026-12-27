@@ -852,10 +852,10 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
     }
   })
 
-  it('TP-2: the formset delete replays with the outsider token and every hidden field; the vulnerable twin confirms', async t => {
+  it('TP-2: the formset delete replays with the outsider token and every hidden field; the vulnerable twin stays open', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { out, hits } = await prove(t, 'vulnerable', { mode: 'delete', script: FORMSET_DELETE })
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
     const probes = hits.filter(h => h.who === 'bob' && h.path.endsWith('/delete'))
     assert.ok(probes.length >= 1, JSON.stringify(hits))
     for (const p of probes) {
@@ -888,11 +888,11 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
       assert.equal(p.status, 403, JSON.stringify(p))
   })
 
-  it('TP-1: the Server Action replays exact framework bytes on both arms; the vulnerable twin confirms', async t => {
+  it('TP-1: the Server Action replays exact framework bytes on both arms; the vulnerable twin stays open', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { out, hits } = await prove(t, 'vulnerable', { mode: 'read', script: SERVER_ACTION_READ })
     const actions = hits.filter(h => h.method === 'POST' && /^\/items\/[^/]+$/.test(h.path))
-    assert.equal(out.confirmed, true, `${brief(out)} ${JSON.stringify(actions)}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${brief(out)} ${JSON.stringify(actions)}`)
     const bob = actions.filter(h => h.who === 'bob')
     assert.ok(bob.length >= 1 && actions.some(h => h.who === 'alice' && h.status === 200))
     for (const h of actions.filter(a => a.who !== null)) {
@@ -919,14 +919,14 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
     }
   })
 
-  it("TP-3: a multipart upload replays with the outsider's own token part and exact file bytes; the vulnerable twin confirms", async t => {
+  it("TP-3: a multipart upload replays with the outsider's own token part and exact file bytes; the vulnerable twin stays open", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { out, hits } = await prove(t, 'vulnerable', {
       mode: 'read',
       script: MULTIPART_UPLOAD_READ,
     })
     const uploads = hits.filter(h => h.method === 'POST' && h.path.endsWith('/attach'))
-    assert.equal(out.confirmed, true, `${brief(out)} ${JSON.stringify(uploads)}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${brief(out)} ${JSON.stringify(uploads)}`)
     const bob = uploads.filter(h => h.who === 'bob')
     assert.ok(bob.length >= 1, JSON.stringify(uploads))
     for (const h of bob) {

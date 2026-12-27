@@ -85,10 +85,10 @@ describe('kovo.prove / kovo.bind setup: a recorded response or a thunk, one owne
     ['kovo.prove({ setup: thunk })', SETUP_THUNK],
     ['kovo.bind({ setup: res }) + kovo.prove', BIND_SETUP],
   ] as const) {
-    it(`${name}: confirms the vulnerable twin through the kernel (no misuse)`, async t => {
+    it(`${name}: leaves open the vulnerable twin through the kernel (no misuse)`, async t => {
       const out = await run(t, script)
       assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.equal(out.oracle, 'cross_tenant_read')
     })
     it(`${name}: never confirms the clean twin (0 FP)`, async t => {

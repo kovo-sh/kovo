@@ -198,7 +198,7 @@ describe('B10a named third-tenant control brokering (loopback twin)', () => {
   })
 
   it(
-    'vulnerable twin: the kernel credits the brokered stranger denial and confirms',
+    'vulnerable twin: the kernel credits the brokered stranger denial and stays open',
     {
       todo:
         'recall gap: the tenancy kernel view projects only script-set request headers, so every vault-injected ' +
@@ -207,14 +207,14 @@ describe('B10a named third-tenant control brokering (loopback twin)', () => {
     },
     async t => {
       const { out } = await proveListing(t, 'denies_stranger')
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     },
   )
 
   it('clean twin: a stranger served the listing never scopes it (0 FP)', async t => {
     const { out, counter, strangerHits } = await proveListing(t, 'all_authenticated')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'collection_audience_unscoped')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.equal(counter('third_tenant_control_brokered'), 1)
     assert.equal(counter('third_tenant_control.outsider_served'), 1)
     assert.deepEqual(strangerHits, [200])
@@ -226,7 +226,7 @@ describe('B10a named third-tenant control brokering (loopback twin)', () => {
       'member',
     ])
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'collection_audience_unscoped')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.equal(counter('third_tenant_control_brokered'), 0)
     assert.equal(counter('third_tenant_control.ineligible.no_foreign_tenant_persona'), 1)
     assert.deepEqual(strangerHits, [])

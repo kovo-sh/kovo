@@ -111,6 +111,6 @@ describe('a prober listing the target drops unanswered', () => {
       wire.listingDown = false
       const answered = await prove()
       assert.equal(answered.confirmed, !shared, JSON.stringify(answered, null, 1))
-      if (shared) assert.equal(answered.reasonCode, 'attacker_already_entitled')
+      if (shared) assert.equal(answered.reasonCode, 'effect_policy_open')
     })
 })

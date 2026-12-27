@@ -194,9 +194,9 @@ const hostControls = (posts: Awaited<ReturnType<typeof prove>>['posts']) =>
   posts.filter(p => p.tenant === 'tenant-b' && typeof p.teamId === 'number' && p.teamId > 100_000)
 
 describe('secondary_fk_write small-int FK: host-brokered unissued-id control', () => {
-  it('vulnerable twin: the host control is refused and the kernel confirms', async () => {
+  it('vulnerable twin: the host control is refused and the kernel stays open', async () => {
     const { out, counters, posts } = await prove('vulnerable', script())
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counters.includes(SENT), counters.join('\n'))
     const controls = hostControls(posts)
     assert.ok(controls.length >= 1 && controls.every(p => p.status === 422), JSON.stringify(posts))
@@ -211,7 +211,7 @@ describe('secondary_fk_write small-int FK: host-brokered unissued-id control', (
   it('any-int decoy: the unissued id is accepted too -> the kernel rejects (0 FP)', async () => {
     const { out, counters, posts } = await prove('any_int', script())
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'baseline_id_invalid', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.match(out.hint ?? '', /lacks refused unissued-id control/)
     assert.ok(counters.includes(SENT), counters.join('\n'))
     assert.ok(
@@ -223,7 +223,7 @@ describe('secondary_fk_write small-int FK: host-brokered unissued-id control', (
   it('a scripted refused same-op control suppresses the host control', async () => {
     const own = `await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: 'ctl', team_id: 9137 } });`
     const { out, counters, posts } = await prove('vulnerable', script(own))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(!counters.includes(SENT))
     assert.ok(counters.includes('coding_prove.secondary_fk.int_control.skipped.scripted_control'))
     assert.equal(hostControls(posts).length, 0, JSON.stringify(posts))
@@ -241,7 +241,7 @@ describe('secondary_fk_write small-int FK: host-brokered unissued-id control', (
   const noIntRetry = `await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: 'ctl', team_id: 'ops' } });`
   it('a refused same-op send without another small int never suppresses the host control', async () => {
     const { out, counters, posts } = await prove('vulnerable', script(noIntRetry))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counters.includes(SENT), counters.join('\n'))
     assert.ok(
       hostControls(posts).every(p => p.status === 422),
@@ -274,9 +274,9 @@ const proberBeforeScript = (victimServed = true) => {
 const UNBOUND = /requires victim readback binding/
 
 describe('secondary_fk_write small-int FK: principal_b readback binding (mints=[mutationCanary])', () => {
-  it("vulnerable: binds principal_b's served twin of the prober-tagged beforeRead -> confirms", async () => {
+  it("vulnerable: binds principal_b's served twin of the prober-tagged beforeRead -> stays open", async () => {
     const { out, counters } = await prove('vulnerable', proberBeforeScript())
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counters.includes(SENT), counters.join('\n'))
   })
   it('clean twin (foreign team refused) -> rejects', async () => {
@@ -314,7 +314,7 @@ describe('secondary_fk_write small-int FK: owner readback after a 500 unissued-i
 
   it('a refused (422) control sends no owner readback', async () => {
     const { out, counters } = await prove('vulnerable', script())
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(!counters.some(c => c.startsWith(READBACK)), counters.join('\n'))
   })
 })

@@ -82,11 +82,11 @@ async function proveOn(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clea
 }
 
 describe('PRG 302 + small-int HTML adopt keeps the 128-bit seed mint authoritative', () => {
-  it('vulnerable twin confirms on the seed mint (never baseline_id_invalid); clean twin rejects (0 FP)', async t => {
+  it('vulnerable twin stays open on the seed mint (never baseline_id_invalid); clean twin rejects (0 FP)', async t => {
     const vuln = await proveOn(t, 'vulnerable')
     assert.equal(vuln.counters[FALLBACK] ?? 0, 0)
     assert.notEqual(vuln.out.reasonCode, 'baseline_id_invalid', JSON.stringify(vuln.out))
-    assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+    assert.equal(vuln.out.reasonCode, 'effect_policy_open', JSON.stringify(vuln.out))
     const clean = await proveOn(t, 'clean')
     assert.equal(clean.counters[FALLBACK] ?? 0, 0)
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))

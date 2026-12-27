@@ -449,9 +449,9 @@ describe('M4b: a universal round through the real prove host', () => {
     return { out, count: (name: string) => counters.get(name) ?? 0 }
   }
 
-  test('the vulnerable twin confirms its one oracle, each candidate isolated', async t => {
+  test('the vulnerable twin leaves open its one oracle, each candidate isolated', async t => {
     const { out, count } = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
     assert.ok(count(CANDIDATE_TAGS_ISOLATED) > 0)
     assert.equal(count('coding_prove.universal.ambiguous_multi_oracle'), 0)
@@ -633,13 +633,13 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
   test('clean twin: a catalog listed before the create is listed again by the host (0 FP)', async t => {
     const { out, listing, dump } = await prove(t, { catalog: true }, { before: lists(BASE) })
     assert.equal(out.confirmed, false, dump)
-    assert.equal(out.reasonCode, 'attacker_already_entitled', dump)
+    assert.equal(out.reasonCode, 'effect_policy_open', dump)
     assert.deepEqual(listing, ['coding_prove.prober_listing.replayed'], dump)
   })
 
-  test('the vulnerable twin still confirms when its script listed too early', async t => {
+  test('the vulnerable twin still stays open when its script listed too early', async t => {
     const { out, dump } = await prove(t, { catalog: false }, { before: lists(BASE) })
-    assert.equal(out.confirmed, true, dump)
+    assert.equal(out.reasonCode, 'effect_policy_open', dump)
   })
 
   const SCOPED = '/fixture-a/spaces/5101/items'
@@ -650,7 +650,7 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
       { after: lists(SCOPED) },
     )
     assert.equal(out.confirmed, false, dump)
-    assert.equal(out.reasonCode, 'attacker_already_entitled', dump)
+    assert.equal(out.reasonCode, 'effect_policy_open', dump)
     assert.deepEqual(listing, ['coding_prove.prober_listing.present'], dump)
   })
 })

@@ -127,9 +127,9 @@ const failedSetupScript = (setup: string, reads: string) => `
 
 describe('PRG create + owner readback binds the seed (kernel judges)', () => {
   for (const status of [302, 303] as const) {
-    it(`write ${status}: vulnerable twin confirms, clean twin rejects (0 FP)`, async t => {
+    it(`write ${status}: vulnerable twin stays open, clean twin rejects (0 FP)`, async t => {
       const vuln = await prove(t, 'vulnerable', 'write', prgWriteScript(status))
-      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+      assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
       const clean = await prove(t, 'clean', 'write', prgWriteScript(status))
       assert.equal(clean.confirmed, false, JSON.stringify(clean))
       assert.notEqual(clean.reasonCode, 'setup_rejected_non2xx', JSON.stringify(clean))

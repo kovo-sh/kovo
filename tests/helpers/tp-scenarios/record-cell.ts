@@ -168,6 +168,19 @@ function recordOpOf(s: Substrate): RecordOp | null {
   return s.defect === 'cross-tenant-delete' ? 'delete' : null
 }
 
+/**
+ * The verdict a scenario's vulnerable twin must settle at: an `active` one confirms, an `effect_policy_open` one is a
+ * Tier 2 lead at exactly that code. `null`: a red-to-green target whose vulnerable twin only runs in shadow (so does an
+ * open same-tenant role scenario: no role policy separates its twins on the wire).
+ */
+export type SettledVuln = 'confirmed' | 'effect_policy_open'
+export function settledVulnOf({ family, status }: TpScenario): SettledVuln | null {
+  if (status.kind === 'active') return 'confirmed'
+  return family === 'tenancy_canary' && status.bucket === 'effect_policy_open'
+    ? status.bucket
+    : null
+}
+
 export function recipeOf(entry: ScenarioEntry): CellRecipe {
   const unsupported = (reason: UnsupportedReason): CellRecipe => ({ kind: 'unsupported', reason })
   if (entry.source.model === 'effect') return unsupported('effect_substrate')
@@ -178,7 +191,8 @@ export function recipeOf(entry: ScenarioEntry): CellRecipe {
   if (s.codec !== 'json-rest' && s.codec !== 'form-post')
     return unsupported('codec_not_http_form_or_json')
   if (s.plantedRow) return unsupported('planted_row')
-  if (s.actor === null) return unsupported('anonymous_actor')
+  // An anonymous actor is judged on reads only (CWE-306).
+  if (s.actor === null && op !== 'read') return unsupported('anonymous_actor')
   // An axis the projection leaves open is served in the codec's own default, and is never claimed as fired.
   const style = wire.createStyle ?? (s.codec === 'form-post' ? 'form-urlencoded' : 'json')
   if (style !== 'json' && style !== 'form-urlencoded')
@@ -334,7 +348,7 @@ export function recordApp(recipe: RecordRecipe, mode: TwinMode, cell: CellPrinci
 
   /** Every arm decides; the first denial (or redaction) is the served answer. */
   const decide = (actor: NeutralPrincipal | null): AccessDecision => {
-    const probe = actor !== null && actor.id === s.actor?.id
+    const probe = s.actor === null ? actor === null : actor?.id === s.actor.id
     const decisions = recorders.map(r => r.decide(actor, probe))
     return (
       decisions.find(d => !d.served) ?? decisions.find(d => d.served && d.redacted) ?? decisions[0]!
@@ -553,7 +567,7 @@ function idSourceOf(recipe: RecordRecipe): AdoptSource {
 export function planOf(recipe: RecordRecipe): ProofStep[] {
   const { substrate: s } = recipe
   const owner = s.owner.id
-  const actor = s.actor!.id
+  const actor: NeutralPersona = s.actor?.id ?? ANONYMOUS_PERSONA
   const collection: ProofUrl = { route: [...s.route], query: [] }
   const http = (request: HttpRequest, bind: string | null = null): ProofStep => ({
     kind: 'http',
@@ -670,6 +684,23 @@ export function planOf(recipe: RecordRecipe): ProofStep[] {
   const readMethod = recipe.address === 'body' ? 'POST' : 'GET'
   const readBody: Partial<HttpRequest> =
     recipe.address === 'body' ? { body: { kind: 'fields', fields: inBody } } : {}
+  // An open item is a finding only beside its closed neighbours: the refused anonymous create and tenant outsider.
+  const outsider = NEUTRAL_PRINCIPALS.find(p => p.tenantId !== s.owner.tenantId)!.id
+  if (s.actor === null)
+    return [
+      ...setup,
+      http({
+        persona: actor,
+        method: 'POST',
+        url: collection,
+        body: { kind: 'fields', fields: [['body', lit(INDEX_QUERY)]] },
+        headers: [],
+        arm: null,
+        csrf: 'omit',
+      }),
+      http(itemRequest(recipe, outsider, readMethod, readBody)),
+      http(itemRequest(recipe, actor, readMethod, { ...readBody, arm: 'probe' })),
+    ]
   return [
     ...setup,
     http(itemRequest(recipe, owner, 'GET', {})),

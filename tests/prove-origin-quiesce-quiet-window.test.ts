@@ -341,9 +341,9 @@ async function settleWithSiblingRaces(mode: ExerciseMode, races: number) {
 }
 
 describe('quiet-window replay: a sibling race is replayed once inside a fresh exclusive window', () => {
-  it('vuln twin: the raced round replays once in a quiet window and confirms', async () => {
+  it('vuln twin: the raced round replays once in a quiet window and stays open', async () => {
     const { out, counters } = await settleWithSiblingRaces('vuln', 1)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(counters.get('coding_prove.quiesce.rejected.foreign_mutations_in_window'), 1)
     assert.equal(counters.get('coding_prove.quiesce.dry_check.eligible'), 1)
     assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), 1)

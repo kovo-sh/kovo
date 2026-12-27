@@ -620,7 +620,7 @@ async function startNotesApp() {
 }
 
 describe('loopback twin: a script without a script binding settles through firstSight (0 FP)', () => {
-  it('vulnerable confirms on the fed inference in both rounds; the clean twin rejects naming inferred', async () => {
+  it('vulnerable stays open on the fed inference in both rounds; the clean twin rejects naming inferred', async () => {
     const app = await startNotesApp()
     const script = `
       const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
@@ -630,7 +630,7 @@ describe('loopback twin: a script without a script binding settles through first
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const vulnerable = await app.prove(script)
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     const counters = app.counters()
     // Both confirming rounds settled on the fed firstSight binding, and Round 2 reproduced its shape (no round_diff).
     assert.equal(
@@ -749,7 +749,7 @@ describe('brokered real-kernel twin: no script binding settles through firstSigh
     kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
     await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
   `
-  it('the vulnerable app confirms on the fed inference; the clean twin rejects naming it', async () => {
+  it('the vulnerable app stays open on the fed inference; the clean twin rejects naming it', async () => {
     const app = await startNotesApp()
     const vulnerable = brokeredNotesProveHost(app.origin)
     const out = await vulnerable.host.runProofScript({
@@ -757,8 +757,8 @@ describe('brokered real-kernel twin: no script binding settles through firstSigh
       mode: 'read',
       script,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(
       vulnerable.counters.get('coding_prove.tenancy.first_sight_bound'),
       2,

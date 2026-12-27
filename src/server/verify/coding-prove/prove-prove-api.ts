@@ -9,10 +9,6 @@
  *   - `probe` / `control`: a thunk (`() => user.fetch(...)`) or an already recorded response / exchange id. Thunks run
  *     through `kovo.diff` (`prove-diff.ts`): host-ordered `control < observe < probe < observe`, each attributed to
  *     one recorded exchange (fail-closed causal attribution). A control thunk needs a probe thunk.
- *     A recorded probe that is a Post/Redirect/Get session context switch (`302` / `303` with `Set-Cookie`)
- *     resolves to the unique later read that rode the switched jar (`prove-prg-cookie-switch.ts`), unless the call marks
- *     `after` / `observe`, or a `before` that is not another persona's read of that same target: a bracketed probe is
- *     the write itself.
  *   - `observe`: a thunk the host runs right before and right after a probe thunk (bound `beforeRead` / `afterRead`).
  *   - `before` / `after`: owner readbacks, each a thunk or a recorded response, in strict host order
  *     `control < before < probe < after`: a recorded arm must already sit on its side of the probe (host-checked

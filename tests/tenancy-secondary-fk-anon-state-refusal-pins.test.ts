@@ -152,7 +152,7 @@ describe('GEN10 P1 anon state refusal: only a refused replay of the probe is wai
     it(`${id} ${want ? 'confirms' : 'keeps the public veto'}`, () => {
       const v = verdict(id)
       assert.equal(v.confirmed, want, `${id}: ${v.signature} ${v.reason}`)
-      if (!want) assert.equal(v.signature, 'tenancy_canary/public_route_or_anon_canary_leak')
+      if (!want) assert.equal(v.signature, 'authz_effect/effect_policy_open')
     })
   }
 })

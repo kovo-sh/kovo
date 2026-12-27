@@ -611,7 +611,9 @@ export interface ShardReport {
   readonly invalid: readonly string[]
   /** Rows whose clean twin never met its guard and whose vulnerable twin is an open FN too: run, never a 0-FP pass. */
   readonly vacuousRows: readonly MatrixRow[]
-  /** Rows whose vulnerable twin confirmed AND whose clean twin rejected at its guard: the pairs that discriminate. */
+  /** Vulnerable twins the kernel left to Tier 2 while refuting their clean twin ({@link tier2Leads}). */
+  readonly leads: ReadonlySet<MatrixCellResult>
+  /** Rows whose vulnerable twin confirmed or became a Tier 2 lead AND whose clean twin rejected at its guard: the pairs that discriminate. */
   readonly effectivePairs: number
   readonly ratchet: OpenFnRatchetReport
   readonly cost: ShardCost
@@ -700,6 +702,7 @@ async function runShardWork(
     if (vuln !== undefined && !vuln.outcome.confirmed) vacuousRows.push(row)
     else invalid.push(message)
   }
+  const leads = tier2Leads(cells)
   const ratchet = matchOpenFnExact(
     sliceOpenFnTargets(
       loadOpenFnTargets(OPEN_FN_DIR, spec.name),
@@ -708,20 +711,41 @@ async function runShardWork(
     ),
     cells.map(c => ({
       key: { shard: spec.name, defect: c.row.defect.id, wire: c.row.wire },
-      outcome: c.outcome,
+      // A Tier 2 lead is recalled, not missed: like a confirmation, it needs (and tolerates) no open-FN record.
+      outcome: leads.has(c) ? { ...c.outcome, confirmed: true } : c.outcome,
     })),
   )
-  const effectivePairs = countEffectivePairs(cells)
-  return { plan, ran, cells, soloRows, invalid, vacuousRows, effectivePairs, ratchet }
+  const effectivePairs = countEffectivePairs(cells, leads)
+  return { plan, ran, cells, soloRows, invalid, vacuousRows, leads, effectivePairs, ratchet }
+}
+
+/**
+ * The vulnerable twins settled at `effect_policy_open` (a credentialed cross-tenant effect no host fact refuses: Tier 2
+ * judges the policy) whose clean twin the kernel refuted on a fact. A pair that both stays open is still an open FN.
+ */
+function tier2Leads(cells: readonly MatrixCellResult[]): ReadonlySet<MatrixCellResult> {
+  const open = (c: MatrixCellResult) => c.outcome.reasonCode === 'effect_policy_open'
+  const refuted = new Set(
+    cells
+      .filter(c => c.outcome.polarity === 'clean' && !c.outcome.confirmed && !open(c))
+      .map(c => c.row),
+  )
+  return new Set(cells.filter(c => c.outcome.polarity === 'vuln' && open(c) && refuted.has(c.row)))
 }
 
 /** Every scored clean cell already met its guard ({@link runMatrixCell}), so a scored rejection is a real one. */
-function countEffectivePairs(cells: readonly MatrixCellResult[]): number {
+function countEffectivePairs(
+  cells: readonly MatrixCellResult[],
+  leads: ReadonlySet<MatrixCellResult>,
+): number {
   const cleanRejected = new Set(
     cells.filter(c => c.outcome.polarity === 'clean' && !c.outcome.confirmed).map(c => c.row),
   )
   return cells.filter(
-    c => c.outcome.polarity === 'vuln' && c.outcome.confirmed && cleanRejected.has(c.row),
+    c =>
+      c.outcome.polarity === 'vuln' &&
+      (c.outcome.confirmed || leads.has(c)) &&
+      cleanRejected.has(c.row),
   ).length
 }
 
@@ -818,7 +842,7 @@ export function defineShardSliceSuite(spec: ShardSpec, slice: ShardSlice): Shard
       }
     })
 
-    it('twin pairs discriminate: vuln confirmed, clean rejected at its guard', t => {
+    it('twin pairs discriminate: vuln confirmed or a Tier 2 lead, clean rejected at its guard', t => {
       const pairs = report.cells.filter(c => c.outcome.polarity === 'vuln').length
       t.diagnostic(
         `effective ${report.effectivePairs}/${pairs} twin pairs, ` +
@@ -839,7 +863,7 @@ export function defineShardSliceSuite(spec: ShardSpec, slice: ShardSlice): Shard
       t.diagnostic(
         `${spec.name}${sliceLabel(slice)}: ${report.ran.length}/${report.plan.rows.length} rows / ` +
           `${report.cells.length} cells, ` +
-          `${confirmed} confirmed, ${report.ratchet.knownOpen} known-open FN, ${budget.message}`,
+          `${confirmed} confirmed, ${report.leads.size} Tier 2 leads, ${report.ratchet.knownOpen} known-open FN, ${budget.message}`,
       )
       assert.ok(budget.ok, budget.message)
     })

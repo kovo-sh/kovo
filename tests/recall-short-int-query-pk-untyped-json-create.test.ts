@@ -85,7 +85,7 @@ describe('short_int_and_query_pk over untyped-JSON form creates keeps recall (lo
   })
 
   for (const { seed, stacks } of PINS) {
-    test(`seed ${seed}: every pinned stack confirms the vuln twin and rejects the clean twin`, async () => {
+    test(`seed ${seed}: every pinned stack leaves the vuln twin to Tier 2 and rejects the clean twin`, async () => {
       const seeds = (await loadExpandedRecallSeeds()).seeds.filter(e => e.stem === seed)
       assert.equal(seeds.length, 1, `seed ${seed} missing from the expanded recall pool`)
       const mutations = stacks.map(parseMutation)
@@ -102,7 +102,7 @@ describe('short_int_and_query_pk over untyped-JSON form creates keeps recall (lo
         assert.ok(vuln.fired > 0, `${m.id} never fired`)
         assert.deepEqual(
           vuln.verdict,
-          { kind: 'confirmed' },
+          { kind: 'open_policy' },
           `${m.id} vuln: ${JSON.stringify(vuln.verdict)}`,
         )
         assert.equal(

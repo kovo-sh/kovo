@@ -225,7 +225,7 @@ const guestRides = (wire: readonly WireLine[], method: string, pathPrefix: strin
   )
 
 describe('DJ-7 S2 tenancy parity: the warmed guest control on tenancy rounds', () => {
-  it('write: the warmed guest PUT bounces to /login, the peer write lands -> confirms', async () => {
+  it('write: the warmed guest PUT bounces to /login, the peer write lands -> stays open', async () => {
     const { rt, wire } = await startFixture({ guest: 'login_bounce' })
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -239,10 +239,10 @@ describe('DJ-7 S2 tenancy parity: the warmed guest control on tenancy rounds', (
       anon.every(w => w.actor === 'guest' && w.status === 302),
       `the control rode the warmed guest session and bounced: ${JSON.stringify(anon)}`,
     )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
-  it('TP2 read-mode POST /search (anti-forgery + auth): the warmed guest gets 401 -> confirms', async () => {
+  it('TP2 read-mode POST /search (anti-forgery + auth): the warmed guest gets 401 -> stays open', async () => {
     const { rt, wire } = await startFixture({ guest: 'unauthorized' })
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -255,7 +255,7 @@ describe('DJ-7 S2 tenancy parity: the warmed guest control on tenancy rounds', (
       anon.length > 0 && anon.every(w => w.actor === 'guest' && w.status === 401),
       JSON.stringify(anon),
     )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('FP1 public read-mode POST (anti-forgery 403 unwarmed / 200 warmed) never confirms', async () => {

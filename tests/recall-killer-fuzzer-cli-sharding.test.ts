@@ -46,7 +46,8 @@ const seedWhere = (f: (oracle: string, codec: string, idEcho: string | undefined
   return e.stem
 }
 const jsonRead = seedWhere((o, c) => o === 'cross_tenant_read' && c === 'json')
-const jsonWrite = seedWhere((o, c) => o === 'cross_tenant_write' && c === 'json')
+/** The anonymous read confirms outright, so an envelope that hides its refused control is still a discovery. */
+const confirmedRead = seeds.find(s => s.scenario.status.kind === 'active')!.stem
 
 interface CliReport {
   readonly seeds: string[]
@@ -133,7 +134,7 @@ describe('c103-recall-killer-fuzzer CLI', () => {
     const mutator = 'http200_error_envelope_with_trace_id'
     const state = mkdtempSync(join(scratch, 'state-'))
     const env = { KOVO_STATE_DIR: state }
-    const args = ['--json', '--file-backlog', '--mutator', mutator, '--scenario', jsonWrite]
+    const args = ['--json', '--file-backlog', '--mutator', mutator, '--scenario', confirmedRead]
     const first = await cli(args, env)
     assert.equal(first.status, 0, first.stderr)
     const report = json(first.stdout)

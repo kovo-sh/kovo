@@ -131,9 +131,9 @@ async function forkedRead(t: TestContext, enforced: boolean) {
 }
 
 describe('(1) a kovo.fork round settles on the fork its probe ran in', () => {
-  test('vulnerable: the host controls reach the fork and the round confirms, with no live hop', async t => {
+  test('vulnerable: the host controls reach the fork and the round stays open, with no live hop', async t => {
     const { out, live, forks, disposed, counters } = await forkedRead(t, false)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.deepEqual(live.wire, [])
     assert.equal(forks.length, 2, 'one fork per round')
     for (const fork of forks)

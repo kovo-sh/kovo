@@ -358,17 +358,24 @@ describe('proof-gt-distill', () => {
       assertNoSentinels(text, 'public summary')
   })
 
-  it('fidelity: a realized projection runs through runTwinCell (vuln confirms, clean twins reject)', async () => {
+  it('fidelity: a realized projection runs through runTwinCell (the vuln twin holds its status, clean twins reject)', async () => {
     const p = projectKisToScenario(readSnapshot(S.handle), { kind: 'confirmed' })
     assert.equal(p.kind, 'mapped')
     if (p.kind !== 'mapped') return
-    const r = realizeScenario(p.scenario)
+    // A stored confirmation of a credentialed read now settles as an open policy: it is no confirmed scenario any more.
+    const stale = realizeScenario(p.scenario)
+    const r = realizeScenario({
+      ...p.scenario,
+      status: { kind: 'tdd_target', bucket: 'effect_policy_open' },
+    })
     assert.equal(r.kind, 'realized')
     if (r.kind !== 'realized') return
     assertNoSentinels(serializeCanonical(r.entry.scenario) + r.entry.stem, 'realized scenario')
     const pool = await createSeamPool()
     try {
       assert.equal(await verifyFidelity(pool, r.entry), 'fidelity_pass')
+      assert.ok(stale.kind === 'realized')
+      assert.equal(await verifyFidelity(pool, stale.entry), 'vuln_bucket_mismatch')
       const tdd = realizeScenario({
         ...p.scenario,
         status: { kind: 'tdd_target', bucket: 'intervening_share_or_grant' },

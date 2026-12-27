@@ -164,7 +164,7 @@ const dump = (r: Run): string =>
   )
 
 function assertConfirmed(r: Run, oracle: string): void {
-  assert.equal(r.out.confirmed, true, dump(r))
+  assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   assert.equal(r.out.oracle, oracle, dump(r))
 }
 const anonHops = (r: Run, method: string): Hop[] =>
@@ -307,13 +307,13 @@ const SILENT_CREATE = `
   await kovo.prove({ probe: () => kovo.http('principal_b', { method: 'POST', url, form }), after: list })`
 
 describe('flagless kovo.prove opens the owner-create DB span at setup', () => {
-  it('a silent create binds on the span in both rounds and the cross-tenant write confirms', async t => {
+  it('a silent create binds on the span in both rounds and the cross-tenant write stays open', async t => {
     const r = await proveOnLabDb(t, {
       mode: 'flagless',
       twin: 'vulnerable',
       script: SILENT_CREATE,
     })
-    assert.equal(r.out.confirmed, true, dumpDb(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dumpDb(r))
     assert.equal(r.out.oracle, 'cross_tenant_write', dumpDb(r))
     assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), 2, dumpDb(r))
   })

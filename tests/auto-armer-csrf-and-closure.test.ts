@@ -230,7 +230,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
     )
   })
 
-  it('auth-required twin: the CSRF-armed anonymous control is a 401 denial and the finding still confirms', async () => {
+  it('auth-required twin: the CSRF-armed anonymous control is a 401 denial and the finding still stays open', async () => {
     const { rt, wire } = await startFixture('auth_required')
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -238,7 +238,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
       targetPath: '/api/docs/101',
       script: writeScript(),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(
       anonWrites(wire).every(w => w.status === 401),
       JSON.stringify(anonWrites(wire)),
@@ -290,7 +290,7 @@ describe('C104b Change 2 credential-free redirect closure', () => {
       targetPath: '/api/docs/101',
       script: readScript,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok((rt.counters()['coding_prove.anon_control.redirect_closure_denied'] ?? 0) > 0)
   })
 })

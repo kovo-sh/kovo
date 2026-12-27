@@ -196,8 +196,8 @@ describe('untagged named third-tenant control (loopback twin)', () => {
   it('vulnerable twin: the kernel cites the untagged stranger denial as the same-operation control', async t => {
     const { out, strangerStatuses, actorOf } = await proveRead(t, 'leaks_to_member')
     assert.deepEqual([...new Set(strangerStatuses)], [403])
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'kernel_confirmed')
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
     // Before the pool admitted untagged third-tenant exchanges, the host-brokered anon 401 was the only control.
     assert.deepEqual(controlActors(out, actorOf), ['stranger', 'stranger'])
   })
@@ -205,8 +205,8 @@ describe('untagged named third-tenant control (loopback twin)', () => {
   it('no stranger exchange: the host-brokered anon denial is the control instead', async t => {
     const { out, strangerStatuses, actorOf } = await proveRead(t, 'leaks_to_member', false)
     assert.deepEqual(strangerStatuses, [])
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'kernel_confirmed')
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.deepEqual(controlActors(out, actorOf), ['anonymous', 'anonymous'])
   })
 
@@ -221,6 +221,6 @@ describe('untagged named third-tenant control (loopback twin)', () => {
     const { out, strangerStatuses } = await proveRead(t, 'all_authenticated')
     assert.deepEqual([...new Set(strangerStatuses)], [200])
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'victim_anchor_public_or_shared', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 })

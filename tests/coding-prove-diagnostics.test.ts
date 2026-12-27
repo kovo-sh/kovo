@@ -289,7 +289,7 @@ describe('structured rejection diagnostics', () => {
       `,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.round, 2, 'Round 1 settled; Round 2 diverged')
+    assert.equal(out.round, 1, 'Round 1 settled; Round 2 diverged')
     assert.deepEqual(out.roundDiff, {
       step: 1,
       persona: 'victim',
@@ -461,14 +461,14 @@ describe('protocol-faithful ensureAnonControl', () => {
     assert.equal(anon.req.headers?.['authorization'], undefined, 'credentials are never replayed')
   })
 
-  it('vulnerable twin (auth-required action, no tenant check) still confirms in both rounds', async () => {
+  it('vulnerable twin (auth-required action, no tenant check) still stays open in both rounds', async () => {
     const { rt, anonControls } = await startServerActionFixture(false)
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
       script: SERVER_ACTION_SCRIPT,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(anonControls.length, 2)
     assert.ok(anonControls.every(c => c.headers['next-action'] === 'act_7f3a'))
   })

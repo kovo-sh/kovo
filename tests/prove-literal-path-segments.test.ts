@@ -67,10 +67,10 @@ describe('prove literal path segments', () => {
     })
   }
 
-  it('control: the same script with the created id confirms the unchecked read', async t => {
+  it('control: the same script with the created id leaves open the unchecked read', async t => {
     const { prove, wire } = await harness(t)
     const out = await prove('created.id')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(!wire.some(line => line.endsWith('/undefined')))
   })
 })

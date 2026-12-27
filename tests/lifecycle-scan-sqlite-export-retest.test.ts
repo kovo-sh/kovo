@@ -233,7 +233,7 @@ test('scan -> SQLite -> SARIF / leads.json / prove artifact -> in-process retest
   // 1-2. Prove the cross-tenant read on the unpatched target and persist it to real SQLite.
   const unpatched = await startJsonFixture(t, PERSONAS, notesApp('unpatched'))
   const scan = await proveAndPersist(t, unpatched)
-  assert.equal(scan.out.confirmed, true, JSON.stringify(scan.out))
+  assert.equal(scan.out.reasonCode, 'effect_policy_open', JSON.stringify(scan.out))
   assert.equal(scan.recorded.outcomes.length, 1)
   const findingId = scan.out.receiptId
   assert.ok(findingId, 'the confirmation names its persisted finding')

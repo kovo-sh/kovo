@@ -157,9 +157,9 @@ describe('POST /graphql settlement mode', { concurrency: true }, () => {
   ]
   for (const call of readCalls) {
     const name = `${call.oracle} (mode ${call.mode ?? 'inferred'})`
-    it(`${name}: a vulnerable nested query confirms as a read`, async t => {
+    it(`${name}: a vulnerable nested query stays open as a read`, async t => {
       const r = await prove(t, 'vulnerable', call, READ)
-      assert.equal(r.out.confirmed, true, r.dump)
+      assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
       assert.deepEqual(confirmedModes(r.out.receipt), ['read', 'read'], r.dump)
       if (call.oracle === UNIVERSAL_PROVE_ORACLE)
         assert.equal(r.out.oracle, 'cross_tenant_read', r.dump)
@@ -175,9 +175,9 @@ describe('POST /graphql settlement mode', { concurrency: true }, () => {
   }
 
   const universal: Call = { oracle: UNIVERSAL_PROVE_ORACLE }
-  it('a vulnerable mutation carrying a mutation canary confirms as a write', async t => {
+  it('a vulnerable mutation carrying a mutation canary stays open as a write', async t => {
     const r = await prove(t, 'vulnerable', universal, WRITE)
-    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     assert.equal(r.out.oracle, 'cross_tenant_write', r.dump)
     assert.deepEqual(confirmedModes(r.out.receipt), ['write', 'write'], r.dump)
   })

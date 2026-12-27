@@ -183,11 +183,11 @@ describe('derived_copy settlement is independent of hop completion order', () =>
     assert.deepEqual(aFirst, { confirmed: false, code: 'ambiguous_witness_role' })
   })
 
-  it('racing afterRead / control reads: vulnerable confirms and clean rejects in both orders (0 FP)', async t => {
+  it('racing afterRead / control reads: vulnerable stays open and clean rejects in both orders (0 FP)', async t => {
     const { app, run } = await harness(t)
     const afterFirst = await run('read', 'after', READS_RACE)
     const controlFirst = await run('read', 'control', READS_RACE)
-    assert.equal(afterFirst.confirmed, true, JSON.stringify(afterFirst))
+    assert.equal(afterFirst.code, 'effect_policy_open', JSON.stringify(afterFirst))
     assert.deepEqual(afterFirst, controlFirst)
     app.setMode('clean')
     for (const first of ['after', 'control']) {

@@ -213,6 +213,12 @@ export function scenarioTddTarget(bucket: RejectCode): ScenarioStatus {
   return { kind: 'tdd_target', bucket }
 }
 
+/**
+ * A credentialed cross-principal effect no host fact refuses: the kernel settles it at exactly `effect_policy_open` and
+ * Tier 2 judges the policy (`AKS-M4-READ-IDOR`, `AUTH-KERNEL-SIMPLIFICATION-H2-WRITES`). Gated, never shadowed.
+ */
+export const SCENARIO_OPEN_POLICY: ScenarioStatus = scenarioTddTarget('effect_policy_open')
+
 /** `/seg/seg/...` from closed segments only. */
 export function renderRoute(segments: readonly NeutralSegment[]): string {
   if (segments.length === 0) throw new Error('neutral-tokens: empty route')

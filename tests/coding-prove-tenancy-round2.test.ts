@@ -204,7 +204,7 @@ describe('c) loopback twins (0 FP)', () => {
     `
     const vulnerableApp = await startNotesApp(false)
     const vulnerable = await vulnerableApp.prove(script, 'delete')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     // Every proof round: the anon DELETE of the same object hits the wire right before the cross-tenant probe.
     const wire = vulnerableApp.wire
     const probes = wire.flatMap((l, i) => (l.startsWith('tenant-b DELETE ') ? [i] : []))

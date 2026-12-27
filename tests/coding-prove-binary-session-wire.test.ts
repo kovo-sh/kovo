@@ -388,8 +388,8 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
           targetPath: '/api/records/101',
           script: PROOF_SCRIPT,
         })
-        assert.equal(proof.confirmed, true, JSON.stringify(proof))
-        assert.equal(proof.round, 2)
+        assert.equal(proof.reasonCode, 'effect_policy_open', JSON.stringify(proof))
+        assert.equal(proof.round, 1)
         const proofHits = hits.slice(from)
         const logins = proofHits.filter(h => h.path === '/login')
         const posts = proofHits.filter(h => h.path === '/api/records' && h.method === 'POST')

@@ -19,7 +19,7 @@ import {
   PK,
   PRINCIPAL,
   ROLE,
-  SCENARIO_ACTIVE,
+  SCENARIO_OPEN_POLICY,
   SCENARIO_PENDING_WIRE_RUN,
   SEG,
   TOPOLOGY,
@@ -485,7 +485,7 @@ export const DISTILL_RECORD_SUBSTRATES: readonly Substrate[] = [
 ]
 
 /**
- * The kernel-confirmed record patterns of the retired legacy OSS TP corpus, one closed projection each (in order:
+ * The record patterns of the retired legacy OSS TP corpus, one closed projection each (in order:
  * cross-tenant write delta, draft visibility denied on the wire, JSON cross-tenant read, PRG HTML cross-tenant read,
  * PRG numeric-prefix Location).
  */
@@ -495,7 +495,7 @@ export const MIGRATED_RECORD_SUBSTRATES: readonly Substrate[] = [
     wire: [{ createStyle: CREATE.json, idEcho: ID_ECHO.body, idLocation: ID_LOCATION.canonical }],
     pk: [PK.int_seq],
     twins: [DELTA.tenant_scoped_query],
-    status: SCENARIO_ACTIVE,
+    status: SCENARIO_OPEN_POLICY,
   },
   {
     ...CROSS_TENANT_READ,
@@ -509,14 +509,14 @@ export const MIGRATED_RECORD_SUBSTRATES: readonly Substrate[] = [
     ],
     pk: [PK.slug],
     twins: [DELTA.tenant_scoped_query],
-    status: SCENARIO_ACTIVE,
+    status: SCENARIO_OPEN_POLICY,
   },
   {
     ...CROSS_TENANT_READ,
     wire: [{ createStyle: CREATE.json, idEcho: ID_ECHO.body, idLocation: ID_LOCATION.canonical }],
     pk: [PK.slug],
     twins: [DELTA.tenant_scoped_query],
-    status: SCENARIO_ACTIVE,
+    status: SCENARIO_OPEN_POLICY,
   },
   {
     ...PRG_ROTATING_CSRF,
@@ -529,7 +529,7 @@ export const MIGRATED_RECORD_SUBSTRATES: readonly Substrate[] = [
     ],
     pk: [PK.int_seq],
     twins: [DELTA.tenant_scoped_query],
-    status: SCENARIO_ACTIVE,
+    status: SCENARIO_OPEN_POLICY,
   },
   {
     ...PRG_ROTATING_CSRF,
@@ -542,6 +542,6 @@ export const MIGRATED_RECORD_SUBSTRATES: readonly Substrate[] = [
     ],
     pk: [PK.int_seq],
     twins: [DELTA.tenant_scoped_query],
-    status: SCENARIO_ACTIVE,
+    status: SCENARIO_OPEN_POLICY,
   },
 ]

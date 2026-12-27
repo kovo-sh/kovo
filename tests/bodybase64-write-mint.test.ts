@@ -119,9 +119,9 @@ describe('c60: write-mode mint carried in bodyBase64', () => {
     })
   })
 
-  it('a UTF-8 bodyBase64 probe carrying the mutation mint confirms (observed bytes)', async () => {
+  it('a UTF-8 bodyBase64 probe carrying the mutation mint stays open (observed bytes)', async () => {
     const out = await prove(writeScript(''))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('rejecting twin: a digest stand-in body beside the same mint never confirms', async () => {
@@ -129,6 +129,6 @@ describe('c60: write-mode mint carried in bodyBase64', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.oracle, 'tenancy_canary')
     // The probe's hashed bytes may carry any victim-issued handle: the handle veto fails closed on the unread body.
-    assert.equal(out.reasonCode, 'intervening_share_or_grant', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 })

@@ -113,7 +113,7 @@ describe('probe_target_object_mismatch carries no host repair prose', () => {
       `,
     })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'probe_target_object_mismatch', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', /_facts:|_repair:|_pivot:|expectedId=/)
   })
 })

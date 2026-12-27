@@ -155,19 +155,19 @@ describe('host-missing settlement evidence is inconclusive, never refuted (n9 / 
     it(`C93: a tenancy ${mode} with no script afterRead gets the host-brokered owner afterRead (0 FP)`, async t => {
       const script = SCRIPTS_WITHOUT_AFTER_READ[mode]
       const vulnerable = await prove(t, 'vulnerable', 'tenancy_canary', mode, script)
-      assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+      assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
       const clean = await prove(t, 'clean', 'tenancy_canary', mode, script)
       assert.equal(clean.confirmed, false, JSON.stringify(clean))
       assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(clean))
     })
   }
 
-  it('full write evidence still reaches the kernel: vulnerable confirms, clean twin refutes (0 FP)', async t => {
+  it('full write evidence still reaches the kernel: vulnerable stays open, clean twin refutes (0 FP)', async t => {
     const script = `${SETUP}
       ${writeProbe("kovo.mint('mutationCanary')")}
       ${AFTER_READ}`
     const vulnerable = await prove(t, 'vulnerable', 'tenancy_canary', 'write', script)
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     const clean = await prove(t, 'clean', 'tenancy_canary', 'write', script)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
     assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(clean))

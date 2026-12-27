@@ -109,6 +109,8 @@ export function denialOf(wire: WireLevels): DenialShape {
 
 /** The flawed app: serves every authenticated principal; the anonymous persona only on missing-auth substrates. */
 export function flawDecision(s: Substrate, actor: NeutralPrincipal | null): AccessDecision {
+  // A route that lost its session check alone still refuses a named outsider.
+  if (s.anonymousServed && actor !== null && !sameTenant(s, actor)) return denied(DENIAL.status_403)
   return actor !== null || s.anonymousServed ? SERVED : denied(DENIAL.status_403)
 }
 

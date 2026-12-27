@@ -208,7 +208,7 @@ describe('a) grant seed markers: host marker grammar drops are structured teleme
 })
 
 describe('b) kovo-run --prove: an attested grant seed marker settles as victim_seed', () => {
-  it('vulnerable twin confirms (1/1) via the grant seed; clean twin rejects (0/1 FP)', async t => {
+  it('vulnerable twin stays open (1/1) via the grant seed; clean twin rejects (0/1 FP)', async t => {
     const vulnOrigin = await startSeededApp(t, 'vulnerable')
     const vuln = brokeredProveHost(vulnOrigin, grantOf(vulnOrigin))
     const out = await vuln.host.runProofScript({
@@ -216,7 +216,7 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
       mode: 'read',
       script: SEEDED_READ,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(
       (vuln.counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0) >= 1,
       'settled through the grant seed',
@@ -281,7 +281,7 @@ describe('b2) a write round settles on the grant seed through its minted mutatio
     await kovo.diff({ probe: () => kovo.http('peer', { method: 'PATCH', url: '/api/records/4711', json: { title: mc } }) });
     kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/records/4711' }) });
   `
-  it('vulnerable twin confirms via the grant seed; clean twin rejects (0 FP)', async t => {
+  it('vulnerable twin stays open via the grant seed; clean twin rejects (0 FP)', async t => {
     const vulnOrigin = await startSeededApp(t, 'vulnerable')
     const vuln = brokeredProveHost(vulnOrigin, writeGrantOf(vulnOrigin))
     const out = await vuln.host.runProofScript({
@@ -289,7 +289,7 @@ describe('b2) a write round settles on the grant seed through its minted mutatio
       mode: 'write',
       script: SEEDED_WRITE,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(
       (vuln.counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0) >= 1,
       'settled through the grant seed',

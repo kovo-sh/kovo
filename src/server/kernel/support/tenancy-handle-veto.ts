@@ -22,7 +22,7 @@ import {
   type TypedOutcome,
 } from './typed-outcome.ts'
 // C-BIND-2G: `siblingSlotToken` binds the sibling hop to the probe's decoded operation via `bindEvidence` (the
-// `sameOperation` read of `support/tenancy-sibling-read-slot.ts`); `tenancy-canary.ts` binds its own citations via `bindEvidence`.
+// `sameOperation` read of `support/tenancy-sibling-read-slot.ts`).
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import {

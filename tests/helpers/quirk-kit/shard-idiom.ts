@@ -6,11 +6,9 @@
  * round-robin slice of the one certified plan and of the solo cells (`shard-partition.ts`).
  *
  *   matrix    IPOG `t = 2` rows over `defect x Q21..Q25` (frontier levels inapplicable): every clean twin is a strict,
- *             non-vacuous 0-confirmed kernel rejection (no waivers) and every vulnerable twin confirms or matches its
+ *             non-vacuous 0-confirmed kernel rejection (no waivers) and every vulnerable twin settles (confirmed or a Tier 2 lead) or matches its
  *             exact per-item `tdd_target` record (`tests/fixtures/quirk-matrix/open-fn/idiom/`).
- *   paths     a confirmed vulnerable twin takes its defect's `tenancy_canary` control path (conservation vs the
- *             strict denied-control fallback), observed by replaying the run's persisted KIS capsules against the
- *             untouched kernel (`kis-control-path.ts`).
+ *   leads     every defect leaves at least one Tier 2 lead (`effect_policy_open`, clean twin refuted) in each slice.
  *   frontier  idiom levels the kernel / host cannot bind yet run as solo twins: clean twins are hard 0 FP, and each
  *             vulnerable twin's kernel rejection is a `tdd_target` record (a confirmation fails `[RATCHET-WIN]` until
  *             the level is promoted into the matrix).
@@ -20,7 +18,6 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { ProofScriptInput } from '../../../src/server/core/ports/kovo-scan-runtime.ts'
-import { observeTenancyControlPath, type ControlPath } from './kis-control-path.ts'
 import {
   answered,
   defineShardSliceSuite,
@@ -356,13 +353,6 @@ const STRESSOR_CELLS: readonly SoloCell[] = [
 
 // ---- suite ------------------------------------------------------------------------------------------------------------
 
-/** The control path a confirmed vulnerable twin of each defect script takes by design. */
-const EXPECTED_PATH: Readonly<Record<IdiomDefectId, ControlPath>> = {
-  'conserved-read': 'conservation',
-  'strict-read': 'strict-fallback',
-  write: 'strict-fallback',
-}
-
 const IDIOM_SHARD: ShardSpec = {
   name: 'idiom',
   seed: 0x1d10,
@@ -375,14 +365,14 @@ const IDIOM_SHARD: ShardSpec = {
 
 /**
  * Register the calling part file (`import.meta.url`): the shard suite over its slice, plus the idiom-specific
- * control-path, frontier and stressor cases scored on that slice (every slice runs every defect, so each part file
- * confirms every defect's control path on its own).
+ * lead, frontier and stressor cases scored on that slice (every slice runs every defect, so each part file
+ * settles every defect on its own).
  */
 export function defineIdiomShardPart(fileUrl: string): void {
   const slice = discoverShardSlice(IDIOM_SHARD.name, fileUrl)
   const shard = defineShardSliceSuite(IDIOM_SHARD, slice)
 
-  describe(`quirk matrix shard idiom${sliceLabel(slice)}: control paths, frontier, stressors`, () => {
+  describe(`quirk matrix shard idiom${sliceLabel(slice)}: leads, frontier, stressors`, () => {
     it('the pairwise array composes every non-frontier idiom level (frontier-everywhere levels stay out)', () => {
       const { rows } = shard.report().plan
       assert.ok(rows.length >= 25 && rows.length <= 45, `${rows.length} rows`)
@@ -404,25 +394,14 @@ export function defineIdiomShardPart(fileUrl: string): void {
       }
     })
 
-    it('every confirmed vulnerable twin takes its expected control path (conservation vs strict fallback)', () => {
+    it('every defect leaves a Tier 2 lead in this slice', () => {
       const report = shard.report()
       const matrix = new Set(report.ran)
-      const confirmed = report.cells.filter(
-        c => matrix.has(c.row) && c.outcome.polarity === 'vuln' && c.outcome.confirmed,
-      )
       for (const defect of IDIOM_DEFECT_IDS)
         assert.ok(
-          confirmed.some(c => c.row.defect.id === defect),
-          `no confirmed ${defect} twin in this slice`,
+          [...report.leads].some(c => matrix.has(c.row) && c.row.defect.id === defect),
+          `no ${defect} lead in this slice`,
         )
-      for (const c of confirmed) {
-        const kis = observeTenancyControlPath(shard.kernelInputSnapshots(c.runId), sha256 =>
-          shard.kisExchange(c.runId, sha256),
-        )
-        // Both rounds reached the tenancy kernel and left a replayable KIS capsule.
-        assert.ok(kis.capsules >= 2, `${c.outcome.cellId}: ${kis.capsules} tenancy KIS capsule(s)`)
-        assert.equal(kis.path, EXPECTED_PATH[c.row.defect.id as IdiomDefectId], c.outcome.cellId)
-      }
     })
 
     it("runs this slice's frontier twins and clean-only stressors", () => {

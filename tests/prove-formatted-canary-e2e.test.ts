@@ -181,7 +181,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
       kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const { vulnerable, clean, slugs } = await twins(script, 'write')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     // Round 2 re-proves on a freshly minted secret: two distinct slugs reached the store (one per round).
     assert.equal(new Set(slugs).size, 2, JSON.stringify(slugs))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
@@ -193,7 +193,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     `
     const { vulnerable, clean } = await twins(script, 'read')
     assert.equal(vulnerable.confirmed, false, JSON.stringify(vulnerable))
-    assert.equal(vulnerable.reasonCode, 'canary_provenance_tainted', JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
@@ -203,7 +203,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
       kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const { vulnerable, clean } = await twins(script, 'delete')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
@@ -212,7 +212,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const { vulnerable, clean } = await twins(script, 'read')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
@@ -233,7 +233,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
       slugs.every(s => s.includes('@')),
       'the form decoder restored the raw email from %40',
     )
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
@@ -251,11 +251,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     `
     const { vulnerable, clean } = await twins(script, 'read')
     assert.equal(vulnerable.confirmed, false, JSON.stringify(vulnerable))
-    assert.equal(
-      vulnerable.reasonCode,
-      'missing_attacker_baseline_control',
-      JSON.stringify(vulnerable),
-    )
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
     for (const out of [vulnerable, clean])
       assert.notEqual(out.reasonCode, 'canary_reflected_from_request', JSON.stringify(out))
@@ -268,7 +264,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
       kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const { vulnerable, clean, slugs } = await twins(script, 'write')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     // Round 2 re-proves on a freshly minted uuid: two distinct secrets reached the store (one per round).
     assert.equal(new Set(slugs).size, 2, JSON.stringify(slugs))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))

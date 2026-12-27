@@ -124,7 +124,7 @@ test('read: the host records one owner readback of the exact probe request when 
   assert.ok(rounds >= 1)
   assert.equal(itemCalls(h.seen, 'tenant-a', 'GET'), rounds, 'one owner GET per proof round')
   // A full-object leak still confirms: the owner view is a superset of nothing the probe lacked.
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
 test('read: the host owner readback lets the kernel veto a designed per-viewer projection', async t => {
@@ -176,5 +176,5 @@ test('read: a prober listing of only its own cards keeps a genuine two-tenant le
   const h = await harness(t, 'full', 'own')
   const out = await h.prove(READ_SCRIPT, 'read')
   assert.ok(listingCalls(h.seen) >= 1)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })

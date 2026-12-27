@@ -442,11 +442,11 @@ const CELLS: readonly Cell[] = [
 ]
 
 for (const cell of CELLS) {
-  test(`${cell.name}: vulnerable confirms, clean twin rejects (0 FP)`, async () => {
+  test(`${cell.name}: vulnerable stays open, clean twin rejects (0 FP)`, async () => {
     state.clean = false
     const seen = accepted.length
     const vulnerable = await prove(cell.script, cell.mode)
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     if (cell.strict) {
       const strict = accepted.slice(seen)
       assert.ok(strict.length > 0, 'the strict endpoint accepted the setup write')

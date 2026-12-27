@@ -196,9 +196,9 @@ async function settleRbac(t: TestContext, twin: Twin, extraProbe: boolean) {
 }
 
 describe('settlements over the probe slot', () => {
-  it('secondary FK: one probe confirms the vulnerable twin and rejects the clean twin', async t => {
+  it('secondary FK: one probe leaves open the vulnerable twin and rejects the clean twin', async t => {
     const vulnerable = await settleFk(t, 'vulnerable', false)
-    assert.equal(vulnerable.out.confirmed, true, JSON.stringify(vulnerable.out))
+    assert.equal(vulnerable.out.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable.out))
     const clean = await settleFk(t, 'clean', false)
     assert.equal(clean.out.confirmed, false)
     assert.notEqual(clean.out.reasonCode, 'ambiguous_probe_tag')

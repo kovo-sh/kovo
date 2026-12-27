@@ -124,10 +124,14 @@ const gqlPersonas = Object.fromEntries(
 )
 
 describe('nested GraphQL create anchor: data.<op>.id binds the created object', () => {
-  it('vulnerable: the parent-scope-dropping resolver leak confirms', async t => {
+  it('vulnerable: the parent-scope-dropping resolver leak stays open', async t => {
     const origin = await startGraphql(t, 'vulnerable')
     const { out } = await runScript(t, origin, gqlPersonas, gqlScript)
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+    assert.equal(
+      out.reasonCode,
+      'effect_policy_open',
+      `${out.reasonCode}: ${String(out.hint ?? '')}`,
+    )
   })
   it('clean twin: strict 0 FP', async t => {
     const origin = await startGraphql(t, 'clean')
@@ -138,7 +142,7 @@ describe('nested GraphQL create anchor: data.<op>.id binds the created object', 
     const origin = await startGraphql(t, 'unbound')
     const { out } = await runScript(t, origin, gqlPersonas, gqlScript)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'victim_object_binding_missing')
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 })
 

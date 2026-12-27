@@ -167,9 +167,9 @@ async function prove(
 const VETO_SENT = ['coding_prove.prober_listing.replayed']
 
 describe('prober listing refuter: a scope id carried only in the kept query', () => {
-  it('TP: an item read open to any user confirms under a kept query (the listing is session-scoped)', async t => {
+  it('TP: an item read open to any user stays open under a kept query (the listing is session-scoped)', async t => {
     const r = await prove(t, 'open_item', notesApp, "'?user=42'", PEER_NOTE)
-    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     assert.equal(r.out.oracle, 'cross_tenant_read', r.dump)
     assert.deepEqual(r.arms, VETO_SENT, r.dump)
   })

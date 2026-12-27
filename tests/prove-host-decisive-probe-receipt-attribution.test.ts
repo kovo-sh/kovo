@@ -160,7 +160,7 @@ const pathOf = (h: Awaited<ReturnType<typeof harness>>, id: string | null | unde
 test('multi-endpoint proof persists on the confirmed vault route, never the baseline ledger', async t => {
   const h = await harness(t)
   const out = await prove(h)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.path, VAULT)
   assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), undefined)
@@ -226,7 +226,7 @@ test('clean twin: a probe stamp outside the receipt is never stamped nor honored
 test('seam port persists on the item probe route, never a trailing collection read', async t => {
   const h = await harness(t)
   const out = await prove(h, true)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.path, VAULT)
   assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), undefined)

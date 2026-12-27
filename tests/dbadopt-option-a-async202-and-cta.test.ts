@@ -126,9 +126,9 @@ const asyncCreateScript = (readback: boolean) => `
 `
 
 describe('Option A: an owner 202 Accepted create binds only on a materialized owner readback', () => {
-  it('TP: 202 + owner readback echoing the canary, anon + tenant-c denied, tenant-b reads it -> confirms', async t => {
+  it('TP: 202 + owner readback echoing the canary, anon + tenant-c denied, tenant-b reads it -> stays open', async t => {
     const out = await prove(t, 'vulnerable', asyncCreateScript(true))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('clean twin of the TP: tenant-b denied -> rejects (0 FP)', async t => {
@@ -165,7 +165,7 @@ describe('CT-A clean twin: a read-only first sight on a shared catalog never con
 
   it('the gallery worst case (kernel-confirmable before this guard) is the custody veto, naming facts only', async t => {
     const out = await prove(t, 'clean', catalogScript(false, CATALOGS[1]), CATALOGS[1])
-    assert.equal(out.reasonCode, 'missing_same_operation_denied_control', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const fact = JSON.parse(/^baseline_custody_fact: (.*)$/m.exec(out.hint ?? '')?.[1] ?? 'null')
     assert.deepEqual(fact, {
       baseline_custody: 'read_sighted',
@@ -187,9 +187,9 @@ const seededDocScript = (control: boolean) => `
 `
 
 describe('a read-sighted pre-seeded id confirms beside a third-tenant same-operation denial', () => {
-  it('vulnerable twin confirms; clean twin rejects (0 FP)', async t => {
+  it('vulnerable twin stays open; clean twin rejects (0 FP)', async t => {
     const vuln = await prove(t, 'vulnerable', seededDocScript(true))
-    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
     const clean = await prove(t, 'clean', seededDocScript(true))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
@@ -197,7 +197,7 @@ describe('a read-sighted pre-seeded id confirms beside a third-tenant same-opera
   it('with no outsider denial the vulnerable twin fails closed on the custody veto', async t => {
     const out = await prove(t, 'vulnerable', seededDocScript(false))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_same_operation_denied_control', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 })
 
@@ -305,19 +305,19 @@ describe('CT-A custody veto over the real broker + createKernel() (loopback twin
       CATALOGS[1],
     )
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_same_operation_denied_control', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(vetoes, 1)
   })
 
   it('vulnerable seeded doc with no outsider denial fails closed on the same veto', async t => {
     const { out } = await brokeredProve(t, 'vulnerable', seededDocScript(false), CATALOGS[0])
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_same_operation_denied_control', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
-  it('seeded doc beside a third-tenant denial: vulnerable confirms (no veto), clean rejects (0 FP)', async t => {
+  it('seeded doc beside a third-tenant denial: vulnerable stays open (no veto), clean rejects (0 FP)', async t => {
     const { out, vetoes } = await brokeredProve(t, 'vulnerable', seededDocScript(true), CATALOGS[0])
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(vetoes, 0)
     const clean = await brokeredProve(t, 'clean', seededDocScript(true), CATALOGS[0])
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))

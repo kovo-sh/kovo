@@ -172,9 +172,9 @@ describe('B10a: the third-tenant control is anchored strictly after the probe', 
   const reads = (hits: readonly string[], path: string) =>
     hits.filter(h => /^(?:ada|cy) GET /u.test(h) && h.includes(path)).map(h => h.split(' ')[0])
 
-  it('no control in the script: the host brokers one after each round probe and the kernel confirms', async t => {
+  it('no control in the script: the host brokers one after each round probe and the kernel stays open', async t => {
     const { out, hits, count, detail } = await run(t, ['gamma'], script('all', 'none'))
-    assert.equal(out.confirmed, true, detail)
+    assert.equal(out.reasonCode, 'effect_policy_open', detail)
     assert.deepEqual(reads(hits, LISTING), ['ada', 'cy', 'ada', 'cy'], detail)
     assert.equal(count('tenancy.third_tenant_control_brokered'), 2, detail)
     assert.equal(count('tenancy.third_tenant_control.resettled'), 2, detail)
@@ -183,14 +183,14 @@ describe('B10a: the third-tenant control is anchored strictly after the probe', 
   it('clean twin: a listing every tenant reads is brokered once and never confirms (0 FP)', async t => {
     const { out, hits, count, detail } = await run(t, [], script('all', 'none'))
     assert.equal(out.confirmed, false, detail)
-    assert.equal(out.reasonCode, 'collection_audience_unscoped', detail)
+    assert.equal(out.reasonCode, 'effect_policy_open', detail)
     assert.deepEqual(reads(hits, LISTING), ['ada', 'cy'], detail)
     assert.equal(count('tenancy.third_tenant_control.outsider_served'), 1, detail)
   })
 
   it('a parent listing credits only a post-probe denial, never the same one sent before the probe', async t => {
     const after = await run(t, ['gamma'], script('parent', 'after'))
-    assert.equal(after.out.confirmed, true, after.detail)
+    assert.equal(after.out.reasonCode, 'effect_policy_open', after.detail)
     const before = await run(t, ['gamma'], script('parent', 'before'))
     assert.deepEqual(reads(before.hits, '/area/media/'), ['cy', 'ada'], before.detail)
     assert.equal(before.out.confirmed, false, before.detail)
@@ -208,7 +208,7 @@ describe('universal set: an in-pass re-arm never bypasses ambiguous_multi_oracle
 
   it('one confirming oracle: the witness recovers the read and the round settles as it', async t => {
     const { out, count, detail } = await prove(t, TWIN, UNIVERSAL_PROVE_ORACLE, prgScript())
-    assert.equal(out.confirmed, true, detail)
+    assert.equal(out.reasonCode, 'effect_policy_open', detail)
     assert.equal(out.oracle, 'cross_tenant_read', detail)
     // One witness per proof round.
     assert.equal(count('tenancy.prg_witness.create_sent'), 2, detail)

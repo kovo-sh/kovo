@@ -235,7 +235,7 @@ describe('DJ-K1 anonymous-replay refusal clean-twin FP pins', () => {
   })
 
   for (const id of CASE_IDS) {
-    it(`${id} rejects with its pinned signature and every 1-change twin confirms`, () => {
+    it(`${id} rejects with its pinned signature and every 1-change twin stays open`, () => {
       const c = loadCase(id)
       assert.equal(c.side, 'fp')
       assert.equal(c.expected.confirmed, false)
@@ -244,7 +244,9 @@ describe('DJ-K1 anonymous-replay refusal clean-twin FP pins', () => {
       assert.equal(v.signature, pinnedSignature(id))
       for (const [twin] of TWINS[id]!) {
         const tv = verdict(twin)
-        assert.equal(tv.confirmed, true, `${twin}: ${tv.signature} ${tv.reason}`)
+        // The anonymous read confirms outright; a credentialed twin is a policy Tier 2 judges.
+        if (id.includes('-unauth-')) assert.equal(tv.confirmed, true, `${twin}: ${tv.signature}`)
+        else assert.match(tv.signature, /effect_policy_open$/, `${twin}: ${tv.reason}`)
       }
     })
   }

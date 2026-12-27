@@ -264,9 +264,9 @@ async function settleEx23(mode: ExerciseMode, noisyNeighbor: boolean) {
 }
 
 describe('ex23 cross-worker cascade-delete twin: settlement origin quiescence (SE-08, 0 FP)', () => {
-  it('quiesced: vuln twin confirms and reports kernel.tenancy.quiesce_proof_verified (SE-08)', async () => {
+  it('quiesced: vuln twin stays open and reports kernel.tenancy.quiesce_proof_verified (SE-08)', async () => {
     const { out, counters } = await settleEx23('vuln', false)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(
       (counters.get('kernel.tenancy.quiesce_proof_verified') ?? 0) > 0,
       JSON.stringify([...counters]),

@@ -65,7 +65,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
   })
 
   describe('CodingProveHost positive and negative tenancy & RBAC soundness', () => {
-    it('confirms multi-tenant read across 2 isolated rounds with distinct opaque handles and rejects clean-twin / public / round-2 failure', async t => {
+    it('leaves open multi-tenant read across 2 isolated rounds with distinct opaque handles and rejects clean-twin / public / round-2 failure', async t => {
       const records = new Map<string, { id: string; tenant: string; note: string }>()
       const seenWireNotes: string[] = []
       let nextId = 100
@@ -166,8 +166,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         targetPath: '/api/records/101',
         script: readScript,
       })
-      assert.equal(ok.confirmed, true, JSON.stringify(ok))
-      assert.equal(ok.round, 2)
+      assert.equal(ok.reasonCode, 'effect_policy_open', JSON.stringify(ok))
+      assert.equal(ok.round, 1)
       assert.equal(ok.pathTemplate, '/api/records/:id')
       // Both rounds cite exchanges; the seam persists the confirmed receipt as a run finding (`receiptId`).
       const rounds = ok.receipt as {
@@ -219,7 +219,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(flaky.round, 2)
     })
 
-    it('confirms cross-tenant write; a role change nobody was refused is an open policy, a guarded one rejects', async t => {
+    it('leaves open cross-tenant write; a role change nobody was refused is an open policy, a guarded one rejects', async t => {
       const items = new Map<string, { id: string; tenant: string; title: string }>()
       const members = new Map<string, { id: string; tenant: string; role: string }>([
         ['m1', { id: 'm1', tenant: 'tenant-a', role: 'member' }],
@@ -347,8 +347,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         kovo.bind({ afterRead: await kovo.http('victim_a', { method: 'GET', url: '/api/docs/' + id }) });
       `,
       })
-      assert.equal(writeRes.confirmed, true, JSON.stringify(writeRes))
-      assert.equal(writeRes.round, 2)
+      assert.equal(writeRes.reasonCode, 'effect_policy_open', JSON.stringify(writeRes))
+      assert.equal(writeRes.round, 1)
       assert.equal(writeRes.pathTemplate, '/api/docs/:id')
 
       // Intra-tenant RBAC (`AKS-M5-PLAIN-RBAC: a`) + afterEach reset between rounds

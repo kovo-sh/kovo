@@ -125,10 +125,10 @@ const ownerReadsBefore = (seen: readonly Seen[], session: string): Seen[][] =>
   )
 
 describe('P47 pre-probe owner readback of a non-echoing create (loopback)', () => {
-  it('confirms a cross-tenant read: the owner reads the target first, on the probe negotiation', async () => {
+  it('leaves open a cross-tenant read: the owner reads the target first, on the probe negotiation', async () => {
     const { seen, prove, armsSent } = await harness('any_session')
     const out = await prove('org_b')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(armsSent() > 0)
     const reads = ownerReadsBefore(seen, 'tok-b')
     assert.ok(reads.length > 0)
@@ -158,7 +158,7 @@ describe('P47 pre-probe owner readback of a non-echoing create (loopback)', () =
     assert.equal(echoing.armsSent(), 0)
     const scripted = await harness('any_session')
     const out = await scripted.prove('org_b', 'item')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(scripted.armsSent(), 0)
   })
 

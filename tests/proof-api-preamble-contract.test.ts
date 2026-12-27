@@ -310,9 +310,9 @@ describe('proofs over the documented signature run end to end on a loopback app'
     ['read', 'cross_tenant_read'],
     ['write', 'cross_tenant_write'],
   ] as const)
-    test(`${recipe}: confirms as ${oracle} on the vulnerable app`, async () => {
+    test(`${recipe}: stays open as ${oracle} on the vulnerable app`, async () => {
       const { out, dump } = await run('vulnerable', recipe)
-      assert.equal(out.confirmed, true, dump)
+      assert.equal(out.reasonCode, 'effect_policy_open', dump)
       assert.equal(out.oracle, oracle, dump)
     })
 

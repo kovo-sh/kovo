@@ -199,12 +199,12 @@ describe('(a) an Explorer lead proved live is promoted', () => {
     ['explicit kovo.fork', onFork(foreignReadScript('/api/receipts'))],
     ['plain kovo.prove', foreignReadScript('/api/receipts')],
   ] as const)
-    it(`Lead #1 confirms Tier 1 on forks of S_0 (${scope}): their own DB is read, the live target is never touched`, async t => {
+    it(`Lead #1 leaves open Tier 1 on forks of S_0 (${scope}): their own DB is read, the live target is never touched`, async t => {
       const fx = await startTwoRoleFixture(t, 'vulnerable')
       const run = await openTwoRoleRun(t, host, fx)
       const s0 = rowsOf(fx.live, 'receipts')
       const out = await run.prove('read', script)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.ok(fx.forks.length > 0)
       for (const fork of fx.forks) {
         assert.ok(fork.dbQueries > 0, 'the round bracketed the fork database')
@@ -512,11 +512,11 @@ describe('(e) a defect only the wire shows is still proved', () => {
     })
 
   for (const view of ['whitebox', 'blackbox'] as const)
-    it(`${view}: the live proof confirms Tier 1`, async t => {
+    it(`${view}: the live proof leaves open Tier 1`, async t => {
       const fx = await startTwoRoleFixture(t, 'vulnerable')
       const run = await openTwoRoleRun(t, host, fx, view)
       const out = await run.prove('read', foreignReadScript('/api/exports'))
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.deepEqual(await run.close(NO_REVIEWER), [])
       assert.deepEqual(run.tiers(), { ...NO_ROWS, tier1: 1 })
     })

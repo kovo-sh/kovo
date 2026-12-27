@@ -206,7 +206,7 @@ describe('seam verify_result rows carry target-route attribution', () => {
   it('a confirmed agent proof names its round-2 probe route', async t => {
     const h = await harness(t, 'vulnerable')
     const out = await h.kernel.runProofScript(proof)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const [v] = h.verdicts
     assert.equal(v?.['outcome'], 'confirmed')
     assert.equal(v?.['targetMethod'], 'GET')

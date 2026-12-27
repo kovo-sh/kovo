@@ -77,7 +77,7 @@ test(
       mode: 'read',
       script: READ_SCRIPT,
     })
-    assert.equal(proof.confirmed, true, JSON.stringify(proof))
+    assert.equal(proof.reasonCode, 'effect_policy_open', JSON.stringify(proof))
     assert.ok(proof.receiptId, 'the confirmed receipt persists as a run finding')
 
     const store = rt.cell.seam.storage

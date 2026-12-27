@@ -96,7 +96,7 @@ describe('victim_object_binding_missing: one typed witness, projected verbatim',
   it('rejects (kernel verdict intact) with the typed object_binding_gap witness and no prose note', async () => {
     const out = await liveBindingMissing()
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'victim_object_binding_missing', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const fact = factOf(out)
     assert.equal(fact['kind'], 'object_binding_gap')
     assert.deepEqual(fact['anchorRootIds'], ['id:string(36):self'])

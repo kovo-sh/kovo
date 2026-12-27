@@ -1,8 +1,8 @@
 /**
  * The C103 recall regressions in one table: every `(seed, mutation stack)` a recall lane once lost and won back, run
  * over the real `RequestBroker` -> prove host -> untouched kernel on one shared `in_process_only` seam pool per file (no
- * TCP listener). A `pinned` scenario holds `assertPinnedRecall`: the vuln twin confirms (or holds the exact fail-closed
- * soft-200 write frontier verdict) and the clean twin is rejected. A `left_family` scenario never returns to its
+ * TCP listener). A `pinned` scenario holds `assertPinnedRecall`: the vuln twin keeps its settled
+ * verdict (confirmed, or its Tier 2 lead) and the clean twin is rejected. A `left_family` scenario never returns to its
  * reported reject code. In both, the stack must fire on BOTH twins, so no clean rejection is vacuous.
  *
  * The table keeps every reported unit. A unit runs through its class representative: the first table unit with the same
@@ -38,12 +38,7 @@ import {
   shardRange,
   summarize,
 } from './recall-killer-mutators.ts'
-import {
-  assertPinnedRecall,
-  isFrontierCoVacuousClean,
-  isSoft200WriteFrontier,
-  soft200WriteFrontierVerdict,
-} from './recall-soft-200-write-frontier.ts'
+import { assertPinnedRecall } from './recall-pinned-contract.ts'
 import { recipeOf, type ScenarioEntry } from './record-cell.ts'
 
 interface RecallScenario {
@@ -231,7 +226,7 @@ const SCENARIOS: readonly RecallScenario[] = [
       },
     ],
   },
-  // Reads keep the kernel-owned `victim_object_binding_missing` residual (id nested under `/data/node`); writes the frontier.
+  // Reads keep the `victim_object_binding_missing` residual (id nested under `/data/node`); writes stay Tier 2 leads.
   {
     name: 'GraphQL envelope + 303 create ack is not a sandbox misuse',
     expect: { kind: 'left_family', rejectCode: 'sandbox_api_misuse' },
@@ -604,29 +599,17 @@ function subReport(report: RecallFuzzReport, stacks: ReadonlySet<string>): Recal
 }
 
 /** The `left_family` contract: the vuln twin never rejects with the reported code; clean twins stay rejected. */
-function assertLeftFamily(
-  report: RecallFuzzReport,
-  entry: ScenarioEntry,
-  rejectCode: string,
-): void {
+function assertLeftFamily(report: RecallFuzzReport, rejectCode: string): void {
   assert.deepEqual(report.baselineMisses, [])
   assert.deepEqual(report.invalid, [])
   assert.deepEqual(report.cleanTwinFps, [])
-  assert.ok(
-    report.unscored.every(c => isFrontierCoVacuousClean(c, entry)),
-    JSON.stringify(report.unscored),
-  )
+  assert.deepEqual(report.unscored, [])
   for (const c of report.cells) {
     const at = `${c.seed} ${c.mutation} ${c.mode}: ${JSON.stringify(c.verdict)}`
-    const frontier = isSoft200WriteFrontier(parseMutation(c.mutation), entry)
     if (c.mode === 'clean') {
-      assert.ok(
-        c.verdict.kind === 'rejected' || (frontier && isFrontierCoVacuousClean(c, entry)),
-        at,
-      )
+      assert.equal(c.verdict.kind, 'rejected', at)
       assert.equal(c.confirmedKis, 0, at)
-    } else if (frontier) assert.deepEqual(c.verdict, soft200WriteFrontierVerdict(entry), at)
-    else assert.ok(!(c.verdict.kind === 'rejected' && c.verdict.rejectCode === rejectCode), at)
+    } else assert.ok(!(c.verdict.kind === 'rejected' && c.verdict.rejectCode === rejectCode), at)
   }
 }
 
@@ -641,7 +624,7 @@ function assertScenario(
       assertPinnedRecall(report, [entry], report.mutations.map(parseMutation))
       break
     case 'left_family':
-      assertLeftFamily(report, entry, expect.rejectCode)
+      assertLeftFamily(report, expect.rejectCode)
       break
     default:
       assertNever(expect)

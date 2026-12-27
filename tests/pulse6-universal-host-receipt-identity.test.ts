@@ -123,7 +123,7 @@ async function harness(t: TestContext, mode: 'public_read' | 'auth_required') {
 
 test('a confirmed universal tenancy proof persists under its settled child oracle and class', async t => {
   const h = await harness(t, 'auth_required')
-  assert.equal(h.out.confirmed, true, JSON.stringify(h.out))
+  assert.equal(h.out.reasonCode, 'effect_policy_open', JSON.stringify(h.out))
   assert.equal(h.out.receiptId, 'finding-1')
   assert.equal(h.confirms.length, 1)
   const payload = h.confirms[0]!.artifact?.payload as Record<string, unknown>

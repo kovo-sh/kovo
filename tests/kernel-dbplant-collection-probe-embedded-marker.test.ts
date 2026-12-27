@@ -190,7 +190,7 @@ describe('collection probe over a DB-adopted embedded-marker row (untouched kern
   })
 
   it(
-    'vulnerable twin: the kernel credits the brokered third-tenant denial and confirms',
+    'vulnerable twin: the kernel credits the brokered third-tenant denial and stays open',
     {
       todo:
         'recall gap shared with tenancy-b10a-third-tenant-control-loopback-twin: vault-injected controls have an ' +
@@ -199,7 +199,7 @@ describe('collection probe over a DB-adopted embedded-marker row (untouched kern
     async t => {
       const app = await startApp(t, 'leaky_list')
       const out = await runList(adoptedHost(app.origin).host)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     },
   )
 
@@ -208,7 +208,7 @@ describe('collection probe over a DB-adopted embedded-marker row (untouched kern
     const { host, counter } = adoptedHost(app.origin)
     const out = await runList(host)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'collection_audience_unscoped')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.ok(
       counter('coding_prove.tenancy.grant_seed_bound') >= 1,
       'the seed binds; the kernel refuses',

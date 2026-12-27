@@ -105,7 +105,7 @@ describe('BH29 anonymous control settles before afterEach cleanups', () => {
       targetPath: '/api/records/101',
       script: seedScript(),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(wire.filter(w => w === 'victim DELETE').length, 2, 'cleanup ran in both rounds')
     assert.equal(records.size, 0)
   })

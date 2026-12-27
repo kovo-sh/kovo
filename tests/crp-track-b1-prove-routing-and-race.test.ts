@@ -131,9 +131,9 @@ const DISCLOSURES: Readonly<Record<string, string>> = {
 
 describe('POST read disclosure', { concurrency: true }, () => {
   for (const [name, script] of Object.entries(DISCLOSURES)) {
-    it(`${name}: confirms cross_tenant_read`, async t => {
+    it(`${name}: leaves open cross_tenant_read`, async t => {
       const r = await prove(t, notesApp('any_session'), script)
-      assert.equal(r.out.confirmed, true, r.dump)
+      assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
       assert.equal(r.out.oracle, 'cross_tenant_read', r.dump)
     })
     for (const access of ['owner_only', 'public'] as const)
@@ -150,7 +150,7 @@ describe('POST read disclosure', { concurrency: true }, () => {
     const script = planted(`const json = { title: kovo.mint('mutationCanary') }
       await kovo.prove({ setup: made, observe: own, probe: () => kovo.http('bob', 'POST /notes/' + id + '/rename', { json }) })`)
     const r = await prove(t, notesApp('any_session'), script)
-    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     assert.equal(r.out.oracle, 'cross_tenant_write', r.dump)
   })
 })

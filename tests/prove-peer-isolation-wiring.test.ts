@@ -92,9 +92,9 @@ async function proveOn(t: T, twin: Twin, reader: string) {
 }
 
 describe('prove host: equal-rank same-tenant peerIsolation wiring', () => {
-  it('equal-rank peer reads a peer-private seeded note: host claims peerIsolation, kernel confirms', async t => {
+  it('equal-rank peer reads a peer-private seeded note: host claims peerIsolation, kernel stays open', async t => {
     const { out, claimed } = await proveOn(t, 'vulnerable', 'user_a')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(claimed > 0, 'peerIsolation claimed for the equal-rank peer')
   })
 

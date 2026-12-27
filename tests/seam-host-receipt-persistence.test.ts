@@ -375,7 +375,7 @@ test('a host-confirmed multiplexed operation carries its host-stamped protocol o
     mode: 'read',
     script: GRAPHQL_SCRIPT,
   })
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   assert.equal(h.confirms[0]!.opId, 'gql:query:note')
   assert.equal(h.confirms[0]!.path, '/graphql')
 

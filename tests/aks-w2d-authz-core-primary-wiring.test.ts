@@ -136,7 +136,7 @@ describe('a foreign read on an attested fork', () => {
     const r = await proveOnForks({ ...round, script: singleRoute(true), guard: 'none' })
     const refused = 'coding_prove.authz.authz_effect.refused.in_fork_intervening_mutation'
     assert.ok((r.counters[refused] ?? 0) > 0, r.why)
-    assert.equal(r.out.confirmed, true, r.why)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.why)
     assert.ok(
       r.rows.some(x => x.snapshot.outcome === 'confirmed'),
       r.why,

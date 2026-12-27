@@ -334,10 +334,10 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
       return { out, reads }
     }
 
-    it('TP: an unchecked cross-tenant read -> confirmed', async t => {
+    it('TP: an unchecked cross-tenant read -> open policy', async t => {
       const { out, reads } = await proveNote(t, { checked: false, creator: 'owner' })
       assert.equal(reads[0], 'owner rotated')
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     })
     it('clean twin: the read checks its owner -> rejected', async t => {
       const { out, reads } = await proveNote(t, { checked: true, creator: 'owner' })
@@ -485,9 +485,9 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url, headers: 
 kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url, headers: noisy() }) })`,
         })
       }
-      it('TP: the write persists -> confirmed', async t => {
+      it('TP: the write persists -> open policy', async t => {
         const out = await proveWrite(t, 'vulnerable')
-        assert.equal(out.confirmed, true, JSON.stringify(out))
+        assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       })
       it('clean twin: the write is refused -> rejected', async t => {
         const out = await proveWrite(t, 'clean')

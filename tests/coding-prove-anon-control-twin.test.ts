@@ -224,7 +224,7 @@ describe('BL2-PH-01 broker-attested anonymous control replay', () => {
     assert.ok((counters.get('coding_prove.anon_control.attested_replay') ?? 0) >= 1)
   })
 
-  it('auth-required twin: the same framed probe still confirms (recall preserved)', async () => {
+  it('auth-required twin: the same framed probe still stays open (recall preserved)', async () => {
     const { origin, hits } = await startFixture('auth_required')
     const { host } = brokeredProveHost(origin)
     const out = await host.runProofScript({
@@ -233,7 +233,7 @@ describe('BL2-PH-01 broker-attested anonymous control replay', () => {
       targetPath: '/api/records/101',
       script,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const anon = hits.filter(h => h.actor === 'anon')
     assert.ok(
       anon.length >= 1 && anon.every(h => h.status === 401 && h.headers['x-inertia'] === 'true'),
