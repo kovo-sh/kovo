@@ -82,6 +82,8 @@ export interface RouteOracleSpec {
   readonly publicServe?: PublicServeDeclaration
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string
+  /** The oracle name its single-hop rounds are sealed under (`null`: `sealedAs`, like every other round). */
+  readonly singleHopSealedAs: string | null
   /** Script-mode default when the caller omits `mode`. */
   readonly defaultMode?: string
   /** Kernel single-hop vulnClass used when the oracle name itself has no kernel spec. */
@@ -263,6 +265,7 @@ export function compileRouteRow(
     kind: 'route',
     canonicalName,
     sealedAs: row.sealedAs ?? canonicalName,
+    singleHopSealedAs: row.singleHopSealedAs ?? null,
     settlement: kind,
     kernelVulnClass,
     aliases: Object.freeze([...aliases]),

@@ -67,8 +67,12 @@ const probe = (over: Partial<RawFactExchangeInput> = {}): Hop => ({
   ...over,
 })
 
-type Scope = Pick<AuthBypassRound, 'targetOrigin' | 'priorRun' | 'canaries'>
-const WHOLE_RUN = { targetOrigin: ORIGIN, priorRun: [], canaries: [] } as const satisfies Scope
+type Scope = Pick<AuthBypassRound, 'targetOrigin' | 'priorRun' | 'keptAnswers' | 'canaries'>
+const NONE_KEPT: Scope['keptAnswers'] = new Map()
+const WHOLE_RUN = {
+  ...{ targetOrigin: ORIGIN, priorRun: [], canaries: [] },
+  keptAnswers: NONE_KEPT,
+} as const satisfies Scope
 
 const judge = (...hops: readonly Hop[]): AuthBypassCausalVerdict => judgeIn(WHOLE_RUN, ...hops)
 const OWNER = {
@@ -383,7 +387,8 @@ describe('@kernel arms are the projection’s own', () => {
     assert.ok(a && b)
     const [ctl, prb] = ['ctl', 'prb'].map(id => a.arms.get(id)!)
     const codeOf = (v: AuthBypassCausalVerdict) => (v.confirmed ? null : v.rejectedBy)
-    const whole = { targetOrigin: ORIGIN, canaries: [], roundIds: new Set(a.arms.keys()) }
+    const everyId = new Set(a.arms.keys())
+    const whole = { ...WHOLE_RUN, roundIds: everyId }
     assert.equal(
       codeOf(adaptAuthBypass({ ...whole, controls: [], probes: [prb!] }, a.p)),
       'auth_bypass_arms_missing',
@@ -447,6 +452,25 @@ describe('@kernel the round is judged on its target origin, against the whole ru
       assert.notEqual(codeIn({ priorRun }, control(), keyed), 'confirmed')
       const inHeader = probe({ requestHeaders: { accept: 'application/json', 'x-acme-key': KEY } })
       assert.notEqual(codeIn({ priorRun }, control(), inHeader), 'confirmed')
+    }
+  })
+  test('FP: a key in the kept text of a cut page the owner read was issued; without that text it may have been', () => {
+    const cut = { 'content-type': 'application/json', 'x-kovo-truncated': '1' }
+    const owned = { actorPersona: 'owner-a', attestedAuthHeaders: ['authorization'] }
+    const pageOf = (key: string) =>
+      earlier({ ...owned, responseBody: `{"key":"${key}","rows":[`, responseHeaders: cut })
+    const kept = (key: string): Partial<Scope> => {
+      const old = pageOf(key)
+      return { priorRun: [old], keptAnswers: new Map([[old.exchangeId, old.responseBody ?? null]]) }
+    }
+    const inHeader = probe({ requestHeaders: { accept: 'application/json', 'x-acme-key': KEY } })
+    for (const arm of [keyed, inHeader]) {
+      assert.notEqual(codeIn(kept(KEY), control(), arm), 'confirmed')
+      const unsearched = { priorRun: [pageOf('k-other-55310a')] }
+      assert.equal(codeIn(unsearched, control(), arm), 'auth_bypass_ledger_unsealed')
+      // TP twins: the kept text shows another key, or the probe adds a plain name no answer issues.
+      assert.equal(codeIn(kept('k-other-55310a'), control(), arm), 'confirmed')
+      assert.equal(codeIn(unsearched, control(), probe()), 'confirmed')
     }
   })
   test('FP: a key the prober itself sent in an earlier round is its own credential', () => {

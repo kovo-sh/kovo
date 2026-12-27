@@ -48,6 +48,7 @@ export function judgeRecordedAuthBypass(
   return settleAuthBypassLedger({
     targetOrigin: origin,
     priorRun: [],
+    keptAnswers: new Map(),
     canaries: [],
     controls: idsOf('control'),
     probes: idsOf('probe'),

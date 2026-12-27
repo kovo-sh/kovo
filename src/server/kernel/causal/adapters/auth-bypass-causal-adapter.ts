@@ -79,6 +79,12 @@ interface AuthBypassScope {
   readonly targetOrigin: string
   /** The host's canary mints of the round, each bound to the exchange that first carried it (`[]`: none attested). */
   readonly canaries: readonly MintedCanaryInput[]
+  /**
+   * The answer text the host kept of an exchange outside the round, by id, whole or cut (`null`: it kept no text, as of a
+   * binary body). The seal shows no cut text, so the reject-only scans search it here: a key in it was issued. An unread
+   * answer without an entry may have issued any value the probe adds.
+   */
+  readonly keptAnswers: ReadonlyMap<string, string | null>
 }
 
 export interface AuthBypassCausalInput extends AuthBypassScope {
@@ -201,9 +207,13 @@ function entryOf(p: FactEvidenceProjection, arm: CustodyArm, role: ImpactStep['a
  * An exchange outside the round, which only rejects: the text the host kept of a cut answer still shows what it issued,
  * and a value it sent in a header was the prober's own too. `servedText` stays `null`, so the cut page is still unread.
  */
-function priorEntryOf(p: FactEvidenceProjection, arm: CustodyArm): ArmEntry {
+function priorEntryOf(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  keptAnswers: AuthBypassScope['keptAnswers'],
+): ArmEntry {
   const entry = entryOf(p, arm, 'setup')
-  const kept = entry.servedText === null ? arm.fact.responseBody : null
+  const kept = entry.servedText === null ? (keptAnswers.get(entry.exchangeId) ?? null) : null
   return {
     ...entry,
     carrierText: JSON.stringify(entry.step.requestHeaders),
@@ -452,7 +462,8 @@ function ownCredentialMiss(
   control: ArmEntry,
   probe: ArmEntry,
   ledger: readonly ArmEntry[],
-  prior: readonly RunEntry[],
+  prior: readonly ArmEntry[],
+  keptAnswers: AuthBypassScope['keptAnswers'],
 ): Miss | null {
   if (probe.arm.fact.actorPersona?.startsWith('cap:'))
     return no(
@@ -470,9 +481,13 @@ function ownCredentialMiss(
   const own = probe.exchangeId
   const afterProbe = (e: ArmEntry): boolean => isBefore(p, probe, e)
   // The whole round sits on the target origin (`citedOriginGap`), so every earlier answer in it is the target's.
-  const cut = issuable
-    ? ledger.find(e => e.exchangeId !== own && mayHideIssuedValue(e) && !afterProbe(e))
-    : undefined
+  const isUnsearched = (e: ArmEntry): boolean =>
+    p.view.envelope(e.arm.ref).kind !== 'absent' && !keptAnswers.has(e.exchangeId)
+  const unread = [
+    ...ledger.filter(e => e.exchangeId !== own),
+    ...prior.filter(e => e.origin === probe.origin && isUnsearched(e)),
+  ]
+  const cut = issuable ? unread.find(e => mayHideIssuedValue(e) && !afterProbe(e)) : undefined
   if (cut !== undefined)
     return no(
       'auth_bypass_ledger_unsealed',
@@ -602,7 +617,7 @@ function contentMiss(control: ArmEntry, round: ContentRound): Miss | null {
 
 /** Settles the round's `auth_bypass` differential: the first control / probe pair every guard passes, else the last miss. */
 export function adaptAuthBypass(
-  { controls, probes, targetOrigin, roundIds, canaries }: AuthBypassCausalInput,
+  { controls, probes, targetOrigin, roundIds, canaries, keptAnswers }: AuthBypassCausalInput,
   p: FactEvidenceProjection,
 ): AuthBypassCausalVerdict {
   if (controls.length === 0 || probes.length === 0)
@@ -621,7 +636,7 @@ export function adaptAuthBypass(
       return no('auth_bypass_ledger_unsealed', `exchange "${fact.exchangeId}" did not seal`)
     const id = fact.exchangeId
     if (!roundIds.has(id)) {
-      prior.push(priorEntryOf(p, arm))
+      prior.push(priorEntryOf(p, arm, keptAnswers))
       continue
     }
     const role = controlIds.has(id) ? 'control' : probeIds.has(id) ? 'probe' : 'setup'
@@ -654,7 +669,7 @@ export function adaptAuthBypass(
         (differential === null
           ? no('auth_bypass_differential_missing', 'the probe adds nothing readable to the control')
           : (principalMiss(control, probe, differential) ??
-            ownCredentialMiss(p, control, probe, ledger, prior) ??
+            ownCredentialMiss(p, control, probe, ledger, prior, keptAnswers) ??
             interveningWriteMiss(p, control, probe, run) ??
             contentMiss(control, {
               ...{ p, probe, ledger, prior, canaries },

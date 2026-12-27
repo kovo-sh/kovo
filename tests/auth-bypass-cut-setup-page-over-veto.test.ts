@@ -68,6 +68,7 @@ const judgeWith = (
   settleAuthBypassLedger({
     targetOrigin: ORIGIN,
     priorRun: [],
+    keptAnswers: new Map(),
     canaries,
     ledger: withOwner(hops).map(seat),
     controls: ['ctl'],

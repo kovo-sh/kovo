@@ -42,10 +42,14 @@ function sentBodyOf(e: ReceiptEntry): string | null {
   return sent === '' && folded !== '' ? null : sent
 }
 
-/** An entry on the run's one host order: its own `seq`, and the rank it may share with an entry concurrent to it. */
+/** The recorded response body (`null`: the record holds none). */
+const keptAnswerOf = ({ step: { body, json } }: ReceiptEntry): string | null =>
+  body ?? (json === undefined ? null : JSON.stringify(json))
+
+/** An entry on the run's one host order: its own place, and the rank it may share with an entry concurrent to it. */
 interface PlacedEntry {
   readonly e: ReceiptEntry
-  readonly seq: number
+  readonly place: number
   readonly rank: number
 }
 
@@ -53,12 +57,15 @@ interface PlacedEntry {
  * One entry as a raw run fact; a body the record cannot show whole stays `null`, which the seal never reads. A rank is
  * one span of the host clock, so entries of one rank overlap (concurrent) and a lower rank ends before a higher begins.
  */
-function factOf({ e, seq, rank }: PlacedEntry, targetOrigin: string): RawFactExchangeInput {
+function factOf(
+  { e, place, rank }: PlacedEntry,
+  targetOrigin: string,
+  sentBody = sentBodyOf(e),
+): RawFactExchangeInput {
   const { step } = e
-  const { body, json } = step
   return {
     exchangeId: e.exchangeId,
-    ...{ seq, sentOrder: rank * 2, doneOrder: rank * 2 + 1 },
+    ...{ seq: place, sentOrder: rank * 2, doneOrder: rank * 2 + 1 },
     origin: e.origin ?? targetOrigin,
     method: step.method,
     pathAndQuery: step.pathAndQuery ?? step.route ?? null,
@@ -67,17 +74,15 @@ function factOf({ e, seq, rank }: PlacedEntry, targetOrigin: string): RawFactExc
     tenant: step.actor.tenant,
     attestedAuthHeaders: e.wireCredentialProvenance?.headerNames ?? null,
     requestHeaders: step.requestHeaders ?? {},
-    requestBody: sentBodyOf(e),
+    requestBody: sentBody,
     responseHeaders: step.responseHeaders ?? {},
-    responseBody: body ?? (json === undefined ? null : JSON.stringify(json)),
+    responseBody: keptAnswerOf(e),
   }
 }
 
 /** An uncited entry only rejects, so a body kept in no other form is searched as the host carrier spells it. */
-function uncitedFactOf(at: PlacedEntry, targetOrigin: string): RawFactExchangeInput {
-  const fact = factOf(at, targetOrigin)
-  return { ...fact, requestBody: fact.requestBody ?? at.e.carrierText ?? null }
-}
+const uncitedFactOf = (at: PlacedEntry, targetOrigin: string): RawFactExchangeInput =>
+  factOf(at, targetOrigin, sentBodyOf(at.e) ?? at.e.carrierText ?? null)
 
 /** A shared control stage already names the refusal; every other reason of the kernel is a bare clause. */
 const refusal = (reason: string): string =>
@@ -99,7 +104,8 @@ export function verifyAuthBypassReceipt(
   const placed = entries
     .map((e, i) => ({ e, rank: (isRanked ? ranks.get(e) : undefined) ?? i + 1 }))
     .sort((a, b) => a.rank - b.rank)
-    .map((at, i): PlacedEntry => ({ ...at, seq: i + 1 }))
+    .map((at, i): PlacedEntry => ({ ...at, place: i + 1 }))
+  const uncited = placed.filter(({ e }) => !citedIds.has(e.exchangeId))
   const ledger = placed.filter(({ e }) => citedIds.has(e.exchangeId))
   const isOrdered = new Set(ledger.map(({ rank }) => rank)).size === ledger.length
   const cited = ledger.map(({ e }) => e)
@@ -118,9 +124,8 @@ export function verifyAuthBypassReceipt(
         ledger: ledger.map(at => factOf(at, target.origin)),
         controls: idsOf(cited.filter(e => e.step.arm === 'control')),
         probes: idsOf(cited.filter(e => e.step.arm === 'probe' && isTarget(e))),
-        priorRun: placed
-          .filter(({ e }) => !citedIds.has(e.exchangeId))
-          .map(at => uncitedFactOf(at, target.origin)),
+        priorRun: uncited.map(at => uncitedFactOf(at, target.origin)),
+        keptAnswers: new Map(uncited.map(({ e }) => [e.exchangeId, keptAnswerOf(e)])),
         canaries: [],
       })
     : UNSEALED_RUN

@@ -192,6 +192,7 @@ export function settleAuthBypassRound(
         controls: taggedIds('control'),
         probes,
         priorRun: run.priorRun,
+        keptAnswers: new Map(run.priorRun.map(e => [e.exchangeId, e.responseBody ?? null])),
         canaries: envelope.mintedCanaries,
       }),
     veto: () => null,

@@ -30,6 +30,7 @@ function judge(hops: readonly Hop[], scope: Partial<AuthBypassRound> = {}): stri
   const v = settleAuthBypassLedger({
     targetOrigin: ORIGIN,
     priorRun: [],
+    keptAnswers: new Map(),
     canaries: [],
     controls: ['ctl'],
     probes: ['prb'],
