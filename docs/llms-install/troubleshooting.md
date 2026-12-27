@@ -86,6 +86,11 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
    at the `runtime` step. If it asks for the script again, something is still missing or the script failed: relay the
    new text and ask what the script printed.
 
+One of the changes can be the package `nftables`, on a computer that has neither `iptables` nor `nft` (common on minimal
+AlmaLinux, Rocky and RHEL). Docker needs one of them to keep the lab networks isolated. Never hand the user your own
+install command for it: relay the script line, which installs it and lets `kovo uninstall --purge` list it later. If
+setup says a firewall error remains although a firewall tool is installed, relay that message; do not guess a package.
+
 When a second `remediation[]` entry starts with "Instead of the script", there is another way that skips the script: an
 admin gives the account access to KVM. Its command, `kovo setup --runtime vm --json`, works only after the steps in its
 text (they include a new login), so never run it before the user says they are done. The user needs only one of the two;

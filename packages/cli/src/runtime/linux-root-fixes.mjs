@@ -1,11 +1,11 @@
-// One-time root fixes for the Linux rootless runtime: the single root script (uidmap, subordinate ids, userns sysctls,
-// the rootlesskit and scoped Chromium AppArmor profiles) Kovo hands to the human, its package ledger, and the root
+// One-time root fixes for the Linux rootless runtime: the single root script (uidmap, nftables, subordinate ids, userns
+// sysctls, the rootlesskit and scoped Chromium AppArmor profiles) Kovo hands to the human, its package ledger, and the root
 // uninstall script for those leftovers. Kovo never runs sudo itself.
 import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
 } from './chromium-userns.mjs'
 import {
-  APPARMOR_PROFILE_NAME, exists, hasCommand, identity, linuxPaths, readOrNull, RESUME_COMMAND, shQuote,
+  APPARMOR_PROFILE_NAME, exists, hasCommand, identity, linuxPaths, readOrNull, RESUME_COMMAND, run, shQuote, systemPath,
 } from './linux-host.mjs'
 import { kvmGroupRoute } from './linux-session.mjs'
 
@@ -21,11 +21,19 @@ const SYSCTL_FIXES = Object.freeze([
   ['/proc/sys/user/max_user_namespaces', 'user.max_user_namespaces', '28633',
     'raises the user namespace limit of this computer from 0 to 28633'],
 ])
+/** What dockerd's fatal line says when its firewall setup failed (moby v29 libnetwork: firewall_linux, nft_exec, iptables). */
+const DAEMON_FATAL = 'failed to start daemon'
+const FIREWALL_ERRORS = Object.freeze([
+  'firewall-backend is set to nftables:', 'running nft:', 'iptables not found', 'iptables failed:',
+])
+/** Kernel modules behind nft / iptables-nft and behind legacy iptables. */
+const FIREWALL_MODULES = Object.freeze(['nf_tables', 'ip_tables'])
 const SUBID_COUNT = 65_536
 const SUBID_FLOOR = 100_000
 
 const sysctlFile = key => `/etc/sysctl.d/99-kovo-${key.replaceAll('.', '-')}.conf`
 const profileFile = name => `/etc/apparmor.d/${name}`
+const moduleFile = name => `/etc/modules-load.d/kovo-${name}.conf`
 
 /** Next free subordinate-id start after every existing `/etc/subuid` + `/etc/subgid` range. */
 function nextSubidStart(...files) {
@@ -61,7 +69,7 @@ export function apparmorProfile(rootlesskitPath) {
 
 /**
  * Host prerequisites rootless Docker needs and only root can fix. Returns the root-fix script steps (empty when
- * none) plus human reasons, or a blocked result when no fix is known (no apt-get/dnf to install newuidmap).
+ * none) plus human reasons, or a blocked result when no fix is known (no apt-get/dnf to install newuidmap or nft).
  */
 export async function hostFixes(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
@@ -70,8 +78,9 @@ export async function hostFixes(ctx, ident) {
   const steps = []
   if (!(await hasCommand(ctx, 'newuidmap')) || !(await hasCommand(ctx, 'newgidmap'))) {
     reasons.push('newuidmap/newgidmap are missing')
-    if (await hasCommand(ctx, 'apt-get')) steps.push(packageStep('apt-get', 'uidmap', guardedAptInstall('uidmap')))
-    else if (await hasCommand(ctx, 'dnf')) steps.push(packageStep('dnf', 'shadow-utils', ['dnf install -y shadow-utils']))
+    const step = await packageStep(ctx, { 'apt-get': 'uidmap', dnf: 'shadow-utils' },
+      (pkg, manager) => `installs the system package ${pkg} (newuidmap, newgidmap) with ${manager}`)
+    if (step !== null) steps.push(step)
     else {
       return {
         kind: 'blocked',
@@ -82,6 +91,10 @@ export async function hostFixes(ctx, ident) {
       }
     }
   }
+  const firewall = await firewallToolFix(ctx)
+  if (firewall.kind === 'blocked') return firewall
+  reasons.push(...firewall.reasons)
+  steps.push(...firewall.steps)
   const [subuid, subgid] = await Promise.all([readOrNull(ctx, '/etc/subuid'), readOrNull(ctx, '/etc/subgid')])
   const subuidOk = hasSubidEntry(subuid, ident.user, ident.uid)
   const subgidOk = hasSubidEntry(subgid, ident.user, ident.uid)
@@ -115,6 +128,75 @@ export async function hostFixes(ctx, ident) {
   return { kind: 'fixes', reasons: [...reasons, ...chromium.reasons], steps: [...steps, ...chromium.steps] }
 }
 
+/**
+ * The firewall tool Kovo's dockerd will drive: iptables when installed, else nft. Docker's static dockerd runs one of
+ * them as a program; it bundles neither.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @returns {Promise<'iptables' | 'nft' | null>}
+ */
+export async function firewallTool(ctx) {
+  if (await hasCommand(ctx, 'iptables')) return 'iptables'
+  return (await hasCommand(ctx, 'nft')) ? 'nft' : null
+}
+
+/** The root step installing nft on a host with no firewall tool (minimal RHEL-family images); no steps otherwise. */
+async function firewallToolFix(ctx) {
+  if ((await firewallTool(ctx)) !== null) return { kind: 'fixes', reasons: [], steps: [] }
+  const missing = "no firewall tool (iptables or nft) is installed, and Docker needs one to keep Kovo's lab networks isolated"
+  const step = await packageStep(ctx, { 'apt-get': 'nftables', dnf: 'nftables' },
+    (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox keep lab networks isolated`)
+  if (step !== null) return { kind: 'fixes', reasons: [missing], steps: [step] }
+  return {
+    kind: 'blocked',
+    reason: `This computer has a problem Kovo cannot fix itself: ${missing}. Kovo does not know this distro's package manager.`,
+    remediation: [{ title: 'Install the package providing nft (usually nftables), then re-run setup', command: RESUME_COMMAND }],
+  }
+}
+
+/**
+ * Why dockerd's log says it stopped, when that is its firewall: the root step that fixes it (a missing tool, or a
+ * kernel module that is not loaded, the same two checks as Docker's rootless setup tool), else a blocked result naming
+ * the firewall error. `other` when the last start failed for another reason.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} log
+ */
+export async function firewallFailure(ctx, log) {
+  const fatal = log.split('\n').findLast(line => line.includes(DAEMON_FATAL))?.trim()
+  if (fatal === undefined || !FIREWALL_ERRORS.some(text => fatal.includes(text))) return { kind: 'other' }
+  const tool = await firewallToolFix(ctx)
+  if (tool.kind === 'blocked' || tool.steps.length > 0) return tool
+  const module = await firewallModule(ctx)
+  if (!(await moduleAvailable(ctx, module)) && !(await exists(ctx, moduleFile(module)))) {
+    const file = moduleFile(module)
+    /** @type {RootStep} */
+    const step = {
+      change: `loads firewall module ${module} at every start, to keep lab networks isolated`,
+      undo: `delete ${file}, then restart`,
+      lines: [`modprobe ${module}`, `echo ${module} > ${file}`],
+    }
+    return { kind: 'fixes', reasons: [`Docker could not set up its firewall and the kernel module ${module} is not loaded`], steps: [step] }
+  }
+  return {
+    kind: 'blocked',
+    reason: "Kovo's rootless Docker did not start because it could not set up the firewall that keeps lab networks isolated. " +
+      `A firewall tool is installed, so installing packages will not fix it, and Kovo's root script has no fix for this error: ${fatal}`,
+    remediation: [{ title: 'Show the user this firewall error; once the firewall works, re-run setup', command: RESUME_COMMAND }],
+  }
+}
+
+/** @returns {Promise<string>} the kernel module the installed firewall tool needs */
+async function firewallModule(ctx) {
+  const [nft, legacy] = FIREWALL_MODULES
+  if ((await firewallTool(ctx)) !== 'iptables') return nft
+  const version = await run(ctx, 'sh', ['-c', 'iptables --version'], { ...ctx.env, PATH: systemPath(ctx) })
+  return version.stdout.includes('legacy') ? legacy : nft
+}
+
+/** Is the kernel module loaded, or built into the running kernel? */
+async function moduleAvailable(ctx, name) {
+  if ((await readOrNull(ctx, '/proc/modules'))?.split('\n').some(line => line.split(' ')[0] === name)) return true
+  const release = (await run(ctx, 'uname', ['-r'])).stdout.trim()
+  return Boolean((await readOrNull(ctx, `/lib/modules/${release}/modules.builtin`))?.includes(`/${name}.ko`))
+}
+
 async function apparmorRestricted(ctx) {
   return (await readOrNull(ctx, APPARMOR_RESTRICT_SYSCTL))?.trim() === '1'
 }
@@ -143,12 +225,20 @@ function profileStep(name, who, lines) {
   return { change: `lets ${who} create user namespaces (AppArmor)`, undo: `delete ${profileFile(name)}, then restart`, lines }
 }
 
-/** @param {'apt-get' | 'dnf'} manager @param {string} pkg @param {string[]} lines @returns {RootStep} */
-function packageStep(manager, pkg, lines) {
+/**
+ * Install one package with this host's package manager; null when Kovo does not know it.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {{ 'apt-get': string, dnf: string }} packages
+ * @param {(pkg: string, manager: string) => string} change the plain words the user reads (at most 80 characters)
+ * @returns {Promise<RootStep | null>}
+ */
+async function packageStep(ctx, packages, change) {
+  const manager = (await hasCommand(ctx, 'apt-get')) ? 'apt-get' : (await hasCommand(ctx, 'dnf')) ? 'dnf' : null
+  if (manager === null) return null
+  const pkg = packages[manager]
   return {
-    change: `installs the system package ${pkg} (newuidmap, newgidmap) with ${manager}`,
+    change: change(pkg, manager),
     undo: `run \`sudo ${manager} remove ${pkg}\` if nothing else needs it`,
-    lines,
+    lines: manager === 'apt-get' ? guardedAptInstall(pkg) : [`dnf install -y ${pkg}`],
   }
 }
 
@@ -237,6 +327,11 @@ export async function writeRootUninstall(ctx) {
   }
   for (const [, key] of SYSCTL_FIXES) {
     const file = sysctlFile(key)
+    if (!(await exists(ctx, file))) continue
+    leftovers.push(file)
+    lines.push(`rm -f ${file}`)
+  }
+  for (const file of FIREWALL_MODULES.map(moduleFile)) {
     if (!(await exists(ctx, file))) continue
     leftovers.push(file)
     lines.push(`rm -f ${file}`)

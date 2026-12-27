@@ -75,8 +75,15 @@ export async function run(ctx, cmd, args, env = ctx.env) {
   return ctx.exec(cmd, args, { env, timeoutMs: QUERY_TIMEOUT_MS })
 }
 
+/**
+ * `PATH` plus the system admin dirs, where iptables and nft live: a non-root user's PATH often lacks them.
+ * @param {RuntimeCtx} ctx @returns {string}
+ */
+export const systemPath = ctx => `${ctx.env.PATH || '/usr/bin:/bin'}:/usr/sbin:/sbin`
+
+/** Is `name` installed? Looks through {@link systemPath}, the same dirs Kovo's dockerd searches. */
 export async function hasCommand(ctx, name) {
-  return (await run(ctx, 'sh', ['-c', 'command -v "$1"', 'sh', name])).code === 0
+  return (await run(ctx, 'sh', ['-c', 'command -v "$1"', 'sh', name], { ...ctx.env, PATH: systemPath(ctx) })).code === 0
 }
 
 export async function identity(ctx) {
