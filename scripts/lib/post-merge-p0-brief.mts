@@ -17,6 +17,8 @@ import { p0IdOfBranch, p0Stream, p0WidenedStream } from './post-merge-p0-superse
 import {
   LEASE_WIDEN_PREFIX,
   p0CorpusPinPattern,
+  p0MutatorFamilyPattern,
+  p0MutatorTestPattern,
   p0PinSignaturePattern,
 } from './post-merge-review-p0.mts'
 import { generatedRawFactsLine, withGeneratedRawFactsLine } from './raw-facts-justification.mts'
@@ -242,8 +244,13 @@ export function buildP0Brief(
           'review is mandatory (rejecting negative-control case + Reviewed-by trailer); never skip it.',
           `Name the rejecting corpus pin \`${p0CorpusPinPattern(f.id)}\` (\`*\` = your case id prefix; the file name is`,
           'the case `id` plus `.json`) and its FP signature pin',
-          `\`${p0PinSignaturePattern(f.id)}\` (same file name, \`{ id, signature }\`): your lease holds only those two`,
-          'file-name patterns, not the whole directories.',
+          `\`${p0PinSignaturePattern(f.id)}\` (same file name, \`{ id, signature }\`): of the pin directories your lease holds`,
+          'only those two file-name patterns.',
+          'The fix must also teach the clean-twin fuzzer this false-positive class, or pre-enqueue refuses the branch: add a',
+          `mutator family \`${p0MutatorFamilyPattern(f.id)}\` (discovered by its file name; copy the`,
+          'shape of the newest `scripts/lib/clean-twin-mutators-r305-*.mts`) that turns a confirming case into the false-positive',
+          `shape, with a fast test \`${p0MutatorTestPattern(f.id)}\`. When a registered mutator or BMC family`,
+          'already covers the class, name it in a commit trailer instead: `Mutator-family: <name>` or `Bmc-family: <id>`.',
           '',
           ...KERNEL_PARITY_CASE_BRIEF_LINES,
         ]
