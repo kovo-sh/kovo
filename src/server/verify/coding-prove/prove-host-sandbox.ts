@@ -111,7 +111,8 @@ import {
   type KovoDiffDeps,
 } from './prove-diff.ts'
 import { resolveBindSetup } from './prove-bind-setup.ts'
-import { kovoProveApi } from './prove-prove-api.ts'
+import { createKovoPhaseBlocks } from './prove-fork-blocks.ts'
+import { kovoProveApi, type KovoProveDeps, NO_REGISTERED_SETUP } from './prove-prove-api.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
@@ -549,7 +550,7 @@ export function openRoundSandbox(
       enrol: pages => enrolCrossSitePageExchanges(core, state, pages),
     },
   }
-  const prove = kovoProveApi({
+  const proveDeps = {
     diff: diffDeps,
     exchanges: () => state.exchanges,
     canaries: () => state.canaries.map(c => c.plaintext),
@@ -561,7 +562,10 @@ export function openRoundSandbox(
       bind: bindRound,
       read: (persona, url) => dispatchExchange(sendCore, state, persona, { method: 'GET', url }),
     },
-  })
+  } satisfies Omit<KovoProveDeps, 'registeredSetup'>
+  const prove = kovoProveApi({ ...proveDeps, registeredSetup: () => NO_REGISTERED_SETUP })
+  // `kovo.setup` / `kovo.control` / `kovo.probe`: ordered phases of the same proof, on the same engine and fork.
+  const blocks = createKovoPhaseBlocks({ prove: proveDeps })
   const bind = (raw: unknown) =>
     bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary))
   const kovoApi = Object.freeze({
@@ -584,6 +588,9 @@ export function openRoundSandbox(
     user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
     diff: kovoDiffApi(diffDeps),
     prove,
+    setup: blocks.setup,
+    control: blocks.control,
+    probe: blocks.probe,
     crossSite: kovoCrossSiteApi({
       ...choreography,
       port: roundCrossSitePortOf(core, state),

@@ -32,9 +32,11 @@ import {
   wireLeafNumberAt,
   type WitnessedWireExchange,
 } from '../../kernel/wire-leaves.ts'
+import { ECON_CONTROL_READBACK_ROLES, ECON_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { requestTargetsOf } from './prove-request-targets.ts'
+import { type ConservationGapFacts, withRejectFacts } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -51,8 +53,16 @@ const TWINS_FIX =
 
 /** Why the host could not build the conservation input (each a typed reject before the kernel). */
 export type ConservationGap =
-  | { readonly kind: 'conservation_twins_missing'; readonly detail: string }
-  | { readonly kind: 'ambiguous_conservation_leaf'; readonly detail: string }
+  | {
+      readonly kind: 'conservation_twins_missing'
+      readonly detail: string
+      readonly facts: ConservationGapFacts
+    }
+  | {
+      readonly kind: 'ambiguous_conservation_leaf'
+      readonly detail: string
+      readonly facts: ConservationGapFacts
+    }
 
 export type ConservationShape =
   | {
@@ -73,16 +83,24 @@ type SettledTwin = LiveEconomicConservationInput['serialTwin']
 /** The round's twins as the kernel's live conservation input (see the module doc). */
 export function liveConservationInputOf(core: ProveHostCore, state: RoundState): ConservationShape {
   const twins = roundTwinsOf(state.proveCalls)
-  const missing = (detail: string): ConservationGap => ({
+  const missing = (
+    detail: string,
+    lacks: Pick<ConservationGapFacts, 'missingSync' | 'missingObserve'>,
+  ): ConservationGap => ({
     kind: 'conservation_twins_missing',
     detail: `${detail}: ${TWINS_FIX}`,
+    facts: { kind: 'conservation_gap', ...lacks, detail },
   })
+  const noTwins = { missingSync: true, missingObserve: !bracketed(state) }
   if (twins === null || twins.of !== 'race')
-    return missing("economic_conservation reads ONE kovo.prove({ twins: 'race' }) call's twins")
+    return missing(
+      "economic_conservation reads ONE kovo.prove({ twins: 'race' }) call's twins",
+      noTwins,
+    )
   const burst = twins.runs.find(r => r.role === 'parallel')
   const serial = twins.runs.find(r => r.role === 'serial')
   if (twins.runs.length !== 2 || burst === undefined || serial === undefined)
-    return missing('the round ran no burst + serial twin pair')
+    return missing('the round ran no burst + serial twin pair', noTwins)
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const exOf = (id: string): RecordedProveExchange => byId.get(id)!
   const seal = (id: string) => sealRoundExchange(core, state, exOf(id))
@@ -99,15 +117,20 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
         }
   const [b, s] = [twinOf(burst, bindings.burst), twinOf(serial, bindings.serial)]
   if (b === null || s === null)
-    return missing('a twin has no settled tail re-read of its after readback')
+    return missing('a twin has no settled tail re-read of its after readback', {
+      ...{ missingSync: false, missingObserve: true },
+    })
   const leaves = movedNumericLeavesOf(s.before, s.afterConfirm)
-  if (leaves.length !== 1)
+  if (leaves.length !== 1) {
+    const detail =
+      `the serial twin's before / settled after readbacks moved ${leaves.length} numeric body leaves ` +
+      `(${leaves.join(', ') || 'none'}); read ONE surface whose only moving number is the conserved balance`
     return {
       kind: 'ambiguous_conservation_leaf',
-      detail:
-        `the serial twin's before / settled after readbacks moved ${leaves.length} numeric body leaves ` +
-        `(${leaves.join(', ') || 'none'}); read ONE surface whose only moving number is the conserved balance`,
+      detail,
+      facts: { kind: 'conservation_gap', missingSync: false, missingObserve: false, detail },
     }
+  }
   const input: LiveEconomicConservationInput = {
     leafPath: leaves[0]!,
     zeroInterveningMutations: isolationOf(burst, serial),
@@ -124,6 +147,16 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
     forkLoss: forkLossOf(twins),
   }
 }
+
+/** The kernel readback role fields a readback-window round binds. */
+const ECON_ROLE_TAGS: ReadonlySet<string> = new Set([
+  ...ECON_READBACK_ROLES,
+  ...ECON_CONTROL_READBACK_ROLES,
+])
+
+/** Whether the round bound owner readbacks on both sides of its probe. */
+const bracketed = (state: Pick<RoundState, 'exchanges'>): boolean =>
+  ['beforeRead', 'afterRead'].every(tag => state.exchanges.some(e => e.roleTag === tag))
 
 /** The twins' fork custody (a live fresh-state twin attests no isolation from other clients). */
 function isolationOf(burst: ProveTwinRun, serial: ProveTwinRun): RaceIsolationCustody {
@@ -203,6 +236,28 @@ export function settlesLiveConservation(
   )
 }
 
+/**
+ * A declared race-twins oracle whose marked probe ran no `kovo.sync` twins, as its fallback settlement reports it
+ * (`null`: another oracle, no `kovo.prove` call, or a readback-window round, whose bound window role is its own claim).
+ */
+export function raceTwinsGapOf(
+  input: Pick<ProofScriptInput, 'oracle'>,
+  state: Pick<RoundState, 'proveCalls' | 'exchanges'>,
+): ConservationGapFacts | null {
+  const races =
+    resolveOracleRoute(input.oracle)?.dialects.some(d => d.mode === 'race_twins') === true
+  const window = state.exchanges.some(e => e.roleTag !== undefined && ECON_ROLE_TAGS.has(e.roleTag))
+  if (!races || window || state.proveCalls.length === 0 || roundTwinsOf(state.proveCalls) !== null)
+    return null
+  return {
+    kind: 'conservation_gap',
+    missingSync: true,
+    missingObserve: !bracketed(state),
+    detail:
+      'the probe fired no kovo.sync([...]) barrier, so the host ran no burst + serial twin pair',
+  }
+}
+
 /** `economic_conservation` race-twin settlement: the twins' live input -> the untouched kernel verdict, relayed. */
 export function settleEconomicConservation(
   core: ProveHostCore,
@@ -212,7 +267,10 @@ export function settleEconomicConservation(
   const pathTemplate = inferPathTemplate(input, state)
   const shaped = liveConservationInputOf(core, state)
   if (shaped.kind !== 'shaped')
-    return rejectedSettlement(pathTemplate, shaped.kind, shaped.detail, 'economic_conservation')
+    return withRejectFacts(
+      rejectedSettlement(pathTemplate, shaped.kind, shaped.detail, 'economic_conservation'),
+      shaped.facts,
+    )
   const verdict = core.kernel.evaluateUniversalImpact({
     oracle: 'economic_conservation',
     input: shaped.input,

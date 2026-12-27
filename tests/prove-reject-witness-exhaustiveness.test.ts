@@ -39,6 +39,10 @@ const KINDS = {
   stored_render_gap: true,
   stored_twin_parity_drift: true,
   false_arm_response: true,
+  slot_variance_gap: true,
+  clean_twin_fired_gap: true,
+  math_challenge_gap: true,
+  conservation_gap: true,
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
 const ALL_ROUND_REJECT_KINDS = Object.keys(KINDS) as RoundRejectKind[]
@@ -152,6 +156,28 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         kind,
         arms: [{ step: 4, exchangeId: 'hx-4', status: 422, outcome: 'refused', body: 'T-body' }],
       }
+    case 'slot_variance_gap':
+      return {
+        kind,
+        field: 'T-field',
+        controlValue: 'T-control',
+        probeValue: 'T-probe',
+        controlSeq: 1,
+        probeSeq: 2,
+        fields: ['T-field'],
+      }
+    case 'clean_twin_fired_gap':
+      return {
+        kind,
+        controlUrl: 'T-origin/items/1',
+        controlSeq: 2,
+        afterWrite: true,
+        sameRecord: true,
+      }
+    case 'math_challenge_gap':
+      return { kind, minted: true, sent: false }
+    case 'conservation_gap':
+      return { kind, missingSync: true, missingObserve: false, detail: 'T-detail' }
     case 'unwitnessed':
       return { kind }
     default:
@@ -176,8 +202,8 @@ const roleGap: RolePremiseGapFacts = {
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
 
 describe('RoundRejectFacts: closed, exhaustive', () => {
-  it('the closed union has exactly 19 arms, each sampled by an exhaustive switch', () => {
-    assert.equal(ALL_ROUND_REJECT_KINDS.length, 19)
+  it('the closed union has exactly 23 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 23)
     for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
   })
 

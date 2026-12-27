@@ -30,6 +30,7 @@ import {
 } from '../../prove-round-state.ts'
 import {
   type StoredRenderGapFacts,
+  type SlotVarianceGapFacts,
   type StoredRenderMissingArm,
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
@@ -125,14 +126,22 @@ export function computeExprRoundOf({ state, input }: ProjectorSettlementContext)
   if (first === undefined)
     return {
       kind: 'gap',
-      result: rejectedSettlement(
-        pathTemplate,
-        'missing_host_math_challenge',
-        'Mint arithmetic challenges via kovo.mint("mathChallenge") so the host owns the factors.',
-      ),
+      result: mathChallengeGap(pathTemplate, state.mathChallenges.length > 0),
     }
   const path = normalizePathTemplate(first.ex.path)
   return { kind: 'same_exchange', path, vulnClass, first, second }
+}
+
+/** No recorded request carries a host expression: the script never minted one, or minted it and never sent `m.expr`. */
+function mathChallengeGap(path: string | undefined, minted: boolean): RoundExecutionResult {
+  const hint = minted
+    ? 'kovo.mint("mathChallenge") ran, but no recorded request carries m.expr: send it as the probe\'s slot value.'
+    : 'Mint arithmetic challenges via kovo.mint("mathChallenge") so the host owns the factors.'
+  return withRejectFacts(rejectedSettlement(path, 'missing_host_math_challenge', hint), {
+    kind: 'math_challenge_gap',
+    minted,
+    sent: false,
+  })
 }
 
 /**
@@ -286,6 +295,47 @@ function sealedRoundNotes(
   return notes
 }
 
+/**
+ * The request leaves the control and the probe's challenge disagree on outside the slot (`null`: none), read off the
+ * sealed round's own decode, so the diff names exactly what the kernel's same-slot invariance compared.
+ */
+function slotVarianceOf(
+  { ledger, slot }: AlgebraicEvalRound,
+  control: RecordedRoundExchange,
+  probe: RecordedRoundExchange,
+): SlotVarianceGapFacts | null {
+  const leavesOf = (ex: RecordedRoundExchange): ReadonlyMap<string, string> | null => {
+    const request = ledger.find(a => a.exchangeId === ex.exchangeId)?.request
+    if (request?.kind !== 'decoded') return null
+    const values = Map.groupBy(
+      request.leaves.filter(l => l.path !== slot),
+      l => l.path,
+    )
+    return new Map([
+      ['method', request.route],
+      ...[...values].map(([path, ls]) => [path, ls.map(l => l.value).join(', ')] as const),
+    ])
+  }
+  const [c, p] = [leavesOf(control), leavesOf(probe)]
+  if (c === null || p === null) return null
+  const differing = [...new Set([...c.keys(), ...p.keys()])].filter(f => c.get(f) !== p.get(f))
+  const [field] = differing
+  if (field === undefined) return null
+  return {
+    kind: 'slot_variance_gap',
+    field,
+    controlValue: c.get(field) ?? null,
+    probeValue: p.get(field) ?? null,
+    controlSeq: control.seq,
+    probeSeq: probe.seq,
+    fields: differing,
+  }
+}
+
+/** The request arm of a delivery: the store of a stored one. */
+const requestOf = (d: HostEvalDelivery): RecordedRoundExchange =>
+  d.kind === 'stored' ? d.store : d.arm
+
 export const settle: ProjectorSettle<ComputeExprEvidence> = ctx => {
   const { prepared: replay } = ctx
   if (replay.kind === 'gap') {
@@ -354,7 +404,10 @@ function settleTwinned(
     actorPrivilege: actorBoundary.actorPrivilege,
     exchangeIds: round.ledger.map(a => a.exchangeId),
   }
-  return relayCustodyOutcome(out, path, receipt, hint)
+  return withRejectFacts(
+    relayCustodyOutcome(out, path, receipt, hint),
+    slotVarianceOf(round, requestOf(control), requestOf(last.delivery)),
+  )
 }
 
 /** A stored step's render series: its settled (last) read and how many reads the series took. */

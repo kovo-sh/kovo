@@ -10,7 +10,8 @@
  */
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { assertNever } from '../../../../run-status.ts'
-import { settleEconomicConservation } from '../../prove-conservation-producer.ts'
+import { raceTwinsGapOf, settleEconomicConservation } from '../../prove-conservation-producer.ts'
+import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import type { ProveOobRoundAttestation } from '../../oob/custody-session.ts'
 import {
   settleCrossSiteRound,
@@ -53,7 +54,10 @@ export const settle: ProjectorSettle<TerminalEvidence> = ({
     case 'live_conservation':
       return settleEconomicConservation(core, state, input)
     case 'oob_attestation':
-      return settleFallback(core, envelope, input, prepared.attestation)
+      return withRejectFacts(
+        settleFallback(core, envelope, input, prepared.attestation),
+        raceTwinsGapOf(input, state),
+      )
     default:
       return assertNever(prepared, 'TerminalEvidence')
   }

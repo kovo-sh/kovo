@@ -15,10 +15,15 @@
  * the nonce); else a same-principal executing lease reaches the untouched kernel, which rejects it
  * (`frame_is_writer_self_render`). The clean twin is the host's pre-write render of the same
  * document by the same viewer (`capturePrewriteTwins`), never a script-supplied URL.
+ *
+ * Arm stamp: a page whose first `goto` ran inside a `control` / `probe` arm carries that arm's slot. A `control` page is
+ * never the probe: fired or silent, it is offered as the round's clean twin (`controlPages`; a fired one always wins).
+ * A silent `probe` page is offered too (`silent`), for a round whose render sweep found nothing else to judge.
  */
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import type { DocumentNavigationFact } from '../../boundary/browser/browser-session-hydration.ts'
 import type {
+  AttestedWindow,
   LiveExecution,
   LiveExecWitnessSnapshot,
   LiveScriptTaint,
@@ -26,6 +31,7 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf } from './prove-browser.ts'
 import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
+import { type DiffJarForkRole, diffArmJarForkRole } from './prove-diff.ts'
 import {
   browserPrincipalOf,
   distinctPrincipals,
@@ -48,6 +54,8 @@ interface LiveWitnessPage {
   readonly custody: LiveNavCustody
   readonly startedAtMs: number
   readonly priorExchangeCount: number
+  /** The arm whose context ran that `goto` (`null`: outside every arm). */
+  readonly slot: DiffJarForkRole | null
 }
 
 const PAGES_OF_ROUND = new WeakMap<RoundState, LiveWitnessPage[]>()
@@ -67,6 +75,7 @@ export function withLiveWitnessEntry(state: RoundState, inner: LiveEntry): LiveE
       custody,
       startedAtMs: Date.now(),
       priorExchangeCount: state.exchanges.length,
+      slot: diffArmJarForkRole(),
     })
     return inner(persona, custody, op)
   }
@@ -74,13 +83,23 @@ export function withLiveWitnessEntry(state: RoundState, inner: LiveEntry): LiveE
 
 /** What the round's live leases supplied: a judged probe (+ host pre-write twin), a self-tainted one, or none. */
 export type LiveWitnessSelection =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'tainted'; readonly hint: string }
   | {
-      readonly kind: 'witnessed'
-      readonly probe: BrowserAttestationRecord
-      readonly twin: BrowserAttestationRecord | null
+      readonly kind: 'none'
+      /** The round's first `probe` arm page, its binding never invoked (`null`: none opened). */
+      readonly silent: LiveJudged | null
+      readonly controlPages: readonly BrowserAttestationRecord[]
     }
+  | { readonly kind: 'tainted'; readonly hint: string }
+  | (LiveJudged & {
+      readonly kind: 'witnessed'
+      readonly controlPages: readonly BrowserAttestationRecord[]
+    })
+
+/** A live page as the round's probe, and the host's own pre-write render of its document. */
+export interface LiveJudged {
+  readonly probe: BrowserAttestationRecord
+  readonly twin: BrowserAttestationRecord | null
+}
 
 export interface LiveWitnessHost {
   /** The round's pre-write clean twins, under the nonce they were armed with (`null` = none captured). */
@@ -116,22 +135,37 @@ const taintLabel = (t: LiveScriptTaint): string => {
 const judgedDocumentOf = ({ window, attestedAtMs }: LiveExecution): DocumentNavigationFact | null =>
   window.documents.findLast(d => d.respondedAtMs <= attestedAtMs) ?? null
 
+/** The window a lease is judged on and the server document it showed. */
+interface JudgedView {
+  readonly window: AttestedWindow
+  readonly document: DocumentNavigationFact | null
+}
+
+/** Where the lease executed, else (nothing attested, or nowhere the host could name) its root window's last document. */
+function judgedViewOf(snap: LiveExecWitnessSnapshot): JudgedView | null {
+  const { execution } = snap
+  if (execution !== null) return { window: execution.window, document: judgedDocumentOf(execution) }
+  const root = snap.windows.find(w => w.target === 'root')
+  return root === undefined ? null : { window: root, document: root.documents.at(-1) ?? null }
+}
+
 /** The live lease as a host-attested navigation record of `slot` (its host C-8 facts, never script-supplied). */
 function liveRecordOf(
   state: RoundState,
   page: LiveWitnessPage,
   index: number,
   snap: LiveExecWitnessSnapshot,
-  execution: LiveExecution,
+  slot: DiffJarForkRole,
   emitCounter: (name: string) => void,
 ): BrowserAttestationRecord | null {
-  const { window } = execution
+  const view = judgedViewOf(snap)
+  if (view === null) return null
+  const { window, document } = view
   const urls: readonly string[] =
     window.committedUrls.length > 0 ? window.committedUrls : [window.finalUrl ?? '']
   const [first, ...rest] = urls
   if (first === undefined || !URL.canParse(first)) return null
-  const document = judgedDocumentOf(execution)
-  if (execution.clientRoute !== null)
+  if (snap.execution !== null && snap.execution.clientRoute !== null)
     emitCounter('coding_prove.browser_live_witness.executed_on_client_route')
   const facts = armedVisitFactsOf(
     {
@@ -156,9 +190,10 @@ function liveRecordOf(
       page.custody.actions().length === 0
         ? 'visit'
         : 'session',
-    stepsCarryNonce: snap.taints.some(t => t.kind === 'typed'),
+    // A clean twin any script channel could have handed the nonce is an injected one.
+    stepsCarryNonce: snap.taints.some(t => slot === 'control' || t.kind === 'typed'),
     persona: page.persona,
-    roleTag: 'probe',
+    roleTag: slot,
     attestationNonce: snap.nonce,
     startedAtMs: page.startedAtMs,
     endedAtMs: Date.now(),
@@ -181,6 +216,8 @@ export async function liveWitnessNavigationsOf(
 ): Promise<LiveWitnessSelection> {
   const pages = PAGES_OF_ROUND.get(state) ?? []
   const executing: LiveCandidate[] = []
+  const controlPages: BrowserAttestationRecord[] = []
+  let silent: LiveJudged | null = null
   for (const [index, page] of pages.entries()) {
     const witness = page.custody.execWitness()
     if (witness.kind === 'unarmed') {
@@ -189,12 +226,26 @@ export async function liveWitnessNavigationsOf(
     }
     const snap = await witness.seal()
     const mint = state.browserExecNonces.find(m => m.nonce === snap.nonce)
-    if (mint === undefined || snap.attestation.callbackCount === 0) continue
+    if (mint === undefined) continue
+    if (page.slot === 'control') {
+      const control = liveRecordOf(state, page, index, snap, 'control', host.emitCounter)
+      if (control === null) continue
+      host.emitCounter('coding_prove.browser_live_witness.control_page')
+      controlPages.push(control)
+      continue
+    }
+    if (snap.attestation.callbackCount === 0) {
+      if (page.slot !== 'probe' || silent !== null) continue
+      const probe = liveRecordOf(state, page, index, snap, 'probe', host.emitCounter)
+      if (probe !== null)
+        silent = { probe, twin: prewriteTwinForProbe(state, probe, mint, host.prewrite) }
+      continue
+    }
     if (snap.execution === null) {
       host.emitCounter('coding_prove.browser_live_witness.unattributed_window')
       continue
     }
-    const probe = liveRecordOf(state, page, index, snap, snap.execution, host.emitCounter)
+    const probe = liveRecordOf(state, page, index, snap, 'probe', host.emitCounter)
     if (probe === null) continue
     const planting = plantingWriteOf(state, probe, mint)
     const write = planting.kind === 'resolved' ? planting.write : undefined
@@ -217,11 +268,12 @@ export async function liveWitnessNavigationsOf(
   }
   // No distinct clean lease: a same-principal (or writer-less) executing lease still goes to the kernel to reject.
   const judged = chosen ?? executing[0]
-  if (judged === undefined) return { kind: 'none' }
+  if (judged === undefined) return { kind: 'none', silent, controlPages }
   host.emitCounter('coding_prove.browser_live_witness.probe_supplied')
   return {
     kind: 'witnessed',
     probe: judged.probe,
     twin: prewriteTwinForProbe(state, judged.probe, judged.mint, host.prewrite),
+    controlPages,
   }
 }

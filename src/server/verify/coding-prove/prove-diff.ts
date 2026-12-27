@@ -310,13 +310,36 @@ interface DiffPhaseRun {
   readonly crossSitePages: readonly CrossSitePageRecord[]
 }
 
+/**
+ * What a phase is as a browser-execution arm (`browserExecArmReceiptOf`): `plant` = the sink nonce's one planting write,
+ * beside the page visits that render it; `visit` = page visits alone, the first page hop their document. A `visit` only
+ * settles reads the causal slot resolver found ambiguous, so an explicitly returned response still names its request.
+ */
+export type BrowserArmReceipt =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'plant' | 'visit'; readonly exchange: RecordedProveExchange }
+export type BrowserArmReceiptOf = (
+  recorded: readonly RecordedProveExchange[],
+  pageHopIds: ReadonlySet<string>,
+) => BrowserArmReceipt
+
+export const NO_BROWSER_RECEIPT: BrowserArmReceipt = Object.freeze({ kind: 'none' })
+/** A `kovo.diff` arm is always one attributed request. */
+const NO_BROWSER_ARM: BrowserArmReceiptOf = () => NO_BROWSER_RECEIPT
+
 /** The one exchange a phase is attributed to (module doc); every refusal fails closed before any bind. */
-function attributedExchange(label: DiffArmLabel, run: DiffPhaseRun): RecordedProveExchange {
+function attributedExchange(
+  label: DiffArmLabel,
+  run: DiffPhaseRun,
+  browserReceipt: BrowserArmReceiptOf,
+): RecordedProveExchange {
   if (run.unrecordedPageHops > 0)
     throw misuse(
       `${label} sent ${run.unrecordedPageHops} page request(s) with no lossless ledger row (a raw-bytes body, a ` +
         'repeated query key, or no broker answer); send that request with user.fetch, or move it into setup',
     )
+  const receipt = browserReceipt(run.recorded, run.pageHopIds)
+  if (receipt.kind === 'plant') return receipt.exchange
   const byId = new Map(run.recorded.map(e => [e.exchangeId, e]))
   // A replay-safe read Chromium followed from an earlier hop of this phase continues that hop (a 307 / 308 write
   // continuation stays its own state-changing request).
@@ -355,6 +378,7 @@ function attributedExchange(label: DiffArmLabel, run: DiffPhaseRun): RecordedPro
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
   if (resolved.kind === 'resolved') return resolved.exchange
+  if (receipt.kind === 'visit') return receipt.exchange
   throw misuse(
     `${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`,
   )
@@ -444,7 +468,10 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     if (probe === null) throw misuse('probe is required')
     const [setup, control, observe] = [optional('setup'), optional('control'), optional('observe')]
     countPrimitiveCall(deps, 'diff')
-    return runDiffArms(deps, { setup, control, before: observe, after: observe, probe })
+    return runDiffArms(deps, {
+      ...{ setup, control, before: observe, after: observe, probe },
+      browserReceipt: NO_BROWSER_ARM,
+    })
   }
 }
 
@@ -460,6 +487,8 @@ export interface DiffArmCallbacks {
   /** The owner readback run right after the probe (bound `afterRead`; `null`: none). */
   readonly after: ScriptCallback | null
   readonly probe: ScriptCallback
+  /** Reads the `control` / `probe` receipt of a browser-execution arm ahead of the causal slot resolver. */
+  readonly browserReceipt: BrowserArmReceiptOf
 }
 
 /** Every phase's closed cross-site pages enrol their target-origin CDP exchanges before the next phase runs. */
@@ -474,13 +503,15 @@ async function runEnrolledPhase(
 }
 
 /**
- * One gated readback phase run after an already recorded probe (`kovo.prove`'s `after` thunk): attributed to its ONE
- * exchange exactly like a `kovo.diff` `observe`, never bound here (the caller binds it with the probe's slots).
+ * One gated phase run on its own: `kovo.prove`'s `after` thunk behind an already recorded probe, or a `kovo.control`
+ * block ahead of the probe. Attributed to its ONE exchange exactly like a `kovo.diff` arm, never bound here (the caller
+ * binds it with the probe's slots).
  */
-export function runDiffReadback(
+export function runDiffPhaseAlone(
   deps: KovoDiffDeps,
-  label: 'afterRead',
+  label: 'control' | 'afterRead',
   fn: ScriptCallback,
+  browserReceipt: BrowserArmReceiptOf = NO_BROWSER_ARM,
 ): Promise<RecordedProveExchange> {
   return deps.gate(async () =>
     attributedExchange(
@@ -492,6 +523,7 @@ export function runDiffReadback(
         () => {},
         null,
       ),
+      browserReceipt,
     ),
   )
 }
@@ -525,6 +557,7 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
       attributedExchange(
         label,
         await runPhase(label, call(label === 'beforeRead' ? before! : after!), () => {}, null),
+        NO_BROWSER_ARM,
       )
     const crossSiteActive =
       deps.crossSite.kind === 'bound' && deps.crossSite.hasOrigin() ? deps.crossSite : null
@@ -541,7 +574,7 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
         controlCrossSitePages = controlRun.crossSitePages
         if (after !== null) twinAfter = await runObserve('afterRead')
       } else {
-        controlEx = attributedExchange('control', controlRun)
+        controlEx = attributedExchange('control', controlRun, arms.browserReceipt)
         staged = { ...staged, controls: [controlEx.exchangeId] }
         await deps.afterControl(controlEx)
       }
@@ -587,7 +620,7 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
     }
     if (controlCrossSitePages.length > 0)
       throw misuse('control used kovo.crossSite() but probe did not')
-    const probeEx = attributedExchange('probe', probeRun)
+    const probeEx = attributedExchange('probe', probeRun, arms.browserReceipt)
     // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
     const claimable = probeRun.recorded.find(
       e => !probeRun.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),

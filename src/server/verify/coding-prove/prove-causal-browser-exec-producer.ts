@@ -26,6 +26,7 @@ import type {
 } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest, CausalProofFacadeResult } from '../../kernel/index.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   type CausalArming,
@@ -34,10 +35,12 @@ import {
   unarmed,
 } from './causal/producer-kit.ts'
 import { hostMsLedger } from './prove-causal-blind-exec-producer.ts'
+import { type BrowserArmReceiptOf, NO_BROWSER_RECEIPT } from './prove-diff.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { projectKernelExchange } from './prove-prior-run-grants.ts'
+import { type CleanTwinFiredGapFacts, withRejectFacts } from './prove-reject-facts-types.ts'
 import type {
   BrowserAttestationRecord,
   RoundExecutionResult,
@@ -236,6 +239,58 @@ export function buildBrowserExecCausalRequest(
   }
 }
 
+/**
+ * The receipt of a round's browser-execution arms (`none`: the round minted no sink nonce, or the arm sent anything
+ * else). The nonce's ONE planting write, beside page reads that render it, is the arm's request; page visits alone are
+ * their first page hop, the document. Any second write or script read stays with the causal slot resolver.
+ */
+export function browserExecArmReceiptOf(
+  state: Pick<RoundState, 'browserExecNonces'>,
+): BrowserArmReceiptOf {
+  return (recorded, pageHopIds) => {
+    const nonces = new Set(state.browserExecNonces.map(m => m.handle))
+    if (nonces.size === 0) return NO_BROWSER_RECEIPT
+    const rest = recorded.filter(
+      e => !pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
+    )
+    const [write, ...others] = rest
+    if (write === undefined) {
+      const [exchange] = recorded
+      return exchange === undefined ? NO_BROWSER_RECEIPT : { kind: 'visit', exchange }
+    }
+    const plants =
+      others.length === 0 &&
+      !isReplaySafeReadMethod(write.method) &&
+      write.usedHandles.some(h => nonces.has(h))
+    return plants ? { kind: 'plant', exchange: write } : NO_BROWSER_RECEIPT
+  }
+}
+
+/**
+ * Host facts of a clean twin whose binding fired: the control's sealed document load, whether it followed the planting
+ * write, and whether it loaded the probe's own document. `null`: the twin stayed silent (or its load was never sealed).
+ */
+export function cleanTwinFiredGapOf(
+  round: Pick<BrowserExecCausalHostRound, 'probe' | 'twin' | 'write' | 'ledger'>,
+): CleanTwinFiredGapFacts | null {
+  const { probe, twin, write, ledger } = round
+  if (twin === null || twin.attestation.callbackCount === 0) return null
+  const rowOf = (id: string | null) => ledger.find(r => r.exchangeId === id)
+  const urlOf = (r: RawFactExchangeInput | undefined) =>
+    r === undefined ? null : `${r.origin ?? ''}${r.pathAndQuery ?? r.route ?? ''}`
+  const [control, probed] = [rowOf(twin.frameLoad), rowOf(probe.frameLoad)]
+  const controlUrl = urlOf(control)
+  if (control === undefined || controlUrl === null) return null
+  const planted = rowOf(write?.exchangeId ?? null)
+  return {
+    kind: 'clean_twin_fired_gap',
+    controlUrl,
+    controlSeq: control.seq,
+    afterWrite: planted !== undefined && planted.seq < control.seq,
+    sameRecord: controlUrl === urlOf(probed),
+  }
+}
+
 /** The sealed exchange id of a recorded navigation's WireTap top-level document load (`null`: none recorded). */
 export const sealedDocumentLoadOf = (rec: BrowserAttestationRecord): string | null =>
   rec.documentLoad?.hops.at(-1)?.exchangeId ?? null
@@ -296,6 +351,8 @@ export type SealedBrowserExecRound =
       readonly receipt: Readonly<Record<string, unknown>>
       /** Raw host facts for a kernel reason (`null`: none). */
       readonly reasonFacts: (reason: string) => string | null
+      /** The clean twin that fired ({@link cleanTwinFiredGapOf}); `null`: it stayed silent. */
+      readonly twinFired: CleanTwinFiredGapFacts | null
     }
 
 /** Settle a sealed round (pure): its pre-kernel result, or the kernel's evaluation of its request relayed verbatim. */
@@ -307,11 +364,14 @@ export function settleSealedBrowserExec(
     case 'settled':
       return sealed.result
     case 'armed':
-      return relayBrowserExecCausal(
-        evaluate(sealed.request),
-        sealed.path,
-        sealed.receipt,
-        sealed.reasonFacts,
+      return withRejectFacts(
+        relayBrowserExecCausal(
+          evaluate(sealed.request),
+          sealed.path,
+          sealed.receipt,
+          sealed.reasonFacts,
+        ),
+        sealed.twinFired,
       )
     default:
       return assertNever(sealed)

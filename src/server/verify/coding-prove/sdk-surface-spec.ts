@@ -28,7 +28,7 @@ import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
 import { FORK_MEMBER } from './sdk-fork-spec.ts'
-import { PROVE_MEMBER } from './sdk-prove-spec.ts'
+import { PHASE_BLOCK_MEMBERS, PROVE_MEMBER } from './sdk-prove-spec.ts'
 import { renderSupportDeclarations } from './sdk-support-declarations.ts'
 import {
   unionOf,
@@ -415,6 +415,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
   ),
   prove: PROVE_MEMBER,
+  ...PHASE_BLOCK_MEMBERS,
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',

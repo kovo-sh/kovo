@@ -362,6 +362,54 @@ export interface FalseArmResponseFacts {
   readonly arms: readonly FalseArmResponse[]
 }
 
+/** One request leaf the control and the probe disagree on outside the judged slot (`null`: that request lacks it). */
+export interface SlotVarianceLeaf {
+  /** Canonical leaf path (`json:$.name`, `form:name`, `query:q`, `path:1`) or `method`. */
+  readonly field: string
+  readonly controlValue: string | null
+  readonly probeValue: string | null
+}
+
+/**
+ * A `compute_expr` control and probe whose requests differ outside the expression's slot, so the judged differential is
+ * not one variable: the first differing leaf, both values as sent, and every differing leaf's path.
+ */
+export interface SlotVarianceGapFacts extends SlotVarianceLeaf {
+  readonly kind: 'slot_variance_gap'
+  readonly controlSeq: number
+  readonly probeSeq: number
+  readonly fields: readonly string[]
+}
+
+/** A browser clean twin that executed the armed nonce itself: which control navigation fired, and what it loaded. */
+export interface CleanTwinFiredGapFacts {
+  readonly kind: 'clean_twin_fired_gap'
+  /** Origin + path of the control navigation's sealed document load. */
+  readonly controlUrl: string
+  readonly controlSeq: number
+  /** The control loaded its page after the write that planted the nonce. */
+  readonly afterWrite: boolean
+  /** The control and the probe loaded the same document URL. */
+  readonly sameRecord: boolean
+}
+
+/** A `compute_expr` round whose recorded requests carry no host expression: was one minted, was one sent. */
+export interface MathChallengeGapFacts {
+  readonly kind: 'math_challenge_gap'
+  readonly minted: boolean
+  readonly sent: boolean
+}
+
+/** What an `economic_conservation` round lacks to be judged as race twins. */
+export interface ConservationGapFacts {
+  readonly kind: 'conservation_gap'
+  /** No `kovo.sync` barrier ran as host twins. */
+  readonly missingSync: boolean
+  /** No readback brackets the twins' balance. */
+  readonly missingObserve: boolean
+  readonly detail: string
+}
+
 /** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
 interface UnwitnessedFacts {
   readonly kind: 'unwitnessed'
@@ -387,6 +435,10 @@ export type RoundRejectFacts =
   | StoredRenderGapFacts
   | StoredTwinParityDrift
   | FalseArmResponseFacts
+  | SlotVarianceGapFacts
+  | CleanTwinFiredGapFacts
+  | MathChallengeGapFacts
+  | ConservationGapFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']
@@ -471,6 +523,19 @@ export function rejectFactsWithLeaves(
       return { ...facts, arms: facts.arms.map(a => ({ ...a, body: leaf(a.body) })) }
     case 'field_scope_claim_gap':
       return { ...facts, contentType: facts.contentType === null ? null : leaf(facts.contentType) }
+    case 'slot_variance_gap':
+      return {
+        ...facts,
+        field: leaf(facts.field),
+        controlValue: facts.controlValue === null ? null : leaf(facts.controlValue),
+        probeValue: facts.probeValue === null ? null : leaf(facts.probeValue),
+        fields: facts.fields.map(leaf),
+      }
+    case 'clean_twin_fired_gap':
+      return { ...facts, controlUrl: leaf(facts.controlUrl) }
+    case 'conservation_gap':
+      return { ...facts, detail: leaf(facts.detail) }
+    case 'math_challenge_gap':
     case 'tenancy_topology_gap':
     case 'grant_veto':
     case 'role_slot_gap':

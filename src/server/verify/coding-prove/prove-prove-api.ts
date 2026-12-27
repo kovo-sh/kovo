@@ -40,10 +40,11 @@
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   runDiffArms,
-  runDiffReadback,
+  runDiffPhaseAlone,
   type DiffCallRecord,
   type KovoDiffDeps,
 } from './prove-diff.ts'
+import { browserExecArmReceiptOf } from './prove-causal-browser-exec-producer.ts'
 import { exchangeIdOf, indexOfRecorded } from './prove-explicit-bindings.ts'
 import {
   countPrimitiveCall,
@@ -70,7 +71,7 @@ import {
   type TwinReadbacks,
 } from './prove-twin-race.ts'
 import { raceProbeMisuse, watchRaceProbe } from './prove-race-probe.ts'
-import { scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
+import { type ScriptRunMark, scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
 
 const PROVE_USAGE =
   'await kovo.prove({ probe: () => alice.fetch(url, init) | probeResponse, control?: () => owner.fetch(url, init) ' +
@@ -100,7 +101,16 @@ export interface KovoProveDeps {
   readonly record: (call: ProveCallRecord) => void
   /** The round's host twin custody ports (a `twins` call runs `prove-twin-race.ts` `runTwinProve` over them). */
   readonly twins: TwinProveDeps
+  /** The `kovo.setup` block a race re-runs once per twin (`none`: the call's own `setup` thunk is the only one). */
+  readonly registeredSetup: () => RegisteredSetup
 }
+
+/** A setup block that already ran, and the round as it stood before it ran (each race twin starts from there). */
+export type RegisteredSetup =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'block'; readonly fn: ScriptCallback; readonly mark: ScriptRunMark }
+
+export const NO_REGISTERED_SETUP: RegisteredSetup = Object.freeze({ kind: 'none' })
 
 const NO_TWINS: ProveCallRecord['twins'] = Object.freeze({ kind: 'none' })
 
@@ -176,7 +186,10 @@ function raceProbeOptionsOf(arms: {
       'setup must be a thunk: the host re-runs it so the burst twin and the serial twin each start from their own ' +
         'fresh state (a recorded setup response is one shared state)',
     )
-  if (control !== null) throw raceProbeMisuse('drop control: the serial twin is the control')
+  if (control !== null)
+    throw raceProbeMisuse(
+      '`kovo.sync` runs a serial replay fork as control automatically — omit `kovo.control` (drop control)',
+    )
   const readbacks = (): TwinReadbacks => {
     if (observe !== null) return { kind: 'script', before: observe, after: observe }
     if (before === null && after === null) return { kind: 'host' }
@@ -281,7 +294,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
           ? null
           : after.kind === 'recorded'
             ? after.ex
-            : await runDiffReadback(deps.diff, 'afterRead', after.fn)
+            : await runDiffPhaseAlone(deps.diff, 'afterRead', after.fn)
       const beforeId = recordedId(before)
       deps.diff.bind({
         single: {
@@ -338,7 +351,20 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     const thunkOf = (a: ProveArm | null): ScriptCallback | null =>
       a?.kind === 'thunk' ? a.fn : null
     const readback = observe === undefined ? null : (observe as ScriptCallback)
-    const mark = scriptRunMarkOf(deps.twins.core, deps.twins.state)
+    const block = deps.registeredSetup()
+    const here = scriptRunMarkOf(deps.twins.core, deps.twins.state)
+    // A twin re-running a setup block starts before it ran: its own params go, the call's static ones stay.
+    const kept = params.kind === 'static' ? Object.keys(Object(params.value)) : []
+    const mark: ScriptRunMark =
+      block.kind === 'none'
+        ? here
+        : {
+            signIns: block.mark.signIns,
+            params: new Map([
+              ...block.mark.params,
+              ...[...here.params].filter(([key]) => kept.includes(key)),
+            ]),
+          }
     const watched = await watchRaceProbe(() =>
       runDiffArms(
         {
@@ -355,12 +381,14 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
           before: readback ?? thunkOf(before),
           after: readback ?? thunkOf(after),
           probe: probe.fn,
+          browserReceipt: browserExecArmReceiptOf(deps.twins.state),
         },
       ),
     )
     if (watched.kind === 'race') {
       refuseTwinned()
-      const phases = { setup: setupThunk, control, before, after, observe: readback }
+      const raceSetup = setupThunk ?? (block.kind === 'block' ? block.fn : null)
+      const phases = { setup: raceSetup, control, before, after, observe: readback }
       const race = raceProbeOptionsOf({ ...phases, probe: probe.fn })
       return recordTwins(deps, await runMetRace(deps.twins, race, mark), witness)
     }

@@ -26,6 +26,7 @@ import type {
 import {
   browserExecVulnClassOf,
   buildBrowserExecCausalRequest,
+  cleanTwinFiredGapOf,
   quiesceBreached,
   sealedDocumentLoadOf,
   type BrowserExecCausalPort,
@@ -79,7 +80,7 @@ import {
 } from './prove-browser-render-sweep.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
-import { liveWitnessNavigationsOf } from './prove-browser-exec-live-witness.ts'
+import { type LiveJudged, liveWitnessNavigationsOf } from './prove-browser-exec-live-witness.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
   CLEAN_TWIN_TAG,
@@ -415,7 +416,7 @@ function sealBrowserExecNavigations(
   const probeNav = attestedNavigationOf(probe, mint)
   // Host mint-ledger attestation: `mint` is this round's own `state.browserExecNonces` record (a script-made or forged
   // nonce failed closed above), the sole fact under which the kernel admits a compact (>= 72-bit) nonce.
-  const arming = buildBrowserExecCausalRequest({
+  const round = {
     vulnClass: settled,
     nonce: mint.nonce,
     probe: probeNav,
@@ -428,7 +429,8 @@ function sealBrowserExecNavigations(
             writer: writerPrivilegeOf(write.actorPersona, write.exchangeId),
           },
     ledger: host.causal.ledgerOf(state, twin === null ? [probe] : [probe, twin]),
-  })
+  }
+  const arming = buildBrowserExecCausalRequest(round)
   const path = probePage.pathTemplate
   if (arming.kind === 'unarmed') return reject(`browser_exec_${arming.reason}`, path)
   const receipt = {
@@ -439,7 +441,8 @@ function sealBrowserExecNavigations(
   }
   // The kernel verdict is relayed verbatim; raw host facts ride after a rejection's kernel reason.
   const reasonFacts = (reason: string) => kernelReasonFacts(reason, probe)
-  return { kind: 'armed', request: arming.request, path, receipt, reasonFacts }
+  const twinFired = cleanTwinFiredGapOf(round)
+  return { kind: 'armed', request: arming.request, path, receipt, reasonFacts, twinFired }
 }
 
 /**
@@ -646,17 +649,36 @@ export async function sealBrowserExecRoundWithRenderSweep(
     const path = inferPathTemplate(input, state)
     return settledReject(path, 'browser_exec_live_witness_self_tainted', live.hint)
   }
-  if (live.kind === 'witnessed') {
-    // The host twin of the probe's own document holds the slot; a same-template stand-in yields to the script's
-    // recorded `control` visit (never discarding a fired one), held to every clean-twin gate.
-    const ownDocument = live.twin !== null && sameWireDocument(live.probe, live.twin)
-    const twin = ownDocument ? live.twin : manualOrPrewriteTwin(live.probe, twinSlot, live.twin)
-    return seal({ probe: live.probe, twin })
+  // The `control` arm's own page of the probe's nonce: a fired one always holds the clean-twin slot, else the one at
+  // the probe's request fingerprint.
+  const controlPageOf = (judged: BrowserAttestationRecord) => {
+    const pages = live.controlPages.filter(c => c.attestationNonce === judged.attestationNonce)
+    const nonce = judged.attestationNonce
+    return (
+      pages.find(c => c.callbackCount > 0) ??
+      pages.find(c => storedTwinParityDrift(judged, c, nonce) === null) ??
+      pages[0] ??
+      null
+    )
   }
-  if (sweep.kind === 'unavailable') return manual()
+  const sealLive = ({ probe: judged, twin: hostTwin }: LiveJudged) => {
+    const page = controlPageOf(judged)
+    if (page !== null && page.callbackCount > 0) return seal({ probe: judged, twin: page })
+    // The host twin of the probe's own document holds the slot; a same-template stand-in yields to the script's
+    // recorded `control` visit or page (never discarding a fired one), held to every clean-twin gate.
+    const ownDocument = hostTwin !== null && sameWireDocument(judged, hostTwin)
+    const twin = ownDocument ? hostTwin : manualOrPrewriteTwin(judged, twinSlot ?? page, hostTwin)
+    return seal({ probe: judged, twin })
+  }
+  if (live.kind === 'witnessed') return sealLive(live)
+  // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page is judged.
+  const unswept = () => (live.silent === null ? manual() : sealLive(live.silent))
+  if (sweep.kind === 'unavailable') return unswept()
   const swept = await sweptNavigationsOf(state, sweep)
-  if (swept === null) return manual()
-  return seal({ probe: swept.probe, twin: swept.twin ?? twinSlot })
+  if (swept === null) return unswept()
+  const page = controlPageOf(swept.probe)
+  const fired = page !== null && page.callbackCount > 0
+  return seal({ probe: swept.probe, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
 }
 
 /** The prove host's sealed browser-execution round (no manual probe navigation: the render sweep supplies one). */
