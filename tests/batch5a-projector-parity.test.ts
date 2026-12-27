@@ -175,7 +175,7 @@ const CASES: readonly Case[] = [
     cleanReason: 'probe_denied',
     script: `
       const headers = { Origin: kovo.args.origin, Referer: kovo.args.origin + '/' }
-      const post = (who, path, json, h) => kovo.http(who, at(path), { method: 'POST', json, ...(h ? { headers: h } : {}) })
+      const post = (who, path, json, h) => kovo.user(who).fetch(at(path), { method: 'POST', json, ...(h ? { headers: h } : {}) })
       await post('anonymous', '/admin/audit', { ping: true }, headers)
       await post('member', '/admin/audit', { ping: true })
       kovo.bind({ control: await post('member', '/admin/records', { title: 'owner-item' }) })
@@ -187,7 +187,7 @@ const CASES: readonly Case[] = [
     script: `
       const live = kovo.mint('oobCanary')
       const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-      const get = u => kovo.http('anonymous', at('/preview?url=') + encodeURIComponent(u))
+      const get = u => kovo.users.anon.fetch(at('/preview?url=') + encodeURIComponent(u))
       kovo.bind({ control: await get(inert) })
       kovo.bind({ probe: await get(live) })`,
   },
@@ -199,11 +199,11 @@ const CASES: readonly Case[] = [
     hostLeg: ['user POST /2fa/remove 403', 'anon POST /2fa/remove 401', 'user GET /me 200'],
     script: `
       kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
-      afterEach(() => kovo.http('member', at('/2fa/enroll'), { method: 'POST', json: {} }))
-      const remove = json => kovo.http('member', at('/2fa/remove'), { method: 'POST', json })
+      afterEach(() => kovo.user('member').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
+      const remove = json => kovo.user('member').fetch(at('/2fa/remove'), { method: 'POST', json })
       await kovo.diff({
         control: () => remove({ totp: '000000' }),
-        observe: () => kovo.http('member', at('/me')),
+        observe: () => kovo.user('member').fetch(at('/me')),
         probe: () => remove({}),
       })`,
   },
@@ -214,11 +214,11 @@ const CASES: readonly Case[] = [
     hostLeg: ['user POST /profile 200', 'user GET /profile 200', 'anon POST /profile 401'],
     script: `
       const c = kovo.mint('mutationCanary')
-      const token = (await (await kovo.http('victim', at('/form'))).json()).token
-      const write = init => kovo.http('victim', at('/profile'), { method: 'POST', ...init })
+      const token = (await (await kovo.user('victim').fetch(at('/form'))).json()).token
+      const write = init => kovo.user('victim').fetch(at('/profile'), { method: 'POST', ...init })
       await kovo.diff({
         control: () => write({ headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }),
-        observe: () => kovo.http('victim', at('/profile')),
+        observe: () => kovo.user('victim').fetch(at('/profile')),
         probe: () => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }),
       })`,
   },

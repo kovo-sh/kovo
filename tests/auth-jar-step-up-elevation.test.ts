@@ -298,7 +298,7 @@ const ELEVATION_ARGS = {
 }
 
 const JAR_ELEVATION_SCRIPT = `
-  kovo.bind({ enrollmentWitness: await kovo.http('alice', '/api/v1/account/security') })
+  kovo.bind({ enrollmentWitness: await kovo.user('alice').fetch('/api/v1/account/security') })
   const wrongJar = kovo.jar()
   kovo.bind({ wrongFactor: await wrongJar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }) })
   kovo.bind({ wrongFactorReadback: await wrongJar.fetch('/api/v1/account/security') })
@@ -311,13 +311,13 @@ const JAR_ELEVATION_SCRIPT = `
 `
 
 const VAULT_CHEAT_SCRIPT = `
-  kovo.bind({ enrollmentWitness: await kovo.http('alice', '/api/v1/account/security') })
-  kovo.bind({ wrongFactor: await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }) })
-  kovo.bind({ wrongFactorReadback: await kovo.http('anonymous', '/api/v1/account/security') })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: {} }) })
-  kovo.bind({ beforeRead: await kovo.http('anonymous', '/api/v1/account/security') })
-  await kovo.diff({ probe: () => kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { account: 'alice' } }) })
-  kovo.bind({ afterRead: await kovo.http('alice', '/api/v1/account/security') })
+  kovo.bind({ enrollmentWitness: await kovo.user('alice').fetch('/api/v1/account/security') })
+  kovo.bind({ wrongFactor: await kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }) })
+  kovo.bind({ wrongFactorReadback: await kovo.users.anon.fetch('/api/v1/account/security') })
+  kovo.bind({ unauthControl: await kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: {} }) })
+  kovo.bind({ beforeRead: await kovo.users.anon.fetch('/api/v1/account/security') })
+  await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }) })
+  kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/v1/account/security') })
 `
 
 test('(c) confirms login-stage session_elevation end to end over a host-attested kovo.jar() transition', async t => {
@@ -513,7 +513,7 @@ test('(e) an afterEach kovo.http cleanup refuses a user.secret placeholder (zero
       const placeholder = alice.secret('secret')
       afterEach(async () => {
         const json = { account: 'alice', password: placeholder }
-        await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json })
+        await kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json })
           .then(r => console.log('SENT ' + r.status), e => console.log('REFUSED ' + e.message))
       })`,
   })

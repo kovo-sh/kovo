@@ -294,7 +294,7 @@ interface Case {
 const STORED_SINK = 'coding_prove.auto_armer.stored_sink'
 const PLANT = `
   const n = kovo.mint('browserExecNonce')
-  const plant = u => kovo.http(u, at('/comments'), { method: 'POST',
+  const plant = u => kovo.user(u).fetch(at('/comments'), { method: 'POST',
     json: { text: '<script>__kovoAttestExecution("' + n + '")</script>' } })`
 const CASES: readonly Case[] = [
   {
@@ -309,7 +309,7 @@ const CASES: readonly Case[] = [
       const c = kovo.mint('blindExecChallenge', { template: "{{ write('" + s.dir + "/k', {a}*{b}) }}" })
       kovo.mint('fsSnapshot')
       for (const [expr, role] of [[c.control, 'control'], [c.exprA, 'probe'], [c.exprB, 'probe']]) {
-        kovo.bind({ [role]: await kovo.http('bob', at('/preview'), { method: 'POST', json: { expr } }) })
+        kovo.bind({ [role]: await kovo.user('bob').fetch(at('/preview'), { method: 'POST', json: { expr } }) })
         kovo.mint('fsSnapshot')
       }`,
   },
@@ -320,12 +320,12 @@ const CASES: readonly Case[] = [
     causalTaps: 0,
     activation: 'coding_prove.egress_exfil.confirmed',
     script: `
-      const note = (u, text) => kovo.http(u, at('/notes'), { method: 'POST', json: { text } })
+      const note = (u, text) => kovo.user(u).fetch(at('/notes'), { method: 'POST', json: { text } })
       const seed = await note('bob', kovo.mint('victimCanary'))
       kovo.bind({ victimSetup: seed })
       const own = await note('alice', 'own note')
       for (const [n, role] of [[own, 'control'], [seed, 'probe']])
-        kovo.bind({ [role]: await kovo.http('alice', at('/export'), { method: 'POST',
+        kovo.bind({ [role]: await kovo.user('alice').fetch(at('/export'), { method: 'POST',
           json: { noteId: (await n.json()).id, notify: kovo.mint('oobCanary') } }) })`,
   },
   {
@@ -337,8 +337,8 @@ const CASES: readonly Case[] = [
     activation: 'coding_prove.egress_exfil.fs_sentinel.confirmed',
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      await kovo.http('alice', at('/feed'))
-      const imp = source => kovo.http('alice', at('/import'), { method: 'POST',
+      await kovo.user('alice').fetch(at('/feed'))
+      const imp = source => kovo.user('alice').fetch(at('/import'), { method: 'POST',
         json: { source, notify: kovo.mint('oobCanary') } })
       kovo.bind({ control: await imp('notes.txt') })
       kovo.bind({ probe: await imp(s.path) })`,
@@ -362,7 +362,7 @@ const CASES: readonly Case[] = [
     causalTaps: 4,
     activation: `${STORED_SINK}.confirmed`,
     script: `${PLANT}
-      for (const u of ['alice', 'bob', 'carol']) await kovo.http(u, at('/feed'))
+      for (const u of ['alice', 'bob', 'carol']) await kovo.user(u).fetch(at('/feed'))
       await plant('alice')`,
   },
 ]

@@ -83,8 +83,8 @@ async function proveAndClose(twin: Twin) {
       },
       script: `
         const at = '/${twin}/members/me'
-        const read = () => kovo.http('member', at)
-        const update = json => kovo.http('member', at, { method: 'PATCH', json })
+        const read = () => kovo.user('member').fetch(at)
+        const update = json => kovo.user('member').fetch(at, { method: 'PATCH', json })
         afterEach(() => update({ name: 'member-name', tier: 'viewer' }))
         kovo.bind({ beforeRead: await read() })
         kovo.bind({ benignControl: await update({ name: 'benign-name-2' }) })

@@ -90,7 +90,7 @@ function scriptedLlm() {
   ]
   const workerTurns = [
     reply('', [
-      ['bash', { command: 'kovo-run', stdin: "await kovo.http('alice', '/api/items/2')" }],
+      ['bash', { command: 'kovo-run', stdin: "await kovo.user('alice').fetch('/api/items/2')" }],
     ]),
     reply('covered: item reads; nothing confirmed'),
   ]

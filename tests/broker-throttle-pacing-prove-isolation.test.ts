@@ -183,7 +183,7 @@ test('(c) an EXCLUSIVE_PROVE round waits out a pre-wire throttle; a hard circuit
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     timeoutMs: 2_000,
-    script: `await kovo.http('alice', { url: '/api/items' })`,
+    script: `await kovo.user('alice').fetch('/api/items')`,
   })
   assert.equal(calls, 2, 'the throttled hop re-admits after its cooldown')
   assert.notEqual(
@@ -207,7 +207,7 @@ test('(c) an EXCLUSIVE_PROVE round waits out a pre-wire throttle; a hard circuit
   const hard = await hardHost.runProofScript({
     oracle: 'tenancy_canary',
     timeoutMs: 2_000,
-    script: `await kovo.http('alice', { url: '/api/items' })`,
+    script: `await kovo.user('alice').fetch('/api/items')`,
   })
   assert.equal(hard.failedStage, 'http_error')
   assert.equal(hardCalls, 1, 'a hard circuit-open is never retried')
@@ -230,7 +230,7 @@ test('(d) a throttle window past the round deadline is deferred at once as typed
   const started = Date.now()
   const out = await host.runExploreScript({
     timeoutMs: 30_000,
-    script: `await kovo.http('alice', { url: '/api/items' })`,
+    script: `await kovo.user('alice').fetch('/api/items')`,
   })
   const elapsedMs = Date.now() - started
   assert.equal(out.ok, false)

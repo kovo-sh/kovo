@@ -421,10 +421,10 @@ describe('M4b: a universal round through the real prove host', () => {
   /** `listed`: the prober's own listing shows the item (a shared object); `scoped`: reads are tenant-scoped. */
   type ReadTwin = 'vulnerable' | 'listed' | 'scoped'
   const SCRIPT = `
-    const made = await kovo.http('owner', 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } })
+    const made = await kovo.user('owner').fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } })
     kovo.bind({ victimSetup: made })
     const { id } = await made.json()
-    await kovo.prove({ probe: () => kovo.http('attacker', '/fixture-a/items/' + id) })
+    await kovo.prove({ probe: () => kovo.user('attacker').fetch('/fixture-a/items/' + id) })
   `
   async function prove(t: TestContext, twin: ReadTwin) {
     const personas = PERSONAS.map(({ seedRows: _planted, ...p }) => p)
@@ -610,17 +610,17 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
     const { host, counters } = loopbackProveHost(t, origin, people)
     const script = `
       ${steps.before ?? ''}
-      const made = await kovo.http('owner', 'POST ${base}', { json: { name: kovo.mint('victimCanary') } })
+      const made = await kovo.user('owner').fetch('${base}', { method: 'POST', json: { name: kovo.mint('victimCanary') } })
       kovo.bind({ victimSetup: made })
       const { id } = await made.json()
       ${steps.after ?? ''}
-      await kovo.prove({ probe: () => kovo.http('attacker', '${base}/' + id) })
+      await kovo.prove({ probe: () => kovo.user('attacker').fetch('${base}/' + id) })
     `
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     const listing = [...counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
     return { out, listing, dump: JSON.stringify({ out, counters: [...counters] }, null, 1) }
   }
-  const lists = (base: string) => `await kovo.http('attacker', '${base}')`
+  const lists = (base: string) => `await kovo.user('attacker').fetch('${base}')`
 
   test('clean twin: a catalog whose listing is down never confirms (0 FP)', async t => {
     const listingDown: Fault = req =>

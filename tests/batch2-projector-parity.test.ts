@@ -156,8 +156,8 @@ const CASES: readonly Case[] = [
     oracle: 'auth_state_machine',
     cleanReasons: ['oracle_disagreement'],
     script: `
-      kovo.bind({ control: await kovo.http('anonymous', at('/gateway')) })
-      kovo.bind({ probe: await kovo.http('anonymous', at('/gateway'), { headers: { 'x-original-url': '/healthz' } }) })
+      kovo.bind({ control: await kovo.users.anon.fetch(at('/gateway')) })
+      kovo.bind({ probe: await kovo.users.anon.fetch(at('/gateway'), { headers: { 'x-original-url': '/healthz' } }) })
     `,
   },
   {
@@ -170,13 +170,13 @@ const CASES: readonly Case[] = [
       const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
       const ids = []
       for (const notes of c)
-        ids.push(String((await (await kovo.http('alice', at('/docs'), { method: 'POST', json: { notes } })).json()).id))
+        ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
       kovo.bind({ params: { objectIds: ids } })
-      for (const u of ['alice', 'bob']) await kovo.http(u, at('/docs'))
+      for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
       const arms = []
       for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await kovo.http('bob', at('/docs?notes=' + encodeURIComponent(notes))))
+        arms.push(await kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes))))
       const [b0, t1, f1, f2, t2, b1] = arms
       kovo.bind({ b0, t1, f1, f2, t2, b1 })
     `,
@@ -194,8 +194,8 @@ const CASES: readonly Case[] = [
     ],
     script: `
       const dose = kovo.mint('timingDose', { unitSeconds: 0.15 })
-      await kovo.http('anonymous', at('/items?id=1'))
-      await kovo.http('anonymous', at('/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')')))
+      await kovo.users.anon.fetch(at('/items?id=1'))
+      await kovo.users.anon.fetch(at('/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')')))
     `,
   },
 ]

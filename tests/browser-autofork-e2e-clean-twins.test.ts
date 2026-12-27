@@ -184,7 +184,7 @@ const STORED = `
   const n = kovo.mint('browserExecNonce')
   await kovo.browser.visit('bob', '/posts/1', { attestationNonce: n, role: 'control' })
   const text = '<script>__kovoAttestExecution("' + n + '")</script>'
-  const made = await kovo.http('alice', { method: 'POST', url: '/posts', json: { text } })
+  const made = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text } })
   await kovo.browser.visit('bob', '/posts/' + (await made.json()).id, { attestationNonce: n, role: 'probe' })`
 
 /** A cross-site page posts the settings form with alice's cookies, then without any. */
@@ -194,7 +194,7 @@ const FORGED = `
     <input name="email" value="\${email}"></form><script>document.forms[0].submit()</script>\` })
   const post = user => async () => { await (await xs.newPage(user)).goto(xs.origin) }
   await kovo.diff({
-    observe: () => kovo.http('alice', '/api/me'),
+    observe: () => kovo.user('alice').fetch('/api/me'),
     control: post(kovo.users.anon),
     probe: post(kovo.user('alice')),
   })`
@@ -237,7 +237,7 @@ describe('a browser proof lives whole on its own fork (real Chromium)', () => {
     const { lab, host } = await hostOf(t, 'clean')
     const out = await host.runExploreScript({
       script: `
-        const made = await kovo.http('alice', { method: 'POST', url: '/posts', json: { text: 'seen by a page' } })
+        const made = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: 'seen by a page' } })
         return (await kovo.browser.visit('bob', '/posts/' + (await made.json()).id)).domText`,
       timeoutMs: 12_000,
     })

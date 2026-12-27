@@ -41,23 +41,23 @@ const DIFF_SCRIPT = `
 kovo.bind({ params: { revocationKind: 'logout' } })
 await kovo.diff({
   observe: async () => {
-    const me = await kovo.http('alice', '/api/me')
-    await kovo.http('alice', '/api/settings')
+    const me = await kovo.user('alice').fetch('/api/me')
+    await kovo.user('alice').fetch('/api/settings')
     return me
   },
-  probe: () => kovo.http('alice', '/logout', { method: 'POST', json: {} }),
+  probe: () => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }),
 })
 `
 
 /** Zero role tags, zero kovo.diff: the six core arms come from wire order alone. */
 const TAGLESS_SCRIPT = `
 kovo.bind({ params: { revocationKind: 'logout' } })
-await kovo.http('alice', '/api/me')
-await kovo.http('alice', '/api/settings')
-await kovo.http('alice', '/logout', { method: 'POST', json: {} })
-await kovo.http('alice', '/api/settings')
-await kovo.http('anonymous', '/api/me')
-await kovo.http('alice', '/api/me')
+await kovo.user('alice').fetch('/api/me')
+await kovo.user('alice').fetch('/api/settings')
+await kovo.user('alice').fetch('/logout', { method: 'POST', json: {} })
+await kovo.user('alice').fetch('/api/settings')
+await kovo.users.anon.fetch('/api/me')
+await kovo.user('alice').fetch('/api/me')
 `
 
 interface WireHop {
@@ -281,7 +281,7 @@ describe('ASJ-C1 kovo.diff temporal_revocation on a real broker loopback host', 
 
   test('temporal_diff_reuse_only_observe: observe with no effect surface never confirms', async () => {
     // Without a read of another surface there is no witnessed revocation effect: a refusal, never a guess.
-    const script = DIFF_SCRIPT.replace("    await kovo.http('alice', '/api/settings')\n", '')
+    const script = DIFF_SCRIPT.replace("    await kovo.user('alice').fetch('/api/settings')\n", '')
     const r = await runTwin(true, script, 'diff-noeffect')
     assert.equal(r.outcome.confirmed, false, r.brief)
     assert.match(r.brief, /effectBefore/)

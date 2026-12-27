@@ -632,7 +632,7 @@ test('a fork teardown fault is surfaced as dispose_retained and isolated: round 
   const warn = mock.method(console, 'warn', () => undefined)
   try {
     await withSynth(async server => {
-      const EXPLORE = 'const r = await kovo.http.get("/api/items/1"); console.log(r.status)'
+      const EXPLORE = 'const r = await kovo.users.anon.fetch("/api/items/1"); console.log(r.status)'
       // Root: explore (its fork's teardown faults), prove the read, explore again (clean teardown), finish.
       const rootOutputs: string[] = []
       const brain: RootBrain = view => {
@@ -829,13 +829,13 @@ test('drainProofs joins a live explore round, refuses new ones, and the child ab
   const h = await loopbackKernel({ store: 'ok' })
   t.after(h.close)
   const round = h.explore(
-    `afterEach(() => kovo.http('alice', { method: 'POST', url: '/api/restore' }))
-     await kovo.http('alice', { url: '/api/slow' })`,
+    `afterEach(() => kovo.user('alice').fetch('/api/restore', { method: 'POST' }))
+     await kovo.user('alice').fetch('/api/slow')`,
   )
   await h.received('GET /api/slow')
   const drained = h.kernel.drainProofs()
 
-  const late = await h.explore(`await kovo.http('alice', { url: '/api/late' })`)
+  const late = await h.explore(`await kovo.user('alice').fetch('/api/late')`)
   assert.equal(late.error?.reasonCode, 'seam_closed')
   await new Promise(resolve => setTimeout(resolve, 25))
   const at = (name: string): number => h.bumps.indexOf(name)

@@ -90,9 +90,9 @@ function walletLab(t: TestContext, kind: Wallet, forks: ForkLog[]) {
 }
 
 const race = (twins: string, prior = ''): string => `
-  const create = () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json())
-  const read = w => kovo.http('member', '/wallets/' + w.id)
-  const spend = w => () => kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 10 } })
+  const create = () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json())
+  const read = w => kovo.user('member').fetch('/wallets/' + w.id)
+  const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 10 } })
   ${prior}
   await kovo.prove({
     ${twins}
@@ -107,10 +107,10 @@ const MID_ROUND = race('', 'await create()')
 
 /** The raced wallet is one the script created before the call: only a whole-round replay gives both twins that wallet. */
 const PRIOR_WALLET = `
-  const read = w => kovo.http('member', '/wallets/' + w.id)
-  const create = () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json())
+  const read = w => kovo.user('member').fetch('/wallets/' + w.id)
+  const create = () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json())
   const w = await create()
-  const spend = () => kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 10 } })
+  const spend = () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 10 } })
   await kovo.prove({ setup: create, observe: () => read(w), probe: () => kovo.sync([spend, spend, spend]) })`
 
 async function prove(

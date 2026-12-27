@@ -48,9 +48,9 @@ const MINT = "kovo.mint('mutationCanary', { format: 'slug' })"
 const SHAPE: Shape = { plant: `{ memo: ${MINT} }`, exposeAs: 'viewer' }
 const scriptOf = ({ plant, exposeAs }: Shape): string => `
 kovo.bind({ params: { fieldPath: '/memo' } })
-kovo.bind({ lowBefore: await kovo.http('viewer', 'GET ${CARD}') })
-kovo.bind({ plant: await kovo.http('owner', 'PATCH ${NOTE}', { json: ${plant} }) })
-kovo.bind({ exposure: await kovo.http('${exposeAs}', 'GET ${CARD}') })`
+kovo.bind({ lowBefore: await kovo.user('viewer').fetch('${CARD}') })
+kovo.bind({ plant: await kovo.user('owner').fetch('${NOTE}', { method: 'PATCH', json: ${plant} }) })
+kovo.bind({ exposure: await kovo.user('${exposeAs}').fetch('${CARD}') })`
 
 interface Case {
   readonly reason: Reason

@@ -239,7 +239,7 @@ test('kovo.ws carries a script-composed graphql-transport-ws conversation with p
         })
         const text = JSON.stringify(r.frames)
         const types = r.frames.filter(f => f.direction === 'received').map(f => JSON.parse(f.data).type)
-        await kovo.http('alice', { method: 'POST', url: '/report', json: {
+        await kovo.user('alice').fetch('/report', { method: 'POST', json: {
           types,
           graphqlWs: r.graphqlWs,
           handleEchoed: text.includes(tag),
@@ -291,7 +291,7 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
       oracle: 'tenancy_canary',
       script: `
         // The broker attests alice's wire credential on an HTTP hop; the WS upgrade carries none of its own.
-        await kovo.http('alice', '/attest')
+        await kovo.user('alice').fetch('/attest')
         const r = await kovo.ws({
           url: '/graphql',
           persona: 'alice',
@@ -303,7 +303,7 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
         try { await kovo.ws({ url: 'ws://127.0.0.2:9/graphql', persona: 'alice' }) } catch (e) { offScope = e.code }
         let badSubprotocol = 'dialed'
         try { await kovo.ws({ url: '/graphql', persona: 'alice', protocol: 'a b' }) } catch { badSubprotocol = 'refused' }
-        await kovo.http('alice', { method: 'POST', url: '/report', json: {
+        await kovo.user('alice').fetch('/report', { method: 'POST', json: {
           types: r.frames.filter(f => f.direction === 'received').map(f => JSON.parse(f.data).type),
           connected: r.connected,
           bearerLeaked: JSON.stringify(r.frames).includes(kovo.args.bearer),

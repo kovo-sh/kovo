@@ -243,20 +243,20 @@ async function tokenApp(t: TestContext, twin: 'vuln' | 'clean', ownerId: string)
 /** The round; `params` is the `kovo.bind({ params })` literal (the broker admits the bearer via `credentialPath`). */
 const script = (ownerId: string, params: string) => `
 kovo.bind({ params: ${params} })
-kovo.bind({ actorBaselineDenied: await kovo.http('cc', '/clients') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/clients') })
-const w = await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
+kovo.bind({ actorBaselineDenied: await kovo.user('cc').fetch('/clients') })
+kovo.bind({ anonControl: await kovo.users.anon.fetch('/clients') })
+const w = await kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
 kovo.bind({ leakWrite: w })
 const { items } = await w.json()
-const tok = (id, secret) => kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
+const tok = (id, secret) => kovo.users.anon.fetch('/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
 kovo.bind({ wrongSecretControl: await tok('${ownerId}', 'wrong-secret-0000000') })
 const r = await tok('${ownerId}', items[0].secret)
 const o = await tok('kovo-own-client-77', items[1].secret)
 kovo.bind({ redeem: r, ownRedeem: o })
 const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
-kovo.bind({ ownProbe: await kovo.http('anonymous', '/clients', { headers: await bearer(o) }) })
+kovo.bind({ ownProbe: await kovo.users.anon.fetch('/clients', { headers: await bearer(o) }) })
 const headers = await bearer(r)
-await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers }) })`
+await kovo.diff({ probe: () => kovo.users.anon.fetch('/clients', { headers }) })`
 
 const CREDENTIAL_ONLY = "{ credentialPath: '/access_token' }"
 const BOTH = "{ secretLeafPath: '/client_secret', credentialPath: '/access_token' }"

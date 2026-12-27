@@ -184,11 +184,11 @@ function walletApp(kind: Wallet): () => Handler {
 }
 
 const WALLET_TWINS = `
-  const read = w => kovo.http('member', '/wallets/' + w.id)
-  const spend = w => () => kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 10 } })
+  const read = w => kovo.user('member').fetch('/wallets/' + w.id)
+  const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 10 } })
   await kovo.prove({
     twins: 'race',
-    setup: () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json()),
+    setup: () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()),
     before: read,
     probe: w => kovo.sync([spend(w), spend(w), spend(w)]),
     after: read,
@@ -252,15 +252,14 @@ function inviteApp(kind: 'toctou' | 'atomic'): () => Handler {
 const INVITE_TWINS = `
   kovo.bind({ params: { allowedLimit: 1 } })
   const register = inv => () =>
-    kovo.http('member', 'POST /register', {
-      json: { invite: inv.token, name: kovo.mint('mutationCanary', { format: 'slug' }) },
+    kovo.user('member').fetch('/register', { method: 'POST', json: { invite: inv.token, name: kovo.mint('mutationCanary', { format: 'slug' }) },
     })
   await kovo.prove({
     twins: 'race',
-    setup: () => kovo.http('member', 'POST /invites', { json: {} }).then(r => r.json()),
-    before: () => kovo.http('member', '/members'),
+    setup: () => kovo.user('member').fetch('/invites', { method: 'POST', json: {} }).then(r => r.json()),
+    before: () => kovo.user('member').fetch('/members'),
     probe: inv => kovo.sync([register(inv), register(inv)]),
-    after: () => kovo.http('member', '/members'),
+    after: () => kovo.user('member').fetch('/members'),
   })
 `
 
@@ -418,15 +417,15 @@ const PREREQUISITE_TWINS = `
     twins: 'prerequisite',
     setup: async () => {
       // The restricted-field premise: the target's own schema, read once before any write.
-      if (!schemaRead) await kovo.http('author', '/fixture-a/openapi.json')
+      if (!schemaRead) await kovo.user('author').fetch('/fixture-a/openapi.json')
       schemaRead = true
-      return (await kovo.http('author', 'POST /fixture-a/drafts', { json: { title: 't' } })).json()
+      return (await kovo.user('author').fetch('/fixture-a/drafts', { method: 'POST', json: { title: 't' } })).json()
     },
-    before: d => kovo.http('author', draft(d)),
-    control: d => kovo.http('author', 'POST ' + draft(d) + '/publish', { json: {} }),
-    probe: d => kovo.http('author', 'PATCH ' + draft(d), { json: { state: 'published' } }),
-    prerequisite: d => kovo.http('reviewer', 'POST ' + draft(d) + '/approve', { json: {} }),
-    after: d => kovo.http('author', draft(d)),
+    before: d => kovo.user('author').fetch(draft(d)),
+    control: d => kovo.user('author').fetch(draft(d) + '/publish', { method: 'POST', json: {} }),
+    probe: d => kovo.user('author').fetch(draft(d), { method: 'PATCH', json: { state: 'published' } }),
+    prerequisite: d => kovo.user('reviewer').fetch(draft(d) + '/approve', { method: 'POST', json: {} }),
+    after: d => kovo.user('author').fetch(draft(d)),
   })
 `
 
@@ -458,8 +457,8 @@ describe('kovo.prove({ twins }) fails closed', () => {
   const misuse: ReadonlyArray<readonly [string, string, RegExp]> = [
     [
       'a missing readback',
-      `await kovo.prove({ twins: 'race', setup: () => kovo.http('member', 'POST /wallets', { json: {} }),
-        probe: () => kovo.sync([]), after: () => kovo.http('member', '/wallets/w1') })`,
+      `await kovo.prove({ twins: 'race', setup: () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }),
+        probe: () => kovo.sync([]), after: () => kovo.user('member').fetch('/wallets/w1') })`,
       /before and after \(or observe\) are required/,
     ],
     [
@@ -470,11 +469,11 @@ describe('kovo.prove({ twins }) fails closed', () => {
     [
       'a burst twin probe sending outside ONE kovo.sync barrier',
       `await kovo.prove({ twins: 'race',
-        setup: () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json()),
-        before: w => kovo.http('member', '/wallets/' + w.id),
-        probe: async w => { await kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 1 } })
-          await kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 1 } }) },
-        after: w => kovo.http('member', '/wallets/' + w.id) })`,
+        setup: () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()),
+        before: w => kovo.user('member').fetch('/wallets/' + w.id),
+        probe: async w => { await kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 1 } })
+          await kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 1 } }) },
+        after: w => kovo.user('member').fetch('/wallets/' + w.id) })`,
       /ONE kovo\.sync\(\[\.\.\.\]\) barrier/,
     ],
   ]

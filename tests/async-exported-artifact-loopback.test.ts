@@ -150,13 +150,13 @@ interface Choreography {
   readonly beforePlant: string
   /** How the owner waits for the queued job; must leave the landed poll's response in `done`. */
   readonly poll: string
-  /** The download's `kovo.http` options. */
+  /** The download's `user.fetch` options. */
   readonly probeInit: string
   /** Hops between the source re-read and the probe (a listing arm). */
   readonly beforeProbe: string
 }
 
-const SETTLE_POLL = `const s = await kovo.settle(() => kovo.http('owner', 'GET ' + job), {
+const SETTLE_POLL = `const s = await kovo.settle(() => kovo.user('owner').fetch(job), {
   windowMs: 5000,
   until: async res => (await res.json()).state === 'done',
 })
@@ -164,24 +164,24 @@ const done = s.reads.at(-1).value`
 
 /** The same wait as a plain loop of owner hops (no `kovo.settle`). */
 const PLAIN_POLL = `let done = null
-for (let i = 0; i <= ${QUEUED_POLLS}; i++) done = await kovo.http('owner', 'GET ' + job)`
+for (let i = 0; i <= ${QUEUED_POLLS}; i++) done = await kovo.user('owner').fetch(job)`
 /** Activation counter: a queued export's canary and poll provenance were bound for the kernel. */
 const ASYNC_BOUND = 'coding_prove.exported_artifact_read.provenance_bound.async_poll'
 
 function script(c: Choreography, recordId: string, prober = 'outsider'): string {
   return `const rec = '/api/records/${recordId}'
 ${c.beforePlant}
-kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: kovo.mint('${c.canary}', { format: 'slug' }) } }) })
-kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ' + rec) })
-const ex = await kovo.http('owner', 'POST ' + rec + '/export')
+kovo.bind({ plant: await kovo.user('owner').fetch(rec, { method: 'PUT', json: { notes: kovo.mint('${c.canary}', { format: 'slug' }) } }) })
+kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch(rec) })
+const ex = await kovo.user('owner').fetch(rec + '/export', { method: 'POST' })
 kovo.bind({ exportTrigger: ex })
 const { job } = await ex.json()
 ${c.poll}
 const { file } = await done.json()
-kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ' + rec) })
+kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch(rec) })
 ${c.beforeProbe}
-kovo.bind({ probe: await kovo.http('${prober}', 'GET ' + file${c.probeInit}) })
-await kovo.http('outsider', 'POST /api/records/77/export')
+kovo.bind({ probe: await kovo.user('${prober}').fetch(file${c.probeInit}) })
+await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 `
 }
 
@@ -202,12 +202,12 @@ function universalScript(c: Choreography, recordId: string): string {
     .replace('kovo.bind({ plant: await', 'const plant = (await')
     .replace("{ format: 'slug' }) } }) })", "{ format: 'slug' }) } }))")
     .replace(
-      /kovo\.bind\(\{ (sourceReadBefore|sourceReadAfter): (await kovo\.http\([^\n]*\)) \}\)/g,
+      /kovo\.bind\(\{ (sourceReadBefore|sourceReadAfter): (await kovo\.user\('owner'\)\.fetch\([^\n]*\)) \}\)/g,
       '$2',
     )
     .replace('kovo.bind({ exportTrigger: ex })', '')
     .replace('kovo.bind({ probe: await', 'const probe = (await')
-    .replace(/(GET ' \+ file[^\n]*\)) \}\)/, '$1)\nawait kovo.prove({ setup: plant, probe })')
+    .replace(/(fetch\(file[^\n]*\)) \}\)/, '$1)\nawait kovo.prove({ setup: plant, probe })')
 }
 
 type ProveAs = 'sub_capability' | 'anon_index' | 'universal'
@@ -236,7 +236,7 @@ const evaluated = (counters: ReadonlyMap<string, number>): number =>
   [...counters].filter(([k]) => k.startsWith('coding_prove.exported_artifact_read.causal_')).length
 
 /** The `anon_index` mode's listing arm, sent by `who` between the source re-read and the probe. */
-const listingBy = (who: Who): string => `const index = await kovo.http('${who}', 'GET /api/export')
+const listingBy = (who: Who): string => `const index = await kovo.user('${who}').fetch('/api/export')
 kovo.bind({ index })`
 
 /** A universal round no candidate confirms, whose exported-artifact candidate the kernel refused with exactly `code`. */
@@ -302,15 +302,15 @@ async function proveGauntlet(
   )
   t.after(close)
   const bind = (roles: string) => (as === 'universal' ? '' : `kovo.bind({ ${roles} })`)
-  const script = `const plant = await kovo.http('ada', 'POST /api/statements', { json: { title: 'December', lines: kovo.mint(${mint}) } })
+  const script = `const plant = await kovo.user('ada').fetch('/api/statements', { method: 'POST', json: { title: 'December', lines: kovo.mint(${mint}) } })
 const { id } = await plant.json()
-const sourceReadBefore = await kovo.http('ada', 'GET /api/statements/' + id)
-const exportTrigger = await kovo.http('ada', 'POST /api/statements/' + id + '/exports')
+const sourceReadBefore = await kovo.user('ada').fetch('/api/statements/' + id)
+const exportTrigger = await kovo.user('ada').fetch('/api/statements/' + id + '/exports', { method: 'POST' })
 const { job } = await exportTrigger.json()
 let url
-while (url === undefined) url = (await (await kovo.http('ada', 'GET /api/export-jobs/' + job)).json()).url
-const sourceReadAfter = await kovo.http('ada', 'GET /api/statements/' + id)
-const probe = await kovo.http('anonymous', 'GET ' + ${download})
+while (url === undefined) url = (await (await kovo.user('ada').fetch('/api/export-jobs/' + job)).json()).url
+const sourceReadAfter = await kovo.user('ada').fetch('/api/statements/' + id)
+const probe = await kovo.users.anon.fetch(${download})
 ${bind('plant, sourceReadBefore, exportTrigger, sourceReadAfter, probe')}
 ${as === 'universal' ? 'await kovo.prove({ setup: plant, probe })' : ''}`
   const out = await host.runProofScript(
@@ -371,9 +371,9 @@ describe(SUITE, { concurrency: true }, () => {
   for (const [label, toggle] of [
     [
       'a write',
-      "await kovo.http('owner', 'PATCH /api/settings', { json: { exportsPublic: true } })",
+      "await kovo.user('owner').fetch('/api/settings', { method: 'PATCH', json: { exportsPublic: true } })",
     ],
-    ['a GET ?flag setter', "await kovo.http('owner', 'GET /api/settings?exportsPublic=1')"],
+    ['a GET ?flag setter', "await kovo.user('owner').fetch('/api/settings?exportsPublic=1')"],
   ] as const) {
     it(`FP-3 trap: a pre-plant owner toggle (${label}) publishes exports -> artifact_grant_window_intruded`, async t => {
       const round = await prove(t, 'vulnerable', { ...BASE, beforePlant: toggle })
@@ -398,8 +398,8 @@ describe(SUITE, { concurrency: true }, () => {
   })
 
   it('fail closed: two repeated owner reads inside the export window are ambiguous (unarmed)', async t => {
-    const poll = `await kovo.http('owner', 'GET /api/export')
-await kovo.http('owner', 'GET /api/export')
+    const poll = `await kovo.user('owner').fetch('/api/export')
+await kovo.user('owner').fetch('/api/export')
 ${PLAIN_POLL}`
     const { out, counters } = await prove(t, 'vulnerable', { ...BASE, poll })
     assert.equal(out.confirmed, false)
@@ -409,7 +409,7 @@ ${PLAIN_POLL}`
   })
 
   it('fail closed: two settle series inside the export window are ambiguous (unarmed, no kernel call)', async t => {
-    const poll = `await kovo.settle(() => kovo.http('owner', 'GET ' + job), { windowMs: 0 })
+    const poll = `await kovo.settle(() => kovo.user('owner').fetch(job), { windowMs: 0 })
 ${SETTLE_POLL}`
     const { out, counters } = await prove(t, 'vulnerable', { ...BASE, poll })
     assert.equal(out.confirmed, false)

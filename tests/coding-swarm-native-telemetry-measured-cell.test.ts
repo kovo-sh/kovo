@@ -98,7 +98,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
         await new Promise(r => setImmediate(r))
         if (turn === 0)
           return reply('', [
-            bash('kovo-run', "await kovo.http('alice', '/api/items/7')"),
+            bash('kovo-run', "await kovo.user('alice').fetch('/api/items/7')"),
             bash('ls src'),
           ])
         if (turn === 1)

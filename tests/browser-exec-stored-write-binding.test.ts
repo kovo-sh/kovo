@@ -143,7 +143,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        const w = await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
+        const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
         if (w.status !== 403) throw new Error('fixture: the writer POST must be refused')
         ${SELF_FILLED_PROFILE}`,
     })
@@ -159,7 +159,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        const w = await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
+        const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
         if (w.status !== 201) throw new Error('fixture: the writer POST must be stored')
         ${SELF_FILLED_PROFILE}`,
     })
@@ -176,7 +176,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       script: `
         const n = kovo.mint('browserExecNonce')
         await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })
-        const id = (await (await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
+        const id = (await (await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
         await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })`,
     })
     assert.equal(out.confirmed, true, JSON.stringify(out))

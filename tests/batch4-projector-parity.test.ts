@@ -188,8 +188,8 @@ const CASES: readonly Case[] = [
     receipt: { oracle: 'algebraic_eval' },
     script: `
       const m = kovo.mint('mathChallenge')
-      await kovo.http('anonymous', at('/calc?v=') + encodeURIComponent(m.benign))
-      await kovo.http('anonymous', at('/calc?v=') + encodeURIComponent(m.expr))`,
+      await kovo.users.anon.fetch(at('/calc?v=') + encodeURIComponent(m.benign))
+      await kovo.users.anon.fetch(at('/calc?v=') + encodeURIComponent(m.expr))`,
   },
   {
     ...{ name: 'query_differential six-arm', arm: 'query_differential' },
@@ -198,7 +198,7 @@ const CASES: readonly Case[] = [
     receipt: { oracle: 'query_differential' },
     script: `
       const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' })
-      const get = v => kovo.http('anonymous', at('/rows?id=') + encodeURIComponent(v))
+      const get = v => kovo.users.anon.fetch(at('/rows?id=') + encodeURIComponent(v))
       kovo.bind({ baseline: await get(bp.base) })
       await get(bp.trueArm)
       await get(bp.falseArm)`,
@@ -214,8 +214,8 @@ const CASES: readonly Case[] = [
     citedExchanges: 4 + 4 * STORED_SCHEDULE_PAIR_FLOOR,
     script: `
       const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' })
-      const store = v => kovo.http('anonymous', at('/prefs'), { method: 'POST', json: { rule: v } })
-      const read = () => kovo.http('anonymous', at('/report'))
+      const store = v => kovo.users.anon.fetch(at('/prefs'), { method: 'POST', json: { rule: v } })
+      const read = () => kovo.users.anon.fetch(at('/report'))
       await store(bp.base)
       kovo.bind({ baseline: await store(bp.base) })
       await store(bp.trueArm)
@@ -230,8 +230,8 @@ const CASES: readonly Case[] = [
     receipt: { oracle: 'header_contract' },
     script: `
       const canary = kovo.mint('redirectCanary')
-      kovo.bind({ variant: await kovo.http('anonymous', at('/go?next=') + encodeURIComponent(canary + '/landing')) })
-      kovo.bind({ control: await kovo.http('anonymous', at('/go?next=%2Fhome')) })`,
+      kovo.bind({ variant: await kovo.users.anon.fetch(at('/go?next=') + encodeURIComponent(canary + '/landing')) })
+      kovo.bind({ control: await kovo.users.anon.fetch(at('/go?next=%2Fhome')) })`,
   },
 ]
 

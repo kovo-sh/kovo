@@ -180,7 +180,7 @@ async function labRun(
   })
   t.after(() => rt.dispose())
   const arms = `
-    const get = f => kovo.http('anonymous', '/import?file=' + encodeURIComponent(f))
+    const get = f => kovo.users.anon.fetch('/import?file=' + encodeURIComponent(f))
     kovo.bind({ baseline: await get('index.csv') })
     kovo.bind({ benignControl: await get('notes.csv') })
     kovo.bind({ variant: await get(s.traversalFrom('${WEB_ROOT}')) })

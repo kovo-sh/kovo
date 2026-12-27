@@ -44,9 +44,9 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
       oracle: 'tenancy_canary',
       timeoutMs: 80,
       script: `
-        afterEach(async () => { await kovo.http('alice', { method: 'DELETE', url: '/api/cleanup' }) })
-        try { await kovo.http('alice', { url: '/api/slow' }) } catch {}
-        for (;;) { try { await kovo.http('alice', { method: 'POST', url: '/api/write' }) } catch {} }
+        afterEach(async () => { await kovo.user('alice').fetch('/api/cleanup', { method: 'DELETE' }) })
+        try { await kovo.user('alice').fetch('/api/slow') } catch {}
+        for (;;) { try { await kovo.user('alice').fetch('/api/write', { method: 'POST' }) } catch {} }
       `,
     })
     await inFlight.promise
@@ -66,7 +66,7 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
     )
   })
 
-  it('a catch-and-retry loop over failing kovo.http calls cannot starve the round timeout', async () => {
+  it('a catch-and-retry loop over failing user.fetch calls cannot starve the round timeout', async () => {
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'bh28-spin',
@@ -78,7 +78,7 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       timeoutMs: 60,
-      script: `for (;;) { try { await kovo.http('alice', 42) } catch {} }`,
+      script: `for (;;) { try { await kovo.user('alice').fetch(42) } catch {} }`,
     })
     assert.equal(out.reasonCode, 'sandbox_timeout')
     checkPerfBudget({
@@ -130,11 +130,11 @@ function spyHost(statusOf: (path: string) => number) {
 }
 
 const TERMINAL_SCRIPT = `
-  kovo.bind({ revocationEvent: await kovo.http('alice', { method: 'POST', url: '/api/session/revoke' }) })
-  kovo.bind({ control: await kovo.http('anonymous', { url: '/api/me' }) })
-  kovo.bind({ control: await kovo.http('alice', { url: '/api/public' }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/me' }) })
-  await kovo.http('alice', { url: '/api/me' })
+  kovo.bind({ revocationEvent: await kovo.user('alice').fetch('/api/session/revoke', { method: 'POST' }) })
+  kovo.bind({ control: await kovo.users.anon.fetch('/api/me') })
+  kovo.bind({ control: await kovo.user('alice').fetch('/api/public') })
+  await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/me') })
+  await kovo.user('alice').fetch('/api/me')
 `
 const statusOf = (path: string) => (path === '/api/me' ? 401 : 200)
 
@@ -212,7 +212,7 @@ describe('BH28 sandbox ergonomics', () => {
         console.log('bytes', bytes.length)
         console.log('decoded', new TextDecoder().decode(bytes))
         for (let i = 0; i < 50; i++) console.log('loop', { i })
-        await kovo.http('alice', { url: '/api/x' })
+        await kovo.user('alice').fetch('/api/x')
       `,
     })
     assert.equal(out.confirmed, false)
@@ -234,7 +234,7 @@ describe('BH28 sandbox ergonomics', () => {
       oracle: 'tenancy_canary',
       script: `
         console.log('members', Object.keys(kovo).sort().join(','))
-        await kovo.http('alice', { url: '/api/x' })
+        await kovo.user('alice').fetch('/api/x')
       `,
     })
     const members = consoleNotesOf(out)['members']?.split(',') ?? []

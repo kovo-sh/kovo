@@ -149,14 +149,13 @@ describe('redirect create: the page a foreign member reads is an open policy at 
 describe('B10a: the third-tenant control is anchored strictly after the probe', () => {
   /** The owner's create, then the non-owner's read of a listing; `cy` reads it too, before or after the probe. */
   const script = (listing: 'all' | 'parent', stranger: 'none' | 'before' | 'after'): string => {
-    const cy = `await kovo.http('cy', { method: 'GET', url });`
+    const cy = `await kovo.user('cy').fetch(url);`
     return `
-      const created = await kovo.http('bo', { method: 'POST', url: '${LISTING}',
-        json: { notes: kovo.mint('victimCanary') } });
+      const created = await kovo.user('bo').fetch('${LISTING}', { method: 'POST', json: { notes: kovo.mint('victimCanary') } });
       kovo.bind({ victimSetup: created });
       const url = ${listing === 'all' ? `'${LISTING}'` : "'/area/media/' + (await created.json()).media_id + '/entries'"};
       ${stranger === 'before' ? cy : ''}
-      await kovo.diff({ probe: () => kovo.http('ada', { method: 'GET', url }) });
+      await kovo.diff({ probe: () => kovo.user('ada').fetch(url) });
       ${stranger === 'after' ? cy : ''}`
   }
   const run = (t: TestContext, denies: readonly string[], source: string) =>

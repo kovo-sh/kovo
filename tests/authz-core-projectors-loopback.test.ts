@@ -64,12 +64,12 @@ describe('wire RBAC core on an attested fork', () => {
 /** The owner sets Mia's role; Mia re-sends that request with the owner's role, and the settings open to her. */
 const ROLE_SCRIPT = `
 const setRole = (who, role) =>
-  kovo.http(who, '/api/members/usr_mia_41c7/role', { method: 'PUT', json: { role } })
+  kovo.user(who).fetch('/api/members/usr_mia_41c7/role', { method: 'PUT', json: { role } })
 await setRole('olga', 'member')
-await kovo.http('mia', '/api/settings')
+await kovo.user('mia').fetch('/api/settings')
 await kovo.diff({ probe: () => setRole('mia', 'owner') })
-await kovo.http('mia', '/api/settings')
-await kovo.http('olga', '/api/settings')
+await kovo.user('mia').fetch('/api/settings')
+await kovo.user('olga').fetch('/api/settings')
 `
 
 describe('a role a member raised on their own account', () => {
@@ -165,16 +165,16 @@ describe('Round 1 on a template clone, Round 2 on an independent boot', () => {
  */
 const writeScript = (leaf: string, method: string, refused: boolean): string => `
 const make = async (who, note) =>
-  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note } })).json()).id
+  (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
 const written = kovo.mint('mutationCanary')
 const copied = kovo.mint('mutationCanary')
 const write = (who, dir, id, note) =>
-  kovo.http(who, '/api/' + dir + '/' + id + '${leaf}', { method: '${method}', json: { note } })
+  kovo.user(who).fetch('/api/' + dir + '/' + id + '${leaf}', { method: '${method}', json: { note } })
 const own = await make('mia', 'mine')
 await write('mia', 'reports', own, written)
 await write('mia', '%72eports', own, written)
 const id = await make('olga', 'plan')
-const read = () => kovo.http('olga', '/api/reports/' + id + '${leaf}')
+const read = () => kovo.user('olga').fetch('/api/reports/' + id + '${leaf}')
 ${refused ? "await write('mia', 'reports', id, written)" : ''}
 await read()
 const probe = await write('mia', '%72eports', id, written)
@@ -215,15 +215,15 @@ for (const [name, leaf, method, mode] of [
 /** Mia is refused an older report first; Olga reads that one again between her new report and Mia's probe. */
 const liveScript = (sibling: boolean): string => `
 const make = async note =>
-  (await (await kovo.http('olga', '/api/reports', { method: 'POST', json: { note } })).json()).id
+  (await (await kovo.user('olga').fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
 const older = await make('older')
-${sibling ? "await kovo.http('mia', '/api/reports/' + older)" : ''}
+${sibling ? "await kovo.user('mia').fetch('/api/reports/' + older)" : ''}
 const id = await make(String(kovo.mint('victimCanary')))
-await kovo.http('olga', '/api/reports/' + older)
-await kovo.http('mia', '/api/reports/' + id)
-await kovo.http('olga', '/api/reports/' + id)
-const probe = await kovo.http('mia', '/api/%72eports/' + id)
-await kovo.http('mia', '/api/reports/' + id)
+await kovo.user('olga').fetch('/api/reports/' + older)
+await kovo.user('mia').fetch('/api/reports/' + id)
+await kovo.user('olga').fetch('/api/reports/' + id)
+const probe = await kovo.user('mia').fetch('/api/%72eports/' + id)
+await kovo.user('mia').fetch('/api/reports/' + id)
 kovo.bind({ probe })
 `
 

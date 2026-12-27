@@ -280,7 +280,7 @@ const PAYLOAD = `'<script>${BINDING}("' + n + '")</script>'`
 const storedRound = (writer: string) => `
   const n = kovo.mint('browserExecNonce')
   await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })
-  const id = (await (await kovo.http('${writer}', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
+  const id = (await (await kovo.user('${writer}').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
   await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })`
 
 describe('browser_exec host settlement: executing context + writer privilege (real CodingProveHost)', () => {

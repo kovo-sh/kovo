@@ -214,16 +214,16 @@ function cardLab(t: TestContext, kind: Card, db: 'fork_db' | 'no_fork_db') {
   }
   return db === 'fork_db' ? boundForkUniverse(port, forkDbOf) : boundForkUniverse(port)
 }
-const SPEND = `c => () => kovo.http('member', 'POST /cards/' + c.id + '/spend', { json: { amount: 10 } })`
+const SPEND = `c => () => kovo.user('member').fetch('/cards/' + c.id + '/spend', { method: 'POST', json: { amount: 10 } })`
 /** Names the card in the body; the last arm percent-encodes an id the JSON body needs no encoding for. */
 const SPEND_BY_BODY = `(c, i) => () =>
-    kovo.http('member', 'POST /cards/spend', { json: { ref: c.id, card: i === 2 ? encodeURIComponent(c.id) : c.id } })`
+    kovo.user('member').fetch('/cards/spend', { method: 'POST', json: { ref: c.id, card: i === 2 ? encodeURIComponent(c.id) : c.id } })`
 const scriptOf = (spend: string) => `
-  const read = c => kovo.http('member', '/cards/' + encodeURIComponent(c.id))
+  const read = c => kovo.user('member').fetch('/cards/' + encodeURIComponent(c.id))
   const spend = ${spend}
   await kovo.prove({
     twins: 'race',
-    setup: () => kovo.http('member', 'POST /cards', { json: {} }).then(r => r.json()),
+    setup: () => kovo.user('member').fetch('/cards', { method: 'POST', json: {} }).then(r => r.json()),
     before: read,
     probe: c => kovo.sync([spend(c, 0), spend(c, 1), spend(c, 2)]),
     after: read,
@@ -231,24 +231,24 @@ const scriptOf = (spend: string) => `
 
 /** A race met mid-round: the host replays the whole script once per twin, each pass on its own fork. */
 const MET_RACE = `
-  await kovo.http('member', '/')
+  await kovo.user('member').fetch('/')
   await kovo.prove({
-    setup: () => kovo.http('member', 'POST /cards', { json: {} }).then(r => r.json()),
-    before: c => kovo.http('member', '/cards/' + c.id),
+    setup: () => kovo.user('member').fetch('/cards', { method: 'POST', json: {} }).then(r => r.json()),
+    before: c => kovo.user('member').fetch('/cards/' + c.id),
     probe: c => kovo.sync([0, 1, 2].map(() => () =>
-      kovo.http('member', 'POST /cards/' + c.id + '/spend', { json: { amount: 10 } }))),
-    after: c => kovo.http('member', '/cards/' + c.id),
+      kovo.user('member').fetch('/cards/' + c.id + '/spend', { method: 'POST', json: { amount: 10 } }))),
+    after: c => kovo.user('member').fetch('/cards/' + c.id),
   })`
 
 /** The script made another random-id card first: it differs on every fork, and is no part of the raced state. */
 const SIDE_CARD = MET_RACE.replace(
-  "await kovo.http('member', '/')",
-  "await kovo.http('member', 'POST /cards', { json: {} })",
+  "await kovo.user('member').fetch('/')",
+  "await kovo.user('member').fetch('/cards', { method: 'POST', json: {} })",
 )
 /** The script made the raced card before its setup, which only looks it up. */
 const EARLIER_CARD = SIDE_CARD.replace(
-  "setup: () => kovo.http('member', 'POST /cards', { json: {} })",
-  "setup: () => kovo.http('member', '/cards/newest')",
+  "setup: () => kovo.user('member').fetch('/cards', { method: 'POST', json: {} })",
+  "setup: () => kovo.user('member').fetch('/cards/newest')",
 )
 
 describe('own-object twins end to end', () => {

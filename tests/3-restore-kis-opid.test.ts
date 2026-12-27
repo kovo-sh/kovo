@@ -104,12 +104,12 @@ async function serveShares(): Promise<AppCopy> {
 
 test('a share token on the probed path is stored neither in op_id nor in the capsule', async () => {
   const script = `
-const made = await kovo.http('olga', '/api/shares', {
+const made = await kovo.user('olga').fetch('/api/shares', {
   method: 'POST', json: { note: String(kovo.mint('victimCanary')) },
 })
 const { share_token } = await made.json()
-await kovo.http('olga', '/api/shares/' + share_token)
-await kovo.diff({ probe: () => kovo.http('mia', '/api/shares/' + share_token) })
+await kovo.user('olga').fetch('/api/shares/' + share_token)
+await kovo.diff({ probe: () => kovo.user('mia').fetch('/api/shares/' + share_token) })
 `
   const { columns, rows, why } = await storedOf({
     ...cross,

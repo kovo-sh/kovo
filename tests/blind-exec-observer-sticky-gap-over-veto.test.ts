@@ -152,7 +152,7 @@ async function prove(t: TestContext, s: Scenario): Promise<ProofScriptOutcome> {
   const script = `
     const c = kovo.mint('blindExecChallenge', { template: ${JSON.stringify(TEMPLATE)} })
     const post = async (json, role) => {
-      const res = await kovo.http('member', { method: 'POST', url: '/convert', json })
+      const res = await kovo.user('member').fetch('/convert', { method: 'POST', json })
       kovo.bind({ [role]: res })
     }
     await post({ file: c.control }, 'control')

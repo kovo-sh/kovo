@@ -112,12 +112,12 @@ async function startItems(t: TestContext, twin: Twin): Promise<string> {
 
 /** Two owner setups leave the host no single anchor, so the round ends in the host's own `causal_write_unarmed`. */
 const UNARMED_WRITE = `
-  const patch = (who, json) => kovo.http(who, { method: 'PATCH', url: '/items/41', json });
+  const patch = (who, json) => kovo.user(who).fetch('/items/41', { method: 'PATCH', json });
   const victimSetup = await patch('owner', { title: 'first' });
   await patch('owner', { title: 'second' });
-  const beforeRead = await kovo.http('owner', { method: 'GET', url: '/items/41' });
+  const beforeRead = await kovo.user('owner').fetch('/items/41');
   const probe = await patch('member', { title: 'renamed', archived: true });
-  const afterRead = await kovo.http('owner', { method: 'GET', url: '/items/41' });
+  const afterRead = await kovo.user('owner').fetch('/items/41');
   kovo.bind({ victimSetup, beforeRead, probe, afterRead });
 `
 
@@ -207,7 +207,7 @@ describe('round-close host gap over the production seam', () => {
     ] as const) {
       const script = `
         const pair = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-        const get = v => kovo.http('member', { method: 'GET', url: '${path}?id=' + encodeURIComponent(v) });
+        const get = v => kovo.user('member').fetch('${path}?id=' + encodeURIComponent(v));
         kovo.bind({ baseline: await get(pair.base) });
         await get(pair.trueArm);
         await get(pair.falseArm);`

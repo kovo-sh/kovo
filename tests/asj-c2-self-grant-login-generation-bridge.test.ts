@@ -126,26 +126,26 @@ const PREAMBLE = `
 const G = '/api/admin/billing', ME = '/api/me'
 kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
   restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
-await kovo.http('owner', G)
+await kovo.user('owner').fetch(G)
 afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
-    await kovo.http('owner', '/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
+    await kovo.user('owner').fetch('/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
 })
 const alice = kovo.user('alice')
 `
 
 /** principal_a re-logs in right after its write; the post-write `observe` rides the fresh login generation. */
 const BRIDGE_SCRIPT = `${PREAMBLE}
-let who = 'alice'
+let who = kovo.user('alice')
 await kovo.diff({
   observe: async () => {
-    const g = await kovo.http(who, G)
-    await kovo.http(who, ME)
+    const g = await who.fetch(G)
+    await who.fetch(ME)
     return g
   },
   probe: async () => {
-    const w = await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } })
-    who = (await alice.loginAs(alice)).id
+    const w = await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } })
+    who = await alice.loginAs(alice)
     return w
   },
 })
@@ -158,14 +158,14 @@ await kovo.user('pat').loginAs(kovo.user('pat'))
 
 /** The generation is minted BEFORE the write and every read rides it: no rotation lies between `M` and the grant. */
 const EARLY_LOGIN_SCRIPT = `${PREAMBLE}
-const fresh = (await alice.loginAs(alice)).id
+const fresh = await alice.loginAs(alice)
 await kovo.diff({
   observe: async () => {
-    const g = await kovo.http(fresh, G)
-    await kovo.http(fresh, ME)
+    const g = await fresh.fetch(G)
+    await fresh.fetch(ME)
     return g
   },
-  probe: () => kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } }),
+  probe: () => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }),
 })
 `
 

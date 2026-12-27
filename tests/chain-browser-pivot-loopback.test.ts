@@ -41,7 +41,7 @@ const pivotScript = (viewer: string, opts: { armed?: 'n' | 'other'; url?: string
   const n = kovo.mint('browserExecNonce')
   const other = kovo.mint('browserExecNonce')
   await kovo.browser.visit('${viewer}', '/notes/100', { attestationNonce: n, role: 'control' })
-  const w = await kovo.http('alice', '/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
+  const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
   kovo.hop(w)
   await kovo.browser.visit('${viewer}', ${opts.url ?? "'/notes/' + (await w.json()).id"},
     { attestationNonce: ${opts.armed ?? 'n'}, role: 'probe' })
@@ -52,7 +52,7 @@ const VISIT_BEFORE_PLANT_SCRIPT = `
   kovo.chain()
   const n = kovo.mint('browserExecNonce')
   await kovo.browser.visit('root', '/notes/100', { attestationNonce: n, role: 'probe' })
-  const w = await kovo.http('alice', '/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
+  const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
   kovo.hop(w)
 `
 

@@ -247,14 +247,14 @@ const LOGIN =
   "jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', password } })"
 const JAR_SCRIPT = `const alice = kovo.users.all.find(u => u.id === 'alice')
 const password = alice.secret('secret')
-kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
-kovo.bind({ beforeRead: await kovo.http('alice', '/api/v1/me') })
+kovo.bind({ unauthControl: await kovo.users.anon.fetch('/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
+kovo.bind({ beforeRead: await kovo.user('alice').fetch('/api/v1/me') })
 const jar = kovo.jar()
 kovo.bind({ loginCheckBefore: await ${LOGIN} })
 kovo.bind({ blockedReadBefore: await jar.fetch('/api/v1/me') })
-kovo.bind({ guardedFactorless: await kovo.http('alice', '/api/v1/account/recovery-codes', { method: 'POST', json: {} }) })
-await kovo.diff({ probe: () => kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
-kovo.bind({ afterRead: await kovo.http('alice', '/api/v1/me') })
+kovo.bind({ guardedFactorless: await kovo.user('alice').fetch('/api/v1/account/recovery-codes', { method: 'POST', json: {} }) })
+await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
+kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/v1/me') })
 kovo.bind({ loginCheckAfter: await ${LOGIN} })
 kovo.bind({ elevatedReadAfter: await jar.fetch('/api/v1/me') })`
 

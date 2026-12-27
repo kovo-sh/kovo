@@ -251,17 +251,17 @@ function seamRuntime(): RuntimeUnderTest {
 }
 
 const EXPLORE_UPLOAD = `
-  const login = await kovo.http('victim', '/login')
-  const form = await kovo.http('victim', '/upload/form', { method: 'POST', multipart: [
+  const login = await kovo.user('victim').fetch('/login')
+  const form = await kovo.user('victim').fetch('/upload/form', { method: 'POST', multipart: [
     { name: 'title', value: 'avatar' },
     { name: 'file', filename: 'a.png', contentType: 'image/png', base64: kovo.args.png },
   ] })
-  const raw = await kovo.http('victim', '/upload/raw', {
+  const raw = await kovo.user('victim').fetch('/upload/raw', {
     method: 'POST',
     bodyBase64: kovo.args.png, headers: { 'Content-Type': 'image/png' },
   })
-  const bytes = await kovo.http('victim', '/upload/bytes', { method: 'POST', body: new Uint8Array(kovo.args.pngBytes) })
-  const flight = await kovo.http('victim', '/flight')
+  const bytes = await kovo.user('victim').fetch('/upload/bytes', { method: 'POST', body: new Uint8Array(kovo.args.pngBytes) })
+  const flight = await kovo.user('victim').fetch('/flight')
   const doc = new DOMParser().parseFromString(await login.text(), 'text/html')
   const sidCookie = login.headers.getSetCookie().find(c => c.startsWith('round_sid='))
   // A React Flight body is line-framed <id>:<json>: read it with text(), never json().
@@ -280,16 +280,14 @@ const EXPLORE_UPLOAD = `
 `
 
 const PROOF_SCRIPT = `
-  await kovo.http('victim', '/login')
+  await kovo.user('victim').fetch('/login')
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('victim', {
-    method: 'POST', url: '/api/records', json: { note: canary },
-  })
+  const created = await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } })
   kovo.bind({ victimSetup: created })
   const rec = (await created.json())
-  await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } })
-  await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id })
-  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/records/' + rec.id }) })
+  await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } })
+  await kovo.user('peer').fetch('/api/records/' + rec.id)
+  await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/records/' + rec.id) })
 `
 
 /** The PNG part's exact wire bytes inside a multipart body (between its part head and the next boundary). */
@@ -374,13 +372,13 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
       const rut = make()
       try {
         const first = await rut.runtime.kernel.runExploreScript!({
-          script: `await kovo.http('victim', '/login'); return (await (await kovo.http('victim', '/whoami')).json()).cookie`,
+          script: `await kovo.user('victim').fetch('/login'); return (await (await kovo.user('victim').fetch('/whoami')).json()).cookie`,
         })
         assert.equal(first.ok, true, JSON.stringify(first.error))
         const sid = roundSid(String(first.returnValue))
         assert.ok(sid, 'explore GET Set-Cookie rides the same round')
         const second = await rut.runtime.kernel.runExploreScript!({
-          script: `return (await (await kovo.http('victim', '/whoami')).json()).cookie`,
+          script: `return (await (await kovo.user('victim').fetch('/whoami')).json()).cookie`,
         })
         assert.equal(roundSid(String(second.returnValue)), null, 'explore rounds never share a jar')
 

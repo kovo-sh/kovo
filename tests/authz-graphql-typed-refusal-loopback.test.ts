@@ -82,7 +82,7 @@ async function serveNotes(guard: NoteGuard, refusal: RefusalStatus): Promise<App
 const SCRIPT = `
 const ADD = 'mutation($text: String!, $visibility: String!) { addNote(text: $text, visibility: $visibility) { id } }'
 const gql = (who, query, variables) =>
-  kovo.http(who, '/graphql', { method: 'POST', json: { query, variables } })
+  kovo.user(who).fetch('/graphql', { method: 'POST', json: { query, variables } })
 const add = async (who, text) =>
   (await (await gql(who, ADD, { text, visibility: 'workspace' })).json()).data.addNote.id
 const plain = (who, id) =>

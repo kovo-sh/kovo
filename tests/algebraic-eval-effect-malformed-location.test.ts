@@ -174,8 +174,8 @@ describe('compute_expr over live egress: a grouped product in a Location', () =>
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge')
-        await kovo.http('member', '/go?q=' + encodeURIComponent(m.benign))
-        await kovo.http('member', '/go?q=' + encodeURIComponent(m.expr))`,
+        await kovo.user('member').fetch('/go?q=' + encodeURIComponent(m.benign))
+        await kovo.user('member').fetch('/go?q=' + encodeURIComponent(m.expr))`,
     })
   }
   test('FP pin: a lenient formula parser rejects (malformed_twin_evaluated)', async () => {

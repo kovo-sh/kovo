@@ -218,10 +218,10 @@ async function proveInFork(
 
 const OWNER_CREATE_AND_FOREIGN_WRITE = `
   const c = kovo.mint('victimCanary');
-  const made = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: c } });
+  const made = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: c } });
   const url = '/api/records/' + (await made.json()).id;
-  await kovo.http('bob', { method: 'GET', url });
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { exported: 1 } }) });`
+  await kovo.user('bob').fetch(url);
+  await kovo.diff({ probe: () => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }) });`
 
 describe('a probe fork brackets its OWN database, never the live one (CF-01)', () => {
   it('a fork with its own snapshot port opens its brackets there: zero live DB queries', async t => {

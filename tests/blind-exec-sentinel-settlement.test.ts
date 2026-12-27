@@ -130,7 +130,7 @@ const SCRIPT = `
   const template = kovo.args.bare ? '{a}*{b}' : "{{ write('" + s.dir + "/k', {a}*{b}) }}"
   const c = kovo.mint('blindExecChallenge', { template })
   const post = async (path, json, role) => {
-    const res = await kovo.http('member', { method: 'POST', url: kovo.args.base + path, json })
+    const res = await kovo.user('member').fetch(kovo.args.base + path, { method: 'POST', json })
     if (role) kovo.bind({ [role]: res })
     return res
   }

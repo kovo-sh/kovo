@@ -31,10 +31,10 @@ const CLI_NODE_FLAGS = [
 
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
-  await kovo.http('bob', { method: 'GET', url: '/api/notes/' + created.id });
-  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
+  const created = (await (await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
+  await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
+  await kovo.user('bob').fetch('/api/notes/' + created.id);
+  await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/notes/' + created.id) });
 `
 
 const PERSONAS = [

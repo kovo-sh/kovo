@@ -91,9 +91,9 @@ async function target(t: Hooks) {
 
 const DECLARE = `kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })`
 const redeemAs = (who: string, clientId = 'app-a') =>
-  `kovo.http('${who}', '/token', { method: 'POST', form: { client_id: '${clientId}', client_secret: 's-1' } })`
+  `kovo.user('${who}').fetch('/token', { method: 'POST', form: { client_id: '${clientId}', client_secret: 's-1' } })`
 const PROBE = `const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
-await kovo.http('anonymous', '/clients', { headers: await bearer(r) })`
+await kovo.users.anon.fetch('/clients', { headers: await bearer(r) })`
 
 const assertForbiddenWithHint = (out: { reasonCode?: string; hint?: string }): void => {
   assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))

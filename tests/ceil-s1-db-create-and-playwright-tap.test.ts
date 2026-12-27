@@ -18,24 +18,24 @@ import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts
 const count = (r: Proved, name: string): number => r.counters.get(`coding_prove.${name}`) ?? 0
 
 const INFERRED_ID = `
-  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=notes' })).json();
+  const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=notes')).json();
   const id = lastId + 1;`
 
 const BLIND_WRITE = `
-  await kovo.diff({ probe: () => kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/edit', form: { title: kovo.mint('mutationCanary') } }) });`
+  await kovo.diff({ probe: () => kovo.user('principal_b').fetch('/notes/' + id + '/edit', { method: 'POST', form: { title: kovo.mint('mutationCanary') } }) });`
 
 /** alice creates with an `email` canary in a urlencoded form; `between` runs before bob's probe. */
 const emailCreate = (between = ''): string => `${INFERRED_ID}
   const c = kovo.mint('victimCanary', { format: 'email' });
-  await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title: c } });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });${between}${BLIND_WRITE}
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });`
+  await kovo.user('principal_a').fetch('/notes', { method: 'POST', form: { title: c } });
+  await kovo.user('principal_a').fetch('/notes');
+  await kovo.user('principal_a').fetch('/notes');${between}${BLIND_WRITE}
+  await kovo.user('principal_a').fetch('/notes');`
 
 describe('DRAW: a form-encoded email canary has the same carriers as its plaintext', () => {
   it('clean twin: a canary the outsider also sent has no one owner and addresses no row', async t => {
     const echo = `
-  await kovo.http('principal_b', { method: 'POST', url: '/board', form: { title: c } });`
+  await kovo.user('principal_b').fetch('/board', { method: 'POST', form: { title: c } });`
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script: emailCreate(echo) })
     assert.equal(r.out.confirmed, false, dump(r))
     assert.equal(r.out.reasonCode, 'effect_policy_open')

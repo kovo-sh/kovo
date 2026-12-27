@@ -47,7 +47,7 @@ import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay
 
 const TWIN = (persona = 'root', url = "'/notes/100'") =>
   `await kovo.browser.visit('${persona}', ${url}, { attestationNonce: n, role: 'control' })`
-const PLANT = `const w = await kovo.http('alice', '/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })`
+const PLANT = `const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })`
 const VIEW = `await kovo.browser.visit('root', '/notes/' + (await w.json()).id, { attestationNonce: n, role: 'probe' })`
 
 const script = (...lines: string[]): string =>

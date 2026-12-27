@@ -199,27 +199,27 @@ function compositeCalls(
 /** The vulnerable chain: anonymous leak -> bound token -> alice's privileged action carrying it. */
 const CHAIN_SCRIPT = `
   kovo.chain()
-  const leak = await kovo.http('anonymous', '/leak')
+  const leak = await kovo.users.anon.fetch('/leak')
   kovo.hop(leak)
   const token = kovo.bindFromHop(leak, '/token')
-  const act = await kovo.http('alice', '/act?token=' + token, { method: 'POST', json: { scope: 'keys' } })
+  const act = await kovo.user('alice').fetch('/act?token=' + token, { method: 'POST', json: { scope: 'keys' } })
   kovo.hop(act)
 `
 
 /** The same chain with a read (GET) consumer hop. */
 const READ_CHAIN_SCRIPT = `
   kovo.chain()
-  const leak = await kovo.http('anonymous', '/leak')
+  const leak = await kovo.users.anon.fetch('/leak')
   kovo.hop(leak)
   const token = kovo.bindFromHop(leak, '/token')
-  const act = await kovo.http('alice', '/act?token=' + token)
+  const act = await kovo.user('alice').fetch('/act?token=' + token)
   kovo.hop(act)
 `
 
 /** A privileged persona acting the chain's consumer hop: refused before the kernel. */
 const PRIVILEGED_CHAIN_SCRIPT = CHAIN_SCRIPT.replace(
-  "kovo.http('alice', '/act",
-  "kovo.http('root', '/act",
+  "kovo.user('alice').fetch('/act",
+  "kovo.user('root').fetch('/act",
 )
 
 type ProveOutcome = Awaited<

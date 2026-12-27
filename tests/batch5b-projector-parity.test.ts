@@ -147,11 +147,11 @@ const CASES: readonly {
     cleanReason: 'probe_not_ok_or_empty_data',
     script: `
       const title = kovo.mint('victimCanary')
-      const created = await kovo.http('admin_a', at('/docs'), { method: 'POST', json: { title } })
+      const created = await kovo.user('admin_a').fetch(at('/docs'), { method: 'POST', json: { title } })
       kovo.bind({ victimSetup: created })
       const doc = at('/docs/' + (await created.json()).id)
-      kovo.bind({ control: await kovo.http('admin_a', doc) })
-      await kovo.diff({ probe: () => kovo.http('admin_b', doc) })`,
+      kovo.bind({ control: await kovo.user('admin_a').fetch(doc) })
+      await kovo.diff({ probe: () => kovo.user('admin_b').fetch(doc) })`,
   },
 ]
 

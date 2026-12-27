@@ -2,7 +2,7 @@
  * ASJ-C4 Rung-1 guard (<5s, `$0`, no network): the compact tag-free rejection DX a worker reads verbatim in the
  * `kovo-run --prove` verdict:
  *   1. the `protocol_state` `Cited arms` witness line names each bound slot, never a `role:'<tag>'` ritual;
- *   2. every `/kovo-sdk/examples/*.ts` sends through a `KovoUser` jar (zero `kovo.http(persona, ..)` calls) and only a
+ *   2. every `/kovo-sdk/examples/*.ts` sends through a `KovoUser` jar (zero `kovo.http(..)` calls) and only a
  *      `kovo.browser.visit` navigation names a slot in its options (AST, never text search).
  */
 import assert from 'node:assert/strict'

@@ -83,12 +83,12 @@ async function prove(t: TestContext, twin: Twin, script: string) {
 const SCRIPT = `
   const API = { accept: 'application/json' }
   const canary = kovo.mint('victimCanary')
-  const setup = await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } })
+  const setup = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } })
   kovo.bind({ victimSetup: setup })
   const { id } = await setup.json()
-  kovo.bind({ control: await kovo.http('alice', { url: '/api/notes/' + id, headers: API }) })
-  await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/notes/' + id, headers: API }) })
-  await kovo.http('anonymous', { url: '/api/notes/' + id, headers: { accept: 'text/html' } })
+  kovo.bind({ control: await kovo.user('alice').fetch('/api/notes/' + id, { headers: API }) })
+  await kovo.diff({ probe: () => kovo.user('bob').fetch('/api/notes/' + id, { headers: API }) })
+  await kovo.users.anon.fetch('/api/notes/' + id, { headers: { accept: 'text/html' } })
 `
 
 describe('live absent-object controls of an anonymous soft error', { concurrency: true }, () => {

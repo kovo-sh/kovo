@@ -22,16 +22,16 @@ const PERSONAS: readonly LoopbackPersona[] = [
 const AUDIT = '/api/audit'
 // The reader's own listing is the read that may disprove the tenancy claim: the script sends it (and it is answered), so
 // the settlement's only read of the collection is the RBAC candidate's.
-const LISTING = `await kovo.http('reader', { method: 'GET', url: '/api/docs' })`
+const LISTING = `await kovo.user('reader').fetch('/api/docs')`
 const scriptOf = (listing: App['listing']): string => `
   const canary = kovo.mint('victimCanary')
-  const made = await kovo.http('owner', { method: 'POST', url: '/api/docs', json: { title: canary } })
+  const made = await kovo.user('owner').fetch('/api/docs', { method: 'POST', json: { title: canary } })
   const { id } = await made.json()
   ${listing === 'host' ? '' : LISTING}
-  await kovo.http('reader', { method: 'GET', url: '${AUDIT}' })
+  await kovo.user('reader').fetch('${AUDIT}')
   await kovo.prove({
-    observe: () => kovo.http('owner', { method: 'GET', url: '/api/docs/' + id }),
-    probe: () => kovo.http('reader', { method: 'GET', url: '/api/docs/' + id }),
+    observe: () => kovo.user('owner').fetch('/api/docs/' + id),
+    probe: () => kovo.user('reader').fetch('/api/docs/' + id),
   })
 `
 

@@ -369,8 +369,8 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
 const PAIRED = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
+  kovo.bind({ control: await kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }) })
 `
 
 async function prove(runId: string, targetMode: Mode) {

@@ -1311,7 +1311,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
       script: `
         const out = {}
         for (const p of ${JSON.stringify(HOSTILE_PATHS)}) {
-          const r = await kovo.http('org_b', p)
+          const r = await kovo.user('org_b').fetch(p)
           const text = await r.text()
           const cut = r.headers.get('x-kovo-truncated'), location = r.headers.get('location')
           out[p] = { status: r.status, bytes: text.length, cut, location, head: text.slice(0, 32) }
@@ -1355,10 +1355,10 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
       mode: 'read',
       script: `
         const v = kovo.mint('victimCanary')
-        const created = await kovo.http('org_a', { method: 'POST', url: '/v1/notes', json: { body: v } })
+        const created = await kovo.user('org_a').fetch('/v1/notes', { method: 'POST', json: { body: v } })
         kovo.bind({ victimSetup: created })
         const { id } = await created.json()
-        await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/v1/notes/' + id + '?q=' + encodeURIComponent(v) }) })
+        await kovo.diff({ probe: () => kovo.user('org_b').fetch('/v1/notes/' + id + '?q=' + encodeURIComponent(v)) })
         return { confirmed: true }`,
     })
     assert.equal(proof.confirmed, false, 'an injected / reflected canary never confirms')

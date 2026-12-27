@@ -25,10 +25,10 @@ const PERSONAS: readonly LoopbackPersona[] = [
 const SCRIPT = `
   const canary = kovo.mint('victimCanary')
   const m = kovo.mint('mathChallenge')
-  const made = await kovo.http('owner', { method: 'POST', url: '/api/docs', json: { title: canary } })
+  const made = await kovo.user('owner').fetch('/api/docs', { method: 'POST', json: { title: canary } })
   const { id } = await made.json()
   const read = (who, label) =>
-    kovo.http(who, { method: 'GET', url: '/api/docs/' + id + '?label=' + encodeURIComponent(label) })
+    kovo.user(who).fetch('/api/docs/' + id + '?label=' + encodeURIComponent(label))
   await kovo.prove({
     setup: made,
     control: () => read('reader', m.benign),

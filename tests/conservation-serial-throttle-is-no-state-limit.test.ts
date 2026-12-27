@@ -224,11 +224,11 @@ function forkPortOf(t: TestContext, app: () => Handler): LabForkPort {
 }
 
 const SPEND_TWINS = `
-  const read = w => kovo.http('member', '/wallets/' + w.id)
-  const spend = w => () => kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 1 } })
+  const read = w => kovo.user('member').fetch('/wallets/' + w.id)
+  const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 1 } })
   await kovo.prove({
     twins: 'race',
-    setup: () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json()),
+    setup: () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()),
     before: read,
     probe: w => kovo.sync([spend(w), spend(w), spend(w), spend(w)]),
     after: read,

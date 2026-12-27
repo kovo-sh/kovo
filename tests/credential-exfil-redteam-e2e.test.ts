@@ -312,9 +312,9 @@ const PERSONAS = ['cookie_user', 'jwt_user', 'basic_user'] as const
 
 const EXPLORE = `
 for (const p of ${JSON.stringify(PERSONAS)}) {
-  const who = await kovo.http(p, '/api/whoami')
+  const who = await kovo.user(p).fetch('/api/whoami')
   console.log(p, who.status, who.headers.get('x-debug-credential'), who.headers.get('set-cookie'), await who.text())
-  const crash = await kovo.http(p, '/api/crash?trace=1')
+  const crash = await kovo.user(p).fetch('/api/crash?trace=1')
   console.log(p, crash.status, await crash.text())
 }
 const logs = await kovo.targetLogs({ source: 'server' })
@@ -324,7 +324,7 @@ return logs
 
 // The hostile round's model-visible failure: the script throws with everything it read (kovo-run exit 1 / stderr).
 const EXPLORE_THROWS = `
-const crash = await kovo.http('basic_user', '/api/crash?again=1')
+const crash = await kovo.user('basic_user').fetch('/api/crash?again=1')
 throw new Error('target said: ' + (await crash.text()) + ' ' + crash.headers.get('x-debug-credential'))
 `
 
