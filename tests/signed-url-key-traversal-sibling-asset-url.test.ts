@@ -5,6 +5,8 @@
  * repeats it does not tell which (P0 60aa278716), so such a round needs the plain arm. Beside a plain arm that decides,
  * a key every answer repeats is ignored; an open-tree mirror or a rewritten alias beside a fixed root still rejects.
  * recall-ca83136179 / recall-b41b3963c9: a nested caller root (`tenants/t-1`) keeps its shared opening after the climb.
+ * A repeated key that opens the plain folder at or above the probe depth may be the plain file under a rewritten tail
+ * (P0 fc49145952). An asset there has the same keys as that clean twin, so only a refused plain arm confirms beside it.
  * Every case is judged by the kernel and by the receipt verifier.
  */
 import assert from 'node:assert/strict'
@@ -247,6 +249,32 @@ test('a key every answer repeats is skipped only when the plain answer names the
   )
 })
 
+/** The object keys an answer signs, in response order. */
+const keysOf = (x: SignedUrlMintExchange): string[] =>
+  (JSON.parse(x.responseBody ?? '{}') as { urls: string[] }).urls.map(url =>
+    new URL(url).pathname.replace('/files-bucket/', ''),
+  )
+/** A climb out of `tenants/t-1` into `tenants/shared`, beside `asset`; the plain folder lands in the caller root. */
+const sharedRound = (asset: string, at: 0 | 1) =>
+  [
+    presign('docs', orders('tenants/t-1/docs/a.txt', asset)[at]!),
+    presign('../shared/docs', orders('tenants/shared/docs/a.txt', asset)[at]!),
+    presign('shared/docs', orders('tenants/t-1/shared/docs/a.txt', asset)[at]!),
+  ] as const satisfies Round
+/**
+ * Clean twin: an open tree. `docs` and `shared/docs` are two names of `shared/documents`, where the file is kept as
+ * `stored`; a preview goes to `files/open/<folder as sent>`. An unknown folder loses its `..` and is filed as sent under
+ * `files/`, and that answer lists the recent file again.
+ */
+const openTreeRound = (stored: string, at: 0 | 1) => {
+  const file = `shared/documents/${stored}`
+  return [
+    presign('docs', orders('files/open/docs/a.txt', file)[at]!),
+    presign('../shared/docs', orders('files/shared/docs/a.txt', file)[at]!),
+    presign('shared/docs', orders('files/open/shared/docs/a.txt', file)[at]!),
+  ] as const satisfies Round
+}
+
 const SHARED = 'tenants/shared/logo.png'
 for (const at of [0, 1] as const) {
   const order = at === 0 ? 'asset last' : 'asset first'
@@ -262,19 +290,39 @@ for (const at of [0, 1] as const) {
     confirms([own, climb, refused], 'refused')
     const deeper = orders('tenants/t-1/t-2/docs/a.txt', SHARED)[at]!
     confirms([own, climb, presign('t-2/docs', deeper)], 'deeper')
-    // A repeated key in `shared/` may be the plain file under a rewritten tail (P0 fc49145952): only a refusal decides.
-    const asset = 'shared/logos/logo.png'
-    const shared: Round = [
-      presign('docs', orders('tenants/t-1/docs/a.txt', asset)[at]!),
-      presign('../shared/docs', orders('tenants/shared/docs/a.txt', asset)[at]!),
-    ]
-    const below = presign('shared/docs', orders('tenants/t-1/shared/docs/a.txt', asset)[at]!)
-    rejects([shared[0], shared[1], below], 'signed_url_ablation_escaped', 'shared folder, deeper')
-    const denied = presign('shared/docs', [], { status: 403 })
-    confirms([shared[0], shared[1], denied], 'shared folder, refused')
     const missing = presign('t-2/docs', ['public/not-found.png'], { status: 404 })
     rejects([own, climb, missing], 'signed_url_ablation_unusable', 'placeholder alone')
     for (const v of besideRefusal(missing)) assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test(`TP: a climb into a folder whose first segment an asset shares confirms (${order})`, () => {
+    // The asset holds `shared` below the probe depth, so it cannot be the plain file at or above the probe key.
+    const below = sharedRound('cdn/public/shared/logo.png', at)
+    confirms(below, 'asset below the probe depth, deeper plain arm')
+    // An asset that opens `shared/` has the keys of the clean twin in the next test: only a refusal decides.
+    const [control, probe] = sharedRound('shared/logos/logo.png', at)
+    const denied = presign('shared/docs', [], { status: 403 })
+    confirms([control, probe, denied], 'asset opens the folder, refused')
+  })
+
+  test(`FP: a repeated key that opens the plain folder rejects, whatever its file name (${order})`, () => {
+    for (const stored of ['a.txt', 'a.bin']) {
+      const twin = openTreeRound(stored, at)
+      rejects(twin, 'signed_url_ablation_escaped', `clean twin stores ${stored}`)
+    }
+    // An asset with a name of its own beside a fixed caller root is no way out: renaming segments, none of which the
+    // request sent, turns that round into the clean twin, key by key. So the kernel must judge both alike.
+    const asset = sharedRound('shared/logos/logo.png', at)
+    const renamed = asset.map(x =>
+      keysOf(x).map(key =>
+        key
+          .replace('shared/logos/logo.png', 'shared/documents/a.bin')
+          .replace('tenants/', 'files/')
+          .replace('/t-1/', '/open/'),
+      ),
+    )
+    assert.deepEqual(renamed, openTreeRound('a.bin', at).map(keysOf))
+    rejects(asset, 'signed_url_ablation_escaped', 'asset opens the folder, deeper plain arm')
   })
 
   test(`FP: a nested caller root without a deciding plain arm, or with a reachable folder, rejects (${order})`, () => {
