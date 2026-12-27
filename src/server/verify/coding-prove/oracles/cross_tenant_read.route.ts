@@ -45,10 +45,12 @@ const postDisclosure = (f: SealedRoundFacts): boolean =>
 /**
  * Universal `kovo-run --prove` candidate (auto): a read probe (owner canary or host delta-mint foreign plant) or a
  * {@link postDisclosure} probe, in a round with a foreign-tenant actor or an equal-rank same-tenant object owner; the
- * kernel judges the tenancy. A round whose mints name a non-AuthZ claim alone is never one.
+ * kernel judges the tenancy. A round whose mints name a non-AuthZ claim alone is never one, nor is one watching an OOB
+ * canary (`egress_exfil`).
  */
 export const canSettle: RouteCanSettle = f =>
   unwitnessed(f) &&
   !hasExclusiveNonAuthzMint(f) &&
+  !minted(f, 'oobCanary') &&
   !singleTenantRound(f) &&
   (singleProbe(f)?.read === true || (singleProbe(f) !== null && postDisclosure(f)))

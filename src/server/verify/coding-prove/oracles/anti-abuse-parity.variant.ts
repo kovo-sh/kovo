@@ -139,7 +139,11 @@ export async function prepareAntiAbuseParity(
   }
   const { factLog, recordedIds } = core.evidence
   const burstIds = state.exchanges.filter(e => e.roleTag === BURST_ROLE).map(e => e.exchangeId)
-  const controlIds = state.exchanges.filter(e => e.roleTag === CONTROL_ROLE).map(e => e.exchangeId)
+  const taggedAs = (role: string): string[] =>
+    state.exchanges.filter(e => e.roleTag === role).map(e => e.exchangeId)
+  // A universal round marks the valid login as its probe; an explicit `validControl` always wins over that synonym.
+  const boundControls = taggedAs(CONTROL_ROLE)
+  const controlIds = boundControls.length > 0 ? boundControls : taggedAs('probe')
   if (burstIds.length === 0)
     return reject(
       'missing_invalid_burst',
@@ -253,12 +257,14 @@ export async function prepareAntiAbuseParity(
     const w = factLog.getExchangeTiming(f.exchangeId)
     return w?.kind !== 'windowed' || (w.startedAtMs <= hi && w.endedAtMs >= lo)
   })
-  if (foreign)
+  if (foreign) {
+    state.choreography.burstIntruder = foreign.exchangeId
     return reject(
       'foreign_exchange_in_burst_window',
       `Exchange ${foreign.exchangeId} hit ${control.origin} inside the burst -> control window; send the ` +
         `${BURST_ROLE} burst and the ${CONTROL_ROLE} back to back with no other request to that origin.`,
     )
+  }
   const custody = factLog.authCustody()
   // R3-05 host liveness bracket: negative control (token slot swapped), then the verbatim liveness replay.
   const readbackSrc = state.exchanges.find(e => e.exchangeId === tokenReadback?.exchangeId)

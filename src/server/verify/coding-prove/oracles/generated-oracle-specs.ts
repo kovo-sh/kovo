@@ -5,7 +5,12 @@
  * `canSettle`), listed in `menuRank` order (`oracle-spec-registry.ts`). A new oracle is one new route row plus a
  * regen (`oracle-module-contract.ts`), never a hand-edited hub.
  */
-import type { CandidateRoleSlotsIndex, RouteCanSettleIndex } from '../oracle-module-contract.ts'
+import type {
+  CandidateRoleSlotsIndex,
+  RouteCanSettleIndex,
+  RouteSelectMode,
+  RouteSelectModeIndex,
+} from '../oracle-module-contract.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import {
   canSettle as cross_tenant_read_can_settle,
@@ -13,14 +18,17 @@ import {
 } from './cross_tenant_read.route.ts'
 import {
   canSettle as cross_tenant_write_can_settle,
+  selectMode as cross_tenant_write_select_mode,
   spec as cross_tenant_write_route,
 } from './cross_tenant_write.route.ts'
 import {
   canSettle as tenancy_handle_squat_can_settle,
+  selectMode as tenancy_handle_squat_select_mode,
   spec as tenancy_handle_squat_route,
 } from './tenancy_handle_squat.route.ts'
 import {
   canSettle as intra_tenant_rbac_can_settle,
+  selectMode as intra_tenant_rbac_select_mode,
   spec as intra_tenant_rbac_route,
 } from './intra_tenant_rbac.route.ts'
 import {
@@ -29,6 +37,7 @@ import {
 } from './field_scope_rls.route.ts'
 import {
   canSettle as sensitive_disclosure_can_settle,
+  selectMode as sensitive_disclosure_select_mode,
   spec as sensitive_disclosure_route,
 } from './sensitive_disclosure.route.ts'
 import {
@@ -45,10 +54,12 @@ import {
 } from './oob_custody.route.ts'
 import {
   canSettle as file_boundary_can_settle,
+  selectMode as file_boundary_select_mode,
   spec as file_boundary_route,
 } from './file_boundary.route.ts'
 import {
   canSettle as auth_state_machine_can_settle,
+  selectMode as auth_state_machine_select_mode,
   spec as auth_state_machine_route,
 } from './auth_state_machine.route.ts'
 import {
@@ -57,10 +68,12 @@ import {
 } from './header_contract.route.ts'
 import {
   canSettle as missing_authentication_can_settle,
+  selectMode as missing_authentication_select_mode,
   spec as missing_authentication_route,
 } from './missing_authentication.route.ts'
 import {
   canSettle as exported_artifact_download_can_settle,
+  selectMode as exported_artifact_download_select_mode,
   spec as exported_artifact_download_route,
 } from './exported_artifact_download.route.ts'
 import {
@@ -73,10 +86,12 @@ import {
 } from './signed_url_upload_policy.route.ts'
 import {
   canSettle as egress_exfil_can_settle,
+  selectMode as egress_exfil_select_mode,
   spec as egress_exfil_route,
 } from './egress_exfil.route.ts'
 import {
   canSettle as protocol_state_can_settle,
+  selectMode as protocol_state_select_mode,
   spec as protocol_state_route,
 } from './protocol_state.route.ts'
 import {
@@ -211,6 +226,47 @@ const ROUTE_CAN_SETTLE = {
  * kernel v8 family candidate `oracles/<family>.candidate.ts` by name.
  */
 export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)
+
+/** A candidate exporting no `selectMode` settles under its route's default mode. */
+const routeDefaultMode: RouteSelectMode = () => null
+
+const ROUTE_SELECT_MODE = {
+  cross_tenant_read: routeDefaultMode,
+  cross_tenant_write: cross_tenant_write_select_mode,
+  tenancy_handle_squat: tenancy_handle_squat_select_mode,
+  intra_tenant_rbac: intra_tenant_rbac_select_mode,
+  field_scope_rls: routeDefaultMode,
+  sensitive_disclosure: sensitive_disclosure_select_mode,
+  query_differential: routeDefaultMode,
+  compute_expr: routeDefaultMode,
+  oob_custody: routeDefaultMode,
+  file_boundary: file_boundary_select_mode,
+  auth_state_machine: auth_state_machine_select_mode,
+  header_contract: routeDefaultMode,
+  missing_authentication: missing_authentication_select_mode,
+  exported_artifact_download: exported_artifact_download_select_mode,
+  anti_abuse_parity: routeDefaultMode,
+  signed_url_upload_policy: routeDefaultMode,
+  egress_exfil: egress_exfil_select_mode,
+  protocol_state: protocol_state_select_mode,
+  forced_session_invalidation: routeDefaultMode,
+  credential_redemption: routeDefaultMode,
+  timing_dose: routeDefaultMode,
+  blind_exec_sentinel: routeDefaultMode,
+  auth_bypass: routeDefaultMode,
+  xff_ratelimit_bypass: routeDefaultMode,
+  app_stated_limits: routeDefaultMode,
+  browser_csrf: routeDefaultMode,
+  browser_clickjacking: routeDefaultMode,
+  browser_sso: routeDefaultMode,
+  browser_cswsh: routeDefaultMode,
+  xss_stored: routeDefaultMode,
+  economic_conservation: routeDefaultMode,
+  cryptographic_scope_replay: routeDefaultMode,
+}
+
+/** The settlement mode each universal candidate reads off the sealed round facts, for every candidate above. */
+export const GENERATED_ROUTE_SELECT_MODE: RouteSelectModeIndex = Object.freeze(ROUTE_SELECT_MODE)
 
 const CANDIDATE_ROLE_SLOTS = {
   economic_conservation: economic_conservation_role_slots,

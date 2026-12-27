@@ -1,6 +1,13 @@
 /** The `egress_exfil` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
+import {
+  minted,
+  singleProbe,
+  soleArm,
+  unwitnessed,
+  type SealedRoundFacts,
+} from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
@@ -37,8 +44,20 @@ kovo.bind({ probe: await importFile('../../..' + s.path) })`,
   ],
 }
 
+const seededVictim = (f: SealedRoundFacts): boolean =>
+  minted(f, 'victimCanary') && soleArm(f, 'victimSetup') !== null
+
 /**
- * Universal `kovo-run --prove` candidate: Never a universal candidate: it shares the OOB carrier with `oob_custody`
- * (`--prove egress_exfil`).
+ * Universal `kovo-run --prove` candidate: an OOB canary beside a watched secret (the owner's seeded canary, or the host's
+ * planted file) and a silent control. A bare callback is `oob_custody`, which takes its witness.
  */
-export const canSettle: RouteCanSettle = () => false
+export const canSettle: RouteCanSettle = f =>
+  unwitnessed(f) &&
+  minted(f, 'oobCanary') &&
+  singleProbe(f) !== null &&
+  soleArm(f, 'control') !== null &&
+  (seededVictim(f) || minted(f, 'fsSentinel'))
+
+/** The planted file is the watched secret of a round that seeded no owner canary. */
+export const selectMode: RouteSelectMode = f =>
+  !seededVictim(f) && minted(f, 'fsSentinel') ? 'fs_sentinel_egress' : null

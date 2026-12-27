@@ -1,6 +1,6 @@
 /** The `protocol_state` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type ModeRow, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
 import {
   minted,
   unwitnessed,
@@ -217,3 +217,17 @@ const protocolTwins = (f: SealedRoundFacts): boolean =>
  */
 export const canSettle: RouteCanSettle = f =>
   witnessedOnly(f, 'protocol_state') || (unwitnessed(f) && protocolTwins(f))
+
+/**
+ * The sub-oracle the round's own params and slots name: each param below belongs to that one mode. A twins round is read
+ * off its host custody instead, and a CSRF round, which has no param of its own, keeps naming itself.
+ */
+export const selectMode: RouteSelectMode = f => {
+  const params = f.paramNames
+  if (params.has('effect')) return 'step_up_bypass'
+  if (params.has('tamperKind')) return 'jwt_oauth_bypass'
+  if (params.has('benignFieldPath')) return 'authority_twin_mass_assign'
+  if (params.has('invariant')) return 'mixed_op_race'
+  if (params.has('leafPath')) return 'prerequisite_omission'
+  return f.boundSlots.has('parallel') && f.boundSlots.has('serial') ? 'serial_twin_race' : null
+}

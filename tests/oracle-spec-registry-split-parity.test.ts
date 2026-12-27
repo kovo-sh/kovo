@@ -92,6 +92,8 @@
  * auth_bypass, the rest of its spec byte-identical.
  * The SDK v2 phase blocks (`kovo.setup` / `kovo.control` / `kovo.probe`) in the example scripts re-pinned compute_expr,
  * xss_stored and economic_conservation (its note too), the rest of each spec byte-identical.
+ * The PSDK2 W1 flagless admission (a universal round's marked `probe` fills `exposure`, `validControl` or `varied`)
+ * re-pinned sensitive_disclosure, anti_abuse_parity and app_stated_limits: only their role aliases differ.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -116,7 +118,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:tenancy_handle_squat', '41e84dbba68522c0'],
   ['route:intra_tenant_rbac', 'da9cdf5afa2f60f6'],
   ['route:field_scope_rls', 'cd10298c8e52af4c'],
-  ['route:sensitive_disclosure', '967e2efd4c397dcd'],
+  ['route:sensitive_disclosure', '45399db7facb0d2d'],
   ['route:query_differential', 'fab228d53d356b2f'],
   ['route:compute_expr', '1e660ce031c0531c'],
   ['route:oob_custody', '0c5a75342144af3a'],
@@ -125,7 +127,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:header_contract', '4cda60029b321b48'],
   ['route:missing_authentication', '1fd72ad67ae4cad6'],
   ['route:exported_artifact_download', 'ff4d83520474e40b'],
-  ['route:anti_abuse_parity', '4a8a21d35df9f042'],
+  ['route:anti_abuse_parity', '54d1af101451dcc6'],
   ['route:signed_url_upload_policy', '1305a2cdd199b156'],
   ['route:egress_exfil', '98bd841abe525326'],
   ['route:protocol_state', '925bdf0ef402fdc0'],
@@ -135,7 +137,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:blind_exec_sentinel', 'dc3f5e2b98fc5ded'],
   ['route:auth_bypass', 'b673c2d6f27cd7db'],
   ['route:xff_ratelimit_bypass', 'c66fb11c8eb79b8e'],
-  ['route:app_stated_limits', '4820675af51eb83e'],
+  ['route:app_stated_limits', '52f149dfd58befd2'],
   ['route:browser_csrf', '6dfadb6363887c4d'],
   ['route:browser_clickjacking', '3cd7eea73d5b0c26'],
   ['route:browser_sso', 'c4e98674870920d4'],
@@ -148,7 +150,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'd9d9f67e54a9fdae4732ebd8908ea044d26b6ae84bb589af3379d7672350f56d'
+const PRE_SPLIT_REGISTRY_SHA256 = 'd559fa270e3524aad6e40475723dbf9c921a8bc9db68f02b9209b7862669f92d'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

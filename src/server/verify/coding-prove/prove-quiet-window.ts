@@ -15,6 +15,9 @@
  *   boundary) marks the round session; the prove host replays that round ONCE inside a freshly acquired quiet window
  *   before the reject surfaces. The replay is judged by the same untouched kernel: a replay never confirms anything the
  *   kernel would not confirm on its own window.
+ * - Burst replay: a settlement that rejected over an exchange inside its burst window ({@link burstContaminatedBy}) is
+ *   replayed ONCE under an `exclusive_burst` hold when another worker's traffic really overlapped the round. The first
+ *   attempt never pays for that stricter hold, so no oracle name decides who gets it.
  * - Restore custody (C59): a self-grant round whose post-write read of `G` was served (confirmed or not) leaves the
  *   principal's privilege epoch open until the round's own `afterEach` restore ran. The host re-probes `G` and the
  *   principal's self read LAST in the cleanup phase, still under the round's exclusive lease; a principal `G` no longer
@@ -44,7 +47,7 @@ import {
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type { RoundState } from './prove-round-state.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 
 /** The kernel window-soundness reject a quiet-window replay retries (a non-agent concurrency race). */
@@ -181,6 +184,23 @@ export function oracleReadsQuiesceWindow(oracle: string): boolean {
 /** Host reject of a quiet-window round whose exclusive target-origin lease was refused (contested past the wait ceiling). */
 export const QUIET_WINDOW_LEASE_CONTESTED = 'quiesce_lease_contested'
 
+/** How a round attempt holds its origin: by its oracle's own claim, or against every foreign exchange (a burst replay). */
+export type RoundHoldPlan = 'by_claim' | 'exclusive_burst'
+
+const BURST_CLAIM: IsolationClaim = Object.freeze({ kind: 'quiet_window', hold: 'exclusive_burst' })
+
+/**
+ * Whether an exchange the round never sent voided a burst window of its rejected settlement (the settlement that found it
+ * names it on the round). A script that wrote its own request into the window would only do it again: never replayed.
+ */
+export const burstContaminatedBy = (
+  state: Pick<RoundState, 'choreography' | 'exchanges'>,
+  result: Pick<RoundExecutionResult, 'confirmed'>,
+): boolean =>
+  !result.confirmed &&
+  state.choreography.burstIntruder !== null &&
+  !state.exchanges.some(e => e.exchangeId === state.choreography.burstIntruder)
+
 /**
  * Round open (C96 M3 SC-1): arm the round's exclusive target-origin quiet window WITHOUT touching the barrier. The
  * round's first target-origin hop acquires it (`roundHopQuiesceOf`) before that hop reaches the wire, so every
@@ -191,9 +211,10 @@ export function armQuietWindowAtRoundOpen(
   core: ProveHostCore,
   state: Pick<RoundState, 'explore' | 'session'>,
   oracle: string,
+  hold: RoundHoldPlan = 'by_claim',
 ): void {
   if (state.explore) return
-  const claim = isolationClaimOf(oracle)
+  const claim = hold === 'exclusive_burst' ? BURST_CLAIM : isolationClaimOf(oracle)
   // C100 M3: every proof round's hops resolve their isolation witness from this claim (`roundHopQuiesceOf`).
   core.roundIsolation.set(state.session, { phase: 'proving', claim })
   if (core.originQuiesce.kind !== 'bound' || claim.kind !== 'quiet_window') return

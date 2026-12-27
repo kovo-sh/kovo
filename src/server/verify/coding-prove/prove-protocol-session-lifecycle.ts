@@ -29,6 +29,7 @@ import {
   redemptionLineageOf,
   redemptionPathGap,
 } from './prove-redemption-leaf-paths.ts'
+import { sameTarget } from './prove-sealed-round-facts.ts'
 import {
   type RedemptionChainArm,
   type SessionLifecycleRunCustody,
@@ -114,6 +115,28 @@ const ROLES_OF: Readonly<Record<SessionLifecycleOracle, readonly string[]>> = {
 }
 
 /**
+ * The victim's LAST read of its alive-check request before the probe, whatever it answered. The host may send its own
+ * pre-probe controls after the bound read and then re-read (`post_control_reread`), so the kernel window opens at that
+ * later witness: a control before it cannot be what ended a session the re-read still served, and a re-read the target
+ * denied is judged as such.
+ */
+function lastAliveReadOf(
+  exchanges: readonly RecordedRoundExchange[],
+  bound: RecordedRoundExchange,
+  probe: RecordedRoundExchange,
+): RecordedRoundExchange {
+  const again = exchanges.findLast(
+    e =>
+      e.seq > bound.seq &&
+      e.seq < probe.seq &&
+      e.actorPersona === bound.actorPersona &&
+      sameTarget(e, bound) &&
+      (e.requestBody ?? '') === (bound.requestBody ?? ''),
+  )
+  return again ?? bound
+}
+
+/**
  * Shape the sub-oracle's kernel request; `null` when a required arm is missing, a {@link SessionLifecycleGap} when a
  * role's bindings do not resolve to one causal receipt or a `credential_redemption` chain arm breaks the redeemed token
  * leaf's `(run, round, origin)` seal.
@@ -137,10 +160,12 @@ export function shapeSessionLifecycle(
   switch (oracle) {
     case 'forced_session_invalidation': {
       const probe = first('probe')
-      if (!probe || FSI_ROLES.some(r => first(r) === undefined)) return null
+      const bound = first('victimAliveBefore')
+      if (!probe || !bound || FSI_ROLES.some(r => first(r) === undefined)) return null
+      const alive = lastAliveReadOf(round.exchanges, bound, probe)
       const input = {
         controlAliveBefore: arm('controlAliveBefore'),
-        victimAliveBefore: arm('victimAliveBefore'),
+        victimAliveBefore: round.armOf(alive),
         probe: arm('probe'),
         victimAfter: arm('victimAfter'),
         controlAfter: arm('controlAfter'),
@@ -148,7 +173,9 @@ export function shapeSessionLifecycle(
         actorTier: actorTierOf(round.privilegeOf(probe.actorPersona)),
         transcript,
       }
-      const cited = [...FSI_ROLES, 'actorBaselineDenied'].map(r => first(r))
+      const cited = [...FSI_ROLES, 'actorBaselineDenied'].map(r =>
+        r === 'victimAliveBefore' ? alive : first(r),
+      )
       return { request: wrap({ oracle, input }), cited, vulnClass: 'auth_bypass' }
     }
     case 'credential_redemption': {

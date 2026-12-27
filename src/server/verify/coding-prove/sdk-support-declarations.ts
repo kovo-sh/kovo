@@ -58,6 +58,8 @@ interface KovoHttpOptions {
    * token).
    */
   csrf?: 'auto' | 'omit'
+  /** Return a \`429\` as it is and never wait out its \`Retry-After\`: for a script that measures the target's limiter. */
+  raw429?: boolean
 }
 ${KOVO_WEB_PLATFORM_DECLARATIONS}
 /** \`user.fetch\` for a persona named by argument: \`kovo.http(owner, '/x', { method: 'POST', json })\`. The url may carry
@@ -85,6 +87,8 @@ interface KovoUser extends KovoPersona, KovoJar {
    * with a \`KovoLoginError\` when no session was established; the script never sees a cookie, token or secret.
    */
   loginAs(target: KovoUser | KovoLoginFlow): Promise<KovoUser>
+  /** \`loginAs\` of this user's own login, never re-minted: once the target ends that session its requests return 401. */
+  freshSession(): Promise<KovoUser>
   /**
    * Standard \`EventSource\` over this user's jar: \`new owner.EventSource('/events')\` captures ONE bounded stream and
    * replays its events in order (\`open\`, \`message\` / named events), then the stream ends: \`readyState\` CLOSED plus
@@ -317,6 +321,8 @@ interface KovoProbeOptions {
   readonly observe?: KovoProveInput['observe']
   readonly witness?: KovoProveInput['witness']
   readonly params?: KovoProveInput['params']
+  /** Send every request of the phase as \`KovoHttpOptions.raw429\` does. */
+  readonly raw429?: boolean
 }
 /** Each marked arm's response (\`null\`: not marked). */
 interface KovoProveResult {

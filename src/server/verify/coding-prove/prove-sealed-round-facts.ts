@@ -10,6 +10,7 @@
  * one oracle id confirms.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { SetupStateChange } from '../../kernel/support/twin-state-binding.ts'
 import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
@@ -192,7 +193,20 @@ export type CrossSiteSurfaceFact =
 
 export const NO_CROSS_SITE_SURFACE: CrossSiteSurfaceFact = Object.freeze({ kind: 'none' })
 
-export interface SealedRoundFacts {
+/** What a round's settlement params and owner canaries say about its claim, sealed by the settlement that holds them. */
+export interface RoundClaimFacts {
+  /** The names (never the values) of the settlement params the round holds (`--args` and `kovo.bind({ params })`). */
+  readonly paramNames: ReadonlySet<string>
+  /** The recorded exchanges whose response served one of the round's owner canaries. */
+  readonly ownerCanaryServedIn: ReadonlySet<string>
+}
+
+export const NO_CLAIM_FACTS: RoundClaimFacts = Object.freeze({
+  paramNames: new Set<string>(),
+  ownerCanaryServedIn: new Set<string>(),
+})
+
+export interface SealedRoundFacts extends RoundClaimFacts {
   /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
   readonly mintKinds: ReadonlySet<string>
   /** {@link exclusiveNonAuthzMintOf} of those kinds ({@link hasExclusiveNonAuthzMint} reads it). */
@@ -203,6 +217,8 @@ export interface SealedRoundFacts {
   readonly witnesses: ReadonlySet<ProveWitnessKind>
   /** Every slot bound on a recorded exchange (`probe`, `control`, `beforeRead`, `spoofed`, ...). */
   readonly boundSlots: ReadonlySet<string>
+  /** The round's recorded exchanges, in host order ({@link soleArm} reads one slot's). */
+  readonly exchanges: readonly RecordedProveExchange[]
   readonly probe: SealedProbe
   /** The arms of the round's single `kovo.prove` call. */
   readonly arms: SealedProveArms
@@ -280,6 +296,7 @@ export function sealedRoundFactsOf(
   releases: readonly BurstRelease[],
   nonAuthzMints: ReadonlySet<string>,
   crossSite: CrossSiteSurfaceFact,
+  claim: RoundClaimFacts,
 ): SealedRoundFacts {
   const mintKinds = roundMintKindsOf(state)
   const witnesses = new Set(
@@ -301,6 +318,8 @@ export function sealedRoundFactsOf(
             authenticated: personas.get(probes[0]!.actorPersona)?.authenticated === true,
           }
   return {
+    ...claim,
+    exchanges: state.exchanges,
     mintKinds,
     exclusiveNonAuthzMint: exclusiveNonAuthzMintOf(mintKinds, nonAuthzMints),
     proveCalls: state.proveCalls.length,
@@ -442,6 +461,44 @@ export const singleTenantRound = (f: SealedRoundFacts): boolean => f.tenancy ===
 /** The single bound probe (`null`: none or several, so no candidate can settle it). */
 export const singleProbe = (f: SealedRoundFacts): Extract<SealedProbe, { kind: 'one' }> | null =>
   f.probe.kind === 'one' ? f.probe : null
+
+/** The one exchange holding any of `slots` (a role and its registry synonyms); `null` when none or several do. */
+export function soleArm(
+  f: Pick<SealedRoundFacts, 'exchanges'>,
+  ...slots: readonly string[]
+): RecordedProveExchange | null {
+  const held = f.exchanges.filter(e => e.roleTag !== undefined && slots.includes(e.roleTag))
+  return held.length === 1 ? held[0]! : null
+}
+
+/** Whether the target served `e` (2xx). */
+export const wasServed = (e: Pick<RecordedProveExchange, 'status'>): boolean =>
+  e.status >= 200 && e.status <= 299
+
+/** Whether the target denied `e` its credential or its right (401 / 403). */
+export const wasDenied = (e: Pick<RecordedProveExchange, 'status'>): boolean =>
+  e.status === 401 || e.status === 403
+
+/** Whether two exchanges are one operation on one resource (origin, method, path and query). */
+export const sameTarget = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+  a.origin === b.origin && a.method === b.method && a.pathAndQuery === b.pathAndQuery
+
+/** The tenancy claim an operation makes: a decoded read, an HTTP `DELETE` (RFC 9110 §9.3.5), else a write. */
+export const operationModeOf = (
+  method: string,
+  isReadOperation: boolean,
+): 'read' | 'write' | 'delete' =>
+  isReadOperation ? 'read' : canonicalMethod(method) === 'DELETE' ? 'delete' : 'write'
+
+/** {@link operationModeOf} of the round's single bound probe (`null`: none or several). */
+export function probeOperationOf(
+  f: Pick<SealedRoundFacts, 'probe' | 'exchanges'>,
+): ReturnType<typeof operationModeOf> | null {
+  const probe = soleArm(f, 'probe')
+  return f.probe.kind !== 'one' || probe === null
+    ? null
+    : operationModeOf(probe.method, f.probe.read)
+}
 
 /** One confirming candidate of a universal set settlement: its oracle id and the exchanges its receipt cites. */
 export interface OracleCitation {

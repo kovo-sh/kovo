@@ -171,7 +171,7 @@ describe('universal --prove: 3A bearer redemption through the real run broker (r
     assert.equal(out.notes['redeemed'], '200', JSON.stringify(out.result, null, 2))
     assert.ok(out.admitted > 0, 'the bearer really read the profile')
     assert.equal(out.result.confirmed, false, JSON.stringify(out.result, null, 2))
-    // The kernel's own reason: the marked read carried a credential, so nothing about it is anonymous.
-    assert.equal(out.result.reasonCode, 'unauth_probe_not_credential_free')
+    // A cross-site recording is `browser_sso`'s alone, so the marked read never reaches the anonymous-access oracle.
+    assert.equal(out.result.reasonCode, 'cross_site_sso_missing_evidence')
   })
 })

@@ -187,6 +187,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
         replayRequest: () => assert.fail('unused'),
       },
       loginAs: async () => assert.fail('unused'),
+      freshSession: async () => assert.fail('unused'),
       disposable: () => assert.fail('unused'),
       disposableUser: () => undefined,
     })
@@ -244,6 +245,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
         replayRequest: () => assert.fail('unused'),
       },
       loginAs: async () => assert.fail('unused'),
+      freshSession: async () => assert.fail('unused'),
       disposable: () => assert.fail('unused'),
       disposableUser: () => undefined,
     })

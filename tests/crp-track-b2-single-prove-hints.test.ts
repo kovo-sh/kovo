@@ -15,6 +15,7 @@ import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/or
 import {
   isProveWitnessKind,
   PROVE_WITNESS_KINDS,
+  NO_CLAIM_FACTS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type ProveWitnessKind,
@@ -94,6 +95,7 @@ function factsWitnessing(witness: ProveWitnessKind) {
     [],
     new Set(),
     NO_CROSS_SITE_SURFACE,
+    NO_CLAIM_FACTS,
   )
 }
 

@@ -32,6 +32,8 @@ const viewOf = (transcript: Transcript, own: ReadonlyMap<string, RecordedProveEx
 
 export class CandidateTranscriptOverlay {
   readonly #controls = new Map<string, OwnControls>()
+  /** Every exchange a candidate's settlement sent, by id: each left after the round's script phase had ended. */
+  readonly #settlementSent = new Set<string>()
   /** The candidate settling now, and the round's own transcript its view stands in for (`null`: none is settling). */
   #settling: { readonly transcript: Transcript; readonly own: OwnControls } | null = null
 
@@ -40,6 +42,7 @@ export class CandidateTranscriptOverlay {
     round.exchanges.push(exchange)
     if (this.#settling === null) return
     const { transcript, own } = this.#settling
+    this.#settlementSent.add(exchange.exchangeId)
     const isControl = exchange.roleTag === 'control'
     if (isControl) own.set(exchange.exchangeId, exchange)
     transcript.push(isControl ? retagRecordedExchange(exchange) : exchange)
@@ -59,6 +62,14 @@ export class CandidateTranscriptOverlay {
     round.exchanges[at] = exchange
     this.#settling?.own.set(exchange.exchangeId, exchange)
     return true
+  }
+
+  /**
+   * Whether a candidate's settlement sent `exchangeId`, after the script phase. A claim whose window closed inside the
+   * script (`app_stated_limits`) is judged on the round without it: the replay repeats the script's own request values.
+   */
+  isSettlementSent(exchangeId: string): boolean {
+    return this.#settlementSent.has(exchangeId)
   }
 
   /** Put `to` where the round holds `from` (a broker untags a slot it re-sends, or undoes that); a no-op when it does not. */

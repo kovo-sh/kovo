@@ -119,6 +119,16 @@ export type ChoreographyIndex = Readonly<Partial<Record<ChoreographyKey, Choreog
  */
 export type RouteCanSettle = (facts: SealedRoundFacts) => boolean
 
+/**
+ * A route row's or v8 candidate's universal settlement mode (`export const selectMode`, optional): the registry mode the
+ * round's own host-sealed facts name (a declared witness, a mint, the tagged slots, the probe's decoded operation), or
+ * `null` for the route's `defaultMode`. Like {@link RouteCanSettle} it only picks what the untouched kernel judges.
+ */
+export type RouteSelectMode = (facts: SealedRoundFacts) => string | null
+
+/** The generated mode-selector index: every candidate of {@link RouteCanSettleIndex} (one exporting none defaults). */
+export type RouteSelectModeIndex = Readonly<Record<string, RouteSelectMode>>
+
 /** The generated candidate-predicate index: every route row's `canSettle`, keyed by canonical name in menu order. */
 export type RouteCanSettleIndex = Readonly<Record<string, RouteCanSettle>>
 

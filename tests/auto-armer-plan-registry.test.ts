@@ -37,6 +37,7 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 
 const counters = () => {
   const seen: string[] = []
@@ -215,6 +216,7 @@ test('post-verdict sub-round: settled transcript untouched, seq and host order s
     hostClock: newRoundOrderClock(),
     exchanges: [{ exchangeId: 'a' }],
     canaries: [],
+    choreography: newRoundChoreographyState(),
     seq: 1,
   } as unknown as RoundState
   recordHostOrder(parent, 'a', nextHostTick(parent), nextHostTick(parent))

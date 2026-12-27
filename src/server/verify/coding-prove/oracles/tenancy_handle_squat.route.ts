@@ -1,6 +1,6 @@
 /** The `tenancy_handle_squat` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
 import { witnessedOnly } from '../prove-sealed-round-facts.ts'
 
 const SQUAT = 'tenancy_handle_squat_'
@@ -57,3 +57,7 @@ kovo.bind({ probe: await read(a) })`,
  * `handle_squat` witness only.
  */
 export const canSettle: RouteCanSettle = f => witnessedOnly(f, 'handle_squat')
+
+/** The attacker's own claim of the handle is a pre-registration; without one it only predicted the id. */
+export const selectMode: RouteSelectMode = f =>
+  f.boundSlots.has('attackerClaim') ? 'pre_registration' : null

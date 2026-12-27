@@ -427,7 +427,11 @@ export function subRoundOf(
     ...own,
     probeAdjudication: null,
     phases: newRoundPhaseLedger(),
-    choreography: newRoundChoreographyState(),
+    choreography: {
+      ...newRoundChoreographyState(),
+      // The target's limiter is one for both: what the parent measured, a sub-round replays without waiting.
+      measuredLimits: parent.choreography.measuredLimits,
+    },
     dbRowSnapshots: newDbBracketLedger(),
   }
   Object.defineProperty(sub, 'seq', {

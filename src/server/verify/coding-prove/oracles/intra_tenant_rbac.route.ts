@@ -1,11 +1,15 @@
 /** The `intra_tenant_rbac` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
+import { equalRankPeers } from '../prove-probe-owners.ts'
 import {
   hasExclusiveNonAuthzMint,
+  minted,
   singleProbe,
+  soleArm,
   unwitnessed,
   witnessedOnly,
+  type SealedRoundFacts,
 } from '../prove-sealed-round-facts.ts'
 
 /** `self_role_grant`: principal_a (`b`) writes its own authority field; twin `t` replays only that field. */
@@ -97,3 +101,26 @@ export const canSettle: RouteCanSettle = f =>
   (unwitnessed(f) || witnessedOnly(f, 'self_grant')) &&
   !hasExclusiveNonAuthzMint(f) &&
   singleProbe(f)?.authenticated === true
+
+/**
+ * A bracketed canary write beside a privileged control sent by an equal-rank peer: no role outranks the prober, so only a
+ * per-resource grant can tell the two apart.
+ */
+function resourceScoped(f: SealedRoundFacts): boolean {
+  const [privileged, probe] = [soleArm(f, 'privilegedControl'), soleArm(f, 'probe')]
+  return (
+    privileged !== null &&
+    probe !== null &&
+    minted(f, 'mutationCanary') &&
+    singleProbe(f)?.read === false &&
+    ['beforeRead', 'afterRead'].every(slot => soleArm(f, slot) !== null) &&
+    privileged.actorPersona !== probe.actorPersona &&
+    equalRankPeers(privileged, probe)
+  )
+}
+
+/** The declared self-grant witness, then the per-resource grant shape; else the tenant-wide role claim. */
+export const selectMode: RouteSelectMode = f => {
+  if (witnessedOnly(f, 'self_grant')) return 'self_role_grant'
+  return resourceScoped(f) ? 'resource_scoped_rbac' : null
+}

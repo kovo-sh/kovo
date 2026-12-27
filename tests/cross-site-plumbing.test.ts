@@ -39,6 +39,7 @@ import { mayJudgeRound } from '../src/server/verify/coding-prove/choreography/un
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import {
+  NO_CLAIM_FACTS,
   NO_CROSS_SITE_SURFACE,
   type CrossSiteSurfaceFact,
   type SealedRoundFacts,
@@ -415,6 +416,8 @@ describe('the cross-site candidate a round seals', () => {
     crossSite: CrossSiteSurfaceFact,
     over: Partial<SealedRoundFacts> = {},
   ): SealedRoundFacts => ({
+    ...NO_CLAIM_FACTS,
+    exchanges: [],
     mintKinds: new Set(),
     exclusiveNonAuthzMint: false,
     proveCalls: 0,

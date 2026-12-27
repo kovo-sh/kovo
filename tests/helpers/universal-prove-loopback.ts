@@ -215,6 +215,8 @@ export function loopbackBrokerSend(
       ...(actor === 'anonymous' ? {} : { persona: actor }),
       ...(redirects === 'recorded' ? { followRedirects: false } : {}),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),
+      ...(req.rawRateLimitProbe ? { rawRateLimitProbe: true } : {}),
+      ...(req.disableAutoReauth ? { disableAutoReauth: true } : {}),
     }
     // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
     return await sendBrokerProveHop({

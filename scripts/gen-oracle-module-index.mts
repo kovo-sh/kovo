@@ -10,7 +10,7 @@
  *     `GENERATED_ROUTE_CAN_SETTLE`: every route row's `canSettle(facts)` candidate predicate in the same order (the
  *     universal `kovo-run --prove` set settlement's candidate set) followed by every kernel v8 family candidate
  *     `oracles/<family>.candidate.ts` (`canSettle`, by name), whose `roleSlots` land in `GENERATED_CANDIDATE_ROLE_SLOTS`,
- *     and
+ *     and `GENERATED_ROUTE_SELECT_MODE`: the optional `selectMode` of each of them (none: the route's default mode), and
  *   - `oracles/generated-oracle-settlements.ts`: `GENERATED_PROJECTOR_SETTLEMENTS`, every custody builder
  *     (`export const settle: ProjectorSettle`) keyed by its snake_case settlement arm (`<name>` with `-` -> `_`;
  *     `choreography/universal-set.ts` settles that arm there), and `GENERATED_ARM_PREPARATIONS`: every host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`)
@@ -96,6 +96,14 @@ export interface DiscoveredRouteSpec {
   readonly menuRank: number
   /** The row is a kernel v8 family's own: it exports the family's `roleSlots`. */
   readonly roleSlots: boolean
+  /** The row exports its own `selectMode` (else it settles under its default mode). */
+  readonly selectMode: boolean
+}
+
+/** One kernel v8 family candidate `oracles/<id>.candidate.ts`. */
+export interface DiscoveredCandidate {
+  readonly id: string
+  readonly selectMode: boolean
 }
 
 /** One settlement, preparation or choreography module, keyed by its snake_case name. */
@@ -108,7 +116,7 @@ export interface DiscoveredOracleIndex {
   /** Sorted by `menuRank`. */
   readonly routes: readonly DiscoveredRouteSpec[]
   /** Kernel v8 family candidates `oracles/<id>.candidate.ts`, sorted by id. */
-  readonly candidates: readonly string[]
+  readonly candidates: readonly DiscoveredCandidate[]
   /** Projector settlements `projector/builders/<file>`, sorted by key. */
   readonly projectorSettlements: readonly DiscoveredRouteSettlement[]
   /** Host preparations `preparations/<file>` of projector-settled arms, sorted by key. */
@@ -173,15 +181,32 @@ function propertyOf(obj: ts.ObjectLiteralExpression, name: string): ts.Expressio
   return hits.length === 1 ? unwrapExpression(hits[0]!.initializer) : null
 }
 
-/** The fail-closed reasons one v8 family candidate `oracles/<id>.candidate.ts` cannot be discovered. */
-function scanCandidate(rel: string, text: string): string[] {
+/** Whether a module exports the optional `name` (several exports of it are a fail-closed reason). */
+function optionalExport(
+  rel: string,
+  sf: ts.SourceFile,
+  name: 'roleSlots' | 'selectMode',
+): { readonly present: boolean; readonly errors: string[] } {
+  const n = exportedConsts(sf, name).length
+  const why = `${rel}: expected at most one top-level \`export const ${name}\`, found ${n}`
+  return { present: n === 1, errors: n > 1 ? [why] : [] }
+}
+
+/** The mode-selector export of one v8 family candidate `oracles/<id>.candidate.ts` (or why it cannot be discovered). */
+function scanCandidate(
+  rel: string,
+  text: string,
+): Omit<DiscoveredCandidate, 'id'> | { errors: string[] } {
   const sf = parse(rel, text)
-  return ['canSettle', 'roleSlots'].flatMap(name => {
+  const selectMode = optionalExport(rel, sf, 'selectMode')
+  const errors = ['canSettle', 'roleSlots'].flatMap(name => {
     const n = exportedConsts(sf, name).length
     return n === 1
       ? []
       : [`${rel}: expected exactly one top-level \`export const ${name}\`, found ${n}`]
   })
+  errors.push(...selectMode.errors)
+  return errors.length > 0 ? { errors } : { selectMode: selectMode.present }
 }
 
 /** The rank and role-slot export of one route row `oracles/<id>.route.ts` (or why it cannot be discovered). */
@@ -213,12 +238,13 @@ function scanRouteSpec(
   const value = rank !== null && ts.isNumericLiteral(rank) ? Number(rank.text) : null
   if (value === null || !Number.isSafeInteger(value) || value < 0)
     return { errors: [`${rel}: \`menuRank\` must be a non-negative integer literal`] }
-  const slots = exportedConsts(sf, 'roleSlots').length
-  if (slots > 1)
-    return {
-      errors: [`${rel}: expected at most one top-level \`export const roleSlots\`, found ${slots}`],
-    }
-  return { menuRank: value, roleSlots: slots === 1 }
+  const [slots, mode] = [
+    optionalExport(rel, sf, 'roleSlots'),
+    optionalExport(rel, sf, 'selectMode'),
+  ]
+  const errors = [...slots.errors, ...mode.errors]
+  if (errors.length > 0) return { errors }
+  return { menuRank: value, roleSlots: slots.present, selectMode: mode.present }
 }
 
 /** A flat file `<dirRel>/<name><suffix>` whose `<name>` is a settlement module name (or the reason it is not). */
@@ -359,7 +385,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
   if (!existsSync(oraclesDir))
     return { ok: false, errors: [`${ORACLES_DIR_REL}: directory missing`] }
   const routes: DiscoveredRouteSpec[] = []
-  const candidates: string[] = []
+  const candidates: DiscoveredCandidate[] = []
   const errors: string[] = []
   for (const entry of readdirSync(oraclesDir).sort(byCodePoint)) {
     if (GENERATED_FILES.has(entry)) continue
@@ -386,9 +412,9 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
         )
         continue
       }
-      const errs = scanCandidate(rel, readFileSync(join(oraclesDir, entry), 'utf8'))
-      if (errs.length > 0) errors.push(...errs)
-      else candidates.push(id)
+      const scanned = scanCandidate(rel, readFileSync(join(oraclesDir, entry), 'utf8'))
+      if ('errors' in scanned) errors.push(...scanned.errors)
+      else candidates.push({ id, ...scanned })
       continue
     }
     if (entry.endsWith(VARIANT_SUFFIX)) {
@@ -423,7 +449,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
   routes.sort((a, b) => a.menuRank - b.menuRank)
   projectorSettlements.sort(byKey)
   preparations.sort(byKey)
-  candidates.sort(byCodePoint)
+  candidates.sort((a, b) => byCodePoint(a.id, b.id))
   errors.push(...claimErrors(routes, projectorSettlements))
   for (const [i, { key, file }] of preparations.entries()) {
     if (preparations[i - 1]?.key === key)
@@ -433,7 +459,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
     if (!projectorSettlements.some(r => r.key === key))
       errors.push(`${PREPARATIONS_DIR_REL}/${file}: no projector builder settles the arm '${key}'`)
   }
-  for (const id of candidates)
+  for (const { id } of candidates)
     if (routes.some(r => r.id === id))
       errors.push(
         `candidate ${id} is also a route row: its route row's canSettle already admits it`,
@@ -484,7 +510,10 @@ function satisfiesLiteral(name: string, entries: readonly string[], type: string
 
 /** The generated spec index source for a discovered route set (pure; byte-stable for the same set). */
 export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex): string {
-  const slotted = [...routes.filter(r => r.roleSlots).map(r => r.id), ...candidates]
+  const slotted = [...routes.filter(r => r.roleSlots), ...candidates].map(r => r.id)
+  const judged = [...routes, ...candidates]
+  const modeBinding = (r: DiscoveredCandidate): string[] =>
+    r.selectMode ? [`selectMode as ${r.id}_select_mode`] : []
   return [
     ...GENERATED_HEADER,
     '/**',
@@ -492,22 +521,28 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     ' * `canSettle`), listed in `menuRank` order (`oracle-spec-registry.ts`). A new oracle is one new route row plus a',
     ' * regen (`oracle-module-contract.ts`), never a hand-edited hub.',
     ' */',
-    importLine('CandidateRoleSlotsIndex, RouteCanSettleIndex', CONTRACT_IMPORT, true),
+    'import type {',
+    '  CandidateRoleSlotsIndex,',
+    '  RouteCanSettleIndex,',
+    '  RouteSelectMode,',
+    '  RouteSelectModeIndex,',
+    `} from '${CONTRACT_IMPORT}'`,
     importLine('RouteRow', ROW_HELPERS_IMPORT, true),
     ...routes.flatMap(r =>
       importLines(
         [
           `canSettle as ${r.id}_can_settle`,
           ...(r.roleSlots ? [`roleSlots as ${r.id}_role_slots`] : []),
+          ...modeBinding(r),
           `spec as ${r.id}_route`,
         ],
         `./${r.id}${ROUTE_SPEC_SUFFIX}`,
       ),
     ),
-    ...candidates.flatMap(id =>
+    ...candidates.flatMap(c =>
       importLines(
-        [`canSettle as ${id}_can_settle`, `roleSlots as ${id}_role_slots`],
-        `./${id}${CANDIDATE_SUFFIX}`,
+        [`canSettle as ${c.id}_can_settle`, `roleSlots as ${c.id}_role_slots`, ...modeBinding(c)],
+        `./${c.id}${CANDIDATE_SUFFIX}`,
       ),
     ),
     '',
@@ -521,7 +556,7 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     '',
     ...objectLiteral(
       'ROUTE_CAN_SETTLE',
-      [...routes.map(r => r.id), ...candidates].flatMap(id => entryLines(id, `${id}_can_settle`)),
+      judged.flatMap(({ id }) => entryLines(id, `${id}_can_settle`)),
     ),
     '',
     '/**',
@@ -529,6 +564,19 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     ' * kernel v8 family candidate `oracles/<family>.candidate.ts` by name.',
     ' */',
     'export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)',
+    '',
+    "/** A candidate exporting no `selectMode` settles under its route's default mode. */",
+    'const routeDefaultMode: RouteSelectMode = () => null',
+    '',
+    ...objectLiteral(
+      'ROUTE_SELECT_MODE',
+      judged.flatMap(r =>
+        entryLines(r.id, r.selectMode ? `${r.id}_select_mode` : 'routeDefaultMode'),
+      ),
+    ),
+    '',
+    '/** The settlement mode each universal candidate reads off the sealed round facts, for every candidate above. */',
+    'export const GENERATED_ROUTE_SELECT_MODE: RouteSelectModeIndex = Object.freeze(ROUTE_SELECT_MODE)',
     '',
     ...objectLiteral(
       'CANDIDATE_ROLE_SLOTS',
@@ -694,7 +742,7 @@ export async function main(argv: readonly string[], io: GeneratorIo = PROCESS_IO
   const rendered = renderAll(found)
   const drift = driftOf(args.rootDir, rendered)
   const ids =
-    `routes: ${found.routes.length}; candidates: ${found.candidates.join(', ') || 'none'}; ` +
+    `routes: ${found.routes.length}; candidates: ${found.candidates.map(c => c.id).join(', ') || 'none'}; ` +
     `projector settlements: ${found.projectorSettlements.map(r => r.key).join(', ') || 'none'}; ` +
     `preparations: ${found.preparations.map(r => r.key).join(', ') || 'none'}; ` +
     `choreographies: ${found.choreographies.map(r => r.key).join(', ') || 'none'}`

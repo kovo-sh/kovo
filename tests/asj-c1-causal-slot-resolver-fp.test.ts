@@ -195,6 +195,7 @@ describe('kovo.user(id)', () => {
     secret: () => 'secret',
     pages: {} as KovoUsersDeps['pages'],
     loginAs: async () => view('alice#g1', true, 't1'),
+    freshSession: async () => view('alice#g1', true, 't1'),
     disposable: () => assert.fail('unused'),
     disposableUser: () => undefined,
   }

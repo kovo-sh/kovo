@@ -4,13 +4,20 @@
  * differential arms must reach the wire back-to-back. Honoring a declared `Retry-After` (e.g. 20s) between arms would
  * refill the target's bucket and exhaust the round clock before the varied arm runs, so those rounds send every hop as
  * a broker `rawRateLimitProbe`: the 429 returns as-is and a Retry-After never delays admission. Every other round (and
- * every explore round) keeps normal broker 429 pacing. The policy derives only from the DECLARED oracle's resolved
+ * every explore round) keeps normal broker 429 pacing. That round policy derives only from the DECLARED oracle's resolved
  * route, never from wire content.
+ *
+ * A round that declares no oracle says so per hop instead: `raw429: true` on a request, or on `kovo.probe` for every
+ * request that phase sends ({@link withRaw429Hops}: async context, so a helper function around the send changes nothing).
+ * A host settlement control that replays an operation such a hop measured is raw too ({@link withSettlementPacing}): the
+ * script just spent that operation's bucket, and waiting out its `Retry-After` would only end the settlement phase.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { APP_STATED_LIMITS_ORACLE } from './prove-app-stated-limits-route.ts'
+import type { RoundState } from './prove-round-state.ts'
 import { XFF_RATELIMIT_ORACLE } from './prove-xff-ratelimit-route.ts'
 
 /** `honor`: broker 429 pacing + Retry-After admission waits; `raw_429`: a rate-limit probe round (see module doc). */
@@ -31,6 +38,39 @@ export function roundRetryAfterPolicyOf(
     canonical === APP_STATED_LIMITS_ORACLE
     ? 'raw_429'
     : 'honor'
+}
+
+/** The running phase that decides pacing: a `raw429` `kovo.probe` phase, or the round's host settlement. */
+const pacingPhase = new AsyncLocalStorage<'raw_429' | 'settlement'>()
+
+/** Run `phase` with every request it sends, awaits included, a `raw_429` hop (`kovo.probe(fn, { raw429: true })`). */
+export const withRaw429Hops = <T>(phase: () => Promise<T>): Promise<T> =>
+  pacingPhase.run('raw_429', phase)
+
+/** Run a round's host settlement: a control replaying an operation the round measured is a `raw_429` hop. */
+export const withSettlementPacing = <T>(settle: () => Promise<T>): Promise<T> =>
+  pacingPhase.run('settlement', settle)
+
+/** What {@link hopRetryAfterPolicyOf} reads of the hop. */
+interface PacedHop {
+  readonly method: string
+  readonly resolvedUrl: URL
+  readonly rawReq: { readonly raw429?: boolean | undefined }
+}
+
+/** One hop's Retry-After policy: `raw_429` when its request, its phase or a measured operation asks for it, else the round's. */
+export function hopRetryAfterPolicyOf(
+  { retryAfter, choreography }: Pick<RoundState, 'retryAfter' | 'choreography'>,
+  { method, resolvedUrl, rawReq }: PacedHop,
+): RoundRetryAfterPolicy {
+  const phase = pacingPhase.getStore()
+  const operation = `${method.toUpperCase()} ${resolvedUrl.origin}${resolvedUrl.pathname}`
+  if (rawReq.raw429 === true || phase === 'raw_429') {
+    choreography.measuredLimits.add(operation)
+    return 'raw_429'
+  }
+  const isMeasured = phase === 'settlement' && choreography.measuredLimits.has(operation)
+  return isMeasured ? 'raw_429' : retryAfter
 }
 
 /** The send-request fields a hop of a round under `policy` carries to the broker. */
