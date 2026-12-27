@@ -13,7 +13,8 @@
  * An SQL round the retest could not re-probe for statement containment (no DB statement journal in a trial lab) was
  * judged by its response windows alone: its refutation is `retest_statement_journal_unavailable` unless those same windows
  * confirmed the finding (`queryEvidence`) or the unpatched baseline reproduced under them (a blind sink confirmed by its
- * journal refutes them while unpatched).
+ * journal refutes them while unpatched). Likewise a finding confirmed on the lab DB's row snapshots
+ * (`confirmingLabPlanes`): its refutation is `retest_db_evidence_unavailable` unless that baseline reproduced.
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
  * non-2xx owner setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
  * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
@@ -34,7 +35,7 @@ import {
 import {
   checkPersistedProveArtifactVersion,
   type PersistedProveArtifact,
-  type ProveArtifactQueryEvidence,
+  type ProveArtifactLabPlane,
 } from './prove-artifact.ts'
 import {
   createCodingProveHost,
@@ -85,8 +86,8 @@ export interface RetestProveScriptDeps {
   /** The lab's brokered `kovo.ws` port ({@link brokerRetestWebsocketPort}); `unavailable` fails `kovo.ws` closed. */
   readonly sendWebsocket: ProveWebsocketPort
   /**
-   * The unpatched baseline's differential positive control: the only way a refutation over an open stream, or of an SQL
-   * round judged without its statement journal, is `fixed`.
+   * The unpatched baseline's differential positive control: the only way a refutation over an open stream, or made
+   * without a lab DB plane the finding rests on, is `fixed`.
    */
   readonly positiveControl: RetestPositiveControl
   readonly onCounter?: (name: string, delta?: number) => void
@@ -288,24 +289,53 @@ function admitRefutation(
 }
 
 /**
- * A refutation of a round whose statement probe had no journal to read is `fixed` only when those journal-less windows
- * are known to show the unpatched flaw: they confirmed the finding (`wire_windows`), or the unpatched baseline
- * reproduced under them. Else the retest cannot tell a patched sink from an unpatched one only a journal ever showed.
+ * The lab DB planes this retest needed and could not read. `statement_journal`: a statement probe found no journal, and
+ * the finding is not known to show on its response windows. `db_snapshots`: the finding was confirmed on the lab's signed
+ * row snapshots, which no retest host holds.
  */
-function admitUnjournaledRefutation(
-  refuted: { verdict: ProveScriptRetestVerdict; reasonCode: string },
+function missingLabPlanes(
+  { confirmingLabPlanes, queryEvidence }: PersistedProveArtifact,
   unjournaled: boolean,
-  evidence: ProveArtifactQueryEvidence,
+): readonly ProveArtifactLabPlane[] {
+  const onJournal =
+    confirmingLabPlanes.includes('statement_journal') || queryEvidence !== 'wire_windows'
+  return [
+    ...(unjournaled && onJournal ? (['statement_journal'] as const) : []),
+    ...confirmingLabPlanes.filter(plane => plane === 'db_snapshots'),
+  ]
+}
+
+function unavailableCodeOf(plane: ProveArtifactLabPlane) {
+  switch (plane) {
+    case 'statement_journal':
+      return 'statement_journal_unavailable'
+    case 'db_snapshots':
+      return 'db_evidence_unavailable'
+    default:
+      return assertNever(plane, 'ProveArtifactLabPlane')
+  }
+}
+
+/**
+ * A refutation made without a lab DB plane the finding rests on is `fixed` only when the unpatched baseline reproduced
+ * under the same wire. Else the retest cannot tell a patched target from an unpatched one only that plane ever showed.
+ */
+function admitRequiredLabPlanes(
+  refuted: { verdict: ProveScriptRetestVerdict; reasonCode: string },
+  missing: readonly ProveArtifactLabPlane[],
   control: RetestPositiveControl,
   onCounter: ((name: string, delta?: number) => void) | undefined,
 ): { verdict: ProveScriptRetestVerdict; reasonCode: string } {
-  if (refuted.verdict !== 'fixed' || !unjournaled || evidence === 'wire_windows') return refuted
+  const [plane] = missing
+  if (refuted.verdict !== 'fixed' || plane === undefined) return refuted
   switch (control.kind) {
     case 'unpatched_reproduced':
       return refuted
-    case 'none':
-      onCounter?.('retest.prove_script.statement_journal_unavailable')
-      return { verdict: 'inconclusive', reasonCode: 'retest_statement_journal_unavailable' }
+    case 'none': {
+      const code = unavailableCodeOf(plane)
+      onCounter?.(`retest.prove_script.${code}`)
+      return { verdict: 'inconclusive', reasonCode: `retest_${code}` }
+    }
     default:
       return assertNever(control, 'RetestPositiveControl')
   }
@@ -539,13 +569,14 @@ export async function retestProveScript(
     credentialVault: { kind: 'unavailable', reason: 'gate6_retest_no_credential_vault' },
     // A retest replays a `--prove` script (no explore round): `kovo.targetLogs` answers `proof_round` regardless.
     targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
-    // A Gate-6 retest runs outside the scan's lab: it holds no lab DB custody to bracket a write with.
+    // A Gate-6 retest runs outside the scan's lab: it holds no lab DB custody to bracket a write with, so a finding
+    // confirmed on row snapshots is never `fixed` here without a control (`admitRequiredLabPlanes`).
     dbSnapshots: { kind: 'unavailable', reason: 'retest_no_lab_db' },
     // Nor any lab ext host: a retest's cross-plane chain binds fail closed (`plane_capture_unavailable`).
     planeCaptures: { kind: 'unavailable', reason: 'retest_no_lab_ext' },
     // Nor any lab fork universe: a retest's `kovo.fork` / `kovo.prove({ twins })` fail closed (`fork_unavailable`).
     forkUniverse: { kind: 'unavailable', reason: 'retest_no_lab_fork' },
-    // Nor any DB statement journal: an SQL refutation without one needs wire evidence or a control (`admitUnjournaledRefutation`).
+    // Nor any DB statement journal: an SQL refutation without one needs wire evidence or a control (`admitRequiredLabPlanes`).
     statementJournal: { kind: 'unavailable', reason: 'retest_no_lab_db' },
     onCounter,
   })
@@ -572,10 +603,9 @@ export async function retestProveScript(
     })
   }
   const live = admitLiveRefutation(classifySettled(outcome), horizon.liveness(), deps.onCounter)
-  const verdict = admitUnjournaledRefutation(
+  const verdict = admitRequiredLabPlanes(
     admitRefutation(live, horizon.openHorizons(), deps.positiveControl, deps.onCounter),
-    statementProbeUnjournaled,
-    artifact.queryEvidence,
+    missingLabPlanes(artifact, statementProbeUnjournaled),
     deps.positiveControl,
     deps.onCounter,
   )

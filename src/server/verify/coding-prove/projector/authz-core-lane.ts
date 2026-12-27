@@ -14,7 +14,9 @@
  *  - the core refuses, the round is no claim of it, or its universe is unattested: the settlement stands verbatim.
  */
 import { EFFECT_POLICY_OPEN } from '../../../core/ports/reject-reason-codes.ts'
+import type { AuthzEffectInput } from '../../../kernel/authz/authz-effect-witness.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
+import type { WireRbacInput } from '../../../kernel/authz/wire-rbac-core.ts'
 import type {
   BoundKernel,
   RefusedThenDoneVerdict,
@@ -58,6 +60,8 @@ type PriorRunReader = () => readonly PriorRunGrant[]
 
 /** A core over one built input: its evaluation on the kernel facade, and the capsule of that very input. */
 interface CoreJudge {
+  /** What the claimed effect was seen on; `db_row_diff`: the lab DB's signed bracket, which a retest cannot read. */
+  readonly claimKind: AuthzEffectInput['claim']['kind'] | WireRbacInput['claim']['kind']
   readonly evaluate: (kernel: BoundKernel) => WitnessedAuthzOutcome
   /** Throws when a capsule cannot carry the round: the round then settles nothing. */
   readonly capture: (outcome: WitnessedAuthzOutcome) => KernelInputSnapshotV1
@@ -72,7 +76,7 @@ function readingOf(
 ): AuthzCoreBuild<CoreJudge> {
   const { actorPersona } = round.probe.ex
   const identity = proberIdentityAttestationOf(evidenceFactLog(core.evidence), actorPersona)
-  const judged = <I>(
+  const judged = <I extends { readonly claim: { readonly kind: CoreJudge['claimKind'] } }>(
     build: AuthzCoreBuild<I>,
     judge: (kernel: BoundKernel, input: I) => WitnessedAuthzOutcome,
     snapshot: (i: I, o: WitnessedAuthzOutcome, meta: KisAuthzCaptureMeta) => KernelInputSnapshotV1,
@@ -82,6 +86,7 @@ function readingOf(
     return {
       kind: 'input',
       input: {
+        claimKind: input.claim.kind,
         evaluate: k => judge(k, input),
         capture: outcome => {
           const meta: KisAuthzCaptureMeta = {
@@ -279,6 +284,7 @@ export function settleOnAuthzCore(
     receipt: {
       oracle: family,
       via: verdict.reason,
+      ...(reading.input.claimKind === 'db_row_diff' ? { plane: reading.input.claimKind } : {}),
       exchangeIds: round.hops.map(h => h.ex.exchangeId),
     },
   })

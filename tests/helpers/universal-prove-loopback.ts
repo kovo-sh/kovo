@@ -201,6 +201,7 @@ export function loopbackBrokerSend(
   factLog: HostFactLog,
   redirects: 'followed' | 'recorded' = 'followed',
   also: readonly string[] = [],
+  sessions: 'live' | 'frozen_at_first_hop' = 'live',
 ): CodingProveHostOptions['send'] {
   const broker = loopbackBroker(t)
   const grant = loopbackGrant(origin, personas, also)
@@ -209,6 +210,7 @@ export function loopbackBrokerSend(
     const url = new URL(req.url)
     const brokerReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      ...(sessions === 'frozen_at_first_hop' ? { runId: LOOPBACK_RUN_ID } : {}),
       egress: { plane: 'script_http', roundId: null },
       origin: url.origin,
       method: req.method.toUpperCase() as HttpMethod,
@@ -269,6 +271,8 @@ export interface LoopbackProveHostPorts {
   readonly runtime?: CodingProveHostOptions['runtime']
   /** `recorded`: a proof hop keeps its own `3xx`, as `seam-runtime-bridge.ts` sends it; else the broker follows it. */
   readonly redirects?: 'followed' | 'recorded'
+  /** `frozen_at_first_hop`: the broker keeps the run's own `S_0` vault, so a fork round's sessions attest it whole. */
+  readonly sessions?: 'live' | 'frozen_at_first_hop'
   /** `distinct_ms`: no hop starts in the host millisecond another ended in (a race window orders hops by those stamps). */
   readonly hopSpacing?: 'distinct_ms'
 }
@@ -281,9 +285,9 @@ export function loopbackProveHost(
   ports: LoopbackProveHostPorts = {},
 ) {
   const factLog = new HostFactLog()
-  const { browserPort, sendWebsocket, redirects, hopSpacing, ...bound } = ports
+  const { browserPort, sendWebsocket, redirects, hopSpacing, sessions, ...bound } = ports
   const also = [...(ports.allowedOrigins ?? [])].filter(o => o !== origin)
-  const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also)
+  const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also, sessions)
   const brokerSend: typeof wireSend =
     hopSpacing === 'distinct_ms'
       ? async (...hop) => {
