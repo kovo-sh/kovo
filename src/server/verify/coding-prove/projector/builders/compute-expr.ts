@@ -462,7 +462,8 @@ function settlesOnLaterRead({ mathChallenges, exchanges }: RoundState): boolean 
 /**
  * Every render series recorded after a stored step, in order: a readback plus the readbacks recorded directly behind it
  * that re-issue the same request (a `kovo.settle` poll re-runs one render). Any other recorded exchange ends a series;
- * the kernel re-checks the settled render's slot, route and host order.
+ * the kernel re-checks the settled render's slot, route and host order. An `{ observe }` poll binds only the read it
+ * returned: the unbound pending reads right before it still count, so the host's replay waits for a queued job as long.
  */
 function renderSeriesAfter(
   exchanges: readonly RecordedRoundExchange[],
@@ -470,20 +471,19 @@ function renderSeriesAfter(
   isRead: (e: RecordedRoundExchange) => boolean,
 ): RenderSeries[] {
   const out: RenderSeries[] = []
-  let open: RenderSeries | null = null
+  let open = false
+  let run: RenderSeries | null = null
   for (const e of exchanges) {
     if (e.seq <= store.seq) continue
+    const again: boolean = run !== null && reissuesRender(run.settled, e)
+    run = { settled: e, reads: again && run !== null ? run.reads + 1 : 1 }
     if (!isRead(e)) {
-      open = null
+      open = false
       continue
     }
-    if (open !== null && reissuesRender(open.settled, e)) {
-      open = { settled: e, reads: open.reads + 1 }
-      out[out.length - 1] = open
-    } else {
-      open = { settled: e, reads: 1 }
-      out.push(open)
-    }
+    if (open && again) out[out.length - 1] = run
+    else out.push(run)
+    open = true
   }
   return out
 }
