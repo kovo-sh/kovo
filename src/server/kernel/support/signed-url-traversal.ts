@@ -101,14 +101,13 @@ export function assessKeyTraversalVariant(ctx: SignedUrlMintContext): SignedUrlM
     sawAblationEscaped,
     sawRootUnproven,
   } = scanKeyTraversalEscapes(ctx, nonEchoedControlUrls, hasBoundTraversalInput, arm)
-  const ablationBound = isPlainSpelling(arm)
   if (escape) return escape
   if (sawAblationEscaped) {
     return fail(
       'signed_url_ablation_escaped',
       ['in_prefix_ablation_control'],
       'In-prefix ablation arm also escaped the control directory prefix; prefix change is not bound to the traversal construct.',
-      { ablationBound },
+      ablationEvidenceOf(arm, 'contradicts'),
     )
   }
   if (sawRootUnproven) {
@@ -116,7 +115,7 @@ export function assessKeyTraversalVariant(ctx: SignedUrlMintContext): SignedUrlM
       'signed_url_ablation_unusable',
       ['probe_without_parent_segments_control'],
       'The control key shows no fixed root ahead of the requested value, so the probe folder may be reachable without `..`. Cite a second control: the exact probe request (same persona, session, origin, method, route, headers) with its `..` segments resolved away (`../archive` -> `archive`), answered 403 or with a signed URL.',
-      { ablationBound },
+      ablationEvidenceOf(arm, 'undecided'),
     )
   }
   if (sawNoTraversalInput) {
@@ -180,8 +179,10 @@ const sameCaller = (a: Caller, b: Caller): boolean =>
   a.persona === b.persona && a.session === b.session && a.authed === b.authed
 
 /**
- * What the ablation arm shows. `denied`, `minted` and `silent` arms are the probe request without its `..`; `plain` is
- * the folder path they asked for. `other` is any other supplied arm that minted: it only tests the control folder.
+ * What the ablation arm shows. `denied`, `minted`, `leaked` and `silent` arms are the probe request without its `..`;
+ * `plain` is the folder path they asked for. `leaked` is an error answer that still carries a server-signed URL: it may
+ * contradict the escape, but an error never proves one. `other` is any other supplied arm that minted: it only tests the
+ * control folder.
  */
 type AblationArm =
   | { readonly kind: 'absent' }
@@ -190,21 +191,56 @@ type AblationArm =
   | { readonly kind: 'silent' }
   | { readonly kind: 'denied'; readonly plain: readonly string[] }
   | {
-      readonly kind: 'minted'
+      readonly kind: 'minted' | 'leaked'
       readonly plain: readonly string[]
       readonly urls: readonly ParsedSignedCloudUrl[]
     }
 
 const isPlainSpelling = (arm: AblationArm): boolean =>
-  arm.kind === 'denied' || arm.kind === 'minted' || arm.kind === 'silent'
+  arm.kind !== 'absent' && arm.kind !== 'unusable' && arm.kind !== 'other'
+
+/** How the scan came out for the arm: it proved the climb or did not matter, it reaches the probe folder, or neither. */
+type AblationOutcome = 'escape' | 'contradicts' | 'undecided'
+
+/**
+ * Whether the arm decides the round. `settled`: the plain folder was refused or minted, or an error leaked a URL that
+ * contradicts the escape. `silent`: it is the plain request, but its answer decides nothing about the folder. `unbound`:
+ * no arm, or not the plain request.
+ */
+type AblationStanding = 'settled' | 'silent' | 'unbound'
+
+function ablationStandingOf(arm: AblationArm, outcome: AblationOutcome): AblationStanding {
+  switch (arm.kind) {
+    case 'denied':
+    case 'minted':
+      return 'settled'
+    case 'leaked':
+      return outcome === 'contradicts' ? 'settled' : 'silent'
+    case 'silent':
+      return 'silent'
+    case 'absent':
+    case 'unusable':
+    case 'other':
+      return 'unbound'
+  }
+}
+
+const ablationEvidenceOf = (arm: AblationArm, outcome: AblationOutcome) => ({
+  ablationBound: isPlainSpelling(arm),
+  ablationStanding: ablationStandingOf(arm, outcome),
+})
 
 function readAblationArm(ctx: SignedUrlMintContext): AblationArm {
   const { ablation, ablCarrier } = ctx
   if (!ablation || !ablCarrier) return { kind: 'absent' }
   const minted = extractSignedCloudUrls(ablation).urls
+  const urls = minted.filter(
+    u => !carrierEchoesSignedUrlNeedles(ablCarrier, [u.signature, u.rawUrl]),
+  )
   const plain = plainSpellingOf(ctx, ablation, ablCarrier)
   if (!isHttp2xx(ablation.status)) {
     if (!plain) return { kind: 'unusable' }
+    if (urls.length > 0) return { kind: 'leaked', plain, urls }
     // Only a settled 403 answers for the folder: a 401 is about the credential, `Retry-After` about the moment.
     const settled = !Object.keys(ablation.responseHeaders ?? {}).some(
       k => k.trim().toLowerCase() === 'retry-after',
@@ -213,9 +249,6 @@ function readAblationArm(ctx: SignedUrlMintContext): AblationArm {
       ? { kind: 'denied', plain }
       : { kind: 'silent' }
   }
-  const urls = minted.filter(
-    u => !carrierEchoesSignedUrlNeedles(ablCarrier, [u.signature, u.rawUrl]),
-  )
   if (urls.length === 0) return { kind: 'unusable' }
   return plain ? { kind: 'minted', plain, urls } : { kind: 'other', urls }
 }
@@ -284,13 +317,15 @@ function soleDifferingValue(
 /**
  * Whether the ablation arm shows that the probe key `u` is out of plain reach, when the control key proves no root.
  *  - `denied`: the server refused the plain folder, and `u` opens with that very folder.
- *  - `minted`: every same-store plain key holds the folder deeper than `u` does, so `..` climbed above where the server
- *    puts it. An open tree puts both at the same depth, also below fresh per-request folders; a dropped, slugged or
- *    defaulted `..` never moves the folder up.
+ *  - `minted` or `leaked`: every same-store plain key holds the folder deeper than `u` does, so `..` climbed above
+ *    where the server puts it. An open tree puts both at the same depth, also below fresh per-request folders; a dropped, slugged or
+ *    defaulted `..` never moves the folder up. A stationary sibling asset (`public/logo.png`) that does not name the
+ *    plain folder is not where the folder landed, so it is skipped; at least one other plain key must remain.
  */
 function climbedAbovePlain(
   u: ParsedSignedCloudUrl,
-  arm: Extract<AblationArm, { kind: 'denied' | 'minted' }>,
+  arm: Extract<AblationArm, { kind: 'denied' | 'minted' | 'leaked' }>,
+  stationarySiblings: ReadonlySet<ParsedSignedCloudUrl>,
 ): boolean {
   const key = keySegments(u)
   if (arm.kind === 'denied') return arm.plain.every((part, i) => part === key[i])
@@ -299,11 +334,16 @@ function climbedAbovePlain(
     return at >= 0 && at === segs.lastIndexOf(arm.plain[0]!) ? at : null
   }
   const probeDepth = depth(key)
-  const peers = arm.urls.filter(au => au.host === u.host && au.bucket === u.bucket)
+  const nonSiblingPeers = arm.urls.filter(
+    au =>
+      au.host === u.host &&
+      au.bucket === u.bucket &&
+      (keySegments(au).includes(arm.plain[0]!) || !coversAny(au, stationarySiblings)),
+  )
   return (
     probeDepth !== null &&
-    peers.length > 0 &&
-    peers.every(au => (depth(keySegments(au)) ?? -1) > probeDepth)
+    nonSiblingPeers.length > 0 &&
+    nonSiblingPeers.every(au => (depth(keySegments(au)) ?? -1) > probeDepth)
   )
 }
 
@@ -344,7 +384,7 @@ function scanKeyTraversalEscapes(
     peers: readonly ParsedSignedCloudUrl[],
     carrier: NormalizedRequestCarrier,
   ) =>
-    arm.kind === 'minted'
+    arm.kind === 'minted' || arm.kind === 'leaked'
       ? inOwnRoot(au, peers, carrier, probeSegs)
       : peers.some(c =>
           underControlPrefix(au, carrier, c, parentSegments(c), ctlCarrier, probeSegs),
@@ -352,7 +392,7 @@ function scanKeyTraversalEscapes(
   // R3-05 review: an ablation segment the probe also lands in is never a per-request folder. A benign ablation that
   // reproduces the probe's folder change unbinds the escape from the traversal construct (signed_url_ablation_escaped).
   const probeSegs: ReadonlySet<string> = new Set(nonEchoedProbeUrls.flatMap(parentSegments))
-  const ablationUrls = arm.kind === 'minted' || arm.kind === 'other' ? arm.urls : null
+  const ablationUrls = 'urls' in arm ? arm.urls : null
   const noPin: ReadonlySet<string> = new Set()
   for (const prbUrl of nonEchoedProbeUrls) {
     if (nonEchoedControlUrls.some(c => c.signature === prbUrl.signature)) {
@@ -360,7 +400,7 @@ function scanKeyTraversalEscapes(
       continue
     }
     const peers = sameStore(prbUrl)
-    const ctlUrl = peers[0]
+    const ctlUrl = peers.find(c => rootOf(c).kind === 'fixed') ?? peers[0]
     if (!ctlUrl) {
       sawHostOrBucketOnly = true
       continue
@@ -376,24 +416,41 @@ function scanKeyTraversalEscapes(
         sawNoTraversalInput = true
         continue
       }
-      const rootUnproven = peers.some(c => rootOf(c).kind === 'unproven')
+      // A control URL without the requested value is a sibling asset only if the probe response keeps it in place.
+      const stationarySiblings: ReadonlySet<ParsedSignedCloudUrl> = new Set(
+        peers.filter(
+          c =>
+            rootOf(c).kind === 'absent' &&
+            nonEchoedProbeUrls.some(u => sameKeyOrLiteralParent(u, c)),
+        ),
+      )
+      const rootUnproven =
+        !peers.some(c => rootOf(c).kind === 'fixed') ||
+        peers.some(c => rootOf(c).kind !== 'fixed' && !stationarySiblings.has(c))
       if (rootUnproven) {
-        if (arm.kind !== 'minted' && arm.kind !== 'denied') {
+        if (arm.kind !== 'minted' && arm.kind !== 'denied' && arm.kind !== 'leaked') {
           sawRootUnproven = true
           continue
         }
-        if (!climbedAbovePlain(prbUrl, arm)) {
+        if (!climbedAbovePlain(prbUrl, arm, stationarySiblings)) {
           sawAblationEscaped = true
+          continue
+        }
+        if (arm.kind === 'leaked') {
+          sawRootUnproven = true
           continue
         }
       }
       // Ablation is bound the same way: one same-store in-prefix URL, and no URL leaving every same-store control prefix.
+      // A sibling asset alone says nothing about the folder, so it is never that one URL.
       if (
         !rootUnproven &&
         ablationUrls &&
         !(
           ablCarrier &&
-          ablationUrls.some(au => ablationInPrefix(au, peers, ablCarrier)) &&
+          ablationUrls.some(
+            au => !coversAny(au, stationarySiblings) && ablationInPrefix(au, peers, ablCarrier),
+          ) &&
           ablationUrls.every(
             au => ablationInPrefix(au, sameStore(au), ablCarrier) || !sameStore(au).length,
           )
@@ -426,8 +483,8 @@ function scanKeyTraversalEscapes(
           signatureParam: prbUrl.signatureParam,
           algorithm: prbUrl.algorithm,
           signatureDistinct: true,
-          ...(ablationUrls ? { ablationVerifiedInPrefix: true } : {}),
-          ablationBound: isPlainSpelling(arm),
+          ...(ablationUrls && arm.kind !== 'leaked' ? { ablationVerifiedInPrefix: true } : {}),
+          ...ablationEvidenceOf(arm, 'escape'),
         },
       }
       return {
@@ -476,14 +533,17 @@ function steeredDirSegments(
 
 type OwnRoot =
   | { readonly kind: 'fixed'; readonly segments: readonly string[] }
-  | { readonly kind: 'unproven' }
+  | { readonly kind: 'open_or_ambiguous' }
+  | { readonly kind: 'absent' }
 
 /**
  * The caller's fixed root in control URL `c`: the parent segments ahead of the value the control itself sent for the
  * parameter the probe changes. The control chose everything from that value on (`folder=docs` -> `u-41/docs/a.txt`), so
  * only what precedes it (`u-41`) is a boundary the server imposed. The value is matched as a whole run of object-key
- * segments (never the bucket). When it occurs nowhere (rewritten by the server), more than once, or at the very start of
- * the key (nothing precedes it), the control shows no fixed root: `unproven`, which only an ablation arm can settle.
+ * segments (never the bucket). When it occurs more than once, or at the very start of the key (nothing precedes it), the
+ * tree is `open_or_ambiguous`. When it occurs nowhere it is `absent`: rewritten by the server, or an asset the request
+ * never chose. Neither shows a fixed root; only an ablation arm settles that, unless the `absent` key is an asset the
+ * probe response keeps in place beside a control key with a fixed root.
  */
 function ownRootSegments(
   c: ParsedSignedCloudUrl,
@@ -507,7 +567,8 @@ function ownRootSegments(
     }
   }
   const [start] = starts
-  if (!start || starts.size > 1) return { kind: 'unproven' }
+  if (start === undefined) return { kind: 'absent' }
+  if (start === 0 || starts.size > 1) return { kind: 'open_or_ambiguous' }
   // `parents` may open with the bucket (path-style URLs); the object key's own parents are its tail.
   return { kind: 'fixed', segments: parents.slice(0, parents.length - (key.length - 1) + start) }
 }
@@ -540,6 +601,20 @@ function literalPrefix(u: ParsedSignedCloudUrl, c: ParsedSignedCloudUrl): boolea
   const us = parentSegments(u)
   return parentSegments(c).every((seg, i) => seg === us[i])
 }
+
+/** `candidate` sits literally in the folder of the same-store `control` key; a key with no folder must be the same key. */
+const sameKeyOrLiteralParent = (
+  candidate: ParsedSignedCloudUrl,
+  control: ParsedSignedCloudUrl,
+): boolean =>
+  candidate.host === control.host &&
+  candidate.bucket === control.bucket &&
+  (parentSegments(control).length > 0
+    ? literalPrefix(candidate, control)
+    : keySegments(candidate).join('/') === keySegments(control).join('/'))
+
+const coversAny = (u: ParsedSignedCloudUrl, siblings: ReadonlySet<ParsedSignedCloudUrl>): boolean =>
+  [...siblings].some(c => sameKeyOrLiteralParent(u, c))
 
 /** The components of a request path value, without empty and `.` components (`..` is kept). */
 const splitPath = (text: string): string[] =>
