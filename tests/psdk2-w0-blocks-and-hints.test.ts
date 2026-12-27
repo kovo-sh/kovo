@@ -297,7 +297,7 @@ describe('kovo.control receives what kovo.setup returned', () => {
       (await alice.fetch('/fixture-a/wallets', { method: 'POST', json: {} })).json())
     ${control}
     await kovo.probe(made => render(made.id, m.expr))`
-  const UNNAMED = "await kovo.control(made => render(made.id, m.benign))"
+  const UNNAMED = 'await kovo.control(made => render(made.id, m.benign))'
   const NAMED = `await kovo.control('plain', made => render(made.id, m.benign))
     await kovo.control('again', made => render(made.id, m.benign))`
   for (const [name, control] of [

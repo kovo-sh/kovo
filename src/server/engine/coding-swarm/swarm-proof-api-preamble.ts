@@ -85,8 +85,8 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   - 'field_scope': the probe reaches an out-of-scope field on an object it may access
   - 'protocol_state': parallel probes overrun a one-use or counted limit, or the probe skips or reorders a
     required step (a kovo.sync probe, or twins)
-  - 'browser_exec': a payload calling __kovoAttestExecution(nonce), with the kovo.mint('browserExecNonce')
-    value as nonce, runs in a host page visit
+  - 'browser_exec': a payload calling __kovoAttestExecution(nonce), nonce from kovo.mint('browserExecNonce'),
+    runs in a host page visit
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
   Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog --help).
