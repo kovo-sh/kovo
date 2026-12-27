@@ -251,9 +251,11 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
  */
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
-    'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-    '(one disjoint area each: one cohesive module or directory, from unvisited_graph_dirs and route-coverage.json); ' +
-    'each worker proves its own leads.',
+    'If the target has multiple disjoint areas and idle_worker_slots > 0, fan out with parallel spawn_worker calls in one ' +
+    'turn across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget ' +
+    '(one disjoint area each: one cohesive module or directory, or one controller family, from unvisited_graph_dirs and ' +
+    'route-coverage.json). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
+    'As workers exit, refill their slots while unvisited directories and budget remain; each worker proves its own leads.',
   child_verify:
     'Act on your brief now: read your area depth first, post each lead, then prove it live yourself.',
 }
