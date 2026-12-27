@@ -65,6 +65,8 @@ export interface SecondaryFkSettlementPlan {
   /** The owner anchor: the exchange that returned the foreign object's id. */
   readonly owner: RecordedProveExchange
   readonly afterRead: RecordedProveExchange | undefined
+  /** The planted owner value a derived copy's readback must show (`null`: an FK write shows its probe's own mint). */
+  readonly victimCanary: string | null
 }
 
 /**
@@ -347,5 +349,6 @@ export function planSecondaryFkSettlement(args: {
   // The kernel admits a canonical small-int FK id under its own fail-closed in-run proof: never pre-reject it here.
   if (!isValidBaselineObjectId(victimFkId) && !isSmallIntFkId(victimFkId))
     return ineligibleFkIdRejection(victimFkId, fkLeafPath, exchanges, anchor)
-  return { probe, owner: anchor, afterRead: exchanges.find(e => e.roleTag === 'afterRead') }
+  const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
+  return { probe, owner: anchor, afterRead, victimCanary: null }
 }

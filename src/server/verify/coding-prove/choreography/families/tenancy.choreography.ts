@@ -499,15 +499,14 @@ async function settleSecondaryFk(
         ? fk
         : planSecondaryFkSettlement({ ...state, ...fk, onCounter: core.onCounter })
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
-  const { probe, owner, afterRead } = plan
+  const { probe, owner, afterRead, victimCanary } = plan
   const mutationMint =
     mode === 'secondary_fk_write'
       ? bindMutationCanary(state.canaries, probe, { kind: 'owner_exchange', exchange: owner })
       : undefined
   await armPlannedNegControls(core, state, { family: 'secondary_fk', probe })
   const code = standingTenancyCode({
-    ...{ mode, probe, owner, afterRead },
-    victimCanary: 'victimCanary' in plan ? plan.victimCanary : null,
+    ...{ mode, probe, owner, afterRead, victimCanary },
     mutationCanary: mutationMint?.plaintext ?? null,
     isPeerClaim: true,
     hierarchy: tenantHierarchyOf(core),
