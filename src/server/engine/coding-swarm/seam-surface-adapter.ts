@@ -351,6 +351,12 @@ export class RunSurfaceAdapter {
     return taken
   }
 
+  /** Record that the file a taken route is anchored at spells its words (`sourceSpellsRoute`). */
+  recordSourceSpelling(row: NamedRoute): void {
+    if (this.ledger.recordSourceSpelling(spellingOf(row, this.target)).kind === 'recorded')
+      this.counter('route_ledger.source_routes_spelled')
+  }
+
   /** Record the handler file of a route the ledger took; an unreadable directory is counted, never an empty one. */
   recordRouteFile(file: string, filesIn: (dir: string) => readonly string[]): void {
     try {

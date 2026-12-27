@@ -46,12 +46,19 @@ export interface ClonePeerTarget {
   readonly port: number
 }
 
+/** A live peer as a guest's containers find it: its live names, and the clone's relay behind each of its ports. */
+export interface GuestPeer {
+  readonly name: string
+  readonly aliases: readonly string[]
+  readonly ports: readonly { readonly port: number; readonly relayPort: number }[]
+}
+
 /** The first guest port of the peers' streams. */
 const PEER_RELAY_BASE_PORT = 8100
 const LAST_TCP_PORT = 65_535
 
 /** One guest port per target, in order: the capture and every clone of it get the same rows. */
-function peerRelayPorts(
+export function peerRelayPorts(
   peers: readonly ClonePeerTarget[],
 ): readonly { readonly target: ClonePeerTarget; readonly guestPort: number }[] {
   const taken = new Set<number>(Object.values(VM_GUEST_RELAY_PORTS))

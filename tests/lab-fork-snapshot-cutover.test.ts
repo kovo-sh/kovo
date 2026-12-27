@@ -139,6 +139,7 @@ function kvmHost(t: TestContext, fault: Fault = 'none') {
     lifetime,
     appOrigin: 'http://127.0.0.1:9',
     routeApp: () => assert.fail('the scripted pod routes nothing'),
+    routePeer: () => assert.fail('the scripted pod routes nothing'),
   })
 
   const vmstateSha256 = 'a'.repeat(64)
@@ -494,7 +495,11 @@ describe('the eligibility of a run on this host', () => {
     const relaysOf = (ip: typeof sinkholeIp | undefined, ext: typeof extHost | undefined) => ({
       peerRoute: { kind: 'none' as const },
       sinkholeIpFor: () => ip,
-      extServices: { extHostFor: () => ext, bindClone: () => assert.fail('no clone was made') },
+      extServices: {
+        extHostFor: () => ext,
+        servesSocketsIn: () => false,
+        bindClone: () => assert.fail('no clone was made'),
+      },
     })
     const relayedOf = async (change: Partial<SnapshotCandidate>, relays: RunRelayLookup) => {
       const out = await eligibleOn(host, { ...candidate, ...change }, relays)

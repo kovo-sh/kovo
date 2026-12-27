@@ -83,8 +83,7 @@ import { roundSettlementIntentOf } from './choreography/control-arm-builders.ts'
 import {
   roundPersonaSessions,
   type RoundSessionPlan,
-  roundHopAutoReauth,
-  sessionEndingAutoReauth,
+  roundPlanHopAutoReauth,
 } from './prove-session-lifecycle-custody.ts'
 import {
   roundPersonaProvenanceOf,
@@ -147,14 +146,13 @@ const AFTER_EACH_USAGE =
 /**
  * The round's view of `core` whose sends key each persona's transport session through the round's one resolver
  * (`state.personaSessionOf`, {@link roundPersonaSessions}), so a host replay (`prepareExchange`) of a persona rides the
- * session its script hops rode and vice versa. The plain jar is released at round end. Every send after the round's
- * session-end cause arm rides with broker auto re-auth disabled (`sessionEndingAutoReauth`), so the end reaches the
+ * session its script hops rode and vice versa. The plain jar is released at round end. Under
+ * either plan each hop's broker auto re-auth is the one policy `roundPlanHopAutoReauth`, so a session end reaches the
  * kernel as the target's real denial. A temporal revocation round holds the run broker's session-ending shield open
  * for its whole life (`sessionEndingRounds`): every state-changing hop of the run, on any transport, naming a shared
  * persona's attested own principal is refused before the wire; a round with no provisioned subject whose first reader
  * is shared refuses every authenticated write too
- * (`temporalSharedSubjectPreWireRefusal`). A `round_jar` round decides re-auth per hop from its runtime facts
- * (`roundHopAutoReauth`).
+ * (`temporalSharedSubjectPreWireRefusal`).
  */
 function scopeSessionEndingLogins(
   core: ProveHostCore,
@@ -162,19 +160,19 @@ function scopeSessionEndingLogins(
   plan: RoundSessionPlan,
   freshSessions: ReadonlySet<string>,
 ): ProveHostCore {
+  type SendReq = Parameters<ProveHostCore['sendFn']>[1]
+  const underReauthPolicy = (persona: string, req: SendReq): SendReq => {
+    const hop = { persona, onFork: req.forkDial !== undefined }
+    const forkedIds = new Set(state.fork.scopes.map(s => s.exchangeId))
+    const round = { exchanges: state.exchanges, forkedIds, freshSessions }
+    const reauth = roundPlanHopAutoReauth(plan, hop, round)
+    if (reauth.kind === 'broker') return req
+    core.onCounter?.(reauth.counter)
+    return { ...req, disableAutoReauth: true }
+  }
   if (plan.kind === 'round_jar') {
-    const sendFn: ProveHostCore['sendFn'] = (persona, req, signal, custody) => {
-      const forkedIds = new Set(state.fork.scopes.map(s => s.exchangeId))
-      const hop = { persona, onFork: req.forkDial !== undefined }
-      const reauth = roundHopAutoReauth(hop, {
-        exchanges: state.exchanges,
-        forkedIds,
-        freshSessions,
-      })
-      if (reauth.kind === 'broker') return core.sendFn(persona, req, signal, custody)
-      core.onCounter?.(reauth.counter)
-      return core.sendFn(persona, { ...req, disableAutoReauth: true }, signal, custody)
-    }
+    const sendFn: ProveHostCore['sendFn'] = (persona, req, signal, custody) =>
+      core.sendFn(persona, underReauthPolicy(persona, req), signal, custody)
     return { ...core, sendFn }
   }
   // Registered before any other round cleanup, so it runs after all of them (cleanups run in reverse order).
@@ -186,12 +184,9 @@ function scopeSessionEndingLogins(
     const hop = { persona, method: req.method, boundKind: boundKind() }
     const shared = temporalSharedSubjectPreWireRefusal(core, state, plan.lifecycle, hop)
     if (shared !== null) throw new ProveSandboxApiMisuseError(shared, SHARED_SUBJECT_USAGE)
-    const reauth = sessionEndingAutoReauth(plan.lifecycle, state.exchanges)
-    if (reauth.kind === 'disabled') core.onCounter?.(reauth.counter)
-    const disable = reauth.kind === 'disabled' ? { disableAutoReauth: true } : {}
     return core.sendFn(
       persona,
-      { ...req, ...disable, session: state.personaSessionOf(persona) },
+      { ...underReauthPolicy(persona, req), session: state.personaSessionOf(persona) },
       signal,
       custody,
     )

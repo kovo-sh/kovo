@@ -53,12 +53,15 @@ import {
 import {
   decodeReadArm,
   envelopeReadingAdmits,
+  NOT_JSON,
   readArmServes,
   readEnvelope,
   readWriteOutcome,
+  wireResponseContinued,
   writeOutcomeCredits,
   type EnvelopeScope,
   type ReadArmDecode,
+  type WireResponse,
 } from '../support/protocol-state-arms-view.ts'
 import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import * as H from './protocol-state-helpers.ts'
@@ -573,15 +576,12 @@ export const MIN_REDEEMED_SECRET_CHARS = 12
 // ===== Sealed per-arm wire planes =====
 
 const LIFECYCLE_SEAL_EPOCH = Object.freeze({ id: 'protocol-state-session-lifecycle' })
-const NOT_JSON: unique symbol = Symbol('not-json')
 
-interface ArmPlanes {
+interface ArmPlanes extends WireResponse {
   /** Decoded request wire body: raw JSON, else a single-reading urlencoded form; `undefined` = no body sent. */
   readonly request: unknown
   /** Raw request wire body (`''` = no body sent). */
   readonly requestText: string
-  /** Decoded response JSON; `NOT_JSON` = observed non-JSON text. */
-  readonly response: unknown
   /** The request may carry several operations ({@link mayBatch}). */
   readonly isBatch: boolean
 }
@@ -616,23 +616,23 @@ function planesOf(x: ProtocolReadArm): ArmPlanes | null {
     return null
   const json = view.responseJson(r)
   const response = 'kind' in json ? NOT_JSON : view.read(json)
-  const isBatch = mayBatch(view, r)
+  const served = { response, responseText: view.read(res), isBatch: mayBatch(view, r) }
   const req = view.rawBodyText(r, 'request')
   if ('kind' in req)
     return req.suffix === 'envelope_absent'
-      ? { request: undefined, requestText: '', response, isBatch }
+      ? { request: undefined, requestText: '', ...served }
       : null
   const text = view.read(req)
-  if (text.trim() === '') return { request: undefined, requestText: '', response, isBatch }
+  if (text.trim() === '') return { request: undefined, requestText: '', ...served }
   const reqWalk = view.walkPayload(r, 'request', null)
   // A walked body holds no repeated key, so the reviewed decode leaf's single reading is the wire's; a scalar is none.
   if (reqWalk.kind !== 'unwalked') {
     const request = H.asJson(text)
-    return request === undefined ? null : { request, requestText: text, response, isBatch }
+    return request === undefined ? null : { request, requestText: text, ...served }
   }
   if (reqWalk.fact.suffix !== 'json_malformed') return null
   const form = sealedForm(view, r, text)
-  return form === UNOBSERVED ? null : { request: form, requestText: text, response, isBatch }
+  return form === UNOBSERVED ? null : { request: form, requestText: text, ...served }
 }
 
 /** Credit-side service: a whole `2xx` (never a per-item `207`) and an observed raw response with no failure envelope. */
@@ -644,13 +644,13 @@ function servedOnWire(x: ProtocolReadArm): boolean {
 
 /**
  * recall-3a5777b548: a liveness read was served: {@link servedOnWire} under the read's own {@link EnvelopeScope}, and the
- * decoded read served everything it selected.
+ * decoded read served everything it selected. Its sealed planes, or `null` when it was not served.
  */
-function servedReadOnWire(x: ProtocolReadArm, read: ReadArmDecode): boolean {
+function servedReadPlanes(x: ProtocolReadArm, read: ReadArmDecode): ArmPlanes | null {
   const p = H.okReading(x.status) === 'whole_ok' ? planesOf(x) : null
-  if (p === null || !readArmServes(read)) return false
+  if (p === null || !readArmServes(read)) return null
   const json = p.response === NOT_JSON ? undefined : p.response
-  return envelopeReadingAdmits(readEnvelope(json, envelopeScope(p.isBatch)), 'credit')
+  return envelopeReadingAdmits(readEnvelope(json, envelopeScope(p.isBatch)), 'credit') ? p : null
 }
 
 /** Explicit 401 / 403 on the wire (a redirect, throttle, 5xx or 404 never reads as an ended session or a denial). */
@@ -963,14 +963,16 @@ export function evaluateForcedSessionInvalidation(
     victimBefore: alive.exchangeId,
     victimAfter: after.exchangeId,
   }
-  if (!servedReadOnWire(ctrl, ctrlRead)) return fail('control_not_alive_before', ev)
-  if (!servedReadOnWire(alive, aliveRead)) return fail('victim_not_alive_before', ev)
+  const ctrlPlanes = servedReadPlanes(ctrl, ctrlRead)
+  if (!ctrlPlanes) return fail('control_not_alive_before', ev)
+  if (!servedReadPlanes(alive, aliveRead)) return fail('victim_not_alive_before', ev)
   // R3-05 P0-1: only a wire 401 ends a session; a 403 is an authenticated session refused one operation (a member the
   // owner removed from an org), so the victim credential may still be live everywhere else.
   if (foldStatus(after.status).kind !== 'unauthenticated')
     return fail('victim_session_not_ended', ev)
   const ctrlAfterRead = readArmOf(ctrlAfter, arms.controlAfter)
-  if (!servedReadOnWire(ctrlAfter, ctrlAfterRead)) return fail('control_session_ended', ev)
+  const ctrlAfterPlanes = servedReadPlanes(ctrlAfter, ctrlAfterRead)
+  if (!ctrlAfterPlanes) return fail('control_session_ended', ev)
   if (!Array.isArray(input.transcript)) return fail('missing_transcript')
   const cited = new Set([probe, alive, after, ...(base ? [base] : [])].map(x => x.exchangeId))
   // R3-05: every actor exchange that may have ended the session (probe, baseline, uncited in-window calls) is a carrier.
@@ -1015,6 +1017,9 @@ export function evaluateForcedSessionInvalidation(
         (H.principal(x) === bystander && H.fingerprint(x) !== H.fingerprint(ctrl))),
   )
   if (mint) return fail('bystander_not_older', { ...ev, mint: mint.exchangeId })
+  // c60-203906f340: a combined read answers 200 and names the ended session in a slot, so the bystander is alive only
+  // when the replay serves again what it served before the probe. Last gate: a missing control keeps its own reject code.
+  if (!wireResponseContinued(ctrlPlanes, ctrlAfterPlanes)) return fail('control_session_ended', ev)
   return H.confirmVerdict(
     'forced_session_invalidation',
     "A non-elevated actor's request ended another principal's live session; an older bystander session survived.",

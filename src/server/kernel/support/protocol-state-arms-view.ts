@@ -220,35 +220,45 @@ function readRowSlots(slots: readonly unknown[]): EnvelopeReading {
   if (slots.length > 0 && slots.every(slotSignalsFailure)) return 'whole_failure'
   return failureSlotIsNoRow(slots) ? 'ambiguous' : 'clean'
 }
+/** One record of a single read: its own failure members, then each directly held array as rows ({@link readRowSlots}). */
+function readRecordEnvelope(rec: Obj): EnvelopeReading {
+  if (caseVariantAmbiguous(rec)) return 'ambiguous'
+  if (isStructuredFailure(rec))
+    return failureServesPartialData(rec) ? 'partial_data' : 'whole_failure'
+  const brokenRows = (v: unknown) => Array.isArray(v) && readRowSlots(v) !== 'clean'
+  return Object.values(rec).some(brokenRows) ? 'ambiguous' : 'clean'
+}
+/** `null`, `''`, `[]` and `{}` hold no data. */
+const holdsNothing = (v: unknown): boolean =>
+  v === undefined ||
+  v === null ||
+  v === '' ||
+  (typeof v === 'object' && Object.keys(v).length === 0)
 /**
- * R3-05 pmr-93b4ff1408fe review: some record member at any wrapper depth (`{"data":{"results":[..]}}`,
- * `{"feed":{"code":401,"error":..}}`) is a failure, or an array that is not all rows. A row's own members stay its data.
- * Explicit stack: a parsed document is finite, so no depth ceiling.
+ * The one record a pure envelope wrapper holds (`{"data":{..},"errors":null}`): every other member holds nothing or is
+ * failure grammar. `null` for a record with any data of its own beside the nested one: that one is the reader's data.
  */
-function wrapsFailure(wrapper: Obj): boolean {
-  const stack: unknown[] = Object.values(wrapper)
-  while (stack.length > 0) {
-    const at = stack.pop()
-    if (Array.isArray(at)) {
-      if (readRowSlots(at) !== 'clean') return true
-    } else if (isRecord(at)) {
-      if (slotSignalsFailure(at)) return true
-      for (const c of Object.values(at)) stack.push(c)
-    }
-  }
-  return false
+function wrappedRecord(rec: Obj): Obj | null {
+  const held = Object.entries(rec).filter(
+    ([k, v]) => !holdsNothing(v) && (isRecord(v) || !readsFailureMember(k.toLowerCase())),
+  )
+  const only = held.length === 1 ? held[0]![1] : null
+  return isRecord(only) ? only : null
 }
 /**
- * {@link readEnvelope} under `single_read`: the top-level record reads as under `operation`, array slots as rows
- * ({@link readRowSlots}). pmr-93b4ff1408fe: a wrapped failure ({@link wrapsFailure}) contradicts its failure-free wrapper.
+ * {@link readEnvelope} under `single_read`: a top-level array reads as rows, a record by {@link readRecordEnvelope}, and
+ * so does the record inside a pure wrapper ({@link wrappedRecord}), at any depth. A failure inside a record beside other
+ * data is either the read's own or the reader's data; one body cannot tell, so the bystander's liveness compares two
+ * ({@link wireResponseContinued}).
  */
 function readSingleReadEnvelope(json: unknown): EnvelopeReading {
   if (Array.isArray(json)) return readRowSlots(json)
-  if (!isRecord(json)) return 'clean'
-  if (caseVariantAmbiguous(json)) return 'ambiguous'
-  if (isStructuredFailure(json))
-    return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
-  return wrapsFailure(json) ? 'ambiguous' : 'clean'
+  // A loop, not recursion: a parsed document is finite, so no depth ceiling.
+  for (let rec = isRecord(json) ? json : null; rec !== null; rec = wrappedRecord(rec)) {
+    const reading = readRecordEnvelope(rec)
+    if (reading !== 'clean') return rec === json ? reading : 'ambiguous'
+  }
+  return 'clean'
 }
 export function readEnvelope(json: unknown, scope: EnvelopeScope = 'operation'): EnvelopeReading {
   switch (scope) {
@@ -279,6 +289,145 @@ export function envelopeReadingAdmits(r: EnvelopeReading, polarity: OutcomePolar
     default:
       throw new TypeError(`unhandled envelope reading: ${String(r satisfies never)}`)
   }
+}
+
+// ===== c60-203906f340: wire continuity of one read replayed around the probe =====
+
+/** The response plane of an observed body that is not JSON. */
+export const NOT_JSON: unique symbol = Symbol('not-json')
+/** One arm's sealed response: its decoded JSON ({@link NOT_JSON} = observed non-JSON text) and its raw text. */
+export interface WireResponse {
+  readonly response: unknown
+  readonly responseText: string
+}
+/** Interned ids of one JSON node: equal `value` = the same JSON, equal `shape` = the same value-free structure. */
+interface NodeIds {
+  readonly value: number
+  readonly shape: number
+}
+type IdsOf = (v: unknown) => NodeIds
+
+/**
+ * Interns every node below `roots` bottom-up, so any two subtrees compare in one step. A shape is the object's keys and
+ * leaf types (`z` = `null`, so `null` never shares a shape with a string); an array's is the set of its element shapes.
+ */
+function internJson(roots: readonly unknown[]): IdsOf {
+  const table = new Map<string, number>()
+  const intern = (key: string): number => {
+    const id = table.get(key) ?? table.size
+    table.set(key, id)
+    return id
+  }
+  const nodes = new Map<object, NodeIds>()
+  const idsOf: IdsOf = v => {
+    if (v === null) return { value: intern('z'), shape: intern('z') }
+    if (typeof v === 'object') return nodes.get(v)!
+    return { value: intern(`${typeof v}:${String(v)}`), shape: intern(typeof v) }
+  }
+  // Explicit stack: a parsed document is finite, so no depth ceiling.
+  const stack = roots.map(v => ({ v, childrenDone: false }))
+  while (stack.length > 0) {
+    const { v, childrenDone } = stack.pop()!
+    if (typeof v !== 'object' || v === null) continue
+    if (!childrenDone) {
+      stack.push({ v, childrenDone: true })
+      for (const c of Object.values(v)) stack.push({ v: c, childrenDone: false })
+    } else if (Array.isArray(v)) {
+      const ids = v.map(idsOf)
+      const shapes = [...new Set(ids.map(i => i.shape))].sort((x, y) => x - y)
+      nodes.set(v, {
+        value: intern(`[${ids.map(i => i.value).join()}]`),
+        shape: intern(`shape[${shapes.join()}]`),
+      })
+    } else {
+      const members = Object.keys(v)
+        .sort()
+        .map(k => ({ k: JSON.stringify(k), ids: idsOf((v as Obj)[k]) }))
+      nodes.set(v, {
+        value: intern(`{${members.map(m => `${m.k}:${m.ids.value}`).join()}}`),
+        shape: intern(`shape{${members.map(m => `${m.k}:${m.ids.shape}`).join()}}`),
+      })
+    }
+  }
+  return idsOf
+}
+
+/** A comparison step: yields each nested `[before, after]` pair it depends on and resumes with that pair's answer. */
+type PreservedStep = Generator<readonly [unknown, unknown], boolean, boolean>
+
+/**
+ * Every element of `before` is preserved by its own element of `after` (identical ones pair up first, the rest in order),
+ * and each element `after` adds has the exact shape of one served before: a feed may grow, never by a foreign slot.
+ */
+function* arrayPreserved(
+  before: readonly unknown[],
+  after: readonly unknown[],
+  idsOf: IdsOf,
+): PreservedStep {
+  if (after.length < before.length || (before.length === 0 && after.length > 0)) return false
+  const unpaired = new Map<number, number>()
+  for (const b of before) {
+    const id = idsOf(b).value
+    unpaired.set(id, (unpaired.get(id) ?? 0) + 1)
+  }
+  const rest = after.filter(a => {
+    const id = idsOf(a).value
+    const n = unpaired.get(id) ?? 0
+    if (n > 0) unpaired.set(id, n - 1)
+    return n === 0
+  })
+  const changed = before.filter(b => {
+    const id = idsOf(b).value
+    const n = unpaired.get(id)!
+    if (n > 0) unpaired.set(id, n - 1)
+    return n > 0
+  })
+  const shapes = new Set(before.map(b => idsOf(b).shape))
+  let paired = 0
+  for (const a of rest) {
+    if (paired < changed.length && (yield [changed[paired], a])) paired++
+    else if (!shapes.has(idsOf(a).shape)) return false
+  }
+  return paired === changed.length
+}
+
+/** Scalars are equal, objects hold the same keys with every value preserved, arrays per {@link arrayPreserved}. */
+function* valuePreserved(before: unknown, after: unknown, idsOf: IdsOf): PreservedStep {
+  if (idsOf(before).value === idsOf(after).value) return true
+  if (Array.isArray(before) && Array.isArray(after))
+    return yield* arrayPreserved(before, after, idsOf)
+  if (!isRecord(before) || !isRecord(after)) return false
+  const keys = Object.keys(before)
+  if (keys.length !== Object.keys(after).length) return false
+  if (!keys.every(k => Object.hasOwn(after, k))) return false
+  for (const k of keys) if (!(yield [before[k], after[k]])) return false
+  return true
+}
+
+/** Drives {@link valuePreserved} on an explicit stack, so no nesting exhausts the call stack. */
+function jsonPreserved(before: unknown, after: unknown): boolean {
+  const idsOf = internJson([before, after])
+  const stack: PreservedStep[] = [valuePreserved(before, after, idsOf)]
+  let answer = false
+  while (stack.length > 0) {
+    const step = stack.at(-1)!.next(answer)
+    if (step.done) {
+      answer = step.value
+      stack.pop()
+    } else stack.push(valuePreserved(...step.value, idsOf))
+  }
+  return answer
+}
+
+/**
+ * c60-203906f340 / recall-3a5777b548: the replayed read was served again what it was served before. A session that ended
+ * in between is answered with something else wherever its failure sits, while a live reader's own past failure stays as it
+ * was. Two JSON bodies compare by {@link jsonPreserved}, two non-JSON ones by their text, a mixed pair never continues.
+ */
+export function wireResponseContinued(before: WireResponse, after: WireResponse): boolean {
+  if (before.response === NOT_JSON || after.response === NOT_JSON)
+    return before.response === after.response && before.responseText === after.responseText
+  return jsonPreserved(before.response, after.response)
 }
 
 /** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */

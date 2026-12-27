@@ -81,6 +81,47 @@ export const silenceUnobserved = (rec: BrowserAttestationRecord): boolean =>
   silentUnsettled(rec) || (rec.hydration === null && rec.callbackCount === 0)
 
 /**
+ * Host next step for a clean twin whose silence nothing backs (`browser_exec_twin_hydration_unsettled`), by what the host
+ * saw: a control page that called the binding with a value it refused, a live page no host twin stood in for, or an
+ * isolated visit that never settled.
+ */
+export function twinHydrationUnsettledHint(
+  twin: BrowserAttestationRecord,
+  round: { readonly probe: BrowserAttestationRecord; readonly storedWrite: boolean },
+): string {
+  if (twin.rejectedAttempts > 0)
+    return (
+      `The control page called the host execution binding ${twin.rejectedAttempts} time(s) with a value that is not this ` +
+      "round's armed nonce, so it is no clean page: something on it executes without this round's payload. Use a control " +
+      'page (and a probe page) that shows no earlier payload, e.g. a freshly created item.'
+    )
+  const { hydration } = twin
+  if (hydration === undefined || hydration === null) {
+    const live =
+      'The control is a live user.newPage() page, which closes when its script returns, so its silence proves nothing, '
+    if (!round.storedWrite)
+      return (
+        `${live}and the host's own settled visit of the same URL was not conclusive. Open the control page with one ` +
+        'page.goto(<same route, plain value>) and no other action, on a URL that answers 2xx and goes idle.'
+      )
+    const { probe } = round
+    const href = probe.documentLoad?.finalUrl ?? probe.navigatedUrls[0]
+    const url = href.split(probe.attestationNonce).join('<nonce>')
+    return (
+      `${live}and the host holds no settled pre-write render of the judged page as '${probe.persona}'. Before the ` +
+      `planting write, have that viewer GET the exact URL with a 2xx answer (await user.fetch('${url}') as ` +
+      `'${probe.persona}'), then plant as a DIFFERENT user (user.fetch or page UI): the host renders the clean twin itself ` +
+      'right before the write. If the viewer already did, that render failed or ran out of time: leave more round time.'
+    )
+  }
+  return (
+    `The control visit never settled (${hydration.kind} after ${Math.round(hydration.elapsedMs)}ms), so a late call to the ` +
+    'binding could have been missed and its silence proves nothing. Use a control page that goes idle (no endless ' +
+    'polling or streaming request) and leave more round time.'
+  )
+}
+
+/**
  * The page that was executing at attestation time. The host attestor stamps the verified callback's clock, frame
  * origin and frame URL but no per-step clock. Every URL the navigation drove rendering ONE page names it. A single
  * `visit` (no driven steps) that a server 3xx or client-side router moved from its start URL to the host-observed
@@ -344,11 +385,16 @@ type ObservedVisit =
   | { readonly kind: 'observed'; readonly render: SweptRender; readonly callbackCount: number }
   | { readonly kind: 'unrun'; readonly reason: InertControlUnrun }
 
-/** Visit `url` as `rec`'s persona with `nonce` armed, conclusive only when it renders the page `rec` rendered. */
+/**
+ * Visit `url` as `rec`'s persona with `nonce` armed, conclusive only when it renders the page `rec` rendered. `carried`
+ * is the value `url` holds where `rec`'s URL held `nonce` (the inert mint of a control, `nonce` itself on a plain
+ * replay): a landing path echoing it is read back under `nonce`, so only that swap, never a redirect, is forgiven.
+ */
 async function observedVisitOf(
   rec: BrowserAttestationRecord,
   url: string,
   nonce: string,
+  carried: string,
   priorExchangeCount: number,
   browser: Extract<InertControlBrowser, { kind: 'bound' }>,
 ): Promise<ObservedVisit> {
@@ -375,7 +421,8 @@ async function observedVisitOf(
       const { documentLoad, startedAtMs, endedAtMs, attestation, hydration } = visit
       const page = wirePageOf(rec)
       const served = documentLoad.status >= 200 && documentLoad.status < 300
-      const onPage = served && page !== null && samePage(pageOf(documentLoad.finalUrl), page)
+      const landed = pageOf(documentLoad.finalUrl.split(carried).join(nonce))
+      const onPage = served && page !== null && samePage(landed, page)
       // A visit that rendered another page (or an error) proves nothing about this page's silence.
       if (!onPage) return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
@@ -411,8 +458,9 @@ async function runInertControl(
   nonce: string,
   browser: Extract<InertControlBrowser, { kind: 'bound' }>,
 ): Promise<ReflectedInertControl> {
-  const url = probe.navigatedUrls[0].split(nonce).join(inertMintOf(nonce))
-  const visit = await observedVisitOf(probe, url, nonce, probe.priorExchangeCount, browser)
+  const inert = inertMintOf(nonce)
+  const url = probe.navigatedUrls[0].split(nonce).join(inert)
+  const visit = await observedVisitOf(probe, url, nonce, inert, probe.priorExchangeCount, browser)
   if (visit.kind === 'unrun') return visit
   const { callbackCount } = visit
   return callbackCount > 0 ? { kind: 'fired', callbackCount } : { kind: 'silent' }
@@ -437,6 +485,7 @@ export async function observedLiveRecordOf(
   const visit = await observedVisitOf(
     live,
     navigatedUrls[0],
+    attestationNonce,
     attestationNonce,
     priorExchangeCount,
     browser,

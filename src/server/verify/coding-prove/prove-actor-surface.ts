@@ -124,7 +124,7 @@ export interface KovoUsersDeps {
   readonly pages: UserPagesPort
   /** The round's host sign-in: resolves with the view of the persona it registered (round-scoped). */
   readonly loginAs: (target: UserLoginTarget) => Promise<SandboxPersonaView>
-  /** `loginAs` of `persona`'s own vault login, with broker re-auth off for the new persona (`roundHopAutoReauth`). */
+  /** `loginAs` of `persona`'s own vault login, with broker re-auth off for the new persona (`roundPlanHopAutoReauth`). */
   readonly freshSession: (persona: string) => Promise<SandboxPersonaView>
   /** The round's live disposable lease (`kovo.users.disposable()`). */
   readonly disposable: () => DisposableAccount

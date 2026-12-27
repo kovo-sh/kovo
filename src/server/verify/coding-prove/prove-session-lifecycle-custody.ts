@@ -99,6 +99,11 @@ function sessionEndCauseRecorded(
   return firstRead !== undefined && untagged.some(w => w.seq > firstRead.seq && write(w))
 }
 
+/** Whether the broker may re-log a hop's persona in; `counter` names the host telemetry of a disabled hop. */
+export type HopAutoReauth =
+  | { readonly kind: 'broker' }
+  | { readonly kind: 'disabled'; readonly counter: string }
+
 /**
  * Auto re-auth of a session-ending round's next hop: `disabled` once the round recorded the arm that CAUSES the
  * session end ({@link sessionEndCauseRecorded}: `revocationEvent`, or the `forced_session_invalidation` actor's `probe`,
@@ -111,7 +116,7 @@ function sessionEndCauseRecorded(
 export function sessionEndingAutoReauth(
   lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,
   exchanges: readonly RecordedProveExchange[],
-): { readonly kind: 'broker' } | { readonly kind: 'disabled'; readonly counter: string } {
+): HopAutoReauth {
   if (!sessionEndCauseRecorded(lifecycle, exchanges)) return { kind: 'broker' }
   switch (lifecycle.endingRole) {
     case 'revocationEvent':
@@ -146,7 +151,7 @@ export interface RoundReauthFacts {
 export function roundHopAutoReauth(
   hop: { readonly persona: string; readonly onFork: boolean },
   round: RoundReauthFacts,
-): { readonly kind: 'broker' } | { readonly kind: 'disabled'; readonly counter: string } {
+): HopAutoReauth {
   if (round.freshSessions.has(hop.persona))
     return { kind: 'disabled', counter: 'coding_prove.fresh_session.auto_reauth_disabled' }
   if (!hop.onFork) return { kind: 'broker' }
@@ -259,6 +264,27 @@ export type RoundSessionPlan =
       readonly roundJar: string
       readonly lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>
     }
+
+/**
+ * Auto re-auth of the next hop of any round, whatever its {@link RoundSessionPlan}. A `user.freshSession()` persona is never
+ * re-logged in under either plan: a silent re-mint would hide that its one login had already ended before the probe.
+ */
+export function roundPlanHopAutoReauth(
+  plan: RoundSessionPlan,
+  hop: { readonly persona: string; readonly onFork: boolean },
+  round: RoundReauthFacts,
+): HopAutoReauth {
+  if (round.freshSessions.has(hop.persona))
+    return { kind: 'disabled', counter: 'coding_prove.fresh_session.auto_reauth_disabled' }
+  switch (plan.kind) {
+    case 'round_jar':
+      return roundHopAutoReauth(hop, round)
+    case 'session_ending':
+      return sessionEndingAutoReauth(plan.lifecycle, round.exchanges)
+    default:
+      return assertNever(plan, 'RoundSessionPlan')
+  }
+}
 
 /**
  * The round's ONE per-persona transport session resolver (`RoundState.personaSessionOf`): every send of the round

@@ -5,7 +5,10 @@
 import { createHash } from 'node:crypto'
 import type { ProviderSettings, RoleAffinity, ThinkingLevel } from '../../../domain.ts'
 import type { EgressDeniedError } from '../../boundary/egress/gateway.ts'
-import { LLM_CHARS_PER_TOKEN } from '../../core/budgets/run-safety-budgets-llm.ts'
+import {
+  LLM_CHARS_PER_TOKEN,
+  LLM_REQUEST_DEFAULT_MAX_BYTES,
+} from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import {
@@ -37,7 +40,7 @@ export type Protocol = 'openai-responses' | 'anthropic-messages' | 'openai-compl
 
 export const providerId = 'kovo'
 
-export const defaultMaxRequestBytes = 4 * 1024 * 1024
+export const defaultMaxRequestBytes = LLM_REQUEST_DEFAULT_MAX_BYTES
 
 export const maxRequestBytesCeiling = 12 * 1024 * 1024
 

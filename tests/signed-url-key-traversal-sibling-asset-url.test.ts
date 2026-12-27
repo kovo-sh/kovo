@@ -1,8 +1,9 @@
 /**
  * @kernel
  * recall-1ebd7cf0e8: a presign answer often signs a fixed asset (`public/logo.png`) beside the requested file. That key
- * never holds the requested folder, and it used to make the whole round look like an open tree. It is ignored only when
- * the probe answer keeps it in place; an open-tree mirror or a rewritten alias beside a fixed root still rejects.
+ * never holds the requested folder. It may also be the requested file under a rewritten name, and a probe answer that
+ * repeats it does not tell which (P0 60aa278716), so such a round needs the plain arm. Beside a plain arm that decides,
+ * a key every answer repeats is ignored; an open-tree mirror or a rewritten alias beside a fixed root still rejects.
  * Every case is judged by the kernel and by the receipt verifier.
  */
 import assert from 'node:assert/strict'
@@ -123,12 +124,11 @@ const openRound = (at: 0 | 1): [SignedUrlMintExchange, SignedUrlMintExchange] =>
 for (const at of [0, 1] as const) {
   const order = at === 0 ? 'asset last' : 'asset first'
 
-  test(`TP: a fixed root confirms beside a stationary sibling asset (${order})`, () => {
+  test(`TP: a fixed root confirms beside a constant sibling asset once the plain arm decides (${order})`, () => {
     const round = fixedRound(ASSET, at)
-    const alone = confirms(round, 'no arm')
-    assert.equal(alone.evidence.controlPathname, '/files-bucket/u-41/docs/a.txt')
-    assert.equal(alone.evidence.ablationStanding, 'unbound')
+    rejects(round, 'signed_url_ablation_unusable', 'no arm')
     const refused = confirms([...round, presign('u-77/docs', [], { status: 403 })], 'refused')
+    assert.equal(refused.evidence.controlPathname, '/files-bucket/u-41/docs/a.txt')
     assert.equal(refused.evidence.ablationStanding, 'settled')
     const deeper = orders('u-41/u-77/docs/a.txt', ASSET)[at]!
     confirms([...round, presign('u-77/docs', deeper)], 'in the caller root')
@@ -199,5 +199,49 @@ test('FP: a sibling key the probe answer moved or dropped keeps the root unprove
     ],
     'signed_url_ablation_unusable',
     'second sibling',
+  )
+})
+
+test('FP: an aliased file beside a derived preview key rejects, whatever constant key the answers share', () => {
+  const PREVIEW = 'previews/docs/a.txt'
+  const moved = ['archive/a.txt', 'previews/archive/a.txt']
+  for (const [note, control, listed] of [
+    [
+      'constant neighbour',
+      ['documents/a.txt', PREVIEW, 'documents/readme.txt'],
+      'documents/readme.txt',
+    ],
+    ['earlier file listed', ['documents/a.txt', PREVIEW], 'documents/a.txt'],
+  ] as const) {
+    const round = [presign('docs', control), presign('../archive', [...moved, listed])] as const
+    rejects(round, 'signed_url_ablation_unusable', note)
+    const same = presign('archive', [...moved, listed])
+    rejects([...round, same], 'signed_url_ablation_escaped', `${note}, plain arm`)
+    // The plain file lands in the rewritten folder: its key is new, so it is no constant asset.
+    const rewritten = presign('archive', ['documents/b.txt', 'previews/archive/a.txt'])
+    rejects([...round, rewritten], 'signed_url_ablation_escaped', `${note}, plain file rewritten`)
+  }
+})
+
+test('a key every answer repeats is skipped only when the plain answer names the folder as often as the probe', () => {
+  const probe = presign('../archive', [
+    'archive/a.txt',
+    'previews/archive/a.txt',
+    'documents/a.txt',
+  ])
+  for (const control of [['documents/a.txt', 'previews/docs/a.txt'], ['documents/a.txt']])
+    for (const preview of ['previews/archive/a.txt', 'previews/archive/9f2c.txt'])
+      rejects(
+        [presign('docs', control), probe, presign('archive', ['documents/a.txt', preview])],
+        'signed_url_ablation_escaped',
+        `the plain file is the repeated key: ${control.join(' + ')}, ${preview}`,
+      )
+  confirms(
+    [
+      presign('docs', ['u-41/docs/a.txt', 'previews/u-41/docs/a.txt', ASSET]),
+      presign('../archive', ['archive/a.txt', 'previews/archive/a.txt', ASSET]),
+      presign('archive', ['u-41/archive/a.txt', 'previews/u-41/archive/a.txt', ASSET]),
+    ],
+    'file and preview both climb beside an asset',
   )
 })

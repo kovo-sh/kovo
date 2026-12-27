@@ -148,6 +148,17 @@ export const LLM_TURN_TIMEOUT_BOUNDS = {
   maxTotalTimeoutMs: 600_000,
 } as const
 
+/** The largest model request the provider transport sends by default; past it the call fails `request_size_limit`. */
+// kovo-cap: physical:LLM_REQUEST_DEFAULT_MAX_BYTES
+export const LLM_REQUEST_DEFAULT_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * What a span-claim check's own text (system prompt, tool, claims, spans, probe) may take of that request, as the
+ * transport counts it (`policy-corroboration/span-claim-probe-fit.ts`). The other half stays free for the provider
+ * envelope, which that layer never sees. Past it recorded bodies are cut, and the prompt says so.
+ */
+export const SPAN_CLAIM_REQUEST_MAX_BYTES = LLM_REQUEST_DEFAULT_MAX_BYTES / 2
+
 /**
  * Physical read ceiling for ONE committed blob a Tier 2 Judged citation resolves (`git show <intakeHeadSha>:<path>`,
  * `policy-corroboration/span-attestor.ts`): a larger blob fails the citation closed as `blob_over_ceiling`.

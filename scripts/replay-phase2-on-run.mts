@@ -409,10 +409,13 @@ function scorecardOf(
   const failureOf = (): string | null => {
     if (skipped !== undefined)
       return skipped['reason'] === 'no_open_leads' ? null : `skipped: ${JSON.stringify(skipped)}`
-    if (failed.length > 0) {
-      const faults = failed.flatMap(d => (Array.isArray(d['hostFaults']) ? d['hostFaults'] : []))
+    // A pass settles beside a faulted lead, but a replay with one is no clean result.
+    const faulty = numberOf(end, 'faulted') > 0 && end !== undefined ? [end] : []
+    const broken = [...new Set([...failed, ...faulty])]
+    if (broken.length > 0) {
+      const faults = broken.flatMap(d => (Array.isArray(d['hostFaults']) ? d['hostFaults'] : []))
       const [first] = faults as readonly PassDetail[]
-      const names = failed.map(d => String(d['errorName'])).join(', ')
+      const names = broken.map(d => String(d['errorName'] ?? 'Tier2JudgedLeadFault')).join(', ')
       return first === undefined ? names : `${names}: ${String(first['detail'])}`
     }
     if (end === undefined) return 'the pass recorded no end'

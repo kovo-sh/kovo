@@ -35,11 +35,20 @@ export interface VmGuestAppRoute {
   readonly port: number
 }
 
+/** Where a port of the guest process `pid`'s network namespace leads: a host relay the guest itself reaches. */
+export interface VmGuestPeerRoute {
+  readonly pid: number
+  readonly port: number
+  readonly relayIp: string
+  readonly relayPort: number
+}
+
 type VmGuestOperation =
   | { readonly op: 'clock_step'; readonly realtimeNs: string }
   | { readonly op: 'clock_read' }
   | { readonly op: 'vmgenid_read' }
   | ({ readonly op: 'app_route' } & VmGuestAppRoute)
+  | ({ readonly op: 'peer_route' } & VmGuestPeerRoute)
   | { readonly op: 'docker_forward' }
 
 const helloSchema = z.strictObject({ v: z.literal(1), challenge: z.hex().min(32) })
@@ -215,6 +224,16 @@ export async function routeVmGuestApp(
   signal: AbortSignal,
 ): Promise<void> {
   await ask(target, { op: 'app_route', pid, ip, port }, acceptedReply, signal)
+}
+
+/** Lead one port of a container to a host relay; clones of the guest wake with the same route, each to its own relay. */
+export async function routeVmGuestPeer(
+  target: VmGuestAgentTarget,
+  { pid, port, relayIp, relayPort }: VmGuestPeerRoute,
+  signal: AbortSignal,
+): Promise<void> {
+  const operation = { op: 'peer_route', pid, port, relayIp, relayPort } as const
+  await ask(target, operation, acceptedReply, signal)
 }
 
 /**

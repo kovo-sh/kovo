@@ -253,6 +253,7 @@ describe('pre-write twin selection: own document, then a fired stand-in, then a 
     const hydration = { kind: 'unreadable', reason: 'test', elapsedMs: 1 } as const
     const unsettled = await round({ prewrite: [quiet, { path: '/items/2', hydration }] })
     assertRejected(unsettled, 'browser_exec_twin_hydration_unsettled')
+    assert.match(unsettled.hint ?? '', /never settled \(unreadable after 1ms\)/)
   })
 
   it('a render of another route or query shape never stands in', async () => {

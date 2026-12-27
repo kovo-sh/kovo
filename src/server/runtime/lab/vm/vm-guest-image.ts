@@ -11,6 +11,8 @@
  *     Both files are `0600`. Every capture hashes the image again (`assertGuestImageIntact`).
  *   - The guest's app port answers for one container the host names (`app_route`), dialed inside that container's own
  *     network namespace: its bridge needs no gateway address, and none of its ports is published.
+ *   - A port of a live peer's stand-in (`peer_route`) is listened on inside that container's network namespace, and dialed
+ *     on from the guest's own, the only one that reaches the clone's host relays.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -72,6 +74,7 @@ class Agent(socketserver.StreamRequestHandler):
         if req["op"] == "vmgenid_read": reply["generationId"] = generation()
         if req["op"] == "app_route":
             ROUTE = (os.open("/proc/%d/ns/net" % req["pid"], os.O_RDONLY), req["ip"], req["port"])
+        if req["op"] == "peer_route": peer_route(req)
         if req["op"] == "docker_forward":
             engine = socket.socket(socket.AF_UNIX); engine.connect("/var/run/docker.sock")
         body = json.dumps(reply)
@@ -87,8 +90,23 @@ class App(socketserver.BaseRequestHandler):
         try: app.connect((ip, port))
         except OSError: return app.close()
         splice(self.request, app)
+class Peer(socketserver.BaseRequestHandler):
+    def handle(self):
+        relay = socket.socket()
+        try: relay.connect(self.server.relay)
+        except OSError: return relay.close()
+        splice(self.request, relay)
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True; daemon_threads = True; request_queue_size = 128
+def peer_route(req):
+    made = []
+    def listen(): # only this thread enters the container's network: the listener stays in it, its dials do not
+        with open("/proc/%d/ns/net" % req["pid"]) as netns: os.setns(netns.fileno(), os.CLONE_NEWNET)
+        made.append(Server(("0.0.0.0", req["port"]), Peer))
+    entered = threading.Thread(target=listen); entered.start(); entered.join()
+    server, = made
+    server.relay = (req["relayIp"], req["relayPort"])
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 while not os.path.exists("/var/run/docker.sock"): time.sleep(0.05)
 threading.Thread(target=Server(("0.0.0.0", ${VM_GUEST_PORTS.appPort}), App).serve_forever, daemon=True).start()
 Server(("0.0.0.0", ${VM_GUEST_PORTS.agentPort}), Agent).serve_forever()

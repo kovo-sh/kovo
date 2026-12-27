@@ -27,6 +27,10 @@
  * `control` jar strictly before the hop's send tick: `beforeRead < anon < probe` on the round's one causal axis. Every
  * unsafe page hop first warms that `control` jar (`acquireSurfaceCsrfPreWindow`, the very warm-up a `kovo.http` hop
  * runs), so an anonymous arm presents the anonymous principal's own anti-forgery pair, never the prober's.
+ *
+ * Pre-write twins: a page write of any phase that carries the round's `browserExecNonce` plants it exactly as a
+ * `user.fetch` write does, so the viewers' clean twins render (`captureRenderSweepTwinsBeforeWrite`) while it is held
+ * back, on the round's own origin admission. {@link pausedWriteSweepOf} bounds that wait.
  */
 import type {
   LiveRoundHop,
@@ -63,6 +67,12 @@ import {
   recordDiffArmPageHop,
 } from './prove-diff.ts'
 import { hostPreProbeLanes } from './prove-host-dispatch.ts'
+import {
+  captureRenderSweepTwinsBeforeWrite,
+  roundRenderSweepOf,
+  type BrowserExecRenderSweep,
+} from './prove-browser-exec-settlement.ts'
+import { PAUSED_PAGE_WRITE_CAPTURE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
 import { commitRoundExchange, onRoundJarRotated } from './prove-round-exchange-ledger.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { runPreProbeSpine } from './choreography/pre-probe-spine.ts'
@@ -132,6 +142,23 @@ function maskedRequestOf(
   return { url, headers, body: maskedBody, usedHandles }
 }
 
+/**
+ * The round's render sweep for a page write held at its pre-send point. The held page keeps its browser slot, so a
+ * capture visit may queue for another one, and the script's own page action is on Playwright's timer: the whole capture
+ * ends within `PAUSED_PAGE_WRITE_CAPTURE_MS`, then the write is sent with the twins it has (none: the round fails closed).
+ */
+function pausedWriteSweepOf(core: ProveHostCore, state: RoundState): BrowserExecRenderSweep {
+  const sweep = roundRenderSweepOf(core, state)
+  if (sweep.kind === 'unavailable') return sweep
+  const { runtime } = core
+  const endsAt = runtime.monotonicNow() + PAUSED_PAGE_WRITE_CAPTURE_MS
+  const remainingMs = (): number | null => {
+    const left = sweep.budget.remainingMs()
+    return left === null ? null : Math.min(left, endsAt - runtime.monotonicNow())
+  }
+  return { ...sweep, budget: { remainingMs } }
+}
+
 /** Hook 1: the claimed state-changing page hop of a `kovo.diff` probe phase brokers the round's pre-probe arms first. */
 async function beforeProbePageHop(
   core: ProveHostCore,
@@ -175,8 +202,11 @@ async function beforeProbePageHop(
     resolvedWireBody: undefined,
     usedHandles,
   }
-  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm.
-  if (!claimDiffProbeHop()) return
+  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm. Claimed before the
+  // capture below, so a sibling hop the page sends meanwhile never takes its place.
+  const claimed = claimDiffProbeHop()
+  await captureRenderSweepTwinsBeforeWrite(state, request, () => pausedWriteSweepOf(core, state))
+  if (!claimed) return
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = { ...request, role: 'probe' }
   // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms (`s2PostProbe` is read at settlement for a page probe).

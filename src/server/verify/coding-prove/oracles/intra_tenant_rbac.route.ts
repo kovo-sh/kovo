@@ -3,6 +3,7 @@ import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
 import { equalRankPeers } from '../prove-probe-owners.ts'
 import {
+  egressExfilClaimOf,
   hasExclusiveNonAuthzMint,
   minted,
   singleProbe,
@@ -98,10 +99,11 @@ await kovo.probe(() => write(b, kovo.mint('mutationCanary')), { observe: () => a
 
 /**
  * Universal `kovo-run --prove` candidate (auto): an authenticated probe (the host reads the refusals off the wire);
- * `self_grant` witness opts in. A round whose mints name a non-AuthZ claim alone is never one.
+ * `self_grant` witness opts in. A round whose mints name a non-AuthZ claim alone is never one, nor is an unwitnessed
+ * one making an `egress_exfil` claim (`egressExfilClaimOf`).
  */
 export const canSettle: RouteCanSettle = f =>
-  (unwitnessed(f) || witnessedOnly(f, 'self_grant')) &&
+  ((unwitnessed(f) && egressExfilClaimOf(f) === null) || witnessedOnly(f, 'self_grant')) &&
   !hasExclusiveNonAuthzMint(f) &&
   singleProbe(f)?.authenticated === true
 

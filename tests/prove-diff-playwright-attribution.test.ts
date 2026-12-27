@@ -20,7 +20,6 @@ import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { describe, test } from 'node:test'
 
-import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import type {
   LiveRoundPendingHop,
   LiveRoundTap,
@@ -35,10 +34,7 @@ import {
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import {
-  newRoundOrderClock,
-  roundHostOrder,
-} from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import { noteRealmCopy } from '../src/server/verify/coding-prove/prove-realm-copy-identity.ts'
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
@@ -100,12 +96,10 @@ function roundOf(deleteIntent = false) {
     onCounter: (name: string) => void counters.push(name),
   } as unknown as ProveHostCore
   const state = {
-    hostClock: newRoundOrderClock(),
     round: 1,
     explore: false,
     session: 'r1:7',
     exchanges: [] as RecordedProveExchange[],
-    choreography: newRoundChoreographyState(),
     canaries: deleteIntent
       ? [{ kind: 'victimCanary', handle: 'h-victim', plaintext: 'victim-9' }]
       : [],
@@ -114,7 +108,7 @@ function roundOf(deleteIntent = false) {
     seq: 0,
     settlementIntent: deleteIntent ? { kind: 'tenancy', mode: 'delete' } : { kind: 'none' },
     bindings: { adopted: [] },
-    dbRowSnapshots: newRoundExecLedgers().dbRowSnapshots,
+    ...newRoundExecLedgers(),
     fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)

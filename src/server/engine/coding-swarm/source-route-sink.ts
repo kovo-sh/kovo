@@ -5,7 +5,8 @@
  *
  *   - `registerRoutes` takes a whole batch or nothing: rows go to `/kovo-shared/source-routes.jsonl` and to the route
  *     ledger as `source_attested` with their handler files (raw coverage telemetry). Never a board note, never a lead:
- *     `board_messages` stays the evidenced-lead queue.
+ *     `board_messages` stays the evidenced-lead queue. A route whose words the anchored file spells is recorded as such
+ *     (`sourceSpellsRoute`): the anchor alone proves a line, not the route a worker says is there.
  *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
  *   - `followLead` keeps a posted lead's anchor; `leadPacket` reads the lines around it for the worker spawned on it.
  *   - `anchoredDirs` lists the source directories a verified anchor of the run names (`anchored_dirs`).
@@ -27,6 +28,7 @@ import {
 import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { redact } from '../../redact.ts'
+import { sourceSpellsRoute } from '../../verify/policy-corroboration/declared-route-words.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
 import { dirOf } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -122,6 +124,17 @@ const filesInDir =
 
 /** The handler file of a registered row (`at` without its line). */
 const handlerFileOf = ({ at }: SourceRouteRow): string => at.slice(0, at.lastIndexOf(':'))
+
+/** Whether the file a verified row is anchored at spells the row's words. */
+function fileSpells(load: SourceLoader, row: SourceRouteRow): boolean {
+  const anchor = anchorPacketOf(load, row.at)
+  if (anchor.kind === 'refused') return false
+  const source = load(anchor.packet.path)
+  return (
+    source.ok &&
+    sourceSpellsRoute(row.pathTemplate, { path: anchor.packet.path, lines: source.lines })
+  )
+}
 
 const ROUTE_ROW_FORM = 'not METHOD[,METHOD] /path file:line [guard]'
 
@@ -249,6 +262,8 @@ export class SourceRouteSink {
       mkdirShared(plane.hostDir)
       appendLineShared(join(plane.hostDir, SOURCE_ROUTES_FILE), lines.join('\n'))
       const taken = routeLedger.declareSource([...fresh.values()])
+      for (const r of fresh.values())
+        if (taken.has(r) && fileSpells(load, r)) routeLedger.recordSourceSpelling(r)
       if (repoRoot !== null)
         for (const r of fresh.values())
           if (taken.has(r)) routeLedger.recordRouteFile(handlerFileOf(r), filesInDir(repoRoot))

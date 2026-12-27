@@ -73,6 +73,7 @@ import {
   failedManualNavigationUrls,
   scopedRenderSweepPort,
   sweepCrossPrincipalRenders,
+  type PrewriteTwinSet,
   type RenderSweepBrowserPort,
   type RenderSweepBudget,
   type RenderSweepCandidate,
@@ -102,6 +103,7 @@ import {
   storedTwinParityDrift,
   storedTwinParityHint,
   sweptRecordOf,
+  twinHydrationUnsettledHint,
   type Page,
   type RoundPrewriteTwins,
 } from './prove-browser-exec-twin-controls.ts'
@@ -416,7 +418,8 @@ function sealBrowserExecNavigations(
   }
   // After the drift reject, which names the script's own mistake: both fail closed.
   if (twin !== null && silenceUnobserved(twin)) {
-    return reject('browser_exec_twin_hydration_unsettled')
+    const hint = twinHydrationUnsettledHint(twin, { probe, storedWrite: vulnClass === XSS_STORED })
+    return reject('browser_exec_twin_hydration_unsettled', fallbackPath, hint)
   }
   const settled = browserExecVulnClassOf(vulnClass)
   if (settled === null) return reject('browser_exec_unsupported_class')
@@ -507,8 +510,18 @@ const sweepHostOf = (
   emitCounter: sweep.emitCounter,
 })
 
+/** A round's one pre-write capture: still rendering (`done` never rejects), or its twins. */
+type PrewriteCapture =
+  | { readonly kind: 'capturing'; readonly done: Promise<void> }
+  | { readonly kind: 'captured'; readonly prewrite: RoundPrewriteTwins }
+
 /** Pre-write clean twins of a round, under the nonce they were armed with (live and die with the round). */
-const prewriteTwinsByRound = new WeakMap<RoundState, RoundPrewriteTwins>()
+const prewriteTwinsByRound = new WeakMap<RoundState, PrewriteCapture>()
+
+const prewriteTwinsOf = (state: RoundState): RoundPrewriteTwins | null => {
+  const capture = prewriteTwinsByRound.get(state)
+  return capture?.kind === 'captured' ? capture.prewrite : null
+}
 
 /** The resolved hop `prepareExchange` is about to send (handles substituted), plus the round handles it carried. */
 export type RenderSweepWriteHop = Pick<
@@ -525,14 +538,15 @@ export type RenderSweepWriteHop = Pick<
 /**
  * Before the round's first `browserExecNonce`-carrying non-read hop reaches the wire, capture `principal_b`'s clean
  * twins (armed with that nonce) so the settlement sweep can pair its post-write renders. A no-op on explore rounds,
- * read hops, hops carrying no sink nonce, and rounds that already captured.
+ * read hops, hops carrying no sink nonce, and rounds that already captured. A planting hop sent while another one's
+ * capture still renders waits for it, so no plant of the round reaches the wire under a twin.
  */
 export async function captureRenderSweepTwinsBeforeWrite(
   state: RoundState,
   hop: RenderSweepWriteHop,
   sweepOf: () => BrowserExecRenderSweep,
 ): Promise<void> {
-  if (state.explore || prewriteTwinsByRound.has(state)) return
+  if (state.explore) return
   const mint = state.browserExecNonces.find(m => hop.usedHandles.has(m.handle))
   if (mint === undefined) return
   const decoded = decodeProtocolRequest({
@@ -544,11 +558,26 @@ export async function captureRenderSweepTwinsBeforeWrite(
     body: hop.resolvedBody,
   })
   if (decoded.isReadOperation) return
+  let held = prewriteTwinsByRound.get(state)
+  while (held !== undefined) {
+    if (held.kind === 'captured') return
+    await held.done
+    held = prewriteTwinsByRound.get(state)
+  }
   const sweep = sweepOf()
   // No browser: no twin to capture (the settlement sweep is unavailable too and settles the manual path).
   if (sweep.kind === 'unavailable') return
-  const twins = await capturePrewriteTwins(sweepHostOf(state, sweep, mint), hop.persona)
-  if (twins !== null) prewriteTwinsByRound.set(state, { nonce: mint.nonce, twins })
+  const settled = Promise.withResolvers<void>()
+  prewriteTwinsByRound.set(state, { kind: 'capturing', done: settled.promise })
+  let twins: PrewriteTwinSet | null = null
+  try {
+    twins = await capturePrewriteTwins(sweepHostOf(state, sweep, mint), hop.persona)
+  } finally {
+    if (twins === null) prewriteTwinsByRound.delete(state)
+    else
+      prewriteTwinsByRound.set(state, { kind: 'captured', prewrite: { nonce: mint.nonce, twins } })
+    settled.resolve()
+  }
 }
 
 /**
@@ -562,7 +591,7 @@ export async function recordChainNavigations(
   emitCounter: (name: string) => void,
 ): Promise<void> {
   if (state.chain.kind !== 'declared') return
-  const prewrite = prewriteTwinsByRound.get(state) ?? null
+  const prewrite = prewriteTwinsOf(state)
   await recordLiveNavigations(state, {
     recordNavigation: custody.recordNavigation,
     settledTwinOf: control => prewriteTwinOfControl(state, control, prewrite),
@@ -609,11 +638,11 @@ export async function sweptNavigationsOf(
   if (write === undefined || mint === undefined) return null
   // Recorded on the ledger before settlement began: the write completed no later than now.
   const completedAtMs = Date.now()
-  const prewrite = prewriteTwinsByRound.get(state)
+  const prewrite = prewriteTwinsOf(state)
   const result = await sweepCrossPrincipalRenders(
     sweepHostOf(state, sweep, mint),
     { exchangeId: write.exchangeId, handle: mint.handle, completedAtMs },
-    prewrite !== undefined && prewrite.nonce === mint.nonce ? prewrite.twins : null,
+    prewrite !== null && prewrite.nonce === mint.nonce ? prewrite.twins : null,
     failedManualNavigationUrls(state.browserAttestations),
   )
   if (result.kind !== 'swept') {
@@ -659,7 +688,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
   if (probe === 'ambiguous' || twinSlot === 'ambiguous') return manual()
   const seal = (pair: JudgedNavigations) =>
     sealBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf)
-  const prewrite = prewriteTwinsByRound.get(state) ?? null
+  const prewrite = prewriteTwinsOf(state)
   if (probe !== null) {
     const gated = await reflectedInertGate(state, input, probe, sweep)
     if (gated !== null) return gated

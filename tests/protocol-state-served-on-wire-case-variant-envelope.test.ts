@@ -25,7 +25,9 @@ import {
 import {
   envelopeReadingAdmits,
   isStructuredFailure,
+  NOT_JSON,
   readEnvelope,
+  wireResponseContinued,
   type EnvelopeReading,
 } from '../src/server/kernel/support/protocol-state-arms-view.ts'
 
@@ -91,10 +93,29 @@ const SINGLE_READ_READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> =
   ['ambiguous', { results: [null, { id: 2, error: 'denied' }] }],
   ['ambiguous', { users: [{ id: 1 }], results: [{ code: 401, error: 'unauthenticated' }] }],
   ['clean', { results: [null, { id: 2 }], tags: ['a'] }],
-  // R3-05 review: a wrapped failure reads the same at any record depth; a row's own members stay its data.
+  // c60-203906f340: a nested failure beside other data may be the reader's own (`lastJob`, `sync`); one body cannot tell,
+  // so the bystander's two reads are compared instead (`CONTINUITY`).
+  ['clean', { id: 7, lastJob: { id: 4, error: 'timeout' } }],
+  ['clean', { id: 7, sync: { at: 'monday', success: false } }],
+  ['clean', { data: { id: 7, lastJob: { id: 4, error: 'timeout' } } }],
+  ['clean', { count: 0, lastJob: { id: 4, error: 'timeout' } }],
+  ['clean', { data: { id: 7, name: 'Ada' }, errors: null }],
+  [
+    'clean',
+    {
+      deliveries: [
+        { id: 1, error: 'timeout' },
+        { id: 2, error: null },
+      ],
+    },
+  ],
+  // A pure wrapper holds nothing else, so the record inside it speaks for the read.
   ['ambiguous', { data: { results: [{ code: 401, error: 'unauthenticated' }] } }],
   ['ambiguous', { data: { code: 401, error: 'unauthenticated' } }],
-  ['ambiguous', { feed: { code: 401, error: 'unauthenticated' }, jobs: { items: [] } }],
+  ['ambiguous', { data: { status: 'error', error: 'unauthenticated' }, errors: null }],
+  ['ambiguous', { ok: true, meta: {}, links: [], next: '', data: { d: { Success: false } } }],
+  ['ambiguous', { ok: { code: 401, error: 'unauthenticated' } }],
+  ['clean', { feed: { code: 401, error: 'unauthenticated' }, jobs: { items: [] } }],
   ['clean', { data: { results: [{ id: 1, error: 'smtp timeout' }, { id: 2 }] } }],
   ['clean', { data: { results: [{ id: 1, lastRun: { error: 'smtp timeout' } }], error: null } }],
   ['clean', { results: [{ id: 1, success: false }, { id: 2 }] }],
@@ -119,6 +140,54 @@ const SINGLE_READ_READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> =
   ['whole_failure', [{ code: 401, error: 'unauthenticated' }]],
   ['partial_data', { error: 'session_expired', results: [{ id: 1 }] }],
 ]
+
+const [P1, P2] = [
+  { id: 'p1', title: 'Hello' },
+  { id: 'p2', title: 'New' },
+]
+/** `[continued, label, before, after]` of one read replayed around the probe. */
+const CONTINUITY: ReadonlyArray<readonly [boolean, string, unknown, unknown]> = [
+  [true, 'the same body', { id: 7, lastJob: { error: 'x' } }, { id: 7, lastJob: { error: 'x' } }],
+  [true, 'keys in another order', { a: 1, b: null }, { b: null, a: 1 }],
+  [true, 'a feed that grew', { me: 7, posts: [P1] }, { me: 7, posts: [P1, P2] }],
+  [true, 'a feed that grew at its head', [P1], [P2, P1]],
+  [true, 'reordered rows', [P1, P2], [P2, P1]],
+  [true, 'a row whose own list grew', [{ id: 1, posts: [P1] }], [{ id: 1, posts: [P1, P2] }]],
+  [true, 'empty lists', { posts: [] }, { posts: [] }],
+  [false, 'a changed string', { id: 'a' }, { id: 'b' }],
+  [false, 'a degraded status', { status: 200, body: {} }, { status: 401, body: {} }],
+  [false, 'a degraded flag', { authenticated: true }, { authenticated: false }],
+  [false, 'a number read as text', { id: 1 }, { id: '1' }],
+  [false, 'a nulled viewer', { me: { id: 7 }, posts: [P1] }, { me: null, posts: [P1] }],
+  [false, 'null turned into an error', { me: 7, error: null }, { me: 7, error: 'expired' }],
+  [false, 'a dropped key', { a: 1, b: 2 }, { a: 1 }],
+  [false, 'an added key', { a: 1 }, { a: 1, error: 'expired' }],
+  [false, 'a renamed key', { a: 1 }, { b: 1 }],
+  [false, 'a dropped row', [P1, P2], [P1]],
+  [false, 'a dropped duplicate', [P1, P1], [P1, P2]],
+  [false, 'an emptied list', [P1], []],
+  [false, 'rows out of nowhere', [], [P1]],
+  [false, 'an appended error slot', [P1], [P1, { code: 401, error: 'expired' }]],
+  [false, 'an appended null for text', [{ v: 'a' }], [{ v: 'a' }, { v: null }]],
+  [false, 'an appended text for null', [{ v: null }], [{ v: null }, { v: 'expired' }]],
+  [false, 'an array read as a record', [P1], { 0: P1 }],
+  [false, 'a prototype-named key', { a: 1 }, JSON.parse('{"__proto__":1}')],
+]
+
+describe('wireResponseContinued: a replayed read is served again what it was served (@kernel)', () => {
+  const wire = (response: unknown, responseText = '') => ({ response, responseText })
+  for (const [want, label, before, after] of CONTINUITY)
+    test(`${want ? 'continues' : 'ends'}: ${label}`, () => {
+      assert.equal(wireResponseContinued(wire(before), wire(after)), want)
+    })
+  test('non-JSON text compares verbatim and never continues a JSON body', () => {
+    const text = (t: string) => wire(NOT_JSON, t)
+    assert.equal(wireResponseContinued(text('<p>Ada</p>'), text('<p>Ada</p>')), true)
+    assert.equal(wireResponseContinued(text('<p>Ada</p>'), text('<p>Sign in</p>')), false)
+    assert.equal(wireResponseContinued(text('1'), wire(1, '1')), false)
+    assert.equal(wireResponseContinued(wire(1, '1'), text('1')), false)
+  })
+})
 
 describe('the sealed envelope reading has one polarity-typed answer per body (@kernel)', () => {
   test('the corpus case is a rejecting FP pin with confirming clean twins', () => {

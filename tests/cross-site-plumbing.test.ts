@@ -416,6 +416,7 @@ describe('the cross-site candidate a round seals', () => {
     exchanges: [],
     mintKinds: new Set(),
     exclusiveNonAuthzMint: false,
+    oobCanaryCarriedIn: new Set(),
     proveCalls: 0,
     witnesses: new Set(),
     boundSlots: new Set(),
