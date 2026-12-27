@@ -352,19 +352,43 @@ export function repoP0Brief(
   return { kind: 'brief', brief: buildP0Brief(f, { ...opts, landing, deliverable: check.text }) }
 }
 
+/** What the lease-widened retry's branch starts from: the first attempt's unlanded commits, or main when it made none. */
+export type P0WidenStart =
+  | { readonly kind: 'main' }
+  | { readonly kind: 'first-attempt'; readonly tip: string }
+
+function widenStartLines(id: string, start: P0WidenStart): string[] {
+  switch (start.kind) {
+    case 'main':
+      return [
+        `The first attempt (\`${p0Stream(id)}\`) confirmed this P0 but stopped without commits because the fix needed`,
+        'files outside its lease. This retry runs on a fresh stream whose lease adds the files quoted below. It is the',
+      ]
+    case 'first-attempt':
+      return [
+        `The first attempt (\`${p0Stream(id)}\`) committed a fix, but its gate failed on files outside its lease. Those`,
+        `commits are already on your branch (tip \`${start.tip}\`), with any review they passed: read them first, keep`,
+        'them, and add only what the gate still needs in the files quoted below, as a new commit. This is the',
+      ]
+    default: {
+      const unhandled: never = start
+      throw new Error(`unhandled P0 widen start ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
 /**
  * Brief of the single lease-widened retry (post-merge-p0-widen.mts): the first attempt's brief plus a generated
  * section; the worker-requested paths (external strings) are quoted after it, never part of the generated text.
  */
 export function buildWidenedP0Brief(
   firstBrief: string,
-  { id, added }: { id: string; added: readonly string[] },
+  { id, added, start }: { id: string; added: readonly string[]; start: P0WidenStart },
 ): { template: string; text: string } {
   const template = [
     '',
     `## Lease-widened retry on stream \`${p0WidenedStream(id)}\``,
-    `The first attempt (\`${p0Stream(id)}\`) confirmed this P0 but stopped without commits because the fix needed`,
-    'files outside its lease. This retry runs on a fresh stream whose lease adds the files quoted below. It is the',
+    ...widenStartLines(id, start),
     `single widened retry: another \`${LEASE_WIDEN_PREFIX}\` request is not honoured. If the fix is still blocked,`,
     'stop and explain exactly what is missing in your final message. The `Fixes-post-merge` trailer rule above still',
     'applies.',
