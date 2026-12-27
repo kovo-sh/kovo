@@ -11,7 +11,8 @@
  *
  * A recorded later write to the same target ends the window: a read sent only after that write completed says nothing
  * about the credited one (a cleanup, a second round, a user edit). Ending it is an excuse, so it is judged on credit
- * polarity: the write is accepted on the wire, provably after the readback, provably names the target, and is neither a
+ * polarity: the write is accepted on the wire, provably after the readback, provably names the target, neither asked for
+ * nor attests a preference that may leave it uncommitted ({@link onlyReturnPreferences}), and is neither a
  * byte-identical replay of the probe (which cannot explain the value's absence) nor one of the round's own control arms
  * (an anonymous replay the claim credits as inert changed nothing).
  *
@@ -78,6 +79,24 @@ export interface WriteHeldClaim<A extends SealedArm> {
   readonly writesTarget: (x: A) => boolean
 }
 
+/**
+ * Every RFC 7240 preference of one `Prefer` / `Preference-Applied` value only picks the form of the response (`return`,
+ * §4.2). Any other one may change what the write does (a requested rollback, a dry run, deferred processing), so a write
+ * under it never provably committed: an unknown preference is never read as harmless.
+ */
+const onlyReturnPreferences = (value: string): boolean =>
+  value
+    .split(',')
+    .map(p => p.trim().toLowerCase())
+    .every(p => p === 'return=minimal' || p === 'return=representation')
+
+/** Neither the request nor the response of `x` names a preference that may leave the write uncommitted. */
+const viewNamesOnlyReturn = (view: EvidenceView, x: AttestedExchangeRef): boolean =>
+  [
+    view.wireHeaders(x, 'request', 'prefer'),
+    view.wireHeaders(x, 'response', 'preference-applied'),
+  ].every(lines => !('kind' in lines) && lines.every(v => onlyReturnPreferences(view.read(v))))
+
 /** The credited write holds over every owner read of its target up to the next recorded write to it (module header). */
 export function writeHeld<A extends SealedArm>(c: WriteHeldClaim<A>): boolean {
   const { view, window, probe, readback, before } = c
@@ -89,6 +108,7 @@ export function writeHeld<A extends SealedArm>(c: WriteHeldClaim<A>): boolean {
       x.ref !== probe.ref &&
       !c.controls.includes(x.ref) &&
       c.writesTarget(x) &&
+      viewNamesOnlyReturn(view, x.ref) &&
       !replaysProbe(x),
   )
   return window.every(later => {
@@ -120,30 +140,35 @@ const sameResource = (a: FactExchange, b: FactExchange): boolean =>
   sameBasePath(a.pathAndQuery, b.pathAndQuery) && sameQueryReading(a.pathAndQuery, b.pathAndQuery)
 
 /**
- * RFC 9110 / RFC 7240 conditional and preference headers and the idempotency key: they say how one write is applied, never
- * which resource it addresses (`recall-7833be7a19`).
+ * RFC 9110 conditional headers and the idempotency key: they say how one write is applied, never which resource it
+ * addresses (`recall-7833be7a19`). `Prefer` is one of them only by its value ({@link isPerWriteHeader}).
  */
-// @syntactic-regex: rfc RFC 9110 §13.1 preconditions, RFC 7240 `Prefer` and the `Idempotency-Key` field — closed set.
+// @syntactic-regex: rfc RFC 9110 §13.1 preconditions and the `Idempotency-Key` field — closed set.
 const PER_WRITE_HEADERS: ReadonlySet<string> = new Set([
   'if-match',
   'if-none-match',
   'if-modified-since',
   'if-unmodified-since',
-  'prefer',
   'idempotency-key',
 ])
 
+/** A header that never selects a resource: a {@link PER_WRITE_HEADERS} one, or a `Prefer` for a response form. */
+const isPerWriteHeader = (lower: string, value: string): boolean =>
+  PER_WRITE_HEADERS.has(lower) || (lower === 'prefer' && onlyReturnPreferences(value))
+
 /**
- * The headers that may select a resource: no browser-ambient one (`Origin`, a CSRF token), no {@link PER_WRITE_HEADERS}
- * one, nor `Content-Type`.
+ * The headers that may select a resource: no browser-ambient one (`Origin`, a CSRF token), no
+ * {@link isPerWriteHeader} one, nor `Content-Type`.
  */
 const selectorPlane = (f: FactExchange): HeaderPlane => ({
   attestedAuthHeaders: f.attestedAuthHeaders,
   requestHeaders: Object.fromEntries(
-    Object.entries(f.requestHeaders).filter(([name]) => {
+    Object.entries(f.requestHeaders).filter(([name, value]) => {
       const lower = name.trim().toLowerCase()
       return (
-        lower !== 'content-type' && !PER_WRITE_HEADERS.has(lower) && !isBrowserAmbientHeader(lower)
+        lower !== 'content-type' &&
+        !isPerWriteHeader(lower, value) &&
+        !isBrowserAmbientHeader(lower)
       )
     }),
   ),
@@ -374,9 +399,15 @@ function writesReadbackTarget(
   return leafSpellings(w.args, target)?.has(target) === true
 }
 
+const headerNamesOnlyReturn = (headers: Readonly<Record<string, string>>, name: string): boolean =>
+  Object.entries(headers).every(
+    ([k, v]) => k.trim().toLowerCase() !== name || onlyReturnPreferences(v),
+  )
+
 /**
  * `w` may have put the object a delete `probe` removed back at `readback`'s own address: an accepted `PUT` / `POST` naming
- * it ({@link writesReadbackTarget}). A `DELETE` never explains a served object, and a partial update of one shows it lived.
+ * it ({@link writesReadbackTarget}) under no preference that may leave it uncommitted ({@link onlyReturnPreferences}). A
+ * `DELETE` never explains a served object, and a partial update of one shows it lived.
  */
 export const recreatesTarget = (
   w: FactExchange,
@@ -385,6 +416,8 @@ export const recreatesTarget = (
   before: FactExchange,
 ): boolean =>
   (w.method === 'PUT' || w.method === 'POST') &&
+  headerNamesOnlyReturn(w.requestHeaders, 'prefer') &&
+  headerNamesOnlyReturn(w.responseHeaders, 'preference-applied') &&
   writesReadbackTarget(w, readback, probe, before, null)
 
 /**
