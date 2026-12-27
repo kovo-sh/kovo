@@ -5,16 +5,9 @@
  * prefix: what it leaves out is unknown to the check, never absent.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { defaultMaxRequestBytes } from '../../runtime/llm/provider-core-options.ts'
+import { SPAN_CLAIM_REQUEST_MAX_BYTES } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { CaseBody } from './blindness.ts'
 import type { SpanClaimProbe } from './span-claim-check.ts'
-
-/**
- * What the check's own text (system prompt, tool, claims, spans, probe) may take of a request, as the transport counts it.
- * The other half stays free for the provider envelope around it, which this layer never sees.
- */
-// kovo-cap: physical:defaultMaxRequestBytes
-export const SPAN_CLAIM_REQUEST_MAX_BYTES = defaultMaxRequestBytes / 2
 
 /** The bytes `text` takes inside a JSON request body: the transport counts the escaped form. */
 export const requestBytesOf = (text: string): number => Buffer.byteLength(JSON.stringify(text))
@@ -41,7 +34,9 @@ function cutBody(body: CaseBody, chars: number): CaseBody {
 }
 
 function withBodiesUpTo(probe: SpanClaimProbe, chars: number): SpanClaimProbe {
-  const cut = <T extends { readonly request: CaseBody; readonly response: CaseBody }>(side: T): T => ({
+  const cut = <T extends { readonly request: CaseBody; readonly response: CaseBody }>(
+    side: T,
+  ): T => ({
     ...side,
     request: cutBody(side.request, chars),
     response: cutBody(side.response, chars),

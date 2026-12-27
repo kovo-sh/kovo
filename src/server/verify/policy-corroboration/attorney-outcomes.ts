@@ -49,12 +49,12 @@ export const WALL_EXHAUSTED: LeadJudgedOutcome = { kind: 'unsettled', reason: 'w
 export const leadFaulted = (fault: LeadFault): LeadJudgedOutcome => ({
   ...{ kind: 'faulted', reason: 'lead_fault', fault },
 })
-/** A lead whose settlement threw `error`. */
-export const settlementFaulted = (leadId: string, error: unknown): LeadJudgedOutcome =>
-  leadFaulted({
-    ...{ leadId, stage: 'settlement' },
-    detail: error instanceof Error ? error.message : String(error),
-  })
+/** A lead whose settlement threw `error`. A store error's own text repeats the whole row, so its cause is named instead. */
+export const settlementFaulted = (leadId: string, error: unknown): LeadJudgedOutcome => {
+  const root = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  const detail = root instanceof Error ? root.message : String(root)
+  return leadFaulted({ leadId, stage: 'settlement', detail })
+}
 
 export const outcomeKey = (o: LeadJudgedOutcome): string => {
   switch (o.kind) {

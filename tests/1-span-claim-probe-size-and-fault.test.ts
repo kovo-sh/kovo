@@ -100,10 +100,13 @@ test('a page too big for one request is cut and marked, and everything small sta
     shown.timeline.filter(s => !isProbe(s)),
     probe.timeline.filter(s => !isProbe(s)),
   )
-  assert.deepEqual({ ...shown, response: null, timeline: null }, {
-    ...probe,
-    ...{ response: null, timeline: null },
-  })
+  assert.deepEqual(
+    { ...shown, response: null, timeline: null },
+    {
+      ...probe,
+      ...{ response: null, timeline: null },
+    },
+  )
 })
 
 test('the bound counts the cited lines too, and never splits a character', () => {
@@ -214,7 +217,7 @@ for (const [name, stage, error] of [
     ])
   })
 
-test('a verdict the store refuses is its own lead\'s fault: the sibling settles', async t => {
+test("a verdict the store refuses is its own lead's fault: the sibling settles", async t => {
   const s = await closeScan(t)
   s.seal(stripped())
   s.seal(onPath(stripped(), REVOKE))
@@ -223,7 +226,10 @@ test('a verdict the store refuses is its own lead\'s fault: the sibling settles'
      WHEN NEW.lead_id = (SELECT id FROM verification_leads WHERE path_template = '${REVOKE}')
      BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
   )
-  await close(s, scripted(async () => CONVICTS))
+  await close(
+    s,
+    scripted(async () => CONVICTS),
+  )
   assert.deepEqual(judgedLeadsOf(s), [leadIdOn(s, ROTATE)])
   const [end, ...more] = endsOf(s)
   assert.deepEqual([end?.kind, more], [TIER2_JUDGED_EVENT.settled, []])
