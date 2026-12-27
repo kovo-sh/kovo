@@ -8,6 +8,8 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { isRecordIdKey } from './tenancy-record-id-keys.ts'
+import { snakeKey } from './volatile-state-keys.ts'
 
 // Kernel-local mirrors of the registered host ceilings (`run-safety-budgets.ts`): the pure kernel may not import host
 // modules and the `core` layer may not import the kernel. `tests/kernel-json-walker.test.ts` pins both equal to the
@@ -104,6 +106,32 @@ export function walkJsonBounded(root: unknown, visitor: BoundedJsonVisitor): Bou
   return st.ceiling
     ? { kind: 'budget_exhausted', nodesVisited: st.nodes, ceiling: st.ceiling }
     : { kind: 'complete', nodesVisited: st.nodes }
+}
+
+/** The key names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
+export const isIdentifierKey = (key: string): boolean =>
+  isRecordIdKey(key) || snakeKey(key).endsWith('_id')
+
+/**
+ * An empty page: `root` holds an empty collection and no filled one, and `data` (the leaves its caller counts as data)
+ * is only numbers and flags under no identifier, which count or page that collection (`{ items: [], total: 0 }`).
+ */
+export function isEmptyPage(
+  root: unknown,
+  data: readonly { readonly key: string; readonly value: string | number | boolean }[],
+): boolean {
+  if (data.some(l => isIdentifierKey(l.key) || typeof l.value === 'string')) return false
+  let [empty, filled] = [false, false]
+  const onEntry = (_key: string, v: unknown): JsonEntryDecision => {
+    if (Array.isArray(v) && v.length === 0) empty = true
+    else if (Array.isArray(v)) filled = true
+    return 'descend'
+  }
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onEntry }),
+  )
+  return walk.kind === 'complete' && empty && !filled
 }
 
 /**

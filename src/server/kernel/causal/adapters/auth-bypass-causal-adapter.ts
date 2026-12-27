@@ -43,12 +43,13 @@ import { normalizeRoutePath } from '../../../proof-kernel/control-route-template
 import { evaluateMustBeNonPublicStage } from '../../../proof-kernel/publicness.ts'
 import { bodyProbeAdditions } from '../../../proof-kernel/reflection.ts'
 import { classifyErrorEnvelope, ENVELOPE_SLOT_FOLD } from '../../../protocol/operation-ir.ts'
-import { isRecordIdKey } from '../../support/tenancy-record-id-keys.ts'
 import type { RawFactExchangeInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import {
   collectJsonLeavesBounded,
+  isEmptyPage,
+  isIdentifierKey,
   leafVisitor,
   walkJsonBounded,
   type BoundedJsonResult,
@@ -70,11 +71,7 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
-import {
-  isVolatileMetadataLeaf,
-  isVolatileStateKey,
-  snakeKey,
-} from '../../support/volatile-state-keys.ts'
+import { isVolatileMetadataLeaf, isVolatileStateKey } from '../../support/volatile-state-keys.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { sealLedger } from './authz-causal-bridge.ts'
 
@@ -550,23 +547,7 @@ const sentByProbe = (probe: ArmEntry): string =>
     .replaceAll('%40', '@')
 
 /** The leaf names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
-const isIdentifier = ({ key }: DataLeaf): boolean =>
-  isRecordIdKey(key) || snakeKey(key).endsWith('_id')
-
-/** The body lists nothing: it holds an empty collection and no filled one. */
-function listsNothing(json: unknown): boolean {
-  let [empty, filled] = [false, false]
-  const onEntry = (_key: string, v: unknown): 'descend' => {
-    if (Array.isArray(v) && v.length === 0) empty = true
-    else if (Array.isArray(v)) filled = true
-    return 'descend'
-  }
-  const walk = walkJsonBounded(
-    json,
-    leafVisitor(() => undefined, { onEntry }),
-  )
-  return walk.kind === 'complete' && empty && !filled
-}
+const isIdentifier = ({ key }: DataLeaf): boolean => isIdentifierKey(key)
 
 /** Every filled leaf outside the envelope members; a nested error envelope is an error, never data, and is not walked. */
 function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
@@ -609,8 +590,7 @@ function documentMiss(json: unknown, acknowledges: boolean, sent: string): Miss 
       'auth_bypass_no_private_data',
       'the served JSON holds only envelope, clock and status members',
     )
-  // Beside an empty collection and no record id, numbers and flags count or page that collection (`{ items: [], total: 0 }`).
-  if (data.every(l => !isIdentifier(l) && typeof l.value !== 'string') && listsNothing(json))
+  if (isEmptyPage(json, data))
     return no('auth_bypass_no_private_data', 'the served JSON is an empty page and its counters')
   // Beside a handle, one bare word is the state of the object it names (`{ job_id, state: "created" }`).
   const described = data.filter(l => !isIdentifier(l))

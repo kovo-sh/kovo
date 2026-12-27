@@ -13,6 +13,7 @@ import {
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { AUTH_BYPASS_CAUSAL_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-bz-auth-bypass-contentless-body-487640bea1e7.mts'
+import { isEmptyPage } from '../src/server/kernel/support/bounded-json-walk.ts'
 import {
   judgeRecordedAuthBypass,
   type AuthBypassPinCase,
@@ -70,4 +71,15 @@ test('FP: both committed pins reject on substance', () => {
   }
   assert.equal(codeOf('health-clock'), 'auth_bypass_no_private_data')
   assert.equal(codeOf('job-link'), 'auth_bypass_handle_stub')
+})
+
+test('the empty-page guard both judges share: counters beside nothing are no data; a record, a text or an id is', () => {
+  const total = { key: 'total', value: 0 }
+  const page = { data: { records: [], total: 0 } }
+  assert.equal(isEmptyPage(page, [total, { key: 'has_more', value: false }]), true)
+  assert.equal(isEmptyPage({ records: [{ total: 0 }], tags: [] }, [total]), false)
+  assert.equal(isEmptyPage({ total: 0 }, [total]), false, 'no collection at all')
+  assert.equal(isEmptyPage(page, [total, { key: 'owner', value: 'Dana Reyes' }]), false)
+  for (const key of ['id', 'accountId', 'account_id'])
+    assert.equal(isEmptyPage(page, [total, { key, value: 4417 }]), false, key)
 })
