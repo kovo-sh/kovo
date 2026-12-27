@@ -60,7 +60,7 @@ export const OOB_MINT_USAGE =
   'inert substitutes to a non-routable twin ' +
   'URL (https://<token>.invalid/, recorded inert at mint, it never calls back) — send it verbatim in ' +
   'the SAME slot / route as the probe, inside kovo.control(fn). When the target stores the fetched body and only ' +
-  'returns it on a later read, send that read as kovo.control(\'afterRead\', fn) (after the probe, and after the ' +
+  "returns it on a later read, send that read as kovo.control('afterRead', fn) (after the probe, and after the " +
   'control for its twin). ' +
   OOB_VERBATIM_URL_HINT
 

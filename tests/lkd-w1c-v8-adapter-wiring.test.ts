@@ -320,16 +320,32 @@ describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
       rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', reason)
     })
   it("TP twin: the actor's own signed value opens a sibling tenant's document", async t => {
-    const r = await prove(t, 'vulnerable', { oracle: ORACLE, args: FIELD, script: script() }, ...SIBLINGS)
+    const r = await prove(
+      t,
+      'vulnerable',
+      { oracle: ORACLE, args: FIELD, script: script() },
+      ...SIBLINGS,
+    )
     confirms(r, 'crypto_scope_replay', ORACLE)
   })
   it("FP clean twin: a signature that covers its document is refused on a sibling tenant's", async t => {
-    const r = await prove(t, 'clean', { oracle: ORACLE, args: FIELD, script: script() }, ...SIBLINGS)
+    const r = await prove(
+      t,
+      'clean',
+      { oracle: ORACLE, args: FIELD, script: script() },
+      ...SIBLINGS,
+    )
     rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /probe_not_served/)
   })
   for (const [name, others] of ANCESTORS)
     it(`FP: an actor in the ${name} tenant of the victim's never confirms`, async t => {
-      const r = await prove(t, 'vulnerable', { oracle: ORACLE, args: FIELD, script: script() }, {}, others)
+      const r = await prove(
+        t,
+        'vulnerable',
+        { oracle: ORACLE, args: FIELD, script: script() },
+        {},
+        others,
+      )
       rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /actor_shares/)
     })
   it('FP: an actor with no declared tenant arms nothing', async t => {

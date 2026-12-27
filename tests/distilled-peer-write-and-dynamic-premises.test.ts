@@ -196,7 +196,7 @@ describe('timing_dose worked example carries its zero-dose baseline', () => {
     for (const ex of examples) {
       const lines = ex.split('\n')
       assert.ok(
-        lines.some(l => l.includes("const report = id => ") && l.includes('query: { id }')),
+        lines.some(l => l.includes('const report = id => ') && l.includes('query: { id }')),
         'the arms differ only in the id query',
       )
       const baseline = lines.find(l => /\bkovo\.\w+\(\W*baseline\b/.test(l))

@@ -95,7 +95,9 @@ export function normalizeFetchInit(
     delete rest[key]
   }
   if (Object.hasOwn(rest, 'role'))
-    throw misuse("no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)")
+    throw misuse(
+      "no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
+    )
   if (isRealmBodyStream(rest['body']))
     throw new TypeError(
       "a ReadableStream body needs duplex: 'half', which proof requests do not stream; " +
