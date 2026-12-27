@@ -63,6 +63,7 @@ import {
   type DefenseCaseDoc,
   type ObservedDenialFact,
 } from './case-file.ts'
+import { isMountedSpellingOf, type DeployedMount } from './deployed-mount.ts'
 import { exactTargetOf, targetNamedBy, type ExactTarget } from './exact-target.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
@@ -239,6 +240,8 @@ export interface SourceReviewFactsOfRun extends RunOrigins {
   readonly reviewed: readonly (ReviewedOperationRef & { readonly vulnClass: string })[]
   /** Objects the lead selector dropped on a strict wire veto (`WireLeadSelection.wireVetoes`). */
   readonly wireVetoes: readonly WireVetoedOperation[]
+  /** The mount prefix each origin is proved to be deployed under (`deployed-mount.ts`); an origin with none is left out. */
+  readonly mounts: readonly DeployedMount[]
   /** The keys of every case an earlier close acquitted (`acquittal-cache.ts`), sealed effects included. */
   readonly acquitted: ReadonlySet<string>
 }
@@ -442,11 +445,25 @@ function decideLead(
   }
 }
 
-/** Same origin, and either operation key covers the other. */
-export const coversOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef): boolean =>
-  normalizeOrigin(a.origin) === normalizeOrigin(b.origin) &&
-  (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
-    leadOperationKeyCovers(b.operationKey, a.operationKey))
+/**
+ * Same origin, and either operation key covers the other, or one is the other spelled without the origin's proved mount
+ * prefix. THE operation relation of the intake, the acquittal cache and the lane order, so they never disagree.
+ */
+export function coversOperation(
+  a: ReviewedOperationRef,
+  b: ReviewedOperationRef,
+  mounts: readonly DeployedMount[],
+): boolean {
+  const origin = normalizeOrigin(a.origin)
+  if (origin !== normalizeOrigin(b.origin)) return false
+  const [x, y] = [a.operationKey, b.operationKey]
+  if (leadOperationKeyCovers(x, y) || leadOperationKeyCovers(y, x)) return true
+  return mounts.some(
+    m =>
+      normalizeOrigin(m.origin) === origin &&
+      (isMountedSpellingOf(x, y, m.prefix) || isMountedSpellingOf(y, x, m.prefix)),
+  )
+}
 
 /** An operation and the question a sealed review argues on it. */
 interface AnsweredQuestionRef extends ReviewedOperationRef {
@@ -492,7 +509,7 @@ export const isExactlyOperation = (a: ReviewedOperationRef, b: ReviewedOperation
 
 /** The exclusion a question settled on the operation outside this pass earns, or `null`. */
 function settledExclusionOf(
-  { proved, corroborated, reviewed }: SourceReviewFactsOfRun,
+  { proved, corroborated, reviewed, mounts }: SourceReviewFactsOfRun,
   subject: SourceReviewSubject,
   vulnClass: string,
 ): SourceReviewExclusion | null {
@@ -504,7 +521,9 @@ function settledExclusionOf(
   )
   if (isProved) return 'already_proved'
   if (
-    corroborated.some(o => settlesReviewOf(o.vulnClass, vulnClass) && coversOperation(o, subject))
+    corroborated.some(
+      o => settlesReviewOf(o.vulnClass, vulnClass) && coversOperation(o, subject, mounts),
+    )
   )
     return 'already_corroborated'
   return reviewed.some(
@@ -604,7 +623,7 @@ function sourceCasesOfPosts(
     )
       return 'covered_by_kernel_reject'
     const refutes = (o: RefutedObjectRef): boolean =>
-      coversOperation(o, subject) &&
+      coversOperation(o, subject, source.mounts) &&
       o.reaches(o.question, question) &&
       namesRefutedObject(post, o, source.routes)
     return refutedOnWire.some(refutes) ? 'refuted_on_wire' : null
@@ -711,7 +730,7 @@ export function selectUnifiedReviewCandidates(
     const { origin, operationKey } = d.case.subject
     const ref = { origin, operationKey, question: settledQuestionOf(d.case.vulnClass) }
     return liveEffects.some(
-      o => answersQuestion(o.question, ref.question) && coversOperation(o, ref),
+      o => answersQuestion(o.question, ref.question) && coversOperation(o, ref, source.mounts),
     )
       ? []
       : [ref]

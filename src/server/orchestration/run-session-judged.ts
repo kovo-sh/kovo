@@ -33,11 +33,16 @@
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
+import { readSurfaceCheckpoint } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
+import {
+  deployedMountsOf,
+  type DeployedMount,
+} from '../verify/policy-corroboration/deployed-mount.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { reviewLeadOriginsOf } from './review-lead-origins.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
@@ -381,6 +386,25 @@ export function planTier2JudgedPass(
   return { leadSet, leads, evidence, timeline, boardLeads, maxWallMs }
 }
 
+/** The mounts the run's saved surface proves; a checkpoint that cannot be read proves none, and is counted. */
+function mountsOf({ graph, run }: Tier2JudgedSession): readonly DeployedMount[] {
+  const read = readSurfaceCheckpoint({ db: graph.storage.client, runId: run.id })
+  switch (read.kind) {
+    case 'absent':
+      return []
+    case 'invalid':
+      graph.trace.count('policy.review.surface_checkpoint_invalid')
+      return []
+    case 'loaded': {
+      const mounts = deployedMountsOf(read.surface)
+      graph.trace.count('policy.review.deployed_mounts', mounts.length)
+      return mounts
+    }
+    default:
+      return assertNever(read, 'SurfaceCheckpointRead')
+  }
+}
+
 /** The run facts a source-only case is decided on, read at pass time. */
 function sourceFactsOf(
   session: Tier2JudgedSession,
@@ -408,6 +432,7 @@ function sourceFactsOf(
     reviewed: storage.listSourceEvidencedFindingsForRun(runId).filter(answersReview),
     // Only a board lead is ever excluded on a veto.
     wireVetoes: boardLeads.length === 0 ? [] : evidence.sealed().selection.wireVetoes,
+    mounts: mountsOf(session),
     acquitted: acquittedKeysOf(session),
     routes,
     approvedOrigins: session.approvedCandidateOrigins,

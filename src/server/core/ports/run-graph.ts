@@ -168,6 +168,9 @@ const SEAM_COUNTERS = [
   'policy.review.excluded.already_acquitted',
   'policy.review.excluded.refuted_on_wire',
   'policy.review.pollution_fork_scoped',
+  // Origins whose mount prefix the run's saved surface proves, and saved surfaces that could not be read.
+  'policy.review.deployed_mounts',
+  'policy.review.surface_checkpoint_invalid',
   'policy.blind_judge.offline_only',
   'policy.review.peak_sandboxes',
   'finding.cvss_v31.calibrated',

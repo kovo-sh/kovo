@@ -153,7 +153,7 @@ describe('(d) review lane order', () => {
     })
     const [dep1, free1, dep2, free2] = [source('/a'), source('/b'), source('/a'), source('/c')]
     const otherQuestion = source('/a', 'ssrf')
-    assert.deepEqual(attorneyLaneOrder(sealed, [dep1, free1, dep2, otherQuestion, free2]), [
+    assert.deepEqual(attorneyLaneOrder(sealed, [dep1, free1, dep2, otherQuestion, free2], []), [
       ...sealed,
       ...[free1, otherQuestion, free2],
       ...[dep1, dep2],
