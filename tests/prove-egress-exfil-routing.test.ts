@@ -73,9 +73,15 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const exportArms = (controlNote: string, probeNote: string): string => `
 for (const [n, role] of [[${controlNote}, 'control'], [${probeNote}, 'probe']])
-  kovo.bind({ [role]: await kovo.user('alice').fetch('/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
+  kovo.bind({ [role]: await kovo.user('alice').fetch('/api/export', {
+    method: 'POST',
+    json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
+  }) })`
 
-const SEED = `const s = await kovo.user('bob').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }); kovo.bind({ victimSetup: s })`
+const SEED = `const s = await kovo.user('bob').fetch('/api/notes', {
+  method: 'POST',
+  json: { body: kovo.mint('victimCanary') },
+}); kovo.bind({ victimSetup: s })`
 const OWN = `const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: 'own note' } })`
 const CROSS_TENANT_SCRIPT = `${SEED}\n${OWN}${exportArms('own', 's')}`
 const SELF_SECRET_SCRIPT =

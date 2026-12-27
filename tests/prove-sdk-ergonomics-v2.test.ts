@@ -76,7 +76,7 @@ const misuse =
     err.message.includes(needle)
 
 describe('uniform HTTP verb call forms', () => {
-  test('kovo.user(persona).fetch(url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
+  test('kovo.http(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
     const calls: unknown[][] = [
       ['alice', '/api/x', { method: 'POST', json: { a: 1 }, csrf: 'omit' }],
       ['alice', { method: 'POST', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
@@ -105,9 +105,9 @@ describe('uniform HTTP verb call forms', () => {
 
   test('all three forms put the same request on the wire through a real round', async () => {
     const { sent } = await runRound(`
-      await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { n: 1 } })
-      await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { n: 1 } })
-      await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { n: 1 } })
+      await kovo.http('alice', '/api/items', { method: 'POST', json: { n: 1 } })
+      await kovo.http('alice', { method: 'POST', url: '/api/items', json: { n: 1 } })
+      await kovo.http({ method: 'POST', persona: 'alice', url: '/api/items', json: { n: 1 } })
     `)
     assert.equal(sent.length, 3)
     for (const s of sent) {

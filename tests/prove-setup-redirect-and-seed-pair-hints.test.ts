@@ -1,7 +1,7 @@
 /**
  * Rung-1 guard (<5s) for two tenancy settlement diagnostics (verdicts unchanged, 0 clean-twin FP):
  *   a) an owner setup answered only by 3xx (PRG / redirect) settles the bare `setup_rejected_non2xx` reason code
- *      (prove-mode `kovo.http` never follows redirects);
+ *      (prove-mode `user.fetch` never follows redirects);
  *   b) a round with no `victimCanary` is the bare `missing_host_victim_canary` code, whatever else it minted.
  */
 import assert from 'node:assert/strict'

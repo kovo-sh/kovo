@@ -99,7 +99,7 @@ const CONFIRMABLE: readonly Case[] = [
 const REFUSED: ReadonlyArray<readonly [label: string, input: ProofScriptInput, code: string]> = [
   [
     'a syntax error',
-    { oracle: 'tenancy_canary', script: "await kovo.http('bob', '/a'" },
+    { oracle: 'tenancy_canary', script: "await kovo.user('bob').fetch('/a'" },
     'script_error',
   ],
   [

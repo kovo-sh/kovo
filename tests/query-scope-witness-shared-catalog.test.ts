@@ -49,11 +49,11 @@ function postsApp(bareIsOwn: boolean) {
 
 const scriptOf = (query: string): string => `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.user('owner').fetch('/api/posts', { method: 'POST', json: { note: canary } })
-  const rec = await created.json()
+  const rec = await kovo.setup(async () =>
+    (await kovo.user('owner').fetch('/api/posts', { method: 'POST', json: { note: canary } })).json())
   await kovo.user('owner').fetch('/api/posts${query}')
   const read = who => kovo.user(who).fetch('/api/posts/' + rec.id + '${query}')
-  await kovo.prove({ setup: created, before: await read('owner'), probe: () => read('peer'), after: () => read('owner') })
+  await kovo.probe(() => read('peer'), { observe: () => read('owner') })
 `
 
 describe('a kept query value the owner also sent on a catalog every user reads', () => {

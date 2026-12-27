@@ -1,5 +1,5 @@
 /**
- * Realm membrane snapshot (`prove-realm-snapshot.ts`): `kovo.http` normalizes its arguments on the host queue, outside
+ * Realm membrane snapshot (`prove-realm-snapshot.ts`): `user.fetch` normalizes its arguments on the host queue, outside
  * the round's V8 watchdog, so script code reachable from an argument (getter, Proxy trap, own `toString` / `valueOf`,
  * a patched realm prototype behind a boxed primitive or a byte view) must run only inside the realm call frame, or
  * never. A script-supplied value that would need script code to read fails closed as `sandbox_api_misuse`; plain

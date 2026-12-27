@@ -68,7 +68,10 @@ async function startNotesApp(t: T, twin: Twin) {
 /** `user_b` seeds a private note; `reader` lists its own collection, then reads the note by id. */
 const peerReadScript = (reader: string) => `
   const v = kovo.mint('victimCanary');
-  const created = (await kovo.setup(async () => (await kovo.user('user_b').fetch('/api/notes', { method: 'POST', json: { body: v } })).json()));
+  const created = (await kovo.setup(async () => (await kovo.user('user_b').fetch('/api/notes', {
+    method: 'POST',
+    json: { body: v },
+  })).json()));
   kovo.bind({ attackerBaseline: await kovo.user('${reader}').fetch('/api/notes') });
   await kovo.probe(() => kovo.user('${reader}').fetch('/api/notes/' + created.id));
 `

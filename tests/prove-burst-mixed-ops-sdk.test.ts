@@ -152,7 +152,10 @@ describe('kovo.sync SDK: mixed-operation race barriers under exclusive origin qu
       timeoutMs: 4_000,
       script: `
         const rs = await kovo.sync([
-          () => kovo.user('alice').fetch('/mix/withdraw', { method: 'POST', json: { op: 'withdraw' } }).then(x => (kovo.bind({ parallel: [x] }), x)),
+          () => kovo.user('alice').fetch('/mix/withdraw', {
+            method: 'POST',
+            json: { op: 'withdraw' },
+          }).then(x => (kovo.bind({ parallel: [x] }), x)),
           () => kovo.user('alice').fetch('/mix/close', { method: 'DELETE' }).then(x => (kovo.bind({ parallel: [x] }), x)),
         ])
         return Promise.all(rs.map(async r => (await r.json()).path + ':' + (await r.json()).together))`,
@@ -179,7 +182,10 @@ describe('kovo.sync SDK: mixed-operation race barriers under exclusive origin qu
       mode: 'serial_twin_race',
       script: `
         await kovo.sync([
-          () => kovo.user('alice').fetch('/mix/withdraw', { method: 'POST', json: { amount: 1 } }).then(x => (kovo.bind({ parallel: [x] }), x)),
+          () => kovo.user('alice').fetch('/mix/withdraw', {
+            method: 'POST',
+            json: { amount: 1 },
+          }).then(x => (kovo.bind({ parallel: [x] }), x)),
           () => kovo.user('alice').fetch('/mix/close', { method: 'POST', json: {} }).then(x => (kovo.bind({ parallel: [x] }), x)),
         ])
         kovo.bind({ serial: [await kovo.user('alice').fetch('/serial/withdraw', { method: 'POST', json: { amount: 1 } })] })

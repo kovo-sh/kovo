@@ -1,6 +1,6 @@
 /**
  * Prove-sandbox custody at the script boundary: script-forged `__KOVO_MINT_*__` placeholders never reach the wire
- * (`kovo.http` and `kovo.browser`), a broker refusal of a browser drive names its denial reason and origin, and a
+ * (`user.fetch` and `kovo.browser`), a broker refusal of a browser drive names its denial reason and origin, and a
  * minted plaintext reflected in a custom-named `Set-Cookie` stays scrubbed from every script-facing view.
  *
  * Defensive QA only: in-process fake transports and a fake browser port, benign fixture canaries.
@@ -69,7 +69,7 @@ describe('unminted __KOVO_MINT_ placeholders fail closed', () => {
       `kovo.user('alice').fetch('/api/items?q=' + kovo.mint('victimCanary').toUpperCase())`,
     ],
   ] as const) {
-    it(`kovo.http refuses a forged handle in the ${label} before any send`, async () => {
+    it(`user.fetch refuses a forged handle in the ${label} before any send`, async () => {
       const sent: Sent[] = []
       const out = await hostWith(sent).runProofScript({
         oracle: 'tenancy_canary',

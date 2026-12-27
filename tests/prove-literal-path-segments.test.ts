@@ -1,5 +1,5 @@
 /**
- * Rung-1 guard (<5s, loopback): `kovo.http` keeps exact `fetch()` semantics for a path segment a script interpolated as
+ * Rung-1 guard (<5s, loopback): `user.fetch` keeps exact `fetch()` semantics for a path segment a script interpolated as
  * `undefined` / `null` / `NaN`. The request reaches the wire verbatim and the untouched kernel judges the app's real
  * answer; the host never refuses it as `sandbox_api_misuse`.
  */
@@ -47,7 +47,10 @@ async function harness(t: TestContext) {
       oracle: 'tenancy_canary',
       mode: 'read',
       script: `
-        const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }));
+        const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', {
+          method: 'POST',
+          json: { body: kovo.mint('victimCanary') },
+        }));
         const created = await res.json();
         await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + ${idExpression}));
       `,

@@ -266,7 +266,10 @@ describe('preflight (static, 0 sends)', () => {
       `const r = kovo.args.role\nkovo.bind({ [r]: await kovo.user('a').fetch('/p') })`,
       `await kovo.probe(() => kovo.user('a').fetch('/p'))\nawait kovo.user('a').fetch('/p')`,
       `const p = kovo.user('a').fetch('/x')\nawait kovo.user('a').fetch('/y')\nawait p`,
-      `await Promise.all([1, 2].map(() => kovo.user('a').fetch('/r', { method: 'POST', json: {} }).then(x => (kovo.bind({ parallel: [x] }), x))))`,
+      `await Promise.all([1, 2].map(() => kovo.user('a').fetch('/r', {
+        method: 'POST',
+        json: {},
+      }).then(x => (kovo.bind({ parallel: [x] }), x))))`,
       `return kovo.user('a').fetch('/x')`,
       `const x = kovo.args.statePath\nconst copy = { ...kovo.args }\ncopy.k = 1`,
       `const kovo = { get: async () => 1, args: {} }\nkovo.args.k = 1\nkovo.get()`,
@@ -367,7 +370,10 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       kovo.bind({ freshState: fresh })
       const code = (await fresh.json()).code
       kovo.bind({ beforeRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + code) })
-      const send = async () => kovo.bind({ ${role}: [await kovo.user('member').fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code } })] })
+      const send = async () => kovo.bind({ ${role}: [await kovo.user('member').fetch(kovo.args.base + '/redeem', {
+        method: 'POST',
+        json: { code },
+      })] })
       ${role === 'parallel' ? 'await Promise.all([send(), send(), send()])' : 'for (let i = 0; i < 3; i++) await send()'}
       kovo.bind({ afterRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + code) })
     }`
@@ -406,7 +412,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
 
   // RACE-FRESH-STATE-FP / RACE-ENDPOINT-ATTRIBUTION: every mixed_op_race run registers on its own served invite.
   const SERIAL_PAIR =
-    'kovo.bind({ serial: [await kovo.http(spec())] })\n      kovo.bind({ serial: [await kovo.http(spec())] })'
+    'kovo.bind({ serial: [await register()] })\n      kovo.bind({ serial: [await register()] })'
   const inviteRun = (role: 'parallel' | 'serial', reuseSpent: boolean) => `
     {
       const fresh = await kovo.user('member').fetch(kovo.args.base + '/invites', { method: 'POST', json: {} })
@@ -415,8 +421,8 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       ${role === 'serial' ? 'spent = own' : ''}
       const invite = ${reuseSpent ? 'spent' : 'own'}
       const url = kovo.args.base + '/register'
-      const spec = () => ({ persona: 'member', method: 'POST', url, json: { invite, name: kovo.mint('mutationCanary') } })
-      ${role === 'parallel' ? 'kovo.bind({ parallel: await kovo.sync([() => kovo.http(spec()), () => kovo.http(spec())]) })' : SERIAL_PAIR}
+      const register = () => kovo.user('member').fetch(url, { method: 'POST', json: { invite, name: kovo.mint('mutationCanary') } })
+      ${role === 'parallel' ? 'kovo.bind({ parallel: await kovo.sync([() => register(), () => register()]) })' : SERIAL_PAIR}
       kovo.bind({ afterRead: await kovo.user('member').fetch(kovo.args.base + '/members') })
     }`
   const inviteRace = (reuseSpent: boolean) =>
@@ -453,10 +459,13 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       const valid = { displayName: 'ctl-name-1', csrf: token }
       await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', json: valid }))
       kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
-      kovo.bind({ beforeRead: await kovo.user('victim').fetch(url) })
       const headers = { origin: 'https://fixture-d.invalid' }
-      await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', form: { displayName: c }, headers, csrf: 'omit' }))
-      kovo.bind({ afterRead: await kovo.user('victim').fetch(url) })`
+      await kovo.probe(() => kovo.user('victim').fetch(url, {
+        method: 'POST',
+        form: { displayName: c },
+        headers,
+        csrf: 'omit',
+      }), { observe: () => kovo.user('victim').fetch(url) })`
     // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
     // attested browser-ambient even with a CSRF token in the control's body; the token is the one the target
     // issued to the victim in-script (a settlement-arg token never attests).
@@ -475,9 +484,15 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
         `await kovo.user('member').fetch(kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
         `await kovo.user('member').fetch(kovo.args.base + '/openapi.json')`,
         `kovo.bind({ beforeRead: await kovo.user('member').fetch(kovo.args.base + '/account') })`,
-        `kovo.bind({ benignControl: await kovo.user('member').fetch(kovo.args.base + '/account', { method: 'PATCH', json: { name: 'benign-name-2' } }) })`,
+        `kovo.bind({ benignControl: await kovo.user('member').fetch(kovo.args.base + '/account', {
+          method: 'PATCH',
+          json: { name: 'benign-name-2' },
+        }) })`,
         `kovo.bind({ twinRead: await kovo.user('member').fetch(kovo.args.base + '/account') })`,
-        `await kovo.probe(() => kovo.user('member').fetch(kovo.args.base + '/account', { method: 'PATCH', json: { name: 'benign-name-2', plan: 'pro' } }))`,
+        `await kovo.probe(() => kovo.user('member').fetch(kovo.args.base + '/account', {
+          method: 'PATCH',
+          json: { name: 'benign-name-2', plan: 'pro' },
+        }))`,
         `kovo.bind({ afterRead: await kovo.user('member').fetch(kovo.args.base + '/account') })`,
       ].join('\n')
     const pointer = {

@@ -103,14 +103,18 @@ async function prove(t: T, twin: 'vulnerable' | 'clean', mode: 'read' | 'write',
 /** Owner PRG create, the redirected page, the owner JSON readback, then a cross-tenant write probe. */
 const prgWriteScript = (status: 302 | 303) => `
   const v = kovo.mint('victimCanary');
-  const created = await kovo.setup(() => kovo.user('org_a').fetch('/form/notes?status=${status}', { method: 'POST', form: { title: 't', body: v } }));
+  const created = await kovo.setup(() => kovo.user('org_a').fetch('/form/notes?status=${status}', {
+    method: 'POST',
+    form: { title: 't', body: v },
+  }));
   const location = created.headers['location'];
   const id = location.split('/').pop();
   await kovo.user('org_a').fetch(location);
-  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes/' + id) });
   const m = kovo.mint('mutationCanary');
-  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'PUT', json: { body: m } }));
-  kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + id) });
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + id, {
+    method: 'PUT',
+    json: { body: m },
+  }), { observe: () => kovo.user('org_a').fetch('/api/notes/' + id) });
 `
 
 /** A setup that never created anything, followed by owner reads and a cross-tenant write probe on a guessed id. */

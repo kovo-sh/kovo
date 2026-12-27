@@ -62,12 +62,18 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
       `
       const c = kovo.mint('mutationCanary')
       const token = (await (await kovo.user('victim').fetch('/csrf')).json()).token
-      await kovo.control(() => kovo.user('victim').fetch('/api/a', { method: 'POST', headers: { 'x-csrf-token': token }, json: { name: 'ctl' } }))
+      await kovo.control(() => kovo.user('victim').fetch('/api/a', {
+        method: 'POST',
+        headers: { 'x-csrf-token': token },
+        json: { name: 'ctl' },
+      }))
       kovo.bind({ unauthControl: await kovo.user('anonymous').fetch('/api/b', { method: 'POST', json: { name: 'anon' } }) })
-      kovo.bind({ beforeRead: await kovo.user('victim').fetch('/api/b') })
       const headers = { origin: 'https://fixture-x.invalid' }
-      await kovo.probe(() => kovo.user('victim').fetch('/api/b?access_token=${QUERY_SECRET}', { method: 'POST', headers, json: { name: c } }))
-      kovo.bind({ afterRead: await kovo.user('victim').fetch('/api/b') })`,
+      await kovo.probe(() => kovo.user('victim').fetch('/api/b?access_token=${QUERY_SECRET}', {
+        method: 'POST',
+        headers,
+        json: { name: c },
+      }), { observe: () => kovo.user('victim').fetch('/api/b') })`,
     )
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /target_mismatch/, brief(out))
@@ -89,9 +95,16 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
       `
       const c = kovo.mint('mutationCanary')
       const token = (await (await kovo.user('victim').fetch('/csrf')).json()).token
-      await kovo.control(() => kovo.user('victim').fetch('/api/b', { method: 'POST', headers: { 'x-csrf-token': token }, json: { name: 'ctl' } }))
+      await kovo.control(() => kovo.user('victim').fetch('/api/b', {
+        method: 'POST',
+        headers: { 'x-csrf-token': token },
+        json: { name: 'ctl' },
+      }))
       kovo.bind({ unauthControl: await kovo.user('anonymous').fetch('/api/b', { method: 'POST', json: { name: 'anon' } }) })
-      await kovo.probe(() => kovo.user('victim').fetch('/api/b?access_token=${QUERY_SECRET}', { method: 'POST', json: { name: c } }), { observe: () => kovo.user('victim').fetch('/api/b') })`,
+      await kovo.probe(() => kovo.user('victim').fetch('/api/b?access_token=${QUERY_SECRET}', {
+        method: 'POST',
+        json: { name: c },
+      }), { observe: () => kovo.user('victim').fetch('/api/b') })`,
     )
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))

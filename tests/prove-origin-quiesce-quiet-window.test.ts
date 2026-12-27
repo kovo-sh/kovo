@@ -256,7 +256,10 @@ after(async () => {
 
 const DELETE_PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/items', { method: 'POST', json: { workspaceId: 'ws-a1', name: canary } }));
+  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/items', {
+    method: 'POST',
+    json: { workspaceId: 'ws-a1', name: canary },
+  }));
   const item = (await created.json());
   kovo.bind({ beforeRead: await kovo.user('org_a_owner').fetch('/api/items/' + item.id) });
   await kovo.user('anonymous').fetch('/api/items/' + item.id, { method: 'DELETE' });

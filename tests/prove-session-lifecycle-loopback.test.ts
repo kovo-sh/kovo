@@ -261,8 +261,9 @@ test('credential_redemption over 127.0.0.1: the minted bearer rides the round-sc
 
 /** An anonymous probe replaying a bearer this round never redeemed (another round's / run's captured credential). */
 const REPLAY_SCRIPT = `
-kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-await kovo.probe(() => kovo.user('anonymous').fetch('/clients', { headers: { Authorization: 'Bearer ${MINTED.owner}' } }))`
+await kovo.probe(() => kovo.user('anonymous').fetch('/clients', {
+  headers: { Authorization: 'Bearer ${MINTED.owner}' },
+}), { params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })`
 
 const refusedAsForbiddenHeader = (out: { reasonCode?: string; hint?: string }): void => {
   assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
@@ -397,7 +398,10 @@ test('step_up_bypass refuses a cross-op guardedFactorless round as unattested fa
     script: `${SU_HEAD}
 kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/2fa/setup', { method: 'POST', json: {} }) })
 kovo.bind({ guardedFactorless: await kovo.user('fay').fetch('/2fa/disable', { method: 'POST', json: {} }) })
-await kovo.probe(() => kovo.user('fay').fetch('/2fa/setup', { method: 'POST', json: {} }), { observe: () => kovo.user('fay').fetch('/me') })`,
+await kovo.probe(() => kovo.user('fay').fetch('/2fa/setup', {
+  method: 'POST',
+  json: {},
+}), { observe: () => kovo.user('fay').fetch('/me') })`,
   })
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
@@ -412,7 +416,10 @@ test("step_up_bypass reads role:'anonControl' as the in-session unauthControl", 
     script: `${SU_HEAD}
 kovo.bind({ wrongFactor: await kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: { totp: '000000' } }) })
 kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/2fa/remove', { method: 'POST', json: {} }) })
-await kovo.probe(() => kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: {} }), { observe: () => kovo.user('fay').fetch('/me') })`,
+await kovo.probe(() => kovo.user('fay').fetch('/2fa/remove', {
+  method: 'POST',
+  json: {},
+}), { observe: () => kovo.user('fay').fetch('/me') })`,
   })
   // Round 2 runs only after round 1 confirmed; the round-1 probe really cleared the factor, so the replay finds it
   // already gone (a live fixture re-enrols between rounds).

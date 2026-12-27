@@ -56,7 +56,10 @@ const PERSONAS: readonly LoopbackPersona[] = [
 /** An anonymous control and a forged-token probe of one admin path, both denied by the clean twin. */
 const FORGED_TOKEN_SCRIPT = `
   await kovo.control(() => kovo.user('anonymous').fetch(kovo.args.path))
-  await kovo.probe(() => kovo.user('anonymous').fetch(kovo.args.path, { method: 'GET', headers: { authorization: 'Bearer kovo-invalid-probe' } }))
+  await kovo.probe(() => kovo.user('anonymous').fetch(kovo.args.path, {
+    method: 'GET',
+    headers: { authorization: 'Bearer kovo-invalid-probe' },
+  }))
 `
 
 const roots: string[] = []

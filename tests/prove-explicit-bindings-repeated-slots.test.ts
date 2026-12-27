@@ -180,7 +180,7 @@ describe('several kovo.prove calls in one script', () => {
   it('rejects ambiguous_probe_tag naming every step that fills the probe slot', async t => {
     const { out, counters } = await run(
       t,
-      'await kovo.probe(read(7)); await kovo.prove({ probe: read(8) })',
+      'await kovo.prove({ probe: read(7) }); await kovo.prove({ probe: read(8) })',
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'ambiguous_probe_tag', JSON.stringify(out))

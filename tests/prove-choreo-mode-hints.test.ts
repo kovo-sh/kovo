@@ -131,7 +131,10 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
     const { prove } = await harness()
     const script = `
       const slug = kovo.mint('victimCanary', { format: 'slug' });
-      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: slug } })).json()));
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: slug },
+      })).json()));
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: 'x' } }));
     `
     const out = await prove(script, 'write')
@@ -169,7 +172,10 @@ describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json()));
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: victim },
+      })).json()));
       await kovo.user('org_a').fetch('/api/notes/' + created.id);
       const mut = kovo.mint('mutationCanary');
       kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: mut } }) });
@@ -191,7 +197,10 @@ describe('d) a reflected canary is rejected by the kernel', () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json()));
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: victim },
+      })).json()));
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: victim } }));
     `
     for (const twin of ['vulnerable', 'clean'] as const) {

@@ -218,7 +218,11 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
   it('read: an email seed sent form-urlencoded (`%40`) binds from its encoded spelling', async () => {
     const script = `
       const contact = kovo.mint('victimCanary', { format: 'email' });
-      const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ contact, title: 't' }).toString() }));
+      const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ contact, title: 't' }).toString(),
+      }));
       const created = await res.json();
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `

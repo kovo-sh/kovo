@@ -104,8 +104,14 @@ const witness = (denied: string) => `
 `
 const MUTATING_PROBE = `
   const mark = kovo.mint('mutationCanary');
-  kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/projects/p_owner_99/settings', { method: 'PUT', json: { title: 'owner-set' } }) });
-  await kovo.probe(() => kovo.user('member').fetch('/api/projects/p_owner_99/settings', { method: 'PUT', json: { title: mark } }), { observe: () => kovo.user('owner').fetch('/api/projects/p_owner_99') });
+  kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/projects/p_owner_99/settings', {
+    method: 'PUT',
+    json: { title: 'owner-set' },
+  }) });
+  await kovo.probe(() => kovo.user('member').fetch('/api/projects/p_owner_99/settings', {
+    method: 'PUT',
+    json: { title: mark },
+  }), { observe: () => kovo.user('owner').fetch('/api/projects/p_owner_99') });
 `
 
 describe('an open role policy names raw facts only (no recipe prose)', () => {
@@ -210,7 +216,10 @@ describe('missing_host_victim_canary on integer ids', () => {
     const { prove, setClean } = await tenancyHarness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await kovo.setup(async () => (await kovo.user('principal_b').fetch('/api/items', { method: 'POST', json: { title: canary } })).json()));
+      const created = (await kovo.setup(async () => (await kovo.user('principal_b').fetch('/api/items', {
+        method: 'POST',
+        json: { title: canary },
+      })).json()));
       await kovo.probe(() => kovo.user('principal_a').fetch('/api/items/' + created.id));
     `
     const vuln = await prove(script)

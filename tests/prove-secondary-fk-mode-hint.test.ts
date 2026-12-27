@@ -69,7 +69,10 @@ async function harness() {
 
 const SETUP = `
   const victim = kovo.mint('victimCanary');
-  const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json()));
+  const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+    method: 'POST',
+    json: { body: victim },
+  })).json()));
   kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
 `
 
@@ -89,7 +92,10 @@ describe('no secondary_fk_write steer on a canary-less cross-tenant write', () =
   it('loopback: a direct write targeting the foreign id in its path never gets the mode note', async () => {
     const prove = await harness()
     const out = await prove(`${SETUP}
-      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: 'plain', ref: created.id } }));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, {
+        method: 'PUT',
+        json: { body: 'plain', ref: created.id },
+      }));
       kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))

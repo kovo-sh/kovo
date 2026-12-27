@@ -150,7 +150,10 @@ describe('4. what the runtime accepts is never refused', () => {
       `const id = kovo.args.who; await kovo.user(id).fetch('/x', { redirect: 'manual' })`,
       `await kovo.jar().fetch('/x', { method: 'POST', redirect: 'error', body: { a: 1 } })`,
       `await kovo.user('alice').fetch('/x', { headers: new Headers({ a: 'b' }), body: new URLSearchParams('a=1') })`,
-      `await kovo.user('alice').fetch('/x', { method: 'POST', multipart: [{ name: 'f', contentBase64: 'AA==' }, { name: 't', content: 'x' }] })`,
+      `await kovo.user('alice').fetch('/x', {
+        method: 'POST',
+        multipart: [{ name: 'f', contentBase64: 'AA==' }, { name: 't', content: 'x' }],
+      })`,
       `console.log(kovo.users.owner.EventSource.CLOSED)`,
       // The realm's V8 has members the ES2022 lib view of an inherited type lacks.
       `console.log((await kovo.user('alice').fetch('/x')).headers.entries().toArray())`,

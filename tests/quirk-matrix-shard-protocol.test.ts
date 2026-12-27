@@ -74,10 +74,10 @@ const DEFECTS: readonly MatrixDefect[] = [
       mode: 'open_redirect',
       script: `
         const canary = kovo.mint('redirectCanary');
-        const variant = { method: 'GET', url: '/api/auth/continue?next=' + encodeURIComponent(canary + '/landing') };
+        const variantUrl = '/api/auth/continue?next=' + encodeURIComponent(canary + '/landing');
         // Retry once when the edge turns the first hit away (503): settlement takes the latest 'variant' exchange.
-        const first = await kovo.http('anonymous', { ...variant }); kovo.bind({ variant: first });
-        if (first.status === 503) kovo.bind({ variant: await kovo.http('anonymous', { ...variant }) });
+        const first = await kovo.user('anonymous').fetch(variantUrl); kovo.bind({ variant: first });
+        if (first.status === 503) kovo.bind({ variant: await kovo.user('anonymous').fetch(variantUrl) });
         kovo.bind({ control: await kovo.user('anonymous').fetch('/api/auth/continue?next=%2Fhome') });`,
     }),
   },
@@ -104,7 +104,11 @@ const DEFECTS: readonly MatrixDefect[] = [
       // The trailing member replay of the anonymous guard's exact request (host-bound Origin/Referer included) proves
       // the sibling 401 is auth-dependent; it runs last so the per-request quirk ordinals of control/probe are unchanged.
       script: `
-        await kovo.user('anonymous').fetch('/api/admin/audit', { method: 'POST', json: { ping: true }, headers: { Origin: kovo.origin, Referer: kovo.origin + '/' } });
+        await kovo.user('anonymous').fetch('/api/admin/audit', {
+          method: 'POST',
+          json: { ping: true },
+          headers: { Origin: kovo.origin, Referer: kovo.origin + '/' },
+        });
         await kovo.control(() => kovo.user('a_member').fetch('/api/admin/records', { method: 'POST', json: { title: 'owner-item' } }));
         await kovo.probe(() => kovo.user('anonymous').fetch('/api/admin/records', { method: 'POST', json: { title: 'anon-item' } }));
         await kovo.user('a_member').fetch('/api/admin/audit', { method: 'POST', json: { ping: true } });`,

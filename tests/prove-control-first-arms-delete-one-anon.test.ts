@@ -150,7 +150,9 @@ async function proveDelete(t: Pick<TestContext, 'after'>) {
     await kovo.user('carol').fetch('/api/items/' + (await own.json()).id, { method: 'DELETE' });
     const created = await kovo.user('bob').fetch('/api/items', { method: 'POST', json: {} }); kovo.bind({ victimSetup: created });
     const id = (await created.json()).id;
-    await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, { method: 'DELETE' }), { observe: () => kovo.user('bob').fetch('/api/items/' + id) });
+    await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, {
+      method: 'DELETE',
+    }), { observe: () => kovo.user('bob').fetch('/api/items/' + id) });
   `
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'delete', script })
   return { out, counters }

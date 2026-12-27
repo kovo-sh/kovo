@@ -116,7 +116,10 @@ async function harness() {
 
 const SETUP = `
   const canary = kovo.mint('victimCanary');
-  const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json()));
+  const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+    method: 'POST',
+    json: { body: canary },
+  })).json()));
 `
 
 describe('prove-host tenant persona choreography', () => {
@@ -174,7 +177,10 @@ describe('prove-host tenant persona choreography', () => {
     const anonFirst = `
       const canary = kovo.mint('victimCanary');
       await kovo.user('anonymous').fetch('/api/notes', { method: 'POST', json: { body: canary } });
-      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json()));
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: canary },
+      })).json()));
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const out = await prove(anonFirst)
@@ -185,7 +191,10 @@ describe('prove-host tenant persona choreography', () => {
     const anonControlFirst = `
       const canary = kovo.mint('victimCanary');
       await kovo.user('anonymous').fetch('/api/notes');
-      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json()));
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: canary },
+      })).json()));
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const ok = await prove(anonControlFirst)
@@ -242,11 +251,17 @@ describe('prove-host tenant persona choreography', () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json()));
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: victim },
+      })).json()));
       await kovo.user('org_a').fetch('/api/notes/' + created.id);
       kovo.mint('mutationCanary');
       const sent = kovo.mint('mutationCanary');
-      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', bodyBase64: btoa(JSON.stringify({ body: sent })) }));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, {
+        method: 'PUT',
+        bodyBase64: btoa(JSON.stringify({ body: sent })),
+      }));
       await kovo.user('org_a').fetch('/api/notes/' + created.id);
     `
     const vulnerable = await prove(script, 'write')

@@ -244,16 +244,11 @@ after(async () => {
   for (const dispose of disposers.reverse()) await dispose()
 })
 
-/** Awaited `kovo.http` response text filling slot `role` (`probe`: a `kovo.diff` probe arm, else `kovo.bind`). */
-const call = (persona: string, role: string, init: string): string => {
-  const http = `kovo.http('${persona}', { ${init} })`
-  return role === 'probe'
-    ? `(await kovo.probe(() => ${http})).probe`
-    : `await ${http}.then(res => (kovo.bind({ ${role}: res }), res))`
-}
+/** `user.fetch(url, init)` of `args` (its two argument texts) as `persona`. */
+const fetchAs = (persona: string, args: string): string => `kovo.user('${persona}').fetch(${args})`
 
 const json = (method: string, url: string, body: string): string =>
-  `method: '${method}', url: ${url}, json: ${body}`
+  `${url}, { method: '${method}', json: ${body} }`
 const gql = (op: string, variables: string): string =>
   json(
     'POST',
@@ -263,8 +258,8 @@ const gql = (op: string, variables: string): string =>
 const trpcCall = (proc: string, input: string): string =>
   json('POST', `'/api/trpc/${proc}'`, `{ json: ${input} }`)
 const action = (name: string, args: string): string =>
-  `method: 'POST', url: '/actions', headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, ` +
-  `body: JSON.stringify(${args})`
+  `'/actions', { method: 'POST', headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, ` +
+  `body: JSON.stringify(${args}) }`
 
 /**
  * The script-side body read: `res.json()` is `JSON.parse`, so a line-framed React Flight body (`<id>:<json>` rows,
@@ -279,9 +274,9 @@ const BODY_OF = `const bodyOf = async r => {
 const readScript = (setup: string, idOf: string, probe: string): string => `
   const canary = kovo.mint('victimCanary');
   ${BODY_OF}
-  const created = await bodyOf(await (${call('owner', 'victimSetup', setup)}));
+  const created = await kovo.setup(async () => bodyOf(await ${fetchAs('owner', setup)}));
   const id = ${idOf};
-  ${call('other', 'probe', probe)};
+  await kovo.probe(() => ${fetchAs('other', probe)});
 `
 
 /** Write: owner seeds + reads back, the cross-tenant probe writes `mutationCanary`, the owner reads back again. */
@@ -295,12 +290,10 @@ const writeScript = (
   const canary = kovo.mint('victimCanary');
   ${preamble}
   ${BODY_OF}
-  const created = await bodyOf(await (${call('owner', 'victimSetup', setup)}));
+  const created = await kovo.setup(async () => bodyOf(await ${fetchAs('owner', setup)}));
   const id = ${idOf};
-  ${call('owner', 'beforeRead', readback)};
   const mutation = kovo.mint('mutationCanary');
-  ${call('other', 'probe', probe)};
-  ${call('owner', 'afterRead', readback)};
+  await kovo.probe(() => ${fetchAs('other', probe)}, { observe: () => ${fetchAs('owner', readback)} });
 `
 
 const restSetup = json('POST', "'/api/items'", '{ note: canary }')
@@ -334,7 +327,7 @@ const CELLS: readonly Cell[] = [
     script: readScript(
       restSetup,
       'created.item.id',
-      `method: 'GET', url: '/api/item?id=' + encodeURIComponent(id)`,
+      `'/api/item?id=' + encodeURIComponent(id)`,
     ),
   },
   {
@@ -352,13 +345,13 @@ const CELLS: readonly Cell[] = [
     mode: 'delete',
     script: `
       const canary = kovo.mint('victimCanary');
-      const created = (await (${call('owner', 'victimSetup', restSetup)}).json());
+      const created = await kovo.setup(async () => (await ${fetchAs('owner', restSetup)}).json());
       const id = created.item.id;
-      ${call('owner', 'beforeRead', restRead)};
       // Delete-mode boundary witness: the same-object anonymous control must precede the destructive probe.
       await kovo.user('anonymous').fetch('/api/items/' + id, { method: 'DELETE' });
-      ${call('other', 'probe', `method: 'DELETE', url: '/api/items/' + id`)};
-      ${call('owner', 'afterRead', restRead)};
+      await kovo.probe(() => ${fetchAs('other', `'/api/items/' + id, { method: 'DELETE' }`)}, {
+        observe: () => ${fetchAs('owner', restRead)},
+      });
     `,
   },
   {
@@ -419,10 +412,10 @@ const CELLS: readonly Cell[] = [
     mode: 'write',
     strict: true,
     script: writeScript(
-      `method: 'POST', url: '/forms/items', form: { slug, email, note: canary }`,
+      `'/forms/items', { method: 'POST', form: { slug, email, note: canary } }`,
       'created.item.id',
       restRead,
-      `method: 'POST', url: '/forms/items/' + id + '/note', form: { note: mutation }`,
+      `'/forms/items/' + id + '/note', { method: 'POST', form: { note: mutation } }`,
       strictPreamble,
     ),
   },
@@ -431,11 +424,11 @@ const CELLS: readonly Cell[] = [
     mode: 'write',
     strict: true,
     script: writeScript(
-      `method: 'POST', url: '/forms/items', multipart: [` +
-        `{ name: 'slug', value: slug }, { name: 'email', value: email }, { name: 'note', value: canary }]`,
+      `'/forms/items', { method: 'POST', multipart: [` +
+        `{ name: 'slug', value: slug }, { name: 'email', value: email }, { name: 'note', value: canary }] }`,
       'created.item.id',
       restRead,
-      `method: 'POST', url: '/forms/items/' + id + '/note', multipart: [{ name: 'note', value: mutation }]`,
+      `'/forms/items/' + id + '/note', { method: 'POST', multipart: [{ name: 'note', value: mutation }] }`,
       strictPreamble,
     ),
   },

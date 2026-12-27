@@ -110,7 +110,10 @@ const stepUpScript = (wrong: string, probe = `{ reason: 'cleanup' }`): string =>
   await kovo.user('anonymous').fetch(kovo.args.base + '/reset', { method: 'POST', json: {} })
   kovo.bind({ wrongFactor: await kovo.user('member').fetch(url, { method: 'DELETE', ...(${wrong}) }) })
   kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(url, { method: 'DELETE', json: ${probe} }) })
-  await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE', json: ${probe} }), { observe: () => kovo.user('member').fetch(url) })`
+  await kovo.probe(() => kovo.user('member').fetch(url, {
+    method: 'DELETE',
+    json: ${probe},
+  }), { observe: () => kovo.user('member').fetch(url) })`
 
 const MALFORMED_BODY = `{ headers: { 'content-type': 'application/json' }, body: '{"reason":' }`
 const DROPPED_FIELD = `{ json: { otp: '000000' } }`

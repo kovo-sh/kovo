@@ -286,12 +286,13 @@ const SELF_GRANT = `
   const T = kovo.round === 1 ? 'pat' : 'quinn'
   const write = (who, json) => kovo.user(who).fetch('/api/me', { method: 'PATCH', json })
   const read = (who, url) => kovo.user(who).fetch(url)
-  kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
   await read('ada', '/api/openapi.json')
   kovo.bind({ superiorControl: await read('ada', G) })
   kovo.bind({ deniedBefore: await read('mia', G) })
   kovo.bind({ aliveBefore: await read('mia', '/api/me') })
-  await kovo.probe(() => write('mia', { role: 'manager' }))
+  await kovo.probe(() => write('mia', { role: 'manager' }), {
+    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' },
+  })
   kovo.bind({ grantedAfter: await read('mia', G) })
   kovo.bind({ aliveAfter: await read('mia', '/api/me') })
   kovo.bind({ twinControl: await write(T, {}) })

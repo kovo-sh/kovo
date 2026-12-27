@@ -100,7 +100,10 @@ async function harness(t: TestContext) {
 
 const SETUP = (valid: boolean) => `
   const c = kovo.mint('victimCanary');
-  const r = await kovo.setup(() => kovo.user('org_a').fetch('/items', { method: 'POST', form: { title: c, valid: '${valid ? 'yes' : 'no'}' } }));
+  const r = await kovo.setup(() => kovo.user('org_a').fetch('/items', {
+    method: 'POST',
+    form: { title: c, valid: '${valid ? 'yes' : 'no'}' },
+  }));
 `
 
 describe('loopback: PRG setup binding across per-response session cookie rotation', () => {
@@ -231,10 +234,14 @@ async function csrfHarness(t: TestContext) {
       mode: 'read',
       script: `
         const c = kovo.mint('victimCanary');
-        const r = await kovo.setup(() => kovo.user('org_a').fetch('/items/new', { method: 'POST', form: { title: c }, headers: { 'X-CSRF-Token': '${CSRF_A}' } }));
+        const r = await kovo.setup(() => kovo.user('org_a').fetch('/items/new', {
+          method: 'POST',
+          form: { title: c },
+          headers: { 'X-CSRF-Token': '${CSRF_A}' },
+        }));
         const url = new URL(r.headers.get('location'), kovo.origin).pathname;
-        await kovo.http('org_a', { method: 'GET', url${readInit} });
-        await kovo.http('org_a', { method: 'GET', url${readInit} });
+        await kovo.user('org_a').fetch(url, { method: 'GET'${readInit} });
+        await kovo.user('org_a').fetch(url, { method: 'GET'${readInit} });
         await kovo.probe(() => kovo.user('org_b').fetch(url));
       `,
     })

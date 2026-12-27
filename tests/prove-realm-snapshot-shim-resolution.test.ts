@@ -1,5 +1,5 @@
 /**
- * Realm membrane snapshot handle policy (`realmShimHandles`): a realm shim instance crosses a `kovo.http` carrier by
+ * Realm membrane snapshot handle policy (`realmShimHandles`): a realm shim instance crosses a `user.fetch` carrier by
  * reference only when a host registry resolves it at that carrier (`URLSearchParams` anywhere, `Blob` / `FormData`
  * at `body`). A registered shim no registry resolves (a realm `URL` at `body`, a `Blob` at `query`) must become a
  * plain copy: the host never reaches its script-patchable prototype (`toJSON`) or its own accessors, which would
@@ -76,7 +76,11 @@ describe('prove realm snapshot: only a registry-resolved shim crosses by referen
 
   it('positive control: a realm URLSearchParams body / query still crosses by its host registry', async () => {
     const { sent } = await runScript(`
-      await kovo.user('alice').fetch('/api/items', { method: 'POST', query: new URLSearchParams({ q: '1' }), body: new URLSearchParams({ a: 'b' }) })
+      await kovo.user('alice').fetch('/api/items', {
+        method: 'POST',
+        query: new URLSearchParams({ q: '1' }),
+        body: new URLSearchParams({ a: 'b' }),
+      })
     `)
     assert.equal(sent.length, 1)
     assert.equal(sent[0]!.body, 'a=b')

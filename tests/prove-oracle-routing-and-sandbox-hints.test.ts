@@ -1,5 +1,5 @@
 /**
- * Prove-loop sandbox friction (the kernel's rejection stands): a script reading a member the `kovo.http` response view
+ * Prove-loop sandbox friction (the kernel's rejection stands): a script reading a member the `user.fetch` response view
  * lacks fails fast as `sandbox_api_misuse` naming the real fields / methods, while presence tests, JSON, promise
  * resolution, `console.log` and `kovo.bind` still work.
  */
@@ -9,7 +9,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
 
-describe('kovo.http response view fails fast on missing members', () => {
+describe('user.fetch response view fails fast on missing members', () => {
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
     runId: 'view-guard',

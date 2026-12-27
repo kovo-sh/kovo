@@ -126,9 +126,16 @@ describe('field_scope_rls: fieldPath from the privileged control', () => {
       oracle: 'field_scope_rls',
       mode: 'differential_mask',
       script: `const doc = id => '/docs/' + id
-await kovo.setup(async () => String((await (await kovo.user('owner').fetch('/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } })).json()).id))
-  await kovo.control(id => kovo.user('owner').fetch(doc(id)))
-  await kovo.probe(id => kovo.user('member').fetch(doc(id) + '/activity'), { observe: id => kovo.user('member').fetch(doc(id)), witness: 'field_scope', params: id => (${params}) })`,
+await kovo.setup(async () => String((await (await kovo.user('owner').fetch('/docs', {
+  method: 'POST',
+  json: { notes: kovo.mint('victimCanary') },
+})).json()).id))
+await kovo.control(id => kovo.user('owner').fetch(doc(id)))
+await kovo.probe(id => kovo.user('member').fetch(doc(id) + '/activity'), {
+  observe: id => kovo.user('member').fetch(doc(id)),
+  params: id => (${params}),
+  witness: 'field_scope',
+})`,
     })
 
   it('TP: the omitted path confirms like the explicit one; the clean twin rejects in the kernel', async t => {
@@ -241,7 +248,10 @@ describe('sensitive_disclosure secret_mint: fieldPath from served -> exposure', 
 const n = '/notes/n-1', c = n + '/card'
 for (const who of ['owner', 'member']) await kovo.user(who).fetch('/settings') // the refusal ranks owner above member
 kovo.bind({ lowBefore: await kovo.user('member').fetch(c) })
-kovo.bind({ plant: await kovo.user('owner').fetch(n, { method: 'PATCH', json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) } }) })
+kovo.bind({ plant: await kovo.user('owner').fetch(n, {
+  method: 'PATCH',
+  json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) },
+}) })
 ${over.pair === false ? '' : "kovo.bind({ served: await kovo.user('owner').fetch(n) })\nkovo.bind({ withheld: await kovo.user('member').fetch(n) })"}
 kovo.bind({ exposure: await kovo.user('member').fetch(c) })`,
     })

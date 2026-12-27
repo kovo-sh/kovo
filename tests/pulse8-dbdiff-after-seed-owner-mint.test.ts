@@ -215,7 +215,7 @@ const RESET_ROWS = [ROWS.victim, ROWS.carol]
 interface Scenario {
   readonly twin: Twin
   readonly mode: 'write' | 'delete'
-  /** The script body: bob's pre-probe readback of his planted row, then alice's one `kovo.diff` probe. */
+  /** The script body: bob's pre-probe readback of his planted row, then alice's one `kovo.probe`. */
   readonly script: string
 }
 

@@ -41,7 +41,7 @@ const bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
 const SPILL_SCRIPT = [
   "await kovo.setup(() => kovo.user('alice').fetch('/notes', { method: 'POST', json: { t: 1 } }))",
   'for (let i = 0; i < 22; i++) {',
-  "  const r = await kovo.http('bob', `/notes/${i}?page=${i}`)",
+  "  const r = await kovo.user('bob').fetch(`/notes/${i}?page=${i}`)",
   "  console.log('step', i, r.status, JSON.stringify({ seen: Object.keys(r.json ?? {}) }))",
   '}',
   "const r = (await kovo.probe(() => kovo.user('bob').fetch('/notes/7'))).probe",

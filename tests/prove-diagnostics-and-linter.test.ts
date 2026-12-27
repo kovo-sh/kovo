@@ -52,14 +52,14 @@ function countingHost(runId: string) {
 
 describe('pre-flight call-shape and compile catches', () => {
   it('syntax errors report line:column and the offending source', () => {
-    const out = lint(`const a = 1\nconst b = kovo.http('alice', '/x'\n`)
+    const out = lint(`const a = 1\nconst b = kovo.user('alice').fetch('/x'\n`)
     assert.equal(out?.diagnostic.code, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
     assert.match(
       out?.diagnostic.observed ?? '',
       /SyntaxError at line 2:\d+: missing \) after argument list/,
     )
-    assert.equal(out?.diagnostic.fix[0], `line 2: const b = kovo.http('alice', '/x'`)
+    assert.equal(out?.diagnostic.fix[0], `line 2: const b = kovo.user('alice').fetch('/x'`)
   })
 
   it('non-object args fail as invalid_args', () => {

@@ -2,7 +2,7 @@
  * Form carriers + read-only DOM fidelity (`prove-form-carriers.ts`, `prove-dom-linkedom.ts`).
  *
  * Failure classes pinned:
- *   1. `kovo.http(..., { form: fd })` copied the realm `FormData` to `{}` at the membrane and sent an EMPTY body (a
+ *   1. `user.fetch(..., { form: fd })` copied the realm `FormData` to `{}` at the membrane and sent an EMPTY body (a
  *      `Blob` at `form` / `query` likewise); `new URLSearchParams(fd)` iterated realm objects on the host and sent a
  *      `File` as `[object File]`. Now: one url-encoded projection of the host snapshot, a non-empty `File` fails closed.
  *   2. `{ body: fd }` over a parsed form with an unfilled `<input type=file>` was refused as `invalid_multipart`.
@@ -86,7 +86,7 @@ async function inRealm(src: string): Promise<unknown> {
   return settleFromRealm(ctx, new Script(`(async () => {${src}})()`).runInContext(ctx))
 }
 
-describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
+describe('user.fetch form carriers', { skip: LINKEDOM_MISSING }, () => {
   it('{ form: fd } / { query: fd } url-encode, { body: fd } is multipart; an unfilled file input is skipped', async () => {
     const { out, sent } = await run(`
       const doc = new DOMParser().parseFromString(

@@ -31,10 +31,11 @@ const PERSONAS: readonly LoopbackPersona[] = [
 
 const SCRIPT = `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } })
-  const rec = await created.json()
+  const rec = await kovo.setup(async () =>
+    (await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } })).json())
   const read = who => kovo.user(who).fetch('/api/records/' + rec.id)
-  await kovo.prove({ setup: created, control: () => read('owner'), probe: () => read('peer') })
+  await kovo.control(() => read('owner'))
+  await kovo.probe(() => read('peer'))
 `
 /** The same round, then a read the target serves the prober's same credential. */
 const SCRIPT_SESSION_ALIVE = `${SCRIPT}

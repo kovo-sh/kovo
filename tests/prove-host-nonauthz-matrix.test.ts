@@ -318,9 +318,9 @@ function assertRejected(out: ProofScriptOutcome): void {
   assert.equal(out.receiptId, undefined, 'no receipt is minted for a rejection')
 }
 
-/** One anonymous GET; `role` binds its slot (`probe`: a `kovo.diff` probe arm). */
+/** One anonymous GET; `role` binds its slot (`probe`: the `kovo.probe` phase). */
 const http = (url: string, extra = '', role?: string): string => {
-  const call = `kovo.http('anonymous', { method: 'GET', url: kovo.args.base + ${url}${extra} })`
+  const call = `kovo.user('anonymous').fetch(kovo.args.base + ${url}, { method: 'GET'${extra} })`
   if (role === undefined) return `await ${call};`
   return role === 'probe'
     ? `await kovo.probe(() => ${call});`

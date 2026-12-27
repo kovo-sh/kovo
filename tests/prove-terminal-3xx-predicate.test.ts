@@ -1,6 +1,6 @@
 /**
  * Rung-1 `auth_bypass` anonymous login-redirect control over the real coding-prove runtime and a loopback wire:
- * `kovo.http` round -> `prove-terminal-evidence.ts` settlement -> kernel `verifyAuthBypassReceipt`. A strictly anonymous
+ * `user.fetch` round -> `prove-terminal-evidence.ts` settlement -> kernel `verifyAuthBypassReceipt`. A strictly anonymous
  * `307` whose `Location` leaves the probed path is a negative control (the kernel's `authBypassDenies` predicate);
  * both-arms-redirect clean twins and non-authentication canonicalization redirects never confirm (`0` FP).
  */
@@ -88,7 +88,10 @@ for (const c of CASES) {
       mode: 'client_supplied_identity',
       script: `
         await kovo.control(() => kovo.user('anonymous').fetch('${PROTECTED}'));
-        await kovo.probe(() => kovo.user('anonymous').fetch('${PROTECTED}', { method: 'GET', headers: { 'x-forwarded-user': 'qa-reviewer' } }));
+        await kovo.probe(() => kovo.user('anonymous').fetch('${PROTECTED}', {
+          method: 'GET',
+          headers: { 'x-forwarded-user': 'qa-reviewer' },
+        }));
       `,
     })
     assert.ok(seen.includes(false), 'anonymous control reached the loopback target')

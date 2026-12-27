@@ -104,7 +104,8 @@ describe('the --prove preflight compiles the erased script text', () => {
       "const es = new owner.EventSource('/events')",
       'const fn: EventListener = (ev: Event) => { void (ev as MessageEvent).data }',
       "es.addEventListener('msg', fn)",
-      "await kovo.diff({ control: () => owner.fetch('/rpc', init), probe: () => kovo.users.anon.fetch('/rpc', init) })",
+      "await kovo.control(() => owner.fetch('/rpc', init))",
+      "await kovo.probe(() => kovo.users.anon.fetch('/rpc', init))",
       'void [control.bodyUsed, res.body]',
     ].join('\n')
     assert.equal(lint(script), null)

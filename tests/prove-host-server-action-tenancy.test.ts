@@ -113,7 +113,7 @@ async function harness() {
 /** One awaited Server Action response (`POST /actions` + `Next-Action` header + JSON-array body); `null`: no slot. */
 const action = (name: string, args: string, role: string | null, persona: string): string => {
   const http =
-    `kovo.http('${persona}', { method: 'POST', url: '/actions', ` +
+    `kovo.user('${persona}').fetch('/actions', { method: 'POST', ` +
     `headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, body: JSON.stringify(${args}) })`
   if (role === null) return `await ${http}`
   return role === 'probe'

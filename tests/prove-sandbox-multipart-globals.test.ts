@@ -3,7 +3,7 @@
  *   1. a proof script builds `FormData` + `new File([Buffer.from(...)], ...)` + `Uint8Array` without ReferenceError,
  *      while `process` / `require` / `fs` / `child_process` stay unreachable and every new global's
  *      `.constructor.constructor` lands on the code-generation-disabled realm `Function`;
- *   2. a realm `FormData` / `Blob` `kovo.http` body rides the existing multipart / byte carrier (never a silent `{}`),
+ *   2. a realm `FormData` / `Blob` `user.fetch` body rides the existing multipart / byte carrier (never a silent `{}`),
  *      text and byte transports alike, and a second carrier beside it is `sandbox_api_misuse`.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -122,7 +122,7 @@ describe('prove sandbox binary / multipart globals', () => {
     })
   }
 
-  it('kovo.http FormData body -> structured multipart parts (never a JSON {})', async () => {
+  it('user.fetch FormData body -> structured multipart parts (never a JSON {})', async () => {
     const sent: Sent[] = []
     await hostWith(sent).runProofScript({
       oracle: 'tenancy_canary',
@@ -156,7 +156,11 @@ describe('prove sandbox binary / multipart globals', () => {
       oracle: 'tenancy_canary',
       script: `
         const hi = new Uint8Array([104, 105])
-        await kovo.user('alice').fetch('/blob', { method: 'PUT', body: new Blob([hi], { type: 'text/plain' }), headers: { 'Content-Type': 'image/png' } })
+        await kovo.user('alice').fetch('/blob', {
+          method: 'PUT',
+          body: new Blob([hi], { type: 'text/plain' }),
+          headers: { 'Content-Type': 'image/png' },
+        })
         await kovo.user('alice').fetch('/blob', { method: 'PUT', body: new Blob([hi]) })
       `,
     })
