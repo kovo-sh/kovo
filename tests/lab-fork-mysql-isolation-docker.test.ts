@@ -17,6 +17,8 @@
  * is a named skip even when the daemon and images exist (never in merge gates). Every
  * setup container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on internal networks only (SANDBOX-RULE);
  * every resource carries the run label and `t.after` reaps whatever is left.
+ *
+ * @landing-docker-images mariadb:11.4 mysql:8.4.2
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'

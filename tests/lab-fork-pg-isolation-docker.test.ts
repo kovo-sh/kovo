@@ -19,6 +19,8 @@
  *
  * Every argv this test sends the engine for the code under test passes `assertSandboxRuleArgv` (SANDBOX-RULE): setup
  * containers run non-root with `--cap-drop ALL` and `no-new-privileges`, on internal networks only.
+ *
+ * @landing-docker-images postgres:16-alpine node:24-bookworm-slim
  */
 import { connect } from 'node:net'
 import assert from 'node:assert/strict'
