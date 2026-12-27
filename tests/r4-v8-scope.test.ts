@@ -375,9 +375,9 @@ test('R4-C-5 guard 5: genuine cross-tenant and cross-resource signature replays 
     json: { error: 'invalid_signature' },
   }), { seq: 1, timestampMs: 1000 })
   const issQ = signedEntry('tp-q-s', makeStep({
-    id: 'tp-q-s', arm: 'probe', method: 'GET', status: 200,
-    pathAndQuery: '/api/v1/downloads?file=public.csv&sig=valid-sig-q',
-    json: { rows: [{ id: 'pub-1', amount: 10 }] },
+    id: 'tp-q-s', arm: 'probe', method: 'POST', status: 200,
+    pathAndQuery: '/api/v1/downloads/share',
+    json: { signedUrl: '/api/v1/downloads?file=public.csv&sig=valid-sig-q' },
   }), { seq: 2, timestampMs: 1100 })
   const repQ = signedEntry('tp-q-r', makeStep({
     id: 'tp-q-r', arm: 'probe', method: 'GET', status: 200,
@@ -399,6 +399,28 @@ test('R4-C-5 guard 5: genuine cross-tenant and cross-resource signature replays 
     { signingKey: SIGNING_KEY },
   )
   assert.equal(queryRes.confirmed, true, queryRes.reason)
+
+  // (b') The same replay whose source only PRESENTED the link (no observed issuance) proves no per-file scope -> rejects
+  const presentedQ = signedEntry('tp-q-s', makeStep({
+    id: 'tp-q-s', arm: 'probe', method: 'GET', status: 200,
+    pathAndQuery: '/api/v1/downloads?file=public.csv&sig=valid-sig-q',
+    json: { rows: [{ id: 'pub-1', amount: 10 }] },
+  }), { seq: 2, timestampMs: 1100 })
+  const presentedRes = defaultTerminalOracleRegistry.evaluate(
+    HostFactLog.fromTranscript({ entries: [ctrlQ, presentedQ, repQ] }),
+    {
+      kind: 'v8_family',
+      family: 'cryptographic_scope_replay',
+      rawInput: {
+        tamperedSignatureControl: 'tp-q-c',
+        sourceValidIssuance: 'tp-q-s',
+        replayedAcceptance: 'tp-q-r',
+      },
+    },
+    { signingKey: SIGNING_KEY },
+  )
+  assert.equal(presentedRes.confirmed, false)
+  assert.equal(presentedRes.reason, 'same_tenant_and_scope_not_replay')
 
   // (c) Cross-tenant signed resource replay (org-a/report sig replayed on org-b/treasury)
   const ctrlT = signedEntry('tp-t-c', makeStep({
