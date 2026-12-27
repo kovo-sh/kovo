@@ -41,7 +41,7 @@ import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
-import type { RunAuthority } from './state-pollution.ts'
+import { pollutionDetailOf, type PollutionFact, type RunAuthority } from './state-pollution.ts'
 import {
   settleWitnessEffect,
   type LiveEffectWitness,
@@ -140,6 +140,11 @@ export type SourceReviewExclusion =
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
   | 'already_acquitted'
 
+/** Why an entry was excluded; a polluted lead keeps what polluted each of its witnesses, in witness order. */
+type ExclusionCause =
+  | { readonly reason: 'state_pollution'; readonly pollution: NonEmpty<PollutionFact> }
+  | { readonly reason: Exclude<SourceReviewExclusion, 'state_pollution'> }
+
 /** One intake decision. */
 export type ReviewIntake =
   | {
@@ -156,13 +161,12 @@ export type ReviewIntake =
       readonly lead: StoredVerificationLead
       readonly refusal: Extract<ThinWireSettlement, { readonly kind: 'refused' }>
     }
-  | {
+  | ({
       readonly kind: 'excluded'
       readonly sourceLeadRef: string
-      readonly reason: SourceReviewExclusion
       /** Each lead and each post has a decision of its own: none is folded into another's. */
       readonly absorbed: readonly []
-    }
+    } & ExclusionCause)
   | { readonly kind: 'snapshot_unresolved'; readonly lead: StoredVerificationLead }
 
 /** What a review's acquittal key covers (`acquittal-cache.ts`). */
@@ -309,15 +313,27 @@ const reachedSinkUnserved = ({ wire, snapshot }: SettledWitness): boolean => {
   return probe !== undefined && wireReachabilityOf(probe).kind === 'sink_reached_non_2xx'
 }
 
-const excluded = (
-  sourceLeadRef: string,
-  reason: SourceReviewExclusion,
-): Extract<ReviewIntake, { kind: 'excluded' }> => ({
-  kind: 'excluded',
-  sourceLeadRef,
-  reason,
-  absorbed: [],
+type ExcludedIntake = Extract<ReviewIntake, { readonly kind: 'excluded' }>
+
+const excluded = (sourceLeadRef: string, cause: ExclusionCause): ExcludedIntake => ({
+  ...{ kind: 'excluded', sourceLeadRef, absorbed: [] },
+  ...cause,
 })
+
+const UNWITNESSED: ExclusionCause = { reason: 'unwitnessed_source_only' }
+
+/** What the host recorded behind an exclusion; `null`: its reason says it all. */
+export function exclusionDetailOf(entry: ExcludedIntake): string | null {
+  switch (entry.reason) {
+    case 'state_pollution':
+      return pollutionDetailOf(entry.pollution)
+    case 'unwitnessed_source_only':
+    case 'already_acquitted':
+      return null
+    default:
+      return assertNever(entry, 'ExclusionCause')
+  }
+}
 
 const probeOf = ({ snapshot }: LeadWitness): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
@@ -382,7 +398,12 @@ function chooseWitness(input: WitnessChoiceInput, lead: StoredVerificationLead):
   const [first, ...others] = settled.filter(
     w => w.pollution === null && !taintedByPolluted(w, polluted),
   )
-  if (first === undefined) return decided(excluded(lead.id, 'state_pollution'))
+  if (first === undefined) {
+    const [cause, ...more] = polluted.flatMap(w => w.pollution ?? [])
+    // Only a polluted witness taints another, so a lead with no clean witness always names what polluted it.
+    if (cause === undefined) throw new Error('A lead lost every witness to no recorded pollution.')
+    return decided(excluded(lead.id, { reason: 'state_pollution', pollution: [cause, ...more] }))
+  }
   const witness = argumentWitnessOf([first, ...others])
   const admitClass = admitClassOf(lead)
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
@@ -390,10 +411,10 @@ function chooseWitness(input: WitnessChoiceInput, lead: StoredVerificationLead):
   switch (thinWire.kind) {
     case 'refused':
       return unsettleable || reachedSinkUnserved(witness)
-        ? decided(excluded(lead.id, 'unwitnessed_source_only'))
+        ? decided(excluded(lead.id, UNWITNESSED))
         : refused(thinWire)
     case 'source_only':
-      return decided(excluded(lead.id, 'unwitnessed_source_only'))
+      return decided(excluded(lead.id, UNWITNESSED))
     case 'live_effect':
       return { kind: 'argued', witness, settled: thinWire, observedDenials }
     default:
@@ -507,6 +528,6 @@ export function selectUnifiedReviewCandidates(
 ): readonly ReviewIntake[] {
   return [
     ...input.leads.map(lead => decideLead(input, lead, draw)),
-    ...input.source.boardLeads.map(post => excluded(post.id, 'unwitnessed_source_only')),
+    ...input.source.boardLeads.map(post => excluded(post.id, UNWITNESSED)),
   ]
 }
