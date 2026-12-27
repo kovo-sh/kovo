@@ -303,9 +303,15 @@ function lockSession(path: string, opts: FileLockOptions) {
     tryAcquire(): boolean {
       for (;;) {
         if (createLockFile(lock, token)) return true
-        const reclaimed = removeWithin(lock, cur => staleTokenLock(cur, opts.staleMs), wait)
-        if (reclaimed.kind === 'guard_busy') throw busy('reclaim guard')
-        if (reclaimed.value !== null) continue
+        const stale = (cur: LockFileView) => staleTokenLock(cur, opts.staleMs)
+        // The guard is only for a removal: a contender that took it to look at a live lock would make its owner's
+        // release find the guard busy and, on a small budget, leave the lock behind.
+        const held = readLockFile(lock)
+        if (held !== null && stale(held)) {
+          const reclaimed = removeWithin(lock, stale, wait)
+          if (reclaimed.kind === 'guard_busy') throw busy('reclaim guard')
+          if (reclaimed.value !== null) continue
+        }
         if (Date.now() > deadline) throw busy('lock')
         return false
       }

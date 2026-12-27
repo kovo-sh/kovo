@@ -68,6 +68,19 @@ test('a release whose guard stays live-held returns fn() and leaves the lock to 
   assert.equal(existsSync(`${state}.lock`), true)
 })
 
+test('a contender for a live lock never needs the reclaim guard, so it cannot block the owner release', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'file-lock-guard-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const state = join(dir, 'state.json')
+  writeFileSync(`${state}.lock`, `${process.pid}:deadbeef0000`)
+  // Whoever asks for the guard is told the guard is busy: the error names what the contender waited for.
+  writeFileSync(`${state}.lock.reclaim`, liveGuard)
+  const r = runChild(`
+    try { withFileLockSync(${JSON.stringify(state)}, () => 'held', ${JSON.stringify({ ...OPTS, timeoutMs: 0 })}) }
+    catch (err) { console.log(err.code, err.message) }`)
+  assert.match(r.stdout, /^GUARD_BUSY guard: lock busy for 0ms/, r.stderr)
+})
+
 /** The post-job lock's budget (`staleMs` and `timeoutMs` = Infinity), or the same with a 300ms wait. */
 const FOREVER = Number.POSITIVE_INFINITY
 const BOUNDED = 300
