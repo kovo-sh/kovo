@@ -3,7 +3,8 @@
  *   (a) `open_leads` / `idle_worker_slots` ride the footer delta only when they change, the coverage file pointer always;
  *   (b) open leads split by the oracle they name;
  *   (c) `anchored_dirs=<n>/<total>` counts git-tracked directories with a live code line, whatever they are called;
- *   (d) the review pass settles every sealed review first, then argues an independent source case before a dependent one.
+ *   (d) the review pass starts every sealed review first; an independent source case takes a free lane at once, a dependent
+ *       one only after its sealed review settled.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
@@ -47,9 +48,6 @@ const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
   spendUsd: 0,
   secondsLeft: null,
   activeChildren: 0,
-  activeModes: { finder: 0, prover: 0 },
-  queuedFinders: 0,
-  queuedProvers: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   maxChildren: 2,
   idleSlots: 2,
@@ -162,7 +160,7 @@ describe('(d) review lane order', () => {
     ])
   })
 
-  test('with a free lane, no source case opens until the sealed review settled; the independent one goes first', async t => {
+  test('with a free lane, an independent source case opens beside the sealed review; a dependent one waits for it', async t => {
     const cases = loadG4Cases()
     const caseOf = (id: string) => cases.find(c => c.id === id)!
     const own = caseOf('catalog-address-cross-tenant')
@@ -193,17 +191,18 @@ describe('(d) review lane order', () => {
         argue: async ({ leadId }) => {
           argued.push(leadId)
           if (leadId === 'sealed') {
-            // Turns of the event loop in which the free second lane could have opened a source case.
+            // Turns of the event loop in which the free second lane could have opened the dependent case too.
             for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve))
-            assert.deepEqual(argued, ['sealed'])
+            assert.deepEqual(argued, ['sealed', 'independent'])
             sealedEnded = true
-          } else assert.ok(sealedEnded, `${leadId} opened behind the sealed review`)
+          } else assert.equal(sealedEnded, leadId === 'dependent', `${leadId} opened out of turn`)
           return { kind: 'no_verdict', detail: 'the scripted reviewer declines' }
         },
       },
       record: () => assert.fail('nothing convicts'),
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 1 }, secrets: [] },
       ...{ lanes: 2, signal: wall },
+      onProviderStrain: () => () => undefined,
     })
     assert.deepEqual(argued, ['sealed', 'independent', 'dependent'])
     assert.equal(summary.wallExhausted, 0)

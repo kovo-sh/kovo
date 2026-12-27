@@ -44,6 +44,7 @@ import {
   type ForkLedger,
   startForkIsolation,
   stopForkIsolation,
+  hostForkIo,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
@@ -391,11 +392,11 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
     run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
     readSession: HERMETIC_READS,
   }
-  const io = {
+  const io = hostForkIo({
     docker,
     exec,
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-  }
+  })
   const ledgers: Record<Tag, ForkLedger> = {
     A: { runId: A.cell.run.id, created: [] },
     B: { runId: B.cell.run.id, created: [] },

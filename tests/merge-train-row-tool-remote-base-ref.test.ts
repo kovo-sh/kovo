@@ -129,7 +129,6 @@ function sandbox(t: TestContext, tipCount: number) {
   delete env.KOVO_CONTRACT_BASE
   delete env.KOVO_MERGE_STREAM_BASE
   delete env.KOVO_POOL_OFF
-  delete env.CI
 
   const driver = join(dir, 'driver.mts')
   writeFileSync(

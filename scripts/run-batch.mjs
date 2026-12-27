@@ -18,7 +18,7 @@
  *    `[run-batch] HANDOFF_IMMEDIATE job=<name> exit=42 dur=<dur> log=<log>` to stderr.
  *  - `--job-timeout-sec <n>` kills a wedged job's process group (SIGTERM, then SIGKILL) -> exit 124.
  *
- * Load-aware pacing (`--pool auto|local|remote`, default `auto` unless CI or KOVO_POOL_OFF=1):
+ * Load-aware pacing (`--pool auto|local|remote`, default `auto` unless KOVO_POOL_OFF=1):
  * instead of a blind static cap, each launch is one `pool-leases.json` v2 transaction
  * (scripts/lib/run-batch-leases.mjs): `selectNode` over live + predicted headroom with every process's
  * live leases folded in, recording the job's lease atomically (renewed while it runs, released on exit).
@@ -97,8 +97,8 @@ Options:
                          (per-job remoteBundle uses the node's compute-pool repoDir, else KOVO_REMOTE_REPO_DIR,
                          else ${DEFAULT_REMOTE_REPO_DIR}).
   --max-parallel <n>     Hard cap on concurrently running jobs, in every --pool mode (never selects a mode).
-  --pool <mode>          auto | local | remote | off. Default: auto, or off under CI (CI=true|1) or
-                         KOVO_POOL_OFF=1 (an explicit --pool always wins).
+  --pool <mode>          auto | local | remote | off. Default: auto, or off under KOVO_POOL_OFF=1
+                         (an explicit --pool always wins).
                          Launch pacing follows live + predicted headroom from scripts/pool-scheduler.mjs:
                          a job starts on the node with the highest headroom, and the batch waits while
                          every eligible node is saturated (<15%). A batch with nothing running always
@@ -233,11 +233,11 @@ export function buildRemoteExecArgs(job, node, bundleCfg) {
 }
 
 /**
- * Unless `--pool` is explicit, CI runners and `KOVO_POOL_OFF=1` default to `--pool off`: an unreachable
- * remote pool node would otherwise cost every batch an SSH ConnectTimeout before the first launch.
+ * Unless `--pool` is explicit, `KOVO_POOL_OFF=1` (verify.yml sets it) defaults to `--pool off`: an
+ * unreachable remote pool node would otherwise cost every batch an SSH ConnectTimeout before the first launch.
  */
 export function poolOffByEnv(env) {
-  return /^(?:1|true)$/i.test(env.CI ?? '') || env.KOVO_POOL_OFF === '1'
+  return env.KOVO_POOL_OFF === '1'
 }
 
 /**

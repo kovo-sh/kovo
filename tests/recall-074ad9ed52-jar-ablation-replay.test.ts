@@ -248,6 +248,7 @@ describe('broker jar snapshot custody', () => {
       loopbackOrigin: read.origin,
       canonicalOrigin: read.origin,
       s0Epoch: null,
+      templateId: null,
     }
     for (const other of [
       { ...pinned, runKey: 'run-2' },

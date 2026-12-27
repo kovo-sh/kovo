@@ -11,7 +11,6 @@ const runGuard = (args: readonly string[]) => {
     'KOVO_POOL_REMOTE',
     'KOVO_ALLOW_LOCAL_HEAVY',
     'KOVO_POOL_OFF',
-    'CI',
   ])
     delete env[k]
   return spawnSync(

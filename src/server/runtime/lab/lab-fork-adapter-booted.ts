@@ -142,7 +142,7 @@ function bootedForkAdapter(deps: BootedLabForkDeps): ForkTargetAdapter<null, Tem
 }
 
 async function attestBootedLab(
-  { exec, discover, templateFor, dbFronts }: BootedLabForkDeps,
+  { live: { exec }, discover, templateFor, dbFronts }: BootedLabForkDeps,
   runId: string,
   signal: AbortSignal,
 ): Promise<AttestedForkUniverse<null> | RefusedFinding> {

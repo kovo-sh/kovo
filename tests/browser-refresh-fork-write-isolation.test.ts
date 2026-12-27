@@ -68,6 +68,7 @@ test('a captured session is never refreshed inside the fork whose writes the liv
     loopbackOrigin: 'http://127.0.0.1:41932',
     canonicalOrigin: 'http://127.0.0.1:41931',
     s0Epoch: null,
+    templateId: null,
   }
   await assert.rejects(
     manager.mintIsolatedPersonaSession('alice', run, {

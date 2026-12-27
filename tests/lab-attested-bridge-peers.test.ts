@@ -24,6 +24,7 @@ import {
   type ForkLedger,
   startForkIsolation,
   stopForkIsolation,
+  hostForkIo,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
@@ -111,11 +112,11 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
     },
     readSession: HERMETIC_READS,
   }
-  const io = {
+  const io = hostForkIo({
     docker,
     exec,
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-  }
+  })
   const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
     live: LIVE,
     networkName: LIVE_NET,

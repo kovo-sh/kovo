@@ -25,7 +25,6 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { fromTest } from './helpers/disposable.ts'
@@ -33,6 +32,7 @@ import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingr
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -187,7 +187,7 @@ async function routerHarness(
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = bootedLabForks({
+  const router = hostBootedForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -217,8 +217,8 @@ test("one caller's abort never tears down the shared S_0 freeze for another call
   const h = await routerHarness(t, { freeze: () => warm.promise, dockerRun: async () => {} })
   const port = h.router.portFor('run-fork-a')
   const first = new AbortController()
-  const firstFork = port.fork(first.signal)
-  const secondFork = port.fork(AbortSignal.timeout(4_000))
+  const firstFork = port.fork(first.signal, FRESH_STATE)
+  const secondFork = port.fork(AbortSignal.timeout(4_000), FRESH_STATE)
   await new Promise(r => setImmediate(r))
   for (let i = 0; i < 100 && h.startSignals.length === 0; i++)
     await new Promise(r => setTimeout(r, 5))
@@ -247,7 +247,7 @@ test("one caller's abort never tears down the shared S_0 freeze for another call
 test('a fork launched concurrently with disposeRun is torn down, never leaked', async t => {
   const engine = deferred<void>()
   const h = await routerHarness(t, { freeze: async () => {}, dockerRun: () => engine.promise })
-  const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   const forkRun = (argv: string[]) => argv[0] === 'run' && argv.includes('dev.kovo.role=fork')
   for (let i = 0; i < 100 && !h.calls.some(forkRun); i++) await new Promise(r => setTimeout(r, 5))
   assert.ok(h.calls.some(forkRun), 'the fork reached docker run')

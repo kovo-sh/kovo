@@ -29,6 +29,7 @@ import {
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
@@ -89,7 +90,7 @@ async function stack(t: TestContext) {
     readSession: HERMETIC_READS,
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const io = { docker, exec, supervisor }
+  const io = hostForkIo({ docker, exec, supervisor })
   const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
     live: LIVE,
     networkName: LIVE_NET,
@@ -241,7 +242,7 @@ for (const connected of [true, false])
       ledger,
     )
     const container = 'kovo-lab-fork-0011aabbccdd'
-    await s.io.docker(['run', '-d', '--name', container, '--network', iso.network], signal())
+    await s.io.pod.docker(['run', '-d', '--name', container, '--network', iso.network], signal())
     s.over.answer = argv => {
       if (connected || argv[0] !== 'network') return undefined
       if (argv[1] === 'connect') throw new Error('network connect failed')

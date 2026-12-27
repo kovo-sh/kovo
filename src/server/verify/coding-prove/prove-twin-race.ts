@@ -13,6 +13,13 @@
  *   - `prerequisite`: refusal (`control` alone: the terminal request without its prerequisite), omission (`probe`, a
  *     different terminal request) and control (`prerequisite`, then `control`) twins, in that order.
  *
+ * On its fork, a `race` twin's whole setup is bracketed by two reads of every row of the fork's databases, so the
+ * conservation kernel sees whether the setup created the twin's object ({@link setupChangeOf}).
+ *
+ * A race the host met only while running a plain probe ({@link runMetRace}) never runs on the fork its earlier requests
+ * wrote: the round is replayed whole, its script once per twin, each pass on that twin's own fresh fork
+ * ({@link runRaceTwinPasses}), so the twins start from equal state whatever the script sent before the race.
+ *
  * A run without a fork universe runs the same twins in order on the live target: the host admits them only when each
  * twin's setup minted its own fresh state ({@link liveFreshStateRefusalOf}); twins sharing state fail closed as
  * `fork_unavailable` before any kernel runs.
@@ -26,10 +33,23 @@
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { withSyncTwinMode, type SyncTwinMode } from './prove-actor-surface.ts'
+import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type { SetupStateChange } from '../../kernel/support/twin-state-binding.ts'
+import { heldForDbSnapshot } from './prove-db-snapshot-hold.ts'
+import type { ProveDbSnapshotPort } from './prove-host-ports.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { hostRaceBracket, type HostRaceBracket, type RaceReadPort } from './prove-race-probe.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import type { ChoreographyDeps, ScriptCallback } from './prove-exchange-scope.ts'
-import { runTwinForks, type TwinForkRole } from './prove-fork-universe.ts'
+import { KOVO_FORK_USAGE, forkMisuse } from './prove-auto-fork.ts'
+import { FORK_COUNTER, targetProvenForkable } from './prove-fork-checkout.ts'
+import { roundUniverseUseOf } from './prove-fork-round-ledger.ts'
+import {
+  liveTwinUniverse,
+  NO_TWIN_DB,
+  runTwinForks,
+  type TwinForkRole,
+} from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -71,13 +91,6 @@ export interface TwinProveOptions {
 export type TwinReadbacks =
   | { readonly kind: 'script'; readonly before: ScriptCallback; readonly after: ScriptCallback }
   | { readonly kind: 'host' }
-
-/**
- * Where the twins run: the round's one fork scope (`fork_scope`, entered before its first request), or the universe the
- * round already dials (`in_place`: a race the host met only while running the probe). In place, every twin must mint its
- * own fresh state ({@link liveFreshStateRefusalOf}) and the serial twin runs before the burst.
- */
-export type TwinEntry = 'fork_scope' | 'in_place'
 
 interface TerminalPhases {
   readonly kind: 'terminal'
@@ -182,69 +195,217 @@ export interface TwinProveDeps extends Pick<ChoreographyDeps, 'gate' | 'callScri
   readonly read: RaceReadPort
 }
 
-const IN_PLACE: ProveTwinUniverse = Object.freeze({
+/** The live target of a race whose target never proved able to fork, without an attestation that it never can. */
+const UNPROVEN_LIVE: ProveTwinUniverse = Object.freeze({
   kind: 'live_fresh_state',
-  forkUnavailable: 'the round already sent requests before its race',
+  forkUnavailable: 'no fork of this target was ever proven',
+  attestation: 'unproven',
 })
 
 /** What a twins call ran: its host twin custody, and the first twin's marked exchanges. */
 export interface TwinProveOutcome {
-  readonly twins: Extract<ProveCallTwins, { kind: 'twins' }>
+  /** `pending`: the burst pass of a whole-round replay, whose serial twin the next pass runs. */
+  readonly twins: Extract<ProveCallTwins, { kind: 'twins' }> | { readonly kind: 'pending' }
   readonly setup: RecordedProveExchange
   readonly probe: RecordedProveExchange
   readonly before: RecordedProveExchange
   readonly after: RecordedProveExchange
 }
 
+type RunTwin = (
+  step: TwinStep,
+  universe: ProveTwinUniverse,
+  db: ProveDbSnapshotPort,
+) => Promise<ProveTwinRun>
+
+const twinRunnerOf =
+  (deps: TwinProveDeps, opts: TwinProveOptions): RunTwin =>
+  (step, universe, db) => {
+    const bracket = opts.readbacks.kind === 'host' ? hostRaceBracket(deps.read) : null
+    return withSyncTwinMode(deps.state, step.sync, bracket?.firstArm ?? { kind: 'none' }, () =>
+      runOneTwin(deps, opts, step, universe, db, bracket),
+    )
+  }
+
+/** The outcome over the twins run so far (`runs`, never empty); live twins sharing state refuse. */
+function outcomeOf(
+  { state }: Pick<TwinProveDeps, 'state'>,
+  kind: ProveTwinKind,
+  runs: readonly ProveTwinRun[],
+): TwinProveOutcome {
+  const exOf = (id: string) => state.exchanges.find(e => e.exchangeId === id)!
+  const refusal = liveFreshStateRefusalOf(runs, exOf)
+  if (refusal !== null) throw misuse(refusal, 'fork_unavailable')
+  const first = runs[0]!
+  const probeTwin = runs.find(r => r.role === 'parallel' || r.role === 'omission') ?? first
+  const complete = runs.length === twinPlanOf(kind).length
+  return {
+    twins: complete ? { kind: 'twins', of: kind, runs } : { kind: 'pending' },
+    setup: exOf(first.fresh),
+    probe: exOf(probeTwin.arms[0]!),
+    before: exOf(first.before),
+    after: exOf(first.after),
+  }
+}
+
 /** `kovo.prove({ twins })`: see the module doc. */
 export function runTwinProve(
   deps: TwinProveDeps,
   opts: TwinProveOptions,
-  entry: TwinEntry,
 ): Promise<TwinProveOutcome> {
   const plan = twinPlanOf(opts.kind)
+  const runTwin = twinRunnerOf(deps, opts)
   deps.core.onCounter?.(`coding_prove.prove.twins.${opts.kind}`)
-  const runTwin = (step: TwinStep, universe: ProveTwinUniverse): Promise<ProveTwinRun> => {
-    const bracket = opts.readbacks.kind === 'host' ? hostRaceBracket(deps.read) : null
-    return withSyncTwinMode(deps.state, step.sync, bracket?.firstArm ?? { kind: 'none' }, () =>
-      runOneTwin(deps, opts, step, universe, bracket),
-    )
-  }
   return deps.gate(async () => {
-    const runs: ProveTwinRun[] = []
-    switch (entry) {
-      case 'fork_scope':
-        runs.push(
-          ...(await runTwinForks(
-            deps.core,
-            deps.state,
-            KOVO_PROVE_TWINS_USAGE,
-            plan.map(s => s.fork),
-            (i, universe) => runTwin(plan[i]!, universe),
-          )),
-        )
-        break
-      case 'in_place':
-        // Serial first: twins sharing one live target also share any account-wide budget, which a burst would drain and
-        // so make a lawful serial twin look refused by the raced object's own limit.
-        for (const step of plan.toReversed()) runs.push(await runTwin(step, IN_PLACE))
-        break
-      default:
-        assertNever(entry, 'TwinEntry')
+    const roles = plan.map(s => s.fork)
+    const runs = await runTwinForks(
+      deps.core,
+      deps.state,
+      KOVO_PROVE_TWINS_USAGE,
+      roles,
+      (i, u, db) => runTwin(plan[i]!, u, db),
+    )
+    return outcomeOf(deps, opts.kind, runs)
+  })
+}
+
+const RACE_NEEDS_REPLAY =
+  'fork_scope_unsupported — the race was met after the round sent requests: the host replays the whole script once ' +
+  'per twin, each on its own fresh fork'
+const RACE_ON_LIVE =
+  'fork_unavailable — this round runs on the live target, but the target can be forked: race twins run only on ' +
+  'their own forks there; race in a round that uses only the target origin and planes a fork serves'
+
+/**
+ * A race the host met only while running a plain probe thunk. In a replay pass ({@link runRaceTwinPasses}) it runs that
+ * pass's one twin. Otherwise a forked round asks its runner for the replay, and a live round of a target proven forkable
+ * refuses. Only a target never proven forkable runs both twins in order on the live target: unisolated, each on its
+ * own fresh state, the serial twin first (twins sharing one target also share any account-wide budget, which a burst
+ * would drain and so make a lawful serial twin look refused by the raced object's own limit).
+ */
+export function runMetRace(
+  deps: TwinProveDeps,
+  opts: TwinProveOptions & { readonly kind: 'race' },
+): Promise<TwinProveOutcome> {
+  const { core, state } = deps
+  const plan = twinPlanOf(opts.kind)
+  const runTwin = twinRunnerOf(deps, opts)
+  return deps.gate(async () => {
+    const replay = state.fork.raceTwins
+    if (replay.kind === 'replaying') {
+      const { pass, runs } = replay
+      if (pass === null || runs.length !== pass.index)
+        throw misuse('a round proves ONE race: fire one kovo.sync probe per script')
+      if (pass.index === 0) core.onCounter?.(`coding_prove.prove.twins.${opts.kind}`)
+      runs.push(await runTwin(plan[pass.index]!, pass.universe, pass.db))
+      return outcomeOf(deps, opts.kind, [...runs])
     }
-    const exOf = (id: string) => deps.state.exchanges.find(e => e.exchangeId === id)!
-    const refusal = liveFreshStateRefusalOf(runs, exOf)
-    if (refusal !== null) throw misuse(refusal, 'fork_unavailable')
-    const [first] = runs
-    const probeTwin = runs.find(r => r.role === 'parallel' || r.role === 'omission') ?? first!
-    return {
-      twins: { kind: 'twins', of: opts.kind, runs },
-      setup: exOf(first!.fresh),
-      probe: exOf(probeTwin.arms[0]!),
-      before: exOf(first!.before),
-      after: exOf(first!.after),
+    const use = roundUniverseUseOf(state.fork)
+    switch (use) {
+      case 'none':
+        throw misuse('setup sent no request: it creates the fresh state each twin starts from')
+      case 'fork':
+        if (state.fork.universe.kind !== 'prove_auto_fork')
+          throw misuse('a race runs only in the main flow of a proof round, never inside a twin')
+        state.fork.raceTwins = { kind: 'demanded' }
+        throw forkMisuse('kovo.prove', RACE_NEEDS_REPLAY, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+      case 'live': {
+        if (await targetProvenForkable(core, state)) {
+          core.onCounter?.(`${FORK_COUNTER}.race_twin_live_refused`)
+          throw misuse(RACE_ON_LIVE, 'fork_unavailable')
+        }
+        core.onCounter?.(`coding_prove.prove.twins.${opts.kind}`)
+        const { explore } = state.fork
+        const witness = explore.kind === 'shared_recon_readonly' ? explore.unforkable : null
+        const live = witness === null ? UNPROVEN_LIVE : liveTwinUniverse(witness)
+        const runs: ProveTwinRun[] = []
+        for (const step of plan.toReversed()) runs.push(await runTwin(step, live, NO_TWIN_DB))
+        return outcomeOf(deps, opts.kind, runs)
+      }
+      default:
+        return assertNever(use, 'RoundUniverseUse')
     }
   })
+}
+
+/**
+ * The script phase of a whole-round race replay: `runScript` once per race twin, burst first, each pass wholly on its own
+ * fresh fork of `S_0` (disposed before the next one is checked out). A pass that reached no race fails closed.
+ */
+export async function runRaceTwinPasses(
+  core: TwinProveDeps['core'],
+  state: RoundState,
+  replay: Extract<RoundState['fork']['raceTwins'], { kind: 'replaying' }>,
+  runScript: () => Promise<void>,
+): Promise<void> {
+  const roles = twinPlanOf('race').map(s => s.fork)
+  await runTwinForks(core, state, KOVO_PROVE_TWINS_USAGE, roles, async (index, universe, db) => {
+    replay.pass = { index, universe, db }
+    try {
+      await runScript()
+    } finally {
+      replay.pass = null
+    }
+    if (replay.runs.length !== index + 1)
+      throw misuse('the replayed script never reached its kovo.sync race: race unconditionally')
+  })
+}
+
+/** Every row of every database of one fork (by database, then row key), or why the host could not read them all. */
+type ForkRows =
+  | {
+      readonly kind: 'read'
+      readonly rows: ReadonlyMap<string, readonly [number, DbRowObservation]>
+    }
+  | Extract<SetupStateChange, { readonly kind: 'unread' }>
+
+const unread = (reason: string): Extract<SetupStateChange, { readonly kind: 'unread' }> => ({
+  kind: 'unread',
+  reason,
+})
+const NOT_A_RACE: ForkRows = unread('twins_not_a_race')
+
+async function forkRowsOf(deps: TwinProveDeps, db: ProveDbSnapshotPort): Promise<ForkRows> {
+  if (db.kind === 'unavailable') return unread(db.reason)
+  const signal = effectiveRoundSignal(deps.state.signal)
+  const scope = await heldForDbSnapshot(deps.core, deps.state.clock, () => db.captureScope(signal))
+  if (scope.kind !== 'complete') return unread(`fork_db_${scope.kind}`)
+  const rows = new Map<string, readonly [number, DbRowObservation]>()
+  for (const [database, { capture }] of scope.byPlant) {
+    if (capture.kind !== 'complete') return unread(`fork_db_${capture.kind}`)
+    // A table the read left out may hold what tells the twins' objects apart.
+    if (capture.omittedTables.length > 0) return unread('fork_db_table_unread')
+    for (const row of capture.rows)
+      rows.set(JSON.stringify([database, row.table, row.pk]), [database, row])
+  }
+  return { kind: 'read', rows }
+}
+
+/** One key spelling whatever its letter case or dashes (a UUID also reads as its raw bytes' hex). */
+const foldedKey = (v: string): string => v.toLowerCase().replaceAll('-', '')
+
+/** The rows a twin's setup moved between the fork's two whole reads around it. */
+function setupChangeOf(
+  universe: ProveTwinUniverse,
+  pre: ForkRows,
+  post: ForkRows,
+): SetupStateChange {
+  if (universe.kind !== 'fork') return unread(universe.forkUnavailable)
+  if (pre.kind === 'unread') return pre
+  if (post.kind === 'unread') return post
+  const held = [...pre.rows.values()].flatMap(([, r]) =>
+    r.cells.flatMap(c => (c.value.kind === 'text' ? [foldedKey(c.value.spelling)] : [])),
+  )
+  const rows = [...new Set([...pre.rows.keys(), ...post.rows.keys()])].flatMap(key => {
+    const [was, now] = [pre.rows.get(key), post.rows.get(key)]
+    const [before, after] = [was?.[1].cells ?? null, now?.[1].cells ?? null]
+    if (JSON.stringify(before) === JSON.stringify(after)) return []
+    const [database, { table, pk }] = (now ?? was)!
+    const folded = foldedKey(pk)
+    const keyHeldBefore = held.some(v => v.includes(folded))
+    return [{ database, table, pk, before, after, keyHeldBefore }]
+  })
+  return { kind: 'observed', forkId: universe.forkId, rows }
 }
 
 async function runOneTwin(
@@ -252,6 +413,7 @@ async function runOneTwin(
   opts: TwinProveOptions,
   step: TwinStep,
   universe: ProveTwinUniverse,
+  db: ProveDbSnapshotPort,
   bracket: HostRaceBracket | null,
 ): Promise<ProveTwinRun> {
   const xs = deps.state.exchanges
@@ -269,10 +431,14 @@ async function runOneTwin(
       )
     return recorded[0]!
   }
+  const readScope = () =>
+    opts.kind === 'race' ? forkRowsOf(deps, db) : Promise.resolve(NOT_A_RACE)
+  const untouched = await readScope()
   const setup = await phase(opts.setup)
   const fresh = setup.recorded.at(-1)
   if (fresh === undefined)
     throw misuse(`setup sent no request in the ${step.role} twin: it creates the fresh state`)
+  const setupChange = setupChangeOf(universe, untouched, await readScope())
   setupValue = setup.value
   const { readbacks } = opts
   const marked = readbacks.kind === 'script' ? await one('before', readbacks.before) : null
@@ -303,6 +469,7 @@ async function runOneTwin(
     role: step.role,
     universe,
     fresh: fresh.exchangeId,
+    setupChange,
     before: before.exchangeId,
     prerequisite: arms.prerequisite?.exchangeId ?? null,
     arms: arms.arms.map(e => e.exchangeId),

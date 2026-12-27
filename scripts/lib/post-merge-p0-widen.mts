@@ -9,7 +9,8 @@
  * `LEASE_WIDEN: <repo-relative path>` lines (post-merge-review-p0.mts `parseLeaseWidenRequest`), it re-dispatches
  * ONCE on stream `fix-p0-<id>-w`: same brief plus a widened-retry section, lease = first lease ∪ admitted paths
  * (`p0WidenLease`: literal repo paths only, never agent docs / `.git` / symlink escapes; a kernel file adds the R3-05
- * lane and `--allow-kernel --kernel-review`). Same dispatcher flags otherwise.
+ * lane and `--allow-kernel --kernel-review`). Same dispatcher flags otherwise. A first attempt that committed but failed
+ * its gate hands its commits over: the widened branch starts at its tip (`seedWidenedBranch`), never again from main.
  *
  * Bookkeeping: the retry is a reclaim (`p0_claimed { stream: fix-p0-<id>-w, reclaim: true }`, then `p0_dispatched`),
  * so `merge-queue-daemon --status` shows `owner=fix-p0-<id>-w attempts=fix-p0-<id>,fix-p0-<id>-w`;
@@ -57,7 +58,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { bootIdentity } from './boot-safe-lock.mts'
 import { readPidLockHolder } from './pid-claim.mts'
-import { buildWidenedP0Brief } from './post-merge-p0-brief.mts'
+import { type P0WidenStart, buildWidenedP0Brief } from './post-merge-p0-brief.mts'
 import {
   appendP0Log,
   isKernelFile,
@@ -90,6 +91,8 @@ import {
   parseLeaseWidenRequest,
   writeP0DagManifest,
 } from './post-merge-review-p0.mts'
+import { gitOut } from './merge-infra-git.mts'
+import { STREAM_BRANCH_PREFIX } from './merge-train-stream-key.mts'
 import { parentPostReviewsProblem } from './kovo-dispatch-review-commit.mts'
 
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
@@ -115,7 +118,7 @@ export type P0WidenDecision =
   /** `requested`: the worker's LEASE_WIDEN paths once parsed (the needs-owner alert names them), else []. */
   | { kind: 'ineligible'; reason: string; requested: string[] }
   | { kind: 'refused'; reason: string; rejected: P0WidenRejection[]; requested: string[] }
-  | { kind: 'widen'; plan: Widened; argv: string[]; dagFile: string }
+  | { kind: 'widen'; plan: Widened; argv: string[]; dagFile: string; start: P0WidenStart }
 
 export interface P0SuperviseDeps {
   spawn: typeof nodeSpawn
@@ -262,6 +265,10 @@ function committed(p: P0BranchProgress): boolean {
   }
 }
 
+/** Is the widened branch still exactly the first attempt's commits? Then the retry itself committed nothing. */
+const isUntouchedStart = (p: P0BranchProgress, start: P0WidenStart): boolean =>
+  p.kind === 'unlanded' && start.kind === 'first-attempt' && p.tip === start.tip
+
 /** One finished attempt: its dispatch-log bytes and its dispatcher's exit code. */
 interface P0AttemptEnd {
   text: string
@@ -283,7 +290,9 @@ export async function decideP0Widen(
   if (progress.kind === 'landed') return { kind: 'progressed' }
   const didCommit = committed(progress)
   if (didCommit && end.exit === 0) return { kind: 'progressed' }
-  const d = await widenPlanFor(attempt, end.text, claimants)
+  const start: P0WidenStart =
+    progress.kind === 'unlanded' ? { kind: 'first-attempt', tip: progress.tip } : { kind: 'main' }
+  const d = await widenPlanFor(attempt, end.text, { claimants, start })
   switch (d.kind) {
     case 'no-request':
     case 'ineligible':
@@ -300,11 +309,21 @@ export async function decideP0Widen(
   }
 }
 
+/**
+ * Cut the widened stream's branch from the first attempt's commits: the dispatcher resumes an existing branch from its tip,
+ * so a fix that passed its reviews is finished, not written again from main. The branch is new (one widened retry per P0).
+ */
+function seedWidenedBranch(repo: string, id: string, start: P0WidenStart): void {
+  if (start.kind === 'main') return
+  const branch = `${STREAM_BRANCH_PREFIX}${p0WidenedStream(id)}`
+  gitOut(repo, ['branch', '--no-track', branch, start.tip], process.env)
+}
+
 /** The widen plan from the first attempt's result text (`decideP0Widen` maps a committed attempt's skips). */
 async function widenPlanFor(
   { repo, stateDir, id, argv }: P0Attempt,
   attemptText: string,
-  claimants: P0Claimants,
+  { claimants, start }: { claimants: P0Claimants; start: P0WidenStart },
 ): Promise<P0WidenDecision> {
   const result = attemptResult(attemptText, p0Stream(id))
   if (result.kind === 'missing') return { kind: 'no-result', reason: result.reason }
@@ -344,7 +363,11 @@ async function widenPlanFor(
       inLease: fileInLease,
     })
     if (plan.kind === 'refused') return { ...plan, requested }
-    brief = buildWidenedP0Brief(readFileSync(node.promptFile, 'utf8'), { id, added: plan.added })
+    brief = buildWidenedP0Brief(readFileSync(node.promptFile, 'utf8'), {
+      id,
+      added: plan.added,
+      start,
+    })
   } catch (err) {
     // Every throw here is an infra read fault (DAG / kernel-manifest / promptFile I/O or JSON): retryable, never
     // an ineligibility verdict (the same `decide-fault` class superviseP0Attempts ledgers as p0_attempt_fault).
@@ -361,7 +384,13 @@ async function widenPlanFor(
   writeP0DagManifest(dagFile, { stream, promptFile, lease: plan.lease, closesPostReviews })
   const kernel = argv.includes('--allow-kernel') || plan.kernel
   const rawEvidence = generated.allowRawSecurityTerms
-  return { kind: 'widen', plan, argv: p0DispatchArgv(dagFile, { kernel, rawEvidence }), dagFile }
+  return {
+    kind: 'widen',
+    plan,
+    argv: p0DispatchArgv(dagFile, { kernel, rawEvidence }),
+    dagFile,
+    start,
+  }
 }
 
 /**
@@ -444,6 +473,7 @@ export async function superviseP0Attempts(
     const attemptText = readFileSync(logFile).subarray(offset).toString('utf8')
     const end = { text: attemptText, exit: first.code }
     decision = await decideP0Widen({ repo, stateDir, id, argv, env: deps.env }, end, deps)
+    if (decision.kind === 'widen') seedWidenedBranch(repo, id, decision.start)
   } catch (err) {
     // A throw is an infra fault (queue / git / ledger unreadable), never an ineligibility verdict.
     decision = { kind: 'decide-fault', reason: message(err) }
@@ -504,7 +534,9 @@ export async function superviseP0Attempts(
     attemptFault(stream, 'decide-fault', why)
     return second.code
   }
-  if (committed(progress)) {
+  // The first attempt's commits, unchanged: progress once their gate passes, else the worker's own request decides below.
+  const inheritedOnly = isUntouchedStart(progress, decision.start)
+  if (committed(progress) && !(inheritedOnly && second.code !== 0)) {
     // A landed fix is terminal progress whatever the exit; only an unlanded commit's non-zero exit spends an attempt.
     if (progress.kind === 'unlanded' && second.code !== 0)
       attemptFailed(stream, second.code, secondAt)
@@ -521,8 +553,14 @@ export async function superviseP0Attempts(
     attemptFault(stream, 'no-result', `lease-widened retry (exit ${second.code}): ${result.reason}`)
     return second.code
   }
+  const requested = requestedPaths(result.text)
+  if (inheritedOnly && requested.length === 0) {
+    // Nothing more was needed, only the gate failed: an attempt like any other (a lane infra fault stays uncharged).
+    attemptFailed(stream, second.code, secondAt)
+    return second.code
+  }
   const why = `lease-widened retry ${stream} ended without commits (exit ${second.code}); single retry spent`
-  needsOwner(stream, why, requestedPaths(result.text))
+  needsOwner(stream, why, requested)
   return second.code
 }
 

@@ -24,6 +24,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 
 const RUN = 'run-shared-survey'
 const NETWORK = 'app-a_default'
@@ -95,14 +96,14 @@ function engineOf(t: TestContext) {
     await state.hold(argv, callSignal)
     return answered
   }
-  const io = {
+  const io = hostForkIo({
     docker,
     exec: {
       run: (argv: Argv, s: AbortSignal) => docker([...argv], s),
       readSession: HERMETIC_READS,
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-  }
+  })
   const mountCache = new LabForkMountCache()
   /** A fresh object per call, as every launch builds its own. */
   const inputOf = (over: Partial<IsolatedForkInput> = {}): IsolatedForkInput => ({

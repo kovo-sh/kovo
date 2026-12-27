@@ -8,7 +8,8 @@
  * wall). The pass records its deadline on `policy.tier2_judged.started`, so the outer poller extends its stop past it.
  * It reviews every open lead and every `kovo-board lead` post in one queue (`unified-intake.ts`), each in one uncaged
  * Defense-Attorney conversation on the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`: a turn driver whose tool
- * surface is `bash` + `submit_verdict`), every case at once while budget remains (`attorneyLanesOf`):
+ * surface is `bash` + `submit_verdict`), every case at once while budget remains (`attorneyLanesOf`) and the provider
+ * serves cleanly (`attorney-burst-pacer.ts`):
  *   - each `bash` command leases a wiped read-only container of the pass's warm pool (`/repos`,
  *     `/kovo-shared/kovo.d.ts` + `docs/*.md`) and reaches no network and no host builtin but `kovo-graph`;
  *   - `/repos` is ONE export of the pinned intake commit, never the live checkout (`intake-pin.ts`);
@@ -30,11 +31,11 @@
  * reason, detail, reply, packet hash). A fault is recorded as `policy.tier2_judged.failed` and swallowed here: the review
  * never changes the CLI exit code.
  */
-import { EXPLORE_UNPROVED_ORACLE } from '../../lead.ts'
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
+import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
@@ -53,6 +54,7 @@ import {
   type LeadAbstention,
   type SourceAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
+import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
 import type { DefenseAttorneyReply } from '../verify/policy-corroboration/reviewer-reply.ts'
@@ -212,7 +214,7 @@ function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
  */
 function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { trace } = session.graph
-  const { state_delta, disclosure, db_row } = summary.effects
+  const { state_delta, disclosure, db_row, opaque_bytes } = summary.effects
   const { consistent, contradicted, unverifiable } = summary.spanClaims
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
@@ -221,6 +223,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
     summary.effects.admin_equals_member_identical_body,
   )
   trace.count('policy.review.effect.db_row', db_row)
+  trace.count('policy.review.mint_carrier.opaque_bytes', opaque_bytes)
   trace.count('policy.review.source_only', summary.sourceOnly.length)
   trace.count('policy.review.candidates_argued', summary.argued)
   trace.count('policy.review.witnesses_settled', summary.witnessesSettled)
@@ -273,14 +276,36 @@ export interface ReviewedRun {
 }
 
 /**
- * Reviews in flight at once: every case, for as long as the operator budget has money left. A review waiting on the
- * model holds no container, and the provider's own headroom paces the turns: each one takes a permit of its profile's
- * adaptive governor (`llm-concurrency-governor.ts`). With nothing left to spend each review is refused at its first turn.
+ * The reviews the operator budget pays for at once: every case, for as long as it has money left. A review waiting on the
+ * model holds no container. The provider's own headroom paces the turns (each takes a permit of its profile's adaptive
+ * governor, `llm-concurrency-governor.ts`), and its drops and stalls pace the reviews (`providerStrainOf`). With nothing left to spend each review is refused at its first turn.
  */
 export const attorneyLanesOf = (pass: {
   readonly caseCount: number
   readonly remainingUsd: number
 }): number => (pass.remainingUsd > 0 ? pass.caseCount : 1)
+
+/**
+ * The stream drops and stalls of the run's provider circuit, which the reviewer's turn drivers record on even when a
+ * failover hides them from the conversation. Subscribe after the bind: it opens Phase 2's fresh circuit.
+ */
+export const providerStrainOf =
+  (session: Pick<Tier2JudgedSession, 'run' | 'graph'>): ProviderStrainFeed =>
+  listener =>
+    runProviderCircuit(session.run.id, {
+      now: session.graph.runtime.monotonicNow,
+    }).onFaultEpisode(fault => {
+      switch (fault) {
+        case 'stream_drop':
+        case 'stall_timeout':
+          return listener(fault)
+        case 'rate_limited': // the governor's own signal
+        case 'server':
+          return
+        default:
+          return assertNever(fault, 'ProviderFailbackFaultKind')
+      }
+    })
 
 /** Everything one review pass decides on: the run's open leads and every stored board lead (a `kovo-board acquit` is board-local). */
 export interface Tier2JudgedPlan extends ReviewedRun {
@@ -312,22 +337,8 @@ function reviewableLeadsOf(leadSet: ReviewLeadSet): {
   readonly diag: Record<string, unknown>
 } {
   switch (leadSet.kind) {
-    case 'reconciled': {
-      // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
-      // (`run-evidence.ts`), under the run's own state pollution, and must still pass the `$0` thin wire
-      // before any attorney call.
-      const { leads } = leadSet
-      return {
-        leads: [
-          ...leads.filter(l => l.kisSnapshotId !== null),
-          ...leads.filter(
-            l => l.kisSnapshotId === null && l.admitClass === EXPLORE_UNPROVED_ORACLE,
-          ),
-        ],
-        whenEmpty: 'no_open_leads',
-        diag: {},
-      }
-    }
+    case 'reconciled':
+      return { leads: leadSet.leads, whenEmpty: 'no_open_leads', diag: {} }
     case 'selection_unreadable': {
       const { unreadableSnapshots } = leadSet
       return { leads: [], whenEmpty: 'lead_selection_unreadable', diag: { unreadableSnapshots } }
@@ -362,6 +373,7 @@ export function planTier2JudgedPass(
     skipJudged(session, timeline, whenEmpty, diag)
     return null
   }
+  // Only a case the pass can argue buys wall: a sealed lead the settlement admitted, or a board post.
   const maxWallMs = resolveTier2JudgedWallMs(
     session.maxDurationMs,
     leads.length + boardLeads.length,
@@ -549,7 +561,7 @@ export async function startTier2JudgedPass(
         repo,
         leads,
         source: { ...sourceFactsOf(session, plan, routes), record: recordSource },
-        snapshotOf: (lead, witness) => evidence.snapshotOf(lead, witness, session.personas),
+        snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
         authority: evidence.authority,
         observedDenialsOf: observedDenialsIn(routes),
         record,
@@ -564,6 +576,7 @@ export async function startTier2JudgedPass(
           port: session.graph.storage.sealedEffectFacts.port(),
         },
         lanes,
+        onProviderStrain: providerStrainOf(session),
         signal,
       })
       // The pass built every brief before it returned: no recorded body is held through the conversations.

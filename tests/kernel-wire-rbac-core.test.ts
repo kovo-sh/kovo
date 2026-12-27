@@ -24,7 +24,6 @@ import {
   isClassifiedRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
-import { sealedAuthorityTaintOf } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
   KernelInputSnapshotV1,
@@ -437,11 +436,10 @@ const rejectedWith = (code: string): KernelInputSnapshotV1 => {
   }
 }
 
-test('Tier 2 FP: an intervening hop abstains its own round, never the whole run', () => {
+test('Tier 2 FP: an intervening hop abstains its own round', () => {
   const polluted = rejectedWith('wire_rbac_intervening_hop')
   const settled = thinWireEffectOf(polluted, WIRE_ONLY)
   assert.equal(settled.kind === 'refused' && settled.reason, 'intervening_state_pollution')
-  assert.equal(sealedAuthorityTaintOf(polluted), null)
 })
 
 test('Tier 2 TP twin: a round refused for its framing or an unproven control stays live', () => {

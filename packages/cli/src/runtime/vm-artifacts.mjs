@@ -263,7 +263,7 @@ function failed(reason) {
 }
 
 /** @param {string} nodeArch @returns {VmArch | null} */
-function vmArch(nodeArch) {
+export function vmArch(nodeArch) {
   if (nodeArch === 'x64') return 'x86_64'
   if (nodeArch === 'arm64') return 'aarch64'
   return null
@@ -322,6 +322,17 @@ export function checkSnapshotHost(ctx, { kovoHome }) {
   const arch = vmArch(osArch())
   if (arch === null) return Promise.resolve(coldDockerOnly([{ reason: 'unsupported_arch', detail: unsupportedArch() }]))
   return checkSnapshotHostFor(ctx, { kovoHome, kvmPath: '/dev/kvm' }, SNAPSHOT_HOST_MANIFESTS[arch])
+}
+
+/**
+ * Read-only: why the QEMU and socat bundle Kovo would launch here differs from its pins (empty: it does not).
+ * @param {Pick<VmArtifactsCtx, 'fs'>} ctx @param {{ kovoHome: string }} opts @returns {Promise<SnapshotGap[]>}
+ */
+export async function snapshotBundleGaps(ctx, { kovoHome }) {
+  const arch = vmArch(osArch())
+  if (arch === null) return [{ reason: 'unsupported_arch', detail: unsupportedArch() }]
+  const manifest = SNAPSHOT_HOST_MANIFESTS[arch]
+  return bundleGaps(ctx, snapshotHostRoot(kovoHome, manifest), manifest, manifest.launchers)
 }
 
 /**

@@ -25,12 +25,16 @@ import type {
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { reapForkClones } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
-import { stopForkIsolation } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import {
+  stopForkIsolation,
+  forkVolumeIo,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { writerFreeVolumes } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { OWN_FORK_ROLES, admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   ATTACH_RUN,
   attachedStack,
@@ -40,6 +44,7 @@ import {
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-ffr'
 const NETWORK = 'app-a_default'
@@ -121,14 +126,11 @@ function engineOf(t: TestContext, ...containers: readonly FakeContainer[]) {
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const mountCache = new LabForkMountCache()
   const admit = () =>
-    admitIsolatedFork(
-      { docker, exec, supervisor },
-      {
-        ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
-        ...{ primaryMounts: WEB.mounts, replacedMounts: [], mountCache, signal: signal() },
-        externalBridgePeerIds: new Set<string>(),
-      },
-    )
+    admitIsolatedFork(hostForkIo({ docker, exec, supervisor }), {
+      ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
+      ...{ primaryMounts: WEB.mounts, replacedMounts: [], mountCache, signal: signal() },
+      externalBridgePeerIds: new Set<string>(),
+    })
   /** The argvs since the last drain. */
   const drain = (): string[][] => {
     const drained = calls
@@ -260,7 +262,7 @@ function reapEngine(t: TestContext, held: Readonly<Record<string, readonly strin
     return ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const io = { docker, supervisor, exec: { run: docker, readSession: HERMETIC_READS } }
+  const io = hostForkIo({ docker, supervisor, exec: { run: docker, readSession: HERMETIC_READS } })
   return { io, left, removed, stuck }
 }
 
@@ -333,14 +335,14 @@ test(
     const step = async (run: () => Promise<void>): Promise<void> =>
       run().catch((err: unknown) => void errors.push(err))
     h.stuck.add('data-1')
-    await reapForkClones(h.io, RUN, clones, step, signal())
+    await reapForkClones(forkVolumeIo(h.io), RUN, clones, step, signal())
     assert.equal(errors.length, 1)
     assert.deepEqual(
       clones.map(c => c.volume.volumeName),
       ['data-1'],
     )
     h.stuck.clear()
-    await reapForkClones(h.io, RUN, clones, step, signal())
+    await reapForkClones(forkVolumeIo(h.io), RUN, clones, step, signal())
     assert.deepEqual([clones.length, h.left.size, errors.length], [0, 0, 1])
   },
 )
@@ -359,9 +361,9 @@ function leaks(calls: readonly string[][], pg: Awaited<ReturnType<typeof attache
 
 test('production checkouts share one cache, and disposeRun leaves 0 containers, volumes and networks', async t => {
   const h = await attachedStack(t, { user: '1000:1000' })
-  const first = await h.port.fork(signal())
+  const first = await h.port.fork(signal(), FRESH_STATE)
   assert.equal(first.kind, 'forked', JSON.stringify(first))
-  const second = await h.port.fork(signal())
+  const second = await h.port.fork(signal(), FRESH_STATE)
   assert.equal(second.kind, 'forked', JSON.stringify(second))
   const inspects = surveyed(h.calls).flat()
   assert.ok(inspects.length > 0)
@@ -383,7 +385,7 @@ test('a run disposed after an abort in mid-launch leaves 0 containers, volumes a
       return answered
     },
   })
-  await h.port.fork(caller.signal).catch(() => undefined)
+  await h.port.fork(caller.signal, FRESH_STATE).catch(() => undefined)
   assert.ok(caller.signal.aborted, 'the fork container launched before the abort')
   await h.router.disposeRun(ATTACH_RUN)
   const { launched, ...left } = leaks(h.calls, h.pg)

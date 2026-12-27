@@ -99,6 +99,7 @@ async function passOf(
   const summary = await runTier2JudgedPass({
     timeline: UNRECORDED_REVIEW,
     ...{ repo, leads, snapshotOf, signal, secrets: [], lanes: 1 },
+    onProviderStrain: () => () => undefined,
     source: { ...source, record: () => void persisted.push('source_evidenced') },
     observedDenialsOf: () => [],
     authority: NO_RUN_AUTHORITY,

@@ -6,7 +6,7 @@
  */
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
-import { provedOperationOf } from './explore-lead-admission.ts'
+import { provedOperationOf } from './confirmed-operation.ts'
 import type { ConfirmedProbe, LedgerOperation } from './lead-admission.ts'
 
 /** The receipt of one committed finding. */

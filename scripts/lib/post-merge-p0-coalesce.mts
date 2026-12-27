@@ -23,7 +23,6 @@ import { gitStepFault, trainGit } from './merge-infra-git.mts'
 import {
   type FoldedCoalesce,
   type FoldedFinding,
-  type P0HolderKind,
   appendLedger,
   ledgerPath,
 } from './post-merge-review-ledger.mts'
@@ -168,25 +167,34 @@ export function coalesceOne(
   f: Pick<FoldedFinding, 'id'>,
   h: P0Holder,
   prior: FoldedCoalesce | undefined,
+  io: { stateDir: string; say: (line: string) => void },
+): P0DispatchOutcome {
+  const wait = { holder: h.holder, holderKind: h.kind, file: h.file, reason: reasonOf(h) }
+  return coalesceBehind(f, wait, prior, io)
+}
+
+/** `coalesceOne` on an already ledgered wait: a P0 that waits with its lead, behind the holder of the lead's file. */
+export function coalesceBehind(
+  f: Pick<FoldedFinding, 'id'>,
+  { holder, holderKind, file, reason }: Omit<FoldedCoalesce, 'ts'>,
+  prior: FoldedCoalesce | undefined,
   { stateDir, say }: { stateDir: string; say: (line: string) => void },
 ): P0DispatchOutcome {
-  const reason = reasonOf(h)
-  if (prior?.holder !== h.holder || prior.holderKind !== h.kind)
+  if (prior?.holder !== holder || prior.holderKind !== holderKind)
     appendLedger(ledgerPath(stateDir), [
       {
         kind: 'p0_coalesced',
         id: f.id,
-        holder: h.holder,
-        holderKind: h.kind,
-        file: h.file,
+        holder,
+        holderKind,
+        file,
         reason,
         ts: new Date().toISOString(),
       },
     ])
   say(
-    `POST_MERGE_P0_COALESCED id=${f.id} holder=${h.holder} kind=${h.kind} file=${h.file}` +
+    `POST_MERGE_P0_COALESCED id=${f.id} holder=${holder} kind=${holderKind} file=${file}` +
       (reason === null ? '' : ` reason=${reason}`),
   )
-  const holderKind: P0HolderKind = h.kind
-  return { id: f.id, stream: p0Stream(f.id), status: 'coalesced', holder: h.holder, holderKind }
+  return { id: f.id, stream: p0Stream(f.id), status: 'coalesced', holder, holderKind }
 }

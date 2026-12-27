@@ -472,6 +472,7 @@ async function judgeRun(
     authority: NO_RUN_AUTHORITY,
     effects: { runId: run.runId, port: { kind: 'wire_only' } }, // recorded runs carry no sensor facts
     lanes: leads.length,
+    onProviderStrain: () => () => undefined,
     signal: new AbortController().signal,
   })
   m.tier2JudgedConfirmed += summary.judged

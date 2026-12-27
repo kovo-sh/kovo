@@ -177,6 +177,7 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
     authority: NO_RUN_AUTHORITY,
     effects: SENSOR_SAW_MUTATION,
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     repo,
     leads: [
       {

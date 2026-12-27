@@ -33,6 +33,8 @@ await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/items/' + id) 
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  // The anonymous serve is the claim itself.
+  publicServe: { missing_authentication: 'immaterial' },
   anonControlPolicy: 'script_bound',
   preProbeIntent: 'none',
 }

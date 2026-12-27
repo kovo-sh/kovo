@@ -244,6 +244,20 @@ export function sessionShareRefusal(reading: SessionShareReading, persona: strin
   }
 }
 
+/** One persona presenting its session cookies on one origin. */
+export interface PersonaCookiePresentation {
+  readonly origin: CanonicalOrigin
+  readonly persona: string
+  readonly cookies: ReadonlyMap<string, string>
+}
+
+/** Whether `ledger` holds the presented session as another persona's; registers nothing. */
+export const readPersonaSessionShare = (
+  ledger: PersonaCookieLedger,
+  { origin, persona, cookies }: PersonaCookiePresentation,
+): SessionShareReading =>
+  findPersonaSessionShares(ledger.get(origin) ?? new Map(), persona, fingerprintCookieJar(cookies))
+
 /**
  * Broker hook: note `persona` presenting `cookies` on `origin`. Only a `distinct` persona is
  * registered, so the first presenter keeps the session and every later presenter of the same (or a
@@ -251,7 +265,7 @@ export function sessionShareRefusal(reading: SessionShareReading, persona: strin
  */
 export function notePersonaCookieJar(
   ledger: PersonaCookieLedger,
-  input: { origin: CanonicalOrigin; persona: string; cookies: ReadonlyMap<string, string> },
+  input: PersonaCookiePresentation,
 ): SessionShareReading {
   const registered = ledger.get(input.origin)
   const candidate = fingerprintCookieJar(input.cookies)

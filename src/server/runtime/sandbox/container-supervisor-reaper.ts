@@ -238,7 +238,7 @@ export const PROC_VM_PROCESSES: VmProcessTable = {
 const vmCloneReaped = channel('lab.supervisor.vm_clone_reaped')
 
 /** Pause between two looks at a killed VM that has not exited yet. */
-const VM_EXIT_POLL_MS = 10
+export const VM_EXIT_POLL_MS = 10
 
 type VmCustody = {
   readonly vmTemplates: readonly LabVmTemplateRecord[]
@@ -252,7 +252,7 @@ type VmReap = VmCustody & { readonly dirsRemoved: number }
  * `token`. Returns the signalled group, `null` for a pid that exited or was recycled (spared; the next scan decides), and
  * throws when a live carrier of the token may not be signalled.
  */
-function killVmGroup(
+export function killVmGroup(
   table: VmProcessTable,
   pid: number,
   token: string,

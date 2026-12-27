@@ -1,5 +1,5 @@
 /**
- * Cloned DB server statement journal (`layer: runtime`; Seam Edge `E3` producer, read by `lab-fork-warm-pod.ts`): the
+ * Cloned DB server statement journal (`layer: runtime`; Seam Edge `E3` producer): the
  * statements a fork's OWN cloned server executed, read back from the server's own log, so the record survives TLS and
  * attached stacks (no wire tap in between). Two engine journals, both written by the server itself:
  *

@@ -46,6 +46,7 @@ import { createLogSink, resolveWorkerEnv, resolveWorkerLogPath } from '../dispat
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
 import { withoutJobEnv } from './dispatch-job-env.mts'
+import { resolveWorkerLauncher } from './node-runtime-pin.mts'
 import { isKovoWorktree } from './dispatch-velocity-preamble.mts'
 import { deliverablePinnedPaths, preExitMechanicalLines } from './pre-exit-mechanical-fixer.mts'
 import { excludeBrokerNodes } from './pool-registry.mts'
@@ -549,17 +550,20 @@ export async function runCodexWorker(o) {
   const c = resolveCodexModel(o.model, o.serviceTier)
   if (!c) throw new Error(`not a codex model: ${JSON.stringify(o.model)}`)
   const argv = codexArgvFor(mode, c, worktree)
-  const bin = resolveCodexBin(env)
+  const launcher = resolveWorkerLauncher(resolveCodexBin(env), env)
+  const bin = launcher.kind === 'direct' ? launcher.bin : resolveCodexBin(env)
   const logPath = o.logPath ?? resolveWorkerLogPath({ worktree, branch: o.stream ?? null, env })
   const startHead = mode === 'implement' ? headOf(worktree, git) : null
   const sink = createLogSink(logPath)
   let r
   try {
     // Local placement requires the `codex` capability: a missing CLI fails fast (no spawn, no host commit).
-    if (!localCodexAvailable(env)) {
-      sink.write(
-        `[dispatch-codex] ${bin}: codex CLI not found on the local node (requires_${CODEX_CAPABILITY})\n`,
-      )
+    if (launcher.kind === 'unresolved' || !localCodexAvailable(env)) {
+      const why =
+        launcher.kind === 'unresolved'
+          ? launcher.line
+          : `${bin}: codex CLI not found on the local node`
+      sink.write(`[dispatch-codex] ${why} (requires_${CODEX_CAPABILITY})\n`)
       r = {
         code: null,
         spawnError: null,

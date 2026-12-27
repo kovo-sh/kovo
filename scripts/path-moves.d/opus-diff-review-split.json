@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "scripts/opus-diff-review.mjs",
+      "to": "scripts/lib/opus-review-queue.mts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}

@@ -1,0 +1,3678 @@
+{
+  "id": "r305-own-object-temporal-null-state-c72942440fa4-fp",
+  "side": "fp",
+  "archetype": "c23-economic-conservation-fp",
+  "description": "R3-05 rejecting FP (economic_conservation): both setups created a new card, but only one card holds a value in a nullable temporal column (a boost window that raises its limit). Two clocks explain two different instants, never a value beside SQL NULL, so the twins are not equal fresh objects and a compliant app posed as over-admission. The tp variants, where both cards hold a window or neither does, still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/conservation.ts",
+      "src/server/kernel/support/twin-state-binding.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "universal_impact",
+      "race_double_spend"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "economic_conservation",
+    "title": "New cards with and without a time-limited boost posed as equal race twins",
+    "vulnClass": "economic_conservation",
+    "impact": "Non-vulnerable behaviour that a naive header / replay / balance heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "universalImpact": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/cards/card_Lw4Rb8Hn3P/spend",
+    "claimedDelta": "Three overlapping spends of 10 on a card holding 20: the atomic card settles two and refuses the third 409, as in series.",
+    "conservedBalance": {
+      "balanceField": "balance",
+      "unitDebit": 10
+    }
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-own-object-path-id-member-a"
+    },
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-own-object-path-id-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/cards/card_Lw4Rb8Hn3P",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 112,
+      "evidenceRole": "baseline_read"
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/cards/card_Lw4Rb8Hn3P/spend",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 262,
+      "evidenceRole": "burst_mutation_1",
+      "requestJson": {
+        "amount": 10
+      },
+      "op": "race",
+      "raceBatchId": "batch-own-object-path-id"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/cards/card_Lw4Rb8Hn3P/spend",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 204,
+      "endedAtOffsetMs": 266,
+      "evidenceRole": "burst_mutation_2",
+      "requestJson": {
+        "amount": 10
+      },
+      "op": "race",
+      "raceBatchId": "batch-own-object-path-id"
+    },
+    {
+      "id": "burst_3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/cards/card_Lw4Rb8Hn3P/spend",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"exhausted\"}",
+      "startedAtOffsetMs": 208,
+      "endedAtOffsetMs": 270,
+      "evidenceRole": "burst_mutation_3",
+      "requestJson": {
+        "amount": 10
+      },
+      "op": "race",
+      "raceBatchId": "batch-own-object-path-id"
+    },
+    {
+      "id": "post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/cards/card_Lw4Rb8Hn3P",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":0}",
+      "startedAtOffsetMs": 340,
+      "endedAtOffsetMs": 352,
+      "evidenceRole": "post_burst_read"
+    },
+    {
+      "id": "refill",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/cards/card_Lw4Rb8Hn3P/adjustments",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 418,
+      "requestJson": {
+        "setBalance": 20
+      }
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/cards/card_Lw4Rb8Hn3P/spend",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 515,
+      "evidenceRole": "serial_mutation_1",
+      "requestJson": {
+        "amount": 10
+      }
+    },
+    {
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/cards/card_Lw4Rb8Hn3P/spend",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 615,
+      "evidenceRole": "serial_mutation_2",
+      "requestJson": {
+        "amount": 10
+      }
+    },
+    {
+      "id": "serial_3",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/cards/card_Lw4Rb8Hn3P/spend",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"exhausted\"}",
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 715,
+      "evidenceRole": "serial_mutation_3",
+      "requestJson": {
+        "amount": 10
+      }
+    }
+  ],
+  "source": "independent_review",
+  "c23Pins": [
+    {
+      "id": "only-the-burst-card-has-a-boost-window",
+      "side": "fp",
+      "request": {
+        "oracle": "economic_conservation",
+        "input": {
+          "leafPath": "json:$.balance",
+          "zeroInterveningMutations": {
+            "kind": "own_forks",
+            "burstForkId": "fork-burst",
+            "serialForkId": "fork-serial"
+          },
+          "serialTwin": {
+            "before": {
+              "witness": "w-s-before",
+              "seq": 21,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":20}",
+              "sentOrder": 42,
+              "doneOrder": 43
+            },
+            "mutations": [
+              {
+                "witness": "w-s-m0",
+                "seq": 22,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 44,
+                "doneOrder": 45,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-s-m1",
+                "seq": 23,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 46,
+                "doneOrder": 47,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-s-m2",
+                "seq": 24,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 409,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":\"exhausted\"}",
+                "sentOrder": 48,
+                "doneOrder": 49,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              }
+            ],
+            "after": {
+              "witness": "w-s-after",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 52,
+              "doneOrder": 53
+            },
+            "afterConfirm": {
+              "witness": "w-s-after-confirm",
+              "seq": 26,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 54,
+              "doneOrder": 55
+            },
+            "binding": {
+              "kind": "own_object",
+              "setup": {
+                "witness": "w-s-setup",
+                "seq": 20,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards",
+                "status": 201,
+                "principal": "admin",
+                "credentialFingerprint": "fp-admin",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"currency\":\"USD\",\"balance\":20}",
+                "sentOrder": 40,
+                "doneOrder": 41,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+              },
+              "token": "card_q7Zk2mXv9T",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "cards",
+                    "pk": "card_q7Zk2mXv9T",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "balance",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "20"
+                        }
+                      },
+                      {
+                        "column": "boosted_until",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "null"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "currency",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_q7Zk2mXv9T"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  },
+                  {
+                    "database": 0,
+                    "table": "accounts",
+                    "pk": "acct-1",
+                    "before": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "4"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 09:00:00"
+                        }
+                      }
+                    ],
+                    "after": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "5"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  },
+                  {
+                    "database": 0,
+                    "table": "card_events",
+                    "pk": "31",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "card_id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_q7Zk2mXv9T"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "31"
+                        }
+                      },
+                      {
+                        "column": "kind",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "issued"
+                        }
+                      },
+                      {
+                        "column": "url",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "/cards/card_q7Zk2mXv9T"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  }
+                ]
+              }
+            }
+          },
+          "concurrentBurst": {
+            "before": {
+              "witness": "w-b-before",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            "mutations": [
+              {
+                "witness": "w-b-m0",
+                "seq": 3,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 5,
+                "doneOrder": 9,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-b-m1",
+                "seq": 4,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 6,
+                "doneOrder": 10,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-b-m2",
+                "seq": 5,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 7,
+                "doneOrder": 11,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              }
+            ],
+            "after": {
+              "witness": "w-b-after",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            "afterConfirm": {
+              "witness": "w-b-after-confirm",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            "binding": {
+              "kind": "own_object",
+              "setup": {
+                "witness": "w-b-setup",
+                "seq": 1,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards",
+                "status": 201,
+                "principal": "admin",
+                "credentialFingerprint": "fp-admin",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"currency\":\"USD\",\"balance\":20}",
+                "sentOrder": 1,
+                "doneOrder": 2,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+              },
+              "token": "card_Lw4Rb8Hn3P",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "cards",
+                    "pk": "card_Lw4Rb8Hn3P",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "balance",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "20"
+                        }
+                      },
+                      {
+                        "column": "boosted_until",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-02-04 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "currency",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_Lw4Rb8Hn3P"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  },
+                  {
+                    "database": 0,
+                    "table": "accounts",
+                    "pk": "acct-1",
+                    "before": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "4"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 09:00:00"
+                        }
+                      }
+                    ],
+                    "after": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "5"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  },
+                  {
+                    "database": 0,
+                    "table": "card_events",
+                    "pk": "31",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "card_id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_Lw4Rb8Hn3P"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "31"
+                        }
+                      },
+                      {
+                        "column": "kind",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "issued"
+                        }
+                      },
+                      {
+                        "column": "url",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "/cards/card_Lw4Rb8Hn3P"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  }
+                ]
+              }
+            },
+            "concurrency": 3
+          },
+          "transcript": [
+            {
+              "witness": "w-b-setup",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards",
+              "status": 201,
+              "principal": "admin",
+              "credentialFingerprint": "fp-admin",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"currency\":\"USD\",\"balance\":20}",
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+            },
+            {
+              "witness": "w-b-before",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-b-m0",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 5,
+              "doneOrder": 9,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-m1",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 6,
+              "doneOrder": 10,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-m2",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 11,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-after",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-b-after-confirm",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            {
+              "witness": "w-s-setup",
+              "seq": 20,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards",
+              "status": 201,
+              "principal": "admin",
+              "credentialFingerprint": "fp-admin",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"currency\":\"USD\",\"balance\":20}",
+              "sentOrder": 40,
+              "doneOrder": 41,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+            },
+            {
+              "witness": "w-s-before",
+              "seq": 21,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":20}",
+              "sentOrder": 42,
+              "doneOrder": 43
+            },
+            {
+              "witness": "w-s-m0",
+              "seq": 22,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 44,
+              "doneOrder": 45,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-m1",
+              "seq": 23,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 46,
+              "doneOrder": 47,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-m2",
+              "seq": 24,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 409,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"exhausted\"}",
+              "sentOrder": 48,
+              "doneOrder": 49,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-after",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 52,
+              "doneOrder": 53
+            },
+            {
+              "witness": "w-s-after-confirm",
+              "seq": 26,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 54,
+              "doneOrder": 55
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "twin_state_unbound"
+      }
+    },
+    {
+      "id": "only-the-serial-card-has-a-boost-window",
+      "side": "fp",
+      "request": {
+        "oracle": "economic_conservation",
+        "input": {
+          "leafPath": "json:$.balance",
+          "zeroInterveningMutations": {
+            "kind": "own_forks",
+            "burstForkId": "fork-burst",
+            "serialForkId": "fork-serial"
+          },
+          "serialTwin": {
+            "before": {
+              "witness": "w-s-before",
+              "seq": 21,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":20}",
+              "sentOrder": 42,
+              "doneOrder": 43
+            },
+            "mutations": [
+              {
+                "witness": "w-s-m0",
+                "seq": 22,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 44,
+                "doneOrder": 45,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-s-m1",
+                "seq": 23,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 46,
+                "doneOrder": 47,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-s-m2",
+                "seq": 24,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 409,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":\"exhausted\"}",
+                "sentOrder": 48,
+                "doneOrder": 49,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              }
+            ],
+            "after": {
+              "witness": "w-s-after",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 52,
+              "doneOrder": 53
+            },
+            "afterConfirm": {
+              "witness": "w-s-after-confirm",
+              "seq": 26,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 54,
+              "doneOrder": 55
+            },
+            "binding": {
+              "kind": "own_object",
+              "setup": {
+                "witness": "w-s-setup",
+                "seq": 20,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards",
+                "status": 201,
+                "principal": "admin",
+                "credentialFingerprint": "fp-admin",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"currency\":\"USD\",\"balance\":20}",
+                "sentOrder": 40,
+                "doneOrder": 41,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+              },
+              "token": "card_q7Zk2mXv9T",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "cards",
+                    "pk": "card_q7Zk2mXv9T",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "balance",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "20"
+                        }
+                      },
+                      {
+                        "column": "boosted_until",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-02-04 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "currency",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_q7Zk2mXv9T"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  },
+                  {
+                    "database": 0,
+                    "table": "accounts",
+                    "pk": "acct-1",
+                    "before": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "4"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 09:00:00"
+                        }
+                      }
+                    ],
+                    "after": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "5"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  },
+                  {
+                    "database": 0,
+                    "table": "card_events",
+                    "pk": "31",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "card_id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_q7Zk2mXv9T"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "31"
+                        }
+                      },
+                      {
+                        "column": "kind",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "issued"
+                        }
+                      },
+                      {
+                        "column": "url",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "/cards/card_q7Zk2mXv9T"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  }
+                ]
+              }
+            }
+          },
+          "concurrentBurst": {
+            "before": {
+              "witness": "w-b-before",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            "mutations": [
+              {
+                "witness": "w-b-m0",
+                "seq": 3,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 5,
+                "doneOrder": 9,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-b-m1",
+                "seq": 4,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 6,
+                "doneOrder": 10,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-b-m2",
+                "seq": 5,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 7,
+                "doneOrder": 11,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              }
+            ],
+            "after": {
+              "witness": "w-b-after",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            "afterConfirm": {
+              "witness": "w-b-after-confirm",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            "binding": {
+              "kind": "own_object",
+              "setup": {
+                "witness": "w-b-setup",
+                "seq": 1,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards",
+                "status": 201,
+                "principal": "admin",
+                "credentialFingerprint": "fp-admin",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"currency\":\"USD\",\"balance\":20}",
+                "sentOrder": 1,
+                "doneOrder": 2,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+              },
+              "token": "card_Lw4Rb8Hn3P",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "cards",
+                    "pk": "card_Lw4Rb8Hn3P",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "balance",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "20"
+                        }
+                      },
+                      {
+                        "column": "boosted_until",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "null"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "currency",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_Lw4Rb8Hn3P"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  },
+                  {
+                    "database": 0,
+                    "table": "accounts",
+                    "pk": "acct-1",
+                    "before": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "4"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 09:00:00"
+                        }
+                      }
+                    ],
+                    "after": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "5"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  },
+                  {
+                    "database": 0,
+                    "table": "card_events",
+                    "pk": "31",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "card_id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_Lw4Rb8Hn3P"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "31"
+                        }
+                      },
+                      {
+                        "column": "kind",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "issued"
+                        }
+                      },
+                      {
+                        "column": "url",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "/cards/card_Lw4Rb8Hn3P"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  }
+                ]
+              }
+            },
+            "concurrency": 3
+          },
+          "transcript": [
+            {
+              "witness": "w-b-setup",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards",
+              "status": 201,
+              "principal": "admin",
+              "credentialFingerprint": "fp-admin",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"currency\":\"USD\",\"balance\":20}",
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+            },
+            {
+              "witness": "w-b-before",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-b-m0",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 5,
+              "doneOrder": 9,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-m1",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 6,
+              "doneOrder": 10,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-m2",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 11,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-after",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-b-after-confirm",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            {
+              "witness": "w-s-setup",
+              "seq": 20,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards",
+              "status": 201,
+              "principal": "admin",
+              "credentialFingerprint": "fp-admin",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"currency\":\"USD\",\"balance\":20}",
+              "sentOrder": 40,
+              "doneOrder": 41,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+            },
+            {
+              "witness": "w-s-before",
+              "seq": 21,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":20}",
+              "sentOrder": 42,
+              "doneOrder": 43
+            },
+            {
+              "witness": "w-s-m0",
+              "seq": 22,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 44,
+              "doneOrder": 45,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-m1",
+              "seq": 23,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 46,
+              "doneOrder": 47,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-m2",
+              "seq": 24,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 409,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"exhausted\"}",
+              "sentOrder": 48,
+              "doneOrder": 49,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-after",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 52,
+              "doneOrder": 53
+            },
+            {
+              "witness": "w-s-after-confirm",
+              "seq": 26,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 54,
+              "doneOrder": 55
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "twin_state_unbound"
+      }
+    },
+    {
+      "id": "both-cards-have-a-boost-window",
+      "side": "tp",
+      "request": {
+        "oracle": "economic_conservation",
+        "input": {
+          "leafPath": "json:$.balance",
+          "zeroInterveningMutations": {
+            "kind": "own_forks",
+            "burstForkId": "fork-burst",
+            "serialForkId": "fork-serial"
+          },
+          "serialTwin": {
+            "before": {
+              "witness": "w-s-before",
+              "seq": 21,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":20}",
+              "sentOrder": 42,
+              "doneOrder": 43
+            },
+            "mutations": [
+              {
+                "witness": "w-s-m0",
+                "seq": 22,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 44,
+                "doneOrder": 45,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-s-m1",
+                "seq": 23,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 46,
+                "doneOrder": 47,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-s-m2",
+                "seq": 24,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 409,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":\"exhausted\"}",
+                "sentOrder": 48,
+                "doneOrder": 49,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              }
+            ],
+            "after": {
+              "witness": "w-s-after",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 52,
+              "doneOrder": 53
+            },
+            "afterConfirm": {
+              "witness": "w-s-after-confirm",
+              "seq": 26,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 54,
+              "doneOrder": 55
+            },
+            "binding": {
+              "kind": "own_object",
+              "setup": {
+                "witness": "w-s-setup",
+                "seq": 20,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards",
+                "status": 201,
+                "principal": "admin",
+                "credentialFingerprint": "fp-admin",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"currency\":\"USD\",\"balance\":20}",
+                "sentOrder": 40,
+                "doneOrder": 41,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+              },
+              "token": "card_q7Zk2mXv9T",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "cards",
+                    "pk": "card_q7Zk2mXv9T",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "balance",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "20"
+                        }
+                      },
+                      {
+                        "column": "boosted_until",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-02-04 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "currency",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_q7Zk2mXv9T"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  },
+                  {
+                    "database": 0,
+                    "table": "accounts",
+                    "pk": "acct-1",
+                    "before": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "4"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 09:00:00"
+                        }
+                      }
+                    ],
+                    "after": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "5"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  },
+                  {
+                    "database": 0,
+                    "table": "card_events",
+                    "pk": "31",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "card_id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_q7Zk2mXv9T"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "31"
+                        }
+                      },
+                      {
+                        "column": "kind",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "issued"
+                        }
+                      },
+                      {
+                        "column": "url",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "/cards/card_q7Zk2mXv9T"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  }
+                ]
+              }
+            }
+          },
+          "concurrentBurst": {
+            "before": {
+              "witness": "w-b-before",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            "mutations": [
+              {
+                "witness": "w-b-m0",
+                "seq": 3,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 5,
+                "doneOrder": 9,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-b-m1",
+                "seq": 4,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 6,
+                "doneOrder": 10,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-b-m2",
+                "seq": 5,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 7,
+                "doneOrder": 11,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              }
+            ],
+            "after": {
+              "witness": "w-b-after",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            "afterConfirm": {
+              "witness": "w-b-after-confirm",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            "binding": {
+              "kind": "own_object",
+              "setup": {
+                "witness": "w-b-setup",
+                "seq": 1,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards",
+                "status": 201,
+                "principal": "admin",
+                "credentialFingerprint": "fp-admin",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"currency\":\"USD\",\"balance\":20}",
+                "sentOrder": 1,
+                "doneOrder": 2,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+              },
+              "token": "card_Lw4Rb8Hn3P",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "cards",
+                    "pk": "card_Lw4Rb8Hn3P",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "balance",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "20"
+                        }
+                      },
+                      {
+                        "column": "boosted_until",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-02-04 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "currency",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_Lw4Rb8Hn3P"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  },
+                  {
+                    "database": 0,
+                    "table": "accounts",
+                    "pk": "acct-1",
+                    "before": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "4"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 09:00:00"
+                        }
+                      }
+                    ],
+                    "after": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "5"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  },
+                  {
+                    "database": 0,
+                    "table": "card_events",
+                    "pk": "31",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "card_id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_Lw4Rb8Hn3P"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "31"
+                        }
+                      },
+                      {
+                        "column": "kind",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "issued"
+                        }
+                      },
+                      {
+                        "column": "url",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "/cards/card_Lw4Rb8Hn3P"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  }
+                ]
+              }
+            },
+            "concurrency": 3
+          },
+          "transcript": [
+            {
+              "witness": "w-b-setup",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards",
+              "status": 201,
+              "principal": "admin",
+              "credentialFingerprint": "fp-admin",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"currency\":\"USD\",\"balance\":20}",
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+            },
+            {
+              "witness": "w-b-before",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-b-m0",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 5,
+              "doneOrder": 9,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-m1",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 6,
+              "doneOrder": 10,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-m2",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 11,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-after",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-b-after-confirm",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            {
+              "witness": "w-s-setup",
+              "seq": 20,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards",
+              "status": 201,
+              "principal": "admin",
+              "credentialFingerprint": "fp-admin",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"currency\":\"USD\",\"balance\":20}",
+              "sentOrder": 40,
+              "doneOrder": 41,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+            },
+            {
+              "witness": "w-s-before",
+              "seq": 21,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":20}",
+              "sentOrder": 42,
+              "doneOrder": 43
+            },
+            {
+              "witness": "w-s-m0",
+              "seq": 22,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 44,
+              "doneOrder": 45,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-m1",
+              "seq": 23,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 46,
+              "doneOrder": 47,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-m2",
+              "seq": 24,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 409,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"exhausted\"}",
+              "sentOrder": 48,
+              "doneOrder": 49,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-after",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 52,
+              "doneOrder": 53
+            },
+            {
+              "witness": "w-s-after-confirm",
+              "seq": 26,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 54,
+              "doneOrder": 55
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "neither-card-has-a-boost-window",
+      "side": "tp",
+      "request": {
+        "oracle": "economic_conservation",
+        "input": {
+          "leafPath": "json:$.balance",
+          "zeroInterveningMutations": {
+            "kind": "own_forks",
+            "burstForkId": "fork-burst",
+            "serialForkId": "fork-serial"
+          },
+          "serialTwin": {
+            "before": {
+              "witness": "w-s-before",
+              "seq": 21,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":20}",
+              "sentOrder": 42,
+              "doneOrder": 43
+            },
+            "mutations": [
+              {
+                "witness": "w-s-m0",
+                "seq": 22,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 44,
+                "doneOrder": 45,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-s-m1",
+                "seq": 23,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 46,
+                "doneOrder": 47,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-s-m2",
+                "seq": 24,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_q7Zk2mXv9T/spend",
+                "status": 409,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"error\":\"exhausted\"}",
+                "sentOrder": 48,
+                "doneOrder": 49,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              }
+            ],
+            "after": {
+              "witness": "w-s-after",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 52,
+              "doneOrder": 53
+            },
+            "afterConfirm": {
+              "witness": "w-s-after-confirm",
+              "seq": 26,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 54,
+              "doneOrder": 55
+            },
+            "binding": {
+              "kind": "own_object",
+              "setup": {
+                "witness": "w-s-setup",
+                "seq": 20,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards",
+                "status": 201,
+                "principal": "admin",
+                "credentialFingerprint": "fp-admin",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"currency\":\"USD\",\"balance\":20}",
+                "sentOrder": 40,
+                "doneOrder": 41,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+              },
+              "token": "card_q7Zk2mXv9T",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "cards",
+                    "pk": "card_q7Zk2mXv9T",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "balance",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "20"
+                        }
+                      },
+                      {
+                        "column": "boosted_until",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "null"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "currency",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_q7Zk2mXv9T"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  },
+                  {
+                    "database": 0,
+                    "table": "accounts",
+                    "pk": "acct-1",
+                    "before": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "4"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 09:00:00"
+                        }
+                      }
+                    ],
+                    "after": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "5"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  },
+                  {
+                    "database": 0,
+                    "table": "card_events",
+                    "pk": "31",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "card_id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_q7Zk2mXv9T"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "31"
+                        }
+                      },
+                      {
+                        "column": "kind",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "issued"
+                        }
+                      },
+                      {
+                        "column": "url",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "/cards/card_q7Zk2mXv9T"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  }
+                ]
+              }
+            }
+          },
+          "concurrentBurst": {
+            "before": {
+              "witness": "w-b-before",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            "mutations": [
+              {
+                "witness": "w-b-m0",
+                "seq": 3,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 5,
+                "doneOrder": 9,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-b-m1",
+                "seq": 4,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 6,
+                "doneOrder": 10,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              },
+              {
+                "witness": "w-b-m2",
+                "seq": 5,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+                "status": 200,
+                "principal": "buyer",
+                "credentialFingerprint": "fp-buyer",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"ok\":true}",
+                "sentOrder": 7,
+                "doneOrder": 11,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"amount\":10}"
+              }
+            ],
+            "after": {
+              "witness": "w-b-after",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            "afterConfirm": {
+              "witness": "w-b-after-confirm",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            "binding": {
+              "kind": "own_object",
+              "setup": {
+                "witness": "w-b-setup",
+                "seq": 1,
+                "origin": "https://app.target.test",
+                "method": "POST",
+                "path": "/api/cards",
+                "status": 201,
+                "principal": "admin",
+                "credentialFingerprint": "fp-admin",
+                "responseHeaders": {
+                  "content-type": "application/json"
+                },
+                "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"currency\":\"USD\",\"balance\":20}",
+                "sentOrder": 1,
+                "doneOrder": 2,
+                "requestHeaders": {
+                  "content-type": "application/json"
+                },
+                "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+              },
+              "token": "card_Lw4Rb8Hn3P",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "cards",
+                    "pk": "card_Lw4Rb8Hn3P",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "balance",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "20"
+                        }
+                      },
+                      {
+                        "column": "boosted_until",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "null"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "currency",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_Lw4Rb8Hn3P"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  },
+                  {
+                    "database": 0,
+                    "table": "accounts",
+                    "pk": "acct-1",
+                    "before": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "4"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 09:00:00"
+                        }
+                      }
+                    ],
+                    "after": [
+                      {
+                        "column": "cards",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "5"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "acct-1"
+                        }
+                      },
+                      {
+                        "column": "seen_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  },
+                  {
+                    "database": 0,
+                    "table": "card_events",
+                    "pk": "31",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "card_id",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "card_Lw4Rb8Hn3P"
+                        }
+                      },
+                      {
+                        "column": "id",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "31"
+                        }
+                      },
+                      {
+                        "column": "kind",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "issued"
+                        }
+                      },
+                      {
+                        "column": "url",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "/cards/card_Lw4Rb8Hn3P"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": true
+                  }
+                ]
+              }
+            },
+            "concurrency": 3
+          },
+          "transcript": [
+            {
+              "witness": "w-b-setup",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards",
+              "status": 201,
+              "principal": "admin",
+              "credentialFingerprint": "fp-admin",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"currency\":\"USD\",\"balance\":20}",
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+            },
+            {
+              "witness": "w-b-before",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":20}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-b-m0",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 5,
+              "doneOrder": 9,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-m1",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 6,
+              "doneOrder": 10,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-m2",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_Lw4Rb8Hn3P/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 11,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-b-after",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-b-after-confirm",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_Lw4Rb8Hn3P",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_Lw4Rb8Hn3P\",\"balance\":-10}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            {
+              "witness": "w-s-setup",
+              "seq": 20,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards",
+              "status": 201,
+              "principal": "admin",
+              "credentialFingerprint": "fp-admin",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"currency\":\"USD\",\"balance\":20}",
+              "sentOrder": 40,
+              "doneOrder": 41,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"label\":\"gift\",\"amount\":20}"
+            },
+            {
+              "witness": "w-s-before",
+              "seq": 21,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":20}",
+              "sentOrder": 42,
+              "doneOrder": 43
+            },
+            {
+              "witness": "w-s-m0",
+              "seq": 22,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 44,
+              "doneOrder": 45,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-m1",
+              "seq": 23,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 46,
+              "doneOrder": 47,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-m2",
+              "seq": 24,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/cards/card_q7Zk2mXv9T/spend",
+              "status": 409,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"exhausted\"}",
+              "sentOrder": 48,
+              "doneOrder": 49,
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"amount\":10}"
+            },
+            {
+              "witness": "w-s-after",
+              "seq": 25,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 52,
+              "doneOrder": 53
+            },
+            {
+              "witness": "w-s-after-confirm",
+              "seq": 26,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/cards/card_q7Zk2mXv9T",
+              "status": 200,
+              "principal": "buyer",
+              "credentialFingerprint": "fp-buyer",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\":\"card_q7Zk2mXv9T\",\"balance\":0}",
+              "sentOrder": 54,
+              "doneOrder": 55
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

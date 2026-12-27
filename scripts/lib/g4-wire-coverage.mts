@@ -157,7 +157,7 @@ function settledVerdict(
         kind: 'disclosure',
         probeExchangeId: item.id,
         bearing: { kind: 'principal', mint: 'none' },
-        leafCount: 1,
+        carrier: { kind: 'decoded_leaves', leafCount: 1 },
       },
       bearing: 'wire_only',
     },

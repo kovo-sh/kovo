@@ -1,12 +1,16 @@
 /**
  * The host's one clock over the run's fork checkouts (`layer: engine`). Every checkout attempt is reported once as it
  * settles ({@link ForkCheckoutSettled}), and the latest delivered one's wait is the fork boot latency the stop gate sizes
- * its settle grace by (`runSettleGraceMs`). A checkout served by a warm standby waits next to nothing, so a run whose
- * standbys keep up keeps the fixed grace.
+ * its settle grace by (`runSettleGraceMs`). Waits are kept per entropy grade: a clone resumed in a fraction of a second
+ * says nothing of the full boot Round 2 still has to wait for. A checkout served by a warm standby waits next to nothing,
+ * so a run whose standbys keep up keeps the fixed grace.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
+import type { CheckedOutForkEntropy, ForkNeed } from '../../core/ports/fork-entropy.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
+import type { ForkSurveySettled } from '../../runtime/lab/lab-fork-pg-route.ts'
 import type {
   ForkCheckoutPurpose,
   ProveForkRefusal,
@@ -19,15 +23,18 @@ export type ForkCheckoutSettled = {
   readonly purpose: ForkCheckoutPurpose
   readonly waitMs: number
   /**
-   * Summed over the topology surveys that settled in this checkout's async context (absent: none did): the wait for each
-   * to start, and its run. Surveys may overlap, so the sums are no partition of `waitMs`.
-   * The lab hands a queued checkout its fork from the context of the boot that freed one: that survey is not counted here,
-   * while one of a stock boot this checkout started is, if it settles first.
+   * How much of `waitMs` this checkout's own topology surveys took (absent: none settled): waiting for one to start, and
+   * one running. Overlaps count once, so the two never exceed `waitMs`. {@link surveySplitOf} says which are its own.
    */
   readonly surveyWaitMs?: number
   readonly surveyRunMs?: number
 } & (
-  | ({ readonly outcome: 'delivered' } & Pick<ProveForkUniverse, 'forkId' | 'servedFrom'>)
+  | ({
+      readonly outcome: 'delivered'
+      readonly forkGrade: CheckedOutForkEntropy['kind']
+      /** How long the VM clone took to restore (absent: no VM clone was served under this `forkId`). */
+      readonly restoreMs?: number
+    } & Pick<ProveForkUniverse, 'forkId' | 'servedFrom'>)
   | { readonly outcome: 'refused'; readonly reason: ProveForkRefusal }
   /** It threw; `aborted` when its round or run ended first. */
   | { readonly outcome: 'failed' | 'aborted' }
@@ -35,24 +42,71 @@ export type ForkCheckoutSettled = {
 
 type SurveySplit = Required<Pick<ForkCheckoutSettled, 'surveyWaitMs' | 'surveyRunMs'>>
 
-/** The checkout whose async context a survey settles in, with its split so far. */
-const checkoutSurveys = new AsyncLocalStorage<{ split: SurveySplit | null }>()
+/** The surveys settled so far in one checkout's async context; `null` once the checkout settled. */
+type CheckoutSurveys = { settled: ForkSurveySettled[] | null }
+const checkoutSurveys = new AsyncLocalStorage<CheckoutSurveys>()
 
-// One subscriber for the process: the async context, not the meter, says whose survey it was.
+// One subscriber for the process: the async context, not the meter, says in which checkout a survey settled.
 subscribe('lab.fork.survey_settled', message => {
-  const checkout = checkoutSurveys.getStore()
-  if (checkout === undefined) return
-  const { surveyWaitMs, surveyRunMs } = message as SurveySplit // the channel's one publisher
-  checkout.split = {
-    surveyWaitMs: (checkout.split?.surveyWaitMs ?? 0) + surveyWaitMs,
-    surveyRunMs: (checkout.split?.surveyRunMs ?? 0) + surveyRunMs,
-  }
+  checkoutSurveys.getStore()?.settled?.push(message as ForkSurveySettled) // the channel's one publisher
 })
+
+type VmCloneRestore = { readonly runId: string; readonly restoreMs: number }
+
+/** Restores of served VM clones no checkout took yet, by `forkId`; a clone nobody takes goes with its run. */
+const cloneRestores = new Map<string, VmCloneRestore>()
+
+// A clone may be restored as a standby, long before and outside the context of the checkout it serves.
+subscribe('lab.fork.vm_clone_served', message => {
+  const { forkId, runId, restoreMs } = message as VmCloneRestore & { readonly forkId: string } // its one publisher
+  cloneRestores.set(forkId, { runId, restoreMs })
+})
+
+/** Drop the restores `runId` leaves behind (registered as a run disposer by the composition root). */
+export function disposeRunCloneRestores(runId: string): void {
+  for (const [forkId, restore] of cloneRestores)
+    if (restore.runId === runId) cloneRestores.delete(forkId)
+}
+
+/** The restore time of `forkId`'s clone, handed out once. */
+function takeRestoreMs(forkId: string): Pick<VmCloneRestore, 'restoreMs'> | null {
+  const restore = cloneRestores.get(forkId)
+  if (restore === undefined) return null
+  cloneRestores.delete(forkId)
+  return { restoreMs: restore.restoreMs }
+}
+
+/**
+ * The split of the checkout's own surveys. Its context also holds those of every launch it set off, and only a
+ * `cold_launch` checkout waited for one: the first, as the queue boots for a checkout before it boots stock. Any other
+ * launch is a replacement and counts nothing, nor does any launch of a checkout that got no fork. The lab hands a queued
+ * checkout its fork from the context of the boot that freed one: that re-admission counts there, not here.
+ */
+function surveySplitOf(
+  settled: readonly ForkSurveySettled[],
+  servedFrom: ForkServedFrom | null,
+): SurveySplit | null {
+  const asked = settled.toSorted((a, b) => a.askedAt - b.askedAt)
+  const launches = new Set(asked.flatMap(s => (s.ask === 'launch' ? [s.asker] : [])))
+  if (servedFrom === 'cold_launch') {
+    const [own] = launches
+    if (own !== undefined) launches.delete(own)
+  }
+  const own = asked.filter(s => !launches.has(s.asker))
+  if (own.length === 0) return null
+  let [surveyWaitMs, surveyRunMs, countedTo] = [0, 0, -Infinity]
+  for (const { askedAt, startedAt, endedAt } of own) {
+    surveyWaitMs += Math.max(0, startedAt - Math.max(askedAt, countedTo))
+    surveyRunMs += Math.max(0, endedAt - Math.max(startedAt, countedTo))
+    countedTo = Math.max(countedTo, endedAt)
+  }
+  return { surveyWaitMs, surveyRunMs }
+}
 
 export class ForkBootMeter {
   readonly #runtime: Pick<HostRuntime, 'monotonicNow'>
   readonly #onSettled: (checkout: ForkCheckoutSettled) => void
-  #latestMs: number | null = null
+  readonly #latestMs = new Map<CheckedOutForkEntropy['kind'], number>()
 
   /** `onSettled` must not throw: it runs before the checkout's caller is answered. */
   constructor(
@@ -63,9 +117,9 @@ export class ForkBootMeter {
     this.#onSettled = onSettled
   }
 
-  /** The latest delivered checkout's wait (`null`: no fork was delivered yet). */
+  /** The slowest grade's latest delivered checkout's wait (`null`: no fork was delivered yet). */
   latestMs(): number | null {
-    return this.#latestMs
+    return this.#latestMs.size === 0 ? null : Math.max(...this.#latestMs.values())
   }
 
   /** `universe` with every checkout timed and reported; a refused or thrown one measures no boot. */
@@ -76,26 +130,32 @@ export class ForkBootMeter {
       kind: 'bound',
       port: {
         forkability: signal => port.forkability(signal),
-        fork: async (signal, purpose) => {
+        fork: async <N extends ForkNeed>(
+          signal: AbortSignal,
+          purpose: ForkCheckoutPurpose,
+          need: N,
+        ) => {
           const startedAt = this.#runtime.monotonicNow()
-          const surveys: { split: SurveySplit | null } = { split: null }
-          const waited = () => ({
-            purpose,
-            waitMs: this.#runtime.monotonicNow() - startedAt,
-            ...surveys.split,
-          })
-          let out: Awaited<ReturnType<typeof port.fork>>
+          const surveys: CheckoutSurveys = { settled: [] }
+          const waited = (servedFrom: ForkServedFrom | null) => {
+            const waitMs = this.#runtime.monotonicNow() - startedAt
+            const split = surveySplitOf(surveys.settled ?? [], servedFrom)
+            surveys.settled = null // the launches it set off may outlive it
+            return { purpose, waitMs, ...split }
+          }
+          let out: Awaited<ReturnType<typeof port.fork<N>>>
           try {
-            out = await checkoutSurveys.run(surveys, () => port.fork(signal, purpose))
+            out = await checkoutSurveys.run(surveys, () => port.fork(signal, purpose, need))
           } catch (error) {
-            this.#onSettled({ ...waited(), outcome: signal.aborted ? 'aborted' : 'failed' })
+            this.#onSettled({ ...waited(null), outcome: signal.aborted ? 'aborted' : 'failed' })
             throw error
           }
-          const wait = waited()
+          const wait = waited(out.kind === 'forked' ? out.fork.servedFrom : null)
           if (out.kind === 'forked') {
-            this.#latestMs = wait.waitMs
-            const { forkId, servedFrom } = out.fork
-            this.#onSettled({ ...wait, outcome: 'delivered', forkId, servedFrom })
+            const { forkId, servedFrom, entropy } = out.fork
+            this.#latestMs.set(entropy.kind, wait.waitMs)
+            const grade = { forkGrade: entropy.kind, ...takeRestoreMs(forkId) }
+            this.#onSettled({ ...wait, outcome: 'delivered', forkId, servedFrom, ...grade })
           } else this.#onSettled({ ...wait, outcome: 'refused', reason: out.reason })
           return out
         },

@@ -33,7 +33,7 @@ import {
   settlementOracleName,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { createSeamScanRuntime, type SeamScanRuntimeOptions } from './helpers/seam-scan-runtime.ts'
 
@@ -119,7 +119,7 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
   return {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_lkdw0b${String(++n).padStart(8, '0')}` as const
       const server = await listen(t, app())
       const container = `kovo-lab-fork-${forkId}` as const
@@ -134,7 +134,7 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
         ] as const,
       }
       return { kind: 'forked', fork: pooledFork(fork, server.close) }
-    },
+    }),
   }
 }
 

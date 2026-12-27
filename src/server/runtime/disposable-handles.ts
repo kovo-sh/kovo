@@ -102,13 +102,21 @@ export type DisposableStreamListener =
   | { readonly kind: 'tcp'; readonly port: number; close(): Promise<void> }
   | { readonly kind: 'unix'; readonly socketPath: string; close(): Promise<void> }
 
+export type ListenDisposableStreamOptions = (
+  | ListenDisposableOptions
+  | ListenDisposableUnixOptions
+) & {
+  /** `true`: a peer that ended its side can still be written to, and `onConnection` ends the stream (default `false`). */
+  readonly allowHalfOpen?: boolean
+}
+
 /** Bind a raw stream server (TCP on `host`/`port`, or a Unix `socketPath`); `onConnection` owns each stream. */
 export async function listenDisposableStream(
   host: TeardownHost,
   onConnection: (socket: Socket) => void,
-  opts: ListenDisposableOptions | ListenDisposableUnixOptions,
+  opts: ListenDisposableStreamOptions,
 ): Promise<DisposableStreamListener> {
-  const server = createStreamServer(onConnection)
+  const server = createStreamServer({ allowHalfOpen: opts.allowHalfOpen ?? false }, onConnection)
   const deadlineMs = opts.closeDeadlineMs ?? LISTENER_CLOSE_DEADLINE_MS
   const sockets = new Set<Socket>()
   server.on('connection', (socket: Socket) => {

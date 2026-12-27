@@ -225,8 +225,8 @@ function runPlacedSession(
 /**
  * One reviewer session + both post-review gates; returns null when all pass, else `{ detail, rejection }` where
  * `rejection` is the structured counterexample excerpt (null for every other failure).
- * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates, and again after
- * a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
+ * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates, and again after a
+ * fix-up session or a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
  * `promptOf(model)` briefs the active reviewer; an unplaceable spillover pin re-runs the pass on the next AgY node
  * that admits it, else once on unpinned Opus. `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
  * a delta pass returns `{ escalate }` (never a pass) on the reviewer's ESCALATE_FULL_REVIEW or a red delta-chain gate.
@@ -308,12 +308,16 @@ function runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshH
   // Post-review fast guard on the reviewer's own commits (+ one bounded fix-up session), before host bookkeeping.
   const post = before && head() !== before ? postReviewGuard(job, passDeps, headMoved) : null
   if (post) return failed(post)
+  // A green guard and an already-reviewed verdict attest nothing new: a commit landed meanwhile was never audited.
+  if (head() !== passDeps.attestedHead) return failed('branch moved after the reviewer attestation')
   if (verdict.kind === 'verdict') {
     const hostFailure = hostReviewCommit(job, verdict.verdict, fixesTrailers, passDeps, headMoved)
     if (hostFailure) return failed(hostFailure)
   }
-  // The audited head, read ONCE and recorded as `to`: a later commit fails closed, never folded in (QA-A0D3863D2).
-  const reviewed = head()
+  // The audited head is the one `headMoved` last attested, never a fresh read of the branch: any later commit fails
+  // closed here or after the gates, never folded in (QA-A0D3863D2).
+  const reviewed = passDeps.attestedHead
+  if (head() !== reviewed) return failed('branch moved after the reviewer attestation')
   if (freshHead && (!reviewed || reviewed === before))
     return failed('fresh reviewer made no new review commit')
   const delta =
@@ -328,7 +332,8 @@ function runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshH
   if (head() !== reviewed) return failed('branch moved during the review gates')
   // Host custody: the landing gate's reviewer/worker split anchors on this range, never on commit trailers.
   recordReviewerSession(env, delta ?? { branch: job.branch, from: before, to: reviewed }, say)
-  passDeps.reviewedSession = { range: `${before ?? '?'}..${reviewed}`, ms: Date.now() - startedAt }
+  const range = `${before ?? '?'}..${reviewed}`
+  passDeps.reviewedSession = { head: reviewed, range, ms: Date.now() - startedAt }
   passDeps.memoPass = delta
     ? {
         pass: 'delta',
@@ -360,7 +365,9 @@ function postReviewGuard(job, passDeps, headMoved) {
         reviewer,
       },
     )
-    return rev.status === 0 ? headMoved() : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
+    return rev.status === 0
+      ? headMoved(passDeps.attestedHead)
+      : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
   }
   // Placed like the pre-review guard: a pool remote when `local` is disabled, never the devbox (fleet CPU).
   const check = () =>
@@ -373,7 +380,7 @@ function hostReviewCommit(
   job,
   verdict,
   fixesTrailers,
-  { say, spawnSync, opts, reviewer },
+  { say, spawnSync, opts, reviewer, attestedHead },
   headMoved,
 ) {
   const outcome = commitReviewVerdict({
@@ -398,7 +405,7 @@ function hostReviewCommit(
   say(
     `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)} closes=${closes}`,
   )
-  const moved = headMoved()
+  const moved = headMoved(attestedHead)
   return moved ? `host review commit failed attestation: ${moved}` : null
 }
 
@@ -539,6 +546,7 @@ function reviewChain(job, deps) {
     reviewer: null,
     memoPass: { pass: 'full' },
     reviewedSession: null,
+    attestedHead: null, // the head `headMoved` last accepted: the only head a pass may record
   }
   const reviewerOf = () => {
     passDeps.reviewer ??= selectKernelReviewer(job.reviewModel)
@@ -548,12 +556,17 @@ function reviewChain(job, deps) {
   const overlap = Boolean(job.autoMerge && job.kernelLane)
   let from = overlap ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
   let head = null
-  const headMoved = () => {
-    head = from ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
-    if (from && !head) return `cannot resolve ${job.branch}`
-    return from && head
-      ? reviewerHeadMoveProblem(repoRoot, from, head, spawnSync, reviewerOf().model)
+  // `since` = the head already attested in this pass: an unbound chain (`from` null) attests the commits after it.
+  const headMoved = (since = null) => {
+    const at = branchHeadSha(repoRoot, job.branch, spawnSync)
+    head = from ? at : null
+    const start = from ?? since
+    if (start && !at) return `cannot resolve ${job.branch}`
+    const problem = start
+      ? reviewerHeadMoveProblem(repoRoot, start, at, spawnSync, reviewerOf().model)
       : null
+    if (!problem) passDeps.attestedHead = at
+    return problem
   }
   const fixesOf = () => branchFixesTrailers(repoRoot, job.branch, { spawnSync })
   const noFixes = `cannot read Fixes trailers on ${KERNEL_REVIEW_BASE}..${job.branch}`
@@ -697,6 +710,7 @@ function reviewChain(job, deps) {
     const second = reviewPass(coverageGap, pass, counterexampleRepair ? revised.head : null)
     return second ? `fresh re-review after auto-revise: ${second.detail}` : null
   }
+  const memoHead = branchHeadSha(repoRoot, job.branch, spawnSync)
   const memoHit = kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts })
   if (!memoHit) {
     const failure = review()
@@ -716,10 +730,13 @@ function reviewChain(job, deps) {
       return fail(
         `${KERNEL_REVIEW_COVERAGE_GAP} missing=${still.missing.join(',')} after the follow-up review: ${still.note}`,
       )
-  } else if (memoHit) return { ok: true, kernelFiles }
+  }
+  // The pass covers exactly the head a reviewer (or the memo) covered: a commit landed since then fails closed.
+  const reviewed = passDeps.reviewedSession?.head ?? memoHead
+  if (!reviewed || branchHeadSha(repoRoot, job.branch, spawnSync) !== reviewed)
+    return fail('branch moved before train parity completed')
+  if (memoHit && !gap) return { ok: true, kernelFiles }
   if (counterexampleRepair) {
-    if (branchHeadSha(repoRoot, job.branch, spawnSync) !== head)
-      return fail('branch moved before train parity completed')
     job.kernelReviewCounterexampleRepairHead = from
     repairEvent('PASS', ` head=${head.slice(0, 12)}`)
   }
@@ -735,7 +752,14 @@ function reviewChain(job, deps) {
           reviewMs: session.ms,
         }
       : { kind: 'unattested' }
-  const memo = recordKernelReviewPass(memoCtx, undefined, undefined, passDeps.memoPass, attest)
+  const memo = recordKernelReviewPass(
+    memoCtx,
+    reviewed,
+    undefined,
+    undefined,
+    passDeps.memoPass,
+    attest,
+  )
   const hashNote =
     memo.kind === 'recorded' && (memo.hash.ok ? memo.hash.hash : `none (${memo.hash.reason})`)
   say(

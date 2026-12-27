@@ -208,6 +208,9 @@ const FROZEN: Record<string, FrozenSurface> = {
         'interface LabExternalEndpoints { oidc: LabExternalEndpoint; smtp: LabExternalEndpoint; http: LabExternalEndpoint; }',
       LabExternalListenerFaults:
         'type LabExternalListenerFaults = Record<keyof LabExternalEndpoints, { count: number; lastMessage: string | null; }>;',
+      LabExtCloneScope:
+        'interface LabExtCloneScope { readonly clone: VmCloneListener; readonly smtp: MockSmtpInbox; ' +
+        'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; close(): Promise<void>; }',
       LabExternalServicesHost:
         'class LabExternalServicesHost { readonly oidc: MockOidcProvider; readonly smtp: MockSmtpInbox; ' +
         'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; ' +
@@ -217,6 +220,8 @@ const FROZEN: Record<string, FrozenSurface> = {
         'static async load(runtime: LabExternalHostRuntime): Promise<LabExternalServicesHost>; ' +
         'applySignIn(config: LabIdpConfig | null): void; persistOnChange(onError: (err: unknown) => void): void; disown(): void; ' +
         'faults(): LabExternalListenerFaults; async start(): Promise<LabExternalEndpoints>; ' +
+        'async openCloneScope(clone: VmCloneListener, ' +
+        'sockets: Readonly<Record<keyof LabExternalEndpoints, string>>): Promise<LabExtCloneScope>; ' +
         'async persist(): Promise<void>; ' +
         'get captureBudgetBytes(): number; async close(): Promise<void>; }',
     },

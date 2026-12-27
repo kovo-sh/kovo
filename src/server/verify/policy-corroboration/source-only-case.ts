@@ -168,8 +168,7 @@ export function projectSourceCase(
       const system = sourceReviewerSystemPromptOf(scope, 'source_claim')
       return { system, caseFile, priorBodies: [], review: { kind: 'source_claim', operation } }
     }
-    case 'kernel_reject':
-    case 'explore_wire': {
+    case 'kernel_reject': {
       const doc = defenseCaseDocOf({
         lead: origin.caseLead,
         snapshot: origin.snapshot,

@@ -67,7 +67,6 @@ function orchestrator(f: Facts) {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => f.activeChildren ?? 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => f.proves ?? { authz: 2, nonAuthz: 1 },
@@ -121,7 +120,7 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
       activeChildren: 2,
     })
     const expected =
-      'left=$1.50 (75%) / 500s active_children=2 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
+      'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
       'confirmed=3 (authz=1 non_authz=2) refused_writes=3 anchored_dirs=1/2 ' +
       'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) ' +
       'declared_spec_ops=0'
@@ -152,7 +151,7 @@ describe('C49 6A (b) / C87 M2: raw open-work facts ride the footer and the spill
     const footer = h.root.hostFacts()
     assert.match(
       footer,
-      / active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) .* refused_writes=12 /,
+      / active_children=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) .* refused_writes=12 /,
     )
     assert.doesNotMatch(footer, EXIT_NUDGE)
     const spilled = await acceptAndSpill(h)
@@ -361,10 +360,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     )
     // The session's first footer is full; the next carries only changed facts (DJ-BL5 delta footer).
     const first = appended(seen, 1)
-    assert.match(
-      first,
-      / active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=1 /,
-    )
+    assert.match(first, / active_children=0 idle_worker_slots=0 max_children=0 proves_run=1 /)
     assert.match(first, / route_ledger=13d\/0s unsent_operations=13 /)
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)

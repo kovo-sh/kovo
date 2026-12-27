@@ -302,7 +302,17 @@ const AUTOMATED_WRITERS: Readonly<Record<string, (path: string) => string | Prom
     ),
   // A legacy first brief: written before the generated line existed.
   buildWidenedP0Brief: path =>
-    buildWidenedP0Brief(leased(['scripts/widget.mts']), { id: 'pmr-abc123', added: [path] }).text,
+    buildWidenedP0Brief(leased(['scripts/widget.mts']), {
+      id: 'pmr-abc123',
+      added: [path],
+      start: { kind: 'main' },
+    }).text,
+  'buildWidenedP0Brief on committed work': path =>
+    buildWidenedP0Brief(leased(['scripts/widget.mts']), {
+      id: 'pmr-abc123',
+      added: [path],
+      start: { kind: 'first-attempt', tip: 'a'.repeat(40) },
+    }).text,
 }
 
 describe('automated repair / retry / greening / babysitter brief writers', () => {
@@ -332,7 +342,11 @@ describe('automated repair / retry / greening / babysitter brief writers', () =>
 
   test('a widened retry of a brief that already carries the line does not repeat it', () => {
     const first = leased([ENGINE], '', generated)
-    const { text } = buildWidenedP0Brief(first, { id: 'pmr-abc123', added: [ENGINE] })
+    const { text } = buildWidenedP0Brief(first, {
+      id: 'pmr-abc123',
+      added: [ENGINE],
+      start: { kind: 'main' },
+    })
     assert.equal(text.split(generated).length, 2)
   })
 })

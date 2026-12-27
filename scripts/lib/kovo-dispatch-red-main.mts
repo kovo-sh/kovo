@@ -11,7 +11,7 @@
  * (tests/red-main-verdict-single-primitive.test.ts also fails any script that pattern-matches red-main text).
  * `runAutoRepair` also re-checks the lock before every attempt: while it is held the row is returned untouched
  * (still `merge-failed`, so it stays repairable once main is green) and `AUTO_REPAIR_DEFERRED_RED_MAIN` is logged with
- * its real trigger: the held lock, or the local main-alone probe (kovo-dispatch-dag.mjs `mainRedOnItsOwn`).
+ * its real trigger: the held lock, or the local main-alone probe (kovo-dispatch-dag-repair.mts `mainRedOnItsOwn`).
  * A host-dependency gap (pre-enqueue-host-deps.mts `host-deps`) is neither: `recordHostDepsMissing` ledgers it once
  * as HOST_DEPS_MISSING (`merge-queue-daemon.mjs --status` dispatch_rejections) and nothing defers on it.
  *
@@ -148,7 +148,7 @@ export function hostFaultPreEnqueueReason(reason: PreEnqueueFailReason): boolean
   return LOCK_SCOPE[reason] === 'host'
 }
 
-/** The main-alone verdict (kovo-dispatch-dag.mjs `mainRedOnItsOwn`): red / fault trigger, green, or a host-deps gap. */
+/** The main-alone verdict (kovo-dispatch-dag-repair.mts `mainRedOnItsOwn`): red / fault trigger, green, or a host-deps gap. */
 type MainAlone = 'probe' | 'fault' | false | typeof HOST_DEPS_REASON
 /** One bounce's red-main hold: a deferral trigger, a host-deps stop, or false (repair now). */
 export type RedMainHold = RedMainTrigger | false | typeof HOST_DEPS_REASON

@@ -89,36 +89,6 @@ async function holding(
   return held
 }
 
-test('idle explore forks make room for waiting checkouts: no deadlock, no memory overrun', async t => {
-  const reclaimed = counted(t, 'lab.fork.idle_reclaimed')
-  const h = scriptedForkPool(t, { hostBytes: 4 * GIB })
-  const idle = new Set<LabForkUniverse>()
-  for (const fork of await holding(h, 4)) {
-    idle.add(fork)
-    fork.markReclaimable(() => idle.delete(fork))
-  }
-  const checkouts = Array.from({ length: 4 }, () => h.fork())
-  await h.bootAll()
-  for (const outcome of await Promise.all(checkouts)) forkOf(outcome)
-  assert.deepEqual([idle.size, reclaimed(), h.running.size], [0, 4, 4])
-  assert.equal(h.sim.leastFreeBytes, 0)
-})
-
-test('a fork back in use is never reclaimed, whether its offer was taken back or refused', async t => {
-  const h = scriptedForkPool(t, { hostBytes: 2 * GIB })
-  const [resumed, busy] = await holding(h, 2)
-  resumed!.markReclaimable(() => assert.fail('the offer was taken back'))()
-  let asked = 0
-  busy!.markReclaimable(() => (asked++, false))
-  const checkout = h.fork()
-  await settle()
-  assert.equal(asked, 1)
-  assert.equal(h.booting.size, 1, 'nothing left to wait for: it boots alone')
-  await h.bootAll()
-  forkOf(await checkout)
-  assert.ok(!resumed!.lifetime.signal.aborted && !busy!.lifetime.signal.aborted)
-})
-
 test('a fork being reaped is not charged: its memory is already back', async t => {
   const h = scriptedForkPool(t, { hostBytes: GIB })
   const [held] = await holding(h, 1)

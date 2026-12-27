@@ -22,9 +22,10 @@
  * The pin file is resolved from this module's realpath, so a checkout that symlinks `scripts/` still reads its
  * owning repo's pin.
  */
+import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const NODE_RUNTIME_MISMATCH = 'NODE_RUNTIME_MISMATCH'
@@ -146,6 +147,63 @@ export function resolveWorkerNodeBin(
     line:
       `${NODE_RUNTIME_MISMATCH} running=${runtime.version} pinned=v${pin} node=${runtime.execPath}: ` +
       `no pinned mise install at ${install}; remediation: mise install node@${pin}`,
+  }
+}
+
+/**
+ * The PATH a worker child gets: `binDir` first, then the inherited PATH minus mise's command-wrapper dir. A command
+ * the worker starts through a wrapper would run under a PATH mise rebuilt, with the system dirs before the pin.
+ */
+export function workerPath(binDir: string, env: Record<string, string | undefined>): string {
+  const wrappers = join(miseDataDir(env), 'command-wrappers', 'bin')
+  const inherited = (env.PATH ?? '').split(delimiter).filter(d => d && resolve(d) !== wrappers)
+  return [binDir, ...inherited].join(delimiter)
+}
+
+/** The command that starts a worker CLI without mise in between, or why there is none. */
+export type WorkerLauncher = { kind: 'direct'; bin: string } | { kind: 'unresolved'; line: string }
+
+const isExecutable = (path: string): boolean => {
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false // absent or not executable: not a launch candidate
+  }
+}
+
+/**
+ * Resolve a worker CLI (`claude`, `codex`, `opencode`; a path or a bare PATH name) past mise. A mise command wrapper
+ * and a mise shim are both links to the mise binary, which rebuilds PATH before it execs the tool and can put the
+ * system dirs ahead of the pinned Node. Such a launcher becomes the binary `mise which` names (the same install mise
+ * would exec); when mise names none it is `unresolved`, never started through mise. Any other command is unchanged.
+ */
+export function resolveWorkerLauncher(
+  bin: string,
+  env: Record<string, string | undefined>,
+): WorkerLauncher {
+  const candidates = bin.includes('/')
+    ? [bin]
+    : (env.PATH ?? '')
+        .split(delimiter)
+        .filter(Boolean)
+        .map(d => join(d, bin))
+  const launcher = candidates.find(isExecutable)
+  if (launcher === undefined) return { kind: 'direct', bin } // the spawn itself reports the missing command
+  const mise = realpathSync(launcher)
+  if (basename(mise) !== 'mise') return { kind: 'direct', bin }
+  const tool = basename(bin)
+  const which = spawnSync(mise, ['which', tool], { env, encoding: 'utf8' })
+  const real = which.status === 0 ? which.stdout.trim() : ''
+  if (real && isExecutable(real) && basename(realpathSync(real)) !== 'mise')
+    return { kind: 'direct', bin: real }
+  const why =
+    which.error?.message ?? (which.stderr.trim().split('\n').at(-1) || `exit ${which.status}`)
+  return {
+    kind: 'unresolved',
+    line:
+      `${NODE_RUNTIME_MISMATCH} launcher=${launcher}: mise would rebuild the worker's PATH and \`mise which ${tool}\` ` +
+      `names no real binary (${why}); remediation: mise install ${tool}`,
   }
 }
 

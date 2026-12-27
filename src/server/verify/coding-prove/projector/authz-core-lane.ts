@@ -5,14 +5,20 @@
  * controls the core reads on the wire, and its settlement is what stands wherever the core decides nothing:
  *  - the core confirms: that witnessed verdict settles the round;
  *  - the effect is real but the wire proves no policy: the round is `effect_policy_open`, and names what is missing. It is
- *    never a confirmation, whatever the preparation's settlement said; the round's lead stays open for the Tier 2 review;
+ *    never a confirmation, whatever the preparation's settlement said; the round's lead stays open for the Tier 2 review.
+ *    One settlement is no reading of the probe's own policy: the refused-then-done kernel confirms another operation of
+ *    the round, which the wire refused and which landed anyway, so that confirmation stands;
  *  - the round is unjudged (a read that may disprove its claim got no answer), or retargets to a fresh peer proof: no core
  *    reads it;
  *  - the core refuses, the round is no claim of it, or its universe is unattested: the settlement stands verbatim.
  */
 import { EFFECT_POLICY_OPEN } from '../../../core/ports/reject-reason-codes.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
-import type { BoundKernel, WitnessedAuthzOutcome } from '../../../kernel/index.ts'
+import type {
+  BoundKernel,
+  RefusedThenDoneVerdict,
+  WitnessedAuthzOutcome,
+} from '../../../kernel/index.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   captureAuthzEffectSnapshot,
@@ -97,6 +103,11 @@ function readingOf(
   }
 }
 
+const REFUSED_THEN_DONE: RefusedThenDoneVerdict['oracleId'] = 'same_tenant_refused_then_done'
+/** Whether `standing` is the refused-then-done kernel's own confirmation (its receipt carries that verdict's oracle). */
+const provesRefusedWrite = ({ confirmed, receipt }: RoundExecutionResult): boolean =>
+  confirmed && receipt?.['oracle'] === REFUSED_THEN_DONE
+
 const policyOpen = (
   standing: RoundExecutionResult,
   family: AuthzCoreFamily,
@@ -131,6 +142,11 @@ export function settleOnAuthzCore(
   const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
   const reading = readingOf(core, round, family, priorRun)
   const opened = (reason: PolicyOpenReason): RoundExecutionResult => {
+    // The open policy is the served probe's; the refused write that landed is proved on the wire without it.
+    if (provesRefusedWrite(standing)) {
+      count('refused_then_done_stands')
+      return keep()
+    }
     const named = openReasonOf(round, reason)
     count(`${EFFECT_POLICY_OPEN}.${named}`)
     if (!standing.confirmed) return buffer.relay(keep(), was => policyOpen(was, family, named))

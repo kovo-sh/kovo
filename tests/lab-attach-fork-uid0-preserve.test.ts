@@ -18,13 +18,13 @@ import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -112,8 +112,10 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     fsSentinelFor: () => undefined,
     env: {},
   }
-  const router = new AttachLabForks(deps)
-  const outcome = await router.portFor('run-user', ORIGIN).fork(AbortSignal.timeout(4_000))
+  const router = hostAttachForks(deps)
+  const outcome = await router
+    .portFor('run-user', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   await router.disposeRun('run-user')
   const run = calls.find(
     a => a[0] === 'run' && flagValues(a, '--name').some(n => n.startsWith('kovo-lab-fork-')),

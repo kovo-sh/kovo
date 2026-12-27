@@ -31,7 +31,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
 import {
   activeDialOf,
   roundUniverseUseOf,
@@ -50,7 +50,7 @@ function harness(round: 0 | 1 = 1) {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${String(forks.length + 1).padStart(16, '0')}`
       forks.push(forkId)
       const connection = {
@@ -68,7 +68,7 @@ function harness(round: 0 | 1 = 1) {
           async () => {},
         ),
       }
-    },
+    }),
   }
   // Every send answers a page carrying an anti-forgery meta pair (the warm-up arms on the first one).
   const send: CodingProveHostOptions['send'] = async (_persona, req) => {
@@ -123,6 +123,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
         loopbackOrigin: FORK_ORIGIN,
         canonicalOrigin: ORIGIN,
         s0Epoch,
+        templateId: null,
       })
     }
   })
@@ -190,6 +191,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       loopbackOrigin: FORK_ORIGIN,
       canonicalOrigin: ORIGIN,
       s0Epoch: null,
+      templateId: null,
     }
     assert.ok(brokerForkDialOf({ origin: ORIGIN, forkDial }))
     assert.throws(() => brokerForkDialOf({ origin: SECOND, forkDial }), /canonical target origin/)

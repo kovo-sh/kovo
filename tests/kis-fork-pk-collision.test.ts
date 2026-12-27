@@ -41,7 +41,7 @@ import {
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { provePriorRunGrants } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
 
 type Twin = 'clean' | 'vulnerable'
 
@@ -158,7 +158,7 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
       universes.set(forkId, s0Clone())
       forks.checkedOut.push(forkId)
@@ -167,7 +167,7 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
         forks.disposed.push(forkId)
       }
       return { kind: 'forked', fork: forkUniverseOf(forkId, dispose) }
-    },
+    }),
   }
   const sent: SentHop[] = []
   let seq = 0

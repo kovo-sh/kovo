@@ -170,6 +170,7 @@ test('the review pass briefs each case with the prompt of its own evidence', asy
     random: { kind: 'seeded', seed: 7 },
     secrets: [],
     lanes: 1,
+    onProviderStrain: () => () => undefined,
     signal: new AbortController().signal,
   })
   assert.equal(briefs.size, 3, JSON.stringify([...briefs.keys()]))

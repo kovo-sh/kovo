@@ -70,7 +70,6 @@ function fixture(blocked: string) {
     KOVO_POOL_EVENTS_PATH: join(dir, 'pool-events.jsonl'),
     KOVO_COMPUTE_POOL: JSON.stringify([{ name: NODE, host: NODE }]),
     KOVO_POOL_OFF: '',
-    CI: '',
   })
   const mark = join(dir, 'started')
   const jobs = join(dir, 'jobs.json')

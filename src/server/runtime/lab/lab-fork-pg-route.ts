@@ -119,7 +119,7 @@ export async function freezeClonedForkServers(
     for (const { adapter, identities } of servers.values()) {
       const [live] = identities
       if (live === undefined) continue
-      const spec = await inspectClonedServerSpec(adapter, io.exec, { ...input, live })
+      const spec = await inspectClonedServerSpec(adapter, io.live.exec, { ...input, live })
       frozen.push(await freezeServerS0(adapter, io, { runId, spec, identities, signal }))
     }
   } catch (err) {
@@ -200,7 +200,7 @@ export interface IsolatedForkInput {
  * refusal then says nothing standing about the target. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
  */
 async function surveyForkIsolation(
-  io: Pick<ForkIo, 'exec'>,
+  io: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
 ): Promise<ForkIsolationSurvey> {
   const reach = await liveMountRefusal(io, input)
@@ -208,8 +208,8 @@ async function surveyForkIsolation(
   let here: PgForkPeerAttestation
   let elsewhere: Awaited<ReturnType<typeof refusedOtherNetworkPeers>>
   try {
-    here = await attestPgForkPeers(io.exec, input)
-    elsewhere = await refusedOtherNetworkPeers(io.exec, input)
+    here = await attestPgForkPeers(io.live.exec, input)
+    elsewhere = await refusedOtherNetworkPeers(io.live.exec, input)
   } catch (err) {
     input.signal.throwIfAborted()
     return unsettled('fork_peers_unattested', err instanceof Error ? err.message : String(err))
@@ -228,7 +228,20 @@ async function surveyForkIsolation(
 /** What one survey reads, but the engine it asks and the mount cache it fills. */
 type SurveyScope = Omit<IsolatedForkInput, 'signal' | 'mountCache'>
 
-/** One caller's share of a survey: `surveyWaitMs` until it started, `surveyRunMs` from there to its end (or the caller's). */
+/** Why a caller asked for a survey: a launch's first admission, a re-admission, or the target's `S_0` reading. */
+type SurveyAsk = 'launch' | 'readmission' | 'attestation'
+
+/** One caller's share of one survey, published as it stops waiting for it (`performance.now()` readings, telemetry only). */
+export interface ForkSurveySettled {
+  readonly runId: string
+  readonly ask: SurveyAsk
+  /** Who asked: every survey of one launch carries that launch's signal, a hand-over's re-admission one of its own. */
+  readonly asker: AbortSignal
+  readonly askedAt: number
+  readonly startedAt: number
+  /** The survey's end, or the caller's when it left first. */
+  readonly endedAt: number
+}
 const surveySettled = channel('lab.fork.survey_settled')
 
 /** One survey and the callers still waiting for it; it is aborted once none is. */
@@ -243,7 +256,7 @@ interface SharedSurvey {
 
 /** The surveys of one scope: at most one runs, and at most one more is due once it ends. */
 interface SurveyLane {
-  readonly exec: ForkIo['exec']
+  readonly exec: ForkIo['live']['exec']
   readonly mountCache: LabForkMountCache
   readonly scope: SurveyScope
   running: SharedSurvey | null
@@ -253,7 +266,7 @@ interface SurveyLane {
 /** The lanes with a survey running or due, by the coordinator's mount cache; an idle lane is dropped. */
 const SURVEY_LANES = new WeakMap<LabForkMountCache, Set<SurveyLane>>()
 
-function surveyLaneOf(exec: ForkIo['exec'], input: IsolatedForkInput): SurveyLane {
+function surveyLaneOf(exec: ForkIo['live']['exec'], input: IsolatedForkInput): SurveyLane {
   const { signal: _, mountCache, ...scope } = input
   const lanes = SURVEY_LANES.get(mountCache) ?? new Set<SurveyLane>()
   SURVEY_LANES.set(mountCache, lanes)
@@ -271,7 +284,8 @@ function startDueSurvey(lane: SurveyLane): void {
   lane.running = survey
   lane.next = null
   survey.startedAt = performance.now()
-  void surveyForkIsolation({ exec }, { ...scope, mountCache, signal: survey.abort.signal })
+  const live = { endpoint: { kind: 'host' }, exec } as const
+  void surveyForkIsolation({ live }, { ...scope, mountCache, signal: survey.abort.signal })
     .finally(() => {
       survey.endedAt = performance.now()
     })
@@ -293,10 +307,11 @@ function leaveLane(lane: SurveyLane, survey: SharedSurvey): void {
  * aborts rejects at once; the survey goes on for the others and is aborted only when nobody waits for it.
  */
 async function nextForkSurvey(
-  { exec }: Pick<ForkIo, 'exec'>,
+  { live: { exec } }: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
+  ask: SurveyAsk,
 ): Promise<ForkIsolationSurvey> {
-  const { signal } = input
+  const { runId, signal } = input
   signal.throwIfAborted()
   const askedAt = performance.now()
   const lane = surveyLaneOf(exec, input)
@@ -322,21 +337,26 @@ async function nextForkSurvey(
   } finally {
     signal.removeEventListener('abort', leave)
     const { startedAt, endedAt } = survey
-    if (startedAt !== null)
-      surveySettled.publish({
-        runId: input.runId,
-        surveyWaitMs: startedAt - askedAt,
-        surveyRunMs: (endedAt ?? performance.now()) - startedAt,
-      })
+    if (startedAt !== null) {
+      const share = { askedAt, startedAt, endedAt: endedAt ?? performance.now() }
+      const record: ForkSurveySettled = { runId, ask, asker: signal, ...share }
+      surveySettled.publish(record)
+    }
   }
 }
 
 /** Whether an isolated fork of `primary` may launch now ({@link surveyForkIsolation}). */
-export async function admitIsolatedFork(
+export const admitIsolatedFork = (
   io: ForkIo,
   input: IsolatedForkInput,
+): Promise<IsolatedForkAdmission> => admission(io, input, 'launch')
+
+async function admission(
+  io: ForkIo,
+  input: IsolatedForkInput,
+  ask: SurveyAsk,
 ): Promise<IsolatedForkAdmission> {
-  const survey = await nextForkSurvey(io, input)
+  const survey = await nextForkSurvey(io, input, ask)
   if (survey.kind === 'admitted') return survey
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
   const finding =
@@ -348,10 +368,10 @@ export async function admitIsolatedFork(
 
 /** The same admission as an `S_0` finding: a standing refusal carries the containers that prove it. */
 export async function findForkIsolation(
-  io: Pick<ForkIo, 'exec'>,
+  io: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
 ): Promise<S0Finding> {
-  const survey = await nextForkSurvey(io, input)
+  const survey = await nextForkSurvey(io, input, 'attestation')
   switch (survey.kind) {
     case 'admitted':
       return { kind: 'forkable' }
@@ -365,10 +385,10 @@ export async function findForkIsolation(
 }
 
 const settleRefusal = (
-  io: Pick<ForkIo, 'exec'>,
+  io: Pick<ForkIo, 'live'>,
   { runId, primary, signal }: IsolatedForkInput,
   refusal: StandingRefusal,
-): Promise<RefusedFinding> => standingOnPrimary(io.exec, { runId, primary, refusal, signal })
+): Promise<RefusedFinding> => standingOnPrimary(io.live.exec, { runId, primary, refusal, signal })
 
 /** Whether an admitted fork still holds: the same admission, with exactly the peers its bridge already carries. */
 export type ForkReadmission =
@@ -384,7 +404,7 @@ export async function readmitIsolatedFork(
   input: IsolatedForkInput,
   peers: readonly PgForkBridgePeer[],
 ): Promise<ForkReadmission> {
-  const again = await admitIsolatedFork(io, input)
+  const again = await admission(io, input, 'readmission')
   if (again.kind === 'unavailable') return forkRefusal(checkoutFaultOf(again.reason), again.detail)
   return isDeepStrictEqual(again.peers, peers)
     ? { kind: 'admitted' }
@@ -418,7 +438,7 @@ export const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
  * runs decides what the refusal proves, so such a refusal is surveyed again with every container inspected.
  */
 async function liveMountRefusal(
-  io: Pick<ForkIo, 'exec'>,
+  io: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
 ): Promise<ForkIsolationRefusal | null> {
   const { primary, primaryMounts, mountCache, signal } = input
@@ -437,7 +457,7 @@ async function liveMountRefusal(
     mountCache,
     signal,
   }
-  const rewritten = await hasSharedPgMount(io.exec, own, [])
+  const rewritten = await hasSharedPgMount(io.live.exec, own, [])
   if (rewritten.kind === 'shared') {
     // Both sides are the primary's own mounts: it alone proves the share.
     const detail = 'the primary can write a mount it also holds read-only'
@@ -445,13 +465,13 @@ async function liveMountRefusal(
   }
   const unproven = shareRefusal(rewritten)
   if (unproven !== null) return unproven
-  const drift = await primaryMountDrift(io.exec, { primary, mounts: held, signal })
+  const drift = await primaryMountDrift(io.live.exec, { primary, mounts: held, signal })
   return drift.kind === 'held' ? null : unsettled(drift.fault, drift.detail)
 }
 
 /** How a fork could reach a live server or any other container, whose mounts are `read` that way, or a null refusal. */
 async function otherMountRefusal(
-  io: Pick<ForkIo, 'exec'>,
+  io: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
   read: 'cached' | 'live',
 ): Promise<{
@@ -461,7 +481,7 @@ async function otherMountRefusal(
 }> {
   const { runId, primary, primaryMounts, mountCache, signal } = input
   const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
-  const others = await otherContainerMounts(io.exec, {
+  const others = await otherContainerMounts(io.live.exec, {
     ...{ runId, primary, protectedIds, mountCache, read, signal },
     ownForkRoles: OWN_FORK_ROLES,
   })
@@ -479,7 +499,7 @@ async function otherMountRefusal(
     mountCache,
     signal,
   }
-  const share = await hasSharedPgMount(io.exec, shared, PACKAGED_SOCKET_DIRS)
+  const share = await hasSharedPgMount(io.live.exec, shared, PACKAGED_SOCKET_DIRS)
   return { refusal: shareRefusal(share), services: others.services }
 }
 

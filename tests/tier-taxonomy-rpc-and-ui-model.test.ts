@@ -26,7 +26,6 @@ import { createActionContext } from '../src/server/app/action-context.ts'
 import { countReviewedLeads, leadsRpc } from '../src/server/app/rpc/leads.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   settleTier2Assessment,
@@ -54,29 +53,15 @@ function kernelLeads(): readonly VerificationLead[] {
   return leads
 }
 
-function exploreLead(): VerificationLead {
-  let seq = 0
-  const ex = (persona: string, status: number, path: string) => ({
-    id: `bx-${++seq}`,
-    origin: ORIGIN,
-    finalOrigin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: path,
-    personaHandle: persona,
-    status,
-  })
-  const { leads } = selectUnprovedExploreLeads({
-    rows: [
-      ex('admin_a', 200, '/api/admin/users'),
-      ex('member_a', 403, '/api/admin/users'),
-      ex('member_a', 200, '/api/orgs/7/billing'),
-      ex('member_b', 403, '/api/orgs/7/billing'),
-    ],
-    attempted: [],
-    confirmed: [],
-  })
-  assert.equal(leads.length, 1)
-  return leads[0]!
+/** A row an older build stored for an exchange no round sealed (nothing admits one now): it stays an internal lead. */
+function exploreRow(runId: string): VerificationLeadInput {
+  return {
+    ...{ runId, origin: ORIGIN, operationKey: 'GET /api/orgs/:id/billing' },
+    ...{ vulnClass: 'explore_unproved', oracle: 'explore_unproved', method: 'GET' },
+    ...{ pathTemplate: '/api/orgs/:id/billing', rejectCode: null, admitClass: 'explore_unproved' },
+    ...{ witnessKind: 'explore_served_2xx', exchangeIds: ['bx-3', 'bx-4'], kisSnapshotId: null },
+    missingFact: null,
+  }
 }
 
 /** The run-close lead -> `verification_leads` mapping (`run-session-leads.ts#leadRowInput`). */
@@ -308,7 +293,7 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
   const stored = {
     sealed: storage.upsertVerificationLead(rowOf(runId, sealedLead!)),
     judged: storage.upsertVerificationLead(rowOf(runId, judgedLead!)),
-    explore: storage.upsertVerificationLead(rowOf(runId, exploreLead())),
+    explore: storage.upsertVerificationLead(exploreRow(runId)),
   }
   storage.recordPolicyCorroboratedAssessment(
     runId,

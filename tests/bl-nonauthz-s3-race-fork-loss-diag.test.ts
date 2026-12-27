@@ -1,9 +1,11 @@
 /**
- * BL-NONAUTHZ-PASS2 S3 (<5s, unmocked loopback): `economic_conservation` race twins that ran without their own forks
- * reject naming the host-recorded reason (`ProveTwinUniverse.forkUnavailable`) and what changes it.
- *   - A race the host met mid-round (`in_place`) names the earlier requests and the explicit `twins: 'race'` fix; the
- *     same lossy wallet confirms once the script applies it.
- *   - Twins on a never-forkable target name that standing reason, and are never told a script change helps.
+ * BL-NONAUTHZ-PASS2 S3 (<5s, unmocked loopback): `economic_conservation` race twins and their own forks.
+ *   - A race the host met mid-round (a `kovo.sync` probe without `twins`) on a forkable target replays the whole round
+ *     once per twin, each on its own fresh fork (`own_forks`): the lossy wallet confirms, its atomic clean twin keeps
+ *     the kernel's `burst_conserved`, state an earlier request wrote exists in both twins, the live target sees no hop.
+ *   - Twins on a never-forkable target stay `unisolated` and reject `intervening_mutations_not_excluded`, naming the
+ *     standing reason, and are never told a script change helps.
+ *   - A target proven forkable never runs race twins live, and one replayed script proves one race.
  *   - Forked twins keep the kernel's verdict and message verbatim.
  */
 import assert from 'node:assert/strict'
@@ -11,7 +13,7 @@ import { randomBytes } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -19,7 +21,7 @@ type Wallet = 'lost_update' | 'atomic'
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
 /** One wallet app instance: `lost_update` reads the balance, awaits, then writes it back; `atomic` debits at once. */
-function listenWallet(t: TestContext, kind: Wallet) {
+function listenWallet(t: TestContext, kind: Wallet, hops: string[] = []) {
   const wallets = new Map<string, number>()
   return listenDisposable(t, (req, res) => {
     const send = (status: number, value: unknown): void => {
@@ -27,6 +29,7 @@ function listenWallet(t: TestContext, kind: Wallet) {
       res.end(JSON.stringify(value))
     }
     req.resume()
+    hops.push(`${req.method} ${req.url}`)
     req.on('end', async () => {
       if (req.url === '/') return send(200, { page: 'home' })
       if (req.method === 'POST' && req.url === '/wallets') {
@@ -46,14 +49,22 @@ function listenWallet(t: TestContext, kind: Wallet) {
   })
 }
 
+/** What one fork served, and whether it was disposed. */
+interface ForkLog {
+  readonly hops: string[]
+  disposed: boolean
+}
+
 /** A lab booting one fresh wallet app per fork checkout. */
-function walletLab(t: TestContext, kind: Wallet) {
+function walletLab(t: TestContext, kind: Wallet, forks: ForkLog[]) {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
-      const { origin } = await listenWallet(t, kind)
+      const log: ForkLog = { hops: [], disposed: false }
+      forks.push(log)
+      const { origin } = await listenWallet(t, kind, log.hops)
       const containerName = `kovo-lab-fork-${forkId}`
       return {
         kind: 'forked',
@@ -68,10 +79,12 @@ function walletLab(t: TestContext, kind: Wallet) {
               { engine: 'sqlite', container: containerName, file: `/data/${forkId}.db` },
             ],
           },
-          async () => {},
+          async () => {
+            log.disposed = true
+          },
         ),
       }
-    },
+    }),
   }
   return boundForkUniverse(port)
 }
@@ -89,44 +102,109 @@ const race = (twins: string, prior = ''): string => `
     after: read,
   })`
 const EXPLICIT = race("twins: 'race',")
-/** An earlier request, then a race the host only meets while running the probe: its twins run in place. */
+/** An earlier request, then a race the host only meets while running the probe. */
 const MID_ROUND = race('', 'await create()')
 
-async function prove(t: TestContext, kind: Wallet, lab: 'forks' | 'none', script: string) {
-  const live = await listenWallet(t, kind)
+/** The raced wallet is one the script created before the call: only a whole-round replay gives both twins that wallet. */
+const PRIOR_WALLET = `
+  const read = w => kovo.http('member', '/wallets/' + w.id)
+  const create = () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json())
+  const w = await create()
+  const spend = () => kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 10 } })
+  await kovo.prove({ setup: create, observe: () => read(w), probe: () => kovo.sync([spend, spend, spend]) })`
+
+async function prove(
+  t: TestContext,
+  kind: Wallet,
+  lab: 'forks' | 'none',
+  script: string,
+  oracle = 'economic_conservation',
+) {
+  const liveHops: string[] = []
+  const forks: ForkLog[] = []
+  const live = await listenWallet(t, kind, liveHops)
   const rt = await createSeamScanRuntime({
     target: live.origin,
     personas: {
       member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
     },
-    forkUniverse: lab === 'forks' ? walletLab(t, kind) : remoteForkUniverse(),
+    forkUniverse: lab === 'forks' ? walletLab(t, kind, forks) : remoteForkUniverse(),
   })
   t.after(() => rt.dispose())
-  const out = await rt.kernel.runProofScript({ oracle: 'economic_conservation', script })
-  return { out, hint: out.hint ?? '', dump: JSON.stringify(out) }
+  const out = await rt.kernel.runProofScript({ oracle, script })
+  const count = (name: string): number => rt.counters()[`coding_prove.${name}`] ?? 0
+  const liveWrites = liveHops.filter(h => h.startsWith('POST'))
+  return { out, hint: out.hint ?? '', dump: JSON.stringify(out), forks, liveWrites, count }
 }
 
-const PRIOR_REQUEST = /the round already sent requests before its race/
-const ZERO_REQUESTS = /issue zero HTTP requests before the race and pass twins: 'race'/
+const ZERO_REQUESTS = /zero HTTP requests/
+const spends = (f: ForkLog): number => f.hops.filter(h => h.endsWith('/spend')).length
 
-describe('economic_conservation race twins without their own forks', () => {
-  for (const kind of ['lost_update', 'atomic'] as const)
-    it(`a mid-round race rejects naming the earlier requests (${kind})`, async t => {
-      const { out, hint, dump } = await prove(t, kind, 'forks', MID_ROUND)
-      assert.equal(out.confirmed, false, dump)
-      assert.equal(out.reasonCode, 'intervening_mutations_not_excluded', dump)
-      assert.match(hint, /the host could not exclude intervening mutations/, dump)
-      assert.match(hint, PRIOR_REQUEST, dump)
-      assert.match(hint, ZERO_REQUESTS, dump)
+describe('a race met mid-round replays the whole round on two fresh forks', () => {
+  for (const [label, script] of [
+    ['an earlier request', MID_ROUND],
+    ['a race on earlier state', PRIOR_WALLET],
+    ['no earlier request', race('')],
+    ['inside kovo.fork', `await kovo.fork(async () => {${MID_ROUND}\n})`],
+  ] as const) {
+    it(`the lossy wallet confirms (${label})`, async t => {
+      const { out, dump, forks, liveWrites, count } = await prove(t, 'lost_update', 'forks', script)
+      assert.equal(out.confirmed, true, dump)
+      assert.deepEqual(liveWrites, [])
+      // Per round: the fork the race was met on (no arm sent), then the burst twin's and the serial twin's own.
+      assert.equal(count('fork.race_twin_replay'), 2)
+      assert.deepEqual(forks.map(spends), [0, 3, 3, 0, 3, 3])
+      assert.ok(forks.every(f => f.disposed))
     })
 
-  it('a never-forkable target names its standing reason and promises no script fix', async t => {
-    const { out, hint, dump } = await prove(t, 'lost_update', 'none', EXPLICIT)
+    it(`the atomic clean twin keeps the kernel reject (${label})`, async t => {
+      const { out, hint, dump, forks, liveWrites, count } = await prove(
+        t,
+        'atomic',
+        'forks',
+        script,
+      )
+      assert.equal(out.confirmed, false, dump)
+      assert.equal(out.reasonCode, 'burst_conserved', dump)
+      assert.doesNotMatch(hint, /own forks|live target/, dump)
+      assert.deepEqual(liveWrites, [])
+      assert.equal(count('fork.race_twin_replay'), 1)
+      assert.deepEqual(forks.map(spends), [0, 3, 3])
+    })
+  }
+
+  it('a script racing twice fails closed', async t => {
+    const twice = `${MID_ROUND}\n await kovo.prove({ setup: create, probe: w => kovo.sync([spend(w), spend(w)]) })`
+    const { out, hint, dump, liveWrites } = await prove(t, 'lost_update', 'forks', twice)
     assert.equal(out.confirmed, false, dump)
-    assert.equal(out.reasonCode, 'intervening_mutations_not_excluded', dump)
-    assert.match(hint, /\(run_has_no_lab\); this target cannot be forked/, dump)
-    assert.doesNotMatch(hint, ZERO_REQUESTS, dump)
+    assert.match(hint, /a round proves ONE race/, dump)
+    assert.deepEqual(liveWrites, [])
   })
+
+  it('a replay that never reaches its race fails closed', async t => {
+    const once = `globalThis.n = (globalThis.n ?? 0) + 1\n if (globalThis.n === 2) return\n${MID_ROUND}`
+    const { out, hint, dump, count } = await prove(t, 'lost_update', 'forks', once)
+    assert.equal(count('fork.race_twin_replay'), 1, dump)
+    assert.equal(out.confirmed, false, dump)
+    assert.match(hint, /never reached its kovo.sync race/, dump)
+  })
+})
+
+describe('economic_conservation race twins of a never-forkable target stay unisolated', () => {
+  for (const [label, script] of [
+    ['explicit twins', EXPLICIT],
+    ['a mid-round race', MID_ROUND],
+  ] as const)
+    for (const kind of ['lost_update', 'atomic'] as const)
+      it(`${label} names the standing reason and promises no script fix (${kind})`, async t => {
+        const { out, hint, dump, count } = await prove(t, kind, 'none', script)
+        assert.equal(out.confirmed, false, dump)
+        assert.equal(out.reasonCode, 'intervening_mutations_not_excluded', dump)
+        assert.match(hint, /the host could not exclude intervening mutations/, dump)
+        assert.match(hint, /\(run_has_no_lab\); this target cannot be forked/, dump)
+        assert.doesNotMatch(hint, ZERO_REQUESTS, dump)
+        assert.equal(count('fork.race_twin_replay'), 0)
+      })
 })
 
 describe('economic_conservation race twins on their own forks are unaffected', () => {

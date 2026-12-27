@@ -24,6 +24,14 @@ import type { ReviewRouteDeps } from '../scripts/lib/opus-diff-review-remote.mts
 import { classifyReviewError, runPostMergeReview } from '../scripts/lib/post-merge-review.mts'
 import { readOutage } from '../scripts/lib/review-proxy-outage.mts'
 import {
+  QUEUE_MAX_ENTRIES,
+  ReviewQueueFormatError,
+  appendQueue,
+  normalizeReviewQueue,
+  readReviewQueue,
+  updateReviewQueue,
+} from '../scripts/lib/opus-review-queue.mts'
+import {
   applyOverrides,
   mergeShardFindings,
   parseReviewerStdout,
@@ -473,4 +481,36 @@ test('a node without a Claude login fails over on its probe alone, and is used o
   assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'call\n', 'one probe, no head shipped')
   writeFileSync(join(home, '.claude', '.credentials.json'), '{}')
   assert.equal(await setup(), null, 'logged in and holding the head: ready')
+})
+
+/** A not yet written review queue file in its own temp dir. */
+function tempQueue(t: { after: (fn: () => void) => void }): string {
+  const dir = mkdtempSync(join(tmpdir(), 'odr-queue-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return join(dir, 'review-queue.json')
+}
+
+test('review queue: append keeps the legacy waves history and other keys, and bounds entries to the newest', t => {
+  const file = tempQueue(t)
+  assert.deepEqual(readReviewQueue(file), { version: 1, entries: [], waves: [] })
+  writeFileSync(file, JSON.stringify({ waves: ['w'], note: 'kept' }))
+  appendQueue(
+    file,
+    Array.from({ length: QUEUE_MAX_ENTRIES + 1 }, (_, i) => i),
+  )
+  const { entries, ...rest } = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(rest, { version: 1, waves: ['w'], note: 'kept' })
+  assert.equal(entries.length, QUEUE_MAX_ENTRIES)
+  assert.deepEqual([entries[0], entries.at(-1)], [1, QUEUE_MAX_ENTRIES])
+  assert.deepEqual(normalizeReviewQueue(['legacy']), { version: 1, entries: ['legacy'], waves: [] })
+})
+
+test('review queue: a corrupt or mis-shaped queue file is refused and never overwritten', t => {
+  const file = tempQueue(t)
+  for (const bad of ['{not json', 'null', '{"entries":{}}', '{"waves":1}']) {
+    writeFileSync(file, bad)
+    assert.throws(() => updateReviewQueue(file, () => {}), ReviewQueueFormatError)
+    assert.equal(appendQueue(file, ['x']), null)
+    assert.equal(readFileSync(file, 'utf8'), bad)
+  }
 })

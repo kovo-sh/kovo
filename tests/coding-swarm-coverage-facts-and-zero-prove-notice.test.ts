@@ -35,7 +35,6 @@ function harness(o: { active: number }) {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => o.active,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async (_waitSec, hostSummary) => {
       summaries.push(hostSummary())
@@ -98,8 +97,6 @@ describe('Root untouched-surface raw facts', () => {
         {
           activeChildren: active,
           maxChildren: 2,
-          queuedFinders: 0,
-          queuedProvers: 0,
           liveRoutes: 3,
           getOnlyPaths: 0,
           unsentAllowedPaths: 0,

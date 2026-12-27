@@ -40,11 +40,11 @@
 #   --skip-kernel-review     Skip independent kernel review lane check (unit tests only)
 #   --no-warm-slot           Use a throw-away mktemp worktree instead of a warm merge slot
 #   --merge-lock <dir|off>   Shared merge lock (default: <git-common-dir>/kovo-dispatch-merge.lock)
-#   --remote-gate <mode>     auto | local | <host> (default: auto for default gate outside CI, else local).
+#   --remote-gate <mode>     auto | local | <host> (default: auto for the default gate, else local).
 #                            auto prefers a healthy local node, then asks the pool scheduler for a gate host.
 #                            Remote gates use git bundle + scp and renew their placement lease while running.
 #                            Auto falls back to local on unavailable placement or unreachable remote hosts.
-#                            Explicit auto stays local under KOVO_POOL_OFF=1 or CI without KOVO_COMPUTE_POOL.
+#                            KOVO_POOL_OFF=1: auto and the default stay local.
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
 #                            verify-flip-gates.sh --layer1 in parallel with the gate (scripts/lib/merge-early-layer1.sh)
@@ -415,22 +415,18 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
   exit 2
 }
 
-_in_ci=0
-[[ "${CI:-}" =~ ^(1|true|TRUE)$ || "${GITHUB_ACTIONS:-}" == "true" ]] && _in_ci=1
 if [[ -z "$REMOTE_GATE_MODE" ]]; then
-  if (( _in_ci )) || [[ "${KOVO_POOL_OFF:-}" == "1" || "$GATE_CMD" != "$DEFAULT_GATE_CMD" || ! -e "${REPO_ROOT}/node_modules" ]]; then
+  if [[ "${KOVO_POOL_OFF:-}" == "1" || "$GATE_CMD" != "$DEFAULT_GATE_CMD" || ! -e "${REPO_ROOT}/node_modules" ]]; then
     REMOTE_GATE_MODE="local"
   else
     REMOTE_GATE_MODE="auto"
   fi
-elif [[ "$REMOTE_GATE_MODE" == "auto" ]] \
-  && { [[ "${KOVO_POOL_OFF:-}" == "1" ]] || { (( _in_ci )) && [[ -z "${KOVO_COMPUTE_POOL:-}" ]]; }; }; then
+elif [[ "$REMOTE_GATE_MODE" == "auto" && "${KOVO_POOL_OFF:-}" == "1" ]]; then
   # Explicit `auto` (merge-queue-daemon / merge-batch callers) resolves to local at once — zero pool picks,
-  # SSH probes, or bounded placement wait — under KOVO_POOL_OFF=1, or in CI without an injected pool.
-  echo "merge-stream: --remote-gate auto -> local ($( (( _in_ci )) && echo CI || echo KOVO_POOL_OFF=1 ))" >&2
+  # SSH probes, or bounded placement wait — under KOVO_POOL_OFF=1.
+  echo "merge-stream: --remote-gate auto -> local (KOVO_POOL_OFF=1)" >&2
   REMOTE_GATE_MODE="local"
 fi
-unset _in_ci
 
 # Merge-train state (main-red.lock, merge-logs): the `gate` location of the one resolver
 # (scripts/lib/kovo-state-dir.mts) every merge-train writer and reader uses.
@@ -678,6 +674,8 @@ if [[ -n "$CLEAR_RED_LOCK_IF" ]]; then
     echo "merge-stream: notice — main-red.lock ${pinned_ident%% *} is not the pinned lock ${CLEAR_RED_LOCK_IF}; not waived" >&2
   fi
 elif (( CLEAR_RED_LOCK == 1 )); then WAIVED_RED_LOCK="$(red_lock_identity)"; fi
+# The PASS that clears a red lock must prove the base green: the diff's own selection may never reach the red tests.
+[[ -z "$WAIVED_RED_LOCK" ]] || FORCE_FULL_GATE=1
 red_lock_waived() { [[ -n "$WAIVED_RED_LOCK" && "$(red_lock_identity)" == "$WAIVED_RED_LOCK" ]]; }
 # red_lock_clear_waived: compare-and-clear of exactly the waived lock (atomic, via the ownership primitive).
 red_lock_clear_waived() {
@@ -1283,11 +1281,11 @@ DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/d
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
 DOCKER_FIDELITY_PATHS_RE+='|src/server/orchestration/judged-attorney-(sandbox|shell)\.ts|src/server/engine/worker-shell-pool\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
-# The real-database warm-reset suites are the ones whose header carries this tag with every image they start. A suite
+# The real-database fork suites are the ones whose header carries this tag with every image they start. A suite
 # never pulls: a pool node without one of its images gives no verdict instead of a failure.
 WARM_FORK_SUITE_TAG=' * @landing-docker-images '
-WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/lab-fork-(warm-pod|warm-reset|write-surface|shared-mounts'
-WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|pg-warm-reset|mysql-server)\.ts$'
+WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/lab-fork-(shared-mounts'
+WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|mysql-server)\.ts$'
 # Container reuse: a wipe that refuses every container only shows up in a real one.
 CONTAINER_POOL_TEST="tests/attorney-sandbox-wipe-docker.test.ts"
 CONTAINER_POOL_PATHS_RE='^(src/server/orchestration/judged-attorney-sandbox\.ts|src/server/engine/worker-shell-pool\.ts'

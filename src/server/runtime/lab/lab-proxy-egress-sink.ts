@@ -17,6 +17,10 @@
  * Attribution reaches the canary sink in-band: right after the admitted peer's request line the host injects a
  * host-HMAC'd preamble header binding `{ runId, containerId, connId }` (`labEgressPreambleHeaderLine`), which the
  * callback capture verifies; a peer cannot mint it, and a forged or duplicated one is recorded `unattested`.
+ *
+ * Snapshot-fork clones all wake with the same frozen container IPs, and their containers are unknown to the host engine,
+ * so an IP attributes nothing there. Each clone gets its own listener ({@link bindVmCloneEgressSink}) and every peer on it
+ * is that clone ({@link LabPeerAttributionSource}); the preamble's IP is only reported.
  */
 import { randomUUID } from 'node:crypto'
 import { chmodSync } from 'node:fs'
@@ -34,7 +38,7 @@ import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposable } from '../disposable-handles.ts'
 import { isMissingDockerObjectError } from '../sandbox/container-supervisor-proxy-denial.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
-import { LAB_LABELS } from './lab-proxy-spec.ts'
+import { LAB_LABELS, SAFE_LABEL_VALUE } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 
 /** Host socket the proxy container dials, inside the bind-mounted proxy handshake dir. */
@@ -130,6 +134,51 @@ export interface LabNetworkPeerAttestor {
   attest(peerIp: string): Promise<LabNetworkPeerAttestation>
   /** Drop the cached peer map and labels (the owning sensor's run-scoped teardown). */
   clear(): void
+}
+
+/** The one identity of everything inside a snapshot-fork VM. */
+export type VmForkContainerId = `vm-fork:${string}`
+
+/** A listener only one clone's relay reaches: whoever connects is that clone. */
+export interface VmCloneListener {
+  readonly kind: 'vm_clone_listener'
+  readonly runId: string
+  readonly forkId: string
+  readonly containerId: VmForkContainerId
+}
+
+/** How a host stream learns which container of the run its peer is. */
+export type LabPeerAttributionSource =
+  | {
+      readonly kind: 'docker_network_ip'
+      readonly docker: DockerRunner
+      readonly runId: string
+      readonly networks: LabPeerNetworks
+    }
+  | VmCloneListener
+
+export function vmCloneListener(runId: string, forkId: string): VmCloneListener {
+  if (!SAFE_LABEL_VALUE.test(forkId)) throw new Error(`Unsafe VM fork id "${forkId}" rejected.`)
+  return { kind: 'vm_clone_listener', runId, forkId, containerId: `vm-fork:${forkId}` }
+}
+
+/** The attestor of one host stream. */
+export function createLabPeerAttestor(source: LabPeerAttributionSource): LabNetworkPeerAttestor {
+  switch (source.kind) {
+    case 'docker_network_ip':
+      return createLabNetworkPeerAttestor(source.docker, source)
+    case 'vm_clone_listener': {
+      const { containerId } = source
+      const attested = { kind: 'attested', containerId, containerName: containerId } as const
+      return { attest: () => Promise.resolve(attested), clear: () => {} }
+    }
+    default:
+      return assertNever(source)
+  }
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled lab peer attribution source ${JSON.stringify(value)}`)
 }
 
 const nowNs = (): bigint => process.hrtime.bigint()
@@ -364,19 +413,15 @@ async function labProxyNetworks(
  * non-`CONNECT` request or unparsable preamble is not the trusted proxy and is dropped.
  */
 async function startLabProxyEgressSink(input: {
-  runId: string
-  proxyContainer: string
+  attribution: LabPeerAttributionSource
   socketPath: string
   upstream: { kind: 'unix_socket'; path: string }
-  docker: DockerRunner
   onEvent: (event: LabEgressSinkEvent) => void
 }): Promise<LabProxyEgressSink> {
   const scope = new RunScope()
   const upstreams = new Set<Socket>()
-  const attestor = createLabNetworkPeerAttestor(input.docker, {
-    runId: input.runId,
-    networks: { kind: 'proxy_attached', proxyContainer: input.proxyContainer },
-  })
+  const { runId } = input.attribution
+  const attestor = createLabPeerAttestor(input.attribution)
   scope.defer(() => attestor.clear())
   const malformed = (socket: Duplex, detail: string) => {
     input.onEvent({ kind: 'rejected', peerIp: null, reason: 'preamble_malformed', detail })
@@ -402,7 +447,7 @@ async function startLabProxyEgressSink(input: {
     const { containerName, containerId } = attestation
     const connId = randomUUID()
     input.onEvent({ kind: 'attributed', peerIp, containerName, containerId, connId })
-    const preamble = labEgressPreambleHeaderLine({ runId: input.runId, containerId, connId })
+    const preamble = labEgressPreambleHeaderLine({ runId, containerId, connId })
     const injector = new RequestLinePreambleInjector(preamble)
     injector.once('error', (err: Error) => {
       input.onEvent({
@@ -457,18 +502,15 @@ export type LabProxyEgressSinkBinding =
   | { kind: 'bound'; sink: LabProxyEgressSink }
   | { kind: 'absent'; reason: 'canary_relay_socket_unconfigured' }
 
-/**
- * Bind the run's egress sink in its proxy handshake dir when a canary relay socket is configured; every attribution,
- * rejection, and upstream failure is reported through `emit` as a `lab.egress_sink.*` run event.
- */
-export async function bindLabProxyEgressSink(input: {
-  runId: string
-  /** The trusted lab proxy container whose `kovo-egress` listener dials this sink. */
-  proxyContainer: string
-  proxyDir: string
+type LabEgressEmit = (kind: string, message: string, detail: Record<string, unknown>) => void
+
+/** Bind one attributed egress sink; every outcome is reported through `emit` as a `lab.egress_sink.*` run event. */
+async function bindEgressSink(input: {
+  attribution: LabPeerAttributionSource
+  socketPath: string
   env: ConfigEnv
-  docker: DockerRunner
-  emit: (kind: string, message: string, detail: Record<string, unknown>) => void
+  emit: LabEgressEmit
+  onEvent: (event: LabEgressSinkEvent) => void
 }): Promise<LabProxyEgressSinkBinding> {
   const upstream = resolveLabEgressSinkUpstream(input.env)
   if (upstream.kind === 'absent') {
@@ -478,21 +520,67 @@ export async function bindLabProxyEgressSink(input: {
     return upstream
   }
   const sink = await startLabProxyEgressSink({
-    runId: input.runId,
-    proxyContainer: input.proxyContainer,
-    socketPath: join(input.proxyDir, LAB_EGRESS_SINK_SOCKET_FILE),
+    attribution: input.attribution,
+    socketPath: input.socketPath,
     upstream,
-    docker: input.docker,
-    onEvent: event =>
+    onEvent: event => {
       input.emit(
         `lab.egress_sink.${event.kind}`,
         `Egress peer ${event.peerIp ?? '<none>'} ${event.kind}`,
         { ...event },
-      ),
+      )
+      input.onEvent(event)
+    },
   })
   input.emit('lab.egress_sink.bound', 'Egress sink bound', {
     internalBaseUrl: `http://${LAB_EGRESS_SINK_ALIAS}:${LAB_EGRESS_SINK_PORT}`,
     upstream: upstream.path,
   })
   return { kind: 'bound', sink }
+}
+
+/** Bind the run's egress sink in its proxy handshake dir when a canary relay socket is configured. */
+export function bindLabProxyEgressSink(input: {
+  runId: string
+  /** The trusted lab proxy container whose `kovo-egress` listener dials this sink. */
+  proxyContainer: string
+  proxyDir: string
+  env: ConfigEnv
+  docker: DockerRunner
+  emit: LabEgressEmit
+}): Promise<LabProxyEgressSinkBinding> {
+  return bindEgressSink({
+    attribution: {
+      kind: 'docker_network_ip',
+      docker: input.docker,
+      runId: input.runId,
+      networks: { kind: 'proxy_attached', proxyContainer: input.proxyContainer },
+    },
+    socketPath: join(input.proxyDir, LAB_EGRESS_SINK_SOCKET_FILE),
+    env: input.env,
+    emit: input.emit,
+    onEvent: () => {},
+  })
+}
+
+/** Bind one clone's own egress sink; each connection it attributes also counts `lab.egress.vm_clone_attributed`. */
+export function bindVmCloneEgressSink(input: {
+  clone: VmCloneListener
+  socketPath: string
+  env: ConfigEnv
+  emit: LabEgressEmit
+}): Promise<LabProxyEgressSinkBinding> {
+  const { clone, emit } = input
+  return bindEgressSink({
+    attribution: clone,
+    socketPath: input.socketPath,
+    env: input.env,
+    emit,
+    onEvent: event => {
+      if (event.kind !== 'attributed') return
+      const { containerId, connId } = event
+      const message = `Egress attributed to ${containerId}`
+      emit('lab.egress.vm_clone_attributed', message, { by: 1, containerId, connId })
+    },
+  })
 }

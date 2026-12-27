@@ -10,14 +10,12 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
-import {
-  AttachLabForks,
-  discoverAttachLiveDbs,
-} from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { discoverAttachLiveDbs } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
 import type { ShimContainer, ShimTopology } from './sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './sealed-egress-lab.ts'
+import { hostAttachForks } from './fork-db-ports.ts'
 
 export const RUN = 'run-no-db'
 export const ORIGIN = 'http://127.0.0.1:3000'
@@ -51,7 +49,7 @@ export function attached(
     shim.run(argv, signal ?? t.signal)
   const stateDir = mkdtempSync(join(tmpdir(), 'kovo-no-db-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
-  const router = new AttachLabForks({
+  const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,

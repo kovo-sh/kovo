@@ -905,6 +905,7 @@ describe('case 13: fork === live universe under seeded mutations', () => {
       loopbackOrigin: forkOrigin,
       canonicalOrigin: origin,
       s0Epoch: null,
+      templateId: null,
     },
   })
   for (const seed of [1, 2, 3, 4]) {

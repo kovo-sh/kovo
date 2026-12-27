@@ -125,7 +125,9 @@ import {
   HOST_PROMISE_HOOKS_ACTIVE,
   HOST_PROMISE_HOOKS_ACTIVE_HINT,
   promiseHooksActive,
+  settleFromRealm,
 } from './prove-realm-microtasks.ts'
+import { runRaceTwinPasses } from './prove-twin-race.ts'
 import { ORACLE_AVAILABLE, capabilityPersonaFactsOf } from './prove-host-helpers.ts'
 import { disableConcurrentV8Recompilation } from './v8-recompilation.ts'
 export { personaCapabilityVerdicts } from './prove-host-helpers.ts'
@@ -215,10 +217,22 @@ async function runRoundScriptPhase(
   let unregisteredMisuse = false
   try {
     const { script } = compileProveScript(input.script, filename, false)
+    const runScript = (): unknown => script.runInContext(vmContext, { timeout: timeoutMs })
+    const { raceTwins } = state.fork
     await runRoundScriptWithTimeout({
       round,
       timeoutMs,
-      start: () => script.runInContext(vmContext, { timeout: timeoutMs }),
+      start: () =>
+        raceTwins.kind === 'replaying'
+          ? runRaceTwinPasses(core, state, raceTwins, async () => {
+              try {
+                await settleFromRealm(vmContext, runScript())
+              } finally {
+                // Every hop of the pass lands before its fork is disposed.
+                await scope.drain()
+              }
+            })
+          : runScript(),
       scope,
       abort: roundAbort,
       driven: { realm: vmContext, clock: state.clock },
@@ -547,8 +561,6 @@ export class CodingProveHost {
     try {
       const ran = await out
       if (opened === undefined) return ran
-      if (ran.ok && !ran.cleanupWarnings?.length)
-        this.core.warmExploreForks.noteSettledClean(opened.fork)
       // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
       const round = { ok: ran.ok, cleanupWarnings: ran.cleanupWarnings?.length ?? 0 }
       const autoSettle = autoSettleOfExploreRound(this.core, opened, round, diffCalls)
@@ -556,15 +568,10 @@ export class CodingProveHost {
     } finally {
       if (opened !== undefined) {
         this.core.wire.endSession(opened.session)
-        // DJBLH S1: the round drained (cleanups included): give up its explore fork (kept warm only if read-only).
+        // DJBLH S1: the round drained (cleanups included): give up its explore fork.
         await releaseRoundFork(opened, this.core)
       }
     }
-  }
-
-  /** Run close, after every round settled: dispose each worker's idle explore fork. */
-  closeExploreForks(): Promise<void> {
-    return this.core.warmExploreForks.close()
   }
 
   /**

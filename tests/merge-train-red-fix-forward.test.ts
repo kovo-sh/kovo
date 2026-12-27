@@ -17,6 +17,8 @@
  *   - a no-verdict gate settles as infra: a gate that never spawned is never charged, a rowless one is RETRY_BUDGET-bound;
  *   - a rowless gate reads the base first (as the red-revert lane does): a head on it is MERGED (lock id cleared), an
  *     unreadable base returns the claim uncharged;
+ *   - a landing whose lock proof got no verdict is proven again on later wakes (after a backoff), so the lock clears
+ *     once the fault does; a re-stamped lock or a red verdict owes nothing;
  *   - the real `merge-queue-daemon.mjs --drain` drives a real `merge-batch.mjs` child (hermetic gate command) under
  *     the lock: it lands the fix and clears the lock, and a SIGTERM mid-gate returns the claim unsettled.
  */
@@ -35,6 +37,8 @@ import {
 import { spawnExitSettled } from '../scripts/lib/exit-settled-spawn.mts'
 import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
 import { runQueuedDaemon } from '../scripts/lib/merge-queue-consumer.mts'
+import { type RedLockProofIo, clearProvenRedLock } from '../scripts/lib/main-red-lock-proof.mts'
+import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import {
   QUEUE_LOCK_BUSY,
   applyBatchResults,
@@ -51,10 +55,12 @@ import {
   type RedFixForwardDeps,
 } from '../scripts/lib/merge-train-red-fix-forward.mts'
 import {
+  type ClearProvenLock,
   type WaivedGate,
   landRevertBranch,
   runWaivingMergeBatch,
 } from '../scripts/lib/merge-train-red-revert-landing.mts'
+import { provenLockClear } from '../scripts/lib/merge-train-red-revert.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const DAEMON = join(import.meta.dirname, '..', 'scripts', 'merge-queue-daemon.mjs')
@@ -157,6 +163,29 @@ function fixture(t: TestContext) {
 
 type F = ReturnType<typeof fixture>
 
+/** The real proof-then-clear over the fixture repo; `red(files)`: the files that fail when they run. */
+const provenClear =
+  (
+    f: F,
+    say: (line: string) => void,
+    red: (files: readonly string[]) => readonly string[] = () => [],
+    io: Partial<RedLockProofIo> = {},
+  ): ClearProvenLock =>
+  (owns, sha) =>
+    clearProvenRedLock(
+      {
+        repo: f.repo,
+        lockFile: f.lockFile,
+        rerunOnBase: async r => conclusive(Object.fromEntries(red(r.files).map(x => [x, []]))),
+        rerunChecksOnBase: async () => conclusive({ failing: new Map() }),
+        say,
+        now: () => '2026-12-21T00:00:00.000Z',
+        ...io,
+      },
+      sha,
+      owns,
+    )
+
 /** Deps over the fixture with a fake gate child: `verdict(branch)` is its row status; MERGED clears the lock. */
 function deps(f: F, verdict: (branch: string) => string = () => 'MERGED') {
   const calls: { branch: string; token: string }[] = []
@@ -180,6 +209,7 @@ function deps(f: F, verdict: (branch: string) => string = () => 'MERGED') {
       const sha = status === 'MERGED' ? f.git('rev-parse', 'main') : '' // a MERGED row names the landing tip
       return { kind: 'reported', row: { branch, status, sha, note: `gate ${status}` } }
     },
+    clearProvenLock: provenClear(f, l => lines.push(l)),
     abortSignal: new AbortController().signal,
     log: l => lines.push(l),
     now: () => '2026-12-21T00:00:00.000Z',
@@ -421,6 +451,143 @@ test('a rowless gate whose head reached the base settles MERGED and clears its l
   assert.notEqual(readRedLock(f.lockFile)?.token, token, 'the validated lock id is cleared')
 })
 
+test('a rowless landing whose base still fails the lock test settles MERGED but keeps the lock', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d, lines } = deps(f)
+  const allRed = (files: readonly string[]) => files
+  const r = await attemptRedFixForward({
+    ...d,
+    clearProvenLock: provenClear(f, l => lines.push(l), allRed),
+    runMergeBatch: async (): Promise<WaivedGate> => {
+      f.git('merge', '-q', '--ff-only', 'agents/fix-a')
+      return { kind: 'unreported', status: 'INVALID_SUMMARY rc=137 no json' }
+    },
+  })
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'landed', lines.join('\n'))
+  assert.equal(r.kind === 'attempted' && r.record.lockCleared, false)
+  assert.equal(readRedLock(f.lockFile)?.token, token, 'main is still red: the lock stays')
+  assert.match(lines.join('\n'), /RED_LOCK_KEPT .*reason=still_red tests=tests\/x\.test\.ts/)
+})
+
+/** A rowless landing of agents/fix-a (the gate child pushed, then died): the lane itself proves the lock. */
+const rowlessLanding = (f: F) => async (): Promise<WaivedGate> => {
+  f.git('merge', '-q', '--ff-only', 'agents/fix-a')
+  return { kind: 'unreported', status: 'INVALID_SUMMARY rc=137 no json' }
+}
+
+for (const lost of ['tests', 'checks'] as const)
+  test(`a landing whose ${lost} proof hit an infra fault clears the lock on a later wake`, async t => {
+    const f = fixture(t)
+    const token = f.lock(`${RED_BODY}failed_jobs=typecheck\n`)
+    f.enqueue('agents/fix-a', 'critical')
+    const { d, lines } = deps(f)
+    let down = true
+    let runs = 0
+    let at = Date.UTC(2026, 11, 21)
+    const now = () => new Date(at).toISOString()
+    const io: Partial<RedLockProofIo> = {
+      now,
+      rerunOnBase: async () => {
+        runs += 1
+        return down && lost === 'tests' ? inconclusive('remote', 'no node') : conclusive({})
+      },
+      rerunChecksOnBase: async () =>
+        down && lost === 'checks'
+          ? inconclusive('remote', 'no node')
+          : conclusive({ failing: new Map() }),
+    }
+    const wake = {
+      ...d,
+      now,
+      runMergeBatch: rowlessLanding(f),
+      clearProvenLock: provenClear(f, l => lines.push(l), undefined, io),
+    }
+    const r = await attemptRedFixForward(wake)
+    assert.equal(r.kind === 'attempted' && r.record.outcome, 'landed', lines.join('\n'))
+    assert.equal(readRedLock(f.lockFile)?.token, token, 'no verdict: the lock stays')
+    assert.match(lines.join('\n'), /RED_LOCK_KEPT .*reason=unproven .*remote: no node/)
+
+    const before = runs
+    const idle = { kind: 'none', reason: 'no_emergency_ticket' }
+    assert.deepEqual(await attemptRedFixForward(wake), idle)
+    assert.equal(runs, before, 'inside the backoff nothing is re-run')
+    at += 60_000
+    assert.deepEqual(await attemptRedFixForward(wake), idle, 'the fault persists')
+    assert.ok(runs > before)
+    assert.equal(readRedLock(f.lockFile)?.token, token)
+
+    down = false
+    at += 120_000
+    assert.deepEqual(await attemptRedFixForward(wake), { kind: 'reproved' }, lines.join('\n'))
+    assert.equal(readRedLock(f.lockFile), null, 'the fault cleared: so does the lock')
+  })
+
+test('a landing during a stop owes its proof to the next consumer; a lock re-stamped since owes nothing', async t => {
+  for (const restamped of [false, true]) {
+    const f = fixture(t)
+    f.lock()
+    f.enqueue('agents/fix-a', 'critical')
+    const { d, lines } = deps(f)
+    const stop = new AbortController()
+    const log = (l: string) => lines.push(l)
+    const stopping = {
+      ...d,
+      abortSignal: stop.signal,
+      now: () => new Date().toISOString(),
+      runMergeBatch: async () => {
+        stop.abort()
+        return rowlessLanding(f)()
+      },
+      clearProvenLock: provenLockClear(
+        { repo: f.repo, remoteGate: 'local' },
+        { lockFile: f.lockFile, log, abortSignal: stop.signal },
+      ),
+    }
+    const r = await attemptRedFixForward(stopping)
+    assert.equal(r.kind === 'attempted' && r.record.outcome, 'landed', lines.join('\n'))
+    assert.match(lines.join('\n'), /RED_LOCK_KEPT .*reason=stopped before its proof/)
+    if (restamped) stampRedLock(f.lockFile, RED_BODY.replace('x.test', 'y.test'), 'refresh-own')
+    const next = await attemptRedFixForward({ ...d, now: () => new Date().toISOString() })
+    assert.equal(next.kind, restamped ? 'none' : 'reproved', lines.join('\n'))
+    assert.equal(existsSync(f.lockFile), restamped)
+  }
+})
+
+test('an owed proof that finds main still red owes nothing more and keeps the lock', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d, lines } = deps(f)
+  let verdict: 'fault' | 'red' = 'fault'
+  let runs = 0
+  let at = Date.UTC(2026, 11, 21)
+  const now = () => new Date(at).toISOString()
+  // One red run beside lost ones is no settled red: the proof stays owed.
+  const rerunOnBase: RedLockProofIo['rerunOnBase'] = async r =>
+    runs++ && verdict === 'fault'
+      ? inconclusive('remote', 'no node')
+      : conclusive(Object.fromEntries(r.files.map(x => [x, []])))
+  const wake = {
+    ...d,
+    now,
+    runMergeBatch: rowlessLanding(f),
+    clearProvenLock: provenClear(f, l => lines.push(l), undefined, { now, rerunOnBase }),
+  }
+  await attemptRedFixForward(wake)
+  assert.match(lines.join('\n'), /reason=unproven /)
+  verdict = 'red'
+  at += 60_000
+  await attemptRedFixForward(wake)
+  assert.match(lines.join('\n'), /reason=still_red /)
+  const settled = runs
+  at += 3_600_000
+  assert.equal((await attemptRedFixForward(wake)).kind, 'none')
+  assert.equal(runs, settled, 'a red verdict is final until the next landing')
+  assert.equal(readRedLock(f.lockFile)?.token, token)
+})
+
 test('a rowless gate over an unreadable base returns the claim uncharged and keeps the lock', async t => {
   const f = fixture(t)
   const token = f.lock()
@@ -599,6 +766,7 @@ test('the red-revert landing pins its waived merge-batch child to the built reve
       seen.push([branch, pinned, lockToken])
       return { verdict: 'reported', status: 'MERGED', sha: pinned, note: '' }
     },
+    clearProvenLock: async () => assert.fail('a reported landing is cleared by merge-batch'),
     landingWait: {
       budgetMs: 0,
       pollMs: 0,

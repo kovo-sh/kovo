@@ -252,7 +252,7 @@ const LEAD_EVENTS: Record<Lead['later'][number]['kind'], string> = {
   acquitted: 'ruled out',
   routed: 'given its request',
   confirmed: 'confirmed',
-  prover_started: 'given a prover',
+  worker_started: 'given to a sub-worker',
   left_unsettled: 'left unsettled',
 }
 

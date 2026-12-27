@@ -67,6 +67,7 @@ function forkDial(forkId: string, fork: string, live: string): LoopbackTargetDia
     loopbackOrigin: fork,
     canonicalOrigin: live,
     s0Epoch: null,
+    templateId: null,
   })
   assert.ok(dial)
   return dial
@@ -248,6 +249,7 @@ describe('createLoopbackTargetDial', () => {
       loopbackOrigin: 'http://127.0.0.1:4200',
       canonicalOrigin: 'http://127.0.0.1:4100',
       s0Epoch: null,
+      templateId: null,
     }
     assert.deepEqual(createLoopbackTargetDial(good), {
       ...{ kind: 'fork_forwarder', forkId: 'f', canonicalOrigin: good.canonicalOrigin },
@@ -270,6 +272,7 @@ describe('createLoopbackTargetDial', () => {
             loopbackOrigin: loopbackOrigin!,
             canonicalOrigin: canonicalOrigin!,
             s0Epoch: null,
+            templateId: null,
           },
         })
         assert.equal(dial?.forwarderOrigin, loopbackOrigin)

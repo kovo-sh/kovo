@@ -56,7 +56,7 @@ export const LAB_CELL_COUNTER = 'gauntlet.cell.lab_capability'
 
 const execFileAsync = promisify(execFile)
 const APP_PORT = 3000
-/** Where the scanned repo is mounted (read-only) and where the app may write (a tmpfs of its own user). */
+/** Where the scanned repo is mounted (read-only) and where the app may write (a sticky tmpfs: rootless Podman takes no `uid=`). */
 const REPO_TARGET = '/srv/repo'
 const VOLUME_TARGET = '/srv/app'
 const PUBLISH = `--publish=127.0.0.1::${APP_PORT}`
@@ -96,8 +96,6 @@ export interface LabCellSpec {
 /** The `docker run` argv of one cell, admitted before it is returned. */
 export function labCellRunArgv(spec: LabCellSpec, env: NodeJS.ProcessEnv): string[] {
   const user = resolveLabContainerUser(env)
-  const [uid, gid] = user.split(':')
-  const writable = `uid=${uid},gid=${gid},mode=0700,nosuid,nodev`
   const argv = [
     ...['run', '--detach', '--rm', '--init', '--pull=missing', '--name', spec.name],
     // An attached lab is found as a compose service: the cell is the one service of its own one-container project.
@@ -107,7 +105,7 @@ export function labCellRunArgv(spec: LabCellSpec, env: NodeJS.ProcessEnv): strin
     ...['--network', spec.name, PUBLISH, '--read-only'],
     ...['--memory', DEFAULT_LAB_MEMORY_LIMIT, '--cpus', DEFAULT_LAB_CPUS],
     ...['--pids-limit', String(DEFAULT_LAB_PIDS_LIMIT)],
-    ...['--tmpfs', `${VOLUME_TARGET}:${writable}`],
+    ...['--tmpfs', `${VOLUME_TARGET}:mode=1777,nosuid,nodev`],
     ...toMountArg({ target: REPO_TARGET, readonly: true }, spec.repoDir, env),
     ...(spec.sentinel === null ? [] : buildLabFsSentinelMountArgs(spec.sentinel)),
     ...['--env', `PRINCIPALS_JSON=${JSON.stringify(spec.principals)}`],

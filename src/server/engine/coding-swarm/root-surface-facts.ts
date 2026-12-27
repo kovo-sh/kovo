@@ -16,20 +16,15 @@ import {
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
-import type { FinderLeases } from './run-artifacts.ts'
+import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
-import type { WorkerModeCounts } from './worker-mode.ts'
 
 /** The raw host summary on every `wait_for_workers` result (counts and a path; the lists stay on disk). */
 export interface RootHostSummary {
   readonly activeChildren: number
   readonly maxChildren: number
-  /** Finders the Root spawned that still wait for a slot. */
-  readonly queuedFinders: number
-  /** Open board leads still waiting for the prover the host starts on each. */
-  readonly queuedProvers: number
   /** Distinct operations the wire answered `2xx` / `3xx` (`RouteLedgerTally.live`). */
   readonly liveRoutes: number
   /** Paths `GET` was sent to and no state-changing method was (`get_only_paths`). */
@@ -50,10 +45,8 @@ export interface RootHostSummary {
 export interface RootSurfaceHost {
   /** Running sub-workers. */
   activeChildren(): number
-  /** The same running sub-workers, by mode. */
-  activeModes(): WorkerModeCounts
-  /** The running finders without a container of their own, and how the next one opens (host-memory accounting). */
-  finderLeases(): FinderLeases
+  /** The running sub-workers without a container of their own, and how the next one opens (host-memory accounting). */
+  workerLeases(): WorkerLeases
   /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
   uncollectedReports(): number
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
@@ -92,9 +85,6 @@ export interface RootSurface {
   readonly budgetUsd: number
   /** Live sub-worker ceiling (`LiveMaxSubWorkers.maxChildren`). */
   readonly maxChildren: number
-  /** Finders holding or waiting for a slot: provers never count against the Root's own spawns. */
-  readonly finderLoad: number
-  readonly queuedFinders: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
   /** Path of the latest `route-coverage.json` spill (`null`: none written yet). */
@@ -107,17 +97,15 @@ export function rootFooterFactsOf(
   events: readonly SwarmBoardEvent[],
 ): RootFooterFacts {
   const { host, board } = s
+  const activeChildren = host.activeChildren()
   return {
     budgetUsd: s.budgetUsd,
     spendUsd: host.spendUsd(),
     secondsLeft: s.secondsLeft,
-    activeChildren: host.activeChildren(),
-    activeModes: host.activeModes(),
-    queuedFinders: s.queuedFinders,
-    queuedProvers: board.leads.proverQueue().length,
+    activeChildren,
     openLeads: openLeadSplitOf(board.leads.openRows().map(r => r.lead.oracle)),
     maxChildren: s.maxChildren,
-    idleSlots: Math.max(0, s.maxChildren - s.finderLoad),
+    idleSlots: Math.max(0, s.maxChildren - activeChildren),
     uncollectedReports: host.uncollectedReports(),
     provesRun: host.provesRun(),
     confirmed: host.confirmed(),
@@ -142,8 +130,6 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
   return {
     activeChildren: host.activeChildren(),
     maxChildren: s.maxChildren,
-    queuedFinders: s.queuedFinders,
-    queuedProvers: s.board.leads.proverQueue().length,
     liveRoutes: surface.live,
     getOnlyPaths: surface.getOnlyPaths,
     unsentAllowedPaths: surface.unsentAllowedPaths,

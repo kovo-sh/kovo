@@ -17,6 +17,8 @@ import { p0IdOfBranch, p0Stream, p0WidenedStream } from './post-merge-p0-superse
 import {
   LEASE_WIDEN_PREFIX,
   p0CorpusPinPattern,
+  p0MutatorFamilyPattern,
+  p0MutatorTestPattern,
   p0PinSignaturePattern,
 } from './post-merge-review-p0.mts'
 import { generatedRawFactsLine, withGeneratedRawFactsLine } from './raw-facts-justification.mts'
@@ -155,7 +157,8 @@ function chainTemplate({ predecessorId, predecessor }: P0Chain): string[] {
 const groupTemplate = (ids: readonly string[]): string[] => [
   '',
   '## Grouped findings (one stream per shared root)',
-  `This stream owns ${ids.length} findings from one review that share a file or an edge function:`,
+  `This stream owns ${ids.length} findings that share a file or an edge function, or that one review`,
+  'filed against one kernel branch:',
   ids.map(id => `\`${id}\``).join(', ') +
     '. Fix them together in one change; the other ids are claimed by',
   'this stream and are never dispatched separately. Each quoted evidence entry below is prefixed with its id.',
@@ -242,8 +245,13 @@ export function buildP0Brief(
           'review is mandatory (rejecting negative-control case + Reviewed-by trailer); never skip it.',
           `Name the rejecting corpus pin \`${p0CorpusPinPattern(f.id)}\` (\`*\` = your case id prefix; the file name is`,
           'the case `id` plus `.json`) and its FP signature pin',
-          `\`${p0PinSignaturePattern(f.id)}\` (same file name, \`{ id, signature }\`): your lease holds only those two`,
-          'file-name patterns, not the whole directories.',
+          `\`${p0PinSignaturePattern(f.id)}\` (same file name, \`{ id, signature }\`): of the pin directories your lease holds`,
+          'only those two file-name patterns.',
+          'The fix must also teach the clean-twin fuzzer this false-positive class, or pre-enqueue refuses the branch: add a',
+          `mutator family \`${p0MutatorFamilyPattern(f.id)}\` (discovered by its file name; copy the`,
+          'shape of the newest `scripts/lib/clean-twin-mutators-r305-*.mts`) that turns a confirming case into the false-positive',
+          `shape, with a fast test \`${p0MutatorTestPattern(f.id)}\`. When a registered mutator or BMC family`,
+          'already covers the class, name it in a commit trailer instead: `Mutator-family: <name>` or `Bmc-family: <id>`.',
           '',
           ...KERNEL_PARITY_CASE_BRIEF_LINES,
         ]
@@ -352,19 +360,43 @@ export function repoP0Brief(
   return { kind: 'brief', brief: buildP0Brief(f, { ...opts, landing, deliverable: check.text }) }
 }
 
+/** What the lease-widened retry's branch starts from: the first attempt's unlanded commits, or main when it made none. */
+export type P0WidenStart =
+  | { readonly kind: 'main' }
+  | { readonly kind: 'first-attempt'; readonly tip: string }
+
+function widenStartLines(id: string, start: P0WidenStart): string[] {
+  switch (start.kind) {
+    case 'main':
+      return [
+        `The first attempt (\`${p0Stream(id)}\`) confirmed this P0 but stopped without commits because the fix needed`,
+        'files outside its lease. This retry runs on a fresh stream whose lease adds the files quoted below. It is the',
+      ]
+    case 'first-attempt':
+      return [
+        `The first attempt (\`${p0Stream(id)}\`) committed a fix, but its gate failed on files outside its lease. Those`,
+        `commits are already on your branch (tip \`${start.tip}\`), with any review they passed: read them first, keep`,
+        'them, and add only what the gate still needs in the files quoted below, as a new commit. This is the',
+      ]
+    default: {
+      const unhandled: never = start
+      throw new Error(`unhandled P0 widen start ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
 /**
  * Brief of the single lease-widened retry (post-merge-p0-widen.mts): the first attempt's brief plus a generated
  * section; the worker-requested paths (external strings) are quoted after it, never part of the generated text.
  */
 export function buildWidenedP0Brief(
   firstBrief: string,
-  { id, added }: { id: string; added: readonly string[] },
+  { id, added, start }: { id: string; added: readonly string[]; start: P0WidenStart },
 ): { template: string; text: string } {
   const template = [
     '',
     `## Lease-widened retry on stream \`${p0WidenedStream(id)}\``,
-    `The first attempt (\`${p0Stream(id)}\`) confirmed this P0 but stopped without commits because the fix needed`,
-    'files outside its lease. This retry runs on a fresh stream whose lease adds the files quoted below. It is the',
+    ...widenStartLines(id, start),
     `single widened retry: another \`${LEASE_WIDEN_PREFIX}\` request is not honoured. If the fix is still blocked,`,
     'stop and explain exactly what is missing in your final message. The `Fixes-post-merge` trailer rule above still',
     'applies.',

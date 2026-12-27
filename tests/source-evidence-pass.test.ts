@@ -764,7 +764,7 @@ describe('Wave-0 falsification cases through the production close', () => {
       assert.equal(run.spanChecks.length, 0)
     })
 
-  test('TN-2: a live span that does not carry the claim, and explore_unproved crawl noise, persist nothing', async t => {
+  test('TN-2: a live span that does not carry the claim, and crawl serves no round sealed, persist nothing', async t => {
     const run = await closeScan(t, {
       leads: scan => {
         scan.board(...WEBHOOK_LEAD)
@@ -806,8 +806,7 @@ describe('Wave-0 falsification cases through the production close', () => {
         spans: () => spanReport('the cited line is an import'),
       },
     })
-    const classes = run.storage.listVerificationLeadsForRun(run.runId).map(l => l.admitClass)
-    assert.ok(classes.length > 0 && classes.every(c => c === 'explore_unproved'), String(classes))
+    assert.deepEqual(run.storage.listVerificationLeadsForRun(run.runId), [], 'no sealed attempt')
     assert.deepEqual(run.rows, [])
     assert.equal(run.tier3.length, 1, 'only the board lead is reviewed')
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
@@ -816,7 +815,7 @@ describe('Wave-0 falsification cases through the production close', () => {
     assert.equal(run.tier2.length, 0, 'crawl noise opens no conversation')
     assert.equal(
       Object.values(outcomes).reduce((a, b) => a + b, 0),
-      1 + classes.length,
+      1,
     )
     assert.equal(run.counters()['policy.review.span_claim.contradicted'], 1)
   })
@@ -1304,6 +1303,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         random: { kind: 'seeded', seed: 1 },
         secrets: [],
         lanes: 1,
+        onProviderStrain: () => () => undefined,
         signal: new AbortController().signal,
       })
       assert.deepEqual(summary.outcomes, { 'source_abstain.no_restriction_span': mine.length })
@@ -1354,6 +1354,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       random: { kind: 'seeded', seed },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
     assert.deepEqual(summary.outcomes, { source_evidenced: 1 })
@@ -1419,6 +1420,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         random: { kind: 'seeded', seed: 1 },
         secrets: [],
         lanes: 4,
+        onProviderStrain: () => () => undefined,
         signal: new AbortController().signal,
       })
       return { argued, outcomes: summary.outcomes }

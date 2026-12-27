@@ -94,6 +94,7 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
       random: { kind: 'seeded', seed: ++seed },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
     const [abstention] = [...summary.abstentions, ...summary.sourceAbstentions]

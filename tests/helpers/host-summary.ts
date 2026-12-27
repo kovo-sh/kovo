@@ -4,8 +4,6 @@ import type { RootHostSummary } from '../../src/server/engine/coding-swarm/root-
 export const noHostSummary = (): RootHostSummary => ({
   activeChildren: 0,
   maxChildren: 0,
-  queuedFinders: 0,
-  queuedProvers: 0,
   liveRoutes: 0,
   getOnlyPaths: 0,
   unsentAllowedPaths: 0,

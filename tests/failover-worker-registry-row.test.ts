@@ -124,7 +124,6 @@ function fixture(t: TestContext) {
       { name: 'node-b', host: 'node-b' },
     ]),
     KOVO_POOL_OFF: '',
-    CI: '',
   })
   const jobs = join(dir, 'jobs.json')
   // node-a first: a lone eligible node, then node-b is the only sibling the retry may take.

@@ -4,7 +4,7 @@
  * snapshot (a `VACUUM INTO` sibling of the live file, so it rode the clone) copied over the live file path and the live
  * file's `-wal` / `-shm` / `-journal` removed, and every fork mounts its own whole clone of that. The primary opens `S_0`
  * at its own (env- or code-configured) path, every journal it writes lands in the fork's volume, and the snapshot stays
- * beside it: what a warm reset goes back to (`lab-fork-sqlite-reset.ts`).
+ * beside it, read by nothing.
  *
  *   - The mount swap is exact: the live data-volume `--mount` must appear exactly once in the primary's mount argv and
  *     no other argument may name the live volume, else it throws (the fork must never reach the live volume).

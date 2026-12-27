@@ -1,5 +1,5 @@
 /**
- * Run timeline, continuous loop: finders and provers beside the Root, recorded by the production bridge, engine and Store.
+ * Run timeline, continuous loop: area workers beside the Root, recorded by the production bridge, engine and Store.
  * Only the LLM and the worker container are stood in for (no network, <5s).
  */
 import assert from 'node:assert/strict'
@@ -176,9 +176,10 @@ function lifeOf<K extends AgentChat['opening'][number]['detail']['kind']>(
   return { row, detail: detail as Extract<typeof detail, { kind: K }> }
 }
 
-test('finders and provers run beside the Root: rows, system lines, links, stop causes, no credential', async t => {
-  const proverStarted = Promise.withResolvers<void>()
-  const finderDone = Promise.withResolvers<void>()
+test('area workers run beside the Root: rows, system lines, links, stop causes, no credential', async t => {
+  const leadPosted = Promise.withResolvers<void>()
+  const fourthStarted = Promise.withResolvers<void>()
+  const firstDone = Promise.withResolvers<void>()
   const secondStopped = Promise.withResolvers<void>()
   const run = await runAgents(t, {
     coordinator: [
@@ -190,7 +191,15 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
           spawn('s3', 'src/teams', 'read the teams'),
         ),
       async () => {
-        await finderDone.promise
+        await leadPosted.promise
+        return reply('follow it', [
+          's4',
+          'spawn_worker',
+          { area: 'src/items', brief: 'settle it', lead: 4 },
+        ])
+      },
+      async () => {
+        await firstDone.promise
         return reply('enough', ['stop', 'stop_worker', { workerId: 'w2', reason: 'covered' }])
       },
       async ({ cut, stopRun }) => {
@@ -206,11 +215,12 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
           shell('lead', "kovo-board lead src/items --route 'GET /items/1' 'no owner check'"),
         ),
       async () => {
-        await proverStarted.promise
+        leadPosted.resolve()
+        await fourthStarted.promise
         return reply(`Read everything with ${SECRET}.`)
       },
       () => {
-        setTimeout(finderDone.resolve, 5)
+        setTimeout(firstDone.resolve, 5)
         return reply(`Read everything with ${SECRET}.`)
       },
     ],
@@ -218,7 +228,7 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
     w3: [({ cut }) => cut()],
     w4: [
       () => {
-        proverStarted.resolve()
+        fourthStarted.resolve()
         throw new TypeError(`cannot read ${SECRET}`)
       },
     ],
@@ -233,11 +243,11 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
     rows.map(({ id, name, status, result }) => [id, name, status.label, result]),
     [
       ['continuous_loop', 'Continuous loop', 'has failure', '—'],
-      ['root', 'Root (3 turns)', 'stopped', 'run stopped'],
-      ['w1', 'w1 finder: src/items', 'ok', 'finished'],
-      ['w2', 'w2 finder: src/users', 'stopped', 'stopped by the Root'],
-      ['w3', 'w3 finder: src/teams', 'stopped', 'run stopped'],
-      ['w4', 'w4 prover: lead #4 GET /items/:id', 'has failure', '—'],
+      ['root', 'Root (4 turns)', 'stopped', 'run stopped'],
+      ['w1', 'w1 worker: src/items', 'ok', 'finished'],
+      ['w2', 'w2 worker: src/users', 'stopped', 'stopped by the Root'],
+      ['w3', 'w3 worker: src/teams', 'stopped', 'run stopped'],
+      ['w4', 'w4 worker: src/items', 'has failure', '—'],
       ['end_the_loop', 'End the loop', 'ok', 'run stopped'],
     ],
   )
@@ -274,7 +284,7 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
     cards.map(card => card?.id),
     ['w1', 'w2', 'w3'],
   )
-  const [stopCard] = root.turns[1]!.steps.slice(2)
+  const [stopCard] = root.turns[2]!.steps.slice(2)
   assert.ok(stopCard?.detail.kind === 'tool_called' && stopCard.detail.startedAgent === null)
 
   const pages: LoopStepPage[] = []
@@ -303,14 +313,14 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
     'the prompt the model was sent',
   )
 
-  const finder = lifeOf(chats.get('w1')!, 'agent_started').detail
-  assert.deepEqual([finder.startedBy, finder.role, finder.lead], ['root', 'finder', null])
-  assert.match(finder.brief, /read the handlers, sign in with /)
-  const prover = lifeOf(chats.get('w4')!, 'agent_started').detail
-  assert.equal(prover.startedBy, 'kovo')
-  assert.deepEqual(prover.lead, {
+  const plain = lifeOf(chats.get('w1')!, 'agent_started').detail
+  assert.deepEqual([plain.startedBy, plain.role, plain.lead], ['root', 'worker', null])
+  assert.match(plain.brief, /read the handlers, sign in with /)
+  const onLead = lifeOf(chats.get('w4')!, 'agent_started').detail
+  assert.deepEqual([onLead.startedBy, onLead.role], ['root', 'worker'])
+  assert.deepEqual(onLead.lead, {
     ...{ seq: 4, route: 'GET /items/:id' },
-    postedBy: { workerId: 'w1', agent: { id: 'w1', name: 'w1 finder: src/items' } },
+    postedBy: { workerId: 'w1', agent: { id: 'w1', name: 'w1 worker: src/items' } },
   })
   const finished = lifeOf(chats.get('w1')!, 'agent_stopped')
   assert.match(finished.detail.report, /^Read everything with /)
@@ -318,7 +328,7 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
   const died = lifeOf(chats.get('w4')!, 'agent_stopped')
   assert.ok(died.row.state.kind === 'failed')
   assert.match(died.detail.report, /TypeError: cannot read /)
-  assert.deepEqual(died.detail.unsettled, [{ seq: 4, route: 'GET /items/:id' }])
+  assert.deepEqual(died.detail.unsettled, [], 'it died before it claimed the lead')
   const cutOff = ['w2', 'w3'].map(id => lifeOf(chats.get(id)!, 'agent_stopped').row.state)
   assert.deepEqual(
     cutOff.map(state => state.kind === 'stopped' && state.reason),
@@ -515,8 +525,8 @@ test('what ended the run is read from its typed abort reason, and the Root’s s
         ...{ board, scratchRoot: '/scratch', signal: run.signal },
       },
       {
-        ...{ workerId: 'w1', area: 'src', mode: 'finder', brief: 'read', lead: UNANCHORED_LEAD },
-        start: { by: 'root', toolCallId: 'c1', lead: null },
+        ...{ workerId: 'w1', area: 'src', brief: 'read', lead: UNANCHORED_LEAD },
+        start: { toolCallId: 'c1', lead: null },
       },
       'run-1:w1',
       run.signal,

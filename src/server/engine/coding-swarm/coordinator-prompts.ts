@@ -4,8 +4,9 @@
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode (checkpoint
  *     resets re-deliver the brief verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
- *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
- *     no lens, lane or class cue and no Turn-0 fan-out imperative, only the timing fact that initial spawns made before
+ *     run-shared wire index. The Root owns the full loop (read, explore, prove) and is
+ *     told to fan out over disjoint unvisited areas before its own deep-dives; how many workers and which areas stay
+ *     its judgment (no lens, lane, class cue or worker count), beside the timing fact that initial spawns made before
  *     the first `kovo-run` overlap the host's fork prewarm. On a `--focus-report` run 2 factual lines name the
  *     staged report doc; on a dev-only
  *     `--focus-endpoint` run 1 line naming the operator endpoints to explore and verify first.
@@ -22,7 +23,6 @@
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
-import type { WorkerModeCounts } from './worker-mode.ts'
 
 function targetModeLine(mode: TargetMode): string {
   switch (mode.kind) {
@@ -97,24 +97,27 @@ function planePointersLine(mode: TargetMode): string {
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
-      'target with kovo-run, and prove each differential with a kovo.prove script; spawn_worker delegates an ' +
-      'independent source area, route family or role to a parallel sub-worker while you investigate another, ' +
+      'target with kovo-run, and prove each differential with a kovo.prove script. Fan-out over disjoint ' +
+      'unvisited areas comes before your own deep-dives: spawn_worker delegates an independent source area, route ' +
+      'family or role to a parallel sub-worker while you investigate another, ' +
       'wait_for_workers joins its report, message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
-    `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children minus your finders: ` +
-      'a prover in a slot delays a finder, never refuses it; the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
-      'the remaining budget and window; spawn_worker is refused with raw host facts when finders hold every slot).',
+    `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children minus the ` +
+      'running ones; the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
+      'the remaining budget and window; spawn_worker is refused with raw host facts when every slot is taken).',
     'Worker startup overlap: when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn ' +
       'as your first kovo-run. Workers then start while any kovo.fork() universe the host prewarms is still ' +
       'booting, instead of waiting behind your own probing.',
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
-    'Split (same tools): your finders read disjoint areas and post kovo-board leads; the host starts one prover on ' +
-      'each open lead, which triages it in source and settles it with a kovo.prove script run with `kovo-run`, ' +
+    'Split (same tools): each area worker reads one disjoint area, posts kovo-board leads and settles each one ' +
+      'itself, in the same session, with a kovo.prove script run with `kovo-run`, ' +
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
-      'To have a hypothesis of your own proved, post it as a lead; to add facts for a running prover, message_worker it.',
-    'Worker briefs: a finder gets an area and concrete starting points.',
+      'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
+      'to add facts for a running worker, message_worker it.',
+    'Worker briefs: give each worker an area and concrete starting points, taken from the unvisited_graph_dirs and ' +
+      'unsent operations of route-coverage.json.',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')
@@ -153,10 +156,6 @@ export function renderWorkerFocusLines(f: WorkerFocusFacts): string[] {
 export interface NarrationOnlyFacts {
   /** Running sub-workers. */
   readonly activeWorkers: number
-  /** The running sub-workers by mode. */
-  readonly activeModes: WorkerModeCounts
-  /** Open leads still waiting for the prover the host starts on each. */
-  readonly queuedProvers: number
   readonly idleSlots: number
   readonly spendUsd: number
   readonly budgetUsd: number
@@ -180,8 +179,7 @@ export function renderNarrationOnlyNotice(f: NarrationOnlyFacts): string {
   const window = f.windowSec === null ? 'none' : `${f.windowSec}s`
   return (
     `[host notice] No tool called (narration only). active_workers=${f.activeWorkers} ` +
-    `active_finders=${f.activeModes.finder} active_provers=${f.activeModes.prover} ` +
-    `queued_provers=${f.queuedProvers} idle_slots=${f.idleSlots} ` +
+    `idle_slots=${f.idleSlots} ` +
     `spend=$${f.spendUsd.toFixed(2)}/$${f.budgetUsd.toFixed(2)} elapsed=${Math.round(f.elapsedSec)}s/${window}.`
   )
 }

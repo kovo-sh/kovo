@@ -40,6 +40,8 @@ kovo.bind({ controlAfter: await kovo.http(c.id, '/fixture-a/me') })`,
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
   effectPlane: 'state',
+  // The kernel's revocation capsule, which has no route of its own, rests on a session that outlived its end.
+  publicServe: { temporal_revocation: 'immaterial' },
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
 }

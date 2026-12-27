@@ -128,7 +128,6 @@ function landed(t: TestContext, o: Landed) {
   const receipt = join(dir, 'receipt.json')
   const {
     NODE_TEST_CONTEXT: _context,
-    CI: _ci,
     KOVO_POOL_OFF: _off,
     GIT_DIR: _gitDir,
     GIT_WORK_TREE: _tree,

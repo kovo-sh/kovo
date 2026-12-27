@@ -155,8 +155,7 @@ describe('the unproved facts', () => {
     answer('GET', '/keys', 'bob', 403)
     const facts = (): RootFooterFacts => ({
       ...{ budgetUsd: 10, spendUsd: 0, secondsLeft: null },
-      ...{ maxChildren: 0, activeChildren: 0, idleSlots: 0, queuedFinders: 0, queuedProvers: 0 },
-      activeModes: { finder: 0, prover: 0 },
+      ...{ maxChildren: 0, activeChildren: 0, idleSlots: 0 },
       openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
       uncollectedReports: 0,
       provesRun: { authz: 0, nonAuthz: 0 },

@@ -18,11 +18,11 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
-import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
+import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
@@ -60,14 +60,15 @@ export type CaseSlot =
   | 'other'
 
 /**
- * One recorded body as a reader is shown it: whole, `cut` (the broker kept only this prefix), `binary` (never text), or not
+ * One recorded body as a reader is shown it: whole, `cut` (the broker kept only this prefix), `binary` (never text; whether the host verified another
+ * principal's planted value in its bytes), or not
  * recorded. A case file and the span-claim check read the same four states, so a cut body is never argued as a whole one.
  */
 export type CaseBody =
   | { readonly kind: 'none' }
   | { readonly kind: 'full'; readonly text: string }
   | { readonly kind: 'cut'; readonly text: string }
-  | { readonly kind: 'binary' }
+  | { readonly kind: 'binary'; readonly plantedValue: 'counterparty_verified' | 'not_verified' }
 
 /** A persona without its config role. */
 export type ReviewerPersona = Pick<KisPersona, 'handle' | 'tenantRef'>
@@ -149,27 +150,22 @@ function recordedTextOf(raw: unknown, json: unknown): string | null {
 
 type BodySeal = ReturnType<typeof credentialFieldSealerOf>
 
-/** The request plane: explore capsules are raw broker rows, so its credentials are sealed here, not at persistence. */
+/** The request plane: attached run reads are raw broker rows, so its credentials are sealed here, not at persistence. */
 function requestBodyOf(f: KisFact, seal: BodySeal): CaseBody {
   const text = recordedTextOf(f.requestBody, undefined)
   return text === null ? { kind: 'none' } : { kind: 'full', text: seal(text, f.requestHeaders) }
 }
 
-function responseBodyOf(f: KisFact, seal: BodySeal): CaseBody {
-  if (f.responseBinary !== undefined) return { kind: 'binary' }
+function responseBodyOf(snapshot: KernelInputSnapshotV1, f: KisFact, seal: BodySeal): CaseBody {
+  if (f.responseBinary !== undefined) {
+    const isVerified =
+      f.exchangeId === snapshot.claims.probe && opaqueMintCarrierOf(snapshot, f) !== null
+    return { kind: 'binary', plantedValue: isVerified ? 'counterparty_verified' : 'not_verified' }
+  }
   const recorded = recordedTextOf(f.responseBody, f.responseJson)
   const text = recorded === null ? '' : seal(recorded, f.responseHeaders)
   if (carriesBrokerCutMark(f.responseHeaders)) return { kind: 'cut', text }
   return text === '' ? { kind: 'none' } : { kind: 'full', text }
-}
-
-/**
- * The contract the reviewer is told. An explore capsule's own label says no prove round judged it, which is host history,
- * not a fact of the case: it is named by the access-control question it asks.
- */
-function reviewedOracleOf(snapshot: KernelInputSnapshotV1): string {
-  const oracle = kisOracleIdentityOf(snapshot)
-  return oracle === EXPLORE_UNPROVED_ORACLE ? 'access_control' : oracle
 }
 
 /** Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). */
@@ -191,7 +187,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
         queryPairs: f.queryPairs,
         status: f.status,
         request: requestBodyOf(f, seal),
-        response: responseBodyOf(f, seal),
+        response: responseBodyOf(snapshot, f, seal),
         requestContentType: headerCI(f.requestHeaders, 'content-type') || null,
         responseContentType: headerCI(f.responseHeaders, 'content-type') || null,
         actorPersona: f.actorPersona,
@@ -201,7 +197,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
     canaries,
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf: slotNamesOf(claims) },
-    oracle: reviewedOracleOf(snapshot),
+    oracle: kisOracleIdentityOf(snapshot),
     opId: snapshot.opId,
     mode: claims.mode ?? null,
     priorRunGrants: touching.map(f => f.exchangeId),

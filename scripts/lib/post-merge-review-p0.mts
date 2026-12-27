@@ -13,7 +13,9 @@
  *     rejecting negative-control case) plus its FP signature pin `tests/parity/pin-signatures/*-<token>-fp.json`
  *     (`p0PinSignaturePattern`: `tests/kernel-parity-pin.test.ts` fails on an FP corpus case without one). Never the
  *     whole corpus or pin-signatures directory: the lease queue would park the P0 behind any job holding any pin file;
- *     equal-length distinct suffixes are disjoint under `leaseGlobsOverlap`.
+ *     equal-length distinct suffixes are disjoint under `leaseGlobsOverlap`. The same token names the P0's own clean-twin
+ *     mutator family and its test (`p0MutatorFamilyPattern`, `p0MutatorTestPattern`): pre-enqueue refuses a kernel P0 fix
+ *     that teaches the fuzzer nothing (pre-enqueue-clean-twin-fuzz.mts).
  *
  * Fail closed: a finding whose file is empty, absolute, escapes the repo, or carries glob metacharacters (which
  * would widen the lease) yields `refused`; the caller ledgers the P0 unowned instead of dispatching unleased.
@@ -62,14 +64,26 @@ export function p0PinSignaturePattern(leadId: string): string {
   return `tests/parity/pin-signatures/*-${p0PinToken(leadId)}-fp.json`
 }
 
+/** The clean-twin mutator family a kernel P0 fix adds (auto-discovered by file name, so no registry edit). */
+export function p0MutatorFamilyPattern(leadId: string): string {
+  return `scripts/lib/clean-twin-mutators-r305-*-${p0PinToken(leadId)}.mts`
+}
+
+/** That family's own fast test. */
+export function p0MutatorTestPattern(leadId: string): string {
+  return `tests/clean-twin-*-${p0PinToken(leadId)}.test.ts`
+}
+
 const p0PinToken = (leadId: string): string =>
   PMR_ID_RE.exec(leadId)?.[1] ?? createHash('sha256').update(leadId).digest('hex').slice(0, 12)
 
-/** The R3-05 kernel lane for one P0: the shared lane files + that P0's own corpus case and signature pin patterns. */
+/** The R3-05 kernel lane for one P0: the shared lane files + that P0's own pin pair and mutator family patterns. */
 const p0KernelLane = (leadId: string): string[] => [
   ...P0_KERNEL_LANE_LEASE,
   p0CorpusPinPattern(leadId),
   p0PinSignaturePattern(leadId),
+  p0MutatorFamilyPattern(leadId),
+  p0MutatorTestPattern(leadId),
 ]
 
 const GLOB_META_RE = /[*?[\]{}!\\,]/

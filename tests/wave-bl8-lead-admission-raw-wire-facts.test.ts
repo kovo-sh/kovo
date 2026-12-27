@@ -2,17 +2,10 @@
  * WAVE-BL8 S1 pins (< 1s, $0, no network): the `operation_anon_2xx` veto speaks only for access-control / tenancy
  * capsules, and only when an anonymous caller was served substantive data on the probe's EXACT request target
  * (operation + concrete pathname), never on a template-erased sibling object; a non-authz capsule (header contract,
- * redirect, browser execution, OOB / SSRF custody, protocol state) is never vetoed by an anonymous 2xx. The explore
- * intake scopes the same veto to the exact served path, while its principal-differentiating witness stays: an
- * explore lead carries no sealed capsule, so the Judged pass never reviews it, and a witness-less served route on a
- * clean app (an auth-gated self route) must still open nothing.
+ * redirect, browser execution, OOB / SSRF custody, protocol state) is never vetoed by an anonymous 2xx.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   selectWireLeads,
   type SealedKisRow,
@@ -158,61 +151,4 @@ test('an anonymous 2xx on X recorded in a capsule probing Y (outside its anon ar
   yCleanSnap.facts[0] = fact('y-prb', 'member_a', 200, OTHER_OP, DATA)
   yCleanSnap.facts.push(fact('y-stray', null, 401, PATH))
   assert.ok(select([row('x', { status: 401 }), yClean]).leads.includes('x'))
-})
-
-let seq = 0
-const ex = (persona: string | null, status: number, pathAndQuery: string): ExploreExchangeRow => ({
-  id: `bx-${++seq}`,
-  origin: ORIGIN,
-  finalOrigin: ORIGIN,
-  method: 'GET',
-  pathAndQuery,
-  personaHandle: persona,
-  status,
-})
-const explore = (rows: readonly ExploreExchangeRow[]) => {
-  const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
-    attempted: [],
-    confirmed: [],
-  })
-  return { leads, drops: Object.fromEntries(drops) }
-}
-/** A live 2xx authz hit: member_a served `path`, member_b refused it, member_a refused a sibling admin route. */
-const witnessedHit = (path: string): ExploreExchangeRow[] => [
-  ex('admin_a', 200, '/api/admin/users'),
-  ex('member_a', 403, '/api/admin/users'),
-  ex('member_a', 200, path),
-  ex('member_b', 403, path),
-]
-
-test('explore: a live 2xx authz hit admits with its raw wire witnesses; template-only anonymous serve never vetoes', () => {
-  for (const anon of [ex(null, 200, SIBLING), ex(null, 204, PATH), ex(null, 401, PATH)]) {
-    const { leads } = explore([...witnessedHit(`${PATH}?page=1`), anon])
-    assert.deepEqual(
-      leads.map(l => l.operationKey),
-      ['GET /api/orgs/:id/invoices'],
-      `${anon.status} ${anon.pathAndQuery}`,
-    )
-    assert.equal(leads[0]!.witnesses[0]!.kind, 'explore_served_2xx')
-    assert.equal(leads[0]!.witnesses[0]!.exchangeIds.length, 2, 'probe + same-op denial')
-  }
-})
-
-test('explore: an anonymous representation of the exact served path vetoes (query variants included)', () => {
-  for (const anon of [ex(null, 200, PATH), ex(null, 200, `${PATH}?page=2`)]) {
-    const { leads, drops } = explore([...witnessedHit(`${PATH}?page=1`), anon])
-    assert.deepEqual(leads, [])
-    assert.equal(drops.operation_anon_2xx, 1)
-  }
-})
-
-test('explore FP guard: a witness-less served route (no sealed capsule, never Judged) still opens nothing', () => {
-  const { leads, drops } = explore([
-    ex('member_a', 200, '/api/me'),
-    ex('member_b', 200, '/api/me'),
-    ex(null, 401, '/api/me'),
-  ])
-  assert.deepEqual(leads, [])
-  assert.deepEqual(drops, { no_denial_witness: 1 })
 })

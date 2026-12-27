@@ -223,6 +223,7 @@ test('G8: a node_lost probe during the bisect backs off and is re-attempted, nev
     runMergeBatch: async () => {
       throw new Error('never lands: the bisect has no verdict')
     },
+    clearProvenLock: async () => assert.fail('no rowless landing here'),
     landingWait: {
       budgetMs: 0,
       pollMs: 1,

@@ -121,14 +121,12 @@ test('TP twin: a defective attempt never poisons the sound attempt beside it, in
   }
 })
 
-test('a defective attempt alone is still no lead, vetoes nothing and leaves its operation open', () => {
+test('a defective attempt alone is still no lead, vetoes nothing and refutes nothing', () => {
   for (const code of [...ATTEMPT_DEFECTS, ...SCRIPT_DEFECTS]) {
     const s = select({ code })
     assert.deepEqual(s.leads, [], code)
     assert.deepEqual(vetoesOf(s), [], code)
-    const acc = createWireLeadAccumulator()
-    acc.add(attempt('k', { code }))
-    assert.deepEqual(acc.attemptedOperations(), [], code)
+    assert.equal(s.refutingCapsules, 0, code)
   }
 })
 

@@ -95,7 +95,6 @@ function rootHarness() {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async waitSec => {
       waits.push(waitSec)

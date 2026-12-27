@@ -6,6 +6,8 @@
  *   second binding for the same run, closes the handed-in host before rethrowing (fail closed, nothing left listening).
  * - `resolverFor` is the run's map, or the empty map when the run has no external services (never `undefined`).
  * - `planeCapturesFor` is the run's read-only SMTP / HTTP / physical-sensor / IdP-issuance capture planes, else `unbound`.
+ * - `bindClone` adds a snapshot-fork clone's own mail / HTTP / sensor captures; `planeCapturesForClone` reads only those,
+ *   never the run's or a sibling's. Closing the run closes every clone scope still bound.
  * - The run's sensors (`lab-runner-sensors.ts`) attach to the bound host's journal right after the binding records;
  *   `watchFork` joins a fork's app container to them (a run with nothing bound watches nothing).
  * - `release` / `releaseAll` close every bound run's sensors, then its host, exactly once and forget the run
@@ -15,7 +17,8 @@
  */
 import { LabExtResolverMap } from './lab-ext-resolver.ts'
 import type { LabExtCanonicalOrigin } from './lab-ext-resolver.ts'
-import type { LabExternalEndpoints } from './lab-external-host.ts'
+import type { LabExtCloneScope, LabExternalEndpoints } from './lab-external-host.ts'
+import type { VmForkContainerId } from './lab-proxy-egress-sink.ts'
 import type { MockHttpSink } from './ext-mock-http.ts'
 import type { MockSmtpInbox } from './ext-mock-smtp.ts'
 import type { IdpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
@@ -55,6 +58,21 @@ export type LabExtPlaneCaptures =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
   | { readonly kind: 'unbound'; readonly reason: 'no_ext_services_bound' }
 
+/** One clone's capture planes; `vm_clone_not_bound` never falls back to the run's own. */
+export type LabExtCloneCaptures =
+  | LabExtPlaneCaptures
+  | { readonly kind: 'unbound'; readonly reason: 'vm_clone_not_bound' }
+
+/** The host's eBPF sensor watches host cgroups; nothing a clone executes is in one. */
+const CLONE_EXEC_OBSERVER: LabExecObserverPort = {
+  fence: () =>
+    Promise.resolve({
+      kind: 'unavailable',
+      reason: 'cgroup_unmapped',
+      detail: 'a VM clone runs outside every host cgroup',
+    }),
+}
+
 /** A started ext host handed to the run: its bound endpoints, the canonical origins it advertises, its one teardown. */
 export interface LabRunExtServicesBinding {
   readonly endpoints: LabExternalEndpoints
@@ -75,6 +93,7 @@ export class LabRunExtServices {
       resolver: LabExtResolverMap
       planeCaptures: LabExtPlaneCapturePort
       sensors: Promise<LabRunSensors | null>
+      clones: Map<VmForkContainerId, LabExtCloneScope>
       close: () => Promise<LabRunSensorReport | null>
     }
   >()
@@ -117,11 +136,14 @@ export class LabRunExtServices {
           : opened.fence(signal)
       },
     }
+    const clones = new Map<VmForkContainerId, LabExtCloneScope>()
     this.#runs.set(runId, {
       resolver,
+      clones,
       planeCaptures: { ...binding.planeCaptures, execObserver },
       sensors: attached,
       close: async () => {
+        await Promise.all([...clones.values()].map(scope => scope.close()))
         const report = await (await attached)?.close()
         await binding.close()
         return report ?? null
@@ -155,6 +177,31 @@ export class LabRunExtServices {
     return bound === undefined
       ? { kind: 'unbound', reason: 'no_ext_services_bound' }
       : { kind: 'bound', port: bound.planeCaptures }
+  }
+
+  /** Bind a clone's captures to its run until the returned release (which also closes the scope) or the run's own. */
+  bindClone(scope: LabExtCloneScope): () => Promise<void> {
+    const { runId, containerId } = scope.clone
+    const clones = this.#runs.get(runId)?.clones
+    if (clones === undefined) throw new Error(`lab run ${runId} has no external services bound`)
+    if (clones.has(containerId))
+      throw new Error(`lab run ${runId} already has external services bound for ${containerId}`)
+    clones.set(containerId, scope)
+    return () => {
+      if (clones.get(containerId) === scope) clones.delete(containerId)
+      return scope.close()
+    }
+  }
+
+  planeCapturesForClone(runId: string, containerId: VmForkContainerId): LabExtCloneCaptures {
+    const bound = this.#runs.get(runId)
+    if (bound === undefined) return { kind: 'unbound', reason: 'no_ext_services_bound' }
+    const scope = bound.clones.get(containerId)
+    if (scope === undefined) return { kind: 'unbound', reason: 'vm_clone_not_bound' }
+    const { smtp, http, sensors } = scope
+    const { oidc } = bound.planeCaptures
+    const execObserver = CLONE_EXEC_OBSERVER
+    return { kind: 'bound', port: { smtp, http, sensors, oidc, execObserver } }
   }
 
   async release(runId: string): Promise<LabRunSensorReport | null> {

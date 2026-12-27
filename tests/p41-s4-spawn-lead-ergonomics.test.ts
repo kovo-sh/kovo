@@ -36,7 +36,6 @@ function harness() {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -86,7 +85,7 @@ describe('spawn_worker lead focus', () => {
     for (const [i, focus] of [{ lead: 0 }, { lead: null }, { lead: undefined }].entries()) {
       const text = await spawn(focus)
       assert.ok(text.startsWith(`spawned w${i + 1} area='src/items'; `), text)
-      assert.equal(launched[i]?.mode, 'finder')
+      assert.ok(launched[i]?.brief.startsWith('[area worker] '))
       assert.ok(launched[i]?.brief.endsWith('\ncheck the handler'))
       assert.ok(!launched[i]?.brief.includes('[lead]'))
     }
@@ -121,8 +120,8 @@ describe('spawn_worker lead focus', () => {
       type: 'integer',
       minimum: 1,
       description:
-        'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the finder should explore around ' +
-        '(its prover is started by the host)',
+        'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the worker should settle ' +
+        'first',
     })
   })
 })

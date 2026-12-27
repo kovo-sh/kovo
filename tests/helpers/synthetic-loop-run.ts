@@ -40,7 +40,7 @@ export async function recordSyntheticLoop(store: Store, runId: string, turns: nu
     root.beginTurn(turn)
     if (turn % 250 === 0)
       await root.restart('context_overflow', async () => `# Resuming from checkpoint ${turn / 250}`)
-    say(`[host progress] turn ${turn} · open_leads 3 · queued_provers 1 · explores_since_prove 4`)
+    say(`[host progress] turn ${turn} · open_leads 3 · explores_since_prove 4`)
     if (turn % 5 === 0) say(`Board update:\n${'- lead #5 GET /items/{id}\n'.repeat(8)}`)
     const calls = ['a', 'b'].map(name => ({
       ...{ id: `call_${turn}_${name}`, function: { name: 'bash' } },

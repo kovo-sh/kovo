@@ -9,8 +9,8 @@
  *   2. projects the blinded case file (a sealed effect from the ONE witness picked by host wire facts: an endpoint whose
  *      witness settled `abstain.label_intentionally_open` is never re-argued on another draw, no multi-draw conviction
  *      fishing) and draws the per-call `submit_verdict` label permutation (`host-draw.ts`);
- *   3. hands the brief to ONE attorney conversation. At most `lanes` conversations are open at once
- *      (the caller sizes it to the cases it can pay for; a container is held per command only). No per-case step, turn or call cap exists;
+ *   3. hands the brief to ONE attorney conversation. The caller sizes `lanes` to the cases it can
+ *      pay for, and the live provider's health paces how many are open within it (`attorney-burst-pacer.ts`). No per-case step, turn or call cap exists;
  *      the pass ends at the caller's `signal` (its registered wall). Each case settles on its own: one still arguing
  *      or still waiting when the wall aborts is `unsettled.wall_exhausted`, one whose conversation, claim check or
  *      settlement throws is `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and
@@ -22,9 +22,10 @@
  *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. Both mints
  *      require its finding, so no conviction of either tier settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
- * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Every sealed effect
- * settles before the first source-only case opens, so a short wall is spent on live effects first; then the source-only
- * cases no sealed review may answer go before the ones it may (`attorney-lane-order.ts`). A source-only case reads the
+ * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. All cases share
+ * one queue (`attorney-lane-order.ts`): every sealed effect starts before the first source-only case, so a short wall is
+ * spent on live effects first; a lane they leave free then opens the source-only cases no sealed review may answer, even
+ * while other sealed effects are still argued, and last the ones a sealed review may answer. A source-only case awaits the
  * verdicts of the sealed ones on its own operation AND question (contract and actors), then waits for the source-only
  * cases queued before it on the identical one: once one of them settled a verdict or was
  * acquitted (`label_intentionally_open`), that question is not argued again there, while a case of another contract (an injection beside an access-control review) or other actors (a
@@ -35,7 +36,6 @@ import type { NamedSecret } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { runBoundedParallel } from '../../core/budgets/run-safety-budgets-parallel.ts'
 import type { ReviewPacket, ReviewTimeline } from '../../observability/post-loop-review.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
@@ -94,6 +94,11 @@ import {
   type SourceEvidenceIntakeRef,
   type SourceEvidenceSettlement,
 } from './tier3-verdict-mint.ts'
+import {
+  createAttorneyBurstPacer,
+  type BurstTelemetry,
+  type ProviderStrainFeed,
+} from './attorney-burst-pacer.ts'
 import { attorneyLaneOrder, waitsForSealed } from './attorney-lane-order.ts'
 import {
   LEAD_FAULT,
@@ -229,8 +234,10 @@ export interface Tier2JudgedPass {
   readonly liveness: SourceLiveness
   readonly random: HostRandomSource
   readonly secrets: readonly NamedSecret[]
-  /** Conversations open at once; further leads wait, none is dropped. */
+  /** The conversations the budget pays for at once; further leads wait, none is dropped. */
   readonly lanes: number
+  /** The live provider's fault episodes, which narrow the pass within `lanes`. */
+  readonly onProviderStrain: ProviderStrainFeed
   /** Aborts at the run's registered `maxDurationMs` wall (or the run's own abort). */
   readonly signal: AbortSignal
 }
@@ -259,6 +266,8 @@ export interface Tier2JudgedSummary {
   /** Observed denials shown, summed over every case file built. */
   readonly observedDenialCount: number
   readonly peakSandboxes: number
+  /** How the provider's health paced the pass. */
+  readonly burst: BurstTelemetry
   /** What the fresh-context span-claim check reported on would-be convictions. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
   /** Sealed cases per effect kind; `db_row`: those a DB sensor attested. */
@@ -268,6 +277,8 @@ export interface Tier2JudgedSummary {
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
     readonly admin_equals_member_identical_body: number
     readonly db_row: number
+    /** The disclosures whose counterparty mint only the raw bytes show (`opaque-mint-carrier.ts`). */
+    readonly opaque_bytes: number
   }
 }
 
@@ -282,7 +293,8 @@ function witnessesOf({ snapshotOf }: Tier2JudgedPass, lead: StoredVerificationLe
     const snapshot = snapshotOf(lead, ref)
     return snapshot === null ? null : { ref, snapshot }
   }
-  const own = read(ownWitnessRefOf(lead))
+  const ownRef = ownWitnessRefOf(lead)
+  const own = ownRef === null ? null : read(ownRef)
   const refs = alternateWitnessRefsOf(lead)
   if (own === null || refs === null) return { kind: 'unreadable' }
   const alternates = refs.map(ref => ({ ref, witness: read(ref) }))
@@ -575,10 +587,6 @@ export const intakeRefOf = ({ origin }: SourceOnlyCase): SourceEvidenceIntakeRef
       return { intakeSource: 'board_lead', wireWitness: null }
     case 'kernel_reject':
       return { intakeSource: 'kernel_reject_unreviewed', wireWitness: origin.witness }
-    case 'explore_wire': {
-      const { probeExchangeId, exchangeIds } = origin
-      return { intakeSource: 'explore_wire', wireWitness: null, probeExchangeId, exchangeIds }
-    }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')
   }
@@ -626,7 +634,7 @@ async function reviewSource(
 }
 
 type SourceOutcome = Promise<LeadJudgedOutcome>
-/** Argue every case, at most `lanes` at once (one fresh conversation per case, each settling on its own). */
+/** Argue every case, paced within `lanes` (one fresh conversation per case, each settling on its own). */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
   const { timeline } = pass
   const { decided, briefed, witnessesSettled } = timeline.planning(
@@ -641,45 +649,54 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     else pass.signal.addEventListener('abort', onAbort, { once: true })
   })
   let argued = 0
-  let open = 0
-  let peakSandboxes = 0
+  const pacer = createAttorneyBurstPacer({
+    affordable: pass.lanes,
+    onProviderStrain: pass.onProviderStrain,
+    signal: pass.signal,
+  })
   const checked: SpanClaimOutcome[] = []
   const count: CountSpanClaim = outcome => void checked.push(outcome)
   const inSandbox = async (
     c: BriefedCase,
+    position: number,
     run: () => Promise<LeadJudgedOutcome>,
   ): Promise<LeadJudgedOutcome> => {
-    timeline.opened(c)
-    argued += 1
-    open += 1
-    peakSandboxes = Math.max(peakSandboxes, open)
+    if (!(await pacer.admit(position))) return WALL_EXHAUSTED
+    let outcome: LeadJudgedOutcome = LEAD_FAULT
     try {
-      return await Promise.race([run(), aborted])
+      timeline.opened(c)
+      argued += 1
+      outcome = await Promise.race([run(), aborted])
     } catch (error) {
       timeline.threw(c, error)
-      return LEAD_FAULT
     } finally {
-      open -= 1
+      const unfinished = outcome.kind === 'faulted' || outcome.kind === 'unsettled'
+      pacer.release(unfinished ? 'neutral' : 'healthy')
     }
+    return outcome
   }
-  // Sealed conversations, all of them settled before a source-only case reads the ones on its question.
+  // Sealed conversations, all of them listed before a source-only case starts, which awaits the ones on its question.
   const settling: { sealed: SealedBrief; outcome: Promise<LeadJudgedOutcome> }[] = []
   // Source-only cases under way: two of one operation and question are argued one after the other, in queue order.
   const reviewing: { subject: SourceReviewSubject; vulnClass: string; outcome: SourceOutcome }[] =
     []
-  const argueSource = async (c: SourceBrief, earlier: readonly SourceOutcome[]) => {
+  const argueSource = async (
+    c: SourceBrief,
+    position: number,
+    earlier: readonly SourceOutcome[],
+  ) => {
     const sameReview = await Promise.all(
       settling.flatMap(({ sealed, outcome }) => (waitsForSealed(c, sealed) ? [outcome] : [])),
     )
     const reason = sealedExclusionOf(sameReview) ?? sourceExclusionOf(await Promise.all(earlier))
     if (pass.signal.aborted) return WALL_EXHAUSTED
     if (reason !== null) return { kind: 'source_excluded', reason } as const
-    return inSandbox(c, () => reviewSource(pass, c, count))
+    return inSandbox(c, position, () => reviewSource(pass, c, count))
   }
-  const argueOne = async (c: BriefedCase): Promise<LeadJudgedOutcome> => {
+  const argueOne = async (c: BriefedCase, position: number): Promise<LeadJudgedOutcome> => {
     switch (c.kind) {
       case 'sealed_effect': {
-        const outcome = inSandbox(c, () => judge(pass, c, count))
+        const outcome = inSandbox(c, position, () => judge(pass, c, count))
         settling.push({ sealed: c, outcome })
         return outcome
       }
@@ -690,7 +707,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
             ? [r.outcome]
             : [],
         )
-        const outcome = argueSource(c, earlier)
+        const outcome = argueSource(c, position, earlier)
         reviewing.push({ subject, vulnClass, outcome })
         return outcome
       }
@@ -700,24 +717,18 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   }
   let settled: LeadJudgedOutcome[]
   try {
-    const argueRecorded = async (c: BriefedCase): Promise<LeadJudgedOutcome> => {
-      const outcome = await argueOne(c)
+    const argueRecorded = async (c: BriefedCase, position: number): Promise<LeadJudgedOutcome> => {
+      const outcome = await argueOne(c, position)
       timeline.settled(c, reviewEndOf(outcome, pass.signal))
       return outcome
     }
-    const argueAll = (cases: readonly BriefedCase[]) =>
-      runBoundedParallel(cases, pass.lanes, argueRecorded, { signal: pass.signal })
-    // Sealed effects settle first; an abort starts no further case of either phase. `briefed` holds them in this order.
-    const sealedResults = await argueAll(briefed.filter(c => c.kind === 'sealed_effect'))
-    const sourceResults = await argueAll(briefed.filter(c => c.kind === 'source_only'))
-    const results = [...sealedResults, ...sourceResults]
-    for (const [i, r] of results.entries())
-      if (!r.ok) timeline.settled(briefed[i]!, reviewEndOf(WALL_EXHAUSTED, pass.signal))
-    // `argueOne` never rejects, so a failed record is a case the abort kept from starting.
-    settled = [...decided, ...results.map(r => (r.ok ? r.value : WALL_EXHAUSTED))]
+    // The pacer opens `briefed` in lane order, sealed effects first; an abort opens no further case. A case never rejects.
+    settled = [...decided, ...(await Promise.all(briefed.map(argueRecorded)))]
   } finally {
+    pacer.dispose()
     pass.signal.removeEventListener('abort', onAbort)
   }
+  const burst = pacer.telemetry()
   const outcomes = new Map<string, number>()
   for (const o of settled) outcomes.set(outcomeKey(o), (outcomes.get(outcomeKey(o)) ?? 0) + 1)
   const effectCount = (hit: (e: SealedEffectCase['effect']) => boolean): number =>
@@ -742,7 +753,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     argued,
     witnessesSettled,
     observedDenialCount: briefed.reduce((n, c) => n + shownDenialsIn(c).length, 0),
-    peakSandboxes,
+    peakSandboxes: burst.peakInFlight,
+    burst,
     spanClaims: {
       consistent: claimsOf('consistent'),
       contradicted: claimsOf('contradicted'),
@@ -755,6 +767,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',
       ),
       db_row: effectCount(e => e.kind === 'state_delta' && e.plane === 'db_row'),
+      opaque_bytes: effectCount(e => e.kind === 'disclosure' && e.carrier.kind === 'opaque_bytes'),
     },
   }
 }

@@ -13,6 +13,7 @@ import {
   type AlgebraicEvalRound,
   type CitedEvalDelivery,
 } from '../../../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
+import { outcomeOf } from '../algebraic-eval-round-kit.ts'
 import type { EvalArm } from '../../../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
 import { evaluateEconomicConservation } from '../../../src/server/kernel/oracles/conservation.ts'
 import * as FB from '../../../src/server/kernel/oracles/file-boundary.ts'
@@ -228,7 +229,12 @@ function quoteRound(app: QuoteApp, prefix: string, suffix: string): AlgebraicEva
         leaves: [{ path: 'json:expr', value: slot }],
         planes: [QUOTE_ROUTE, js({ expr: slot })],
       },
-      response: { kind: 'whole', outcome: reply.ok ? 'ok' : 'refused', text: reply.text },
+      response: {
+        kind: 'whole',
+        outcome: outcomeOf(reply.ok ? 'ok' : 'refused'),
+        text: reply.text,
+        locations: [],
+      },
     })
     return { kind: 'same_exchange', arm: `q${n}` }
   }

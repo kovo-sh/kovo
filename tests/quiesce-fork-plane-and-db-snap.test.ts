@@ -119,6 +119,7 @@ async function harness(t: TestContext, gate: number) {
       loopbackOrigin: f.origin,
       canonicalOrigin: origin,
       s0Epoch: null,
+      templateId: null,
     },
   }))
   const dialOf = (fork: number | null): HopDial =>
@@ -269,6 +270,7 @@ describe('fork-isolated state plane', () => {
       loopbackOrigin: 'http://127.0.0.1:4200',
       canonicalOrigin: origin,
       s0Epoch: null,
+      templateId: null,
     }
     const lanes = (fork: RuntimeForkDial) =>
       roundPlaneLanesOf(core, origin, { kind: 'fork', role: 'probe', fork })

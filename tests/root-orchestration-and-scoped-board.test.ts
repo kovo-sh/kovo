@@ -72,7 +72,6 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async waitSec => ({
       text: JSON.stringify({ wokeOn: 'heartbeat', waitSec: waitSec ?? null }),
@@ -226,8 +225,8 @@ describe('RootOrchestrator control tools', () => {
     assert.equal(n.kind, 'continue')
     assert.equal(
       n.notice,
-      '[host notice] No tool called (narration only). active_workers=0 active_finders=0 active_provers=0 ' +
-        'queued_provers=0 idle_slots=1 spend=$0.25/$2.00 elapsed=30s/630s.',
+      '[host notice] No tool called (narration only). active_workers=0 ' +
+        'idle_slots=1 spend=$0.25/$2.00 elapsed=30s/630s.',
     )
     assert.equal(root.disposition, null)
     const fin = await root.dispatch(call('finish_scan', { disposition: 'budget', summary: 's' }))
@@ -424,7 +423,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
       counter: n => void counters.push(n),
-      wakeDispatch: () => undefined,
       failRun: err => {
         throw err
       },
@@ -452,6 +450,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2550,"child_verify":1734/)
+    assert.match(r.stdout, /"root":2566,"child_verify":1754/)
   })
 })

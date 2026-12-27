@@ -462,6 +462,7 @@ async function runScenario(
       random: { kind: 'seeded', seed: 1 },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
     for (const { subject, settlement } of summary.sourceAbstentions)

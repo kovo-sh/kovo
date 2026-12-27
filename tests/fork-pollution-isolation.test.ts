@@ -2,21 +2,18 @@
  * Tier 2 corroboration reads one state universe (rung 1, `<10s`, `$0`):
  *   1. a grant on a lab fork that every read of a round is attested off never pollutes the round, unless it handed one of
  *      them a value; a grant on the same fork, the live target or no attested universe still does;
- *   2. the same holds for what a sealed attempt taints in the run's unproved explore reads;
- *   3. an exchange of another fork neither witnesses a probe nor spoils its witness;
- *   4. two roles and no third: the admin's own body served to the member is a witness, own rows and shared pages are not;
- *   5. a rank read on another fork holds for the probe, unless a role change reached the reads behind it;
- *   6. the production close over a real store argues exactly the vulnerable twin, and its activation counters read it.
+ *   2. an exchange of another fork neither witnesses a probe nor spoils its witness;
+ *   3. two roles and no third: the admin's own body served to the member is a witness, own rows and shared pages are not;
+ *   4. a rank read on another fork holds for the probe, unless a role change reached the reads behind it;
+ *   5. the production close over a real store argues exactly the vulnerable twin, and its activation counters read it.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { counterpartyWitnessOf } from '../src/server/verify/policy-corroboration/counterparty-witness.ts'
 import {
-  authorityTaintReaches,
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  sealedAuthorityTaintOf,
   statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -181,52 +178,7 @@ describe('1. a grant pollutes only the universe it ran on', () => {
   })
 })
 
-describe('2. a sealed attempt taints only the explore reads of its universe', () => {
-  const explore = (at: Universe): KernelInputSnapshotV1 =>
-    capsule(
-      [
-        { ...PROBE, stateUniverse: at },
-        { ...DENIED, stateUniverse: at },
-      ],
-      [],
-      {
-        oracle: 'explore_unproved',
-      },
-    )
-  const attempt = (vetoed: boolean): KernelInputSnapshotV1 =>
-    capsule(
-      [PROBE, DENIED].map(f => ({ ...f, stateUniverse: B })),
-      [share(A)],
-      {
-        ...(vetoed
-          ? {
-              reasonCode: 'intervening_role_mutation',
-              verdict: {
-                ...{ confirmed: false, reasonCode: null, rejectedBy: null },
-                reason: 'intervening_role_mutation (g)',
-              },
-            }
-          : {}),
-      },
-    )
-
-  for (const [kind, vetoed] of [
-    ['window_grants', false],
-    ['exchanges', true],
-  ] as const)
-    test(kind, () => {
-      const taint = sealedAuthorityTaintOf(attempt(vetoed))
-      assert.ok(taint)
-      assert.equal(taint.kind, kind)
-      assert.equal(authorityTaintReaches(taint, explore(B)), false, 'TP: a sibling fork')
-      assert.equal(authorityTaintReaches(taint, explore(LIVE)), false, 'TP: the live target')
-      // The attempt itself ran on B: its foreign grant still taints a read of the fork it did run on.
-      assert.equal(authorityTaintReaches(taint, explore(A)), true, "CLEAN: the grant's own fork")
-      assert.equal(authorityTaintReaches(taint, explore(UNATTESTED)), true, 'CLEAN: unattested')
-    })
-})
-
-describe('3. a witness is read off one universe', () => {
+describe('2. a witness is read off one universe', () => {
   const TITLE = 'Harbour lease draft'
   const own = hop('base', 'member_a', 'GET', '/api/docs/3', 200, { body: { title: 'Mine' } })
   const write = hop('w', 'owner_a', 'PATCH', DOC, 200, { requestBody: { title: TITLE } })
@@ -271,7 +223,7 @@ const BILLING = { plan: 'Enterprise', contact: 'ap@org-a.test', seats: 40 }
 const config = (id: string, who: string, body: unknown, over: Hop = {}): KisFact =>
   hop(id, who, 'GET', CONFIG, 200, { body, ...over })
 
-describe('4. admin_equals_member_identical_body', () => {
+describe('3. admin_equals_member_identical_body', () => {
   const ANON = hop('anon', null, 'GET', CONFIG, 401)
   const [ADMIN, MEMBER] = [config('ctl', 'admin', BILLING), config('p', 'member_a', BILLING)]
   const witnessOf = (facts: readonly KisFact[], ranked = true) => {
@@ -335,7 +287,7 @@ describe('4. admin_equals_member_identical_body', () => {
   })
 })
 
-describe('5. a rank holds unless its own fork changed', () => {
+describe('4. a rank holds unless its own fork changed', () => {
   const ANON = hop('anon', null, 'GET', CONFIG, 401)
   const ROUND = [ANON, config('ctl', 'admin', BILLING), config('p', 'member_a', BILLING)]
   /** A role change that names the actor. */
@@ -371,7 +323,7 @@ describe('5. a rank holds unless its own fork changed', () => {
   })
 })
 
-describe('6. the production close', () => {
+describe('5. the production close', () => {
   const persona = (handle: string, privilege: 'member' | 'admin'): ApprovedRunPersona => ({
     ...{ handle, roleLabel: privilege, privilege, tenantRef: TENANT },
     ...{ authKind: 'bearer', secret: `synthetic-credential-of-${handle}` },

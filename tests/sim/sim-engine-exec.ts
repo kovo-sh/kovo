@@ -107,6 +107,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
     _runId,
     { s0 },
     _key,
+    _grade,
     signal,
   ) => {
     const forkId = `kovo_fork_${String((minted += 1)).padStart(16, '0')}`
@@ -144,6 +145,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
       behavior.kind === 'unavailable'
         ? unsettled(behavior.reason, 'the simulated engine never attests its peers')
         : { kind: 'forkable' },
+    gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),
     launch,
     dropStarted: async () => {},
@@ -151,9 +153,9 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
   const portOf = (runId: string): LabForkPort => ({
     forkability: signal => pool.forkability(runId, signal),
     prewarm: signal => pool.prewarm(runId, signal),
-    fork: async signal => {
+    fork: async (signal, need) => {
       const askedAtMs = now()
-      const outcome = await pool.fork(runId, signal)
+      const outcome = await pool.fork(runId, signal, need)
       if (outcome.kind === 'forked')
         events.push({
           ...{ kind: 'checked_out', forkId: outcome.fork.forkId, askedAtMs, atMs: now() },

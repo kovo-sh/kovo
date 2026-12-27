@@ -70,14 +70,6 @@ export type SourceEvidenceIntakeRef =
       readonly intakeSource: 'kernel_reject_unreviewed'
       readonly wireWitness: SourceEvidenceWireWitness
     }
-  /** A raw served read or write no prove round sealed: it has no kernel snapshot to name, only its recorded exchanges. */
-  | {
-      readonly intakeSource: 'explore_wire'
-      readonly wireWitness: null
-      readonly probeExchangeId: string
-      /** Every exchange the case rests on, the probe included. */
-      readonly exchangeIds: readonly string[]
-    }
 
 export interface SourceEvidenceSettleInput {
   readonly intake: SourceEvidenceIntakeRef
@@ -105,22 +97,6 @@ export type SourceEvidenceSettlement =
       readonly detail: string
       readonly packetSha256: string
     }
-
-/** What the recorded wire lacks, naming the raw exchanges of a case no kernel snapshot can be looked up for. */
-function missingProofOf(intake: SourceEvidenceIntakeRef, unproved: string): string {
-  switch (intake.intakeSource) {
-    case 'board_lead':
-    case 'kernel_reject_unreviewed':
-      return unproved
-    case 'explore_wire': {
-      const { probeExchangeId, exchangeIds } = intake
-      const refusals = exchangeIds.filter(id => id !== probeExchangeId)
-      return `${unproved} Recorded exchanges: probe ${probeExchangeId}; refused ${refusals.join(', ')}.`
-    }
-    default:
-      return assertNever(intake, 'SourceEvidenceIntakeRef')
-  }
-}
 
 const blank = (value: string): boolean => value.trim().length === 0
 
@@ -183,7 +159,7 @@ export function settleSourceEvidencedVerdict(
     guardCheckTrace: spans
       .map((s, i) => `${s.path}:${s.startLine}-${s.endLine} (${reply.citations[i]!.role})`)
       .join('\n'),
-    missingRuntimeProofReason: missingProofOf(intake, input.unproved),
+    missingRuntimeProofReason: input.unproved,
     intakeCommitSha,
     packetSha256,
     citedSpans: spans,

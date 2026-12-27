@@ -6,14 +6,13 @@
  *   - CE-3: an operation a finding already proved is never vetoed by a sibling oracle's refutation;
  *   - CE-4: a causal sink claim is read by its registered leaf reason, an access-control one by its stage code;
  *   - CE-5: a sink claim's integrity failure refutes no other claim; an access-control one still does;
- *   - CE-6: an anonymous probe carries a sink claim (source review only), never an access-control one;
- *   - CE-7: no reviewer brief names `explore_unproved`.
+ *   - CE-6: an anonymous probe carries a sink claim (source review only), never an access-control one.
  * The loopback case drives the real seam runtime (prove host, broker, kernel, KIS taps, run store).
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { EXPLORE_UNPROVED_ORACLE, type LeadRejectClass } from '../src/lead.ts'
+import { type LeadRejectClass } from '../src/lead.ts'
 import { selectWireLeads, type LedgerOperation } from '../src/server/verify/leads/lead-admission.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
@@ -252,14 +251,6 @@ test('CE-6: an anonymous probe carries a sink claim to a source review, never an
   assert.deepEqual(dropsOf({ oracle: 'timing_dose', code, persona: null, status: 403 }), {
     probe_not_live_2xx: 1,
   })
-})
-
-test('CE-7: an explore capsule is briefed as an access-control question; any other keeps its contract', () => {
-  const explore = attempt({ oracle: EXPLORE_UNPROVED_ORACLE, code: 'x' })
-  const facts = reviewerFactsOf(explore)
-  assert.equal(facts.oracle, 'access_control')
-  assert.ok(!JSON.stringify(facts).includes(EXPLORE_UNPROVED_ORACLE))
-  assert.equal(reviewerFactsOf(attempt({ oracle: 'timing_dose', code: 'x' })).oracle, 'timing_dose')
 })
 
 /** Every `structural_block` code of the six sink registries. */

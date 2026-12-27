@@ -13,7 +13,7 @@ import {
   type ForkOriginBase,
   forkOriginBase,
 } from '../../src/server/runtime/lab/lab-fork-origin.ts'
-import { pooledFork } from './fork-db-ports.ts'
+import { pooledFork, independentForks } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 
 export type Twin = 'vulnerable' | 'clean'
@@ -130,7 +130,7 @@ export function couponForkPort(
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       const log: string[] = []
       ledger.logs.set(forkId, log)
@@ -141,7 +141,7 @@ export function couponForkPort(
         await server.close()
       }
       return { kind: 'forked', fork: forkUniverseOf(forkId, server.origin, dispose) }
-    },
+    }),
   }
   return { port, ledger }
 }

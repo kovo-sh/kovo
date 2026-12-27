@@ -99,6 +99,16 @@ describe('open post-merge P0 floors to high', () => {
     writeFileSync(join(dir, 'main-red.lock'), '') // KOVO_GATE_STATE_DIR = dir
     const red = admitTicketLane({ claimedP0s: [OPEN_ID] }, 'critical', null, env)
     assert.deepEqual(red.kind === 'critical' && red.via, { kind: 'main_red' })
+    // A stated reason is kept under the lock: a merge-infra fix is never landed as the red's own fix.
+    const infra = admitTicketLane(
+      { claimedP0s: [], criticalReason: 'merge-infra' },
+      'critical',
+      null,
+      env,
+    )
+    assert.ok(infra.kind === 'critical')
+    assert.deepEqual(infra.via, { kind: 'operator', reason: 'merge-infra' })
+    assert.equal(admissionUrgency(infra.via), 'chained')
   })
 })
 

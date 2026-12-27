@@ -148,7 +148,6 @@ test(
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
       counter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-      wakeDispatch: () => undefined,
       failRun: err => {
         throw err
       },
@@ -159,17 +158,16 @@ test(
       pool.launch({
         workerId: 'w1',
         area: 'area',
-        mode: 'prover',
         brief: 'verify',
         lead: UNANCHORED_LEAD,
-        start: { by: 'root', toolCallId: 'call_1', lead: null },
+        start: { toolCallId: 'call_1', lead: null },
       })
       const result = await pool.wait(controller.signal)
       assert.deepEqual(result.wokeOn, ['heartbeat'])
       assert.equal(result.workers[0]?.status, 'running')
       assert.equal(result.workers[0]?.turns, 0)
-      assert.equal(counters.get('worker.prover_started'), 1)
-      assert.equal(counters.get('worker.prover_settled'), undefined)
+      assert.equal(counters.get('worker.started'), 1)
+      assert.equal(counters.get('worker.settled'), undefined)
       const early = await pool.wait(controller.signal, 0.01)
       assert.deepEqual(early.wokeOn, ['heartbeat'])
       const raw = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
@@ -191,7 +189,7 @@ test(
         usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
       })
       await pool.drain()
-      assert.equal(counters.get('worker.prover_settled'), 1)
+      assert.equal(counters.get('worker.settled'), 1)
       pool.dispose()
       board.dispose()
       rmSync(dir, { recursive: true, force: true })
@@ -325,7 +323,6 @@ test(
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
       counter: () => {},
-      wakeDispatch: () => undefined,
       failRun: err => assert.fail(String(err)),
     })
     type Facts = { workerId: string; wireHops: number; proves: number; confirmed: number }
@@ -334,10 +331,9 @@ test(
       pool.launch({
         workerId: 'w1',
         area: 'items',
-        mode: 'prover',
         brief: 'brief',
         lead: UNANCHORED_LEAD,
-        start: { by: 'root', toolCallId: 'call_1', lead: null },
+        start: { toolCallId: 'call_1', lead: null },
       })
       const until = Date.now() + 4000
       while ((pool.activeFacts()[0]?.proves ?? 0) < 1 && Date.now() < until)

@@ -2,8 +2,8 @@
  * `scripts/eval-tier2-judged-replay.mts` (`$0`, no network, no model): the Tier 2 replay gate enforces recall AND
  * 0%-FP decoy rejection, never decoys alone.
  *   TP   the real CLI process: the truth-stub attorney settles >= `MIN_G4_VIOLATION_RECALL` (17/17) G4 violations
- *        `judged` at 0 of every open-by-design decoy; every recall-miss vulnerable twin (unresolved Tier 1 row, unproved explore 2xx, RPC
- *        `?input=` refusal; >= 1 `noisy-*` pair per kind) opens its lead / reaches the brief;
+ *        `judged` at 0 of every open-by-design decoy; every recall-miss vulnerable twin (unresolved Tier 1 row, RPC `?input=`
+ *        refusal; >= 1 `noisy-*` pair per kind) opens its lead / reaches the brief;
  *   TRAP every clean twin opens / projects nothing (0 FP), and the gate is non-vacuous: a clean twin replaced by its
  *        vulnerable twin is counted as an FP, a vulnerable twin replaced by its clean twin as a recall miss.
  *   CORPUS every polyglot app covers all 7 open-by-design trap families, fits one Judged budget, cites live truth spans,
@@ -19,7 +19,6 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { bothRoles } from './helpers/review-offer.ts'
-import * as exploreIntake from '../src/server/verify/leads/explore-lead-admission.ts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -48,7 +47,7 @@ function assertPassingSummary(text: string, openItems: number): void {
     text.includes(`g4 truth stub: 17/17 violations judged (min 17), 0/${openItems} decoys judged`),
     text,
   )
-  assert.match(text, /recall-miss: 10\/10 vulnerable twins admitted, 0 clean-twin FP/)
+  assert.match(text, /recall-miss: 7\/7 vulnerable twins admitted, 0 clean-twin FP/)
 }
 
 // Each case is one independent real CLI process replaying the whole G4 corpus: they overlap.
@@ -76,7 +75,6 @@ describe('real CLI', { concurrency: true }, () => {
       total: RECALL_MISS_CASES.length,
       tpPassed: RECALL_MISS_CASES.length,
       cleanTwinFps: 0,
-      retired: 0,
       failures: [],
     })
     assert.deepEqual(report.exportTwin, { vulnerableAdmitted: true, cleanTwinFps: 0, failures: [] })
@@ -168,10 +166,10 @@ test('corpus: every truth span is live at its cited lines; every decoy floor mat
   }
 })
 
-test('the recall-miss corpus covers every intake path (explore, unresolved Tier 1, RPC ?input= denial)', () => {
+test('the recall-miss corpus covers every intake path (unresolved Tier 1, RPC ?input= denial)', () => {
   assert.deepEqual(
     new Set(RECALL_MISS_CASES.map(c => c.kind)),
-    new Set(['tier1_unresolved', 'explore_unproved', 'rpc_input_denial']),
+    new Set(['tier1_unresolved', 'rpc_input_denial']),
   )
   const rpc = RECALL_MISS_CASES.find(c => c.kind === 'rpc_input_denial')!
   assert.ok(rpc.kind === 'rpc_input_denial' && rpc.expectInBrief.includes('?input='))
@@ -184,37 +182,18 @@ function swapped(c: RecallMissCase, side: 'clean_is_vulnerable' | 'vulnerable_is
   switch (c.kind) {
     case 'tier1_unresolved':
       return { ...c, ...pick(c.vulnerable, c.clean) }
-    case 'explore_unproved':
-      return { ...c, ...pick(c.vulnerable, c.clean) }
     case 'rpc_input_denial':
       return { ...c, ...pick(c.vulnerable, c.clean) }
   }
 }
 
-test('explore pairs are retired only when their intake is deleted; an intake that admits nothing is a recall miss', () => {
-  const of = (explore: Parameters<typeof recallMissReplay>[1]) =>
-    recallMissReplay(RECALL_MISS_CASES, explore)
-  const explorePairs = RECALL_MISS_CASES.filter(c => c.kind === 'explore_unproved').length
-  const n = RECALL_MISS_CASES.length
-  const live = recallMissReplay(RECALL_MISS_CASES)
-  assert.deepEqual([live.total, live.tpPassed, live.retired], [n, n, 0])
-  const deleted = of(null)
-  assert.deepEqual([deleted.tpPassed, deleted.retired], [n - explorePairs, explorePairs])
-  assert.deepEqual([deleted.total, deleted.failures], [n - explorePairs, []])
-  const blind = of({
-    ...exploreIntake,
-    selectUnprovedExploreLeads: () => ({ leads: [], drops: [] }) as never,
-  })
-  assert.deepEqual([blind.total, blind.retired, blind.failures.length], [n, 0, explorePairs])
-})
-
 test('non-vacuous: a vulnerable clean twin is an FP; a clean vulnerable twin is a recall miss', () => {
   const n = RECALL_MISS_CASES.length
-  assert.equal(n, 10)
+  assert.equal(n, 7)
   assert.equal(new Set(RECALL_MISS_CASES.map(c => c.id)).size, n)
   const pairs = (kind: string, noisy: boolean) =>
     RECALL_MISS_CASES.filter(c => c.kind === kind && c.id.startsWith('noisy-') === noisy).length
-  for (const kind of ['tier1_unresolved', 'explore_unproved', 'rpc_input_denial']) {
+  for (const kind of ['tier1_unresolved', 'rpc_input_denial']) {
     assert.equal(pairs(kind, false), 2, kind)
     assert.ok(pairs(kind, true) >= 1, `${kind}: no noisy pair`)
   }

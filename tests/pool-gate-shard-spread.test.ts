@@ -366,13 +366,12 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
       `KOVO_BASE_CHECKS_EXIT=${code}`,
       `KOVO_BASE_CHECK={"label":"base-ratchet","code":${code}}`,
     ].join('\n')
-  const POOL_ENV = ['KOVO_COMPUTE_POOL', 'CI', 'KOVO_POOL_OFF'] as const
+  const POOL_ENV = ['KOVO_COMPUTE_POOL', 'KOVO_POOL_OFF'] as const
 
   /** One classified base re-run over `rows` (registry parks `local`), the scheduler calls and the routing lines. */
   async function classify(rows: Row[], baseCode: number, sleep?: (ms: number) => Promise<void>) {
     const saved = POOL_ENV.map(k => [k, process.env[k]] as const)
     process.env.KOVO_COMPUTE_POOL = JSON.stringify(rows.map(r => ({ name: r.name, host: r.host })))
-    delete process.env.CI
     delete process.env.KOVO_POOL_OFF
     const leases: Lease[] = []
     const calls: string[] = []

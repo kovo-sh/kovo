@@ -192,7 +192,7 @@ export class AttachLabForks {
     }
     return {
       forkability: async signal => (await pinned()).forkability(signal),
-      fork: async signal => (await pinned()).fork(signal),
+      fork: async (signal, need) => (await pinned()).fork(signal, need),
       prewarm: async signal => (await pinned()).prewarm(signal),
     }
   }
@@ -240,7 +240,8 @@ export class AttachLabForks {
     runId: string,
     signal: AbortSignal,
   ): Promise<AttestedForkUniverse<AttachFacts> | RefusedFinding> {
-    const { exec, discover } = this.#deps
+    const { live: engine, discover } = this.#deps
+    const { exec } = engine
     const origin = this.#origins.get(runId)
     if (origin === undefined)
       throw new Error(`lab attach fork: run ${runId} has no attached origin`)
@@ -376,10 +377,6 @@ export class AttachLabForks {
                 ? { kind: 'dir', hostDir }
                 : { kind: 'file', hostFile, targetFile: exact },
             connection: { engine: 'sqlite', container, file: exact ?? stagedFile },
-            store: {
-              ...{ kind: 'host_staged', hostFile, s0File: s0HostFile },
-              journals: exact === null ? 'beside_file' : 'container_rootfs',
-            },
           }
         },
         remove: () => removeAttachSqliteFork(hostDir),

@@ -88,7 +88,6 @@ function parkedPool(deadline: number | null) {
     toolOutputMaxBytes: 64_000,
     scratchRoot: dir,
     counter: name => void counters.push(name),
-    wakeDispatch: () => undefined,
     failRun: err => {
       throw err
     },
@@ -97,10 +96,9 @@ function parkedPool(deadline: number | null) {
   pool.launch({
     workerId: 'w1',
     area: 'area',
-    mode: 'prover',
     brief: 'verify',
     lead: UNANCHORED_LEAD,
-    start: { by: 'root', toolCallId: 'call_1', lead: null },
+    start: { toolCallId: 'call_1', lead: null },
   })
   const close = async (): Promise<void> => {
     controller.abort()

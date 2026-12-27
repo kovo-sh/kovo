@@ -6,7 +6,7 @@ import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
 import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
 import type { NamedSecret } from './redact.ts'
 import { assertNever } from '../shared/run-status.ts'
-import type { ForkLoginLatches, SessionIntent } from './boundary/auth/fork-session-contracts.ts'
+import { onSiblingClones, type ForkLoginLatches, type SessionIntent } from './boundary/auth/fork-session-contracts.ts'
 import type { IsolatedMintResult, UnisolatableReason } from './boundary/auth/isolated-mint-target.ts'
 import type { S0SessionVault } from './boundary/auth/s0-session-vault.ts'
 import type { RuntimeHopRound } from './core/ports/kovo-scan-runtime-http.ts'
@@ -68,12 +68,15 @@ export interface ServedIsolatedLogin {
 }
 
 /** One keyed login as the cache runs it: a {@link MintIsolatedSessionHandler} bound to its universe (`loginIn`). */
-type IsolatedLogin = (key: IsolatedMintKey) => Promise<IsolatedMintResult>
+interface IsolatedLogin {
+  readonly universe: LoginUniverse
+  readonly run: (key: IsolatedMintKey) => Promise<IsolatedMintResult>
+}
 
-export const loginIn =
-  (mint: MintIsolatedSessionHandler, universe: LoginUniverse): IsolatedLogin =>
-  key =>
-    mint({ ...key, universe })
+export const loginIn = (mint: MintIsolatedSessionHandler, universe: LoginUniverse): IsolatedLogin => ({
+  universe,
+  run: key => mint({ ...key, universe }),
+})
 
 interface IsolatedMintKey {
   readonly runId: string
@@ -105,6 +108,8 @@ export type IsolatedSessionMintOutcome =
 type StoredIsolatedSession = CachedIsolatedSession & {
   readonly principal: Extract<PrincipalBinding, { readonly kind: 'authenticated' }>
   readonly generation: SessionGeneration
+  /** The copy of the target it signed in to. */
+  readonly universe: LoginUniverse
 }
 
 /** Settled single-flight mint (cached on `session` only). */
@@ -415,7 +420,15 @@ export class IsolatedSessionCache {
   private readonly maxPerRun: number
   private readonly maxRuns: number
 
-  constructor(maxPerRun = DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN, maxRuns = DEFAULT_MAX_ISOLATED_SESSION_RUNS) {
+  /** Told once per login whose credential equals a sibling clone's. */
+  private readonly onSiblingCollision: (runId: string) => void
+
+  constructor(
+    onSiblingCollision: (runId: string) => void = () => {},
+    maxPerRun = DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN,
+    maxRuns = DEFAULT_MAX_ISOLATED_SESSION_RUNS,
+  ) {
+    this.onSiblingCollision = onSiblingCollision
     this.maxPerRun = Math.max(1, maxPerRun)
     this.maxRuns = Math.max(1, maxRuns)
   }
@@ -452,7 +465,7 @@ export class IsolatedSessionCache {
     let task!: Promise<SettledIsolatedMint>
     task = (async (): Promise<SettledIsolatedMint> => {
       try {
-        const minted: IsolatedMintResult = await mint({
+        const minted: IsolatedMintResult = await mint.run({
           runId: input.runId,
           personaHandle: input.personaHandle,
           sessionKey: input.sessionKey,
@@ -475,7 +488,7 @@ export class IsolatedSessionCache {
           const reason = `isolated login of ${input.personaHandle} yielded no authenticated principal`
           return { kind: 'mint_failed', error: `PrincipalBindingError: ${reason}` }
         }
-        const sharedWith = this.principalSharingCredential(input.runId, key, principal)
+        const sharedWith = this.principalSharingCredential(input.runId, key, principal, mint.universe)
         if (sharedWith !== null) {
           const reason = `isolated session of ${input.personaHandle} reuses the credential of ${sharedWith}`
           return { kind: 'mint_failed', error: `PrincipalBindingError: ${reason}` }
@@ -485,9 +498,9 @@ export class IsolatedSessionCache {
         const prior = logins.get(key) ?? { count: 0, mintedAt: 0 }
         const ordinal = prior.count, mintedAt = Math.max(Date.now(), prior.mintedAt + 1)
         logins.set(key, { count: ordinal + 1, mintedAt })
-        const { personaHandle } = input, loginObserved = raw.loginResponseValues ?? []
+        const { personaHandle } = input, { loginResponseValues: loginObserved = [], cookieScopes = [] } = raw
         const generation = mintSessionGeneration({ ordinal, personaHandle, mintedAt, headers, loginObserved })
-        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes: raw.cookieScopes ?? [], principal, generation }
+        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes, principal, generation, universe: mint.universe }
         // Guard against race with `disposeRun` while mint was in flight.
         if (this.inFlightByRun.get(input.runId)?.get(key) === task) {
           this.storeEntry(input.runId, key, entry)
@@ -543,12 +556,17 @@ export class IsolatedSessionCache {
   /**
    * Persona handle of another cached isolated session of the run whose principal is `undecidable` against `principal`
    * (a different persona label behind the SAME wire credential digest), or `null`: one login never isolates two personas.
+   * Exempt: an equal credential drawn on another clone of the login's own VM template ({@link onSiblingClones}).
    */
-  private principalSharingCredential(runId: string, key: string, principal: PrincipalBinding): string | null {
+  private principalSharingCredential(runId: string, key: string, principal: PrincipalBinding, universe: LoginUniverse): string | null {
+    let exempted = false
     for (const [otherKey, other] of this.entriesByRun.get(runId) ?? []) {
       if (otherKey === key || samePrincipal(other.principal, principal) !== 'undecidable') continue
-      return other.principal.principalId
+      const on = other.universe
+      if (universe.kind !== 'fork' || on.kind !== 'fork' || !onSiblingClones(universe.dial, on.dial)) return other.principal.principalId
+      exempted = true
     }
+    if (exempted) this.onSiblingCollision(runId)
     return null
   }
 

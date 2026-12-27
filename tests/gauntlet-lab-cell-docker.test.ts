@@ -32,6 +32,7 @@ import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-at
 import { saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 const docker = async (...args: string[]): Promise<string> =>
@@ -206,7 +207,7 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
       })
       const card = `/api/prepaid-cards/${(JSON.parse(made.body) as { id: string }).id}`
       const port = runner.forkPortFor(runId, labRunAttachScope(false, cell.server.origin))
-      const forked = await port.fork(t.signal)
+      const forked = await port.fork(t.signal, FRESH_STATE)
       assert.equal(forked.kind, 'forked', JSON.stringify(forked))
       if (forked.kind !== 'forked') return
       const fork = { ...live, origin: forked.fork.origin }

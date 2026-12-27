@@ -105,10 +105,8 @@ describe('1. one scan per close', () => {
     const [wire] = evidence.sealed().selection.leads
     assert.ok(wire)
     const lead = storedLeadOf('run-1', wire)
-    evidence.explore()
     evidence.wire()
-    assert.deepEqual(evidence.authority.sealedTaints, [])
-    const snapshot = evidence.snapshotOf(lead, ownWitnessRefOf(lead), new Map())
+    const snapshot = evidence.snapshotOf(ownWitnessRefOf(lead)!)
     assert.ok(snapshot)
     settleWitnessEffect(snapshot, WIRE_ONLY, evidence.authority)
     assert.deepEqual([seen.listings, seen.streams], [1, 1])
@@ -121,14 +119,10 @@ describe('1. one scan per close', () => {
     const { evidence, seen } = countedEvidence(['{not json', JSON.stringify(publicTwin)])
     const { selection, unreadable } = evidence.sealed()
     assert.equal(unreadable, 1)
-    assert.deepEqual([selection.leads, evidence.explore().leads], [[], []])
+    assert.deepEqual(selection.leads, [])
     assert.deepEqual(
       selection.wireVetoes.map(v => v.operationKey),
       [`POST ${ROTATE}`],
-    )
-    assert.deepEqual(
-      evidence.authority.sealedTaints.map(t => t.kind),
-      ['run_wide'],
     )
     assert.equal(seen.open, 0)
   })
@@ -365,6 +359,7 @@ test('4. two source-only cases of one operation and question are argued once', a
       record: () => assert.fail('nothing convicts'),
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 1 }, secrets: [] },
       ...{ lanes, signal: new AbortController().signal },
+      onProviderStrain: () => () => undefined,
     })
     return [summary.argued, summary.outcomes['source_excluded.already_source_reviewed'] ?? 0]
   }

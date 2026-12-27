@@ -224,6 +224,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
       random: { kind: 'seeded', seed: opts.seed ?? 1 },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
     const [abstention] = summary.abstentions

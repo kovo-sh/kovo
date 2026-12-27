@@ -1354,7 +1354,7 @@ export async function runShardedRemoteGate(
 // --- Tip work off the merge host (merge-train-local-pins-e42af462) -------------------------------------------------
 
 /**
- * Where merge-gate tip planning and the post-merge full sweep run. `local`: this host (pool off / CI, the registry
+ * Where merge-gate tip planning and the post-merge full sweep run. `local`: this host (pool off, the registry
  * enables `local`, or a `node --test` run without an explicit KOVO_COMPUTE_POOL, which never reads the operator's
  * registry). `pool`: the registry parks `local`, so the work runs on a pool node (`runOnPoolTip`) and never here.
  * `unplaced`: an unreadable registry (fail closed: no local run, no verdict).

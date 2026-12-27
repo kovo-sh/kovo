@@ -1,5 +1,5 @@
 /**
- * A diff touching a warm-fork lab runtime file runs the real PostgreSQL and MySQL reset suites side by side before it
+ * A diff touching a lab fork runtime file runs the real PostgreSQL and MySQL isolation suites side by side before it
  * lands: merge-stream.sh run_docker_fidelity invokes them with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of the kovo-worker image, hands them
  * to pool nodes when this host has no Docker daemon (their exit is the verdict, 75 none), and costs an unrelated diff
  * nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
@@ -28,18 +28,14 @@ const SUITE_RUNNER = resolve(import.meta.dirname, '../scripts/lib/merge-docker-s
 const RUNNER_STUB = '// run only through the node shim\n'
 const LAB = 'src/server/runtime/lab'
 const WARM_FILES = [
-  `${LAB}/lab-fork-warm-pod.ts`,
-  `${LAB}/lab-fork-write-surface.ts`,
   `${LAB}/lab-fork-shared-mounts.ts`,
   `${LAB}/lab-fork-launch-pipeline.ts`,
-  `${LAB}/lab-fork-warm-reset.ts`,
   `${LAB}/lab-fork-cloned-server.ts`,
   `${LAB}/lab-fork-pg-server.ts`,
-  `${LAB}/lab-fork-pg-warm-reset.ts`,
   `${LAB}/lab-fork-mysql-server.ts`,
 ]
-const WARM_SUITE = 'tests/ffr-warm-resets-pg-docker.test.ts'
-const MYSQL_SUITE = 'tests/vel-b-warm-reset-mysql-docker.test.ts'
+const WARM_SUITE = 'tests/lab-fork-pg-isolation-docker.test.ts'
+const MYSQL_SUITE = 'tests/lab-fork-mysql-isolation-docker.test.ts'
 const FIDELITY_SUITE = 'tests/docker-boundary-fidelity.test.ts'
 const POOL_SUITE = 'tests/attorney-sandbox-wipe-docker.test.ts'
 /** Each container-pool file, and whether it is a boundary file as well. */
@@ -53,7 +49,7 @@ const POOL_RUN = `node require=1 context=unset --test ${POOL_SUITE}`
 const WARM_RUN = `node require=1 context=unset --test ${WARM_SUITE}`
 const MYSQL_RUN = `node require=1 context=unset --test ${MYSQL_SUITE}`
 /** Both suites run side by side: their order in the log means nothing. */
-const WARM_RUNS = [WARM_RUN, MYSQL_RUN]
+const WARM_RUNS = [WARM_RUN, MYSQL_RUN].toSorted()
 const FIDELITY_RUN = `node require=1 context=unset --test --test-timeout=60000 ${FIDELITY_SUITE}`
 
 const tmp = mkdtempSync(join(tmpdir(), 'warm-fork-gate-'))
@@ -73,8 +69,8 @@ function git(...args: string[]): string {
 }
 
 const repo = join(tmp, 'repo')
-const PG_IMAGES = 'postgres:16-alpine postgres:12-alpine node:24-bookworm-slim'
-const MYSQL_IMAGES = 'mysql:8.0 mariadb:11.4'
+const PG_IMAGES = 'postgres:16-alpine node:24-bookworm-slim'
+const MYSQL_IMAGES = 'mariadb:11.4 mysql:8.4.2'
 /** A tagged suite, run only through the node shim. */
 const tagged = (images: string): string => `/**\n * @landing-docker-images ${images}\n */\n`
 put(join(repo, WARM_SUITE), tagged(PG_IMAGES))
@@ -203,7 +199,7 @@ echo "rc=$rc"`
 }
 
 for (const file of WARM_FILES) {
-  test(`${file} runs both reset suites, and their exit codes are the verdict`, () => {
+  test(`${file} runs both isolation suites, and their exit codes are the verdict`, () => {
     const pass = gate([file])
     assert.equal(pass.rc, 0, pass.err)
     assert.deepEqual(pass.suites.toSorted(), WARM_RUNS)
@@ -339,11 +335,11 @@ test("the tree's worker image is the node's own when fresh, else one built under
   assert.match(broken.err, /no worker image of this tree/)
 })
 
-test('a merged tree without the reset suite fails closed', () => {
+test('a merged tree without the isolation suite fails closed', () => {
   const got = gate([WARM_FILES[0]!], {}, [WARM_SUITE])
   assert.equal(got.rc, 1, got.err)
   assert.deepEqual(got.suites, [MYSQL_RUN])
-  assert.match(got.err, /ffr-warm-resets-pg-docker\.test\.ts missing from the merged tree/)
+  assert.match(got.err, /lab-fork-pg-isolation-docker\.test\.ts missing from the merged tree/)
 })
 
 test('a diff cannot drop a suite by untagging it, and a new tagged suite runs without a list to edit', () => {
@@ -380,7 +376,7 @@ test('a stale worker image skips only the boundary suite', () => {
   assert.deepEqual(got.suites.toSorted(), WARM_RUNS)
 })
 
-test('with a fresh worker image the boundary suite runs after the reset suites, and either failure blocks', () => {
+test('with a fresh worker image the boundary suite runs after the isolation suites, and either failure blocks', () => {
   const both = gate([WARM_FILES[0]!], { image: 'fresh' })
   assert.equal(both.rc, 0, both.err)
   assert.deepEqual(both.suites.slice(0, 2).toSorted(), WARM_RUNS)
@@ -449,4 +445,16 @@ test('another lab runtime file runs the boundary suite alone', () => {
   const fresh = gate([`${LAB}/other.ts`], { image: 'fresh' })
   assert.equal(fresh.rc, 0, fresh.err)
   assert.deepEqual(fresh.suites, [FIDELITY_RUN])
+})
+
+test('every gated path exists, and the real isolation suites carry the tag with each image they start', () => {
+  const root = resolve(import.meta.dirname, '..')
+  for (const file of WARM_FILES) assert.ok(existsSync(join(root, file)), file)
+  for (const [suite, images] of [
+    [WARM_SUITE, PG_IMAGES],
+    [MYSQL_SUITE, MYSQL_IMAGES],
+  ] as const) {
+    const [header = ''] = readFileSync(join(root, suite), 'utf8').split('\n */\n', 1)
+    assert.ok(header.endsWith(`\n * @landing-docker-images ${images}`), suite)
+  }
 })

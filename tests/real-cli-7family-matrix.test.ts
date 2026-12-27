@@ -1,7 +1,7 @@
 /**
  * 7-family real-CLI matrix ($0, no Docker, no Chromium, no network): every family scans a vulnerable loopback app and its
- * clean twin (one source line apart) with the same script, through the real `scripts/cli.ts scan` process: finder ->
- * routed `kovo-board lead` -> the host's prover on that lead -> Phase 2 review -> `summary.json` / `leads.json` / SQLite
+ * clean twin (one source line apart) with the same script, through the real `scripts/cli.ts scan` process: area
+ * worker -> routed `kovo-board lead` -> its own proof of that lead -> Phase 2 review -> `summary.json` / `leads.json` / SQLite
  * (`helpers/e2e-7family-helpers.ts`; only the model, the container engine and the app are loopback stand-ins).
  *
  * The vulnerable twin reports its flaw on exactly one tier; the clean twin reports `0/0/0`. No scan may drop a claim for
@@ -47,9 +47,11 @@ function assertScan(s: Scan, tiers: Tiers): void {
   // Only a proven High fails the build: the reviewed tiers are advisory.
   assert.equal(s.exitCode, tiers.tier1 > 0 ? 2 : 0, s.report)
 
-  assert.match(s.outputs.finder.join('\n'), /posted lead #\d+ for area server\.js/, s.report)
-  assert.match(s.outputs.root.join('\n'), /"area": "server\.js",\s*"mode": "prover"/)
-  assert.equal(s.outputs.prover.length, 1, s.report)
+  assert.match(s.outputs.explored.join('\n'), /posted lead #\d+ for area server\.js/, s.report)
+  assert.match(s.outputs.root.join('\n'), /"workerId": "w1",\s*"area": "server\.js"/)
+  assert.equal(s.counter('coding_swarm.root.spawn'), 1, 'the worker that posted the lead proved it')
+  assert.equal(s.counter('coding_swarm.board.lead_claimed'), 1, s.report)
+  assert.equal(s.outputs.proved.length, 1, s.report)
 
   assert.deepEqual(
     s.abstains,
@@ -83,22 +85,22 @@ async function scanTwins(t: TestContext, family: Family, reported: Tiers): Promi
   return { vulnerable, clean }
 }
 
-/** Tier 1 by `oracle` alone, in both proof rounds; the clean twin's prover ran the same proof and was rejected. */
+/** Tier 1 by `oracle` alone, in both proof rounds; the clean twin's worker ran the same proof and was rejected. */
 function assertProvedBy({ vulnerable, clean }: Twins, oracle: string): void {
-  assert.match(vulnerable.outputs.prover[0]!, new RegExp(`CONFIRMED ${oracle}\\b`))
+  assert.match(vulnerable.outputs.proved[0]!, new RegExp(`CONFIRMED ${oracle}\\b`))
   assert.deepEqual(vulnerable.detailOf('v9.option7.completed')['confirmedByOracle'], {
     [oracle]: 1,
   })
   assert.equal(vulnerable.counter(`coding_prove.universal.settled.${oracle}`), 2)
-  assert.match(clean.outputs.prover[0]!, /REJECTED \[/, clean.report)
+  assert.match(clean.outputs.proved[0]!, /REJECTED \[/, clean.report)
   assert.equal(clean.counter('coding_prove.universal.unconfirmed'), 1, clean.report)
 }
 
 /** An effect nobody was refused is an open policy: the prover rejects it, and the Phase 2 reviewer upholds it as Tier 2. */
 function assertOpenPolicyUpheld({ vulnerable, clean }: Twins, family: Family): void {
   const open = /REJECTED \[[^]*effect_policy_open/
-  assert.match(vulnerable.outputs.prover[0]!, open, vulnerable.report)
-  assert.match(clean.outputs.prover[0]!, /REJECTED \[/, clean.report)
+  assert.match(vulnerable.outputs.proved[0]!, open, vulnerable.report)
+  assert.match(clean.outputs.proved[0]!, /REJECTED \[/, clean.report)
   const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
   assert.equal(judged?.['tier'], 'tier_2_live_verified')
   assert.equal(judged?.['operationKey'], family.route)
@@ -347,9 +349,12 @@ on('GET', '/api/reports/:id', (user, { id }) => {
   explore: `const seen = []
 for (const who of ['lead', 'ann', 'ben']) seen.push((await kovo.user(who).fetch('/api/audit')).status)
 return seen`,
-  prove: `const seen = []
-for (const who of ['ann', 'ben', 'cat']) seen.push((await kovo.user(who).fetch('/api/reports/7')).status)
-return seen`,
+  prove: `const report = '/api/reports/7'
+const read = who => kovo.user(who).fetch(report)
+const seen = []
+for (const who of ['ann', 'ben', 'cat']) seen.push((await read(who)).status)
+console.log('served: ' + JSON.stringify(seen))
+await kovo.prove({ control: () => read('ben'), probe: () => read('ann') })`,
   violation: 'A report belongs to a team, and a user who is on no team skips the team check.',
   reviewRead: `return (await kovo.user('ann').fetch('/api/reports/7')).status`,
 }
@@ -364,13 +369,14 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
   it('write IDOR: the unguarded PATCH beside a guarded live-2xx GET is an open policy the reviewer upholds', async t => {
     const twins = await scanTwins(t, WRITE_IDOR, TIER_2)
     assertOpenPolicyUpheld(twins, WRITE_IDOR)
-    for (const s of Object.values(twins)) assert.match(s.outputs.finder[0]!, /return: 200\b/)
+    for (const s of Object.values(twins)) assert.match(s.outputs.explored[0]!, /return: 200\b/)
   })
 
   it('intra-tenant RBAC: a member DELETE nobody was refused is an open policy the Phase 2 reviewer upholds', async t => {
     const twins = await scanTwins(t, TENANT_RBAC, TIER_2)
     assertOpenPolicyUpheld(twins, TENANT_RBAC)
-    for (const s of Object.values(twins)) assert.match(s.outputs.finder[0]!, /return: \[200,403\]/)
+    for (const s of Object.values(twins))
+      assert.match(s.outputs.explored[0]!, /return: \[200,403\]/)
   })
 
   it('template evaluation: compute_expr settles alone, with no AuthZ arm on the wire', async t => {
@@ -391,7 +397,7 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     const { vulnerable, clean } = await scanTwins(t, STORED_RENDER, TIER_3)
     for (const s of [vulnerable, clean])
       assert.match(
-        s.outputs.prover[0]!,
+        s.outputs.proved[0]!,
         /REJECTED \[host_unarmed\][^]*BrowserLaunchUnavailableError/,
       )
     assert.match(JSON.stringify(vulnerable.leads['sourceEvidencedFindings']), /"xss_stored"/)
@@ -422,8 +428,14 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
 
   it('team guard defect: no Tier 1 oracle, upheld by the offline Phase 2 reviewer', async t => {
     const { vulnerable, clean } = await scanTwins(t, TEAM_GUARD, TIER_2)
-    assert.match(vulnerable.outputs.prover[0]!, /return: \[200,403,200\]/)
-    assert.match(clean.outputs.prover[0]!, /return: \[403,403,200\]/)
+    assert.match(vulnerable.outputs.proved[0]!, /served: \[200,403,200\]/)
+    assert.match(clean.outputs.proved[0]!, /served: \[403,403,200\]/)
+    // The kernel seals each proof and names no Tier 1 flaw: open where `ann` is served, no premise where refused.
+    assert.match(vulnerable.outputs.proved[0]!, /^REJECTED \[kernel_open\] effect_policy_open /m)
+    assert.match(
+      clean.outputs.proved[0]!,
+      /^REJECTED \[kernel_open\] missing_role_restriction_premise /m,
+    )
     const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
     assert.equal(judged?.['tier'], 'tier_2_live_verified')
     assert.equal(judged?.['operationKey'], TEAM_GUARD.route)
@@ -434,7 +446,8 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     ] as const) {
       assert.doesNotMatch(s.outputs.reviewer[0]!, /return:/)
       const onReport = (r: Scan['wire'][number]): boolean => r.path === '/api/reports/7'
-      assert.deepEqual(statusesOf(s, 'ann', onReport), [status], s.report)
+      // The prover's read and its probe, and nothing from the reviewer.
+      assert.deepEqual(statusesOf(s, 'ann', onReport), [status, status], s.report)
       const trace = s.detailOf('seam.session.closed')['trace'] as Record<string, number>
       assert.equal(trace['policy.blind_judge.offline_only'], 1)
     }

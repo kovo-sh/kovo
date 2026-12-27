@@ -448,9 +448,10 @@ test('every message to a reviewer is byte-identical with recording on and off', 
     const briefs: unknown[] = []
     const summary = await runTier2JudgedPass({
       ...{ timeline, repo, leads: s.leads(), source: NO_SOURCE_FACTS, effects: WIRE_ONLY },
-      snapshotOf: (lead, witness) => evidence.snapshotOf(lead, witness, new Map()),
+      snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
       ...{ authority: NO_RUN_AUTHORITY, observedDenialsOf: () => [], record: () => undefined },
       ...{ onAbstain: () => undefined, liveness: LEXICAL_SPAN_LIVENESS, secrets: [], lanes: 1 },
+      onProviderStrain: () => () => undefined,
       attorney: {
         spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async brief => {

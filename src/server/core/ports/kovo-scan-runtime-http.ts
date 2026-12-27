@@ -133,6 +133,8 @@ export interface RuntimeForkDial {
   readonly canonicalOrigin: string
   /** The attested `S_0` the fork was cloned from, shared by its sibling forks; `null`: its attestation was not read. */
   readonly s0Epoch: string | null
+  /** The VM template the fork was resumed from: its sibling clones may draw equal session ids (`null`: its own boot). */
+  readonly templateId: string | null
 }
 
 /** Why the broker cannot say that a fork hop's session owes nothing to the live run. */

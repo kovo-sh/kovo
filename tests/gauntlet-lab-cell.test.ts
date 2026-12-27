@@ -61,6 +61,15 @@ test('argv: SANDBOX-RULE holds, one loopback publish, and every weakening is ref
   assert.equal(valueOf('--security-opt'), 'no-new-privileges:true')
   assert.equal(valueOf('--network'), spec.name, 'its own bridge, never the shared default one')
   assert.ok(argv.includes('--read-only'))
+  const tmpfsArgs = argv.flatMap((a, i) =>
+    a === '--tmpfs' ? [argv[i + 1] ?? ''] : a.startsWith('--tmpfs=') ? [a] : [],
+  )
+  assert.equal(tmpfsArgs.length, 1, 'one writable tmpfs')
+  for (const tmpfs of tmpfsArgs) {
+    assert.ok(!tmpfs.includes('uid='), 'rootless Podman rejects uid= on --tmpfs')
+    assert.ok(!tmpfs.includes('gid='), 'rootless Podman rejects gid= on --tmpfs')
+    assert.match(tmpfs, /:mode=1777,nosuid,nodev$/)
+  }
   assert.deepEqual(
     argv.filter(a => a.startsWith('--publish')),
     ['--publish=127.0.0.1::3000'],

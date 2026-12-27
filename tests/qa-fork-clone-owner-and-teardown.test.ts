@@ -21,6 +21,7 @@ import {
 } from './helpers/attach-fork-primary-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 type Stack = Awaited<ReturnType<typeof attachedStack>>
 
@@ -54,7 +55,7 @@ for (const [label, prefix] of [
         throw caller.signal.reason
       },
     })
-    await assert.rejects(h.port.fork(caller.signal), /caller gone/)
+    await assert.rejects(h.port.fork(caller.signal, FRESH_STATE), /caller gone/)
     assert.ok(aborted !== '' && h.pg.volumes.includes(aborted), 'the engine did create it')
     await t.waitFor(() => assert.ok(h.pg.removedVolumes.includes(aborted)), REAPED)
     await assertNothingLeaks(h)
@@ -71,7 +72,7 @@ test('an S_0 volume the engine created before its CLI failed is removed with the
       throw new Error('engine: connection lost')
     },
   })
-  await assert.rejects(h.port.fork(signal()), /connection lost/)
+  await assert.rejects(h.port.fork(signal(), FRESH_STATE), /connection lost/)
   assert.ok(made !== '' && h.pg.removedVolumes.includes(made))
   await assertNothingLeaks(h)
 })
@@ -96,7 +97,7 @@ for (const cutBy of ['timeout', 'caller'] as const)
         )
       },
     })
-    const forked = h.port.fork(caller.signal)
+    const forked = h.port.fork(caller.signal, FRESH_STATE)
     if (cutBy === 'timeout')
       assert.deepEqual(await forked, { kind: 'unavailable', reason: 'fork_volume_clone_failed' })
     else await assert.rejects(forked, /caller gone/)
@@ -124,7 +125,7 @@ test('a cold attach fork whose stack changed while it booted is refused once hea
         stopped.push({ container: 'app-a-sidecar-1', aliases: [], mounts: [DATA_MOUNT] })
     },
   })
-  assert.deepEqual(bareRefusal(await h.port.fork(signal())), {
+  assert.deepEqual(bareRefusal(await h.port.fork(signal(), FRESH_STATE)), {
     kind: 'unavailable',
     reason: 'fork_mounts_unattested',
   })

@@ -27,7 +27,6 @@ function harness() {
     isRunning: () => state.active > 0,
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => state.uncollected,
     waitForWorkers: async (): Promise<RootWaitDelivery> => ({ text: '{}', ...state.delivery }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),

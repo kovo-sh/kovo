@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { repairMergeFailedRow as repairRow } from '../scripts/lib/kovo-dispatch-dag-repair.mts'
 import { orphanDispatchManifest } from '../scripts/lib/merge-train-orphan-dispatch.mts'
 import type { QueueEntry } from '../scripts/lib/merge-train-orphan-sweep.mts'
 import { orphanTicket } from '../scripts/lib/merge-train-orphan-ticket.mts'
@@ -21,9 +22,7 @@ const q = await load('../scripts/lib/merge-train-queue.mjs')
 const { nodeTicketFacts } = (await load('../scripts/lib/kovo-dispatch-dag-lease.mjs')) as {
   nodeTicketFacts: (job: Job) => Job
 }
-const { repairMergeFailedRow } = (await load('../scripts/lib/kovo-dispatch-dag.mjs')) as {
-  repairMergeFailedRow: (row: Job, deps: Job) => Promise<Job>
-}
+const repairMergeFailedRow = repairRow as unknown as (row: Job, deps: Job) => Promise<Job>
 const STREAM = 'urgent-fix'
 const BRANCH = `agents/${STREAM}`
 

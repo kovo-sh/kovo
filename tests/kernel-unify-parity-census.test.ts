@@ -206,6 +206,8 @@ test('object scope retains pre-existing object witnesses in the vulnerable-twin 
     'r305-sa-k1-prg-query-id-minted-token-read-tp/read2/prb',
     'r305-sanitized-subset-error-member-7108807f3bc1-tp/entitled/prb',
     'r305-tenancy-access-connection-mode-not-grant-tp/entitled/prb',
+    'r305-uniform-body-write-noisy-b5a5fb9fe092-tp/owner_read_0/hop2_prb',
+    'r305-uniform-body-write-noisy-b5a5fb9fe092-tp/owner_read_1/hop2_prb',
     'r305-vobm-a-inplace-seed-read-exact-tp/read1/prb',
     'r305-vobm-a-inplace-seed-read-exact-tp/read2/prb',
     'r305-vobm-a-mount-prefix-anchor-read-tp/read1/prb',

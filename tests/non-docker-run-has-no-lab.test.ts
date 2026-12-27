@@ -30,6 +30,8 @@ import { POOL_RUN, scriptedForkPool } from './helpers/lab-fork-pool-harness.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-no-lab-'))
@@ -62,7 +64,7 @@ function checkoutsOf(t: TestContext, source: Pick<LabRunner, 'forkPortFor'>, ori
   const counted: Pick<LabRunner, 'forkPortFor'> = {
     forkPortFor: (runId, scope) => {
       const port = source.forkPortFor(runId, scope)
-      return { ...port, fork: signal => ((asked += 1), port.fork(signal)) }
+      return { ...port, fork: (signal, need) => ((asked += 1), port.fork(signal, need)) }
     },
   }
   const scope = labRunAttachScope(false, origin)
@@ -78,6 +80,7 @@ function checkoutsOf(t: TestContext, source: Pick<LabRunner, 'forkPortFor'>, ori
     checkout: () =>
       checkoutFork(core, {
         ...{ signal: t.signal, explore: false },
+        ...{ round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
         clock: new ProveRoundClock(liveHostRuntime),
       }),
   }
@@ -123,7 +126,7 @@ describe('a declared host process', () => {
     const scope = { kind: 'attach_origin', origin } as const
     const remote = attachedRun(t, 'https://app-a.example.com', NO_CONTAINERS, 'https://a.example')
     await assert.rejects(
-      async () => remote.runner.forkPortFor('run-a', scope).fork(t.signal),
+      async () => remote.runner.forkPortFor('run-a', scope).fork(t.signal, FRESH_STATE),
       /must be a loopback origin/,
     )
   })
@@ -159,7 +162,7 @@ describe('an undeclared target stays transient', () => {
     lab.sim.template = null
     const port: LabForkPort = {
       forkability: signal => lab.pool.forkability(POOL_RUN, signal),
-      fork: signal => lab.pool.fork(POOL_RUN, signal),
+      fork: (signal, need) => lab.pool.fork(POOL_RUN, signal, need),
       prewarm: signal => lab.pool.prewarm(POOL_RUN, signal),
     }
     const run = checkoutsOf(t, { forkPortFor: () => port }, 'http://127.0.0.1:3000')

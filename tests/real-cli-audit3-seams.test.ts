@@ -3,8 +3,8 @@
  * by the real `scripts/cli.ts scan` process (4 spawns in all, `helpers/e2e-7family-helpers.ts`), and one in-process
  * `browser_exec` group on the real settlement and kernel (`helpers/live-witness-round.ts`).
  *
- *   1. FN-R3-08: a prover that dies on empty turns gives its lead back (`open_leads`); the host starts no
- *      second one, and the scripted Root claims and settles the lead itself once the host lists it as open.
+ *   1. FN-R3-08: a worker that dies on empty turns gives its lead back (`open_leads`); the host starts nobody
+ *      on it, and the scripted Root claims and settles the lead itself once the host lists it as open.
  *   2. One app, two seams: a foreign-key attach answered by an empty `204` or a `303` redirect (FN-R3-20), and the foreign read of a
  *      prober that first made its own team and added a teammate (FN-R3-16), are open policies the review upholds as Tier 2.
  *      The clean twin answers the same `204` / `303` and drops the write, so its commit signal alone must prove nothing.
@@ -45,10 +45,10 @@ async function scanTwins(t: TestContext, family: Family, tier2: number) {
   return { vulnerable, clean }
 }
 
-// ---- 1. a crashed prover gives its lead back ------------------------------------------------------------------------
+// ---- 1. a crashed worker gives its lead back ------------------------------------------------------------------------
 
 const DOC_1 = '6f1c1f0e-0000-4000-8000-000000000001'
-const CRASHED_PROVER: Family = {
+const CRASHED_WORKER: Family = {
   cast: TENANT_CAST,
   seed: `CREATE TABLE docs (id TEXT PRIMARY KEY, org TEXT NOT NULL, note TEXT NOT NULL);
 INSERT INTO docs VALUES ('${DOC_1}', 'org-1', 'kickoff');`,
@@ -79,8 +79,8 @@ await kovo.prove({
   probe: id => outsider.fetch('/api/docs/' + id),
 })`,
   rootSettles: true,
-  // The prover's model answers nothing (no text, no tool call) until the host ends the session.
-  proverTurns: () => [],
+  // Once it holds the lead, the worker's model answers nothing (no text, no tool call) until the host ends the session.
+  proofTurns: () => [],
   violation: 'A document belongs to one org, and the handler never compares it with the caller.',
   reviewRead: null,
 }
@@ -188,7 +188,7 @@ await kovo.prove({
   },
   probe: id => outsider.fetch('/api/projects/' + id),
 })`,
-  proverTurns: () => [
+  proofTurns: () => [
     bashReply('own-team', 'kovo-run', ATTACH_SEAMS.prove),
     attachProof('/api/tasks', 'json'),
     attachProof('/api/task-forms', 'form'),
@@ -202,13 +202,13 @@ const isProjectRead = (r: Scan['wire'][number]): boolean =>
   r.method === 'GET' && /^\/api\/projects\/[^/]+$/.test(r.path)
 
 describe('round-3 audit seams', { concurrency: 3 }, () => {
-  it('a prover that dies unconfirmed gives its lead back, and the Root settles it', async t => {
-    const { vulnerable, clean } = await scanTwins(t, CRASHED_PROVER, 1)
+  it('a worker that dies unconfirmed gives its lead back, and the Root settles it', async t => {
+    const { vulnerable, clean } = await scanTwins(t, CRASHED_WORKER, 1)
     for (const s of [vulnerable, clean]) {
       const root = s.outputs.root.join('\n')
-      assert.match(root, /"workerId": "w2"[^}]*"status": "empty_response"[^}]*"confirmed": 0/)
-      assert.doesNotMatch(root, /"workerId": "w3"/, 'one lead, one prover')
-      // The post and w2's claim wake nobody: the Root first reads the lead w2 gave back, then holds it to the end.
+      assert.match(root, /"workerId": "w1"[^}]*"status": "empty_response"[^}]*"confirmed": 0/)
+      assert.doesNotMatch(root, /"workerId": "w2"/, 'the host starts nobody on it')
+      // The post and w1's claim wake nobody: the Root first reads the lead w1 gave back, then holds it to the end.
       const states = openLeadsOf(s.outputs.progress)
       const changes = states.filter((n, i) => n !== states[i - 1])
       assert.deepEqual(changes, ['1', 'none'], s.report)
@@ -251,13 +251,13 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
       )
       const probe = s.wire.findIndex(r => r.persona === 'boss' && isProjectRead(r))
       assert.ok(grant >= 0 && grant < probe, `grant #${grant}, probe #${probe}\n${s.report}`)
-      assert.equal(s.outputs.prover.length, 3, s.report)
-      assert.doesNotMatch(s.outputs.prover.join('\n'), /intervening_share_or_grant/, s.report)
+      assert.equal(s.outputs.proved.length, 3, s.report)
+      assert.doesNotMatch(s.outputs.proved.join('\n'), /intervening_share_or_grant/, s.report)
     }
-    for (const out of vulnerable.outputs.prover)
+    for (const out of vulnerable.outputs.proved)
       assert.match(out, /REJECTED \[[^]*effect_policy_open/)
     assertRefused(clean, 'boss', isProjectRead, 404)
-    const [denied, ...dropped] = clean.outputs.prover
+    const [denied, ...dropped] = clean.outputs.proved
     assert.match(denied!, /REJECTED \[/)
     // The dropped write answers the same commit signal: an open policy the review clears (no tier above).
     for (const out of dropped) assert.match(out, /REJECTED \[[^]*effect_policy_open/)

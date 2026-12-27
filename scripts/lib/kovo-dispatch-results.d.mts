@@ -1,5 +1,6 @@
 /** Type surface for `kovo-dispatch-results.mjs` consumed by `.mts` modules (extend when a typed caller needs more). */
 import type { spawnSync } from 'node:child_process'
+import type { CollectedRun } from './kovo-dispatch-merge-spawn.mts'
 type Env = Readonly<Record<string, string | undefined>>
 type Say = (line: string) => void
 type Git = (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
@@ -51,3 +52,26 @@ export declare function runPreGateOxfmtAll(
   job: PreGateOxfmtJob,
   deps?: PreGateOxfmtDeps,
 ): PreGateOxfmtResult
+export { mergeFailureDetail } from './kovo-dispatch-merge-failure.mts'
+export { MERGE_LOCK_TIMEOUT_MS } from './kovo-dispatch-merge-lock.mjs'
+export declare const MERGE_LOCK_POLL_MS: number
+/** One finished merge-stream child's row. */
+export interface MergeStreamOutcome {
+  readonly exit: number
+  readonly line: string
+  readonly status?: string
+  readonly summary?: string
+}
+export declare function mergeStreamSpawnArgs(
+  branch: string,
+  opts: { readonly repoRoot: string; readonly env: Env; readonly say: Say },
+): [
+  file: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; encoding: 'utf8'; maxBuffer: number },
+]
+export declare function mergeStreamOutcome(
+  branch: string,
+  run: CollectedRun,
+  opts: { readonly env: Env; readonly say: Say },
+): MergeStreamOutcome

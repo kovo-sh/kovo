@@ -143,6 +143,7 @@ test('p0BranchProgress: a faulted rev-parse / merge-base throws; a missing branc
   assert.deepEqual(await p0BranchProgress(s.repo, 'fix-p0-x', env), {
     kind: 'unlanded',
     commits: 1,
+    tip: s.git('rev-parse', 'agents/fix-p0-x').trim(),
   })
   assert.deepEqual(await p0BranchProgress(s.repo, 'fix-p0-nobranch', env), { kind: 'none' })
   for (const fail of ['merge-base', 'rev-parse --verify', 'rev-list'])
@@ -273,10 +274,7 @@ function placedCheck(
   mkdirSync(state)
   if (ledger) writeFileSync(join(state, 'merge-train-failure-classes.json'), JSON.stringify(ledger))
   const runEnv: Record<string, string | undefined> = {
-    // Drop the runner's ambient CI=true too: poolOffByEnv pins CI hosts local (no remote placement).
-    ...Object.fromEntries(
-      Object.entries(plainGitEnv).filter(([k]) => !/^_?KOVO_/.test(k) && k !== 'CI'),
-    ),
+    ...Object.fromEntries(Object.entries(plainGitEnv).filter(([k]) => !/^_?KOVO_/.test(k))),
     KOVO_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(dir, 'tmp'),

@@ -23,6 +23,7 @@ const FORK: DisposableEgressHop = {
     loopbackOrigin: 'http://127.0.0.1:59001',
     canonicalOrigin: LAB,
     s0Epoch: null,
+    templateId: null,
   },
 }
 

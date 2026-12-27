@@ -232,6 +232,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
       random: { kind: 'seeded', seed: 23 },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
     return { summary, briefs, systems, judged, sourceEvidenced }

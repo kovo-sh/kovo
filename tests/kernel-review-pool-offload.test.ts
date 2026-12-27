@@ -23,10 +23,9 @@ function scratch(t: TestContext): string {
 }
 
 function poolTest(args: string[], env: Record<string, string>) {
-  // Gate hosts export CI / KOVO_POOL_OFF / KOVO_POOL_REMOTE: each case pins its own routing env.
+  // Gate hosts export KOVO_POOL_OFF / KOVO_POOL_REMOTE: each case pins its own routing env.
   const {
     NODE_TEST_CONTEXT: _parent,
-    CI: _ci,
     KOVO_POOL_OFF: _off,
     KOVO_POOL_REMOTE: _remote,
     ...base
@@ -40,9 +39,8 @@ function poolTest(args: string[], env: Record<string, string>) {
 
 test('pool-test.mts: through pool-exec off a pool node, exact node --test exit code', t => {
   const dir = scratch(t)
-  // CI pins pool-exec to `local`; a scratch ledger keeps the lease out of the host state dir.
+  // The registry names `local` only; a scratch ledger keeps the lease out of the host state dir.
   const env = {
-    CI: '1',
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }),
     KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
     KOVO_STATE_DIR: join(dir, 'state'),
@@ -66,9 +64,9 @@ test('pool-test.mts: in place on a placed pool node; usage exit 2 without args',
   assert.match(usage.stderr, /Usage: node scripts\/pool-test\.mts/)
 })
 
-/** process.env minus the pool routing switches a gate host exports (`CI`, `KOVO_POOL_OFF` force the local route). */
+/** process.env minus the pool routing switches a gate host exports (`KOVO_POOL_OFF` forces the local route). */
 function hostEnv(): Record<string, string | undefined> {
-  const { CI: _ci, KOVO_POOL_OFF: _off, ...rest } = process.env
+  const { KOVO_POOL_OFF: _off, ...rest } = process.env
   return rest
 }
 

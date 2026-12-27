@@ -238,7 +238,7 @@ function sourceCaseOf(item: G4Case, intake: SourceOnlyCase['origin']['kind']): S
     {
       leads: intake === 'kernel_reject' ? leads.map(l => storedLeadOf('flash-t3', l)) : [],
       witnessesOf: lead =>
-        leadWitnessesOf([{ ref: ownWitnessRefOf(lead), snapshot: servedOnlyCapsule(snapshot) }]),
+        leadWitnessesOf([{ ref: ownWitnessRefOf(lead)!, snapshot: servedOnlyCapsule(snapshot) }]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

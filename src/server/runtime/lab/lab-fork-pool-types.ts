@@ -8,11 +8,17 @@
  */
 import type { ContractScope } from '../../core/contracts/index.ts'
 import type {
+  CheckedOutForkEntropy,
+  ForkCheckoutOutcome,
+  ForkNeed,
+} from '../../core/ports/fork-entropy.ts'
+import type {
   ForkServedFrom,
   StandingUnforkableReason,
 } from '../../core/ports/target-forkability.ts'
 import type { LabForkStandbyLoad, LabForkStandbySizing } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import type { ForkEntropyGrade } from './lab-fork-memory.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
 import type {
   ContainerSpawnMeter,
@@ -69,6 +75,8 @@ export interface ForkLease<F extends PooledUniverse> {
 /** What the pool reads of a router's fork universe. */
 export interface PooledUniverse {
   readonly forkId: string
+  /** What it was started from: a checkout that needs an independent boot never gets a template clone. */
+  readonly entropy: CheckedOutForkEntropy
 }
 
 /** A fork as its caller holds it. */
@@ -76,14 +84,6 @@ export type PooledFork<F extends PooledUniverse> = F & {
   /** What its checkout was served from. */
   readonly servedFrom: ForkServedFrom
   readonly lifetime: ForkLifetime
-  /** Ask before reusing a fork that idled between rounds: its containers may have died since. */
-  isAlive(signal: AbortSignal): Promise<ForkVitality>
-  /**
-   * Offer a fork that idles between its caller's rounds: when a waiting checkout needs its memory, the pool calls
-   * `evict` once and reaps the fork on `true` (the caller let go of it in that very call); `false` keeps it in use.
-   * The answered function takes the offer back.
-   */
-  markReclaimable(evict: () => boolean): () => void
   /** Tear the fork down; rejects with every failure. Something left behind is retried by the next call or `disposeRun`. */
   dispose(): Promise<void>
 }
@@ -103,9 +103,10 @@ export type ForkUnavailable = {
   readonly detail?: string
 }
 
-export type PoolForkOutcome<F extends PooledUniverse> =
-  | { readonly kind: 'forked'; readonly fork: PooledFork<F> }
-  | ForkUnavailable
+export type PoolForkOutcome<
+  F extends PooledUniverse,
+  N extends ForkNeed = ForkNeed,
+> = ForkCheckoutOutcome<N, PooledFork<F>, ForkUnavailable>
 
 /** `ready` only once a standby armed (or went to a live caller). */
 export type PoolPrewarmOutcome =
@@ -157,10 +158,27 @@ export interface ForkPoolEngine<
   survey(runId: string, started: S, exec: DbPlantExecutor, signal: AbortSignal): Promise<S0Finding>
   /** The run's current launch template key, or `undefined` while it has no target. */
   keyOf(runId: string): K | undefined
-  /** The stock the run keeps on `key`'s template under `demand`, and whether the host carries another boot now. */
-  sizing(runId: string, started: S, key: K, demand: ForkSupplyDemand): LabForkStandbySizing
-  /** Launch one fork on `key`'s template; a thrown launch has already torn down what it started. */
-  launch(runId: string, started: S, key: K, signal: AbortSignal): Promise<PoolLaunchOutcome<F>>
+  /** The grade the run serves `need` at now: `template_clone` only while its VM template is usable. */
+  gradeOf(runId: string, started: S, key: K, need: ForkNeed): ForkEntropyGrade
+  /** The stock of `grade` the run keeps on `key`'s template under `demand`, and whether the host carries another boot. */
+  sizing(
+    runId: string,
+    started: S,
+    key: K,
+    grade: ForkEntropyGrade,
+    demand: ForkSupplyDemand,
+  ): LabForkStandbySizing
+  /**
+   * Launch one fork of `grade` on `key`'s template; a thrown launch has already torn down what it started. One asked for
+   * a `template_clone` may answer an independent boot (its own `entropy` says so), never the other way round.
+   */
+  launch(
+    runId: string,
+    started: S,
+    key: K,
+    grade: ForkEntropyGrade,
+    signal: AbortSignal,
+  ): Promise<PoolLaunchOutcome<F>>
   /** Drop what the run's start left behind (`null`: it never became ready). Called more than once: idempotent. */
   dropStarted(runId: string, started: S | null): Promise<void>
 }
@@ -180,10 +198,11 @@ export type BootGate =
 
 export type BootFault = ForkCheckoutRefusal | { readonly kind: 'failed'; readonly error: unknown }
 
-/** How long the run's fastest fork boot took: the window its checkout arrivals are counted over. */
-export type BootEvidence =
-  | { readonly kind: 'unmeasured' }
-  | { readonly kind: 'measured'; readonly fastestMs: number }
+/**
+ * How long the run's fastest boot of each grade took (absent: none finished yet): the window that grade's checkout
+ * arrivals are counted over. A clone's milliseconds say nothing of an independent boot's seconds.
+ */
+export type FastestBootMs = Map<ForkEntropyGrade, number>
 
 /** `ready`: stock. `checking`: in a hand-over. `active`: its caller's. `reaping`: in a teardown attempt. */
 export interface BootedFork<K extends ForkTemplateKey, F extends PooledUniverse> {
@@ -194,15 +213,14 @@ export interface BootedFork<K extends ForkTemplateKey, F extends PooledUniverse>
 
 /** One fork of a run, by the only owner it has now. */
 export type SupplyFork<K extends ForkTemplateKey, F extends PooledUniverse> =
-  | { readonly kind: 'launching'; readonly key: K; readonly cancel: AbortController }
-  | BootedFork<K, F>
   | {
-      /** Its caller's, on offer between two rounds ({@link PooledFork.markReclaimable}). */
-      readonly kind: 'idle_explore'
+      readonly kind: 'launching'
       readonly key: K
-      readonly lease: ForkLease<F>
-      readonly evict: () => boolean
+      /** What was asked for; the booted fork's own `entropy` says what came. */
+      readonly grade: ForkEntropyGrade
+      readonly cancel: AbortController
     }
+  | BootedFork<K, F>
 
 /** How the checks before a delivery ended; anything but `delivered` leaves the lease with its owner. */
 export type ForkHandOver<F extends PooledUniverse> =
@@ -217,6 +235,7 @@ export interface ForkWaiter<K extends ForkTemplateKey, F extends PooledUniverse>
   /** The launch numbers of the forks that had booted for stock when it asked. */
   readonly bootedStock: ReadonlySet<number>
   readonly key: K
+  readonly need: ForkNeed
   readonly signal: AbortSignal
   /** What boots launched before it asked threw while it waited. */
   readonly failed: unknown[]
@@ -278,9 +297,9 @@ export interface ReadyRun<
   readonly failures: unknown[]
   /** The `S_0` attestation in flight, shared by every caller. */
   attesting: Promise<S0Reading> | null
-  boot: BootEvidence
-  /** When the checkouts within the latest fastest-boot window arrived. */
-  arrivals: number[]
+  readonly fastestBootMs: FastestBootMs
+  /** When the checkouts within the latest fastest-boot window of their grade arrived. */
+  arrivals: { readonly at: number; readonly grade: ForkEntropyGrade }[]
   /** Forks handed to a caller so far. */
   delivered: number
   arm: StandbyArm

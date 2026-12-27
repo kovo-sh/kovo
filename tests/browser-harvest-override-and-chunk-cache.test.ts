@@ -225,6 +225,7 @@ describe('WireTap static-chunk cache never crosses personas', () => {
         loopbackOrigin: 'http://127.0.0.1:9',
         canonicalOrigin: APP,
         s0Epoch: null,
+        templateId: null,
       }
       assert.equal(await load('alice', dial), '')
       assert.equal(await load('alice'), 'self.persona="alice"')

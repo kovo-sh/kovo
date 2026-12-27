@@ -12,8 +12,12 @@ import type { AddressInfo } from 'node:net'
 import { after, before } from 'node:test'
 import type { SealedKisRow } from '../../src/server/verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
-import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
-import { boundForkUniverse, pooledFork } from './fork-db-ports.ts'
+import type { ForkNeed, TemplateClone } from '../../src/server/core/ports/fork-entropy.ts'
+import type {
+  LabForkOutcome,
+  LabForkPort,
+} from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { boundForkUniverse, pooledFork, independentForks } from './fork-db-ports.ts'
 import { forkableAtS0, remoteForkUniverse } from './forkable-at-s0.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -133,13 +137,32 @@ export interface AuthzLoopbackRound {
   readonly guard: Guard
   readonly tenants: Readonly<Record<Who, string>>
   readonly mode?: string
-  /** `live`: a target attested as never forkable, so the round runs on the one live copy (`forks` unless given). */
-  readonly universe?: 'forks' | 'live'
+  /**
+   * `live`: a target attested as never forkable, so the round runs on the one live copy. `clones`: a host with VM
+   * snapshots, whose lab serves a template clone to every checkout that needs fresh state alone (`forks` unless given).
+   */
+  readonly universe?: 'forks' | 'clones' | 'live'
   /** `absent` unless given. */
   readonly listing?: Listing
   /** One fresh copy of another app on 127.0.0.1 (the finance-report app unless given). */
   readonly serve?: () => Promise<AppCopy>
 }
+
+const cloneOf = (cloneId: string): TemplateClone => ({
+  ...{ kind: 'template_clone', templateId: 'template-finance-app', cloneId },
+  vmgenidUuid: randomUUID(),
+})
+
+/** `fork` as a host with VM snapshots answers it: a clone wherever fresh state is enough, else an independent boot. */
+const clonesByNeed =
+  (fork: LabForkPort['fork']): LabForkPort['fork'] =>
+  async <N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>> => {
+    const out = await fork(signal, need)
+    if (out.kind !== 'forked' || need.kind !== 'fresh_state') return out
+    const served = { ...out.fork, entropy: cloneOf(out.fork.forkId) }
+    return { kind: 'forked', fork: served } as LabForkOutcome<N>
+  }
+
 /** One proof through the production seam, with its counters and the capsules it sealed. */
 export async function proveOnForks(round: AuthzLoopbackRound) {
   const { oracle, script, guard, tenants, mode } = round
@@ -151,7 +174,7 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       forks += 1
       const copy = await serve()
       const forkId = `kovo_fork_${String(forks).padStart(16, '0')}`
@@ -162,7 +185,7 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
         fsSentinel: { kind: 'not_armed' as const },
       }
       return { kind: 'forked', fork: pooledFork(launched, copy.close) }
-    },
+    }),
   }
   const persona = (who: Who, role: string) => ({
     headers: { authorization: `Bearer ${tokenOf(who)}` },
@@ -173,7 +196,12 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
     {
       target: live.origin,
       personas: { olga: persona('olga', 'owner'), mia: persona('mia', 'member') },
-      forkUniverse: universe === 'live' ? remoteForkUniverse() : boundForkUniverse(port),
+      forkUniverse:
+        universe === 'live'
+          ? remoteForkUniverse()
+          : boundForkUniverse(
+              universe === 'clones' ? { ...port, fork: clonesByNeed(port.fork) } : port,
+            ),
     },
   )
   try {

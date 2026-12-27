@@ -6,3 +6,8 @@ export declare function withMergeLock<T>(
   fn: () => T | Promise<T>,
   deps?: { readonly onWait?: () => void },
 ): Promise<T>
+export declare function withMergeLockReleased<T>(
+  lockDir: string,
+  fn: () => Promise<T>,
+  deps?: object,
+): Promise<T>

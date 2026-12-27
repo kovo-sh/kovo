@@ -12,7 +12,7 @@
  *   - Gates (`postJobGateSpec`): `pool-scheduler.mjs remote-gate` (head + merge-base shipped, the merge-base bound
  *     to KOVO_GATE_BASE_REF remotely) as a spawn spec the caller may run beside other children.
  * Local is used only when no remote is eligible: `--post-job-pool local` (never `--pool local` alone: a local-only
- * Codex / agy worker still gates remote) / KOVO_POOL_OFF=1 / CI, a pick that places no remote node (a heavy gate
+ * Codex / agy worker still gates remote) / KOVO_POOL_OFF=1, a pick that places no remote node (a heavy gate
  * only on `no_eligible_node`: a pool fault re-probes, then is `unplaced`), or a remote reported unreachable before
  * anything ran (`fallbackLocal`). A transiently full pool
  * (pool-headroom CAPACITY_WAIT_REASONS: `pool_saturated`, `gate_priority`, `nodes_unavailable`, `insufficient_*`) never
@@ -31,7 +31,7 @@
  * repo, unless the caller injected its own transport: a non-default `spawnSync` (scripted scheduler) or an explicit
  * KOVO_SSH_BIN shim + KOVO_COMPUTE_POOL registry.
  * A registry that parks `local` (post-job-remote-offload `isLocalNodeDisabled`: `disabled: true` / no `local` entry;
- * never under KOVO_POOL_OFF=1 / CI) overrides every local rule above except the `isolated` skips (no pool to place
+ * never under KOVO_POOL_OFF=1) overrides every local rule above except the `isolated` skips (no pool to place
  * on): the remote-only pick is re-run every POST_JOB_WAIT_PROBE_MS whatever its reason until it places or
  * KOVO_POST_JOB_REMOTE_WAIT_MAX_MS runs out, and every local placement (pins, deadlines, an unreachable remote's
  * fallback, the local gate slot) becomes `unplaced` (LOCAL_DISABLED): the caller fails closed (inconclusive).
@@ -569,7 +569,7 @@ function refuseDisabledLocal(placed: Placed, c: Ctx): Placed {
 /** The local placement of a `job` the pool never serves (`--post-job-pool local`, pool off, unserved repo, test runner), else null. */
 function poolBypass(job: PostJobRef, c: Ctx): Placed | null {
   if (job.postJobPool === 'local') return pinnedLocal('dispatch --post-job-pool local')
-  if (poolOffByEnv(c.env)) return pinnedLocal('KOVO_POOL_OFF=1 / CI')
+  if (poolOffByEnv(c.env)) return pinnedLocal('KOVO_POOL_OFF=1')
   if (!poolServesRepo(c.repoRoot, c.env)) return pinnedLocal('repo-not-pool-served', 'isolated')
   if (!c.injectedTransport && inTestContext(c.env)) return pinnedLocal('test-context', 'isolated')
   return null

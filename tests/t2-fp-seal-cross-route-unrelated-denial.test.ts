@@ -184,6 +184,7 @@ async function passOf(
     authority: NO_RUN_AUTHORITY,
     effects,
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     repo: {} as PinnedRepo,
     leads: [storedLead],
     snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),

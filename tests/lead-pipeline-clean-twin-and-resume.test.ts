@@ -1,10 +1,9 @@
 /**
  * Rung-1 (<15s, $0, no Docker, no network, no model): the hostile matrix of the one lead pipeline
- * (`run-evidence.ts#readRunEvidence`), gates G1-G7. Every row closes a real run (`helpers/close-scan.ts`) under an
+ * (`run-evidence.ts#readRunEvidence`), gates G2-G7. Every row closes a real run (`helpers/close-scan.ts`) under an
  * attorney that convicts whatever it is shown, so a clean twin that reaches it is a stored false positive, and each
  * clean twin runs beside the vulnerable twin it differs from by one fact.
  *
- *   G1  resume: a later anonymous serve retracts an explore lead of the paused session;
  *   G2  resume: a polluted alternate keeps the lead out of Tier 2; an aborted review keeps its acquittals;
  *   G3  protocols: a GraphQL read reaches the reviewer as its decoded call; only the same request flips a persona's authority;
  *   G4  universes: `AuthorityFlip.forkId` holds a flip to the one universe that saw it;
@@ -12,7 +11,7 @@
  *   G6  every row above: the clean twins store no assessment and no finding, the vulnerable ones store theirs;
  *   G7  the static guard rejects each way back to a second path.
  * G8 is the live model eval (`scripts/flash-dx-evals/decision-points.mts`): it spends money, so it is never run
- * here. The sealed-lead halves of G1/G2 are in `clead-reconcile-resume.test.ts`, the replayed corpora of G6 in
+ * here. The resumed retraction and more of G2 are in `clead-reconcile-resume.test.ts`, the replayed corpora of G6 in
  * `eval-tier{2,3}-*-replay.test.ts`, and the reviewer's blindness types in `clead-question-dedup-and-blindness.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -40,6 +39,7 @@ import {
   type Argue,
   type RecordedHit,
 } from './helpers/close-scan.ts'
+import { sealRecordedRound } from './helpers/lead-witness.ts'
 import type { ApprovedRunPersona } from './v4-tier-helpers.ts'
 
 const persona = (handle: string, privilege: 'member' | 'admin'): ApprovedRunPersona => ({
@@ -103,10 +103,27 @@ const WRITE = rest('admin', 200, '/api/settings/3', { method: 'PATCH' })
 const on = (forkId: string | null, hits: readonly RecordedHit[]): RecordedHit[] =>
   hits.map(h => ({ ...h, forkId }))
 
+const PRINCIPALS = new Map(PERSONAS.map(p => [p.handle, p]))
+/** Records `hits`, then seals the round of `member_a`'s last serve of the probed object beside `admin`'s refusal of it. */
+function sealServedRound(s: Scan, hits: readonly RecordedHit[]): void {
+  const ids = s.record(hits)
+  const at = (who: string, status: number) =>
+    ids[
+      hits.findLastIndex(
+        h =>
+          h.who === who &&
+          h.status === status &&
+          (h.path === DOC || (h.request ?? '').includes('invoice(')),
+      )
+    ]!
+  const shares = ids.filter((_, i) => hits[i]!.path === `${DOC}/share`)
+  sealRecordedRound(s.storage, s.runId, [at('member_a', 200), at('admin', 403)], PRINCIPALS, shares)
+}
+
 /** One run that recorded `hits`, closed under the convicting attorney. */
 async function reviewed(t: TestContext, hits: readonly RecordedHit[]) {
   const s = await closeScan(t, { personas: PERSONAS })
-  s.record(hits)
+  sealServedRound(s, hits)
   const session = s.open()
   const briefs: string[] = []
   const { argued } = await s.close(session, 'complete', async brief => {
@@ -119,25 +136,6 @@ async function reviewed(t: TestContext, hits: readonly RecordedHit[]) {
   assert.deepEqual(argued, briefs.length === 0 ? [] : [lead.id])
   return { argued, briefs, flips, tiers: tiersOf(s), trace: session.graph.trace }
 }
-
-describe('G1: a resumed close argues only what the whole run still supports', () => {
-  for (const [name, anonymous, retracted, tiers] of [
-    ['CLEAN: the document is public', DOC, 1, NONE],
-    ['TP: another document is public', '/api/docs/8', 0, TIER2],
-  ] as const)
-    test(name, async t => {
-      const s = await closeScan(t, { personas: PERSONAS })
-      s.record(VULNERABLE)
-      assert.deepEqual((await s.close(s.open(), 'budget_paused', CONVICTS)).argued, [])
-      const lead = probedLeadOf(s)
-      assert.equal(lead?.admitClass, 'explore_unproved')
-      s.record([rest(null, 200, anonymous)])
-      const { argued, settled } = await s.close(s.open(), 'complete', CONVICTS)
-      assert.equal(settled?.['retracted'], retracted)
-      assert.deepEqual(argued, retracted === 1 ? [] : [lead!.id])
-      assert.deepEqual(tiersOf(s), tiers)
-    })
-})
 
 describe('G2: what a later session or an aborted one leaves behind', () => {
   /** The kernel vetoed this attempt on an authority change inside its own round. */
@@ -249,7 +247,9 @@ describe('G3: every protocol is read as its decoded call', () => {
       const r = await reviewed(t, hits)
       assert.equal(r.flips.length, flips)
       assert.deepEqual(r.tiers, tiers)
-      assert.equal(r.argued.length, tiers.tier2)
+      // A demoted sealed read is still argued, from source alone.
+      assert.equal(r.argued.length, 1)
+      assert.equal(r.trace.get('policy.review.source_only'), 1 - tiers.tier2)
     })
 })
 
@@ -350,9 +350,9 @@ describe('G5: one close, one scan', () => {
   }
 
   for (const status of ['complete', 'budget_paused'] as const)
-    test(`${status}: each table once, every reader released`, async t => {
+    test(`${status}: each table at most once, every reader released`, async t => {
       const s = await closeScan(t, { personas: PERSONAS })
-      s.record(VULNERABLE)
+      sealServedRound(s, VULNERABLE)
       s.seal(stripped())
       const session = s.open()
       const seen = counted(s)
@@ -365,8 +365,10 @@ describe('G5: one close, one scan', () => {
       })
       assert.equal(argued.length, status === 'complete' ? 2 : 0)
       assert.deepEqual(new Set(openAtReview), new Set(status === 'complete' ? [0] : []))
-      assert.deepEqual(seen, { listings: 1, streams: 1, open: 0 })
-      assert.equal(session.graph.trace.get('seam.evidence.index_built'), 1)
+      // Only a review reads the exchanges: a paused close never pays for them.
+      const streams = status === 'complete' ? 1 : 0
+      assert.deepEqual(seen, { listings: 1, streams, open: 0 })
+      assert.equal(session.graph.trace.get('seam.evidence.index_built'), streams)
     })
 })
 

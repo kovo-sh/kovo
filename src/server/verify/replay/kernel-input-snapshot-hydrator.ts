@@ -38,7 +38,7 @@ import { kisLosslessPathOf } from './kis-capsule-arms.ts'
 import { resolveExchangeClaims, type ResolvedFactId } from './kis-exchange-claims-codec.ts'
 import { queryRecordOfPairs } from './kis-query-plane.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
-import { remintedWitness, resealWireExchange } from './kis-extended-capsules.ts'
+import { remintedWitness, resealWireExchange } from './kis-wire-witness.ts'
 import { encodeKisMintDraw } from './kis-mint-custody-codec.ts'
 import { hydrateKisTenantHierarchy } from './kis-tenant-hierarchy-codec.ts'
 

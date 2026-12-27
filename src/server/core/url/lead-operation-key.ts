@@ -66,6 +66,13 @@ const isUndecodedKey = (operationKey: string): boolean =>
   operationKey.trim().endsWith(`#${UNDECODED_OP}`)
 
 /**
+ * A recorded path as a lead key spells it (concrete ids as `:id`, any `#<opId>` left out). A folded `:id` is a coverage
+ * wildcard (`leadOperationKeyCovers`): digit-bearing static words stay literal.
+ */
+export const leadPathTemplateOf = (rawPath: string): CanonicalRouteTemplate =>
+  normalizeRouteTemplate(splitOperationSuffix(rawPath).path, { literalDigitBearingWords: true })
+
+/**
  * THE lead route key: `METHOD /template[#opId]`. `disc` alone decides the suffix; a `#<opId>` carried by `rawPath` is
  * ignored. A `multiplexed` opId of no known protocol shape is `undecoded`, never a silent REST key.
  */
@@ -74,10 +81,7 @@ export function canonicalRouteKeyOf(
   rawPath: string,
   disc: OperationDiscriminator,
 ): LeadOperationKey {
-  // A folded `:id` is a coverage wildcard (`leadOperationKeyCovers`): digit-bearing static words stay literal.
-  const shaped = normalizeRouteTemplate(splitOperationSuffix(rawPath).path, {
-    literalDigitBearingWords: true,
-  })
+  const shaped = leadPathTemplateOf(rawPath)
   switch (disc.kind) {
     case 'rest':
       return leadKeyOf(mintOperationKey({ method, endpoint: shaped }))

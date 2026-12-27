@@ -105,6 +105,7 @@ function fixture(t: TestContext) {
       gates.push(branch)
       return { kind: 'reported', row: { branch, status: 'GATE_FAILED', sha: '', note: 'gate' } }
     },
+    clearProvenLock: async () => assert.fail('no rowless landing here'),
     abortSignal: new AbortController().signal,
     log: l => lines.push(l),
     now: () => '2026-12-24T00:00:00.000Z',

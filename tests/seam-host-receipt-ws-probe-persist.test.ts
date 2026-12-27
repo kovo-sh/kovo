@@ -16,7 +16,7 @@ import {
   type HostConfirmedProofReceipt,
 } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { priorConfirmedOperationsOf } from '../src/server/orchestration/run-session-leads.ts'
-import { confirmationCovers } from '../src/server/verify/leads/explore-lead-admission.ts'
+import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { hydrateFindingsForSarif } from '../src/server/app/export/sarif-export-store.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'

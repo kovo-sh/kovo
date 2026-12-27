@@ -71,6 +71,16 @@ export class ForkLoginLatches {
   }
 }
 
+/** The fork a login signed in to, as far as its sibling clones go. */
+export type CloneLineage = Pick<RuntimeForkDial, 'forkId' | 'templateId'>
+
+/**
+ * Whether two logins landed on different clones of ONE VM template: both then drew their session id from the same
+ * pre-snapshot seed, so an equal credential is no reuse. Never one fork twice, never two boots of their own.
+ */
+export const onSiblingClones = (a: CloneLineage, b: CloneLineage): boolean =>
+  a.templateId !== null && a.templateId === b.templateId && a.forkId !== b.forkId
+
 const latchId = (s0Epoch: string, personaHandle: string): string =>
   JSON.stringify([s0Epoch, personaHandle])
 

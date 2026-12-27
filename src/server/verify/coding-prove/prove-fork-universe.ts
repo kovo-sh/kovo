@@ -46,10 +46,9 @@ import {
   checkoutFailureText,
   checkoutFailureToken,
   checkoutFork,
+  disposeExploreFork,
   FORK_COUNTER,
   hasServedFork,
-  heldForForkWait,
-  s0EpochOf,
   type ForkCheckout,
 } from './prove-fork-checkout.ts'
 import { enterForkSentinels, leaveForkSentinels } from './prove-fork-sentinel.ts'
@@ -69,11 +68,10 @@ import {
   type RoundForkLedger,
   type TwinForkRole,
 } from './prove-fork-round-ledger.ts'
-import { disposeExploreFork } from './prove-explore-fork-warm.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { ProveForkUniverse } from './prove-host-ports.ts'
+import type { ProveDbSnapshotPort, ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -205,7 +203,7 @@ function servedDialOf(dial: HopDial, origin: string): HopDial {
   throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
-/** The dial of a hop to `origin` under its {@link HopDialSource} (an explore-fork hop is noted on its lease). */
+/** The dial of a hop to `origin` under its {@link HopDialSource}. */
 export async function hopDialOf(
   core: ExploreForkCore,
   state: ExploreForkRound,
@@ -213,8 +211,6 @@ export async function hopDialOf(
   source: HopDialSource,
 ): Promise<HopDial> {
   const dial = await sourcedDialOf(core, state, origin, source)
-  if (dial.kind === 'fork' && dial.role === 'explore')
-    core.warmExploreForks.noteHop(dial.fork.forkId)
   if (dial.kind === 'fork' && state.fork.universe.kind === 'fork_settling')
     core.onCounter?.(`${FORK_COUNTER}.settlement_hop_dialed`)
   return dial
@@ -222,12 +218,7 @@ export async function hopDialOf(
 
 type ExploreForkCore = Pick<
   ProveHostCore,
-  | 'forkUniverse'
-  | 'onCounter'
-  | 'targetOrigin'
-  | 'warmExploreForks'
-  | 'forkRoleWitnesses'
-  | 'statementJournal'
+  'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses' | 'statementJournal'
 >
 type ExploreForkRound = Pick<
   RoundState,
@@ -240,6 +231,7 @@ type ExploreForkRound = Pick<
   | 'mints'
   | 'oobMints'
   | 'booleanPairs'
+  | 'round'
 >
 
 async function sourcedDialOf(
@@ -336,7 +328,7 @@ async function exploreHopDialOf(
     default:
       return assertNever(explore, 'ExploreForkState')
   }
-  const checkout = explore.checkout ?? checkoutExploreFork(core, state)
+  const checkout = explore.checkout ?? checkoutFork(core, state)
   if (explore.checkout === null) ledger.explore = { kind: 'fork_on_first_hop', checkout }
   const out = await checkout
   if (ledger.explore.kind === 'fork_released')
@@ -371,28 +363,10 @@ async function exploreHopDialOf(
   return roundHopDialOf(state, origin)
 }
 
-/** The round's explore fork: an idle one of the run (its worker's first), else a fresh one; its release settles the lease. */
-async function checkoutExploreFork(
-  core: ExploreForkCore,
-  state: ExploreForkRound,
-): Promise<ForkCheckout<ProveForkUniverse>> {
-  const signal = effectiveRoundSignal(state.signal)
-  const idle = await heldForForkWait(core, state, () =>
-    core.warmExploreForks.take(state.caller, signal),
-  )
-  const out =
-    idle === null
-      ? await checkoutFork(core, state)
-      : ({ kind: 'forked', fork: idle, s0Epoch: await s0EpochOf(core, signal) } as const)
-  if (out.kind !== 'forked') return out
-  return { ...out, fork: await core.warmExploreForks.leaseTo(state, out.fork, signal) }
-}
-
 /**
  * Release a round's one fork once the round fully drained (settlement and cleanups included): the plan turns
  * `fork_released` first (a straggling hop then fails closed), then the fork is disposed, also one whose checkout the
- * round's end overtook. An explore round's lease settles instead: a read-only round hands its fork back to the run's
- * idle pool (`prove-explore-fork-warm.ts`). A proof round never waits for its fork's removal: the teardown it starts here
+ * round's end overtook. A proof round never waits for its fork's removal: the teardown it starts here
  * ended the fork's ingress and host reads already, and the run's own teardown awaits the rest. A round that never checked one out releases nothing, and a teardown failure is
  * counted and warned, never voiding the settled verdict (`disposeExploreFork`).
  */
@@ -481,12 +455,12 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
 /** Run `body` on one checked-out fork as `role`, disposed with the scope (a teardown failure surfaces). */
 async function onFork<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore' | 'round' | 'mints'>,
   entry: string,
   usage: string,
   role: ForkScopeRole,
-  body: (forkId: string) => Promise<T>,
-  checkedOut: ForkCheckout<ProveForkUniverse> | null,
+  body: (fork: ProveForkUniverse) => Promise<T>,
+  checkedOut: ForkCheckout | null,
 ): Promise<T> {
   const checkout = checkedOut ?? (await checkoutFork(core, state))
   if (checkout.kind !== 'forked') {
@@ -500,7 +474,7 @@ async function onFork<T>(
   try {
     enterForkSentinels(state.fork.sentinels, fork)
     setScopeDial(state.fork, dial)
-    return await body(fork.forkId)
+    return await body(fork)
   } finally {
     setScopeDial(state.fork, null)
     leaveForkSentinels(state.fork.sentinels)
@@ -578,7 +552,10 @@ function closeForkEntry(ledger: RoundForkLedger): void {
 /** `kovo.fork(fn)`: run `fn` on a probe fork (a proof round's own one, {@link runInProveFork}); resolves to its result. */
 export function runInFork(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'hostClock' | 'exchanges' | 'explore'>,
+  state: Pick<
+    RoundState,
+    'fork' | 'signal' | 'clock' | 'hostClock' | 'exchanges' | 'explore' | 'round' | 'mints'
+  >,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,
 ): Promise<unknown> {
@@ -593,14 +570,21 @@ export function runInFork(
 }
 
 /** The live target as a twin universe: only a target attested as never forkable has one. */
-const liveTwinUniverse = (witness: PermanentlyUnforkableWitness): ProveTwinUniverse => ({
+export const liveTwinUniverse = (witness: PermanentlyUnforkableWitness): ProveTwinUniverse => ({
   kind: 'live_fresh_state',
   forkUnavailable: witness.standingReason,
+  attestation: 'permanently_unforkable',
+})
+
+/** Live twins share one database with every other client: no read of it shows one twin's own setup. */
+export const NO_TWIN_DB: ProveDbSnapshotPort = Object.freeze({
+  kind: 'unavailable',
+  reason: 'twins_on_live_target',
 })
 
 /**
  * `kovo.prove({ twins })` custody: the round's one fork scope runs `twin(i, universe)` for each role in order, each on
- * its own fresh fork of `S_0` checked out after the previous twin's fork was disposed (never interleaved). When the
+ * its own fresh fork of `S_0` (with the snapshot port over that fork's own databases) checked out after the previous twin's fork was disposed (never interleaved). When the
  * target is attested as never forkable (the FIRST checkout is `unforkable` and the lab never served one), every twin runs in order on the live target
  * instead (`live_fresh_state`): the caller then owes the proof that each twin's setup minted state no other twin shares.
  * A `failed` checkout proves nothing about the lab ({@link ForkCheckout}), so it, and any later checkout
@@ -608,10 +592,13 @@ const liveTwinUniverse = (witness: PermanentlyUnforkableWitness): ProveTwinUnive
  */
 export function runTwinForks<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'exchanges' | 'explore'>,
+  state: Pick<
+    RoundState,
+    'fork' | 'signal' | 'clock' | 'exchanges' | 'explore' | 'round' | 'mints'
+  >,
   usage: string,
   roles: readonly TwinForkRole[],
-  twin: (i: number, universe: ProveTwinUniverse) => Promise<T>,
+  twin: (i: number, universe: ProveTwinUniverse, db: ProveDbSnapshotPort) => Promise<T>,
 ): Promise<T[]> {
   return withForkEntry(state, 'kovo.prove', usage, async () => {
     const out: T[] = []
@@ -620,11 +607,12 @@ export function runTwinForks<T>(
       core.onCounter?.(`${FORK_COUNTER}.twins_live_fresh_state`)
       state.fork.universe = { kind: 'twins_live' }
       const live = liveTwinUniverse(first.witness)
-      for (const i of roles.keys()) out.push(await twin(i, live))
+      for (const i of roles.keys()) out.push(await twin(i, live, NO_TWIN_DB))
       return out
     }
     for (const [i, role] of roles.entries()) {
-      const fork = (forkId: string) => twin(i, { kind: 'fork', forkId })
+      const fork = ({ forkId, dbSnapshots }: ProveForkUniverse) =>
+        twin(i, { kind: 'fork', forkId }, dbSnapshots)
       const checkedOut = i === 0 ? first : null
       out.push(await onFork(core, state, 'kovo.prove', usage, role, fork, checkedOut))
     }

@@ -25,6 +25,7 @@ import {
   targetIsForkable,
   targetProvenForkable,
 } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { attached, ORIGIN, STATELESS, stackOf, WEB, WORKER } from './helpers/attached-stack.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
@@ -45,6 +46,7 @@ function roundsOn(t: TestContext, topology: ShimTopology) {
     signal: t.signal,
     clock: new ProveRoundClock(liveHostRuntime),
     explore: false,
+    ...{ round: 1 as const, mints: new Map(), fork: newSharedRoundForkLedger() },
   })
   return {
     stack,

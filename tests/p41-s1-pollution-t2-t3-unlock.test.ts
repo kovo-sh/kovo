@@ -392,11 +392,5 @@ describe('3. a polluted lead is demoted to source_only', () => {
     const anonymous = { ...PROBE, exchangeId: 'anon', actorPersona: null, isAnonymous: true }
     assert.equal(refusalOf(capsule([grant], [PROBE, anonymous])), 'anonymous_public_object')
     assert.equal(refusalOf(capsule([grant], [{ ...PROBE, status: 403 }])), 'probe_not_served')
-    // An explore read has no sealed capsule for a Tier 3 row to name: it stays an internal lead.
-    const explore = {
-      ...{ kisSnapshotId: null, admitClass: 'explore_unproved', rejectCode: null, evidence: {} },
-      exchangeIds: [PROBE.exchangeId],
-    }
-    assert.equal(refusalOf(polluted, explore), 'intervening_state_pollution')
   })
 })

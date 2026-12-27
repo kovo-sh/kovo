@@ -21,7 +21,7 @@ export function LoopEndBody({ detail }: { detail: Detail | null }) {
     case 'remaining_agents_stopped': {
       const { agents } = detail
       if (!agents.length)
-        return <p className={NOTE}>No finder or prover was still working when the loop stopped.</p>
+        return <p className={NOTE}>No sub-worker was still working when the loop stopped.</p>
       return (
         <Block title={`Still working when the loop stopped, ${plural(agents.length, 'agent')}`}>
           <Table

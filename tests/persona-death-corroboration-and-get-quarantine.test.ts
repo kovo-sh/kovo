@@ -9,13 +9,30 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { credentialGeneration } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody-types.ts'
+import type { CustodySuspect } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
+import type {
+  CustodyHost,
+  SessionConcurrencyMode,
+} from '../src/server/boundary/transport/persona-custody-host.ts'
 import {
   credentialDependentResponse,
+  PersonaDeathAttribution,
   sessionCookieEffect,
   type WireSessionCookies,
 } from '../src/server/boundary/transport/persona-death-attribution.ts'
+import { quarantineSuspect } from '../src/server/boundary/transport/persona-death-blame.ts'
+import {
+  type CarriedLivenessTemplate,
+  carrierOf,
+  corroborateDeath,
+  livenessOf,
+  promoteLiveness,
+} from '../src/server/boundary/transport/persona-death-corroboration.ts'
+import { PersonaLivenessGate } from '../src/server/boundary/transport/persona-liveness-gate.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import {
   LAB_ORIGIN,
@@ -264,4 +281,152 @@ test('a credential-dependent success sent after a rewriting GET clears it: the s
   assert.equal((await l.send('c', 'GET', '/api/feed')).status, 401)
   assert.equal(l.count('broker.persona_dead'), 1)
   assert.equal(l.count('broker.session_self_brick_quarantined'), 0)
+})
+
+/** A dead `401` GET of `path` by bearer persona `m` (custody key `run\0m`). */
+const deadGet = (path: string): CustodyExchange => ({
+  ...{ runKey: 'run', personaKey: 'run\0m', handle: 'm' },
+  persona: labPersona('m', 'bearer', 'tok_mmmmmmmmmmmm'),
+  ...{ origin: LAB_ORIGIN, pathAndQuery: path, template: path },
+  ...{
+    method: 'GET',
+    mutating: false,
+    status: 401,
+    startedAt: 50,
+    servedGeneration: credentialGeneration(0),
+  },
+  ...{ wireCookies: NO_JAR, callerAuthHeaders: [] },
+})
+
+const ORIGIN_KEY = `run\0${LAB_ORIGIN}`
+
+/** A custody host at clock 100 whose persona probes answer `verdict`; every anonymous control answers 401. */
+function recordingHost(verdict: 'alive' | 'dead') {
+  const events: string[] = []
+  const probed: string[] = []
+  const host: CustodyHost = {
+    probe: async t => (probed.push(t.template), verdict),
+    probeAnonymous: async () => ({ status: 401, redirect: null, expiry: null }),
+    registerSecret: () => assert.fail('no credential is adopted here'),
+    event: kind => void events.push(kind),
+    reauthSignal: () => new AbortController().signal,
+    now: () => 100,
+  }
+  return { host, events, probed }
+}
+
+test('corroborateDeath: the newest same-carrier, never-demoted, other GET of the persona decides', async () => {
+  const x = deadGet('/api/feed')
+  const liveness = livenessOf(deadGet('/api/me'))
+  const ok = (path: string, carrier = carrierOf(x)): CarriedLivenessTemplate => ({
+    ...livenessOf(deadGet(path)),
+    carrier,
+  })
+  const okGets = new Map([
+    ['run\0m\0/api/old', ok('/api/old')],
+    ['run\0m\0/api/new', ok('/api/new')],
+    ['run\0m\0/api/me', ok('/api/me')],
+    ['run\0m\0/api/feed', ok('/api/feed')],
+    ['run\0m\0/page', ok('/page', 'cookie')],
+    ['run\0m\0/api/demoted', ok('/api/demoted')],
+    ['run\0other\0/api/peer', ok('/api/peer')],
+  ])
+  const run = async (verdict: 'alive' | 'dead', gets: typeof okGets) => {
+    const h = recordingHost(verdict)
+    const lastAliveProbeAt = new Map<string, number>()
+    const stores = {
+      ...{ okGets: gets, demotedLiveness: new Set(['run\0m\0/api/demoted']), lastAliveProbeAt },
+      ...{ gate: new PersonaLivenessGate(), attribution: new PersonaDeathAttribution() },
+    }
+    const dead = await corroborateDeath(stores, x, liveness, h.host)
+    return { dead, probed: h.probed, events: h.events, aliveAt: lastAliveProbeAt.get('run\0m') }
+  }
+  assert.deepEqual(await run('alive', okGets), {
+    ...{ dead: false, probed: ['/api/new'], aliveAt: 100 },
+    events: ['broker.persona_auth.death_uncorroborated'],
+  })
+  assert.deepEqual(await run('dead', okGets), {
+    ...{ dead: true, probed: ['/api/new'], aliveAt: undefined, events: [] },
+  })
+  assert.deepEqual(await run('alive', new Map()), {
+    ...{ dead: true, probed: [], aliveAt: undefined },
+    events: ['broker.persona_auth.death_witness_missing'],
+  })
+})
+
+test('promoteLiveness: the superseded template is demoted, a repeat promotion is silent', () => {
+  const { host, events } = recordingHost('dead')
+  const liveness = new Map([['run\0m', livenessOf(deadGet('/api/me'))]])
+  const demotedLiveness = new Set<string>()
+  promoteLiveness({ liveness, demotedLiveness }, deadGet('/api/feed'), host)
+  promoteLiveness({ liveness, demotedLiveness }, deadGet('/api/feed'), host)
+  assert.equal(liveness.get('run\0m')?.template, '/api/feed')
+  assert.deepEqual([...demotedLiveness], ['run\0m\0/api/me'])
+  assert.deepEqual(events, ['broker.persona_liveness_template_promoted'])
+})
+
+test('quarantineSuspect: the newest mutation on the origin is blamed unless a sibling re-mint evicted the session', () => {
+  const suspect = (handle: string, at: number): CustodySuspect => ({
+    ...{ personaKey: `run\0${handle}`, handle, method: 'POST', template: `/api/${handle}` },
+    ...{ at, pathname: `/api/${handle}`, exchangeSeq: at },
+  })
+  const run = (o: {
+    ownAt: number
+    peerAt: number
+    mode: SessionConcurrencyMode
+    mintAt: number
+  }) => {
+    const { host, events } = recordingHost('dead')
+    const own = suspect('m', o.ownAt)
+    const peer = suspect('peer', o.peerAt)
+    const suspects = new Map([own, peer].map(s => [s.personaKey, s]))
+    const originSuspects = new Map([[ORIGIN_KEY, peer]])
+    const quarantined = new Set<string>()
+    const stores = {
+      ...{ suspects, originSuspects, quarantined, attribution: new PersonaDeathAttribution() },
+      lastOkSentAt: new Map([['run\0m', 10]]),
+      siblingMintAt: new Map([['run\0m', o.mintAt]]),
+      concurrency: new Map([['run\0m', o.mode]]),
+    }
+    quarantineSuspect(stores, deadGet('/api/feed'), livenessOf(deadGet('/api/me')), host)
+    return {
+      quarantined: [...quarantined],
+      left: [...suspects.keys(), ...originSuspects.keys()],
+      events,
+    }
+  }
+  const concurrent = { kind: 'concurrent', probedAt: 1 } as const
+  const single = { kind: 'single_session', probedAt: 1 } as const
+  const bricked = ['broker.session_self_brick_quarantined']
+  assert.deepEqual(run({ ownAt: 20, peerAt: 30, mode: concurrent, mintAt: 40 }), {
+    ...{ quarantined: ['run\0peer\0POST\0/api/peer'], left: ['run\0m'], events: bricked },
+  })
+  assert.deepEqual(run({ ownAt: 30, peerAt: 30, mode: single, mintAt: 29 }), {
+    ...{ quarantined: ['run\0m\0POST\0/api/m'], left: ['run\0peer', ORIGIN_KEY], events: bricked },
+  })
+  // A peer mutation no newer than the persona's last success is not blamed over the persona's own.
+  assert.deepEqual(run({ ownAt: 5, peerAt: 10, mode: concurrent, mintAt: 0 }).quarantined, [
+    'run\0m\0POST\0/api/m',
+  ])
+  assert.deepEqual(run({ ownAt: 20, peerAt: 5, mode: single, mintAt: 20 }), {
+    ...{ quarantined: [], left: ['run\0peer', ORIGIN_KEY] },
+    events: ['broker.persona_session_evicted_by_sibling_mint'],
+  })
+})
+
+test('quarantineSuspect: a bearer death with no recorded suspect blames the newest 2xx mutation of its scope', () => {
+  const { host, events } = recordingHost('dead')
+  const attribution = new PersonaDeathAttribution()
+  const revoke = { ...deadGet('/api/keys'), method: 'POST', mutating: true, status: 200 }
+  attribution.observe(revoke, {}, host)
+  const quarantined = new Set<string>()
+  const none = { suspects: new Map(), originSuspects: new Map(), concurrency: new Map() }
+  const clocks = { lastOkSentAt: new Map([['run\0m', 10]]), siblingMintAt: new Map() }
+  const stores = { ...none, ...clocks, quarantined, attribution }
+  quarantineSuspect(stores, deadGet('/api/feed'), livenessOf(deadGet('/api/me')), host)
+  assert.deepEqual([...quarantined], ['run\0m\0POST\0/api/keys'])
+  assert.deepEqual(events, [
+    'broker.persona_credential_died',
+    'broker.session_self_brick_quarantined',
+  ])
 })
