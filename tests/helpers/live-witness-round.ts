@@ -48,7 +48,7 @@ const RUN_ID = 'run-live-witness'
 const ORIGIN = 'http://127.0.0.1:9'
 export const FEED = `${ORIGIN}/feed`
 
-function newState(): RoundState {
+export function newState(): RoundState {
   return {
     round: 1,
     explore: false,
@@ -134,7 +134,7 @@ export interface RenderedAt {
  * A sweep port whose visits render the pre-write page; `twinCalls` = verified callbacks each render reports (`0` = the
  * host's silent clean twin, `> 0` = a twin the payload already fired in BEFORE the write).
  */
-function silentSweep(
+export function silentSweep(
   credentialOf: CredentialOf = ownCredential,
   twinCalls = 0,
   personas: readonly string[] = ['alice', 'bob'],
@@ -331,7 +331,11 @@ async function recordManualVisit(
   })
 }
 
-const recordManualTwin = (state: RoundState, nonce: string, twin: ManualTwin): Promise<void> =>
+export const recordManualTwin = (
+  state: RoundState,
+  nonce: string,
+  twin: ManualTwin,
+): Promise<void> =>
   recordManualVisit(
     state,
     'control',
