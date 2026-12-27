@@ -26,8 +26,10 @@ const READS = ['columns', 'primaryKeys', 'foreignKeys', 'uniqueKeys'] as const
 type CatalogRead = (typeof READS)[number]
 
 const implied = (read: CatalogRead, row: Cells): Cells => {
-  if (read === 'columns')
-    return { ns: null, rel: row['t'], part: 0, denied: 0, form: 'text', len: null, ...row }
+  if (read === 'columns') {
+    const untyped = { form: 'text', len: null, scale: null, flt: 0, tiny1: 0 }
+    return { ns: null, rel: row['t'], part: 0, denied: 0, ...untyped, ...row }
+  }
   return read === 'foreignKeys' ? { in: 1, rns: null, ...row } : row
 }
 

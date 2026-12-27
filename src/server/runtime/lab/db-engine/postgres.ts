@@ -136,6 +136,16 @@ const LENGTH =
   "CASE WHEN ty.typname IN ('bpchar', 'varchar') AND ty.typmod <> -1 THEN ty.typmod - 4 ELSE NULL END"
 
 /**
+ * The scale of a `NUMERIC(p, s)`: the low 11 bits of its `typmod` (after the 4-byte varlena header), signed since
+ * Postgres 15 (`NUMERIC(3, -2)`). A bare `NUMERIC` declares none: each value keeps its own.
+ */
+const SCALE =
+  "CASE WHEN ty.typname = 'numeric' AND ty.typmod <> -1 " +
+  'THEN (((ty.typmod - 4) & 2047) # 1024) - 1024 ELSE NULL END'
+
+const IS_FLOAT = "CASE WHEN ty.typname IN ('float4', 'float8') THEN 1 ELSE 0 END"
+
+/**
  * `DbColumnFill`: a default, an identity or a GENERATED ALWAYS column (its expression is a `pg_attrdef` default too) is
  * engine-filled (naming a generated column is an engine error); else NOT NULL is required.
  */
@@ -252,6 +262,9 @@ const reads: DbCatalogReads = {
       len: LENGTH,
       fill: FILL,
       cls: VALUE_CLASS,
+      scale: SCALE,
+      flt: IS_FLOAT,
+      tiny1: '0',
     },
     'pg_catalog.pg_attribute AS a JOIN pg_catalog.pg_class AS cl ON cl.oid = a.attrelid ' +
       'JOIN pg_catalog.pg_namespace AS ns ON ns.oid = cl.relnamespace ' +
@@ -287,6 +300,7 @@ const reads: DbCatalogReads = {
       'WHERE i.indisunique AND NOT i.indisprimary AND i.indexprs IS NULL AND i.indpred IS NULL ' +
       `AND k.seq <= i.indnkeyatts AND ${TABLES}`,
   ),
+  foreignKeyCheck: { kind: 'server_checked' },
   sequences,
 }
 

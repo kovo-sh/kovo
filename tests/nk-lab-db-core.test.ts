@@ -195,7 +195,7 @@ const server = (engine: 'postgres' | 'mysql'): DbConnection => ({
 })
 
 describe('R5C-02 / R5C-06: the Postgres catalog', () => {
-  const { sequences: _sequences, ...catalog } = pgReads
+  const { sequences: _sequences, foreignKeyCheck: _foreignKeyCheck, ...catalog } = pgReads
 
   test('all four reads span every user schema and skip partitions', () => {
     for (const [name, { sql }] of Object.entries(catalog)) {

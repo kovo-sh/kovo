@@ -71,7 +71,8 @@ export interface DbEngineSql {
  * One row per table column: `t` the table's graph key, `ns` / `rel` its schema (NULL: the engine has none) and name,
  * `part` / `denied` (`0` / `1`) whether it is partitioned / the session may not read the column, `c` the column, `ty` its
  * declared type, `form` its `DbCellForm`, `len` its declared character length, `fill` its `DbColumnFill`, `cls` its
- * `DbValueClass`.
+ * `DbValueClass`, `scale` its enforced decimal scale (NULL: none), `flt` / `tiny1` (`0` / `1`) whether it is an IEEE
+ * float / a MySQL `TINYINT(1)`.
  */
 export type DbColumnKey =
   | 't'
@@ -85,6 +86,9 @@ export type DbColumnKey =
   | 'len'
   | 'fill'
   | 'cls'
+  | 'scale'
+  | 'flt'
+  | 'tiny1'
 
 /** An engine-allocated integer key counter, as its catalog row describes it. */
 export interface DbSequenceCounter {
@@ -115,6 +119,13 @@ export interface DbSequenceCatalog {
   untrackedTables(graph: DbSchemaGraph, tracked: ReadonlySet<string>): string[]
 }
 
+/** How a database is asked whether its rows hold its declared foreign keys. */
+export type DbForeignKeyCheckRead =
+  /** One row per child table `t` with a dangling reference and the parent `rt` it names, both as declared. */
+  | { readonly kind: 'probe'; readonly violations: StreamQuery<'t' | 'rt'> }
+  /** The server checks each write itself and has no whole-database probe. */
+  | { readonly kind: 'server_checked' }
+
 /** The catalog reads of one engine release. `seq` orders the components of a multi-column key. */
 export interface DbCatalogReads {
   readonly columns: StreamQuery<DbColumnKey>
@@ -126,6 +137,7 @@ export interface DbCatalogReads {
   readonly foreignKeys: StreamQuery<'t' | 'k' | 'seq' | 'c' | 'in' | 'rns' | 'rt' | 'rc'>
   /** Key columns of every non-primary, non-partial UNIQUE index / constraint over plain columns. */
   readonly uniqueKeys: StreamQuery<'t' | 'k' | 'seq' | 'c'>
+  readonly foreignKeyCheck: DbForeignKeyCheckRead
   readonly sequences: DbSequenceCatalog
 }
 

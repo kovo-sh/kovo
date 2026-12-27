@@ -123,11 +123,24 @@ const TEXT_LENGTH =
   "THEN CAST(substr(p.type, instr(p.type, '(') + 1) AS INTEGER) ELSE NULL END"
 
 /**
- * `DbColumnFill`: a default or the `INTEGER` rowid alias is engine-filled; else NOT NULL or a key column (sqlite keys
- * admit NULL) is required. `pragma_table_info` never lists a GENERATED column (only `pragma_table_xinfo` does).
+ * REAL affinity (datatype3 §3.1): the declared type names REAL / FLOA / DOUB and none of the INTEGER, TEXT or BLOB
+ * names, which the engine reads first (`FLOATING POINT` holds INT). NUMERIC affinity is no float.
+ */
+const IS_FLOAT =
+  "CASE WHEN instr(upper(p.type), 'INT') > 0 OR instr(upper(p.type), 'CHAR') > 0 " +
+  "OR instr(upper(p.type), 'CLOB') > 0 OR instr(upper(p.type), 'TEXT') > 0 OR instr(upper(p.type), 'BLOB') > 0 THEN 0 " +
+  "WHEN instr(upper(p.type), 'REAL') > 0 OR instr(upper(p.type), 'FLOA') > 0 OR instr(upper(p.type), 'DOUB') > 0 " +
+  'THEN 1 ELSE 0 END'
+
+/**
+ * `DbColumnFill`: a default or the rowid alias is engine-filled; else NOT NULL or a key column (sqlite keys admit NULL)
+ * is required. The alias is the one primary key with no index of its own: a composite, `WITHOUT ROWID` or
+ * `INTEGER PRIMARY KEY DESC` key has one, and the engine allocates none of those. `pragma_table_info` never lists a
+ * GENERATED column (only `pragma_table_xinfo` does).
  */
 const FILL =
-  "CASE WHEN p.dflt_value IS NOT NULL OR (p.pk > 0 AND upper(p.type) = 'INTEGER') THEN 'engine_filled' " +
+  "CASE WHEN p.dflt_value IS NOT NULL OR (p.pk > 0 AND upper(p.type) = 'INTEGER' AND NOT EXISTS " +
+  "(SELECT 1 FROM pragma_index_list(m.name) AS pki WHERE pki.origin = 'pk')) THEN 'engine_filled' " +
   "WHEN p.\"notnull\" = 1 OR p.pk > 0 THEN 'required' ELSE 'nullable' END"
 
 /** How a release lists the main database's tables, as `m`. */
@@ -201,6 +214,18 @@ function sequencesOver(tables: TableList): DbSequenceCatalog {
 }
 
 /**
+ * Every declared foreign key some row of the main database breaks. SQLite enforces none unless a connection opts in, so
+ * the app's own writes may have left dangling references. A key whose parent columns are no key of the parent
+ * (`foreign key mismatch`) fails the statement itself, so the read rejects.
+ * Residual Heuristic (Debt): delete when the SQLite lab runner enforces `PRAGMA foreign_keys = ON` at engine level.
+ */
+const FOREIGN_KEY_VIOLATIONS = streamQuery(
+  streamRows,
+  { t: 'v."table"', rt: 'v.parent' },
+  '(SELECT DISTINCT "table", parent FROM pragma_foreign_key_check) AS v ORDER BY 1',
+)
+
+/**
  * The catalog reads over `tables`. `CROSS JOIN` pins the join order: a table is filtered before its pragma runs, since
  * `pragma_table_info` of a virtual table whose module the client lacks fails the whole read.
  */
@@ -222,6 +247,10 @@ function readsOver(tables: TableList): DbCatalogReads {
         len: TEXT_LENGTH,
         fill: FILL,
         cls: SQLITE_VALUE_CLASS,
+        // A declared `DECIMAL(p, s)` binds no cell: the engine stores any scale.
+        scale: 'NULL',
+        flt: IS_FLOAT,
+        tiny1: '0',
       },
       over('pragma_table_info', 'p'),
     ),
@@ -251,6 +280,7 @@ function readsOver(tables: TableList): DbCatalogReads {
         `WHERE ${tables.where} AND il."unique" = 1 AND il.partial = 0 AND il.origin <> 'pk' ` +
         'AND NOT EXISTS (SELECT 1 FROM pragma_index_info(il.name) AS x WHERE x.name IS NULL)',
     ),
+    foreignKeyCheck: { kind: 'probe', violations: FOREIGN_KEY_VIOLATIONS },
     sequences: sequencesOver(tables),
   }
 }
