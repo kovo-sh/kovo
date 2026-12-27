@@ -191,6 +191,7 @@ async function redHead(t: TestContext, sc: Scenario) {
         q.applyBatchResults(claims, results, { ...o, file }),
     },
     redLockPath,
+    codeFreshness: { check: () => ({ stale: false }) },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),
