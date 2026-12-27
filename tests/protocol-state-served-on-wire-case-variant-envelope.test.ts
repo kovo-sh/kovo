@@ -68,6 +68,36 @@ const READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> = [
   ['ambiguous', [{ id: 1 }, { Error: 'denied' }]],
 ]
 
+/** recall-3a5777b548: bodies of one observed non-batch read, whose array slots are rows of the resource it read. */
+const SINGLE_READ_READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> = [
+  ['clean', { id: 'u1', mfa: false }],
+  ['clean', undefined],
+  ['clean', []],
+  ['clean', { results: [] }],
+  ['clean', { results: [{ id: 1, error: 'smtp timeout' }] }],
+  ['clean', { results: [{ id: 1, success: false }, { id: 2 }] }],
+  ['clean', [{ id: 1, error: 'smtp timeout' }, { id: 2 }]],
+  ['ambiguous', { results: [{ error: 'session_expired' }] }],
+  ['ambiguous', { results: [{ id: 1 }, { ok: false, Error: 'session_expired' }] }],
+  ['ambiguous', { Success: false }],
+  ['ambiguous', { errors: { code: ['is required'] } }],
+  ['ambiguous', [{ id: 1 }, { error: 'session_expired' }]],
+  [
+    'ambiguous',
+    [
+      { id: 1, result: { name: 'a' } },
+      { id: 2, error: { code: -32001 } },
+    ],
+  ],
+  ['ambiguous', [null, { id: 2, error: 'denied' }]],
+  ['clean', [null, { id: 2 }]],
+  ['ambiguous', [{ id: 1 }, { id: 2, Error: 'denied' }]],
+  ['whole_failure', { ok: false }],
+  ['whole_failure', { error: 'session_expired', code: 401 }],
+  ['whole_failure', [{ code: 401, error: 'unauthenticated' }]],
+  ['partial_data', { error: 'session_expired', results: [{ id: 1 }] }],
+]
+
 describe('the sealed envelope reading has one polarity-typed answer per body (@kernel)', () => {
   test('the corpus case is a rejecting FP pin with confirming clean twins', () => {
     assert.equal(corpus.id, CASE_ID)
@@ -94,6 +124,15 @@ describe('the sealed envelope reading has one polarity-typed answer per body (@k
   test('readEnvelope: case variants, errors maps and object-wrapped batches read ambiguous', () => {
     for (const [want, body] of READINGS)
       assert.equal(readEnvelope(body), want, JSON.stringify(body))
+  })
+
+  test('readEnvelope: the default scope is operation, and single_read reads array slots as rows', () => {
+    for (const [want, body] of READINGS)
+      assert.equal(readEnvelope(body, 'operation'), want, JSON.stringify(body))
+    for (const [want, body] of SINGLE_READ_READINGS)
+      assert.equal(readEnvelope(body, 'single_read'), want, JSON.stringify(body))
+    const rows = { results: [{ id: 1, error: 'smtp timeout' }] }
+    assert.equal(readEnvelope(rows), 'ambiguous')
   })
 
   test('pre-fix leak: the deprecated exact-case boolean reads a case-variant failure as no failure', () => {

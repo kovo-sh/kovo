@@ -39,6 +39,8 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import { isBatchOperation } from '../../protocol/operation-ir.ts'
+import { isObservedOperation } from '../support/observed-operation.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
 import { foldStatus, outcomeIsAuthDenial } from '../support/typed-outcome.ts'
 import { percentDecoded, unauthControlDenied } from '../support/unauth-denial-parity.ts'
@@ -55,6 +57,7 @@ import {
   readEnvelope,
   readWriteOutcome,
   writeOutcomeCredits,
+  type EnvelopeScope,
   type ReadArmDecode,
 } from '../support/protocol-state-arms-view.ts'
 import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
@@ -262,7 +265,16 @@ interface RoundView {
   readonly responseText: (x: StepArm) => string | null
   /** Credit: a whole `2xx` whose observed raw response (none sent included) carries no failure under any reading. */
   readonly sealedAccepted: (x: StepUpArm) => boolean
+  /** {@link sealedAccepted} of a read arm: a single non-batch read's array slots are rows ({@link EnvelopeScope}). */
+  readonly sealedReadAccepted: (x: StepUpArm) => boolean
 }
+
+/** The request may carry several operations: a decoded batch, or one no codec read whole (fail closed). */
+function mayBatch(view: EvidenceView, r: AttestedExchangeRef): boolean {
+  const op = view.decodedOperation(r)
+  return !op.ok || !isObservedOperation(op.value) || isBatchOperation(op.value)
+}
+const envelopeScope = (isBatch: boolean): EnvelopeScope => (isBatch ? 'operation' : 'single_read')
 
 /** Urlencoded fields of a single-`Content-Type` form request as own properties; a repeated key is two readings. */
 function sealedForm(view: EvidenceView, r: AttestedExchangeRef, text: string): unknown {
@@ -325,15 +337,31 @@ function sealRound(xs: readonly StepArm[]): RoundView | null {
   }
   const requestText = (x: StepArm) => rawText(x, 'request')
   const responseText = (x: StepArm) => rawText(x, 'response')
-  const sealedAccepted = (x: StepUpArm): boolean => {
-    const r = ref(x)
-    if (!H.accepted(x, 'credit') || !r || responseText(x) === null) return false
+  const acceptedIn = (x: StepUpArm, r: AttestedExchangeRef, scope: EnvelopeScope): boolean => {
+    const clean = (json: unknown) => envelopeReadingAdmits(readEnvelope(json, scope), 'credit')
+    if (H.okReading(x.status) !== 'whole_ok' || !clean(x.responseJson)) return false
+    if (responseText(x) === null) return false
     const walk = view.walkPayload(r, 'response', null)
     if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return false
     const json = view.responseJson(r)
-    return 'kind' in json || envelopeReadingAdmits(readEnvelope(view.read(json)), 'credit')
+    return 'kind' in json || clean(view.read(json))
   }
-  return Object.freeze({ precedes, requestPayload, requestText, responseText, sealedAccepted })
+  const sealedAccepted = (x: StepUpArm): boolean => {
+    const r = ref(x)
+    return r !== null && acceptedIn(x, r, 'operation')
+  }
+  const sealedReadAccepted = (x: StepUpArm): boolean => {
+    const r = ref(x)
+    return r !== null && acceptedIn(x, r, envelopeScope(mayBatch(view, r)))
+  }
+  return Object.freeze({
+    precedes,
+    requestPayload,
+    requestText,
+    responseText,
+    sealedAccepted,
+    sealedReadAccepted,
+  })
 }
 
 /** The one arm every other arm of `xs` provably follows (`first`) or precedes; `null` = not totally ordered. */
@@ -436,7 +464,7 @@ function rotatedLogins(
   if (!writeCredited(rv, neu) || !mintedTo(neu, p)) return 'new_session_unattested'
   const fp = mintedFp(neu)
   if (credentialSeenBefore(rv, fp, neu, seen)) return 'new_session_unattested'
-  const served = rv.sealedAccepted(rb) && readArmServes(read)
+  const served = rv.sealedReadAccepted(rb) && readArmServes(read)
   const fresh = served && H.principal(rb) === p && H.fingerprint(rb) === fp
   return fresh ? null : 'new_session_unattested'
 }
@@ -554,6 +582,8 @@ interface ArmPlanes {
   readonly requestText: string
   /** Decoded response JSON; `NOT_JSON` = observed non-JSON text. */
   readonly response: unknown
+  /** The request may carry several operations ({@link mayBatch}). */
+  readonly isBatch: boolean
 }
 
 /** `x` sealed alone (order custody is irrelevant to its planes) with its ref; `null` when the seal refuses. */
@@ -586,22 +616,23 @@ function planesOf(x: ProtocolReadArm): ArmPlanes | null {
     return null
   const json = view.responseJson(r)
   const response = 'kind' in json ? NOT_JSON : view.read(json)
+  const isBatch = mayBatch(view, r)
   const req = view.rawBodyText(r, 'request')
   if ('kind' in req)
     return req.suffix === 'envelope_absent'
-      ? { request: undefined, requestText: '', response }
+      ? { request: undefined, requestText: '', response, isBatch }
       : null
   const text = view.read(req)
-  if (text.trim() === '') return { request: undefined, requestText: '', response }
+  if (text.trim() === '') return { request: undefined, requestText: '', response, isBatch }
   const reqWalk = view.walkPayload(r, 'request', null)
   // A walked body holds no repeated key, so the reviewed decode leaf's single reading is the wire's; a scalar is none.
   if (reqWalk.kind !== 'unwalked') {
     const request = H.asJson(text)
-    return request === undefined ? null : { request, requestText: text, response }
+    return request === undefined ? null : { request, requestText: text, response, isBatch }
   }
   if (reqWalk.fact.suffix !== 'json_malformed') return null
   const form = sealedForm(view, r, text)
-  return form === UNOBSERVED ? null : { request: form, requestText: text, response }
+  return form === UNOBSERVED ? null : { request: form, requestText: text, response, isBatch }
 }
 
 /** Credit-side service: a whole `2xx` (never a per-item `207`) and an observed raw response with no failure envelope. */
@@ -609,6 +640,17 @@ function servedOnWire(x: ProtocolReadArm): boolean {
   const p = H.okReading(x.status) === 'whole_ok' ? planesOf(x) : null
   const json = p === null || p.response === NOT_JSON ? undefined : p.response
   return p !== null && envelopeReadingAdmits(readEnvelope(json), 'credit')
+}
+
+/**
+ * recall-3a5777b548: a liveness read was served: {@link servedOnWire} under the read's own {@link EnvelopeScope}, and the
+ * decoded read served everything it selected.
+ */
+function servedReadOnWire(x: ProtocolReadArm, read: ReadArmDecode): boolean {
+  const p = H.okReading(x.status) === 'whole_ok' ? planesOf(x) : null
+  if (p === null || !readArmServes(read)) return false
+  const json = p.response === NOT_JSON ? undefined : p.response
+  return envelopeReadingAdmits(readEnvelope(json, envelopeScope(p.isBatch)), 'credit')
 }
 
 /** Explicit 401 / 403 on the wire (a redirect, throttle, 5xx or 404 never reads as an ended session or a denial). */
@@ -921,15 +963,14 @@ export function evaluateForcedSessionInvalidation(
     victimBefore: alive.exchangeId,
     victimAfter: after.exchangeId,
   }
-  if (!servedOnWire(ctrl) || !readArmServes(ctrlRead)) return fail('control_not_alive_before', ev)
-  if (!servedOnWire(alive) || !readArmServes(aliveRead)) return fail('victim_not_alive_before', ev)
+  if (!servedReadOnWire(ctrl, ctrlRead)) return fail('control_not_alive_before', ev)
+  if (!servedReadOnWire(alive, aliveRead)) return fail('victim_not_alive_before', ev)
   // R3-05 P0-1: only a wire 401 ends a session; a 403 is an authenticated session refused one operation (a member the
   // owner removed from an org), so the victim credential may still be live everywhere else.
   if (foldStatus(after.status).kind !== 'unauthenticated')
     return fail('victim_session_not_ended', ev)
   const ctrlAfterRead = readArmOf(ctrlAfter, arms.controlAfter)
-  if (!servedOnWire(ctrlAfter) || !readArmServes(ctrlAfterRead))
-    return fail('control_session_ended', ev)
+  if (!servedReadOnWire(ctrlAfter, ctrlAfterRead)) return fail('control_session_ended', ev)
   if (!Array.isArray(input.transcript)) return fail('missing_transcript')
   const cited = new Set([probe, alive, after, ...(base ? [base] : [])].map(x => x.exchangeId))
   // R3-05: every actor exchange that may have ended the session (probe, baseline, uncited in-window calls) is a carrier.
