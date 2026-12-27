@@ -61,14 +61,17 @@ describe('live capsules are stored under the operation they probed', () => {
         assert.equal(opId, PROBED, 'a reject cluster names its operation')
     })
 
-  test('an open policy tells the prover the effect is already sealed for Tier 2', async () => {
+  test('an open policy tells the prover its live effect qualifies for Tier 2', async () => {
     const { out, rows, why } = await storedOf({
       ...cross,
       script: crossScript(false),
       guard: 'none',
     })
     assert.equal(out.reasonCode, 'effect_policy_open', why)
-    assert.match(out.hint ?? '', /live effect is already sealed for Tier 2 review/)
+    assert.match(
+      out.hint ?? '',
+      /On this round's recorded wire the live effect qualifies for Tier 2 policy review/,
+    )
     assert.ok(rows.some(r => authzCoreOf(r.snapshot) !== undefined))
   })
 })
