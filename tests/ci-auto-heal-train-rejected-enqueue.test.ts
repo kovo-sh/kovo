@@ -14,10 +14,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { MAX_FAILING_TESTS, extractFailingTests } from '../scripts/lib/ci-heal-dossier.mts'
 
-const { extractFailingTests, MAX_FAILING_TESTS } = await import(
-  new URL('../scripts/ci-auto-heal.mjs', import.meta.url).href
-)
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CI_HEAL = join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')
 const RUN_ID = 50377229001

@@ -10,7 +10,7 @@ const { neutralizeSecurityBriefText } = (await import(
 
 export const HEAL_MODEL_ID = 'claude-opus-5-6'
 
-/** The bounded failure dossier (ci-auto-heal.mjs buildDossier) as these briefs read it. */
+/** The bounded failure dossier (ci-heal-dossier.mts buildDossier) as these briefs read it. */
 interface HealDossier {
   readonly runId: string
   readonly headSha: string

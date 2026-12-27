@@ -123,6 +123,8 @@ export function rawShellRedLockMutations(src: string): string[] {
 }
 
 const CI_AUTO_HEAL = 'scripts/ci-auto-heal.mjs'
+/** ci-auto-heal's own modules (its ladder steps live there): the never-writes-a-lock rule covers them too. */
+const CI_HEAL_MODULE = /^scripts\/lib\/ci-heal-[\w-]+\.mts$/
 const MERGE_STREAM = 'scripts/merge-stream.sh'
 const SCRIPT_FILE = /\.(mjs|mts|js|ts)$/
 const DECL_FILE = /\.d\.m?ts$/
@@ -189,8 +191,13 @@ function callerViolations(ctx: RepoInvariantContext): string[] {
     out.push(
       `${CI_AUTO_HEAL}: the legacy CI lock is retired once, via retireCiRedLock(paths.lockFile`,
     )
-  for (const banned of ['stampRedLock', 'clearOwnedRedLock', 'clearRedLockById'])
-    if (heal.includes(banned)) out.push(`${CI_AUTO_HEAL}: ${banned} (GitHub red never locks main)`)
+  for (const rel of [CI_AUTO_HEAL, ...ctx.files('scripts').filter(f => CI_HEAL_MODULE.test(f))]) {
+    const src = ctx.read(rel)
+    for (const banned of ['stampRedLock', 'clearOwnedRedLock', 'clearRedLockById'])
+      if (src.includes(banned)) out.push(`${rel}: ${banned} (GitHub red never locks main)`)
+    if (rel !== CI_AUTO_HEAL && src.includes('retireCiRedLock'))
+      out.push(`${rel}: retireCiRedLock (only ${CI_AUTO_HEAL} retires the legacy CI lock)`)
+  }
   return out
 }
 
@@ -235,6 +242,7 @@ export const invariant: RepoInvariant = {
       [PRIMITIVE]: PRIMITIVE_OK,
       [CI_AUTO_HEAL]: `${HEAL_OK}stampRedLock(paths.lockFile, body, 'create')\n`,
       [MERGE_STREAM]: `${MERGE_STREAM_OK}printf x | red_lock_cli stamp --file "$LOCK_FILE" --mode refresh-own\nrm -f -- "$LOCK_FILE"\n`,
+      'scripts/lib/ci-heal-job.mts': "stampRedLock(paths.lockFile, body, 'create')\n",
       'scripts/lib/other.mts': "const lockFile = join(d, 'main-red.lock')\nunlinkSync(lockFile)\n",
     },
   },
