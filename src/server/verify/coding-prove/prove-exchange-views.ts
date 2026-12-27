@@ -99,7 +99,7 @@ export const kernelBodySourceOf = (
 ): KernelBodySource => (fact === undefined ? RECORDED_MASKED : { kind: 'fact_raw', fact })
 
 /** The response header a recording transport stamps its own exchange id on. */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 /**
  * The response headers the target sent: the recorded ones without the host's own id stamp. That stamp differs on every
  * hop, so a kernel that compares two replies would read it as target data that varies per request.

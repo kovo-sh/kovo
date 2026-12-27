@@ -24,10 +24,12 @@ import {
 import type { RaceExchangeRecord, RaceTranscript } from '../inline/race-twin-request-identity.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
+import { HANDSHAKE_HOP_ROLE } from './prove-handshake-ledger.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -165,6 +167,16 @@ function precedesRound(
   )
 }
 
+/** Whether `ex` is a handshake ledger row whose own request the run fact log sealed (its recorder id names the fact). */
+function sealedSignInHop(
+  ex: RecordedRoundExchange,
+  factLog: Pick<HostFactLog, 'getExchange'>,
+): boolean {
+  if (ex.roleTag !== HANDSHAKE_HOP_ROLE) return false
+  const fact = factLog.getExchange(headerOf(ex.responseHeaders, EXCHANGE_ID_HEADER) ?? '')
+  return fact !== undefined && fact.method === ex.method && fact.origin === ex.origin
+}
+
 /**
  * The race custody view: the round's host facts (start time + duration from the run fact log) merged in host `seq`
  * order with every run-wide sealed exchange the round did not record (sibling rounds / workers), so the readback-window
@@ -185,8 +197,10 @@ function raceTranscriptOf(
   | Extract<RaceShapeGap, { kind: 'witness_unbound' }> {
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return { kind: 'no_custody' }
-  const round = exchanges.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))
-  const roundIds = new Set(exchanges.map(ex => ex.exchangeId))
+  // A sign-in hop is recorded twice: its sealed fact stands for it below, on the host clock its ledger row lacks.
+  const own = exchanges.filter(ex => !sealedSignInHop(ex, factLog))
+  const round = own.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))
+  const roundIds = new Set(own.map(ex => ex.exchangeId))
   const first = round.reduce<RaceExchangeRecord | null>(
     (a, { record }) => (a && a.seq <= record.seq ? a : record),
     null,

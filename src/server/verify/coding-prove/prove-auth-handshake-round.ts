@@ -73,6 +73,7 @@ import {
 } from './prove-fork-universe.ts'
 import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import type { UserLoginTarget } from './prove-actor-surface.ts'
+import { sameSignInFlow, type SignInFlows } from './prove-race-pass-sign-ins.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 
 /** Live counter: one handshake registered its session persona(s) (`scripts/recall-clinic.mts` adoption column). */
@@ -204,6 +205,7 @@ export function openRoundAuthHandshake(
   const registry = personaRegistryOf(core)
   // Every id this round reserved (`pending`) or registered: round end drops each one it still owns.
   const registered = new Set<string>()
+  const signInFlows: SignInFlows = new Map()
   // Generation jar key -> its vault login: the persona + upstream-login session its hops ride, the minted values.
   const vaultLogins = new Map<string, VaultGenerationLogin>()
   // Flow jar key -> what the handshake ledger observed on it (C104a E3 carrier projection input).
@@ -494,6 +496,10 @@ export function openRoundAuthHandshake(
       return info
     }
     const persona = externalPersonaOf(nonEmptyString(label, 'label'))
+    if (!sameSignInFlow(signInFlows, persona, raw)) {
+      release(persona)
+      throw misuse(`user.loginAs: ${persona} re-signed in with other steps: race twins sign in alike`)
+    }
     const flowHeaders = session.flowHeaders.get(result.jarKey) ?? new Map<string, string>()
     const carrier = projectPersonaCarrier({
       ...{ persona, flowJarKey: result.jarKey, flowHeaders },

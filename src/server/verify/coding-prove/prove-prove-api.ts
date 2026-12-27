@@ -74,6 +74,7 @@ import {
   type TwinReadbacks,
 } from './prove-twin-race.ts'
 import { raceProbeMisuse, watchRaceProbe } from './prove-race-probe.ts'
+import { scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
 import {
   PRG_SWITCH_PROBE_AMBIGUOUS_COUNTER,
   PRG_SWITCH_PROBE_RESOLVED_COUNTER,
@@ -361,6 +362,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     const thunkOf = (a: ProveArm | null): ScriptCallback | null =>
       a?.kind === 'thunk' ? a.fn : null
     const readback = observe === undefined ? null : (observe as ScriptCallback)
+    const mark = scriptRunMarkOf(deps.twins.core, deps.twins.state)
     const watched = await watchRaceProbe(() =>
       runDiffArms(
         {
@@ -384,7 +386,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       refuseTwinned()
       const phases = { setup: setupThunk, control, before, after, observe: readback }
       const race = raceProbeOptionsOf({ ...phases, probe: probe.fn })
-      return recordTwins(deps, await runMetRace(deps.twins, race), witness)
+      return recordTwins(deps, await runMetRace(deps.twins, race, mark), witness)
     }
     const ran = watched.value
     const call = calls[0]
