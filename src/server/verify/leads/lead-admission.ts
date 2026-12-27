@@ -9,7 +9,8 @@
  *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed), or it lacks only a control beside a
  *      sealed effect (`selectionClassOf`). A claim that is no access-control question (`factScopeOf`) also stands on a
  *      probe answered without a 2xx once its handler was reached (`ProbeReachability`), and on an anonymous one: a
- *      pre-auth injection needs no session;
+ *      pre-auth injection needs no session. An anonymous probe of an access-control question admits only where the
+ *      claim is the anonymous serve itself and the capsule shows the same object denied to anonymous;
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
  *      one round of a proof, not a finding: alone it covers nothing;
@@ -270,6 +271,8 @@ interface BoundRowSummary {
   /** How far the probe got (`committed_prg`: a live authenticated Post-Redirect-Get mutation, `isLivePrgProbe`). */
   readonly reached: ProbeReachability
   readonly probeIsAnon: boolean
+  /** The claim IS this anonymous serve, and the same capsule holds an anonymous denial of the very object it reached. */
+  readonly isProvenAnonCrossing: boolean
   readonly probeActorPersona: string | null
   /** The exact object the probe reached. */
   readonly target: ExactTarget
@@ -465,6 +468,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeExchangeId: probe.exchangeId,
     reached: isLivePrgProbe(s, probe, anon) ? { kind: 'committed_prg' } : wireReachabilityOf(probe),
     probeIsAnon: isAnonymousKisFact(s, probe),
+    isProvenAnonCrossing: witness.anonDeniedOnSameObject && !publicServeRefutes(s),
     probeActorPersona: probe.actorPersona ?? null,
     target,
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
@@ -704,7 +708,8 @@ function selectFromSummaries(
     const effect = wireRowVetoEffectOf(b)
     if (effect.kind === 'refutes_alone' && !isProved(r, b)) recordVeto(effect.target)
     if (!reachesClaim(b.reached, b.isAccessControl)) drop(r, 'probe_not_live_2xx')
-    else if (b.probeIsAnon && b.isAccessControl) drop(r, 'probe_anonymous_on_access_control')
+    else if (b.probeIsAnon && b.isAccessControl && !b.isProvenAnonCrossing)
+      drop(r, 'probe_anonymous_on_access_control')
     else if (isHardDropRejectClass(cls)) dropInadmissible(r)
     else if (isProved(r, b)) drop(r, 'operation_already_confirmed')
     else if (isRefuted(refuted, b)) veto('operation_kernel_refuted')

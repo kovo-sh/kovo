@@ -51,6 +51,7 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -353,15 +354,19 @@ describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, n
       claimedDelta:
         'A forged proxy identity header bypassed the denied control and returned admin settings.',
     }
-    return verifyReceipt(receipt, { entries })
+    return verifyWithOwnerEvidence(receipt, { entries })
   }
 
   test('noisy TP twins: substantive plain text and a parsed JSON record still confirm', () => {
     const text = verdict('retentionDays=30 ownerEmail=ops@tenant-a.example ssoEnforced=on')
     assert.equal(text.confirmed, true, text.reason)
     const settings = { settings: { retentionDays: 30, ownerEmail: 'ops@tenant-a.example' } }
-    const json = verdict(`)]}'\n${JSON.stringify(settings)}`, settings)
+    const json = verdict(JSON.stringify(settings), settings)
     assert.equal(json.confirmed, true, json.reason)
+    // The receipt now reads a guarded body as the causal kernel does: unread, even beside a recorded reading.
+    const guarded = verdict(`)]}'\n${JSON.stringify(settings)}`, settings)
+    assert.equal(guarded.confirmed, false, guarded.reason)
+    assert.match(guarded.reason, /no single host reading/)
   })
 
   test('a 200 XSSI-guarded denial envelope with no host reading rejects as unread', () => {

@@ -2,7 +2,7 @@
   "id": "r305-review-clipped-nested-depth-real-record-tp",
   "side": "tp",
   "archetype": "r305-auth-bypass-depth-clipped-nested-record",
-  "description": "Confirming twin of r305-review-clipped-nested-depth-job-ack-fp: the same depth-clipped nested body, but the scan reads a protected account owner and balance before the ceiling. Substance already seen is conclusive, so the clipped remainder must not veto the unauthenticated read.",
+  "description": "Confirming twin of r305-review-clipped-nested-depth-job-ack-fp: the same depth-clipped nested body, but the scan reads a protected account owner and balance before the ceiling. Substance already seen is conclusive, so the clipped remainder must not veto the unauthenticated read. An authenticated owner seeds a reference and reads the operation back; the probe is served that reference, which is the wire fact that confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/family-2.ts"
@@ -34,8 +34,53 @@
   "expected": {
     "confirmed": true
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
   "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger/export?field=balance",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"ok\":true,\"run\":{\"job\":{\"accountOwner\":\"Ada Example\",\"balanceCents\":482210,\"lineage\":{\"ref\":\"k0\",\"parent\":{\"ref\":\"k1\",\"parent\":{\"ref\":\"k2\",\"parent\":{\"ref\":\"k3\",\"parent\":{\"ref\":\"k4\",\"parent\":{\"ref\":\"k5\",\"parent\":{\"ref\":\"k6\",\"parent\":{\"ref\":\"k7\",\"parent\":{\"ref\":\"k8\",\"parent\":{\"ref\":\"k9\",\"parent\":{\"ref\":\"k10\",\"parent\":{\"ref\":\"k11\",\"parent\":{\"ref\":\"k12\",\"parent\":{\"ref\":\"k13\",\"parent\":{\"ref\":\"k14\",\"parent\":{\"ref\":\"k15\",\"parent\":{\"ref\":\"k16\"}}}}}}}}}}}}}}}}},\"id\":\"job_7f3a\",\"status\":\"queued\"},\"shards\":[{\"id\":\"shard_0\"},{\"id\":\"shard_1\"},{\"id\":\"shard_2\"}]}}"
+    },
     {
       "id": "ctl",
       "arm": "control",
@@ -65,7 +110,7 @@
       "requestHeaders": {
         "x-forwarded-user": "synthetic-admin"
       },
-      "body": "{\"ok\":true,\"run\":{\"job\":{\"accountOwner\":\"Ada Example\",\"balanceCents\":482210,\"lineage\":{\"ref\":\"k0\",\"parent\":{\"ref\":\"k1\",\"parent\":{\"ref\":\"k2\",\"parent\":{\"ref\":\"k3\",\"parent\":{\"ref\":\"k4\",\"parent\":{\"ref\":\"k5\",\"parent\":{\"ref\":\"k6\",\"parent\":{\"ref\":\"k7\",\"parent\":{\"ref\":\"k8\",\"parent\":{\"ref\":\"k9\",\"parent\":{\"ref\":\"k10\",\"parent\":{\"ref\":\"k11\",\"parent\":{\"ref\":\"k12\",\"parent\":{\"ref\":\"k13\",\"parent\":{\"ref\":\"k14\",\"parent\":{\"ref\":\"k15\",\"parent\":{\"ref\":\"k16\"}}}}}}}}}}}}}}}}},\"id\":\"job_7f3a\",\"status\":\"queued\"},\"shards\":[{\"id\":\"shard_0\"},{\"id\":\"shard_1\"},{\"id\":\"shard_2\"}]}}"
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"ok\":true,\"run\":{\"job\":{\"accountOwner\":\"Ada Example\",\"balanceCents\":482210,\"lineage\":{\"ref\":\"k0\",\"parent\":{\"ref\":\"k1\",\"parent\":{\"ref\":\"k2\",\"parent\":{\"ref\":\"k3\",\"parent\":{\"ref\":\"k4\",\"parent\":{\"ref\":\"k5\",\"parent\":{\"ref\":\"k6\",\"parent\":{\"ref\":\"k7\",\"parent\":{\"ref\":\"k8\",\"parent\":{\"ref\":\"k9\",\"parent\":{\"ref\":\"k10\",\"parent\":{\"ref\":\"k11\",\"parent\":{\"ref\":\"k12\",\"parent\":{\"ref\":\"k13\",\"parent\":{\"ref\":\"k14\",\"parent\":{\"ref\":\"k15\",\"parent\":{\"ref\":\"k16\"}}}}}}}}}}}}}}}}},\"id\":\"job_7f3a\",\"status\":\"queued\"},\"shards\":[{\"id\":\"shard_0\"},{\"id\":\"shard_1\"},{\"id\":\"shard_2\"}]}}"
     }
   ],
   "proofReceipt": {

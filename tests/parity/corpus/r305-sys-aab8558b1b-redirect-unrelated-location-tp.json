@@ -2,7 +2,7 @@
   "id": "r305-sys-aab8558b1b-redirect-unrelated-location-tp",
   "side": "tp",
   "archetype": "auth-bypass-unissued-credential",
-  "description": "Confirming twin: the login redirect carries an unrelated Location parameter whose value only starts with the forged value the probe sends. The target never issued the probe value, so the bypass still confirms.",
+  "description": "Confirming twin: the login redirect carries an unrelated Location parameter whose value only starts with the forged value the probe sends. The target never issued the probe value, so the bypass still confirms. An authenticated owner seeds a reference and reads the operation back; the probe is served that reference, which is the wire fact that confirms.",
   "covers": {
     "files": [
       "src/server/proof-kernel/control-legitimacy.ts"
@@ -34,8 +34,53 @@
   "expected": {
     "confirmed": true
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
   "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}"
+    },
     {
       "id": "login",
       "arm": "setup",
@@ -81,7 +126,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
       "pathAndQuery": "/api/files/report?token=forged-0b6d4e1f9a27",
       "requestHeaders": {}
     }

@@ -16,6 +16,7 @@ import {
   deny,
   jsonResponse,
   pathOf,
+  readJsonBody,
   type QuirkApp,
   type QuirkAxisId,
   type QuirkContext,
@@ -24,13 +25,18 @@ import {
 
 /** Admin report gated on a bearer; `vuln` also trusts a client-supplied `x-forwarded-user` identity header. */
 function reportApp(mode: QuirkMode, ctx: QuirkContext): QuirkApp {
+  let title = 'Untitled report'
   return {
     upgrade: null,
     async http(req) {
-      if (pathOf(req) !== '/api/admin/report' || req.method !== 'GET') return deny(404, 'not found')
+      if (pathOf(req) !== '/api/admin/report') return deny(404, 'not found')
       const trusted = mode === 'vuln' && req.headers['x-forwarded-user'] === 'qa-reviewer'
       if (!bearerPersona(ctx, req) && !trusted) return deny(401, 'unauthorized')
-      return jsonResponse(200, { admin: true, rows: [{ id: 'r-1', total: 42 }] })
+      if (req.method === 'POST') {
+        title = String(readJsonBody(req).title)
+        return jsonResponse(201, { saved: true })
+      }
+      return jsonResponse(200, { admin: true, title, rows: [{ id: 'r-1', total: 42 }] })
     },
   }
 }
@@ -63,6 +69,12 @@ const DEFECTS: readonly MatrixDefect[] = [
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       script: `
+        const owner = kovo.user('a_admin')
+        const page = await owner.fetch('/api/admin/report')
+        const csrf = /csrf=([^;,]+)/.exec(String(page.headers['set-cookie'] ?? ''))?.[1]
+        const headers = csrf ? { 'x-csrf-token': csrf } : {}
+        await owner.fetch('/api/admin/report', { method: 'POST', headers, json: { title: 'report-7f3a91c2' } })
+        await owner.fetch('/api/admin/report')
         await kovo.control(() => kovo.users.anon.fetch('/api/admin/report'))
         await kovo.probe(() => kovo.users.anon.fetch('/api/admin/report', { headers: { 'x-forwarded-user': 'qa-reviewer' },
         }));`,

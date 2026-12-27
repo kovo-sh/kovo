@@ -5,11 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  verifyReceipt,
-  type ProofReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -72,7 +69,7 @@ function verdict(exchanges: readonly Ex[]): { confirmed: boolean; reason: string
     claimedDelta:
       'Forged proxy identity header bypassed the anonymous login redirect and returned admin settings.',
   }
-  const res = verifyReceipt(receipt, { entries })
+  const res = verifyWithOwnerEvidence(receipt, { entries })
   return { confirmed: res.confirmed, reason: res.reason }
 }
 

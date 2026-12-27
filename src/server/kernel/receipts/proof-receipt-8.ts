@@ -57,7 +57,8 @@ import {
   rejectOffOrigin,
   headerValue,
 } from './proof-receipt-2.ts'
-import { entryHasVaultScrubbedRequestPlane, verifyAuthBypassReceipt } from './proof-receipt-3.ts'
+import { verifyAuthBypassReceipt } from './auth-bypass-receipt.ts'
+import { entryHasVaultScrubbedRequestPlane } from './proof-receipt-3.ts'
 import { hostOrderRanks, isCrossSiteSendableCsrfRequest } from './proof-receipt-4.ts'
 import { verifyConservedBalanceReceipt } from './proof-receipt-5.ts'
 import { verifySignedUrlMintReceipt, verifyEvaluatedExpression } from './proof-receipt-6.ts'
@@ -313,7 +314,7 @@ export function verifyReceipt(
     return (
       rejectOffOrigin(receipt, rule, entriesById, []) ??
       verifyMissingAuthenticationReceipt(receipt, entries) ??
-      verifyAuthBypassReceipt(receipt, entriesById, entries)
+      verifyAuthBypassReceipt(receipt, entries, hostOrderRanks(entries))
     )
   }
 

@@ -38,12 +38,14 @@ const differs = (a: string, b: string): boolean =>
 
 interface PinExchange {
   id: string
-  arm: 'control' | 'probe'
+  arm: 'control' | 'probe' | 'setup'
+  persona?: string | null
   method: string
   pathAndQuery: string
   status: number
   body: string
   requestHeaders?: Record<string, string>
+  requestJson?: unknown
   responseHeaders: Record<string, string>
 }
 function authBypassPin(id: string) {
@@ -61,9 +63,10 @@ function authBypassPin(id: string) {
       status: x.status,
       body: x.body,
       json: JSON.parse(x.body) as unknown,
+      ...(x.requestJson === undefined ? {} : { requestJson: x.requestJson }),
       requestHeaders: x.requestHeaders ?? {},
       responseHeaders: x.responseHeaders,
-      actor: { handle: null, role: null, tenant: null, auth: 'anonymous' },
+      actor: { handle: x.persona ?? null, role: null, tenant: null, auth: 'unknown' },
       startedAt: 1000 * i,
       endedAt: 1000 * i + 10,
     } as unknown as ReceiptTranscriptEntry['step'],
@@ -83,13 +86,12 @@ function authBypassPin(id: string) {
   return verifyReceipt(receipt, { entries })
 }
 
-test('NA-01: deep auth_bypass data confirms with its path; a clipped walk rejects by name', () => {
+test('NA-01: a deep record beside the owner’s value confirms; a clipped walk that shows none rejects', () => {
   const tp = authBypassPin('r305-tsafd2-auth-bypass-deep-receipt-tp')
   assert.equal(tp.confirmed, true, tp.reason)
-  assert.match(tp.reason, /page\.shard\.region\.bucket\.batch\.ledger\[\]\.balanceCents/)
   const fp = authBypassPin('r305-tsafd2-auth-bypass-walk-overflow-fp')
   assert.equal(fp.confirmed, false)
-  assert.match(fp.reason, /kernel walk ceiling \(depth\)/)
+  assert.match(fp.reason, /no host canary, owner-seeded value/)
 })
 
 test('L7-01: every copy of a repeated query, form or JSON-path parameter is kept in wire order', () => {

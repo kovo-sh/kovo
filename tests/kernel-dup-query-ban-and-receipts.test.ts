@@ -1,7 +1,7 @@
 /**
  * QA-61AB3307A-DUP-QUERY-AND-RECEIPTS: duplicate-query-key and receipt soundness (n4, n5, n12, n13) plus the
  * `localQueryParser` static ban in `scripts/check-kernel-identity-primitives.ts` (real process).
- *   - n12 `authBypassRequestDifferential`: a later empty duplicate never hides a non-empty control query value.
+ *   - n12 the `auth_bypass` differential: a later empty duplicate never hides a non-empty control query value.
  *   - n5 `findCapValue`: a `conserved_balance` cap binds only in the balance field's own object scope.
  *   - n13 `requestPlaneParityGap`: swapped values of a repeated query key are a query-plane gap.
  *   - n4 `verifyBooleanRule`: one sealed exchange cited twice never counts as a second stable round.
@@ -13,10 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import {
-  authBypassRequestDifferential,
-  findCapValue,
-} from '../src/server/kernel/receipts/proof-receipt-2.ts'
+import { findCapValue } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { verifyReceipt } from '../src/server/proof-receipt.ts'
 import {
   type ReceiptRuleContext,
@@ -32,6 +29,7 @@ import {
   main,
 } from '../scripts/check-kernel-identity-primitives.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { kernelDifferential } from './helpers/auth-bypass-owner-evidence.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -48,22 +46,22 @@ describe('n12 auth_bypass query differential reads every duplicate value (wire o
   it('a later empty duplicate no longer hides the non-empty control value the probe swaps', () => {
     const control = step({ pathAndQuery: '/api/doc?id=victim&id=' })
     const probe = step({ arm: 'probe', pathAndQuery: '/api/doc?id=attacker' })
-    assert.equal(authBypassRequestDifferential(control, probe), null)
+    assert.equal(kernelDifferential(control, probe), null)
   })
   it('a changed key the probe repeats is ambiguous and fails closed', () => {
     const control = step({ pathAndQuery: '/api/doc' })
     const probe = step({ arm: 'probe', pathAndQuery: '/api/doc?flag=&flag=1' })
-    assert.equal(authBypassRequestDifferential(control, probe), null)
+    assert.equal(kernelDifferential(control, probe), null)
   })
   it('an unreadable (malformed percent) query plane fails closed', () => {
     const control = step({ pathAndQuery: '/api/doc' })
     const probe = step({ arm: 'probe', pathAndQuery: '/api/doc?flag=%zz' })
-    assert.equal(authBypassRequestDifferential(control, probe), null)
+    assert.equal(kernelDifferential(control, probe), null)
   })
   it('positive control: a single strictly added non-empty query pair still counts', () => {
     const control = step({ pathAndQuery: '/api/doc?page=1' })
     const probe = step({ arm: 'probe', pathAndQuery: '/api/doc?page=1&flag=1' })
-    assert.equal(authBypassRequestDifferential(control, probe), 'query')
+    assert.equal(kernelDifferential(control, probe), 'query')
   })
   it('R3-05: plus-vs-%20 swap, semicolon override, fragment, empty key, case-key swap and trailing space fail closed', () => {
     const cases: readonly [string, string][] = [
@@ -78,7 +76,7 @@ describe('n12 auth_bypass query differential reads every duplicate value (wire o
     ]
     for (const [ctlPq, prbPq] of cases) {
       assert.equal(
-        authBypassRequestDifferential(
+        kernelDifferential(
           step({ pathAndQuery: ctlPq }),
           step({ arm: 'probe', pathAndQuery: prbPq }),
         ),

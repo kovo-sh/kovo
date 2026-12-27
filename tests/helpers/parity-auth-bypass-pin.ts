@@ -48,6 +48,7 @@ export function judgeRecordedAuthBypass(
   return settleAuthBypassLedger({
     targetOrigin: origin,
     priorRun: [],
+    canaries: [],
     controls: idsOf('control'),
     probes: idsOf('probe'),
     ledger: c.exchanges.map((e, i) => {

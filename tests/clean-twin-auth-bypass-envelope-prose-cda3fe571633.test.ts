@@ -18,6 +18,7 @@ import {
   judgeRecordedAuthBypass,
   type AuthBypassPinCase,
 } from './helpers/parity-auth-bypass-pin.ts'
+import { restsOnReadback, withOwnerCase } from './helpers/auth-bypass-owner-evidence.ts'
 
 const ORIGIN = 'http://127.0.0.1:4415'
 const CORPUS = new URL('./parity/corpus/', import.meta.url)
@@ -25,13 +26,15 @@ const readCase = (file: string) =>
   JSON.parse(readFileSync(new URL(file, CORPUS), 'utf8')) as AuthBypassPinCase
 const seeds = readdirSync(CORPUS)
   .map(readCase)
-  .filter(c => c.side === 'tp' && c.proofReceipt?.vulnClass === 'auth_bypass')
+  .filter(
+    c => c.side === 'tp' && c.proofReceipt?.vulnClass === 'auth_bypass' && !restsOnReadback(c),
+  )
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   p => mutatorCategoryOf(p.name) === 'r305_ca_auth_bypass_envelope_prose',
 )
 const isOnePair = (c: AuthBypassPinCase): boolean =>
   c.exchanges.filter(x => x.arm !== 'setup').length === 2
-const REFUSALS = ['auth_bypass_no_private_data', 'auth_bypass_handle_stub']
+const REFUSALS = ['auth_bypass_content_unproven']
 const PIN = readCase('r305-auth-bypass-nested-refusal-cda3fe571633-fp.json')
 
 test('FP: every envelope-prose answer to a confirming probe rejects on substance', () => {
@@ -59,10 +62,10 @@ test('FP: every envelope-prose answer to a confirming probe rejects on substance
 
 test('FP: the committed pin rejects on substance', () => {
   const v = judgeRecordedAuthBypass(PIN, ORIGIN)
-  assert.equal(v.confirmed ? 'confirmed' : v.rejectedBy, 'auth_bypass_no_private_data')
+  assert.equal(v.confirmed ? 'confirmed' : v.rejectedBy, 'auth_bypass_content_unproven')
 })
 
-test('TP twin: private data beside envelope prose, a link or a date confirms on the same exchanges', () => {
+test('TP twin: an owner’s value beside envelope prose, a link or a date confirms on the same exchanges', () => {
   for (const body of [
     { auditEntries: [{ id: 'aud-901', actor: 'ops@tenant-a.example', action: 'key_rotated' }] },
     { id: 'ord-7', owner: 'Dana Reyes', message: 'Your order was loaded' },
@@ -75,7 +78,7 @@ test('TP twin: private data beside envelope prose, a link or a date confirms on 
     const exchanges = PIN.exchanges.map(e =>
       e.arm === 'probe' ? { ...e, body: JSON.stringify(body) } : e,
     )
-    const v = judgeRecordedAuthBypass({ ...PIN, exchanges }, ORIGIN)
+    const v = judgeRecordedAuthBypass(withOwnerCase({ ...PIN, exchanges }), ORIGIN)
     assert.equal(v.confirmed, true, JSON.stringify(body))
   }
 })

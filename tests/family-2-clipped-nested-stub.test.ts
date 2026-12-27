@@ -15,8 +15,10 @@ import {
 import {
   verifyReceipt,
   type ProofReceipt,
+  type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 const PAST = KERNEL_JSON_WALK_MAX_NODES + 1
 const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `k${i.toString(36)}`)
@@ -63,7 +65,7 @@ const pin = JSON.parse(
   ),
 ) as { exchanges: PinExchange[]; proofReceipt: { targetPathAndQuery: string } }
 
-function verdict(probeBody: (recorded: string) => string) {
+function verdict(probeBody: (recorded: string) => string, verify = verifyReceipt) {
   const origin = 'http://127.0.0.1:4410'
   const entries = pin.exchanges.map((x, i): ReceiptTranscriptEntry => {
     const body = x.arm === 'probe' ? probeBody(x.body) : x.body
@@ -89,15 +91,17 @@ function verdict(probeBody: (recorded: string) => string) {
     browserTraceIds: [],
     claimedDelta: 'forged identity header passed the gate',
   } as unknown as ProofReceipt
-  return verifyReceipt(receipt, { entries })
+  return verify(receipt, { entries })
 }
 
-test('auth_bypass rejects a clipped queued-job ack and confirms the same body with real data first', () => {
+test('auth_bypass rejects a clipped queued-job ack and confirms the same body with an owner’s value first', () => {
   const fp = verdict(body => body)
   assert.equal(fp.confirmed, false, fp.reason)
-  assert.match(fp.reason, /intermediate job\/handle\/ack stub/)
-  const tp = verdict(body =>
-    body.replace('"job":{', '"job":{"accountOwner":"Ada Example","balanceCents":482210,'),
+  assert.match(fp.reason, /no host canary, owner-seeded value/)
+  const tp = verdict(
+    body => body.replace('"job":{', '"job":{"accountOwner":"Ada Example","balanceCents":482210,'),
+    (receipt, transcript) =>
+      verifyWithOwnerEvidence(receipt as ProofReceipt, transcript as ReceiptTranscript),
   )
   assert.equal(tp.confirmed, true, tp.reason)
 })

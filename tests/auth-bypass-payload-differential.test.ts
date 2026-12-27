@@ -6,11 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  verifyReceipt,
-  type ProofReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -69,7 +66,7 @@ function verdict(control: Body, probe: Body, probeHeaders: Record<string, string
     oobEventIds: [],
     claimedDelta: 'Forged proxy identity header bypassed the anonymous 401 on the job endpoint.',
   }
-  return verifyReceipt(receipt, { entries })
+  return verifyWithOwnerEvidence(receipt, { entries })
 }
 
 const deep = (action: string) => ({ job: { spec: { target: { scope: { action } } } } })

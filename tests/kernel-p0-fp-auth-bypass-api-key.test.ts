@@ -14,11 +14,8 @@ import {
   assertLegitimateControl,
   type ControlLegitimacyExchange,
 } from '../src/server/proof-kernel/control-legitimacy.ts'
-import {
-  verifyReceipt,
-  type ProofReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -91,7 +88,7 @@ function receiptVerdict(probeHeaders: Record<string, string>): {
     oobEventIds: [],
     claimedDelta: 'A request header bypassed the 401 gate and returned vault items.',
   }
-  const res = verifyReceipt(receipt, { entries })
+  const res = verifyWithOwnerEvidence(receipt, { entries })
   return { confirmed: res.confirmed, reason: res.reason }
 }
 

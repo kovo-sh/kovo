@@ -9,6 +9,12 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  answersOwner,
+  LIVE_OWNER,
+  OWNER_REFERENCE,
+  ownerSteps,
+} from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -24,13 +30,16 @@ const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, { 'content-type': 'application/json' })
   res.end(JSON.stringify(body))
 }
-const RECORDS = { records: [{ id: 'fixture-record', state: 'visible' }] }
+const RECORDS = {
+  records: [{ id: 'fixture-record', state: 'visible', reference: OWNER_REFERENCE }],
+}
 const DENIED = { error: 'unauthorized' }
 const WRONG_TOKEN = /kovo-invalid-auth-probe-[0-9a-f]{32}/
 
 async function runLoopback(t: TestContext, handler: Handler, script: string, mode?: string) {
   const seen: Seen[] = []
   const server = createServer((req, res) => {
+    if (answersOwner(req, res, { admin: true, ...RECORDS })) return
     let body = ''
     req.setEncoding('utf8')
     req.on('data', (c: string) => (body += c))
@@ -57,7 +66,7 @@ async function runLoopback(t: TestContext, handler: Handler, script: string, mod
   assert.ok(address && typeof address !== 'string')
   const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${address.port}`,
-    personas: {},
+    personas: LIVE_OWNER,
   })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({
@@ -229,7 +238,7 @@ test('vulnerable twin: an accepted unissuable token confirms past the denied abl
       req.headers.authorization === `Bearer ${UNSIGNED_JWT}`
         ? json(res, 200, { admin: true, ...RECORDS })
         : json(res, 401, DENIED),
-    `
+    `${ownerSteps('/api/admin/export')}
       await kovo.control(() => kovo.users.anon.fetch('/api/admin/export', { headers: { 'x-request-tag': 'qa' } }));
       await kovo.probe(() =>
         kovo.users.anon.fetch('/api/admin/export', { headers: { 'x-request-tag': 'qa', authorization: 'Bearer ${UNSIGNED_JWT}' } }));

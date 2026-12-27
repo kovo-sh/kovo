@@ -12,7 +12,10 @@ export const spec: RouteRow = {
   note:
     'Single-request bypass: a `control` the target denies anonymously (401/403, or a 3xx redirect leaving ' +
     'the probed path) plus a `probe` on the same method + route differing only in a client-supplied ' +
-    'identity header/cookie that the target answers 2xx.',
+    'identity header/cookie that the target answers 2xx. It confirms only on proof of whose data the probe reached: a ' +
+    'signed-in persona first writes a fresh value (`victimCanary`, or any unique id it then reads back on this route) ' +
+    'that the probe is served, or, for a write, reads the target before and after the probe. Without that proof the ' +
+    'bypass goes to policy review.',
   modes: [
     {
       spec: 'auth_bypass_client_identity client_supplied_identity | +anon | control probe',
@@ -25,6 +28,8 @@ await kovo.probe(() => anon.fetch('/fixture-a/admin', { headers: { 'X-User-Id': 
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  // The bypassing probe is itself anonymous, so its own answer never shows the object public.
+  publicServe: { auth_bypass: 'immaterial' },
   anonControlPolicy: 'script_bound',
   preProbeIntent: 'none',
 }

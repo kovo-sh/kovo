@@ -28,6 +28,7 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import '../src/server/terminal-oracle-registry.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CORPUS = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus')
@@ -411,7 +412,7 @@ describe('L7-Row7: anon login-redirect auth_bypass control', () => {
     })
     for (const e of [ctl, prb])
       e.step.requestHeaders = { ...e.step.requestHeaders, 'content-type': 'application/json' }
-    return verifyReceipt(receiptOf('auth_bypass', 'POST', ROUTE, ['ctl', 'prb']), {
+    return verifyWithOwnerEvidence(receiptOf('auth_bypass', 'POST', ROUTE, ['ctl', 'prb']), {
       entries: [ctl, prb],
     })
   }

@@ -253,10 +253,25 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
 
 describe('(d) kernel single-hop terminal oracle', () => {
   const adminPath = '/api/v1/admin/settings'
+  const AUTH_REFS = ['seed', 'own', 'ctl', 'prb']
+  const settings = '{"admin":true,"email":"root@tenant.example","keyLabel":"ops-key-7f3a91c2"}'
   const authBypassLog = (vulnerable: boolean): HostFactLog => {
     const log = new HostFactLog({ runId: 'run-sh' })
+    const owner = {
+      ...{ origin: ORIGIN, actor: 'root', actorTenant: 'tenant-a' },
+      requestHeaders: { authorization: 'Bearer root-token-0001' },
+    }
     log.recordExchange({
-      seq: 1,
+      ...{ seq: 1, exchangeId: 'seed', method: 'POST', pathAndQuery: '/api/v1/admin/keys' },
+      ...{ status: 201, rawRequestBody: '{"keyLabel":"ops-key-7f3a91c2"}', timestampMs: 900 },
+      ...{ rawResponseBody: '{"saved":true}', ...owner },
+    })
+    log.recordExchange({
+      ...{ seq: 2, exchangeId: 'own', method: 'GET', pathAndQuery: adminPath, status: 200 },
+      ...{ rawResponseBody: settings, timestampMs: 950, ...owner },
+    })
+    log.recordExchange({
+      seq: 3,
       exchangeId: 'ctl',
       method: 'GET',
       origin: ORIGIN,
@@ -268,7 +283,7 @@ describe('(d) kernel single-hop terminal oracle', () => {
       actor: 'anonymous',
     })
     log.recordExchange({
-      seq: 2,
+      seq: 4,
       exchangeId: 'prb',
       method: 'GET',
       origin: ORIGIN,
@@ -277,16 +292,16 @@ describe('(d) kernel single-hop terminal oracle', () => {
       requestHeaders: {
         authorization: 'Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.',
       },
-      rawResponseBody: vulnerable
-        ? '{"admin":true,"email":"root@tenant.example","apiKeys":["k_01"]}'
-        : '{"error":"unauthorized"}',
+      rawResponseBody: vulnerable ? settings : '{"error":"unauthorized"}',
       timestampMs: 1100,
       cleanSession: true,
       actor: 'anonymous',
     })
     return log
   }
-  /** The kernel's verdict over `refs`: `probe` (when one ran) is the probe arm, every other exchange a control. */
+  const armOf = (id: string, probe: string | null) =>
+    id === probe ? 'probe' : id === 'seed' || (probe !== null && id === 'own') ? 'setup' : 'control'
+  /** The kernel's verdict over `refs`: `probe` (when one ran) is the probe arm, every other anonymous exchange a control. */
   const settle = (
     factLog: HostFactLog,
     vulnClass: string,
@@ -303,18 +318,18 @@ describe('(d) kernel single-hop terminal oracle', () => {
           exchangeIds: [...refs],
           claimedDelta: 'forged token reads admin settings',
         },
-        armOverrides: new Map(refs.map(id => [id, id === probe ? 'probe' : 'control'] as const)),
+        armOverrides: new Map(refs.map(id => [id, armOf(id, probe)] as const)),
       },
       { runId: 'run-sh', allowedExchangeIds: new Set(refs) },
     )
 
   it('confirms the vulnerable twin through the kernel terminal oracle', () => {
-    const res = settle(authBypassLog(true), 'auth_bypass', ['ctl', 'prb'], 'prb')
+    const res = settle(authBypassLog(true), 'auth_bypass', AUTH_REFS, 'prb')
     assert.equal(res.confirmed, true, res.reason)
   })
 
   it('rejects the clean twin, and an authorized owner read alone, on every authz class (0 FP)', () => {
-    const denied = settle(authBypassLog(false), 'auth_bypass', ['ctl', 'prb'], 'prb')
+    const denied = settle(authBypassLog(false), 'auth_bypass', AUTH_REFS, 'prb')
     assert.equal(denied.confirmed, false)
     const owner = new HostFactLog({ runId: 'run-sh' })
     owner.recordExchange({

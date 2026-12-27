@@ -10,7 +10,6 @@
     "src/server/kernel/fact-graph/predicates.ts": 7,
     "src/server/kernel/oracles/auth-state-machine.ts": 1,
     "src/server/kernel/oracles/identity-binding.ts": 4,
-    "src/server/kernel/receipts/proof-receipt-2.ts": 1,
     "src/server/kernel/support/capability-lattice.ts": 1,
     "src/server/kernel/support/missing-authentication-request-authority.ts": 1,
     "src/server/kernel/support/observed-operation.ts": 1,

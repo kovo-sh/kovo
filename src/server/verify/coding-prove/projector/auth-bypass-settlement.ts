@@ -91,6 +91,7 @@ export function settleAuthBypassRound(
         priorRun: (factLog.toHostSignedTranscript().entries ?? []).filter(
           e => !inRound.has(e.exchangeId),
         ),
+        canaries: envelope.mintedCanaries,
       }),
     veto: () => null,
     capture: () => ({ kind: 'direct', probeIds: probes }),
