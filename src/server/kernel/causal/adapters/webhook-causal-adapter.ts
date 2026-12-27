@@ -479,10 +479,95 @@ const KEY_RUN_CHARS = 16
 // @syntactic-regex: canary `canaryByteForms` — drops the separators between the encoded bytes of a host-minted key
 const joinedChars = (text: string): string => text.replace(/[^a-z0-9]+/g, '')
 
+/** RFC 4648 base32, base32hex, Crockford and z-base-32 digits. */
+const BASE32_DIGITS = [
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',
+  '0123456789ABCDEFGHIJKLMNOPQRSTUV',
+  '0123456789ABCDEFGHJKMNPQRSTVWXYZ',
+  'ybndrfg8ejkmcpqxot1uwisza345h769',
+]
+/** Digits of the encodings that write the bytes as one whole number: decimal, base36, base58 and base62. */
+const NUMBER_DIGITS = [
+  '0123456789',
+  '0123456789abcdefghijklmnopqrstuvwxyz',
+  '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz',
+  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',
+]
+
+/** `bytes` in base32 at each of the five alignments a prefix can shift them to, without the digits a neighbour shares. */
+const base32Cores = (bytes: Buffer): string[] => {
+  const bits = [...bytes].map(b => b.toString(2).padStart(8, '0')).join('')
+  return [0, 1, 2, 3, 4].flatMap(skip => {
+    const groups = Array.from({ length: Math.floor((bits.length - skip) / 5) }, (_, i) =>
+      bits.slice(skip + i * 5, skip + i * 5 + 5),
+    )
+    return BASE32_DIGITS.map(digits => groups.map(g => digits[parseInt(g, 2)]!).join(''))
+  })
+}
+
+/** `bytes` as one big-endian number, in each of {@link NUMBER_DIGITS}. */
+const asWholeNumber = (bytes: Buffer): string[] =>
+  NUMBER_DIGITS.map(digits => {
+    const base = BigInt(digits.length)
+    const out: string[] = []
+    for (let n = BigInt(`0x0${bytes.toString('hex')}`); n > 0n; n /= base)
+      out.push(digits[Number(n % base)]!)
+    return out.reverse().join('')
+  })
+
+const lowerCase = (text: string): string => text.toLowerCase()
+
+/** One recorded word read as a byte: decimal (signed too), two hex digits with or without `0x`, or the character itself. */
+const BYTE_READINGS: readonly ((word: string) => number)[] = [
+  // @syntactic-regex: canary `canaryByteForms` — one decimal byte of a host-minted key
+  w => (/^-?\d{1,3}$/.test(w) && Number(w) >= -128 && Number(w) <= 255 ? Number(w) & 255 : -1),
+  // @syntactic-regex: canary `canaryByteForms` — one hex byte of a host-minted key
+  w => (/^-?(?:0x)?[0-9a-f]{2}$/.test(w) ? parseInt(w.slice(-2), 16) : -1),
+  // @syntactic-regex: canary `canaryByteForms` — one character of a host-minted key
+  w => (/^-?[a-z0-9]$/.test(w) ? w.charCodeAt(w.length - 1) : -1),
+]
+
+/** The bytes of one key form, and how many in a row carry the 64 random bits of a {@link KEY_RUN_CHARS}-character run. */
+interface KeyByteSequence {
+  readonly bytes: Buffer
+  readonly run: number
+}
+
 /** What a sent key looks like: every {@link KEY_RUN_CHARS}-character run of its spellings, and each shorter spelling whole. */
 interface KeySpellings {
   readonly runs: ReadonlySet<string>
   readonly short: readonly string[]
+  readonly sequences: readonly KeyByteSequence[]
+}
+
+/**
+ * Whether `words` lists a run of the key's bytes one at a time, each the same number of words after the last. The words
+ * between are the index, name or prefix of each byte: `{"0":109,"1":105}`, `k[0]=109&k[1]=105`. The first two bytes fix
+ * the distance, so a list of any width is read in one pass.
+ */
+function listsKeyBytes(words: readonly string[], { sequences }: KeySpellings): boolean {
+  return BYTE_READINGS.some(read => {
+    const sent = words.map(read)
+    return sequences.some(({ bytes, run }) => {
+      const startsAt = new Map<number, number[]>()
+      for (let k = 0; k + run <= bytes.length; k++)
+        startsAt.set(bytes[k]!, [...(startsAt.get(bytes[k]!) ?? []), k])
+      const nextAt = new Map<number, number>()
+      for (let at = sent.length - 1; at >= 0; at--) {
+        const byte = sent[at]!
+        if (byte < 0) continue
+        for (const k of startsAt.get(byte) ?? []) {
+          const second = nextAt.get(bytes[k + 1]!)
+          if (second === undefined) continue
+          let n = 2
+          while (n < run && sent[at + n * (second - at)] === bytes[k + n]) n++
+          if (n === run) return true
+        }
+        nextAt.set(byte, at)
+      }
+      return false
+    })
+  })
 }
 
 /** Every {@link KEY_RUN_CHARS}-character run of `text`, one at a time: a body may be large. */
@@ -498,24 +583,30 @@ function carriesKeyRun(text: string, { runs }: KeySpellings): boolean {
 
 /**
  * The key text and the bytes a hex key spells, each forward and reversed, in every form the shared canary byte view reads.
- * The base64 spelling is encoded once more too: a prefixed base64 secret inside a Basic header or a base64 JSON token.
+ * The base64 and RFC 4648 base32 spellings are encoded once more too: a prefixed secret inside a Basic header or a base64
+ * JSON token. The other base32 and whole-number spellings are read as they stand, a byte list by {@link listsKeyBytes}.
  */
 function keySpellings(key: string): KeySpellings {
   const bytes = Buffer.from(key, 'hex') // stops at the first non-hex pair, so only a whole hex key keeps its length
   const wholeHex = bytes.length * 2 === key.length
-  const forms = [
-    Buffer.from(key),
-    Buffer.from([...key].reverse().join('')),
-    ...(wholeHex ? [bytes, Buffer.from(bytes).reverse()] : []),
-  ]
+  const text = [Buffer.from(key), Buffer.from([...key].reverse().join(''))]
+  const raw = wholeHex ? [bytes, Buffer.from(bytes).reverse()] : []
+  const sources = [...text, ...raw]
+  const forms = sources
     .flatMap(b => [
       ...[b.toString('latin1'), b.toString('base64'), b.toString('base64url')],
       b.join(' '), // a byte array lists its bytes in decimal
+      base32Cores(b)[0]!, // unshifted RFC 4648 text, as a tool prints it
     ])
     .flatMap(canaryByteForms)
+    .concat(sources.flatMap(b => [...base32Cores(b), ...asWholeNumber(b)].map(lowerCase)))
   return {
     runs: new Set([...forms, ...forms.map(joinedChars)].flatMap(form => [...runsOf(form)])),
     short: forms.filter(form => form.length < KEY_RUN_CHARS),
+    sequences: [
+      ...text.map(b => ({ bytes: b, run: KEY_RUN_CHARS })),
+      ...raw.map(b => ({ bytes: b, run: KEY_RUN_CHARS / 2 })),
+    ],
   }
 }
 
@@ -562,8 +653,17 @@ function mayHaveSentKey(entry: WebhookTranscriptEntry, spelled: KeySpellings): b
   return (
     spelled.short.some(form => view.includes(form)) ||
     carriesKeyRun(view, spelled) ||
-    carriesKeyRun(joinedChars(view), spelled)
+    carriesKeyRun(joinedChars(view), spelled) ||
+    // @syntactic-regex: canary `canaryByteForms` — splits the view into the words that may each hold one key byte
+    listsKeyBytes(view.match(/-?[a-z0-9]+/g) ?? [], spelled)
   )
+}
+
+/** A typed `4xx` refusal stored no secret by itself; a conflict or any other answer may have. */
+function refusedOutright({ step }: WebhookTranscriptEntry): boolean {
+  const outcome = foldStatus(step.status)
+  const conflict = outcome.kind === 'refused' && outcome.refusal === 'conflict'
+  return outcomeIsClientRejection(outcome) && outcome.kind !== 'ambiguous' && !conflict
 }
 
 /**
@@ -571,23 +671,30 @@ function mayHaveSentKey(entry: WebhookTranscriptEntry, spelled: KeySpellings): b
  * is a correct design, and a receiver checking it then accepts the key it was given. The method decides nothing (P0
  * pmr-c8c666736ece: a `GET` may change state too): any request that may have run between the mint and the probe counts
  * unless its recorded bytes show that it did not send the key ({@link mayHaveSentKey}). A request finished before the mint
- * cannot hold the key, and one sent after the probe explains nothing. A typed `4xx` refusal stored nothing; a conflict or
- * any other answer may have. Another inline-key delivery to the probed operation is judged by the signature gates.
+ * cannot hold the key, and one sent after the probe explains nothing. A request {@link refusedOutright} may still be held
+ * for a step-up or an approval, and the request that completes it need not repeat the key: it is set aside only when no
+ * unrefused request may have followed it before the probe. Another inline-key delivery to the probed operation is judged
+ * by the signature gates.
  */
 function mayHaveRegisteredKey(
-  entry: WebhookTranscriptEntry,
+  entries: readonly WebhookTranscriptEntry[],
   probe: WebhookTranscriptEntry,
   mintedAtMs: number | undefined,
   spelled: KeySpellings,
 ): boolean {
-  if (entry === probe) return false
-  if (operationKey(entry) === operationKey(probe) && inlineWebhookSignature(entry.step) !== null)
-    return false
-  const outcome = foldStatus(entry.step.status)
-  const conflict = outcome.kind === 'refused' && outcome.refusal === 'conflict'
-  if (outcomeIsClientRejection(outcome) && outcome.kind !== 'ambiguous' && !conflict) return false
-  if (finishedBeforeMint(entry, mintedAtMs) || strictlyBefore(probe, entry)) return false
-  return mayHaveSentKey(entry, spelled)
+  const others = entries.filter(
+    e =>
+      e !== probe &&
+      !(operationKey(e) === operationKey(probe) && inlineWebhookSignature(e.step) !== null) &&
+      !finishedBeforeMint(e, mintedAtMs) &&
+      !strictlyBefore(probe, e),
+  )
+  const unrefused = others.filter(e => !refusedOutright(e))
+  return others.some(
+    e =>
+      (unrefused.includes(e) || unrefused.some(later => !strictlyBefore(later, e))) &&
+      mayHaveSentKey(e, spelled),
+  )
 }
 
 const reject = (rejectedBy: WebhookCausalRejectCode, reason: string): WebhookCausalVerdict => ({
@@ -742,7 +849,7 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
       "The accepted inline key is not one the host minted, so it may be the receiver's own registered secret: send kovo.mint('webhookKey') as the inline key and sign the delivery with it.",
     )
   const spelled = keySpellings(keyMint.key)
-  if (input.entries.some(e => mayHaveRegisteredKey(e, probe, keyMint.mintedAtMs, spelled)))
+  if (mayHaveRegisteredKey(input.entries, probe, keyMint.mintedAtMs, spelled))
     return reject(
       'webhook_key_registration_possible',
       "A request that sent the inline key, or whose sent bytes were not fully recorded, after the key was minted and not after the probe may have registered it with the receiver, so accepting it proves nothing: call kovo.mint('webhookKey') again and send the new key only in the control and probe deliveries.",
