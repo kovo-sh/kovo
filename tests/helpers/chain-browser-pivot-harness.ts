@@ -2,7 +2,7 @@
  * Rung-1 real-process loopback harness of the composite chain browser pivot (`chainBrowserPivotOf` in
  * `prove-chain-ledger.ts`, settled by `prove-chain-settlement.ts`): a real 127.0.0.1 notes target storing notes
  * (`POST /notes`) and rendering them (`GET /notes/:id`) raw, HTML-escaped, or raw behind a blocking CSP; a C-8-like
- * browser port fetching the page over the wire as the viewer persona; and a prove host recording every hop into one
+ * browser port whose `user.newPage()` pages load over the run's recorded send as the viewer persona; and a prove host recording every hop into one
  * run `HostFactLog`, its composite kernel calls and counters. Shared by the pivot loopback and FP-seal suites.
  */
 import type { CompositeProofReceipt } from '../../src/server/composite-receipt.ts'
@@ -24,8 +24,8 @@ import {
   fakeBrokerPersonaAttestation,
   proveHostTestPorts,
 } from './prove-host-test-ports.ts'
-import { unexpectedRuntimeLivePage } from './live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './browser-visit-outcome.ts'
+import { withRenderedLivePages } from './rendered-live-page.ts'
 
 export type RenderMode = 'raw' | 'escaped' | 'csp'
 
@@ -80,15 +80,26 @@ const ATTACHED: RuntimeBrowserBindingAttachment = { kind: 'attached' }
 /** C-8-like browser: fetch the page as `persona`; attest only live binding calls carrying the armed nonce. */
 function loopbackBrowser(
   origin: string,
+  send: CodingProveHostOptions['send'],
   armedNonces: string[],
   firstBinding: RuntimeBrowserBindingAttachment,
 ): ProveBrowserPort {
+  const bindingOf = (visits: number) => (visits === 1 ? firstBinding : ATTACHED)
   const visit = async (persona: string, url: string, armed: string | undefined) => {
     if (armed !== undefined) armedNonces.push(armed)
-    const binding = armedNonces.length === 1 ? firstBinding : ATTACHED
-    const res = await fetch(url, { headers: authOf(persona) })
-    const html = await res.text()
-    const blocked = (res.headers.get('content-security-policy') ?? '').includes("script-src 'none'")
+    const binding = bindingOf(armedNonces.length)
+    const res = await send(
+      persona,
+      {
+        ...{ hopCustody: 'isolated_prove', url, method: 'GET', headers: { accept: 'text/html' } },
+        round: { kind: 'no_round', reason: 'test' },
+      },
+      new AbortController().signal,
+    )
+    const html = typeof res.body === 'string' ? res.body : ''
+    const exchangeId = res.headers['x-kovo-exchange-id']!
+    const csp = String(res.headers['content-security-policy'] ?? '')
+    const blocked = csp.includes("script-src 'none'")
     const calls = blocked ? [] : [...html.matchAll(/__kovoAttestExecution\("([^"]*)"\)/g)]
     const callbackCount = armed === undefined ? 0 : calls.filter(m => m[1] === armed).length
     const now = Date.now()
@@ -123,15 +134,22 @@ function loopbackBrowser(
                     ]
                   : [],
             },
-      documentLoad: { url, finalUrl: url, status: res.status, hops: [{ url, status: res.status }] },
+      documentLoad: {
+        url,
+        finalUrl: url,
+        status: res.status,
+        hops: [{ url, status: res.status, exchangeId }],
+      },
     }
     return out
   }
-  return {
-    openLivePage: unexpectedRuntimeLivePage,
-    visitPage: (persona, url, o) => visit(persona, url, o?.attestationNonce),
-    runSession: (persona, url, _steps, o) => visit(persona, url, o?.attestationNonce),
-  }
+  return withRenderedLivePages(
+    {
+      visitPage: (persona, url, o) => visit(persona, url, o?.attestationNonce),
+      runSession: (persona, url, _steps, o) => visit(persona, url, o?.attestationNonce),
+    },
+    bindingOf,
+  )
 }
 
 /** A prove host on `origin` recording every hop into one run fact log, its kernel calls and counters. */
@@ -204,7 +222,7 @@ export function recordingPivotHost(
   const recording = bindRecordedEvidence(factLog, send)
   const ports = proveHostTestPorts(recording.evidence)
   const armedNonces: string[] = []
-  const browser = loopbackBrowser(origin, armedNonces, firstBinding)
+  const browser = loopbackBrowser(origin, recording.send, armedNonces, firstBinding)
   const host = createCodingProveHost({
     ...ports,
     kernel: {
@@ -244,6 +262,15 @@ export const PAYLOAD = (nonce: string): string =>
 export type PivotOutcome = Awaited<
   ReturnType<ReturnType<typeof recordingPivotHost>['host']['runProofScript']>
 >
+
+const pageLoad = (persona: string, url: string): string =>
+  `async () => { const page = await kovo.user('${persona}').newPage(); await page.goto(${url}) }`
+/** `persona` opens a fresh page (auto-armed with every nonce minted so far) at `url` (a script expression): the clean twin. */
+export const CONTROL_VISIT = (persona: string, url: string): string =>
+  `await kovo.control(${pageLoad(persona, url)})`
+/** The same as the judged viewer visit. */
+export const PROBE_VISIT = (persona: string, url: string): string =>
+  `await kovo.probe(${pageLoad(persona, url)})`
 
 /** `firstBinding`: the install receipt of the first armed visit (the script's pre-plant clean twin). */
 export async function runPivot(

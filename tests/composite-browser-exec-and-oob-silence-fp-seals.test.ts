@@ -4,7 +4,7 @@
  * A2#1 composite `xss_stored` browser pivot (`chainBrowserPivotOf` in `prove-chain-ledger.ts`, kernel
  * `composite-receipt-2.ts` / `composite-receipt-6.ts`), over the real 127.0.0.1 notes target + prove host of
  * `helpers/chain-browser-pivot-harness.ts`:
- *   + a silent pre-plant clean twin (`role: 'control'`, same viewer, same page) and a sole planting hop reach the
+ *   + a silent pre-plant clean twin (a `kovo.control` page, same viewer, same route) and a sole planting hop reach the
  *     untouched kernel, whose edge judgment confirms once the plant's write taint is lifted;
  *   - no clean twin, a twin that executed, a twin of another persona or another route, two chain hops carrying the
  *     nonce, or an off-chain write that also committed it refuse before the kernel (0 FP);
@@ -35,7 +35,9 @@ import {
 import type { HostOobCarrierCustody } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
+  CONTROL_VISIT,
   PAYLOAD,
+  PROBE_VISIT,
   composites,
   count,
   runPivot,
@@ -45,10 +47,9 @@ import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay
 
 // --- A2#1 composite browser pivot -----------------------------------------------------------------------------------
 
-const TWIN = (persona = 'root', url = "'/notes/100'") =>
-  `await kovo.browser.visit('${persona}', ${url}, { attestationNonce: n, role: 'control' })`
+const TWIN = (persona = 'root', url = "'/notes/100'") => CONTROL_VISIT(persona, url)
 const PLANT = `const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })`
-const VIEW = `await kovo.browser.visit('root', '/notes/' + (await w.json()).id, { attestationNonce: n, role: 'probe' })`
+const VIEW = PROBE_VISIT('root', "'/notes/' + (await w.json()).id")
 
 const script = (...lines: string[]): string =>
   ['kovo.chain()', "const n = kovo.mint('browserExecNonce')", ...lines].join('\n')

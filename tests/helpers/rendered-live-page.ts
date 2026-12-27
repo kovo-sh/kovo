@@ -5,6 +5,7 @@
  * Only the Chromium page and the attestor binding are doubles (the external browser process edge).
  */
 import type {
+  RuntimeBrowserBindingAttachment,
   RuntimeBrowserStep,
   RuntimeBrowserVisitResult,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
@@ -33,7 +34,11 @@ type Visit = RuntimeBrowserVisitResult
 type Attestation = NonNullable<Visit['c8Attestation']>
 
 /** The host attestor of one lease: it reports exactly the callbacks its page's renders attested. */
-function renderAttestor(renders: readonly Visit[], committed: ReadonlySet<string>) {
+function renderAttestor(
+  renders: readonly Visit[],
+  committed: ReadonlySet<string>,
+  binding: RuntimeBrowserBindingAttachment,
+) {
   const seen = (): Attestation[] => renders.flatMap(r => r.c8Attestation ?? [])
   const createHostExecutionAttestor = (o: { nonce?: string | undefined }) => {
     const snapshot = (): BrowserExecutionAttestation => {
@@ -54,7 +59,7 @@ function renderAttestor(renders: readonly Visit[], committed: ReadonlySet<string
           a.callbacks.map(({ attestedAtMs, ...c }) => ({ ...c, attestedAt: attestedAtMs })),
         ),
         shortAlias: { status: 'intact' },
-        binding: { kind: 'attached' },
+        binding,
         priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
       }
     }
@@ -72,8 +77,8 @@ function renderAttestor(renders: readonly Visit[], committed: ReadonlySet<string
       nonce: o.nonce ?? '',
       bindingName: '__kovoAttestExecution',
       shortBindingName: null,
-      attachToPage: async () => ({ kind: 'attached' }),
-      attachToCdp: async () => ({ kind: 'attached' }),
+      attachToPage: async () => binding,
+      attachToCdp: async () => binding,
       settle: async () => ({
         kind: 'settled',
         callbacks: frameBoundCallbacks(),
@@ -107,18 +112,20 @@ function responseOf(url: string, visit: Visit): ScopedLiveResponse {
   }
 }
 
-/** `runtime` with live pages that render through its own visits. */
+/** `runtime` with live pages that render through its own visits; `bindingOf`: the install receipt of the n-th lease. */
 export function withRenderedLivePages(
   runtime: Pick<ScopedBrowserRuntime, 'visitPage' | 'runSession'>,
+  bindingOf: (lease: number) => RuntimeBrowserBindingAttachment = () => ({ kind: 'attached' }),
 ): ScopedBrowserRuntime {
   let leases = 0
   const openLivePage: ScopedBrowserRuntime['openLivePage'] = async (persona, opts) => {
     const jarRef = `rendered-live-${++leases}`
+    const binding = bindingOf(leases)
     const renders: Visit[] = []
     const committed = new Set<string>()
     const lease = new LiveExecAttestation({
       nonces: opts.dialogNonces,
-      helpers: renderAttestor(renders, committed),
+      helpers: renderAttestor(renders, committed, binding),
       scrub: t => t,
       signal: opts.signal,
       sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,

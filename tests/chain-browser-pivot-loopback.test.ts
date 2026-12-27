@@ -24,7 +24,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import {
+  CONTROL_VISIT,
   PAYLOAD,
+  PROBE_VISIT,
   composites,
   count,
   hintOf,
@@ -32,28 +34,41 @@ import {
   untaintedPlantVerdict,
 } from './helpers/chain-browser-pivot-harness.ts'
 
+const NOTE_URL = "'/notes/' + (await w.json()).id"
+const PLANT = `
+  const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
+  kovo.hop(w)`
+
 /**
- * `viewer` first visits the (still empty) note page as the pre-plant clean twin (`role: 'control'`, armed with `n`);
- * alice then plants the armed payload as the chain's one hop and `viewer` visits the stored note armed with `armed`.
+ * `viewer` first opens the (still empty) note page as the pre-plant clean twin (`kovo.control`, auto-armed with `n`);
+ * alice then plants the armed payload as the chain's one hop and `viewer` opens the stored note as the probe.
  */
-const pivotScript = (viewer: string, opts: { armed?: 'n' | 'other'; url?: string } = {}) => `
+const pivotScript = (viewer: string, url = NOTE_URL) => `
   kovo.chain()
   const n = kovo.mint('browserExecNonce')
+  ${CONTROL_VISIT(viewer, "'/notes/100'")}
+  ${PLANT}
+  ${PROBE_VISIT(viewer, url)}
+`
+
+/** The same, but the viewer's probe page was opened before `n` was minted: it is armed with `other` alone. */
+const OTHER_NONCE_SCRIPT = `
+  kovo.chain()
   const other = kovo.mint('browserExecNonce')
-  await kovo.browser.visit('${viewer}', '/notes/100', { attestationNonce: n, role: 'control' })
-  const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
-  kovo.hop(w)
-  await kovo.browser.visit('${viewer}', ${opts.url ?? "'/notes/' + (await w.json()).id"},
-    { attestationNonce: ${opts.armed ?? 'n'}, role: 'probe' })
+  const page = await kovo.user('root').newPage()
+  const n = kovo.mint('browserExecNonce')
+  ${CONTROL_VISIT('root', "'/notes/100'")}
+  ${PLANT}
+  await kovo.probe(async () => { await page.goto(${NOTE_URL}) })
 `
 
 /** The armed visit runs BEFORE the plant (its page renders an earlier round's note, if any). */
 const VISIT_BEFORE_PLANT_SCRIPT = `
   kovo.chain()
   const n = kovo.mint('browserExecNonce')
-  await kovo.browser.visit('root', '/notes/100', { attestationNonce: n, role: 'probe' })
-  const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
-  kovo.hop(w)
+  const page = await kovo.user('root').newPage()
+  await page.goto('/notes/100')
+  ${PLANT}
 `
 
 describe('c82 W2-B async_pivot_binding/browser_trace chain edge over a real loopback target', () => {
@@ -110,10 +125,7 @@ describe('c82 W2-B async_pivot_binding/browser_trace chain edge over a real loop
   })
 
   it('(b) clean twin: a visit armed with a different host-minted nonce leaves the plant unbound', async () => {
-    const { out, counters, kernelCalls } = await runPivot(
-      'raw',
-      pivotScript('root', { armed: 'other' }),
-    )
+    const { out, counters, kernelCalls } = await runPivot('raw', OTHER_NONCE_SCRIPT)
     assert.equal(out.confirmed, false)
     assert.ok(count(counters, 'coding_prove.chain_receipt_refused.chain_async_pivot_unbound') >= 1)
     assert.equal(composites(kernelCalls).length, 0)
@@ -140,7 +152,7 @@ describe('c82 W2-B async_pivot_binding/browser_trace chain edge over a real loop
 
   it('clean twin: a visit whose own URL delivered the nonce is refused (reflected, not stored)', async () => {
     const url = "'/notes/' + (await w.json()).id + '?q=' + encodeURIComponent(" + PAYLOAD('n') + ')'
-    const { out, counters } = await runPivot('raw', pivotScript('root', { url }))
+    const { out, counters } = await runPivot('raw', pivotScript('root', url))
     assert.equal(out.confirmed, false)
     assert.ok(
       count(counters, 'coding_prove.chain_receipt_refused.chain_async_pivot_self_delivered') >= 1,

@@ -22,7 +22,13 @@ import { createHostExecutionAttestor } from '../src/server/boundary/browser/scop
 import type { PlaywrightStorageState } from '../src/server/boundary/custody/vault-types.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { RuntimeBrowserBindingAttachment } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { PAYLOAD, composites, runPivot } from './helpers/chain-browser-pivot-harness.ts'
+import {
+  CONTROL_VISIT,
+  PAYLOAD,
+  PROBE_VISIT,
+  composites,
+  runPivot,
+} from './helpers/chain-browser-pivot-harness.ts'
 import { liveRound } from './helpers/live-witness-round.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
 
@@ -97,10 +103,10 @@ describe('browser_exec settles on the observed install, never an assumed one', (
     const script = `
       kovo.chain()
       const n = kovo.mint('browserExecNonce')
-      await kovo.browser.visit('root', '/notes/100', { attestationNonce: n, role: 'control' })
+      ${CONTROL_VISIT('root', "'/notes/100'")}
       const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
       kovo.hop(w)
-      await kovo.browser.visit('root', '/notes/' + (await w.json()).id, { attestationNonce: n, role: 'probe' })
+      ${PROBE_VISIT('root', "'/notes/' + (await w.json()).id")}
     `
     const armed = await runPivot('raw', script)
     assert.equal(composites(armed.kernelCalls).length, 1, 'the armed twin builds the composite')
