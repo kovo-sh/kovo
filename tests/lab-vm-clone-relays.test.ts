@@ -134,7 +134,20 @@ async function openPair(t: TestContext) {
   }
   const a = await open('f1')
   const b = await open('f2')
-  return { scope, a, b, open, events, canary, extHost, extServices, endpoints, sinkhole, dir, socketBaseDir }
+  return {
+    scope,
+    a,
+    b,
+    open,
+    events,
+    canary,
+    extHost,
+    extServices,
+    endpoints,
+    sinkhole,
+    dir,
+    socketBaseDir,
+  }
 }
 
 function socketOf(relays: VmCloneRelays, service: keyof typeof VM_GUEST_RELAY_PORTS): string {

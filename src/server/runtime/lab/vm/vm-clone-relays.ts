@@ -67,16 +67,18 @@ export interface CloneRelaySources {
 }
 
 /** Bind every host stream the run has for one clone; a failure leaves nothing listening and no directory behind. */
-export async function openCloneRelays(input: CloneRelaySources & {
-  readonly runId: string
-  readonly forkId: string
-  /** A short directory outside {@link overlayDir} (`$XDG_RUNTIME_DIR` on most hosts). */
-  readonly socketBaseDir: string
-  /** The clone's disk-backed directory. */
-  readonly overlayDir: string
-  readonly env: ConfigEnv
-  readonly emit: (kind: string, message: string, detail: Record<string, unknown>) => void
-}): Promise<VmCloneRelays> {
+export async function openCloneRelays(
+  input: CloneRelaySources & {
+    readonly runId: string
+    readonly forkId: string
+    /** A short directory outside {@link overlayDir} (`$XDG_RUNTIME_DIR` on most hosts). */
+    readonly socketBaseDir: string
+    /** The clone's disk-backed directory. */
+    readonly overlayDir: string
+    readonly env: ConfigEnv
+    readonly emit: (kind: string, message: string, detail: Record<string, unknown>) => void
+  },
+): Promise<VmCloneRelays> {
   const { emit } = input
   const clone = vmCloneListener(input.runId, input.forkId)
   assertVmHostPath(input.socketBaseDir, 'clone socket base')

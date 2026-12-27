@@ -41,7 +41,7 @@ const RUN_SUITE = [
   '}',
   'suite="$1"; shift',
   `docker info >/dev/null 2>&1 || { echo "no Docker daemon on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
-  "if grep -q '^ \\* @landing-requires-kvm$' \"$suite\"; then",
+  'if grep -q \'^ \\* @landing-requires-kvm$\' "$suite"; then',
   `  { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || { echo "no usable /dev/kvm on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   '  export KOVO_REQUIRE_KVM_TESTS=1',
   'fi',

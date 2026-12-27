@@ -27,10 +27,7 @@ import {
   labForkDbSnapshots,
   runForkUniverseBinding,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
-import {
-  eligibleOn,
-  hostForkSnapshots,
-} from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import { eligibleOn, hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { ForkPgResolverPlan } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import type { PgForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
@@ -452,7 +449,10 @@ describe('the eligibility of a run on this host', () => {
   const sinkhole = parseLabBridgeIpv4('10.220.0.14')
   const sinkholeIp = sinkhole.kind === 'admitted' ? sinkhole.ip : assert.fail(sinkhole.kind)
   const emit = (): void => undefined
-  const fork_sinkhole = { kind: 'fork_sinkhole', spec: { emit } as unknown as SinkholeSpec } as const
+  const fork_sinkhole = {
+    kind: 'fork_sinkhole',
+    spec: { emit } as unknown as SinkholeSpec,
+  } as const
   const peer = { container: 'c'.repeat(64), name: 'app-a-relay', aliases: ['relay'] }
   const admitting = (...attestedBy: readonly PgForkBridgePeer['attestedBy'][]) => ({
     admit: async () => ({
@@ -514,7 +514,12 @@ describe('the eligibility of a run on this host', () => {
     t.after(() => rmSync(home, { recursive: true, force: true }))
     const captured = published(t, 'lab.fork.vm_template_captured')
     const why = published(t, 'lab.fork.snapshot_cold_docker_only')
-    const lab = await attachedSqliteLab(t, RUN, sequentialApp(), hostForkSnapshots(home)(NO_RUN_RELAYS))
+    const lab = await attachedSqliteLab(
+      t,
+      RUN,
+      sequentialApp(),
+      hostForkSnapshots(home)(NO_RUN_RELAYS),
+    )
     const out = await lab.port.fork(signal(), FRESH_STATE)
     assert.equal(out.kind === 'forked' && out.fork.entropy.kind, 'independent_boot')
     assert.match(String(why[0]?.detail), /^(?:guest_image_missing|cpu_unsupported)/)

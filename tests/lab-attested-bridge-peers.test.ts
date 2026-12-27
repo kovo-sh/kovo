@@ -221,7 +221,14 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
   const admission = await stack.admit(new Set([id]))
   assert.deepEqual(admission, {
     kind: 'admitted',
-    peers: [{ container: id, name: SIDECAR.container, aliases: ['mailer'], attestedBy: 'sensors_descriptor' }],
+    peers: [
+      {
+        container: id,
+        name: SIDECAR.container,
+        aliases: ['mailer'],
+        attestedBy: 'sensors_descriptor',
+      },
+    ],
   })
   if (admission.kind !== 'admitted') return
   const ledger: ForkLedger = { runId: RUN_ID, created: [] }

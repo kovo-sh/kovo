@@ -300,7 +300,11 @@ describe('preflight-node-capabilities.ts', () => {
     const { snapshotHost } = required.report.checks
     assert.deepEqual([snapshotHost.status, snapshotHost.code], ['fail', 'SNAPSHOT_HOST_REQUIRED'])
     assert.ok(required.report.codes.includes('SNAPSHOT_HOST_REQUIRED'))
-    assert.equal(snapshotHost.detail, advisory.checks.snapshotHost.detail, 'and says what is missing')
+    assert.equal(
+      snapshotHost.detail,
+      advisory.checks.snapshotHost.detail,
+      'and says what is missing',
+    )
   })
 
   test('usage errors exit 2', () => {

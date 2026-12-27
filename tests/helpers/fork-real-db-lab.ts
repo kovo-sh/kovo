@@ -34,7 +34,13 @@ import type { LabContainerRunArgsInput } from '../../src/server/runtime/lab/lab-
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { FRESH_STATE, hostBootedForks } from './fork-db-ports.ts'
-import { NO_RUN_RELAYS, REQUIRE_KVM, VM_CACHE, provisionedCloningHost, published } from './vm-host-artifacts.ts'
+import {
+  NO_RUN_RELAYS,
+  REQUIRE_KVM,
+  VM_CACHE,
+  provisionedCloningHost,
+  published,
+} from './vm-host-artifacts.ts'
 
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 const ROUND_TWO = { kind: 'independent_boot', why: 'round_two' } as const
@@ -253,7 +259,12 @@ async function assertForksIsolated(
 export function registerForkIsolationSuite(flavor: DbFlavor): void {
   const skip = REQUIRE_DOCKER ? false : 'KOVO_REQUIRE_DOCKER_TESTS is not set'
   test(`${flavor.image}: container boots of one S_0 are isolated, and start no VM`, { skip }, t =>
-    assertForksIsolated(t, flavor, hostForkSnapshots(join(VM_CACHE, 'absent'))(NO_RUN_RELAYS), 'independent_boot'),
+    assertForksIsolated(
+      t,
+      flavor,
+      hostForkSnapshots(join(VM_CACHE, 'absent'))(NO_RUN_RELAYS),
+      'independent_boot',
+    ),
   )
   test(`${flavor.image}: VM clones hold exactly what a container boot holds`, { skip }, async t => {
     if (REQUIRE_KVM) await provisionedCloningHost(t.signal)

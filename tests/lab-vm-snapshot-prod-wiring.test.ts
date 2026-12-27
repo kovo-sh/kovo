@@ -108,7 +108,8 @@ http.server.ThreadingHTTPServer(("0.0.0.0", 3000), App).serve_forever()
 /** A read-only volume no container writes: the engine fills it with what the image ships there. */
 const SHARED_DIR = '/srv/keys'
 const APP_USER = '1000:1000'
-const NOTES = 'CREATE TABLE notes (id INT PRIMARY KEY, body VARCHAR(9)); INSERT INTO notes VALUES (1, 1)'
+const NOTES =
+  'CREATE TABLE notes (id INT PRIMARY KEY, body VARCHAR(9)); INSERT INTO notes VALUES (1, 1)'
 
 const web = {
   ...{ user: APP_USER, expose: ['3000'], mem_limit: '256m' },
@@ -328,6 +329,9 @@ for (const engine of ['postgres', 'mysql', 'sqlite'] as const)
       ])
         assert.equal((await exec('docker', [...listing, ...ours])).stdout, '', listing.join(' '))
       assert.equal(readLabRunRecord(stateDir, runId), null)
-      assert.deepEqual(readdirSync(stateDir).filter(name => name.startsWith('kovo-lab-vm-')), [])
+      assert.deepEqual(
+        readdirSync(stateDir).filter(name => name.startsWith('kovo-lab-vm-')),
+        [],
+      )
     },
   )

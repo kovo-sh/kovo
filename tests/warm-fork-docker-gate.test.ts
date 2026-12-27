@@ -319,7 +319,10 @@ test('the pool runner requires KVM of a suite tagged for it, and a node without 
   })()
   const suite = 'tests/guest-docker.test.ts'
   git('checkout', '-q', '--detach', base)
-  put(join(repo, suite), '/**\n * @landing-docker-images postgres:16-alpine\n * @landing-requires-kvm\n */\n')
+  put(
+    join(repo, suite),
+    '/**\n * @landing-docker-images postgres:16-alpine\n * @landing-requires-kvm\n */\n',
+  )
   git('add', '-A')
   git('commit', '-qm', 'a suite that boots guests')
   writeFileSync(calls, '')
