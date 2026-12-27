@@ -27,6 +27,8 @@ const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet.mts')
 const CASE = 'csv-export-cross-tenant'
 const SCRATCH = mkdtempSync(join(tmpdir(), 'gauntlet-multiworker-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
+// Stubbed live runs never mark this node busy for the real merge scheduler.
+process.env.KOVO_NODE_LOCKS_DIR = join(SCRATCH, 'node-locks')
 const scratchDir = (): string => mkdtempSync(join(SCRATCH, 'd-'))
 
 /** Records its argv, then writes the summary + SARIF a scan would (vulnerable: one planted confirmation). */

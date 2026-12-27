@@ -34,6 +34,8 @@ const ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet.mts')
 const SCRATCH = mkdtempSync(join(tmpdir(), 'flash-gauntlet-misses-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
+// Stubbed live runs never mark this node busy for the real merge scheduler.
+process.env.KOVO_NODE_LOCKS_DIR = join(SCRATCH, 'node-locks')
 
 /** What the stub scan does with each case's vulnerable cell; every clean twin concludes silent. */
 const SILENT = 'csv-export-cross-tenant'

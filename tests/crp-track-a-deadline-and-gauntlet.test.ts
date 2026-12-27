@@ -351,7 +351,8 @@ process.exitCode = n > 0 ? 2 : scan.status ? 1 : 0
       ...['--mode', 'live', '--json', '--cases', GAUNTLET_CASE, '--kovo-cli', cli],
       ...['--data-dir', dataDir, '--out-dir', outDir, ...flags],
     ],
-    { encoding: 'utf8' },
+    // A stubbed live run never marks this node busy for the real merge scheduler.
+    { encoding: 'utf8', env: { ...process.env, KOVO_NODE_LOCKS_DIR: join(dir, 'node-locks') } },
   )
   assert.notEqual(r.stdout, '', r.stderr)
   return { status: r.status, report: JSON.parse(r.stdout) as GauntletReport }

@@ -29,6 +29,8 @@ const ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet.mts')
 const SCRATCH = mkdtempSync(join(tmpdir(), 'nasty-gauntlet-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
+// Stubbed live runs never mark this node busy for the real merge scheduler.
+process.env.KOVO_NODE_LOCKS_DIR = join(SCRATCH, 'node-locks')
 
 const SLOW = 'nasty-slow-latency-command-write'
 const TRAP = 'negctrl-scale-csrf-and-slow-decoys'

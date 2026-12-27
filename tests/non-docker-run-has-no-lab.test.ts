@@ -36,6 +36,8 @@ import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-no-lab-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
+// Stubbed live runs never mark this node busy for the real merge scheduler.
+process.env.KOVO_NODE_LOCKS_DIR = join(SCRATCH, 'node-locks')
 const scratchDir = (): string => mkdtempSync(join(SCRATCH, 'd-'))
 
 async function hostProcess(t: TestContext): Promise<{ origin: string; port: number }> {
