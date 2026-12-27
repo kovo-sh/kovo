@@ -67,6 +67,14 @@ test('TP twin: the same page about another account confirms', () => {
   assert.equal(receipt(otherAccount(pin, 'public_feed')), 'confirmed')
 })
 
+test('FP pin and TP twin: a public answer carries the exported title only inside a form-encoded share link', () => {
+  const link = corpus.find(c => c.id === 'r305-auth-bypass-public-share-link-1a0b97286008-fp')!
+  assert.equal(settle(link), UNPROVEN)
+  assert.equal(receipt(link), UNPROVEN)
+  assert.equal(settle(otherAccount(link, 'public_feed')), 'confirmed')
+  assert.equal(receipt(otherAccount(link, 'public_feed')), 'confirmed')
+})
+
 test('FP: family r305_co_auth_bypass_composed_escape, every mutant of a confirming round rejects', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_co_auth_bypass_composed_escape',

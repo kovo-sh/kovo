@@ -28,6 +28,7 @@ export const PUBLIC_VALUE = 'Terms "R&D" acct-7f3a91c2'
 const html = (t: string): string => t.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
 const json = (t: string): string => JSON.stringify({ text: t })
 const csv = (t: string): string => `id,text\n17,"${t.replaceAll('"', '""')}"\n`
+const script = (t: string): string => t.replaceAll('"', '\\x22').replaceAll('&', '\\x26')
 const [JSON_TYPE, HTML_TYPE, CSV_TYPE] = ['application/json', 'text/html', 'text/csv']
 const PAGES = {
   html_in_json: { type: JSON_TYPE, wrap: t => json(html(t)) },
@@ -37,6 +38,9 @@ const PAGES = {
   html_in_html: { type: HTML_TYPE, wrap: t => `<p>${html(html(t))}</p>` },
   json_in_csv: { type: CSV_TYPE, wrap: t => csv(json(t)) },
   csv_in_json: { type: JSON_TYPE, wrap: t => json(csv(t)) },
+  link_in_html: { type: HTML_TYPE, wrap: t => `<a href="/s?t=${encodeURIComponent(t)}">x</a>` },
+  form_link_in_json: { type: JSON_TYPE, wrap: t => json(`/s?${new URLSearchParams({ t })}`) },
+  script_in_html: { type: HTML_TYPE, wrap: t => `<script>t='${script(t)}'</script>` },
   html_in_json_in_html: { type: HTML_TYPE, wrap: t => `<p>${html(json(html(t)))}</p>` },
 } as const satisfies Record<string, { type: string; wrap: (text: string) => string }>
 type V = keyof typeof PAGES
