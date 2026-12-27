@@ -66,19 +66,22 @@ function diffRound() {
     record: () => {},
     crossSite: { kind: 'none' },
   }
-  /** One differential on the engine `kovo.probe` runs on (`runDiffArms`). */
+  /** One differential on the engine `kovo.probe` runs on (`runDiffArms`); each later arm takes the setup's value. */
+  type Arm = (...args: never[]) => unknown
   const diff = (arms: {
     readonly setup?: DiffArmCallbacks['setup']
-    readonly observe?: ScriptCallback
-    readonly control?: ScriptCallback
-    readonly probe: ScriptCallback
+    readonly observe?: Arm
+    readonly control?: Arm
+    readonly probe: Arm
   }) =>
     runDiffArms(deps, newRoundPhaseLedger(), {
       setup: arms.setup ?? null,
-      control: arms.control ?? null,
+      control: (arms.control as ScriptCallback | undefined) ?? null,
       readbacks:
-        arms.observe === undefined ? NO_READBACKS : { kind: 'observe', observe: arms.observe },
-      probe: arms.probe,
+        arms.observe === undefined
+          ? NO_READBACKS
+          : { kind: 'observe', observe: arms.observe as ScriptCallback },
+      probe: arms.probe as ScriptCallback,
       browserReceipt: () => NO_BROWSER_RECEIPT,
     })
   return { diff, send, log, bound }
