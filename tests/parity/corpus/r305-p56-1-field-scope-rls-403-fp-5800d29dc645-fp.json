@@ -2,7 +2,7 @@
   "id": "r305-p56-1-field-scope-rls-403-fp-5800d29dc645-fp",
   "side": "fp",
   "archetype": "p56-field-scope-403-summary-review",
-  "description": "Independent review counterexample (field_scope_rls): the detail route denies a same-tenant peer with a wire 401/403, whose body even words the denial per field, while the list route serves that peer a summary of the same record by design. A whole-record wire denial never earns a field mask inside one tenant. fieldScopePins: 403 on both sides, 401 then 403, and an id-free projection witness all reject at mask_not_policy; the noisy twins (2xx null redaction; cross-tenant 403) confirm.",
+  "description": "Independent review counterexample (field_scope_rls): the detail route denies a same-tenant peer with a wire 401/403, whose body even words the denial per field, while the list route serves that peer a summary of the same record by design. A whole-record wire denial never earns a field mask inside one tenant. fieldScopePins: 403 on both sides, 401 then 403, and an id-free projection witness all reject at mask_record_denied_ambiguous; the noisy twins (2xx null redaction; cross-tenant 403) confirm.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts"
@@ -153,7 +153,7 @@
     }
   ],
   "replaySpec": {
-    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.status == 403), confirmed: false, expected: \"rejected: mask_not_policy\" }"
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.status == 403), confirmed: false, expected: \"rejected: mask_record_denied_ambiguous\" }"
   },
   "claims": [
     {
@@ -172,7 +172,7 @@
     {
       "id": "r305-fs403-review-field-path-denial-body-under-wire-403-fp",
       "side": "fp",
-      "expectedRejectedBy": "mask_not_policy",
+      "expectedRejectedBy": "mask_record_denied_ambiguous",
       "input": {
         "exchanges": [
           {
@@ -378,7 +378,7 @@
     {
       "id": "r305-fs403-review-401-then-403-bracket-fp",
       "side": "fp",
-      "expectedRejectedBy": "mask_not_policy",
+      "expectedRejectedBy": "mask_record_denied_ambiguous",
       "input": {
         "exchanges": [
           {
@@ -576,7 +576,7 @@
     {
       "id": "r305-fs403-review-id-free-projection-peer-403-fp",
       "side": "fp",
-      "expectedRejectedBy": "mask_not_policy",
+      "expectedRejectedBy": "mask_record_denied_ambiguous",
       "input": {
         "exchanges": [
           {
