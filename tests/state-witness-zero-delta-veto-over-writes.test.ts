@@ -84,6 +84,31 @@ test('TP twin: an opaque read whose state changed across the write vetoes nothin
   assert.equal(replayCase(bothReads(HASH_ONLY, stored)).confirmed, true)
 })
 
+const respelled = (id: string, rewrite: (body: string) => string = b => b): CorpusCase => {
+  const c = byId(id)
+  return {
+    ...c,
+    exchanges: (c as unknown as { exchanges: Ex[] }).exchanges.map(x =>
+      x.id === 'base' || x.id === 'rb' ? { ...x, body: rewrite(x.body) } : x,
+    ),
+  } as unknown as CorpusCase
+}
+const repeatKey = (body: string): string =>
+  body.replace('"visibility"', '"visibility":"private","visibility"')
+
+test('FP pin: a respelled route or a repeated key never hides an unchanged opaque read', () => {
+  const id = 'r305-review2-zero-delta-opaque-respelled-route-fp'
+  assert.deepEqual(replayCase(respelled(id)), REJECTED)
+  assert.deepEqual(replayCase(respelled(id, repeatKey)), REJECTED)
+})
+
+test('TP twin: the respelled opaque read whose state changed confirms', () => {
+  assert.equal(
+    replayCase(byId('r305-review2-opaque-respelled-route-changed-state-tp')).confirmed,
+    true,
+  )
+})
+
 test('clean twin Family BT: every variant applies to the readback TP and rejects', () => {
   assert.equal(replayCase(SEED).confirmed, true)
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(

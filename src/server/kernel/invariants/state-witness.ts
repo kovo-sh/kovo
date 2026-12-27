@@ -1495,7 +1495,9 @@ const declaresWrite = (e: HydratableEntry): boolean =>
 /**
  * R3-05 (zero-delta veto only, never a delta or credit): an exchange of unproven effect, not provably after the terminal,
  * already served this actor the readback's exact state on the same method and target. `routeBaselineDelta` folds proven
- * reads alone, so an owner reading by registered id both before and after a no-op write had no baseline at all.
+ * reads alone, so an owner reading by registered id both before and after a no-op write had no baseline at all. The target
+ * and actor compare normalized, as that fold does (a trailing slash or reordered query is the same read), and a
+ * repeated-key body compares by each of its readings (`readingStateFps`).
  */
 const repeatsOpaqueBaseline = (
   rb: HydratableEntry,
@@ -1503,23 +1505,25 @@ const repeatsOpaqueBaseline = (
   entriesById: ReadonlyMap<string, HydratableEntry>,
   before: HostBefore,
 ): boolean => {
-  const state = observedStateFp(rb)
+  const states = readingStateFps(rb)
   const targetOf = (e: HydratableEntry): string =>
-    (e.step.pathAndQuery ?? e.step.route ?? '').split('#', 1)[0]!
+    `${normalizeGuardPath(splitTarget(e)[0])}?${canonicalNonAuthQuery(e.step.pathAndQuery ?? e.step.route)}`
+  const actorOf = (e: HydratableEntry): string =>
+    (e.actorPersona ?? e.step.actor.handle ?? '').trim().toLowerCase()
   return (
-    state !== null &&
+    states.length > 0 &&
     [...entriesById.values()].some(
       b =>
         b.exchangeId !== rb.exchangeId &&
         b.exchangeId !== termEx.exchangeId &&
         succeeded(b) &&
         !before(termEx, b) &&
-        b.step.actor.handle === rb.step.actor.handle &&
+        actorOf(b) === actorOf(rb) &&
         b.step.method.toUpperCase() === rb.step.method.toUpperCase() &&
         targetOf(b) === targetOf(rb) &&
         originsAgree(b, rb) &&
         !declaresWrite(b) &&
-        observedStateFp(b) === state,
+        readingStateFps(b).some(s => states.includes(s)),
     )
   )
 }
