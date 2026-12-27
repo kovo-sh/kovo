@@ -46,6 +46,22 @@ export const scriptRunMarkOf = (
   cleanups: new Set(state.deferred),
 })
 
+/** Run `run` and note in `added` every external sign-in it made, also when it throws. */
+export async function signInsAddedBy<T>(
+  { hostPersonaSessions }: Pick<SignInCore, 'hostPersonaSessions'>,
+  state: RoundState,
+  added: Set<string>,
+  run: () => Promise<T>,
+): Promise<T> {
+  const before = roundExternalSignInsOf(hostPersonaSessions, state)
+  try {
+    return await run()
+  } finally {
+    for (const id of roundExternalSignInsOf(hostPersonaSessions, state))
+      if (!before.has(id)) added.add(id)
+  }
+}
+
 /**
  * Drop every script cleanup registered since `mark`. Host teardown (jars, mint registries, sockets) always stays: it
  * belongs to the round, not to one run of its script.

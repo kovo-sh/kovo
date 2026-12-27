@@ -60,7 +60,7 @@ import { isNamedControlSlot } from './prove-explicit-binding-keys.ts'
 import { exchangeIdOf, indexOfRecorded } from './prove-explicit-bindings.ts'
 import { differentialOf } from './prove-phase-ledger.ts'
 import { NO_READBACKS, type PhaseReadbacks } from './prove-phase-runner.ts'
-import { type ScriptRunMark, scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
+import { type ScriptRunMark, scriptRunMarkOf, signInsAddedBy } from './prove-race-pass-sign-ins.ts'
 import { withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -121,10 +121,10 @@ interface ProveResult {
   readonly after: unknown
 }
 
-/** A setup block that already ran, and the round as it stood before it ran (each race twin starts from there). */
+/** The setup blocks that already ran, and the external sign-ins they made (each race twin's re-run makes its own). */
 type RegisteredSetup =
   | { readonly kind: 'none' }
-  | { readonly kind: 'block'; readonly fn: ScriptCallback; readonly mark: ScriptRunMark }
+  | { readonly kind: 'block'; readonly fn: ScriptCallback; readonly signIns: Set<string> }
 
 const NO_REGISTERED_SETUP: RegisteredSetup = Object.freeze({ kind: 'none' })
 
@@ -368,19 +368,11 @@ async function runMarkedProbe(deps: KovoProveDeps, marked: MarkedProbe): Promise
   const { phases } = twins.state
   const from = phases.records.length
   const here = scriptRunMarkOf(twins.core, twins.state)
-  // A twin re-running the setup starts before it ran: its own params go, the call's static ones stay.
-  const kept = params.kind === 'static' ? Object.keys(Object(params.value)) : []
+  // A twin re-runs the setup blocks alone, so only their own sign-ins go: one the script made between the blocks stays.
   const mark: ScriptRunMark =
     registered.kind === 'none'
       ? here
-      : {
-          signIns: registered.mark.signIns,
-          cleanups: registered.mark.cleanups,
-          params: new Map([
-            ...registered.mark.params,
-            ...[...here.params].filter(([key]) => kept.includes(key)),
-          ]),
-        }
+      : { ...here, signIns: new Set([...here.signIns].filter(id => !registered.signIns.has(id))) }
   const watched = await watchRaceProbe(() =>
     runDiffArms(diff, phases, {
       setup: marked.ranSetup,
@@ -557,15 +549,18 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
       inBlock('setup', 'phase', async p => {
         const fn = thunkOf('setup', raw)
         countPrimitiveCall(prove.diff, 'setup')
-        // A twin starts before the first setup ran, then re-runs them all.
-        if (p.registered.kind === 'none')
-          p.registered = { kind: 'block', fn: rerunSetups, mark: scriptRunMarkOf(core, state) }
+        const { signIns } = (p.registered =
+          p.registered.kind === 'none'
+            ? { kind: 'block', fn: rerunSetups, signIns: new Set<string>() }
+            : p.registered)
         p.setups.push(fn)
         return prove.diff.gate(() =>
           withoutSinkNonce('setup', async () => {
             const from = state.exchanges.length
             const ran = await runExchangeScope({ seriesRead: false }, () =>
-              runPassSetup(prove.twins, () => prove.diff.callScript(fn, [])),
+              signInsAddedBy(core, state, signIns, () =>
+                runPassSetup(prove.twins, () => prove.diff.callScript(fn, [])),
+              ),
             )
             p.setupValue = ran.value
             const plants = state.exchanges
