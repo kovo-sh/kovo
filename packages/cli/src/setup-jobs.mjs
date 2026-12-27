@@ -367,17 +367,18 @@ async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
 }
 
 /**
- * Before setup's first lab boot takes the "ready" an earlier boot left unread: forget it when that lab is down by now,
- * so the step boots afresh. That "ready" proves the lab was booted although setup has not recorded it, so the lab is
- * checked as a booted one. Without such a "ready" nothing is probed.
- * @param {object} ctx @param {string} home @param {object} state its `app` is a repo @param {JobDeps} deps
+ * Before a lab boot (`kovo lab boot`, or setup's first) takes the "ready" an earlier job left unread: forget it when that
+ * lab is down by now (e.g. a reboot), so the caller boots afresh. That "ready" proves `repo`'s lab was booted even where
+ * setup recorded no boot of it (another `--repo`, or a first boot nobody polled to its end), so {@link labLiveness} is
+ * asked about `repo` as a booted app. Without such a "ready" nothing is probed.
+ * @param {object} ctx @param {string} home @param {object} state @param {string} repo @param {JobDeps} deps
  * @param {number} deadline
  */
-export async function dropReadyBeforeFirstBoot(ctx, home, state, deps, deadline) {
-  const left = peekJob(home, labJobName(state.app.path), ctx.now())
+export async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
+  const left = peekJob(home, labJobName(repo), ctx.now())
   if (left?.kind !== 'finished' || left.result.kind !== 'ready') return
   const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString() } }
-  await labLivenessDroppingReady(ctx, home, { ...state, steps }, deps, deadline)
+  await labLivenessDroppingReady(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline)
 }
 
 /** A start job poll as a stack revival. @param {JobPoll} poll @returns {StackRevival} */
