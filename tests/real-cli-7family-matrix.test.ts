@@ -4,11 +4,12 @@
  * worker -> routed `kovo-board lead` -> its own proof of that lead -> Phase 2 review -> `summary.json` / `leads.json` / SQLite
  * (`helpers/e2e-7family-helpers.ts`; only the model, the container engine and the app are loopback stand-ins).
  *
- * The vulnerable twin reports its flaw on exactly one tier; the clean twin reports `0/0/0`. No scan may drop a claim for
+ * The vulnerable twin reports a proved or live-verified flaw on exactly one tier; the clean twin reports `0/0/0`, and a
+ * scan that left board posts alone skips the review (`no_open_leads`). No scan may drop a claim for
  * an internal reason (`SILENT_ABSTAINS`), leave a review unsettled or have a verdict call refused.
  *
  * Stored browser render: this host has no browser, so the CLI cannot reach Tier 1 there. Its scan must say so
- * (`host_unarmed`), still report the raw sink as Tier 3 source evidence, and keep the escaping twin at `0/0/0`. The Tier 1
+ * (`host_unarmed`) and report nothing on either twin: a sink no wire effect shows is never argued. The Tier 1
  * settlement with the script's own clean twin runs in process on the real settlement and kernel
  * (`helpers/live-witness-round.ts`: only the browser page is a double).
  */
@@ -27,7 +28,6 @@ type Tiers = Scan['tiers']
 const NO_FINDING: Tiers = { tier1: 0, tier2: 0, tier3: 0 }
 const TIER_1: Tiers = { ...NO_FINDING, tier1: 1 }
 const TIER_2: Tiers = { ...NO_FINDING, tier2: 1 }
-const TIER_3: Tiers = { ...NO_FINDING, tier3: 1 }
 
 /** The whole pipeline ran, every surface agrees on `tiers`, and nothing was dropped on the way. */
 function assertScan(s: Scan, tiers: Tiers): void {
@@ -59,11 +59,17 @@ function assertScan(s: Scan, tiers: Tiers): void {
     s.report,
   )
   assert.doesNotMatch(s.outputs.reviewer.join('\n'), /submit_verdict rejected/, s.report)
-  const review = s.detailOf('policy.tier2_judged.settled')
-  assert.equal(review['wallExhausted'], 0, s.report)
-  assert.equal(review['faulted'], 0, s.report)
+  if (s.eventKinds.has('policy.tier2_judged.skipped')) {
+    assert.equal(tiers.tier2, 0, s.report)
+    assert.equal(s.detailOf('policy.tier2_judged.skipped')['reason'], 'no_open_leads', s.report)
+    assert.ok(!s.eventKinds.has('policy.tier2_judged.started'), s.report)
+    assert.deepEqual(s.outputs.reviewer, [], s.report)
+  } else {
+    const review = s.detailOf('policy.tier2_judged.settled')
+    assert.equal(review['wallExhausted'], 0, s.report)
+    assert.equal(review['faulted'], 0, s.report)
+  }
   assert.ok(!s.eventKinds.has('policy.tier2_judged.failed'), s.report)
-  assert.ok(!s.eventKinds.has('policy.tier2_judged.skipped'), s.report)
   assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'finished', s.report)
   assert.deepEqual(s.detailOf('seam.session.closed')['stepsFailed'], [], s.report)
   assert.deepEqual(s.leftovers, [])
@@ -393,14 +399,13 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     }
   })
 
-  it('stored render: source evidence without a browser, and a proof that keeps the manual clean twin', async t => {
-    const { vulnerable, clean } = await scanTwins(t, STORED_RENDER, TIER_3)
+  it('stored render: no finding without a browser, and a proof that keeps the manual clean twin', async t => {
+    const { vulnerable, clean } = await scanTwins(t, STORED_RENDER, NO_FINDING)
     for (const s of [vulnerable, clean])
       assert.match(
         s.outputs.proved[0]!,
         /REJECTED \[host_unarmed\][^]*BrowserLaunchUnavailableError/,
       )
-    assert.match(JSON.stringify(vulnerable.leads['sourceEvidencedFindings']), /"xss_stored"/)
 
     const settle = async (calls: number | null) => {
       const silent = { persona: 'bob', when: 'before_write' } as const
@@ -439,17 +444,18 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
     assert.equal(judged?.['tier'], 'tier_2_live_verified')
     assert.equal(judged?.['operationKey'], TEAM_GUARD.route)
-    // Each reviewer tried a live read before it opened the source: it is offline, so the app never saw it.
-    for (const [s, status] of [
-      [vulnerable, 200],
-      [clean, 403],
+    // The reviewer tried a live read before it opened the source: it is offline, so the app never saw it. The clean
+    // twin's refused probe seals no live effect, so nothing is reviewed there.
+    assert.doesNotMatch(vulnerable.outputs.reviewer[0]!, /return:/)
+    for (const [s, status, reviews] of [
+      [vulnerable, 200, 1],
+      [clean, 403, 0],
     ] as const) {
-      assert.doesNotMatch(s.outputs.reviewer[0]!, /return:/)
       const onReport = (r: Scan['wire'][number]): boolean => r.path === '/api/reports/7'
       // The prover's read and its probe, and nothing from the reviewer.
       assert.deepEqual(statusesOf(s, 'ann', onReport), [status, status], s.report)
       const trace = s.detailOf('seam.session.closed')['trace'] as Record<string, number>
-      assert.equal(trace['policy.blind_judge.offline_only'], 1)
+      assert.equal(trace['policy.blind_judge.offline_only'], reviews)
     }
   })
 })

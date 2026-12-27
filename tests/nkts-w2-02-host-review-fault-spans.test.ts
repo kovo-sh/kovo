@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -29,7 +28,6 @@ import {
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { FactScope } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
-  g4OriginOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -46,7 +44,6 @@ const lead = storedLeadOf(
   'w2-02',
   selectWireLeads({ rows: [{ id: item.id, snapshot: live }], confirmed: [] }).leads[0]!,
 )
-const ORIGIN = g4OriginOf(item.app)
 
 const CONVICTION = {
   violationCase: 'A same-entity read restricts this actor class; this handler serves it anyway.',
@@ -60,33 +57,10 @@ const CONVICTION = {
   citations: item.truthCitations.flatMap(bothRoles),
 } as const
 
-type Evidence = SpanClaimReview['kind']
-const EVIDENCES: readonly Evidence[] = ['sealed_effect', 'recorded_wire_unproved', 'source_claim']
-
-/** The leads of one case resting on `evidence`. */
-function caseOf(evidence: Evidence): Pick<Tier2JudgedPass, 'leads' | 'snapshotOf' | 'source'> {
-  const facts = { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] }
-  if (evidence !== 'source_claim') {
-    const snapshot = evidence === 'sealed_effect' ? live : servedOnlyCapsule(live)
-    return { leads: [lead], snapshotOf: () => snapshot, source: facts }
-  }
-  const post = {
-    ...{ id: 'claimed', area: 'src', route: 'GET /claimed', origin: null, routePath: null },
-    ...{ oracle: 'intra_tenant_rbac', text: 'A viewer can read what only an editor may.' },
-  }
-  const routes = [{ origin: ORIGIN, method: 'GET', pathTemplate: '/claimed' }]
-  return {
-    leads: [],
-    snapshotOf: () => null,
-    source: { ...facts, boardLeads: [post], routes },
-  }
-}
-
 const submits: AttorneyPort['argue'] = async () => ({ kind: 'submitted', args: CONVICTION })
 
 /** One production pass over that case: its summary, what the span-claim check read, and the persisted verdicts. */
 async function passOf(
-  evidence: Evidence,
   argue: AttorneyPort['argue'],
   verify: () => Promise<SpanClaimFinding> = async () => ({ kind: 'consistent' }),
   signal: AbortSignal = new AbortController().signal,
@@ -95,12 +69,11 @@ async function passOf(
   const checked: SpanClaimCheckInput[] = []
   const persisted: string[] = []
   const abstained: string[] = []
-  const { leads, snapshotOf, source } = caseOf(evidence)
   const summary = await runTier2JudgedPass({
     timeline: UNRECORDED_REVIEW,
-    ...{ repo, leads, snapshotOf, signal, secrets: [], lanes: 1 },
+    ...{ repo, leads: [lead], snapshotOf: () => live, signal, secrets: [], lanes: 1 },
     onProviderStrain: () => () => undefined,
-    source: { ...source, record: () => void persisted.push('source_evidenced') },
+    source: NO_SOURCE_FACTS,
     observedDenialsOf: () => [],
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
@@ -127,58 +100,51 @@ const throws = async (): Promise<never> => {
 }
 
 describe('HostReviewFault', () => {
-  for (const evidence of EVIDENCES) {
-    const abstainOf = evidence === 'sealed_effect' ? 'abstain' : 'source_abstain'
+  test('a thrown conversation or claim check is a lead fault, never an abstain', async () => {
+    for (const [stage, run] of [
+      ['attorney', () => passOf(throws)],
+      ['span_claim', () => passOf(submits, throws)],
+    ] as const) {
+      const { summary, persisted, abstained } = await run()
+      assert.deepEqual(summary.outcomes, { 'faulted.lead_fault': 1 }, stage)
+      assert.equal(summary.faulted, 1)
+      assert.deepEqual(summary.hostFaults, [
+        { kind: 'host_fault', stage, detail: 'run budget exhausted' },
+      ])
+      assert.deepEqual([persisted, abstained], [[], []], 'nothing is settled')
+      assert.deepEqual(summary.spanClaims, { consistent: 0, contradicted: 0, unverifiable: 0 })
+    }
+  })
 
-    test(`${evidence}: a thrown conversation or claim check is a lead fault, never an abstain`, async () => {
-      for (const [stage, run] of [
-        ['attorney', () => passOf(evidence, throws)],
-        ['span_claim', () => passOf(evidence, submits, throws)],
-      ] as const) {
-        const { summary, persisted, abstained } = await run()
-        assert.deepEqual(summary.outcomes, { 'faulted.lead_fault': 1 }, stage)
-        assert.equal(summary.faulted, 1)
-        assert.deepEqual(summary.hostFaults, [
-          { kind: 'host_fault', stage, detail: 'run budget exhausted' },
-        ])
-        assert.deepEqual([persisted, abstained], [[], []], 'nothing is settled')
-        assert.deepEqual(summary.spanClaims, { consistent: 0, contradicted: 0, unverifiable: 0 })
-      }
-    })
+  test('a model that gives no verdict or no usable report still abstains', async () => {
+    const silent = await passOf(async () => ({ kind: 'no_verdict', detail: 'ended' }))
+    const unread = await passOf(submits, async () => ({
+      kind: 'unverifiable',
+      detail: 'no report',
+    }))
+    for (const [{ summary, persisted }, reason] of [
+      [silent, 'attorney_failed'],
+      [unread, 'span_claim_check_failed'],
+    ] as const) {
+      assert.deepEqual(summary.outcomes, { [`abstain.${reason}`]: 1 })
+      assert.deepEqual([summary.faulted, summary.hostFaults, persisted], [0, [], []])
+    }
+  })
 
-    test(`${evidence}: a model that gives no verdict or no usable report still abstains`, async () => {
-      const silent = await passOf(evidence, async () => ({ kind: 'no_verdict', detail: 'ended' }))
-      const unread = await passOf(evidence, submits, async () => ({
-        kind: 'unverifiable',
-        detail: 'no report',
-      }))
-      for (const [{ summary, persisted }, reason] of [
-        [silent, 'attorney_failed'],
-        [unread, 'span_claim_check_failed'],
-      ] as const) {
-        assert.deepEqual(summary.outcomes, { [`${abstainOf}.${reason}`]: 1 })
-        assert.deepEqual([summary.faulted, summary.hostFaults, persisted], [0, [], []])
-      }
-    })
-
-    test(`${evidence}: a consistent conviction settles in its own tier; a contradicted one never does`, async () => {
-      const convicted = await passOf(evidence, submits)
-      const tier = evidence === 'sealed_effect' ? 'judged' : 'source_evidenced'
-      assert.deepEqual(convicted.persisted, [tier], JSON.stringify(convicted.summary.outcomes))
-      assert.equal(convicted.summary.faulted, 0)
-      const refuted = await passOf(evidence, submits, async () => ({
-        kind: 'contradicted',
-        detail: 'd',
-      }))
-      assert.deepEqual(refuted.summary.outcomes, { [`${abstainOf}.span_claim_mismatch`]: 1 })
-      assert.deepEqual(refuted.persisted, [])
-    })
-  }
+  test('a consistent conviction is judged; a contradicted one never is', async () => {
+    const convicted = await passOf(submits)
+    assert.deepEqual(convicted.persisted, ['judged'], JSON.stringify(convicted.summary.outcomes))
+    assert.equal(convicted.summary.faulted, 0)
+    const refuted = await passOf(submits, async () => ({
+      kind: 'contradicted',
+      detail: 'd',
+    }))
+    assert.deepEqual(refuted.summary.outcomes, { 'abstain.span_claim_mismatch': 1 })
+    assert.deepEqual(refuted.persisted, [])
+  })
 
   test('a fault the attorney port reports itself settles the same way', async () => {
-    const { summary } = await passOf('sealed_effect', async () =>
-      hostReviewFaultOf('attorney', 'sandbox gone'),
-    )
+    const { summary } = await passOf(async () => hostReviewFaultOf('attorney', 'sandbox gone'))
     assert.deepEqual(summary.outcomes, { 'faulted.lead_fault': 1 })
     assert.equal(summary.hostFaults[0]?.detail, 'sandbox gone')
   })
@@ -186,7 +152,6 @@ describe('HostReviewFault', () => {
   test('a conversation the wall cut is unsettled, not a fault', async () => {
     const wall = new AbortController()
     const cut = await passOf(
-      'sealed_effect',
       async () => {
         wall.abort(new Error('wall'))
         throw new Error('aborted')
@@ -206,22 +171,25 @@ describe('the probe of a span-claim check', () => {
   })
 
   test('a review over recorded exchanges always carries its probe, and reads how to use it', async () => {
-    for (const evidence of ['sealed_effect', 'recorded_wire_unproved'] as const) {
-      const [input] = (await passOf(evidence, submits)).checked
-      assert.ok(input?.review.kind === evidence)
-      assert.equal(input.review.probe.status, 200)
-      const { system, user } = messagesOf(input)
-      assert.match(system, /PROBE: the recorded HTTP exchange under review/)
-      assert.match(system, /states a status, field or value that\s+no PROBE exchange/)
-      assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(input.review.probe, null, 2)}`))
-    }
+    const [input] = (await passOf(submits)).checked
+    assert.ok(input?.review.kind === 'sealed_effect')
+    assert.equal(input.review.probe.status, 200)
+    const { system, user } = messagesOf(input)
+    assert.match(system, /PROBE: the recorded HTTP exchange under review/)
+    assert.match(system, /states a status, field or value that\s+no PROBE exchange/)
+    assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(input.review.probe, null, 2)}`))
+    const { probe } = input.review
+    const unproved = { kind: 'recorded_wire_unproved', operation: 'GET /claimed', probe } as const
+    const over = messagesOf({ ...input, review: unproved })
+    assert.match(over.system, /PROBE: the recorded HTTP exchange under review/)
+    assert.ok(over.user.endsWith(`\nPROBE\n${JSON.stringify(probe, null, 2)}`))
   })
 
   test('a source claim is never told of a probe, in either scope', async () => {
-    const [input] = (await passOf('source_claim', submits)).checked
-    assert.deepEqual(input?.review, { kind: 'source_claim', operation: 'GET /claimed' })
+    const [input] = (await passOf(submits)).checked
+    const review = { kind: 'source_claim', operation: 'GET /claimed' } as const
     for (const scope of ['access_control', 'not_access_control'] as const satisfies FactScope[]) {
-      const { system, user } = messagesOf({ ...input!, scope })
+      const { system, user } = messagesOf({ ...input!, review, scope })
       assert.doesNotMatch(system + user, /probe/i, scope)
       assert.match(system, /No HTTP exchange was recorded/)
       // The rules that need no probe stay: a claim the cited lines refute is still contradicted.
@@ -233,7 +201,7 @@ describe('the probe of a span-claim check', () => {
 
   test('a recorded case whose capsule holds no probe exchange is never argued', async () => {
     const facts = live.facts.filter(f => f.exchangeId !== live.claims.probe)
-    const run = await passOf('sealed_effect', submits, undefined, undefined, {
+    const run = await passOf(submits, undefined, undefined, {
       snapshotOf: () => ({ ...live, facts }),
     })
     assert.deepEqual([run.summary.argued, run.checked, run.persisted], [0, [], []])

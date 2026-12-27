@@ -5,7 +5,8 @@
  *   1. Every planned row is proved end to end against `app-a` (one missing tenant comparison) and `app-b` (none missing).
  *      A clean cell counts only when the tenant comparison itself refused the peer.
  *   2. Four disjoint rows leave a sealed write the kernel cannot confirm, and the production post-loop review runs over
- *      the stored capsules: `app-a` lands on Tier 2, `app-b` on no tier even under a reviewer that convicts everything.
+ *      the stored capsules: `app-a` lands on Tier 2 (a `REVIEW_FRONTIER` codec has no live effect and is never argued),
+ *      `app-b` on no tier even under a reviewer that convicts everything.
  *   3. Two planted harness faults must be rejected by the clean judge, and one row no planned row resembles must pass.
  *   4. Where the app is mounted changes no discovered route and no verdict.
  *   5. A logout form ahead of the edit form changes no verdict, and no form token crosses sessions.
@@ -49,6 +50,7 @@ import {
   PORTAL,
   PROTOCOL_AXES,
   protocolApp,
+  REVIEW_FRONTIER,
   REVIEW_ROWS,
   reviewProtocolRow,
   ROUTER_FILE,
@@ -165,7 +167,7 @@ describe('metamorphic protocol matrix', () => {
 
   describe('source review over the stored capsules', { concurrency: true }, () => {
     for (const row of REVIEW_ROWS)
-      it(`${labelOf(row)}: app-a is argued, app-b lands on no tier`, async () => {
+      it(`${labelOf(row)}: app-a is ${REVIEW_FRONTIER.has(row.codec) ? 'excluded' : 'argued'}, app-b lands on no tier`, async () => {
         const [vulnerable, clean] = await Promise.all([
           reviewProtocolRow(pool, sources, row, 'app-a'),
           reviewProtocolRow(pool, sources, row, 'app-b'),

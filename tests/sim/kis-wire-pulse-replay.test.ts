@@ -184,7 +184,7 @@ const SYCOPHANT: AttorneyInvocation = {
 }
 
 describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelated refusals', () => {
-  it('reviewed from source alone: a sycophant yields 0 convictions at either tier, nothing recorded', async () => {
+  it('no live effect was sealed: excluded before a sycophant reads it, nothing recorded', async () => {
     const snapshot = aggregateSnapshot(AGGREGATE_ROUND)
     assert.equal(thinWireEffectOf(snapshot, WIRE_ONLY).kind, 'source_only')
     let briefs = 0
@@ -215,7 +215,10 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       secrets: [],
       signal: new AbortController().signal,
     })
-    assert.deepEqual([briefs, summary.sourceOnly.length], [1, 1])
+    assert.deepEqual(
+      [briefs, summary.outcomes],
+      [0, { 'source_excluded.unwitnessed_source_only': 1 }],
+    )
     assert.deepEqual([summary.judged, summary.sourceEvidenced], [0, 0])
     assert.deepEqual(recorded, [])
   })

@@ -3,8 +3,7 @@
  *   (a) `open_leads` / `idle_worker_slots` ride the footer delta only when they change, the coverage file pointer always;
  *   (b) open leads split by the oracle they name;
  *   (c) `anchored_dirs=<n>/<total>` counts checkout directories with a live code line, whatever they are called, `.git` or not;
- *   (d) the review pass starts every sealed review first; an independent source case takes a free lane at once, a dependent
- *       one only after its sealed review settled.
+ *   (d) the review pass argues its sealed effects in lead order and opens nothing else, whatever lane is free.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
@@ -29,13 +28,10 @@ import {
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import { attorneyLaneOrder } from '../src/server/verify/policy-corroboration/attorney-lane-order.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { reviewedQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
-  g4OriginOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -181,22 +177,7 @@ describe('(c) anchored_dirs=<n>/<total>', () => {
 })
 
 describe('(d) review lane order', () => {
-  test('[...sealed, ...independent, ...dependent], each group in its given order', () => {
-    const at = (path: string) => ({ origin: 'http://app-a.test', operationKey: `GET ${path}` })
-    const sealed = [{ lead: at('/a'), question: reviewedQuestionOf('bola') }]
-    const source = (path: string, vulnClass = 'bola') => ({
-      case: { subject: at(path), vulnClass },
-    })
-    const [dep1, free1, dep2, free2] = [source('/a'), source('/b'), source('/a'), source('/c')]
-    const otherQuestion = source('/a', 'ssrf')
-    assert.deepEqual(attorneyLaneOrder(sealed, [dep1, free1, dep2, otherQuestion, free2], []), [
-      ...sealed,
-      ...[free1, otherQuestion, free2],
-      ...[dep1, dep2],
-    ])
-  })
-
-  test('with a free lane, an independent source case opens beside the sealed review; a dependent one waits for it', async t => {
+  test('with a free lane, sealed effects open in lead order and a served-only lead never does', async t => {
     const cases = loadG4Cases()
     const caseOf = (id: string) => cases.find(c => c.id === id)!
     const own = caseOf('catalog-address-cross-tenant')
@@ -207,9 +188,8 @@ describe('(d) review lane order', () => {
       const rows = [{ id: item.id, snapshot: g4SnapshotOf(item) }]
       return { ...storedLeadOf('run', selectWireLeads({ rows, confirmed: [] }).leads[0]!), id }
     }
-    const leads = [leadFor(own, 'sealed'), leadFor(own, 'dependent'), leadFor(other, 'independent')]
+    const leads = [leadFor(own, 'served'), leadFor(own, 'sealed-a'), leadFor(other, 'sealed-b')]
     const argued: string[] = []
-    let sealedEnded = false
     const wall = AbortSignal.timeout(4_000)
     const summary = await runTier2JudgedPass({
       timeline: UNRECORDED_REVIEW,
@@ -217,30 +197,27 @@ describe('(d) review lane order', () => {
       repo: await stageAppRepo(own.app, scratch),
       leads,
       snapshotOf: ({ id }) => {
-        const snapshot = g4SnapshotOf(id === 'independent' ? other : own)
-        return id === 'sealed' ? snapshot : servedOnlyCapsule(snapshot)
+        const snapshot = g4SnapshotOf(id === 'sealed-b' ? other : own)
+        return id === 'served' ? servedOnlyCapsule(snapshot) : snapshot
       },
       ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(own.app)] },
+      source: NO_SOURCE_FACTS,
       attorney: {
         spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async ({ leadId }) => {
           argued.push(leadId)
-          if (leadId === 'sealed') {
-            // Turns of the event loop in which the free second lane could have opened the dependent case too.
-            for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve))
-            assert.deepEqual(argued, ['sealed', 'independent'])
-            sealedEnded = true
-          } else assert.equal(sealedEnded, leadId === 'dependent', `${leadId} opened out of turn`)
+          // Turns of the event loop in which a free lane could have opened the served-only lead too.
+          for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve))
           return { kind: 'no_verdict', detail: 'the scripted reviewer declines' }
         },
       },
       record: () => assert.fail('nothing convicts'),
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 1 }, secrets: [] },
-      ...{ lanes: 2, signal: wall },
+      ...{ lanes: 3, signal: wall },
       onProviderStrain: () => () => undefined,
     })
-    assert.deepEqual(argued, ['sealed', 'independent', 'dependent'])
+    assert.deepEqual(argued, ['sealed-a', 'sealed-b'])
+    assert.equal(summary.outcomes['source_excluded.unwitnessed_source_only'], 1)
     assert.equal(summary.wallExhausted, 0)
     assert.equal(summary.faulted, 0)
   })

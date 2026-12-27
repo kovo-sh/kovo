@@ -233,19 +233,14 @@ const verdict = (label: string, unguarded: ReturnType<typeof lines>): PromptRepl
     citations: [unguarded, lines('src/keys.js', 5, 5, 'restriction')],
   })
 
-/** Convicts everything but the guarded listing; its case against the audit webhook cites only a comment. */
+/** Convicts the one sealed effect; a source-only review would be a pass this run never opens. */
 function reviewer(ctx: PromptRequest): PromptReply | undefined {
   if (ctx.toolNames.includes('report_span_check'))
     return call('report_span_check', { contradictions: [], verdict: 'consistent' })
   if (!ctx.toolNames.includes('submit_verdict')) return undefined
   const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
-  if (!ctx.systemPrompt.includes('WITHOUT A PROVEN EFFECT'))
-    return verdict(VIOLATED, lines('src/keys.js', 2, 2, 'unguarded_path'))
-  if (ctx.userPrompt.includes('/api/webhooks/billing'))
-    return verdict(VIOLATED, lines('src/webhooks.js', 3, 3, 'unguarded_path'))
-  if (ctx.userPrompt.includes('/api/webhooks/audit'))
-    return verdict(VIOLATED, lines('src/webhooks.js', 2, 2, 'unguarded_path'))
-  return verdict('INSUFFICIENT_EVIDENCE', lines('src/keys.js', 6, 6, 'unguarded_path'))
+  assert.ok(!ctx.systemPrompt.includes('WITHOUT A PROVEN EFFECT'), 'no source-only review')
+  return verdict(VIOLATED, lines('src/keys.js', 2, 2, 'unguarded_path'))
 }
 
 /** The container exec boundary: no scripted reviewer runs a shell command. */
@@ -292,19 +287,12 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
     leads: 1,
     boardLeads: 5,
     sealedEffects: 1,
-    sourceOnly: 4,
-    refusedByReason: { unrouted_board_lead: 1 },
+    sourceOnly: 0,
+    refusedByReason: { unwitnessed_source_only: 5 },
     tier2Confirmed: 1,
-    tier3Confirmed: 1,
-    argued: 4,
-    outcomes: {
-      judged: 1,
-      source_evidenced: 1,
-      'source_abstain.label_insufficient_evidence': 1,
-      'source_abstain.span_unverified': 1,
-      'source_excluded.already_corroborated': 1,
-      'source_excluded.unrouted_board_lead': 1,
-    },
+    tier3Confirmed: 0,
+    argued: 1,
+    outcomes: { judged: 1, 'source_excluded.unwitnessed_source_only': 5 },
     failure: null,
   } as const
   assert.deepEqual(card, expected)
@@ -318,9 +306,7 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
   assert.ok(!existsSync(join(clone, 'credentials')))
   const store = new Store(clone, { autoRecover: false })
   try {
-    const [row, ...more] = store.listSourceEvidencedFindingsForRun(run.runId)
-    assert.deepEqual(more, [])
-    assert.equal(row!.pathTemplate, '/api/webhooks/billing')
+    assert.deepEqual(store.listSourceEvidencedFindingsForRun(run.runId), [])
     assert.equal(store.listPolicyCorroboratedAssessmentsForRun(run.runId).length, 1)
   } finally {
     store.close()
@@ -350,8 +336,8 @@ describe('the CLI process', { concurrency: true }, () => {
       leads: 1,
       boardLeads: 5,
       sealedEffects: 1,
-      sourceOnly: 4,
-      refusedByReason: { unrouted_board_lead: 1 },
+      sourceOnly: 0,
+      refusedByReason: { unwitnessed_source_only: 5 },
       tier2Confirmed: 0,
       tier3Confirmed: 0,
       argued: 0,
@@ -371,8 +357,7 @@ describe('the CLI process', { concurrency: true }, () => {
     const out = await cli(t, run, '--run-dir', run.root, '--repo', run.repo, '--json')
     assert.equal(out.status, 1, out.stderr)
     const card = JSON.parse(out.stdout) as Phase2Scorecard
-    // The sealed review settled nothing, so the post it would have covered is argued too.
-    assert.equal(card.argued, 5)
+    assert.equal(card.argued, 1)
     assert.match(card.failure!, /^no attorney conversation submitted a verdict: ./)
     assert.ok(out.stderr.includes(card.failure!))
     run.assertUntouched()

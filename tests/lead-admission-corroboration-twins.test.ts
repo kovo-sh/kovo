@@ -86,7 +86,7 @@ const reviewOf = (snapshot: KernelInputSnapshotV1) => {
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
+      source: NO_SOURCE_FACTS,
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
@@ -239,13 +239,12 @@ describe('reachability of a sink claim', () => {
   const imported = (status: number, over: Partial<KisFact> = {}): KisFact =>
     write({ method: 'POST', path: '/api/imports', status, responseBody: '{}', ...over })
 
-  test('TP: a handler that reached its sink and failed is argued from source (Tier 3)', () => {
+  test('TP: a handler that reached its sink and failed opens a lead, which no review is asked about', () => {
     const MOVED = { responseHeaders: { location: '/imports/done' } }
     for (const probe of [imported(502), imported(500), imported(302, MOVED)]) {
       const decided = reviewOf(capsule('oob_custody', HIT, [probe]))
-      assert.ok(decided.kind === 'source_review', `${probe.status}: ${decided.kind}`)
-      assert.equal(decided.case.origin.kind, 'kernel_reject')
-      assert.equal(decided.case.premise.scope, 'not_access_control')
+      assert.ok(decided.kind === 'excluded', `${probe.status}: ${decided.kind}`)
+      assert.equal(decided.reason, 'unwitnessed_source_only')
     }
   })
 

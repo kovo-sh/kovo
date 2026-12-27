@@ -13,7 +13,10 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
+import {
+  canonicalLeadOperationKey,
+  splitLeadOperationKey,
+} from '../src/server/core/url/lead-operation-key.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { priorConfirmedOperationsOf } from '../src/server/orchestration/run-session-leads.ts'
@@ -24,12 +27,7 @@ import { Store } from '../src/server/store.ts'
 import { committedOperationsOf } from '../src/server/verify/leads/committed-confirmations.ts'
 import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
 import type { LedgerOperation } from '../src/server/verify/leads/lead-admission.ts'
-import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import { leadWitnessesOf } from './helpers/lead-witness.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -113,27 +111,12 @@ async function confirmOn(t: TestContext, method: string, pathAndQuery: string, s
   }
 }
 
-/** What the review decides on a board lead naming `route`. */
-const boardDecision = (proved: readonly LedgerOperation[], route: string, oracle = 'bola') =>
-  selectUnifiedReviewCandidates(
-    {
-      leads: [],
-      witnessesOf: () => leadWitnessesOf([]),
-      observedDenialsOf: () => [],
-      authority: NO_RUN_AUTHORITY,
-      effects: WIRE_ONLY,
-      secrets: [],
-      source: {
-        ...NO_SOURCE_FACTS,
-        approvedOrigins: [ORIGIN],
-        boardLeads: [
-          { id: 'post', area: 'src', route, origin: null, routePath: null, oracle, text: 'claim' },
-        ],
-        proved,
-      },
-    },
-    hostDrawOf({ kind: 'seeded', seed: 1 }),
-  ).map(e => (e.kind === 'excluded' ? e.reason : 'review'))
+/** Whether what the run proved settles a lead naming `route`. */
+const settles = (proved: readonly LedgerOperation[], route: string, oracle = 'bola'): boolean => {
+  const { method, path } = splitLeadOperationKey(route)
+  const operationKey = canonicalLeadOperationKey(method, path)
+  return proved.some(c => confirmationCovers(c, { origin: c.origin, operationKey }, oracle))
+}
 
 const coversWire = (proved: readonly LedgerOperation[], operationKey: string): boolean =>
   proved.some(c => confirmationCovers(c, { origin: c.origin, operationKey }, 'bola'))
@@ -147,13 +130,13 @@ test('a confirmed WebSocket operation reads back as the live ledger holds it', a
     ['WS /ws/rooms/:id#msg:handshake'],
   )
   for (const proved of [live, resumed]) {
-    assert.deepEqual(boardDecision(proved, 'GET /ws/rooms/{id}'), ['already_proved'])
+    assert.ok(settles(proved, 'GET /ws/rooms/{id}'))
     assert.ok(coversWire(proved, 'WS /ws/rooms/:id#msg:handshake'))
     assert.ok(!coversWire(proved, 'WS /ws/rooms/:id#msg:rename'))
-    // Another path, method or contract is still argued.
-    assert.deepEqual(boardDecision(proved, 'GET /ws/lobbies/{id}'), ['review'])
-    assert.deepEqual(boardDecision(proved, 'POST /ws/rooms/{id}'), ['review'])
-    assert.deepEqual(boardDecision(proved, 'GET /ws/rooms/{id}', 'query_differential'), ['review'])
+    // Another path, method or contract stays open.
+    assert.ok(!settles(proved, 'GET /ws/lobbies/{id}'))
+    assert.ok(!settles(proved, 'POST /ws/rooms/{id}'))
+    assert.ok(!settles(proved, 'GET /ws/rooms/{id}', 'query_differential'))
   }
 })
 
@@ -161,9 +144,9 @@ test('one message type proved on a socket leaves the endpoint and its other mess
   const { live, resumed } = await confirmOn(t, 'WS', '/ws', '{"type":"rename","id":7}')
   assert.equal(live.length, 1)
   assert.deepEqual(resumed, live)
-  assert.deepEqual(boardDecision(resumed, 'GET /ws#msg:rename'), ['already_proved'])
-  assert.deepEqual(boardDecision(resumed, 'GET /ws#msg:delete'), ['review'])
-  assert.deepEqual(boardDecision(resumed, 'GET /ws'), ['review'])
+  assert.ok(settles(resumed, 'GET /ws#msg:rename'))
+  assert.ok(!settles(resumed, 'GET /ws#msg:delete'))
+  assert.ok(!settles(resumed, 'GET /ws'))
 })
 
 test('a plain HTTP finding keeps its key, and a GET finding never hides a conversation', async t => {
@@ -173,7 +156,7 @@ test('a plain HTTP finding keeps its key, and a GET finding never hides a conver
     resumed.map(o => o.operationKey),
     ['GET /ws/rooms/:id'],
   )
-  assert.deepEqual(boardDecision(resumed, 'GET /ws/rooms/{id}'), ['already_proved'])
+  assert.ok(settles(resumed, 'GET /ws/rooms/{id}'))
   assert.ok(!coversWire(resumed, 'WS /ws/rooms/:id#msg:handshake'))
 })
 

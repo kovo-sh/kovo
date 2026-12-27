@@ -1,10 +1,9 @@
 /**
- * Rung 1 (hermetic, `$0`, < 5s): the review pass argues all its cases from ONE queue. A lane the sealed reviews leave free
- * opens an independent source-only case while another sealed review is still argued; a dependent one still waits for the
- * sealed review on its own question; sealed cases always start first.
+ * Rung 1 (hermetic, `$0`, < 5s): the review pass argues its sealed effects from ONE queue, in intake order, and spends no
+ * lane on a lead no live effect was sealed for, however many are free.
  *
  * The real pass runs over real case files, capsules and git intake; only the attorney model is scripted. Every wait is a
- * promise one of the conversations settles, so a pass that brought the old barrier back ends at the wall and fails.
+ * promise one of the conversations settles, so a pass that stalls ends at the wall and fails.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -24,7 +23,6 @@ import {
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
-  g4OriginOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -33,12 +31,12 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const CASES = loadG4Cases()
 const itemOf = (id: string) => CASES.find(c => c.id === id)!
-/** `dependent` asks the question of `sealed-a` on the same operation; no sealed review may answer `independent`. */
+/** `sibling` was only served on the operation of `sealed-a`, `served` on another one. */
 const LEADS = {
   'sealed-a': { item: itemOf('catalog-address-cross-tenant'), sealed: true },
   'sealed-b': { item: itemOf('catalog-invoice-reassuring-comment'), sealed: true },
-  dependent: { item: itemOf('catalog-address-cross-tenant'), sealed: false },
-  independent: { item: itemOf('catalog-user-orders-self-scoped'), sealed: false },
+  sibling: { item: itemOf('catalog-address-cross-tenant'), sealed: false },
+  served: { item: itemOf('catalog-user-orders-self-scoped'), sealed: false },
 } as const
 type LeadId = keyof typeof LEADS
 
@@ -107,10 +105,7 @@ async function runPass(
     })
   const summary = await runTier2JudgedPass({
     timeline: { ...UNRECORDED_REVIEW, settled: ({ leadId }) => void settled.push(leadId) },
-    onAbstain: o =>
-      void persisted.push(
-        o.kind === 'abstain' ? o.abstention.lead.id : o.abstention.subject.sourceLeadRef,
-      ),
+    onAbstain: o => void persisted.push(o.abstention.lead.id),
     repo,
     leads: input.leads.map(id => {
       const { item } = LEADS[id]
@@ -124,7 +119,7 @@ async function runPass(
     observedDenialsOf: () => [],
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
-    source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(app)] },
+    source: NO_SOURCE_FACTS,
     attorney: {
       spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
@@ -151,107 +146,71 @@ async function runPass(
 const opened = (events: readonly string[]): string[] =>
   events.flatMap(e => (e.startsWith('open ') ? [e.slice('open '.length)] : []))
 
-describe('source-only reviews overlap the tail of the sealed ones', () => {
-  test('an independent source case takes a freed lane while an unrelated sealed review is still argued', async t => {
-    const { summary, events, persisted } = await runPass(t, {
-      leads: ['independent', 'sealed-a', 'sealed-b'],
-      lanes: 2,
+describe('lanes are spent on sealed effects alone', () => {
+  test('a freed lane opens nothing for a lead that was only served', async t => {
+    const { summary, events, persisted, settled } = await runPass(t, {
+      leads: ['sibling', 'served', 'sealed-a', 'sealed-b'],
+      lanes: 4,
       argue: async (id, until) => {
-        if (id === 'sealed-a') await until('end independent')
+        if (id === 'sealed-a') {
+          await until('end sealed-b')
+          await idleTurns()
+        }
         return DECLINES
       },
     })
-    assert.equal(summary.wallExhausted, 0, 'the slow sealed review held the independent one back')
-    assert.deepEqual(events, [
-      ...['open sealed-a', 'open sealed-b', 'end sealed-b'],
-      ...['open independent', 'end independent', 'end sealed-a'],
-    ])
-    assert.equal(summary.peakSandboxes, 2)
+    assert.deepEqual(events, ['open sealed-a', 'open sealed-b', 'end sealed-b', 'end sealed-a'])
+    assert.deepEqual([summary.wallExhausted, summary.faulted, summary.peakSandboxes], [0, 0, 2])
+    assert.equal(summary.outcomes['source_excluded.unwitnessed_source_only'], 2)
     // Verdicts settle as they come; the summary keeps the queue order.
-    assert.deepEqual(persisted, ['sealed-b', 'independent', 'sealed-a'])
+    assert.deepEqual(
+      [persisted, settled],
+      [
+        ['sealed-b', 'sealed-a'],
+        ['sealed-b', 'sealed-a'],
+      ],
+    )
     assert.deepEqual(
       summary.abstentions.map(a => a.lead.id),
       ['sealed-a', 'sealed-b'],
     )
   })
 
-  for (const [answer, invocation] of [
-    ['leaves the question open: it is argued then', DECLINES],
-    ['acquits: it is excluded and never argued', ACQUITS],
-  ] as const)
-    test(`a dependent source case waits for its sealed review, which ${answer}`, async t => {
-      const { summary, events, settled } = await runPass(t, {
-        leads: ['dependent', 'independent', 'sealed-a', 'sealed-b'],
-        lanes: 4,
-        argue: async (id, until) => {
-          if (id !== 'sealed-a') return DECLINES
-          await until('end independent')
-          await until('end sealed-b')
-          await idleTurns()
-          return invocation
-        },
-      })
-      const excluded = invocation === ACQUITS
-      assert.equal(summary.wallExhausted, 0)
-      assert.equal(summary.faulted, 0)
-      assert.deepEqual(opened(events), [
-        ...['sealed-a', 'sealed-b', 'independent'],
-        ...(excluded ? [] : ['dependent']),
-      ])
-      if (!excluded) assert.ok(events.indexOf('open dependent') > events.indexOf('end sealed-a'))
-      assert.equal(
-        summary.outcomes['source_excluded.covered_by_live_effect'],
-        excluded ? 1 : undefined,
-      )
-      assert.deepEqual(settled.slice(-2), ['sealed-a', 'dependent'])
-      assert.deepEqual(
-        summary.abstentions.map(a => a.lead.id),
-        ['sealed-a', 'sealed-b'],
-      )
-      assert.deepEqual(
-        summary.sourceAbstentions.map(a => a.subject.sourceLeadRef),
-        excluded ? ['independent'] : ['independent', 'dependent'],
-      )
-    })
-
-  test('with no more lanes than sealed cases, every sealed case starts first; the briefs never depend on the lanes', async t => {
+  test('the briefs and the outcomes never depend on the lanes', async t => {
     const passes = []
     for (const lanes of [1, 2, 4]) {
       const pass = await runPass(t, {
-        leads: ['dependent', 'independent', 'sealed-a', 'sealed-b'],
+        leads: ['sibling', 'served', 'sealed-a', 'sealed-b'],
         lanes,
         argue: async () => {
           await idleTurns()
           return DECLINES
         },
       })
-      assert.deepEqual(opened(pass.events), ['sealed-a', 'sealed-b', 'independent', 'dependent'])
-      const firstEnd = pass.events.findIndex(e => e.startsWith('end '))
-      if (lanes <= 2) assert.ok(pass.events.indexOf('open independent') > firstEnd)
+      assert.deepEqual(opened(pass.events), ['sealed-a', 'sealed-b'])
       passes.push(pass)
     }
     const [one, ...others] = passes
+    assert.equal(one!.briefs.size, 2)
     for (const other of others) {
       assert.deepEqual(other.briefs, one!.briefs)
       assert.deepEqual(other.summary.outcomes, one!.summary.outcomes)
     }
   })
 
-  test('an abort mid-overlap starts no further case and persists no late verdict', async t => {
+  test('an abort starts no further case and persists no late verdict', async t => {
     const { summary, events, persisted } = await runPass(t, {
-      leads: ['dependent', 'independent', 'sealed-a', 'sealed-b'],
-      lanes: 2,
-      argue: async (id, until, abort) => {
-        if (id === 'sealed-b') return DECLINES
-        if (id === 'independent') abort()
-        else await until('open independent')
+      leads: ['sealed-a', 'sealed-b'],
+      lanes: 1,
+      argue: async (_id, _until, abort) => {
+        abort()
         return ACQUITS
       },
     })
     await idleTurns()
-    assert.deepEqual(opened(events), ['sealed-a', 'sealed-b', 'independent'])
-    assert.deepEqual(persisted, ['sealed-b'])
-    assert.equal(summary.wallExhausted, 3)
-    assert.ok(events.includes('end sealed-a') && events.includes('end independent'))
+    assert.deepEqual(opened(events), ['sealed-a'])
+    assert.deepEqual(persisted, [])
+    assert.equal(summary.wallExhausted, 2)
+    assert.ok(events.includes('end sealed-a'))
   })
 })

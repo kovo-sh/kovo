@@ -21,8 +21,8 @@ import {
   POST_LOOP_EVENT_KINDS,
   PostLoopStepAttempt,
 } from '../src/server/observability/post-loop-timeline.ts'
-import { ACQUITS, closeScan, REVOKE, stripped } from './helpers/close-scan.ts'
-import { board, close, CONVICTS, scripted, served, type Scan } from './helpers/post-loop-close.ts'
+import { ACQUITS, REVOKE, closeScan, onPath, stripped } from './helpers/close-scan.ts'
+import { close, CONVICTS, scripted, served, type Scan } from './helpers/post-loop-close.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 type Kind = PostLoopResultDetail['kind']
@@ -127,7 +127,7 @@ test('a report that cannot be saved is a failed step, and says the status went w
 test('one failed review marks the phase, not the results, when another lead succeeded', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
-  board(s, 1, REVOKE, 'No role check.')
+  s.seal(onPath(stripped(), REVOKE))
   let asked = 0
   await close(
     s,

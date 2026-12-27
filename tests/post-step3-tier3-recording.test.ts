@@ -1,5 +1,5 @@
 /**
- * Run timeline, post-loop review: a source-only (Tier 3) review and the second model's fact check (<10s, no Docker, no
+ * Run timeline, post-loop review: a live review and the second model's fact check (<10s, no Docker, no
  * real LLM). The real `closeRunSession` over the real `Store`, git intake and review pass; the reviewer and the fact
  * checker are scripted, or the real live binder against a loopback model server.
  */
@@ -24,10 +24,9 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
-import { closeScan, REVOKE, stripped } from './helpers/close-scan.ts'
+import { closeScan, onPath, REVOKE, stripped } from './helpers/close-scan.ts'
 import {
   backendOf,
-  board,
   close,
   CONVICTS,
   liveBinder,
@@ -79,7 +78,7 @@ const recordedFactCheck = ({ factCheck }: PostLoopReviewPage) => {
   return factCheck
 }
 
-test('a source-only flaw keeps its corrected verdict, its fact check and its origin', async t => {
+test('a flaw seen live keeps its corrected verdict, its fact check and its origin', async t => {
   const model = await modelServer(t, [
     submits({}),
     submits(CONVICTING, 'The handler never checks a role.'),
@@ -87,12 +86,12 @@ test('a source-only flaw keeps its corrected verdict, its fact check and its ori
     reports(),
   ])
   const s = await closeScan(t)
-  board(s, 1, REVOKE, 'No role check.')
+  const attempt = s.seal(onPath(stripped(), REVOKE))
   await close(s, liveBinder(model.profile))
   const { row, page, last } = await reviewed(s)
-  assert.deepEqual(row.result, { kind: 'flaw_source_only' }, JSON.stringify(page))
-  assert.equal(row.advisoryFlaw, 'source_only')
-  assert.equal(s.storage.listSourceEvidencedFindingsForRun(s.runId).length, 1)
+  assert.deepEqual(row.result, { kind: 'flaw_seen_live' }, JSON.stringify(page))
+  assert.equal(row.advisoryFlaw, 'source_and_live_traffic')
+  assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 1)
   assert.deepEqual(last.review, { kind: 'succeeded' })
   assert.ok(row.startedAt! > 0 && row.durationMs! >= 0)
 
@@ -135,30 +134,35 @@ test('a source-only flaw keeps its corrected verdict, its fact check and its ori
     ],
   )
 
-  assert.deepEqual(row.teamOnly.origin, { agent: 'w1 (root)', from: { kind: 'board_post' } })
-  for (const body of model.bodies) assert.equal(body.includes('w1 (root)'), false)
+  const { origin } = row.teamOnly
+  assert.ok('from' in origin)
+  assert.deepEqual(origin.from, { kind: 'rejected_attempts', kisSnapshotIds: [attempt] })
+  for (const body of model.bodies) assert.equal(body.includes(attempt), false)
 })
 
 test('a rejected attempt is named for the team, and no model message carries it', async t => {
   const model = await modelServer(t, [submits(CONVICTING), reports()])
   const s = await closeScan(t)
-  const [probe] = s.record([
-    { who: 'member_a', status: 200, method: 'POST', path: '/api/seen', response: '{}' },
-  ])
+  // The whole round is recorded, so every fact of the capsule names an exchange of the run.
+  const sealed = stripped()
+  const ids = s.record(
+    sealed.facts.map(({ actorPersona, status, method, path, requestBody, responseBody }) => ({
+      ...{ who: actorPersona ?? null, status, method, path, response: responseBody ?? '' },
+      ...(requestBody === undefined ? {} : { request: JSON.stringify(requestBody) }),
+    })),
+  )
+  const recorded = sealed.facts.reduce(
+    (json, fact, i) => json.replaceAll(JSON.stringify(fact.exchangeId), JSON.stringify(ids[i])),
+    JSON.stringify(sealed),
+  )
+  const snapshot = JSON.parse(recorded) as typeof sealed
   s.storage.client
     .prepare('UPDATE broker_exchanges SET worker_id = ? WHERE id = ?')
-    .run('worker-seven', probe!)
-  const sealed = stripped()
-  const attempt = s.seal({
-    ...sealed,
-    facts: sealed.facts.map(fact =>
-      fact.exchangeId === sealed.claims.probe ? { ...fact, exchangeId: probe! } : fact,
-    ),
-    claims: { ...sealed.claims, probe: probe! },
-  })
+    .run('worker-seven', snapshot.claims.probe)
+  const attempt = s.seal(snapshot)
   await close(s, liveBinder(model.profile))
   const { row, page } = await reviewed(s)
-  assert.deepEqual(row.result, { kind: 'flaw_source_only' })
+  assert.deepEqual(row.result, { kind: 'flaw_seen_live' })
   assert.deepEqual(row.teamOnly.origin, {
     agent: 'worker-seven',
     from: { kind: 'rejected_attempts', kisSnapshotIds: [attempt] },
@@ -177,7 +181,7 @@ test('a verdict the fact check drops keeps the exact reason, without a planted c
   const s = await closeScan(t, {
     personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
   })
-  board(s, 1, REVOKE, 'No role check.')
+  s.seal(onPath(stripped(), REVOKE))
   await close(s, liveBinder(model.profile))
   const { row, page, events, timeline } = await reviewed(s)
   assert.ok(row.result.kind === 'verdict_dropped', JSON.stringify(row.result))
@@ -203,7 +207,7 @@ test('a fact check cut off by the budget or the time limit says so', async t => 
   const prompt = { system: 'Check the claims.', user: 'CLAIMS' }
   const cutOff = async (run: () => Promise<never>, wallMs?: number) => {
     const s = await closeScan(t)
-    board(s, 1, REVOKE, 'No role check.')
+    s.seal(onPath(stripped(), REVOKE))
     const spanClaims: AttorneyPort['spanClaims'] = {
       verify: (_input, _signal, watch) => watch(prompt, run),
     }
@@ -213,7 +217,7 @@ test('a fact check cut off by the budget or the time limit says so', async t => 
       scripted(async () => CONVICTS, spanClaims),
       limits,
     )
-    assert.equal(s.storage.listSourceEvidencedFindingsForRun(s.runId).length, 0)
+    assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 0)
     const { row, page, last } = await reviewed(s)
     assert.equal(last.review.kind, 'failed')
     assert.ok(page.verdict && 'label' in page.verdict, 'the verdict it was checking')
@@ -241,14 +245,14 @@ const consistent: AttorneyPort['spanClaims'] = { verify: async () => ({ kind: 'c
 
 test('a run without these records reads as not recorded', async t => {
   const s = await closeScan(t)
-  board(s, 1, REVOKE, 'No role check.')
+  s.seal(onPath(stripped(), REVOKE))
   await close(
     s,
     scripted(async () => CONVICTS, consistent),
   )
   s.storage.client.exec(`DELETE FROM events WHERE ${NEW_KINDS}`)
   const { row, page } = await reviewed(s)
-  assert.deepEqual(row.result, { kind: 'flaw_source_only' })
+  assert.deepEqual(row.result, { kind: 'flaw_seen_live' })
   assert.deepEqual(row.factCheck, { kind: 'consistent' }, 'an older run kept the finding alone')
   assert.deepEqual(row.teamOnly.origin, NOT_RECORDED)
   assert.deepEqual(
@@ -259,7 +263,7 @@ test('a run without these records reads as not recorded', async t => {
 
 test('lost trace writes are counted and change nothing about the review', async t => {
   const s = await closeScan(t)
-  board(s, 1, REVOKE, 'No role check.')
+  s.seal(onPath(stripped(), REVOKE))
   s.storage.client.exec(
     `CREATE TRIGGER refuse BEFORE INSERT ON events WHEN ${NEW_KINDS.replace('(detail', '(NEW.detail')}
      BEGIN SELECT RAISE(ABORT, 'refused'); END`,
@@ -274,8 +278,8 @@ test('lost trace writes are counted and change nothing about the review', async 
     4,
     'the origins, the verdict, and the start and end of its check',
   )
-  assert.deepEqual(row.result, { kind: 'flaw_source_only' })
-  assert.equal(s.storage.listSourceEvidencedFindingsForRun(s.runId).length, 1)
+  assert.deepEqual(row.result, { kind: 'flaw_seen_live' })
+  assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 1)
   assert.equal(s.storage.run(s.runId).status, 'complete')
 })
 
@@ -287,7 +291,10 @@ test('every message to a reviewer and the fact checker is byte-identical with re
     reports(),
   ])
   const s = await closeScan(t)
-  board(s, 1, REVOKE, 'No role check.')
+  const snapshot = onPath(stripped(), REVOKE)
+  s.seal(snapshot)
+  await s.close(s.open(), 'budget_paused')
+  assert.equal(s.leads().length, 1)
   const session = s.open()
   const pin = await pinRepoIntake(
     session.repoDir!,
@@ -313,19 +320,15 @@ test('every message to a reviewer and the fact checker is byte-identical with re
     })
     assert.ok(binding.kind === 'bound')
     const summary = await runTier2JudgedPass({
-      ...{ timeline, repo, leads: [], effects: WIRE_ONLY, attorney: binding.port },
-      source: {
-        ...NO_SOURCE_FACTS,
-        boardLeads: s.storage.listBoardLeads(s.runId),
-        approvedOrigins: session.approvedCandidateOrigins,
-      },
-      ...{ snapshotOf: () => null, authority: NO_RUN_AUTHORITY, observedDenialsOf: () => [] },
+      ...{ timeline, repo, leads: s.leads(), effects: WIRE_ONLY, attorney: binding.port },
+      source: NO_SOURCE_FACTS,
+      ...{ snapshotOf: () => snapshot, authority: NO_RUN_AUTHORITY, observedDenialsOf: () => [] },
       ...{ record: () => undefined, onAbstain: () => undefined, secrets: [], lanes: 1 },
       onProviderStrain: () => () => undefined,
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 7 }, signal },
     })
     await binding.close()
-    assert.equal(summary.sourceEvidenced, 1)
+    assert.equal(summary.judged, 1)
     return { bodies: model.bodies.slice(from), summary }
   }
   const off = await passWith(UNRECORDED_REVIEW)

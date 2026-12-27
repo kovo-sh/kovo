@@ -1,9 +1,9 @@
 /**
- * Rung-1 (<5s, no network, no LLM): a settled operation excludes the post-loop review of its own QUESTION only.
- *   a. a confirm (Tier 1) or a corroboration (Tier 2) of one contract leaves a lead of another contract open;
- *   b. a lead of the settled contract and actors stays excluded, also where the kernel class and the lead's oracle differ in name.
- * The last test drives the real run session: sink -> ledger -> store -> `startPostLoopReview`; only the model behind
- * `AttorneyPort` is scripted.
+ * Rung-1 (<5s, no network, no LLM): a confirmed operation settles its own QUESTION only.
+ *   a. a confirm of one contract leaves a lead of another contract open;
+ *   b. a lead of the settled contract and actors is settled, also where the kernel class and the lead's oracle differ in name.
+ * The last test drives the real run session: sink -> ledger -> store -> `startPostLoopReview`, over a run that left board
+ * posts alone: nothing is argued, and no reviewer is bound.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
@@ -30,50 +30,12 @@ import type { JudgedAssessmentRecord } from '../src/server/storage/repos/policy-
 import { Store } from '../src/server/store.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
-import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  selectUnifiedReviewCandidates,
-  type BoardLeadPost,
-  type SourceReviewFactsOfRun,
-} from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { settlesReviewOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
-import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
-import { leadWitnessesOf } from './helpers/lead-witness.ts'
-
-const post = (oracle: string | null): BoardLeadPost => ({
-  id: `post-${oracle}`,
-  area: 'src',
-  route: 'GET /api/docs/{id}',
-  origin: null,
-  routePath: null,
-  oracle,
-  text: 'claim',
-})
-
-/** The decision on one board lead per oracle: `review`, or why it is excluded. */
-const decide = (oracles: readonly (string | null)[], source: Partial<SourceReviewFactsOfRun>) =>
-  selectUnifiedReviewCandidates(
-    {
-      leads: [],
-      witnessesOf: () => leadWitnessesOf([]),
-      observedDenialsOf: () => [],
-      authority: NO_RUN_AUTHORITY,
-      effects: WIRE_ONLY,
-      secrets: [],
-      source: {
-        ...NO_SOURCE_FACTS,
-        approvedOrigins: [ORIGIN],
-        boardLeads: oracles.map(post),
-        ...source,
-      },
-    },
-    hostDrawOf({ kind: 'seeded', seed: 1 }),
-  ).map(e => (e.kind === 'excluded' ? e.reason : 'review'))
+import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
 
 /** What the run's ledger holds after confirming each class on the operation. */
 const proved = (...classes: readonly string[]) => {
@@ -82,38 +44,35 @@ const proved = (...classes: readonly string[]) => {
   return ledger.operations()
 }
 
-test('a. a lead of another contract on a settled operation is still reviewed', () => {
-  const settled = proved('cross_tenant_read')
-  const open = ['compute_expr', 'query_differential']
-  assert.deepEqual(decide(open, { proved: settled }), ['review', 'review'])
-  assert.deepEqual(decide(open, { corroborated: settled }), ['review', 'review'])
-  assert.deepEqual(decide(['bola'], { proved: proved('compute_expr') }), ['review'])
+/** Whether what the ledger holds settles a lead of each class on the operation. */
+const settles = (settled: ReturnType<typeof proved>, ...claimed: readonly string[]) =>
+  claimed.map(oracle =>
+    settled.some(c =>
+      confirmationCovers(c, { origin: c.origin, operationKey: 'GET /api/docs/:id' }, oracle),
+    ),
+  )
+
+test('a. a lead of another contract on a settled operation stays open', () => {
+  const access = proved('cross_tenant_read')
+  assert.deepEqual(settles(access, 'compute_expr', 'query_differential'), [false, false])
+  assert.deepEqual(settles(proved('compute_expr'), 'bola'), [false])
 })
 
-test('b. a lead of the settled contract and actors stays excluded', () => {
-  for (const oracle of ['bola', 'idor', null]) {
-    const settled = proved('cross_tenant_read')
-    // What was proved about access leaves the defect review of an untyped claim open.
-    const defect = oracle === null ? ['review'] : []
-    assert.deepEqual(decide([oracle], { proved: settled }), ['already_proved', ...defect])
-    assert.deepEqual(decide([oracle], { corroborated: settled }), [
-      'already_corroborated',
-      ...defect,
-    ])
-  }
+test('b. a lead of the settled contract and actors is settled', () => {
+  assert.deepEqual(settles(proved('cross_tenant_read'), 'bola', 'idor', 'unspecified'), [
+    true,
+    true,
+    true,
+  ])
   // A cross-tenant settlement leaves the same-tenant role question open, and the reverse.
-  for (const [settled, claimed] of [
-    ['cross_tenant_read', 'intra_tenant_rbac'],
-    ['bfla', 'bola'],
-  ] as const) {
-    assert.deepEqual(decide([claimed], { proved: proved(settled) }), ['review'])
-    assert.deepEqual(decide([claimed], { corroborated: proved(settled) }), ['review'])
-  }
+  assert.deepEqual(settles(proved('cross_tenant_read'), 'intra_tenant_rbac'), [false])
+  assert.deepEqual(settles(proved('bfla'), 'bola'), [false])
   // A second confirm on the operation never replaces the first one's class.
-  assert.deepEqual(
-    decide(['bola', 'compute_expr', 'xss_stored'], { proved: proved('bola', 'ssti') }),
-    ['already_proved', 'already_proved', 'review'],
-  )
+  assert.deepEqual(settles(proved('bola', 'ssti'), 'bola', 'compute_expr', 'xss_stored'), [
+    true,
+    true,
+    false,
+  ])
 })
 
 test('b. every oracle route is settled by the kernel class its own confirm reports', () => {
@@ -121,12 +80,12 @@ test('b. every oracle route is settled by the kernel class its own confirm repor
     assert.ok(settlesReviewOf(kernelVulnClass, canonical), `${kernelVulnClass} -> ${canonical}`)
     assert.ok(settlesReviewOf(canonical, kernelVulnClass), `${canonical} -> ${kernelVulnClass}`)
   }
-  assert.deepEqual(decide(['query_differential'], { proved: proved('sqli') }), ['already_proved'])
+  assert.deepEqual(settles(proved('sqli'), 'query_differential'), [true])
   assert.ok(!settlesReviewOf('bola', 'protocol_state'))
   assert.ok(!settlesReviewOf('sqli', 'compute_expr'))
 })
 
-test('the live run threads the class from the sink and the store into the review', async t => {
+test('a live run that left board posts alone skips the review, whatever it settled', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-per-contract-'))
   const storage = new Store(dir)
   const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
@@ -240,7 +199,6 @@ test('the live run threads the class from the sink and the store into the review
       ...{ route, origin: null, routePath: null, oracle, text: `claim ${oracle}` },
     })
 
-  const cite = { path: 'src/docs.js', startLine: 1, endLine: 1, role: 'unguarded_path' }
   const review = startPostLoopReview(
     session,
     {
@@ -254,49 +212,20 @@ test('the live run threads the class from the sink and the store into the review
       evidence: readRunEvidence(session.graph, runId, session.confirmedOperations),
     },
     (s, plan, intake, wall) =>
-      startTier2JudgedPass(s, plan, intake, wall, () => ({
-        kind: 'bound',
-        model: 'scripted',
-        port: {
-          argue: async () => ({
-            kind: 'submitted',
-            args: {
-              violationCase: 'The handler evaluates the input.',
-              steelmanDefense: 'A router could check first.',
-              platformGlobalAuthority: 'not_applicable',
-              executedBranchData: 'not_applicable',
-              executedBranchPolicy: 'not_applicable',
-              restrictionBasis: 'not_applicable',
-              requirementBasis: 'executable_production_code',
-              label: 'EXPLICIT_RESTRICTION_VIOLATED',
-              citations: [cite],
-            },
-          }),
-          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
-        },
-        close: async () => undefined,
-        spendUsd: () => 0,
-      })),
+      startTier2JudgedPass(s, plan, intake, wall, () => assert.fail('no reviewer is bound')),
     brandPhase2AbortSignal(graph.signal),
     Promise.resolve(),
   )
-  assert.ok(review !== null)
-  await review
+  assert.equal(review, null)
+  assert.equal(storage.listBoardLeads(runId).length, 5)
   assert.deepEqual(
-    storage
-      .listSourceEvidencedFindingsForRun(runId)
-      .map(r => `${r.operationKey} ${r.vulnClass}`)
-      .toSorted(),
-    [
-      'GET /api/docs/:id compute_expr',
-      'GET /api/files/:id xss_stored',
-      'GET /api/teams/:id compute_expr',
-    ],
+    session.confirmedOperations.operations().map(o => [o.operationKey, o.vulnClass]),
+    [['GET /api/docs/:id', 'bola']],
   )
-  const settled = storage.eventsAfter(runId, 0).find(e => e.kind === 'policy.tier2_judged.settled')
-  assert.deepEqual((settled?.detail as { outcomes: unknown }).outcomes, {
-    source_evidenced: 3,
-    'source_excluded.already_proved': 1,
-    'source_excluded.already_corroborated': 1,
-  })
+  assert.deepEqual(storage.listSourceEvidencedFindingsForRun(runId), [])
+  const pass = storage.eventsAfter(runId, 0).filter(e => e.kind.startsWith('policy.tier2_judged.'))
+  assert.deepEqual(
+    pass.map(e => [e.kind, (e.detail as { reason: unknown }).reason]),
+    [['policy.tier2_judged.skipped', 'no_open_leads']],
+  )
 })

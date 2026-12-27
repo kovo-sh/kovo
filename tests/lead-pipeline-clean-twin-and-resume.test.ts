@@ -153,7 +153,7 @@ describe('G2: what a later session or an aborted one leaves behind', () => {
       await s.close(s.open(), 'budget_paused')
       s.seal(mark(probedBy(stripped(), 'editor_a')))
       const { argued } = await s.close(s.open(), 'complete', CONVICTS)
-      assert.equal(argued.length, 1)
+      assert.equal(argued.length, tier2)
       assert.equal(tiersOf(s).tier2, tier2)
     })
 
@@ -247,9 +247,12 @@ describe('G3: every protocol is read as its decoded call', () => {
       const r = await reviewed(t, hits)
       assert.equal(r.flips.length, flips)
       assert.deepEqual(r.tiers, tiers)
-      // A demoted sealed read is still argued, from source alone.
-      assert.equal(r.argued.length, 1)
-      assert.equal(r.trace.get('policy.review.source_only'), 1 - tiers.tier2)
+      // A polluted sealed read is excluded, counted, and never argued.
+      assert.equal(r.argued.length, tiers.tier2)
+      assert.ok(
+        r.trace.get('policy.review.excluded.unwitnessed_source_only') >= 1 - tiers.tier2,
+        'the exclusion is counted',
+      )
     })
 })
 

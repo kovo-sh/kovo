@@ -33,13 +33,12 @@ import {
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
-  g4OriginOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { ACQUITS, closeScan } from './helpers/close-scan.ts'
-import { board, close, liveBinder } from './helpers/post-loop-close.ts'
+import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+import { close, liveBinder } from './helpers/post-loop-close.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -186,7 +185,7 @@ const DECLINES: AttorneyInvocation = {
   detail: 'the scripted reviewer declines',
 }
 
-/** The real pass over `sealed` sealed cases (`s0`, `s1`, ...) and, with `source`, a source case on the same question. */
+/** The real pass over `sealed` sealed cases (`s0`, `s1`, ...) and, with `source`, a served-only lead beside them. */
 async function runPass(
   t: TestContext,
   input: {
@@ -217,7 +216,7 @@ async function runPass(
     observedDenialsOf: () => [],
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
-    source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(SEALED.app)] },
+    source: NO_SOURCE_FACTS,
     attorney: {
       spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async ({ leadId }) => {
@@ -283,8 +282,8 @@ describe('the pass', () => {
     assert.equal(summary.burst.lowestTarget, 1)
   })
 
-  test('a source case opens only after the sealed review on its question, also in a narrowed pass', async t => {
-    const { summary, events, opened } = await runPass(t, {
+  test('a served-only lead takes no lane, also in a narrowed pass', async t => {
+    const { summary, opened } = await runPass(t, {
       ...{ sealed: 2, source: true, lanes: 3 },
       argue: async (id, strain) => {
         if (id === 's0') strain('stream_drop')
@@ -292,8 +291,8 @@ describe('the pass', () => {
         return DECLINES
       },
     })
-    assert.deepEqual(opened, ['s0', 's1', 'source'])
-    assert.ok(events.indexOf('open source') > events.indexOf('end s1'))
+    assert.deepEqual(opened, ['s0', 's1'])
+    assert.equal(summary.outcomes['source_excluded.unwitnessed_source_only'], 1)
     assert.equal(summary.wallExhausted, 0)
   })
 })
@@ -335,7 +334,7 @@ describe('the real run close', () => {
   for (const drops of [0, 1])
     test(`${drops} cut stream(s) back the pass off ${drops} time(s), and the review still settles`, async t => {
       const s = await closeScan(t)
-      board(s, 1, '/api/orgs/org-a/items', 'No role check.')
+      s.seal(stripped())
       const model = await droppingModel(t, drops)
       await close(s, liveBinder(model.profile), { wallMs: 60_000 })
       const settled = s.storage

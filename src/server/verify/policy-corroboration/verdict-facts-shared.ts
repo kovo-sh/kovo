@@ -463,12 +463,8 @@ const UNSPECIFIED = Object.freeze({ kind: 'unspecified' }) satisfies ReviewQuest
 /** A question whose fact set is known. */
 export type SettledQuestion = Exclude<ReviewQuestion, { readonly kind: 'unspecified' }>
 
-/** The class the defect review of a claim that states no known class is stored under ({@link reviewClassesOf}). */
+/** The class the defect review of a claim that states no known class is stored under. */
 const UNTYPED_DEFECT_CLASS = 'unspecified_input_handling'
-
-/** The class a lead is labeled with: the oracle it names, else the `unspecified` question by name. */
-export const reviewLabelOf = (oracle: string | null): string =>
-  oracle === null ? UNSPECIFIED.kind : oracle
 
 const classDefect = (id: string): SettledQuestion => ({
   kind: 'defect',
@@ -562,7 +558,7 @@ interface ReviewTerms {
 
 /**
  * Every access-control class is the one contract of who may run the operation (`bola` and `intra_tenant_rbac` are one).
- * An `unspecified` question is a contract of its own: it never joins an access-control group (`reviewClassesOf`).
+ * An `unspecified` question is a contract of its own: it never joins an access-control group.
  */
 export function reviewTermsOf(question: ReviewQuestion): ReviewTerms {
   switch (question.kind) {
@@ -593,24 +589,6 @@ const settledScopeOf = ({ kind }: SettledQuestion): FactScope => {
       return 'not_access_control'
     default:
       return assertNever(kind, 'SettledQuestion')
-  }
-}
-
-/**
- * The classes a claim naming `oracle` is reviewed, deduplicated and stored under: its own label, and for a claim whose
- * fact set is undetermined a second one of the other scope (`factScopeOf` tells the two apart, and they never share a row
- * or a dedup key). Every claim of one contract has the same number of them.
- */
-export function reviewClassesOf(oracle: string | null): readonly [string, ...string[]] {
-  const label = reviewLabelOf(oracle)
-  const { scope } = reviewTermsOf(reviewedQuestionOf(oracle))
-  switch (scope.kind) {
-    case 'known':
-      return [label]
-    case 'undetermined':
-      return [label, UNTYPED_DEFECT_CLASS]
-    default:
-      return assertNever(scope, 'ReviewScope')
   }
 }
 
@@ -665,16 +643,6 @@ export function refutesQuestion(settled: ReviewQuestion, claimed: ReviewQuestion
     refuted.contract === asked.contract &&
     (refuted.actor === asked.actor || refuted.actor === 'unscoped')
   )
-}
-
-/**
- * Whether two classes ask one identical question, e.g. a stored Tier 3 row's and a new verdict's: the exact contract and
- * actors a source-only case is grouped by. Never {@link answersQuestion}, which is not transitive: an `unscoped` row
- * would meet both a cross-tenant and a same-tenant verdict, so completion order would decide which convictions are kept.
- */
-export const asksSameQuestion = (a: string, b: string): boolean => {
-  const [left, right] = [termsOfClass(a), termsOfClass(b)]
-  return left.contract === right.contract && left.actor === right.actor
 }
 
 const isProtocolState = (q: SettledQuestion): boolean =>

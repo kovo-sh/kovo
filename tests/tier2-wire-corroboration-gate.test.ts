@@ -343,7 +343,7 @@ const conviction = (item: G4Case) => ({
   citations: item.truthCitations.flatMap(bothRoles),
 })
 
-test('runner: a public object costs no attorney call, and a served-only write never settles judged', async () => {
+test('runner: neither a public object nor a served-only write costs an attorney call', async () => {
   const base = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   const write = CASES.find(c => c.id === 'studio-draft-delete-cross-tenant')
   assert.ok(base && write)
@@ -357,12 +357,11 @@ test('runner: a public object costs no attorney call, and a served-only write ne
   const [abstained] = refusedPass.summary.abstentions
   assert.equal(abstained?.assessment.reason, 'anonymous_public_object')
   assert.equal(abstained?.reply, null)
-  // A bodyless 204 with no readback looks exactly like a silent no-op: source-reviewed, even for a true violation, and
-  // without the span-claim check nothing backs that review.
+  // A bodyless 204 with no readback looks exactly like a silent no-op: never argued, even for a true violation.
   const served = await passOf(write, () => conviction(write))
   assert.deepEqual(
     [served.calls, served.summary.outcomes],
-    [1, { 'source_abstain.span_claim_check_failed': 1 }],
+    [0, { 'source_excluded.unwitnessed_source_only': 1 }],
   )
 })
 
@@ -378,7 +377,7 @@ test('runner: the thin wire refuses no G4 violation, and the truth conviction st
   assert.equal(summary.judged, 1, JSON.stringify(summary.outcomes))
 })
 
-test('runner: one polluted alternate witness keeps the whole lead out of Tier 2: source review only', async () => {
+test('runner: one polluted alternate witness keeps the whole lead out of review', async () => {
   const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control)
   const alternate = {
@@ -388,7 +387,7 @@ test('runner: one polluted alternate witness keeps the whole lead out of Tier 2:
   const { summary, calls } = await passOf(control, () => conviction(control), alternate)
   assert.deepEqual(
     [calls, summary.judged, summary.outcomes],
-    [1, 0, { 'source_abstain.span_claim_check_failed': 1 }],
+    [0, 0, { 'source_excluded.unwitnessed_source_only': 1 }],
   )
 })
 
@@ -434,7 +433,7 @@ test('(6a) G4: a share grant sealed before the probe abstains though the kernel 
   assert.equal(kindOf(earlyExit([denied])), 'source_only')
 })
 
-test('(6a) G4: early-exit share pollution reaches only a source review through the production pass', async () => {
+test('(6a) G4: early-exit share pollution is never argued by the production pass', async () => {
   const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control)
   const { summary, calls } = await passOf(
@@ -444,7 +443,7 @@ test('(6a) G4: early-exit share pollution reaches only a source review through t
   )
   assert.deepEqual(
     [calls, summary.judged, summary.outcomes],
-    [1, 0, { 'source_abstain.span_claim_check_failed': 1 }],
+    [0, 0, { 'source_excluded.unwitnessed_source_only': 1 }],
   )
 })
 

@@ -2,7 +2,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { PlannedLead, ReviewPacket, ReviewPlan } from '../../observability/post-loop-review.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import type { AbsorbedPost, BoardLeadPost, ReviewIntake } from './unified-intake.ts'
+import type { BoardLeadPost, ReviewIntake } from './unified-intake.ts'
 
 /** A case that got a brief, and the intake entry it came from. */
 interface PlannedCase extends ReviewPacket {
@@ -26,9 +26,6 @@ const skipped = (reason: string, detail: string | null = null): Decision => ({
   ...{ kind: 'skipped', reason, detail },
 })
 
-const absorbedDecision = ({ cover }: AbsorbedPost, into: string): Decision =>
-  cover === 'same_question' ? { kind: 'merged', into } : skipped(cover)
-
 export function reviewPlanOf(
   pass: {
     readonly leads: readonly StoredVerificationLead[]
@@ -47,34 +44,22 @@ export function reviewPlanOf(
     if (known === undefined) throw new Error('The intake decided a lead the pass does not hold.')
     return { ...known, decision }
   }
-  const argued = (entry: ReviewIntake, review: 'sealed_effect' | 'source_only'): Decision => {
+  const argued = (entry: ReviewIntake): Decision => {
     const packetSha256 = packets.get(entry)
     return packetSha256 === undefined
       ? skipped('snapshot_unresolved', 'The recorded case holds no probe exchange.')
-      : { kind: 'reviewed', review, packetSha256 }
+      : { kind: 'reviewed', review: 'sealed_effect', packetSha256 }
   }
-  const absorbedRows = (posts: readonly AbsorbedPost[], into: string): PlannedLead[] =>
-    posts.map(post => rowOf(post.sourceLeadRef, absorbedDecision(post, into)))
-  const leads = intake.flatMap((entry): PlannedLead[] => {
+  const leads = intake.map((entry): PlannedLead => {
     switch (entry.kind) {
       case 'review':
-        return [rowOf(entry.lead.id, argued(entry, 'sealed_effect'))]
-      case 'source_review': {
-        const { sourceLeadRef } = entry.case.subject
-        return [
-          rowOf(sourceLeadRef, argued(entry, 'source_only')),
-          ...absorbedRows(entry.absorbed, sourceLeadRef),
-        ]
-      }
+        return rowOf(entry.lead.id, argued(entry))
       case 'refused':
-        return [rowOf(entry.lead.id, skipped(entry.refusal.reason, entry.refusal.detail))]
+        return rowOf(entry.lead.id, skipped(entry.refusal.reason, entry.refusal.detail))
       case 'excluded':
-        return [
-          rowOf(entry.sourceLeadRef, skipped(entry.reason)),
-          ...absorbedRows(entry.absorbed, entry.sourceLeadRef),
-        ]
+        return rowOf(entry.sourceLeadRef, skipped(entry.reason))
       case 'snapshot_unresolved':
-        return [rowOf(entry.lead.id, skipped('snapshot_unresolved'))]
+        return rowOf(entry.lead.id, skipped('snapshot_unresolved'))
       default:
         return assertNever(entry, 'ReviewIntake')
     }

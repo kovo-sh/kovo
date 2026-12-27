@@ -1,15 +1,14 @@
 /**
- * Run state pollution is scoped to what it can have touched, and a polluted sealed lead is read from source, not dropped:
+ * Run state pollution is scoped to what it can have touched, and a polluted sealed lead is never argued:
  *   1. another principal's `GET` and an unrelated run-wide write are no grant before the probe;
  *   2. a `403` / `2xx` flip speaks for one persona on one resource family;
- *   3. a polluted live effect never settles Tier 2: it is a `source_only` case whose brief names the raw event.
+ *   3. a polluted live effect never settles Tier 2: it is excluded, and its pollution names the raw event.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { projectSourceCase } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   NO_RUN_AUTHORITY,
   type RunAuthority,
@@ -21,7 +20,10 @@ import {
   statePollutionOf,
   type AuthorityRow,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import {
+  settleWitnessEffect,
+  thinWireEffectOf,
+} from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   selectUnifiedReviewCandidates,
   type ReviewIntake,
@@ -237,10 +239,13 @@ describe('2. a persona authority flip', () => {
     assert.equal(own.pollution?.code, PERSONA_AUTHORITY_CHANGED)
     assert.notEqual(own.wire.kind, 'live_effect')
     const flips = authorityFlipReader(flipOn(DOC).map((r, i) => ({ ...r, id: `x${i}` })))
-    const [entry] = intakeOf([capsule()], {}, { ...NO_RUN_AUTHORITY, flips })
-    const { unproved, brief } = sourceReviewOf(entry)
-    const event = `GET ${DOC} answered one persona 403, then 200, across a served write`
-    for (const text of [unproved, brief]) assert.ok(text.includes(event), text)
+    const authority = { ...NO_RUN_AUTHORITY, flips }
+    const [entry] = intakeOf([capsule()], {}, authority)
+    assert.ok(entry?.kind === 'excluded', entry?.kind)
+    assert.equal(entry.reason, 'unwitnessed_source_only')
+    assert.deepEqual(settleWitnessEffect(capsule(), WIRE_ONLY, authority).pollution?.events, [
+      `GET ${DOC} answered one persona 403, then 200, across a served write`,
+    ])
   })
 })
 
@@ -335,54 +340,31 @@ function intakeOf(
       authority,
       effects: WIRE_ONLY,
       secrets: SECRETS,
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
+      source: NO_SOURCE_FACTS,
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
 }
 
-function sourceReviewOf(entry: ReviewIntake | undefined): { unproved: string; brief: string } {
-  assert.ok(entry?.kind === 'source_review', String(entry?.kind))
-  assert.equal(entry.case.kind, 'source_only')
-  const { caseFile } = projectSourceCase(entry.case, {
-    secrets: SECRETS,
-    draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
-  })
-  return { unproved: entry.case.unproved, brief: caseFile }
-}
-
-describe('3. a polluted lead is demoted to source_only', () => {
+describe('3. a polluted lead is never argued', () => {
   const polluted = capsule([share(`${DOC}/shares`, { to: 'viewer_b' })])
-  const EVENT = `POST ${DOC}/shares -> 201`
 
-  test('never Tier 2; the raw event is disclosed, the host code and handles are not', () => {
+  test('never Tier 2, whatever cleaner attempt stands beside it; the raw event is named', () => {
     assert.equal(intakeOf([capsule()])[0]?.kind, 'review', 'the clean twin argues its live effect')
     assert.equal(settle(polluted), 'intervening_state_pollution')
-    // A cleaner attempt on the same operation never argues around the polluted one, whichever comes first.
-    for (const readable of [[polluted], [capsule(), polluted], [polluted, capsule()]]) {
-      const { unproved, brief } = sourceReviewOf(intakeOf(readable)[0])
-      assert.ok(unproved.includes(EVENT) && unproved.includes(SEALED_GRANT_BEFORE_PROBE), unproved)
-      assert.ok(brief.includes('HOST NOTE') && brief.includes(EVENT), brief)
-      for (const hidden of [SEALED_GRANT_BEFORE_PROBE, 'missing_role', 'premise_gap', 'member_a'])
-        assert.ok(!brief.includes(hidden), hidden)
-    }
+    for (const readable of [[polluted], [capsule(), polluted], [polluted, capsule()]])
+      assert.deepEqual(intakeOf(readable), [
+        {
+          ...{ kind: 'excluded', sourceLeadRef: 'lead-1', reason: 'unwitnessed_source_only' },
+          absorbed: [],
+        },
+      ])
+    const { pollution } = settleWitnessEffect(polluted, WIRE_ONLY, NO_RUN_AUTHORITY)
+    assert.equal(pollution?.code, SEALED_GRANT_BEFORE_PROBE)
+    assert.deepEqual(pollution?.events, [`POST ${DOC}/shares -> 201`])
   })
 
-  test('a kernel-cited grant is named, and a secret in its path is redacted', () => {
-    const cited = capsule([share('/api/join/zq81-secret', { team: 3 })])
-    const vetoed: KernelInputSnapshotV1 = {
-      ...cited,
-      reasonCode: 'intervening_share_or_grant',
-      verdict: { ...cited.verdict, reason: 'share/grant g' },
-    }
-    const { unproved, brief } = sourceReviewOf(intakeOf([vetoed])[0])
-    for (const text of [unproved, brief]) {
-      assert.match(text, /POST \/api\/join\/.* -> 201/)
-      assert.ok(!text.includes('zq81-secret'), text)
-    }
-  })
-
-  test('every other host veto outranks the demotion', () => {
+  test('every other host veto outranks the exclusion', () => {
     const refusalOf = (s: KernelInputSnapshotV1, over: Partial<StoredVerificationLead> = {}) => {
       const [entry] = intakeOf([s], over)
       assert.ok(entry?.kind === 'refused', String(entry?.kind))
