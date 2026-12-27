@@ -5,7 +5,8 @@
  * persona's attested tenant / role), the host-ledger `victimCanary` mint at the claimed field and the anonymous replay of the contract
  * violation (the kernel's public-data veto), which the host records before this builder runs
  * ({@link fieldScopeAnonProbeOf}, `preparations/field-scope-rls.ts`). The script names the `baseline` (privileged canonical
- * read; `kovo.prove`'s `control` names the same arm) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`); the kernel itself derives every `p_low`
+ * read; `kovo.prove`'s `control` names the same arm) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`; an
+ * omitted `fieldPath` is the sole field the privileged read alone pins, {@link canaryPinnedFieldsOf}); the kernel itself derives every `p_low`
  * canonical-read mask from the transcript and binds `objectId` through the privileged read's own `c` at
  * `(objectId, fieldPath)`. Never decides a verdict; relays the kernel's verdict verbatim.
  *
@@ -33,6 +34,7 @@ import type {
   ProjectorSettlementContext,
   TranscriptRound,
 } from '../../oracle-module-contract.ts'
+import { deriveSingleLeafClaim, jsonDocumentLeaves } from '../../prove-claim-derivation.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { personaInfoOf } from '../../prove-persona-info.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
@@ -195,13 +197,62 @@ const CLAIM_SPELLING =
   "kovo.prove({ params: id => ({ objectId: id, fieldPath: '<field>' }) }) (id: the setup thunk's value) or " +
   `--args '{"objectId":"<id>","fieldPath":"<field>"}'`
 
-function claimParamsOf(args: Readonly<Record<string, unknown>>): FieldScopeClaimParams {
+/** True iff `node` is a record that directly carries `objectId` as a value. */
+function namesObject(node: unknown, objectId: string): node is Readonly<Record<string, unknown>> {
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return false
+  const id = objectId.trim()
+  return Object.values(node).some(
+    v => (typeof v === 'string' || typeof v === 'number') && String(v).trim() === id,
+  )
+}
+
+/**
+ * The fields an omitted `fieldPath` may mean, read off the privileged `baseline` body alone (the probe is never
+ * consulted: the field it leaked would then pick its own claim). One leaf must show an owner canary; its candidates are
+ * its spellings below each record that names the object. Several canary leaves are all returned, so the claim is refused.
+ */
+function canaryPinnedFieldsOf(
+  baseline: RecordedProveExchange,
+  objectId: ObjectId,
+  owned: readonly HostCanaryMint[],
+): readonly (readonly string[])[] {
+  const pinned = [...jsonDocumentLeaves(baseline.responseJson)]
+    .filter(({ value }) => owned.some(m => boundedContains(String(value), m.value)))
+    .map(leaf => leaf.path())
+  const [path, ...others] = pinned
+  if (path === undefined || others.length > 0) return pinned.map(p => p.map(String))
+  const fields: (readonly string[])[] = []
+  let at: unknown = baseline.responseJson
+  for (const [depth, step] of path.entries()) {
+    if (namesObject(at, objectId)) {
+      const below = path.slice(depth).filter(s => typeof s === 'string')
+      // An array hop has no spelling in a dotted path.
+      if (below.length === path.length - depth) fields.push(below)
+    }
+    at = (at as Readonly<Record<string | number, unknown>>)[step]
+  }
+  return fields
+}
+
+function claimParamsOf(
+  args: Readonly<Record<string, unknown>>,
+  baseline: RecordedProveExchange,
+  owned: readonly HostCanaryMint[],
+): FieldScopeClaimParams {
   const gapOf = (hint: string): FieldScopeClaimParams => ({ kind: 'gap', hint })
   const object = objectIdOf(args['objectId'])
   if (object.kind === 'absent') return gapOf(`Name the object: ${CLAIM_SPELLING}.`)
   if (object.kind === 'unusable')
     return gapOf(`objectId ${unusableIdText(object.got)}: ${CLAIM_SPELLING}.`)
-  const field = dottedFieldPathOf(args['fieldPath'])
+  const claimed = deriveSingleLeafClaim<unknown>(
+    args['fieldPath'] ?? undefined,
+    canaryPinnedFieldsOf(baseline, object.id, owned),
+  )
+  if (claimed.kind === 'ambiguous')
+    return gapOf(
+      `The baseline read shows an owner canary at ${claimed.count} fields. Name the masked field: ${CLAIM_SPELLING}.`,
+    )
+  const field = dottedFieldPathOf(claimed.kind === 'missing' ? undefined : claimed.value)
   switch (field.kind) {
     case 'path':
       return { kind: 'claim', objectId: object.id, fieldPath: field.dotted }
@@ -371,16 +422,12 @@ type OwnerCanarySelection =
  * walk could not see the whole body). The kernel re-proves the record's identity on its own primary-id keys.
  */
 function claimedFieldTexts(body: unknown, objectId: string, fieldPath: string): readonly string[] {
-  const id = objectId.trim()
   const texts: string[] = []
   const walked = walkJsonBounded(
     body,
     leafVisitor(() => undefined, {
       onObjectEnd: record => {
-        const names = Object.values(record).some(
-          v => (typeof v === 'string' || typeof v === 'number') && String(v).trim() === id,
-        )
-        if (!names) return
+        if (!namesObject(record, objectId)) return
         const value = fieldPath
           .split('.')
           .reduce<unknown>(
@@ -460,13 +507,13 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
     )
   // A binary body's every rejection below carries the `resource_scoped_rbac` pivot (no JSON field to mask).
   const binary = binaryClaimGapOf(state.exchanges, priv, probe)
-  const claim = claimParamsOf(effectiveProveArgs(state.bindings))
+  // Owner mints only: one the acting principal sent is never the owner's.
+  const owned = roundMintedCanaries(state).filter(m => m.persona !== probe.actorPersona)
+  const claim = claimParamsOf(effectiveProveArgs(state.bindings), priv, owned)
   if (claim.kind === 'gap')
     return settled(
       withRejectFacts(gap(pathTemplate, 'missing_field_scope_claim', claim.hint), binary),
     )
-  // Owner mints only: one the acting principal sent is never the owner's.
-  const owned = roundMintedCanaries(state).filter(m => m.persona !== probe.actorPersona)
   const selection = ownerCanaryOf(owned, priv, claim)
   if (selection.kind !== 'bound')
     return settled(

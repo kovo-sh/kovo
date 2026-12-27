@@ -5,13 +5,15 @@
  * verdict is `projector/disclosure-settlement.ts` -> `kernel.evaluateCausalProof` (the only source; relayed verbatim).
  *  - `secret_mint`: the first `lowBefore`, `plant` and `exposure` arms; param `fieldPath`; optionally (C101 M2, a
  *    2-role tenant) the first `served` (the owner's) and `withheld` (the viewer's) reads of ONE exact request after
- *    the plant, tagged together or not at all.
+ *    the plant, tagged together or not at all. An omitted `fieldPath` is the exposure's sole leaf equal to the host mint
+ *    that `served` shows at its sole leaf ({@link servedSecretPathsOf}).
  *  - `projection_differential`: the i-th `privileged`, `lowBefore` and `exposure` arms form target i (`>= 2` targets,
  *    equal counts); params `privilegedEntityPath`, `privilegedFieldPath`, `exposureEntityPath`, `exposureFieldPath`.
  * Every producer miss is a typed host reject naming its unarmed reason; the host never judges a status or a body.
  */
 import type { ProjectorSettlementContext } from './oracle-module-contract.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
+import { deriveSingleLeafClaim, jsonDocumentLeaves } from './prove-claim-derivation.ts'
 import {
   bindSensitiveDisclosureSpec,
   type DisclosureCodecPath,
@@ -80,6 +82,39 @@ function pathParam(args: Readonly<Record<string, unknown>>, key: string): Disclo
   }
 }
 
+/**
+ * Where the exposure shows the secret the owner's `served` read pins: `served` must hold a host string mint at exactly
+ * one leaf, and every exposure leaf equal to that mint is a candidate path. No `served` arm pins nothing.
+ */
+function servedSecretPathsOf(
+  state: RoundState,
+  served: RecordedProveExchange | undefined,
+  exposure: RecordedProveExchange,
+): readonly DisclosureCodecPath[] {
+  const mints = new Set<unknown>(
+    [...state.deltaMints.values()].flatMap(m => (m.kind === 'string' ? [m.value] : [])),
+  )
+  const pinned = [...jsonDocumentLeaves(served?.responseJson)].filter(l => mints.has(l.value))
+  const secret = deriveSingleLeafClaim(undefined, pinned)
+  if (secret.kind !== 'derived') return []
+  return [...jsonDocumentLeaves(exposure.responseJson)]
+    .filter(l => l.value === secret.value.value)
+    .map(l => l.path())
+}
+
+/** `secret_mint`'s claimed path: the script's `fieldPath`, else the sole one the `served` read pins on the exposure. */
+function secretFieldPathOf(
+  args: Readonly<Record<string, unknown>>,
+  candidates: readonly DisclosureCodecPath[],
+): DisclosureCodecPath {
+  const explicit = args['fieldPath'] === undefined ? undefined : pathParam(args, 'fieldPath')
+  const claim = deriveSingleLeafClaim(explicit, candidates)
+  // An unpinned path is the ordinary missing param: `pathParam` names how to spell it.
+  return claim.kind === 'explicit' || claim.kind === 'derived'
+    ? claim.value
+    : pathParam(args, 'fieldPath')
+}
+
 const PROJECTION_ROLES = ['privileged', 'lowBefore', 'exposure'] as const
 /** A projection differential names at least two entities (one arm of each role per entity). */
 const MIN_ENTITIES = 2
@@ -133,7 +168,7 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
           plant: armsOf('plant')[0]!.exchangeId,
           viewerBaseline: { kind: 'observed', arm: armsOf('lowBefore')[0]!.exchangeId },
           exposure: exposure.exchangeId,
-          fieldPath: pathParam(args, 'fieldPath'),
+          fieldPath: secretFieldPathOf(args, servedSecretPathsOf(state, served, exposure)),
           withheldPair:
             served === undefined || withheld === undefined
               ? { kind: 'untagged' }

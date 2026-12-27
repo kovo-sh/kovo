@@ -106,7 +106,7 @@ function settleStateMachine({
     return rejectedSettlement(
       normalizePathTemplate(transition.path),
       'missing_flawed_parameter',
-      'Name the parameter the probe transition adds over the control: ' +
+      'Name the parameter the probe transition (kovo.probe) adds over the control (kovo.control): ' +
         "kovo.bind({ params: { flawedParameter: '<name>' } }) or --args flawedParameter.",
       'auth_state_machine',
     )

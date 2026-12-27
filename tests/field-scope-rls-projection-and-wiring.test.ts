@@ -617,7 +617,14 @@ describe('field_scope_rls claim decoding', () => {
       assert.equal(r.reasonCode, 'missing_field_scope_claim')
       assert.match(r.hint ?? '', /unrepresentable_segment "a\.b"/)
     }
-    assert.match((await settleWith({ objectId: OBJ })).hint ?? '', /Name the masked field/)
+    // An omitted path is derived only from a sole canary field of the baseline; two fields still need the name.
+    const twoFields = tpArms().map(a =>
+      a.id === 'priv' ? { ...a, res: { id: OBJ, title: C, notes: C } } : a,
+    )
+    const open = await settleWith({ objectId: OBJ }, twoFields)
+    assert.equal(open.reasonCode, 'missing_field_scope_claim')
+    assert.match(open.hint ?? '', /Name the masked field/)
+    assert.equal((await settleWith({ objectId: OBJ })).confirmed, true)
     assert.match(
       (await settleWith({ objectId: OBJ, fieldPath: 7 })).hint ?? '',
       /fieldPath: expected/,

@@ -259,7 +259,7 @@ describe('prior-run and exchange views', () => {
 })
 
 describe('signed-URL mint', () => {
-  it('a response with no URL and one nested past the scan depth reject with different reasons', async () => {
+  it('a response with no URL and one with a deeply nested non-storage URL reject with different reasons', async () => {
     const deep = { a: { b: { c: { d: { e: { f: { g: 'https://bucket.test/k' } } } } } } }
     const server = createServer((req, res) => {
       req.resume()
@@ -284,8 +284,8 @@ describe('signed-URL mint', () => {
       () => rt.dispose(),
     )
     for (const [path, reason] of [
-      ['/deep', /minted_url_depth_exceeded/],
-      ['/none', /minted_url_absent/],
+      ['/deep', /minted_url_absent: none of the response's 1 https URLs is a cloud-storage URL/],
+      ['/none', /minted_url_absent\)/],
     ] as const) {
       const out = await rt.kernel.runProofScript({
         oracle: 'signed_url_upload_policy',

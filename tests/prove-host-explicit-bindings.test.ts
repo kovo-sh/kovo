@@ -167,11 +167,26 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
     assert.equal(unminted.reasonCode, 'missing_mutation_canary', JSON.stringify(unminted))
   })
 
-  it('without fkLeafPath the host never guesses the FK field', async () => {
+  it('without fkLeafPath the host never guesses between two leaves carrying the owner id', async () => {
     const { prove } = await harness()
-    const out = await prove(SECONDARY_FK_SCRIPT.replace(", fkLeafPath: '/project_id'", ''))
+    const omitted = SECONDARY_FK_SCRIPT.replace(", fkLeafPath: '/project_id'", '')
+    const out = await prove(
+      omitted.replace('project_id: projectId', 'project_id: projectId, parent_id: projectId'),
+    )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'missing_fk_leaf_path')
+  })
+
+  it('without fkLeafPath the sole leaf carrying the owner id settles as the explicit path does', async () => {
+    const { app, prove } = await harness()
+    const omitted = SECONDARY_FK_SCRIPT.replace(", fkLeafPath: '/project_id'", '')
+    const vuln = await prove(omitted)
+    assert.equal(vuln.confirmed, false)
+    assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
+    app.setMode('clean')
+    const clean = await prove(omitted)
+    assert.equal(clean.confirmed, false)
+    assert.match(clean.reasonCode ?? '', /^tenancy_canary_rejected|probe_not_ok/)
   })
 
   it('an fkLeafPath the probe body does not carry fails closed', async () => {

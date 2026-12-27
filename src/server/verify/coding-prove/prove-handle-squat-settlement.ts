@@ -1,6 +1,7 @@
 /**
  * `tenancy_handle_squat` round settlement (`layer: verify`): binds the script's role-tagged witness hops verbatim (one
- * exchange per role, never a host pick), the `handle` settlement param and the round's host mints, then relays the
+ * exchange per role, never a host pick), the `handle` settlement param (omitted: the sole value the claim hop carried)
+ * and the round's host mints, then relays the
  * untouched kernel `evaluateTenancyHandleSquat` verdict. The host never confirms: a missing / ambiguous hop or an unbound
  * run fact log fails closed before the kernel, and every other gate (custody, order, predictability, control) is the
  * kernel's own.
@@ -12,6 +13,7 @@ import {
   type HandleSquatWitness,
   type TenancyHandleSquatInput,
 } from '../../kernel/oracles/tenancy-handle-squat.ts'
+import { deriveSingleLeafClaim, jsonDocumentLeaves } from './prove-claim-derivation.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { handleVetoLineOf } from './prove-handle-veto-diagnostics.ts'
 import type { ProveQuiesceWindow } from './prove-prior-run-grants.ts'
@@ -19,6 +21,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { bindMutationCanary, bindOwnerCanary } from './support/owner-canary-binding.ts'
 import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
+import { probeBodyRootOf } from './prove-secondary-fk-settlement.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from './prove-role-arity.ts'
@@ -63,6 +66,24 @@ export interface HandleSquatSettlementDeps {
 const isWitness = (mode: unknown): mode is HandleSquatWitness =>
   typeof mode === 'string' && Object.hasOwn(WITNESS_ROLES, mode)
 
+/**
+ * Every distinct value a claim hop's request carried: raw path segments, query values and body leaves. A route's fixed
+ * segments count too (nothing on the wire tells `/items` from a handle), and a body the host cannot read yields none.
+ */
+function carriedValuesOf(ex: RecordedRoundExchange): readonly string[] {
+  const body = probeBodyRootOf(ex)
+  const sentBody = ex.wireRequestBody !== undefined || (ex.requestBody ?? '').trim() !== ''
+  if (body.truncated || (sentBody && body.root === undefined)) return []
+  const [path = '', ...query] = ex.pathAndQuery.split('?')
+  const leaves = [...jsonDocumentLeaves(body.root)].filter(l => typeof l.value !== 'boolean')
+  const values = [
+    ...path.split('/'),
+    ...new URLSearchParams(query.join('?')).values(),
+    ...leaves.map(l => String(l.value)),
+  ]
+  return [...new Set(values.filter(v => v !== ''))]
+}
+
 export async function settleHandleSquat(
   buffer: JudgeBuffer,
   deps: HandleSquatSettlementDeps,
@@ -99,13 +120,19 @@ export async function settleHandleSquat(
     hops.set(role, tagged[0]!)
   }
   const hop = (role: WitnessRole): RecordedRoundExchange => hops.get(role)!
-  const handle = effectiveProveArgs(state.bindings)['handle']
+  const claimRole = witness === 'sequential_prediction' ? 'commit' : 'attackerClaim'
+  const claim = deriveSingleLeafClaim<unknown>(
+    effectiveProveArgs(state.bindings)['handle'],
+    carriedValuesOf(hop(claimRole)),
+  )
+  const handle = claim.kind === 'explicit' || claim.kind === 'derived' ? claim.value : undefined
   if (typeof handle !== 'string' || handle === '')
     return rejectedSettlement(
       pathTemplate,
       'handle_param_missing',
       `${witness} needs the squatted handle as a settlement param: --args ` +
-        `'{"handle":"<P|H>"}' (the exact value the ${witness === 'sequential_prediction' ? 'commit' : 'attackerClaim'} hop carried)`,
+        `'{"handle":"<P|H>"}' (the exact value the ${claimRole} hop carried` +
+        `${claim.kind === 'ambiguous' ? `; it carried ${claim.count} values` : ''})`,
     )
   const probe = hop('probe')
   const victimSetup = hop('victimSetup')

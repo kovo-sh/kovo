@@ -19,6 +19,7 @@ import {
   mintedStorageBucketOf,
 } from '../../../inline/signed-url-handler-witness.ts'
 import type { ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import { jsonDocumentLeaves } from '../../prove-claim-derivation.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
@@ -30,6 +31,7 @@ import {
 import { personaInfoOf } from '../../prove-persona-info.ts'
 import { signedUrlMintPrivilege } from '../../prove-persona-privilege.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
+import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
 import { inferPathTemplate, type RoundExecutionResult } from '../../prove-round-state.ts'
 import {
@@ -41,9 +43,6 @@ import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
-
-/** Deepest response level the minted-URL scan reads. */
-const MINTED_URL_SCAN_DEPTH = 6
 
 declare const storageUrl: unique symbol
 /** An https URL whose cloud-storage bucket `mintedStorageBucketOf` derived. Built only by {@link readStorageUrl}. */
@@ -62,8 +61,8 @@ type MintedUrlRead =
   /** `kovo.args.mintedUrl` is set but is no cloud-storage URL (never replaced by a scanned one). */
   | { readonly kind: 'explicit_invalid'; readonly reason: string }
   | { readonly kind: 'absent'; readonly nonStorageHttps: number }
-  /** No storage URL up to the scan depth, and at least one deeper value was never read. */
-  | { readonly kind: 'depth_exceeded' }
+  /** The response was cut or never decoded, so a URL may sit where the host could not read. */
+  | { readonly kind: 'response_unread' }
 
 type StorageUrlRead =
   | { readonly kind: 'storage'; readonly candidate: MintedUrlCandidate }
@@ -77,33 +76,28 @@ function readStorageUrl(raw: string): StorageUrlRead {
     : { kind: 'other', reason: minted.reason }
 }
 
-/** Every distinct cloud-storage URL leaf of a response document, in document order. */
-function scanStorageUrls(responseJson: unknown): MintedUrlRead {
+/**
+ * Every distinct cloud-storage URL leaf of the mint response, in document order. A response the host could not read
+ * whole names none, even when its readable part shows one: the unread part may hold the URL the mint signed.
+ */
+function scanStorageUrls(mint: RecordedProveExchange): MintedUrlRead {
+  const undecoded = mint.responseJson === undefined && mint.responseBody.trim() !== ''
+  if (undecoded || mint.binaryCustody?.truncated === true) return { kind: 'response_unread' }
   const found = new Map<string, MintedUrlCandidate>()
   let nonStorageHttps = 0
-  let unread = false
-  const visit = (node: unknown, depth: number): void => {
-    if (node === null || node === undefined) return
-    if (depth > MINTED_URL_SCAN_DEPTH) {
-      unread = true
-    } else if (typeof node === 'string') {
-      if (!node.trim().startsWith('https://')) return
-      const read = readStorageUrl(node)
-      if (read.kind === 'storage') found.set(read.candidate.url, read.candidate)
-      else nonStorageHttps += 1
-    } else if (typeof node === 'object') {
-      for (const item of Object.values(node)) visit(item, depth + 1)
-    }
+  for (const { value } of jsonDocumentLeaves(mint.responseJson)) {
+    if (typeof value !== 'string' || !value.trim().startsWith('https://')) continue
+    const read = readStorageUrl(value)
+    if (read.kind === 'storage') found.set(read.candidate.url, read.candidate)
+    else nonStorageHttps += 1
   }
-  visit(responseJson, 0)
   const [first, ...rest] = found.values()
-  if (first) return { kind: 'candidates', all: [first, ...rest] }
-  return unread ? { kind: 'depth_exceeded' } : { kind: 'absent', nonStorageHttps }
+  return first ? { kind: 'candidates', all: [first, ...rest] } : { kind: 'absent', nonStorageHttps }
 }
 
 /** The script-named minted URL, else the storage URLs the recorded mint response carries. */
-function mintedUrlOf(named: unknown, responseJson: unknown): MintedUrlRead {
-  if (named === undefined) return scanStorageUrls(responseJson)
+function mintedUrlOf(named: unknown, mint: RecordedProveExchange): MintedUrlRead {
+  if (named === undefined) return scanStorageUrls(mint)
   if (typeof named !== 'string')
     return { kind: 'explicit_invalid', reason: 'minted_url_not_a_string' }
   const read = readStorageUrl(named)
@@ -157,8 +151,10 @@ function soleMintedUrl(read: MintedUrlRead): MintedUrlChoice {
           ? `minted_url_absent: none of the response's ${read.nonStorageHttps} https URLs is a cloud-storage URL`
           : 'minted_url_absent',
       )
-    case 'depth_exceeded':
-      return none('minted_url_depth_exceeded')
+    case 'response_unread':
+      return none(
+        'minted_url_response_unread: the mint response was cut or is no decodable document',
+      )
     default:
       return assertNever(read, 'minted URL read')
   }
@@ -226,7 +222,7 @@ export const settle = ({
   const attestation = attestSignedUrlHandlerOf(
     core,
     args['handler'],
-    mintedUrlOf(args.mintedUrl, probe.responseJson),
+    mintedUrlOf(args.mintedUrl, probe),
   )
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!attestation.attested) {

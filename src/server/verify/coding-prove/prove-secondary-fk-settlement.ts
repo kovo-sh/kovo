@@ -2,7 +2,8 @@
  * Explicit-binding `secondary_fk_write` settlement plan for `CodingProveHost` (`layer: verify`, selection only).
  *
  * The script names every hop (`kovo.bind` / `role:` tags) and the probe body leaf carrying the other tenant's foreign
- * key (the `fkLeafPath` param); the host only RESOLVES those bindings against the round's recorded exchanges:
+ * key (the `fkLeafPath` param; omitted: the sole body leaf whose strong id the owner anchor returned,
+ * {@link anchoredFkLeavesOf}); the host only RESOLVES those bindings against the round's recorded exchanges:
  *   - owner FK id: the scalar(s) at `fkLeafPath` (suffix match; RFC 6901 index segments pick one array element,
  *     unnamed array hops match every element) in the bound probe's body: the JSON body verbatim, else the
  *     url-encoded / multipart text fields the shared protocol decoder (the kernel's own) yields, keyed verbatim
@@ -33,6 +34,7 @@ import {
   KERNEL_BASELINE_ID_SHAPE,
   norm,
 } from '../inline/live-tenancy-baseline-helpers.ts'
+import { deriveSingleLeafClaim, jsonDocumentLeaves } from './prove-claim-derivation.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
 import {
   AMBIGUOUS_PROBE_SLOT_COUNTER,
@@ -86,11 +88,11 @@ function fkLeafValuesOf(
 }
 
 /**
- * The probe body {@link fkLeafValuesOf} scans: the JSON body verbatim, else the body fields of the shared wire decoder
+ * The request body {@link fkLeafValuesOf} scans: the JSON body verbatim, else the body fields of the shared wire decoder
  * the kernel fact graph runs (`decodeProtocolRequest`: url-encoded / multipart form fields under their verbatim keys),
  * minus every multipart file part. `truncated` when the decoder's multipart parse window clipped the body.
  */
-function probeBodyRootOf(probe: RecordedProveExchange): {
+export function probeBodyRootOf(probe: RecordedProveExchange): {
   readonly root: unknown
   readonly truncated: boolean
 } {
@@ -250,20 +252,59 @@ function ineligibleFkIdRejection(
   }
 }
 
-/** Resolve the explicit `secondary_fk_write` bindings to the claim's hops, or a fail-closed rejection. */
+/**
+ * The probe body leaves an omitted `fkLeafPath` may mean: each one carrying a strong object id that the owner anchor (a
+ * tagged `victimSetup`, else an exchange a value was adopted from) returned. A small integer never counts, since it can
+ * equal an unrelated number; it needs the explicit path. A clipped anchor scan counts, and the plan then rejects it.
+ */
+function anchoredFkLeavesOf(
+  exchanges: readonly RecordedProveExchange[],
+  adopted: readonly ProveAdoptedValue[],
+): readonly (readonly string[])[] {
+  const slotted = probeSlotOf(exchanges)
+  if (slotted.kind !== 'one') return []
+  const { probe } = slotted
+  const body = probeBodyRootOf(probe)
+  if (body.truncated) return []
+  const tagged = exchanges.filter(e => e.roleTag === 'victimSetup')
+  const sources =
+    tagged.length > 0
+      ? tagged
+      : exchanges.filter(e => adopted.some(a => a.exchangeId === e.exchangeId))
+  const anchors = sources.filter(e => isOwnerExchange(e, probe))
+  const returned = (id: string): boolean =>
+    anchors.some(
+      e =>
+        adopted.some(a => a.exchangeId === e.exchangeId && a.value === id) ||
+        responseCarriesScalar(e.responseJson, id) !== false,
+    )
+  return [...jsonDocumentLeaves(body.root)]
+    .filter(
+      ({ value }) =>
+        isFkScalar(value) && isValidBaselineObjectId(String(value)) && returned(String(value)),
+    )
+    .map(leaf => leaf.path().map(String))
+    .filter(path => path.length > 0)
+}
+
+/** Resolve the `secondary_fk_write` bindings to the claim's hops, or a fail-closed rejection. */
 export function planSecondaryFkSettlement(args: {
   readonly exchanges: readonly RecordedProveExchange[]
   readonly adopted: readonly ProveAdoptedValue[]
   readonly fkLeafPath: readonly string[] | undefined
   readonly onCounter?: ((name: string) => void) | undefined
 }): SecondaryFkSettlementPlan | SecondaryFkBindingRejection {
-  const { exchanges, adopted, fkLeafPath } = args
-  if (!fkLeafPath) {
+  const { exchanges, adopted } = args
+  const leaf = deriveSingleLeafClaim(args.fkLeafPath, anchoredFkLeavesOf(exchanges, adopted))
+  if (leaf.kind === 'missing' || leaf.kind === 'ambiguous') {
+    const several =
+      leaf.kind === 'ambiguous' ? ` ${leaf.count} body leaves carry an id the owner returned.` : ''
     return {
       reasonCode: 'missing_fk_leaf_path',
-      hint: `Name the probe body leaf carrying the other tenant's id: --args '{"fkLeafPath":"/<field>"}'.`,
+      hint: `Name the probe body leaf carrying the other tenant's id: --args '{"fkLeafPath":"/<field>"}'.${several}`,
     }
   }
+  const fkLeafPath = leaf.value
   const slotted = probeSlotOf(exchanges)
   if (slotted.kind === 'ambiguous') {
     args.onCounter?.(AMBIGUOUS_PROBE_SLOT_COUNTER)
