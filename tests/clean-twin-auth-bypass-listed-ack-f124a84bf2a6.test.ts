@@ -14,6 +14,7 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { AUTH_BYPASS_CAUSAL_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-bz-auth-bypass-contentless-body-487640bea1e7.mts'
 import { R305_CB_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-cb-auth-bypass-listed-ack-f124a84bf2a6.mts'
+import { replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
 import {
   judgeRecordedAuthBypass,
   type AuthBypassPinCase,
@@ -71,6 +72,58 @@ for (const [family, count, refusals] of [
           )
       }
   })
+
+const receiptConfirms = (c: unknown): boolean => replayCase(c as CorpusCase).confirmed
+
+test('FP: the receipt rule rejects every cut-page code, and a listed state beside boilerplate prose', () => {
+  const listed = [
+    'job_message',
+    'job_message_no_state',
+    'job_message_root_list',
+    'job_message_in_data',
+    'job_detail_flag',
+    'job_status_text',
+    'job_state_snake',
+    'check_code',
+  ]
+  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+    p =>
+      mutatorCategoryOf(p.name) === 'r305_cb_auth_bypass_cut_page_code' ||
+      (mutatorCategoryOf(p.name) === 'r305_cb_auth_bypass_listed_status' &&
+        listed.includes(p.variant)),
+  )
+  assert.equal(points.length, R305_CB_VARIANTS.issueProbeCodeOnCutPage.length + listed.length)
+  for (const c of seeds) {
+    assert.ok(receiptConfirms(c), c.id)
+    for (const p of points) {
+      const r = p.mutate({ kind: 'oracle_input', oracle: AUTH_BYPASS_CAUSAL_ORACLE, input: c })
+      assert.ok(r.applied && r.mutated.kind === 'oracle_input', `${p.variant} skips ${c.id}`)
+      assert.ok(!receiptConfirms(r.mutated.input), `${p.variant} of ${c.id}`)
+    }
+  }
+})
+
+test('TP twin: the receipt rule keeps a value no answer issues, and a record with a described field', () => {
+  const cut = readCase('r305-auth-bypass-receipt-cut-issuer-code-f124a84bf2a6-fp.json')
+  const listed = readCase('r305-auth-bypass-receipt-listed-job-detail-f124a84bf2a6-fp.json')
+  assert.ok(!receiptConfirms(cut) && !receiptConfirms(listed))
+  for (const requestHeaders of [
+    { 'x-forwarded-user': 'qa-reviewer' },
+    { 'x-forwarded-for': '10.0.0.1, 127.0.0.1' },
+    { 'x-debug': '1' },
+    { 'x-original-url': '/admin/v2' },
+  ])
+    assert.ok(receiptConfirms(withProbe(cut, { requestHeaders })), JSON.stringify(requestHeaders))
+  for (const body of [
+    { jobs: [{ id: 'job-81f2c9', status: 'queued', message: 'Export was queued', cost: 1250 }] },
+    { tickets: [{ id: 'tic-1', status: 'open', title: 'Salary dispute with manager' }] },
+    { tickets: [{ id: 41, detail: 'Salary dispute with manager' }] },
+  ])
+    assert.ok(
+      receiptConfirms(withProbe(listed, { body: JSON.stringify(body) })),
+      JSON.stringify(body),
+    )
+})
 
 test('FP: each committed pin rejects on its own guard', () => {
   assert.equal(codeOf(LISTED), 'auth_bypass_no_private_data')
