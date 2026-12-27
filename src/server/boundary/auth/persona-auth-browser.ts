@@ -146,9 +146,11 @@ export async function installFormLoginRouteGuard(
     readonly method: string
     readonly document: boolean
     readonly redirected: boolean
-  }): Promise<Pick<RefusedHop, 'reason' | 'refusedBy'> | null> => {
+  }): Promise<(Pick<RefusedHop, 'reason' | 'refusedBy'> & { unresolved: boolean }) | null> => {
     const { url, method, document, redirected } = hop
-    const refused = (refusedBy: RefusedHop['refusedBy'], reason: string) => ({ refusedBy, reason })
+    const refused = (refusedBy: RefusedHop['refusedBy'], reason: string, unresolved = false) => ({
+      ...{ refusedBy, reason, unresolved },
+    })
     const { origin } = url
     // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a routed
     // in-scope (non-exact) request must additionally be a subresource, never a document navigation. The app itself may
@@ -162,7 +164,11 @@ export async function installFormLoginRouteGuard(
     // host pinned at launch must still resolve to the pinned address set.
     const safety = await deps.browserHostSafety(origin, guard.policy)
     if (!safety.safe)
-      return refused('kovo', `"${origin}" does not resolve to an address the sign-in may reach`)
+      return refused(
+        'kovo',
+        `"${origin}" does not resolve to an address the sign-in may reach`,
+        safety.addresses.length === 0,
+      )
     const pinned = guard.pinnedHosts.get(normalizeHostname(url.hostname))
     return pinned && !safety.addresses.some(address => pinned.includes(address))
       ? refused('kovo', `"${origin}" no longer resolves to its pinned address`)
@@ -314,7 +320,12 @@ export async function installFormLoginRouteGuard(
       if (why !== null) {
         const asked = await readRouted(route.request(), method, parsed, destinationOf(parsed))
         const carriesSecret = writes.carriesSecret(asked)
-        guard.onRefusedHop({ ...why, url: parsed, resourceType, carriesSecret })
+        const { reason, refusedBy, unresolved } = why
+        const unresolvedNavigation = unresolved && asked.target === 'page_navigation'
+        guard.onRefusedHop({
+          ...{ reason, refusedBy, url: parsed, resourceType, carriesSecret },
+          unresolvedNavigation,
+        })
       }
       if (unjudged || why !== null) {
         await route.abort('blockedbyclient')
