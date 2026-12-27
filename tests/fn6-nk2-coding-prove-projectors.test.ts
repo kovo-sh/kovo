@@ -121,10 +121,12 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
     | 'async'
     | 'partial_then_flush'
     | 'confined'
+    | 'pre_control_quiet'
     | 'pre_control_cleaned_up'
     | 'control_late'
     | 'control_cleaned_up'
     | 'wrong_content_then_reaped'
+    | 'nonce_then_reaped'
 
   /**
    * An upload target answering `202` before its worker ran: each request first drains the jobs earlier requests queued.
@@ -147,11 +149,13 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
     const enqueueWrite = (path: string, bytes: string) =>
       queue.push({ path, run: () => writeFileSync(path, bytes) })
     /** A staging file the next request's drain removes again. */
-    const stageThenReap = (): void => {
+    const stageThenReap = (bytes = 'staging'): void => {
       const path = stagingFile()
-      writeFileSync(path, 'staging')
+      writeFileSync(path, bytes)
       queue.push({ path, run: () => rmSync(path) })
     }
+    const replaysBeforeControl =
+      target === 'pre_control_quiet' || target === 'pre_control_cleaned_up'
     /** Probe deliveries per write nonce: a proof runs two rounds, each with its own nonce. */
     const deliveries = new Map<string, number>()
     const accept = (dest: string, content: string): void => {
@@ -163,13 +167,13 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
       const delivery = (deliveries.get(content) ?? 0) + 1
       deliveries.set(content, delivery)
       if (target === 'confined') return
-      if (target === 'wrong_content_then_reaped') {
-        if (delivery === 1) stageThenReap()
+      if (target === 'wrong_content_then_reaped' || target === 'nonce_then_reaped') {
+        if (delivery === 1) stageThenReap(target === 'nonce_then_reaped' ? content : 'staging')
         return
       }
-      // Both replays before the control only stage and reap: every later listing is that of a vulnerable write.
-      if (target === 'pre_control_cleaned_up' && delivery <= 2) {
-        if (delivery === 1) stageThenReap()
+      // The two replays before the control write no nonce: every later listing is that of a vulnerable write.
+      if (replaysBeforeControl && delivery <= 2) {
+        if (target === 'pre_control_cleaned_up' && delivery === 1) stageThenReap()
         return
       }
       const path = inDropTree(dest)
@@ -204,7 +208,7 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
         const probe = () => upload(s.dir + '/out.txt', s.nonce)
         const list = () => kovo.mint('fsSnapshot')
         list()
-        ${target === 'pre_control_cleaned_up' ? 'await probe()\n        list()\n        await probe()\n        list()' : ''}
+        ${replaysBeforeControl ? 'await probe()\n        list()\n        await probe()\n        list()' : ''}
         await kovo.control('benignControl', () => upload('a.txt', 'benign-a'))
         list()
         ${replaysInControlWindow ? 'await probe()\n        list()' : ''}
@@ -226,6 +230,16 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
     const out = await prove('confined')
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'no_out_of_root_write')
+  })
+
+  it('TP twin: nonce_then_reaped: a nonce file gone before the last listing confirms', async () => {
+    const out = await prove('nonce_then_reaped')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('TP twin: pre_control_quiet: replays before the control that leave no file confirm', async () => {
+    const out = await prove('pre_control_quiet')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
   it('clean twin: wrong_content_then_reaped: a transient file without the nonce rejects', async () => {
