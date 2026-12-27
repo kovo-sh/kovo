@@ -472,11 +472,11 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     }
     let labHandle: Awaited<ReturnType<LabRunner['startLabTarget']>> | undefined
     if (shouldBootLab) {
+      // No `storage`: this boot id is never a `runs` row, so its events and container rows would fail their foreign key.
       labHandle = await labRunner.startLabTarget({
         runId: randomUUID(),
         environment: 'local-lab',
         repoDir: opts.repos[0],
-        storage,
         labConfig: { enabled: true, ...labConfig },
         signal: AbortSignal.timeout(labBoot.bootTimeoutMs),
         ...(scanSentinel.mount ? { fsSentinelMount: scanSentinel.mount } : {}),

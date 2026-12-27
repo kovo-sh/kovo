@@ -174,7 +174,6 @@ export function runFsSentinelBinding(mount: LabFsSentinelMount | undefined): Sea
  */
 function runDbSnapshotBinding(
   lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
-  runId: string,
   origin: string,
   bridgePeerIds: ReadonlySet<string>,
   prewarmSignal: AbortSignal,
@@ -183,7 +182,7 @@ function runDbSnapshotBinding(
   const env = runtimeConfigEnv()
   const scope: KovoLabDbScope | null =
     lab !== undefined
-      ? { kind: 'kovo_lab', runId }
+      ? { kind: 'kovo_lab', runId: lab.labRunId } // the label its containers carry, also when the run adopted it
       : isAttachableOrigin(origin)
         ? { kind: 'attach_origin', origin }
         : null
@@ -477,7 +476,6 @@ export function openRunSession(
   const dbPrewarm = new AbortController()
   const dbSnapshot = runDbSnapshotBinding(
     labRunner?.oobPeerTopologyFor(run.id),
-    run.id,
     primaryOrigin,
     labRunner?.attachBridgePeersOf(run.id) ?? new Set(),
     dbPrewarm.signal,
@@ -662,7 +660,9 @@ async function driveRunSession<R>(
       execFor: signal => createLabDbExecutor(runtimeConfigEnv(), signal),
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
-    stopLaunchLog = recordRunForkLaunches(run.id, (kind, message, detail) =>
+    // An adopted lab's forks launch under the run id it was booted with.
+    const forkRunId = peekSharedLabRunner()?.oobPeerTopologyFor(run.id)?.labRunId ?? run.id
+    stopLaunchLog = recordRunForkLaunches(forkRunId, (kind, message, detail) =>
       graph.storage.event(run.id, kind, message, detail),
     )
     // Post-seed t=0: S_0 freeze + one hot standby fork in the background (released on close).

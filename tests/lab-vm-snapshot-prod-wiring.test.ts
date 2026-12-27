@@ -20,7 +20,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
@@ -208,7 +208,8 @@ async function bootedLab(
   // The network front of the external services runs as another uid.
   mkdirSync(extSockets)
   chmodSync(extSockets, 0o711) // whatever the umask
-  const storage = openPrimedStore(mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-vmprod-')))
+  const storeDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-vmprod-'))
+  const storage = openPrimedStore(storeDir)
   const events: string[] = []
   const record = storage.event.bind(storage)
   t.mock.method(storage, 'event', (...args: Parameters<typeof record>) => {
@@ -221,8 +222,14 @@ async function bootedLab(
   const supervisor = new ContainerSupervisor({ stateDir, env, ownerPid: process.pid })
   const runner = new LabRunner({ supervisor, env, stateDir })
   t.after(async () => {
-    await runner.stopAll()
-    storage.close()
+    try {
+      await runner.stopAll()
+    } finally {
+      storage.close()
+      rmSync(storeDir, { recursive: true, force: true })
+    }
+    const left = readdirSync(STORE_SCRATCH_ROOT).filter(name => name === basename(storeDir))
+    assert.deepEqual(left, [], 'the store directory is gone')
   })
   const sentinel = mintLabFsSentinel({ baseDir: dir })
   const handle = await runner.startLabTarget({

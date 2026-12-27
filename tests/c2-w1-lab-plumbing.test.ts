@@ -4,6 +4,8 @@
  *
  *   - adopt-before-bind: a scan run that adopts a CLI-booted lab BEFORE binding its ext host gets sensors over that
  *     lab's containers (`scripts/cli.ts` order); binding first leaves the collector `cgroup_unmapped`.
+ *   - the CLI boots that lab with no `storage` (its boot id is never a `runs` row), and the scan run that adopted it is a
+ *     `lab` run: its topology, fork port, fork teardown and ext services are the booted lab's.
  *   - the run's sensors (`lab-runner-sensors.ts`, Edge `E2`) own the eBPF collector, not the ext host; a fork's app
  *     container joins the live watched set by `watch_add` and leaves it by `watch_remove` (Edge `E5`).
  *   - cloned PostgreSQL / MySQL servers keep a statement journal the live arguments never switch off.
@@ -30,11 +32,14 @@ import {
 } from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { openRunSensorJournal } from '../src/server/runtime/lab/lab-runner-sensors.ts'
+import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { Store } from '../src/server/store.ts'
 import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
 import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
@@ -74,7 +79,10 @@ const bindingOver = (socketPath: string) => ({
 })
 
 /** A real LabRunner that boots a one-service compose lab under `bootRunId` (the CLI's own boot id). */
-async function bootedRunner(t: TestContext) {
+async function bootedRunner(
+  t: TestContext,
+  bootStorage: (dir: string) => { readonly storage?: Store } = () => ({}),
+) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-c2w1-'))
   const [repoDir, bootRunId] = [join(dir, 'repo'), `run-c2w1-boot-${randomUUID()}`]
   mkdirSync(repoDir)
@@ -83,8 +91,23 @@ async function bootedRunner(t: TestContext) {
   writeFileSync(join(repoDir, 'compose.yml'), JSON.stringify({ services: { web: app } }))
   const engine = bootedLabEngine(t)
   const pidReads: string[] = []
+  const calls: string[] = []
+  const live = withLivePids(engine.docker, pidReads)
+  let onStalled: (() => void) | null = null
+  /** The next `ps` hangs until its signal aborts; settles once it hangs. */
+  const stall = (): Promise<void> => new Promise(resolve => (onStalled = resolve))
   const runner = new LabRunner({
-    docker: withLivePids(engine.docker, pidReads),
+    docker: (args, signal, role) => {
+      calls.push(args.join(' '))
+      if (onStalled !== null && args[0] === 'ps' && signal) {
+        onStalled()
+        onStalled = null
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }),
+        )
+      }
+      return live(args, signal, role)
+    },
     stateDir: join(dir, 'state'),
   })
   t.after(async () => {
@@ -93,13 +116,13 @@ async function bootedRunner(t: TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   await runner.startLabTarget({
-    ...{ runId: bootRunId, environment: 'local-lab', repoDir },
+    ...{ runId: bootRunId, environment: 'local-lab', repoDir, ...bootStorage(dir) },
     labConfig: {
       ...{ enabled: true, healthPath: '/health', internalPort: 8080 },
       dockerComposeFile: 'compose.yml',
     },
   })
-  return { runner, bootRunId, pidReads, web: engine.containerOf('web') }
+  return { runner, bootRunId, pidReads, calls, stall, web: engine.containerOf('web') }
 }
 
 test('CLI order: the scan run adopts the booted lab before it binds the ext host', () => {
@@ -108,6 +131,91 @@ test('CLI order: the scan run adopts the booted lab before it binds the ext host
   const bind = cli.search(/await labRunner\.bindExternalServices\(\s*runId,\s*extHost\.binding/)
   assert.ok(adopt > 0 && bind > 0, 'both calls are on the CLI scan path')
   assert.ok(adopt < bind, 'adoptLabTarget runs before bindExternalServices')
+})
+
+test('CLI boot: a fresh boot id has no `runs` row, so the pre-run boot hands the lab no storage', async t => {
+  const cli = readFileSync(new URL('../scripts/lib/cli-scan.ts', import.meta.url), 'utf8')
+  const boots = [...cli.matchAll(/labRunner\.startLabTarget\(\{([\s\S]*?)\n {6}\}\)/g)]
+  assert.equal(boots.length, 1, 'the CLI scan path boots its lab once')
+  const boot = boots[0]?.[1] ?? ''
+  assert.match(boot, /runId: randomUUID\(\)/)
+  assert.doesNotMatch(boot, /\bstorage\b/)
+
+  const { runner, bootRunId } = await bootedRunner(t)
+  assert.ok(runner.getTarget(bootRunId), 'the same boot without storage comes up')
+  // Why: the lab's first event under that id breaks the foreign key of a real store.
+  const withStore = bootedRunner(t, dir => {
+    const storage = new Store(join(dir, 'data'))
+    t.after(() => storage.close())
+    return { storage }
+  })
+  await assert.rejects(withStore, (err: Error) => {
+    assert.match(String(err.cause), /FOREIGN KEY constraint failed/)
+    return true
+  })
+})
+
+test('a scan run that adopted the booted lab is a lab run: topology, forks and their teardown', async t => {
+  const { runner, bootRunId, calls, web } = await bootedRunner(t)
+  assert.equal(runner.oobPeerTopologyFor('scan-a'), undefined, 'no lab before the adoption')
+  runner.adoptLabTarget('scan-a', bootRunId)
+
+  const topology = runner.oobPeerTopologyFor('scan-a')
+  const origin = runner.getTarget(bootRunId)?.origin ?? assert.fail('no booted lab')
+  assert.equal(topology?.labRunId, bootRunId)
+  assert.ok(topology.origins.includes(origin))
+  assert.deepEqual(topology.targetContainerIds(), [web.id])
+  assert.equal(topology.egressRelay, runner.oobPeerTopologyFor(bootRunId)?.egressRelay)
+  const scope = labRunAttachScope(topology !== undefined, origin)
+  assert.deepEqual(scope, { kind: 'lab' })
+
+  // The app keeps no state, so the lab's own discovery settles it; a run with no lab is `template_retargeting`.
+  const ofScan = runner.forkPortFor('scan-a', scope)
+  const reading = await ofScan.forkability(t.signal)
+  assert.ok(reading.kind === 'attested', JSON.stringify(reading))
+  assert.ok(calls.some(c => c.startsWith('ps') && c.includes(`dev.kovo.run=${bootRunId}`)))
+  assert.ok(!calls.some(c => c.includes('scan-a')), 'nothing asks the engine for the adopter')
+  const stranger = await runner.forkPortFor('scan-b', scope).forkability(t.signal)
+  assert.ok(stranger.kind === 'unsettled' && stranger.fault === 'template_retargeting')
+
+  await runner.disposeBootedForks('scan-a')
+  assert.ok(runner.getTarget(bootRunId), 'the lab itself stays up')
+
+  await runner.stopLabTarget(bootRunId)
+  assert.equal(runner.oobPeerTopologyFor('scan-a'), undefined, 'the adoption ends with the lab')
+})
+
+test("the adopter's teardown ends what is starting on the booted lab", async t => {
+  const { runner, bootRunId, stall } = await bootedRunner(t)
+  runner.adoptLabTarget('scan-a', bootRunId)
+  const asked = stall()
+  const starting = runner.forkPortFor(bootRunId, { kind: 'lab' }).prewarm(t.signal)
+  const settled = starting.then(
+    out => out.kind,
+    () => 'aborted',
+  )
+  await asked
+  await runner.disposeBootedForks('scan-a')
+  assert.notEqual(await settled, 'ready')
+})
+
+test("a booted lab's forks find the ext services its adopter bound", async t => {
+  const adopters = new Map([['boot-a', ['scan-unbound', 'scan-a']]])
+  const services = new LabRunExtServices(boot => adopters.get(boot) ?? [])
+  t.after(() => services.releaseAll())
+  const daemon = await loopbackSensorDaemon(t)
+  await services.bind('scan-a', bindingOver(daemon.socketPath), {
+    ...{ containers: ['app-a'], docker: withLivePids(async () => '', []), fsSentinelRoots: [] },
+    attachDbWireJournal: () => () => {},
+  })
+  assert.equal(services.extHostFor('boot-a'), NO_CLONE_HOST)
+  assert.equal(services.extHostFor('scan-a'), NO_CLONE_HOST, "a run's own binding still answers")
+  assert.equal(services.extHostFor('boot-b'), undefined, 'a lab nobody adopted has none')
+  if (!linux) return
+  const release = await services.watchFork('boot-a', 'fork-app-1', t.signal)
+  await release()
+  const ops = daemon.requests.map(r => r.op).filter(op => op !== 'watch_remove')
+  assert.deepEqual(ops.slice(-2), ['watch_add', 'watch_add'], "the run's containers, then the fork")
 })
 
 test('adopt-before-bind: the run sensors stream over the adopted lab; bind-first watches nothing', async t => {
