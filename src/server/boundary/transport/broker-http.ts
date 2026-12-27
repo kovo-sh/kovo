@@ -8,7 +8,6 @@ import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/f
 import { createHash, createHmac, createPublicKey } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
-import { cacheBusterValueRegex } from '../../../replay-spec.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import {
   CANONICAL_LOGIN,
@@ -48,8 +47,10 @@ import {
   decodeJwtSegmentJson,
   encodeJwtJson,
 } from './broker-jwt-mutation.ts'
-import type { WireRequestBody } from '../../core/http/wire-contracts.ts'
+import { admitCacheBuster } from './broker-cache-buster.ts'
 import { isBrokerDenied } from './broker-denial.ts'
+import type { BrokerLocalDenialCode } from './broker-denial-codes.ts'
+import { emitBinaryBodyEvent, emitRestoreDegradationEvent } from './broker-http-events.ts'
 import {
   type BrokerAuditMeta,
   BrokerDenied,
@@ -59,31 +60,11 @@ import {
 } from './broker-types.ts'
 import { PersonaAuthTally, type QuiesceHopGrant, quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
-import type { CustodyDenialCode } from './persona-principal-vetoes.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import type { AdmittedRequestTarget } from './admitted-request-target.ts'
 import { recordAdmittedExecUpload } from './admitted-upload-body.ts'
 
-/**
- * Closed `reasonCode` on every broker-local `BrokerDenied` (the seam refusal / prove telemetry surface it, never null):
- * the admission class where the refusal is one, else the broker-local check that fired.
- */
-export type BrokerLocalDenialCode =
-  | CustodyDenialCode
-  | 'request_body_refused'
-  | 'cache_buster_missing'
-  | 'cache_buster_reused'
-  | 'persona_not_approved'
-  | 'persona_origin_not_allowed'
-  | 'persona_session_inactive'
-  | 'persona_unresolved'
-  | 'isolated_session_mint_failed'
-  | 'auth_mutation_refused'
-  | 'exchange_hop_refused'
-  | 'redirect_limit'
-  | 'malformed_location'
-  | 'fork_scope_unsupported'
-  | 'fork_unavailable'
+export type { BrokerLocalDenialCode } from './broker-denial-codes.ts'
 
 const defaultRequestTimeoutMs = 30_000
 
@@ -223,7 +204,10 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       sealWireRequestBody(req, binaryBody, cleanHeaders),
     )
     const preparedBody = wirePayloadOf(sealed)
-    this.emitBinaryBodyEvent(req, grant, sealed)
+    emitBinaryBodyEvent(req.method, sealed, () => ({
+      runKey: this.resolveScopeRunKey(req, grant),
+      store: grant.storage ?? this.options.storage,
+    }))
 
     const timeoutMs = Math.max(1_000, Math.min(req.timeoutMs ?? defaultRequestTimeoutMs, 60_000))
     const secrets = this.collectRequestSecrets(req, grant)
@@ -288,28 +272,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     }
   }
 
-  /** Best-effort structured event for one binary body (multipart or raw) sealed for the wire (never throws). */
-  private emitBinaryBodyEvent(req: BrokerHttpRequest, grant: Grant, body: WireRequestBody): void {
-    if (body.kind !== 'bytes') return
-    const { wireBytes, contentType, partCount, binaryPartCount } = body
-    try {
-      const runKey = this.resolveScopeRunKey(req, grant)
-      const store = grant.storage ?? this.options.storage
-      store?.event(
-        runKey === 'default' ? null : runKey,
-        'verify.transport.binary_multipart_sent',
-        'Binary multipart body staged for the brokered wire (raw bytes preserved).',
-        {
-          ...{ runId: runKey, method: req.method, contentType, partCount, binaryPartCount },
-          bodyKind: partCount > 0 ? 'multipart' : 'raw',
-          binaryBytes: wireBytes.byteLength,
-        },
-      )
-    } catch {
-      /* telemetry is best-effort and must never alter the exchange */
-    }
-  }
-
   private validateCacheBuster(
     req: BrokerHttpRequest,
     url: URL,
@@ -332,27 +294,13 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       )
       throw new BrokerDenied(reason, code)
     }
-    const gcb = url.searchParams.get('_gcb')
-    if (!gcb || !cacheBusterValueRegex.test(gcb)) {
-      deny(
-        'cache_buster_missing',
-        'Cache probes require a unique ?_gcb=<16-36 hex/uuid> cache-buster query parameter.',
-      )
-    }
-    const seen = this.seenGcbTokens.get(gcb.toLowerCase())
-    if (seen) {
-      if (req.probeClass === 'cache_differential' && req.cacheVerify === true && !seen.verifyUsed) {
-        seen.verifyUsed = true
-      } else {
-        deny('cache_buster_reused', 'Reusing an already-used _gcb cache-buster token is forbidden.')
-      }
-    } else {
-      if (this.seenGcbTokens.size >= 10_000) {
-        const oldest = this.seenGcbTokens.keys().next().value
-        if (oldest !== undefined) this.seenGcbTokens.delete(oldest)
-      }
-      this.seenGcbTokens.set(gcb.toLowerCase(), { probeClass: req.probeClass!, verifyUsed: false })
-    }
+    admitCacheBuster({
+      gcb: url.searchParams.get('_gcb'),
+      probeClass: req.probeClass!,
+      cacheVerify: req.cacheVerify === true,
+      seen: this.seenGcbTokens,
+      deny,
+    })
   }
 
   protected resolvePersonaHeadersForRequest(
@@ -816,24 +764,12 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     detail: Record<string, unknown>
     message: string
   }): void {
-    try {
-      const runKey = this.resolveScopeRunKey(
+    emitRestoreDegradationEvent(input, () => ({
+      runKey: this.resolveScopeRunKey(
         input.runId !== undefined ? { runId: input.runId } : {},
         input.grant as Grant | undefined,
-      )
-      const store = input.grant?.storage ?? this.options.storage
-      store?.event(
-        runKey === 'default' ? null : runKey,
-        'floor_recipe.restore_degraded',
-        input.message,
-        {
-          runId: runKey,
-          degradation: 'floor_recipe_restore_failed',
-          ...input.detail,
-        },
-      )
-    } catch {
-      // Telemetry is best-effort and must never mask primary execution results.
-    }
+      ),
+      store: input.grant?.storage ?? this.options.storage,
+    }))
   }
 }
