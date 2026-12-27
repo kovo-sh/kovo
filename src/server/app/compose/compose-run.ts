@@ -36,6 +36,7 @@ import type { RunForkSource } from '../../engine/live-bootstrap.ts'
 import type { V9TurnTimeoutOverrides } from '../../engine/live-turn-driver.ts'
 import type { RunHardStop } from '../../engine/provider-stall-credit.ts'
 import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'
+import { disposeRunCloneRestores } from '../../engine/coding-swarm/fork-boot-meter.ts'
 import { liveRunScope, registerRunDisposer } from '../../run-disposers.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import {
@@ -51,6 +52,7 @@ import { createFindingSink, type FindingSink } from '../../verify/finding-sink.t
 // A run's vault disposable pool slots outlive each prove host core (retests) and clear only with the run scope.
 registerRunDisposer('coding-prove:vault-disposable-pool', disposeRunVaultPoolSlots)
 registerRunDisposer('factor-custody:spent-steps', disposeRunFactorSteps)
+registerRunDisposer('fork-boot-meter:clone-restores', disposeRunCloneRestores)
 
 const LAB_RUNNER_FORKS: RunForkSource = Object.freeze({ kind: 'lab_runner' })
 

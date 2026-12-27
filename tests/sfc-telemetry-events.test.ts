@@ -1,0 +1,134 @@
+/**
+ * Snapshot fork cloning leaves durable run events (`<5s`, `$0`, no Docker or KVM): the test publishes on the lab's VM
+ * snapshot channels, and the real run recorder and the real `ForkBootMeter` report what they heard.
+ */
+import assert from 'node:assert/strict'
+import { channel } from 'node:diagnostics_channel'
+import { test, type TestContext } from 'node:test'
+import '../src/server/app/compose/compose-run.ts' // registers the run disposers
+import type { CheckedOutForkEntropy } from '../src/server/core/ports/fork-entropy.ts'
+import { ForkBootMeter } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
+import type { ForkCheckoutSettled } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
+import { recordRunForkLaunches } from '../src/server/orchestration/run-fork-launch-log.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
+import { boundForkUniverse, FRESH_STATE, OWN_BOOT } from './helpers/fork-db-ports.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+
+const captured = channel('lab.fork.vm_template_captured')
+const served = channel('lab.fork.vm_clone_served')
+const coldDockerOnly = channel('lab.fork.snapshot_cold_docker_only')
+
+const TEMPLATE = { templateId: 'tpl-1', storage: 'reflink', ramBytes: 4_096, captureMs: 1_200 }
+const CLONE = { forkId: 'fork-1', templateId: 'tpl-1', restoreMs: 85 }
+const COLD = 'kvm_absent: /dev/kvm'
+
+function publishAll(runId: string): void {
+  captured.publish({ by: 1, runId, ...TEMPLATE })
+  served.publish({ by: 1, runId, ...CLONE })
+  coldDockerOnly.publish({ by: 1, runId, detail: COLD })
+}
+
+/** The meter keeps an untaken restore until its run ends. */
+const endRuns = (t: TestContext) =>
+  t.after(() => Promise.all(['run-1', 'run-2'].map(runId => disposeRunScope(runId))))
+
+test('the three VM snapshot steps of a run are recorded until it stops, and no other run’s', t => {
+  endRuns(t)
+  const events: unknown[][] = []
+  const stop = recordRunForkLaunches('run-1', (...args) => void events.push(args))
+  t.after(stop)
+  publishAll('run-2')
+  assert.deepEqual(events, [])
+  publishAll('run-1')
+  const expected = [
+    ['lab.fork.vm_template_captured', 'VM template captured.', TEMPLATE],
+    ['lab.fork.vm_clone_served', 'VM clone served.', CLONE],
+    [
+      'lab.fork.snapshot_cold_docker_only',
+      'VM snapshot fallback to cold Docker.',
+      { reason: COLD, detail: COLD },
+    ],
+  ]
+  assert.deepEqual(events, expected)
+  stop()
+  publishAll('run-1')
+  assert.deepEqual(events, expected)
+})
+
+test('a store that refuses an event costs a warning, never the publisher', t => {
+  endRuns(t)
+  const warn = t.mock.method(console, 'warn', () => {})
+  const stop = recordRunForkLaunches('run-1', () => {
+    throw new Error('store closed')
+  })
+  t.after(stop)
+  publishAll('run-1')
+  assert.deepEqual(
+    warn.mock.calls.map(call => call.arguments[0]),
+    [
+      'lab.fork.vm_template_captured',
+      'lab.fork.vm_clone_served',
+      'lab.fork.snapshot_cold_docker_only',
+    ].map(kind => `[run-fork-launch-log] ${kind} event dropped: store closed`),
+  )
+})
+
+const cloneOf = (cloneId: string): CheckedOutForkEntropy => ({
+  ...{ kind: 'template_clone', templateId: 'tpl-1', cloneId },
+  vmgenidUuid: '00000000-0000-4000-8000-000000000001',
+})
+
+/** Metered checkouts that each deliver `fork-1` with the entropy asked for; answers what the meter reported. */
+function metered(t: TestContext) {
+  endRuns(t)
+  const settled: ForkCheckoutSettled[] = []
+  const meter = new ForkBootMeter({ monotonicNow: () => 0 }, s => void settled.push(s))
+  return async (entropy: CheckedOutForkEntropy) => {
+    const universe = meter.metered(
+      boundForkUniverse({
+        forkability: forkableAtS0,
+        prewarm: async () => ({ kind: 'ready' }),
+        fork: async () =>
+          ({
+            kind: 'forked',
+            fork: { forkId: 'fork-1', servedFrom: 'ready_standby', entropy },
+          }) as never,
+      }),
+    )
+    assert.ok(universe.kind === 'bound')
+    await universe.port.fork(new AbortController().signal, 'explore', FRESH_STATE)
+    return settled.at(-1)
+  }
+}
+
+const DELIVERED = {
+  ...{ purpose: 'explore', waitMs: 0, outcome: 'delivered' },
+  ...{ forkId: 'fork-1', servedFrom: 'ready_standby' },
+}
+
+test('a delivered clone reports its grade, and its restore time once', async t => {
+  const checkout = metered(t)
+  served.publish({ by: 1, runId: 'run-1', ...CLONE })
+  const clone = { ...DELIVERED, forkGrade: 'template_clone' }
+  assert.deepEqual(await checkout(cloneOf('fork-1')), { ...clone, restoreMs: 85 })
+  assert.deepEqual(await checkout(cloneOf('fork-1')), clone, 'the restore was taken')
+})
+
+test('an independent boot reports its grade and no restore time', async t => {
+  const checkout = metered(t)
+  served.publish({ by: 1, runId: 'run-1', ...CLONE, forkId: 'fork-2' })
+  assert.deepEqual(await checkout(OWN_BOOT), { ...DELIVERED, forkGrade: 'independent_boot' })
+})
+
+test('the restore of a clone nobody took is dropped with its own run', async t => {
+  const checkout = metered(t)
+  served.publish({ by: 1, runId: 'run-1', ...CLONE })
+  await disposeRunScope('run-2')
+  assert.equal(((await checkout(cloneOf('fork-1'))) as { restoreMs?: number }).restoreMs, 85)
+  served.publish({ by: 1, runId: 'run-1', ...CLONE })
+  await disposeRunScope('run-1')
+  assert.deepEqual(await checkout(cloneOf('fork-1')), {
+    ...DELIVERED,
+    forkGrade: 'template_clone',
+  })
+})
