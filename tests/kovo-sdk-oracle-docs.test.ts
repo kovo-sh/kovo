@@ -562,16 +562,16 @@ describe('kovo.d.ts structure', () => {
       assert.equal(dts.includes(retired), false, retired)
     assert.match(dts, /^type KovoCanonicalOracle = "/m)
     assert.match(dts, /^type KovoExchangeRole = "/m)
-    const bindKeys =
-      /^interface KovoBindSlots extends KovoBindParamKeys, [^{\n]+\{\n([\s\S]*?)^\}/m.exec(dts)?.[1]
-    assert.ok(bindKeys !== undefined, 'KovoBindSlots extends the one KovoBindParamKeys list')
+    // One param list: `KovoBindParams` only opens it, and no slot table restates its keys.
     const paramKeys = /^interface KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(dts)?.[1] ?? ''
-    const keysOf = (body: string) => [...body.matchAll(/^ {2}(\w+)\?:/gm)].map(m => m[1]!)
-    assert.ok(keysOf(paramKeys).length > 0)
-    assert.deepEqual(
-      keysOf(bindKeys).filter(k => keysOf(paramKeys).includes(k)),
-      [],
-      'KovoBindSlots restates KovoBindParamKeys keys',
+    const keys = [...paramKeys.matchAll(/^ {2}(\w+)\?:/gm)].map(m => m[1]!)
+    assert.ok(keys.length > 0)
+    assert.match(
+      dts,
+      /^interface KovoBindParams extends KovoBindParamKeys \{ \[key: string\]: unknown \}$/m,
     )
+    assert.equal(dts.includes('KovoBindSlots'), false, 'the kovo.bind slot table is back')
+    for (const key of ['fkLeafPath', 'statePath'])
+      assert.equal(dts.match(new RegExp(`^ {2}${key}\\?:`, 'gm'))?.length, 1, `${key} is restated`)
   })
 })

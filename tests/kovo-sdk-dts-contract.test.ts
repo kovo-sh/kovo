@@ -54,7 +54,7 @@ const exact = (name: string, type: string, values: Iterable<string>) =>
   `const ${name}: [Exclude<${type}, ${union(values)}>] extends [never] ? ([Exclude<${union(values)}, ${type}>] ` +
   `extends [never] ? true : false) : false = true`
 
-/** The runtime truth a real proof round reports: `kovo.*` members, `kovo.browser` members, admitted mint kinds. */
+/** The runtime truth a real proof round reports: `kovo.*` members, admitted mint kinds. */
 function loopbackHost(sent: string[] = []) {
   return createCodingProveHost({
     ...proveHostTestPorts(),
@@ -143,7 +143,6 @@ async function runtimeSurface() {
     oracle: 'tenancy_canary',
     script: `
       console.log('members', Object.keys(kovo).sort().join(','))
-      console.log('browser', Object.keys(kovo.browser).sort().join(','))
       // Computed kind: the static pre-flight linter rejects literal unknown kinds before any round runs.
       const probeKind = ['__unknown', 'kind__'].join('_')
       try { kovo.mint(probeKind) } catch (e) {
@@ -161,7 +160,7 @@ async function runtimeSurface() {
     )
     return list
   }
-  return { members: note('members'), browser: note('browser'), mintKinds: note('mintKinds') }
+  return { members: note('members'), mintKinds: note('mintKinds') }
 }
 
 function compile(files: Readonly<Record<string, string>>): string[] {
@@ -272,7 +271,6 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       ${exact('canonicalOracles', 'KovoCanonicalOracle', CANONICAL_PROVE_ORACLES)}
       ${exact('mintKinds', 'KovoMintKind', surface.mintKinds)}
       ${exact('members', 'keyof typeof kovo', surface.members)}
-      ${exact('browserMembers', 'keyof typeof kovo.browser', surface.browser)}
       const dialectOracles: KovoOracleName[] = [${lit(oracles.flatMap(r => r.dialects.map(d => d.oracle)))}]
       const noteRoles: KovoExchangeRole[] = [${lit(noteRoles)}]
       async function proof(): Promise<void> {
@@ -337,6 +335,16 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         await kovo.matrix({ template: '/n/1', owner: victim })
         // @ts-expect-error: the v1 helpers are gone (kovo.setup / kovo.control / kovo.probe / user.loginAs)
         await kovo.storedCompute({ store: async () => 1, read: () => kovo.user(victim).fetch('/notes/seed') })
+        // @ts-expect-error: the v1 proof marker is gone (kovo.setup / kovo.control / kovo.probe)
+        await kovo.prove({ probe: () => kovo.user(victim).fetch('/x') })
+        // @ts-expect-error: the v1 differential is gone (kovo.control / kovo.probe)
+        await kovo.diff({ probe: () => kovo.user(victim).fetch('/x') })
+        // @ts-expect-error: the v1 slot binder is gone (kovo.control('<slot>', fn))
+        kovo.bind({ afterRead: probe })
+        // @ts-expect-error: the v1 transport is gone (user.fetch)
+        await kovo.http(victim, '/x')
+        // @ts-expect-error: the v1 browser bridge is gone (user.newPage())
+        await kovo.browser.visit(victim, '/x')
         // @ts-expect-error: the vault placeholder is per user (kovo.users.owner.secret(slot))
         kovo.secret(victim, 'password')
         const page = await kovo.fetchPageBundles(victim, '/', { match: /api\\//, maxBundles: 4 })
@@ -355,7 +363,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         afterEach(async () => { await kovo.user(victim).fetch('/api/items/' + id, { method: 'DELETE' }) })
         // @ts-expect-error: not a mint kind the host admits
         kovo.mint('notAMintKind')
-        // @ts-expect-error: the top-level verbs are gone (user.fetch / kovo.http with { method })
+        // @ts-expect-error: the top-level verbs are gone (user.fetch with { method })
         await kovo.get(victim, '/x')
         const first = kovo.users.owner
         if (first) await first.fetch('/x', { method: 'POST', json: {} })
@@ -383,7 +391,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       // SDK v2: every user carries { id, role, tenant } metadata and (await res.json()) is any (read fields directly).
       const userMeta = (u: KovoUser): [string, string | null, string | null] => [u.id, u.role, u.tenant]
       const jsonIsAny: 0 extends 1 & Awaited<ReturnType<KovoResponse['json']>> ? true : false = true
-      void [oracleNames, canonicalOracles, mintKinds, members, browserMembers, dialectOracles]
+      void [oracleNames, canonicalOracles, mintKinds, members, dialectOracles]
       void [noteRoles, proof, userMeta, jsonIsAny]
     `
     assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/proof.ts': sample }), [])

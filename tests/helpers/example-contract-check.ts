@@ -25,6 +25,8 @@ interface ExampleFacts {
   readonly mintKinds: Set<string>
   rolesDynamic: boolean
   mintsDynamic: boolean
+  hasSetup: boolean
+  hasBurst: boolean
 }
 
 const skipParens = (e: ts.Expression): ts.Expression =>
@@ -42,7 +44,7 @@ const kovoMemberCalled = (call: ts.CallExpression): string | null => {
 const propNameOf = (name: ts.PropertyName): string | null =>
   ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : null
 
-/** `kovo.prove` arm key -> the settlement slots its exchange binds. */
+/** Block (`probe`, the unnamed `control`) or option key -> the settlement slots its exchange binds. */
 const PROVE_ARM_SLOTS: ReadonlyMap<string, readonly string[]> = new Map([
   ['probe', ['probe']],
   ['control', ['control']],
@@ -52,31 +54,10 @@ const PROVE_ARM_SLOTS: ReadonlyMap<string, readonly string[]> = new Map([
 ])
 
 function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFacts): void {
-  const [first, second, third] = call.arguments.map(skipParens)
+  const [first, second] = call.arguments.map(skipParens)
   if (member === 'mint') {
     if (first !== undefined && ts.isStringLiteralLike(first)) facts.mintKinds.add(first.text)
     else facts.mintsDynamic = true
-    return
-  }
-  if (member === 'diff') {
-    // `kovo.diff` binds its literal `control` / `probe` arms to the slots of the same name.
-    if (first === undefined || !ts.isObjectLiteralExpression(first)) facts.rolesDynamic = true
-    else
-      for (const prop of first.properties) {
-        const key = ts.isSpreadAssignment(prop) ? null : propNameOf(prop.name)
-        if (key === null) facts.rolesDynamic = true
-        else if (key === 'control' || key === 'probe') facts.roleTags.add(key)
-      }
-    return
-  }
-  // `kovo.prove` binds each marked arm to its slot; under `twins` the host stamps every twin's settlement roles at run
-  // time (none is script-visible).
-  if (member === 'prove' && first !== undefined && ts.isObjectLiteralExpression(first)) {
-    for (const prop of first.properties) {
-      const key = ts.isSpreadAssignment(prop) ? null : propNameOf(prop.name!)
-      if (key === null || key === 'twins' || key === 'roles') facts.rolesDynamic = true
-      else for (const slot of PROVE_ARM_SLOTS.get(key) ?? []) facts.roleTags.add(slot)
-    }
     return
   }
   // A named `kovo.control('<slot>', fn)` fills that one slot.
@@ -84,40 +65,25 @@ function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFac
     facts.roleTags.add(first.text)
     return
   }
-  // The phase blocks: `kovo.control(fn)` and `kovo.probe(fn, { observe? })` bind like the `kovo.prove` arms; the
-  // control block is also the `benignControl` of a mode that names its clean twin so.
-  if (member === 'control' || member === 'probe') {
-    const arms: string[] = [member]
-    if (member === 'control') facts.roleTags.add('benignControl')
-    if (second !== undefined && ts.isObjectLiteralExpression(second))
-      for (const prop of second.properties) {
-        const key = ts.isSpreadAssignment(prop) ? null : propNameOf(prop.name!)
-        if (key === null) facts.rolesDynamic = true
-        else arms.push(key)
-      }
-    for (const arm of arms)
-      for (const slot of PROVE_ARM_SLOTS.get(arm) ?? []) facts.roleTags.add(slot)
-    return
-  }
-  if (member === 'bind') {
-    if (first === undefined || !ts.isObjectLiteralExpression(first)) facts.rolesDynamic = true
-    else
-      for (const prop of first.properties) {
-        const key = ts.isSpreadAssignment(prop) ? null : propNameOf(prop.name)
-        if (key === null) facts.rolesDynamic = true
-        else facts.roleTags.add(key)
-      }
-    return
-  }
-  // Request options: `(persona, url, opts)` or `(persona, { ...opts })`.
-  const opts =
-    third ?? (second !== undefined && ts.isObjectLiteralExpression(second) ? second : undefined)
-  if (opts === undefined) return
-  const specs = ts.isArrayLiteralExpression(opts) ? opts.elements : [opts]
-  for (const spec of specs) {
-    const literal = ts.isObjectLiteralExpression(spec)
-    if (!literal || spec.properties.some(ts.isSpreadAssignment)) facts.rolesDynamic = true
-  }
+  // A `kovo.sync` burst inside the probe: the host runs the serial and parallel twins, each on the fresh state its own run
+  // of `kovo.setup` creates.
+  if (member === 'setup') facts.hasSetup = true
+  if (member === 'sync') facts.hasBurst = true
+  // The phase blocks: `kovo.control(fn)` and `kovo.probe(fn, { observe? | before?, after? })`; the control block is also the
+  // `benignControl` of a mode that names its clean twin so.
+  if (member !== 'control' && member !== 'probe') return
+  const arms: string[] = [member]
+  if (member === 'control') facts.roleTags.add('benignControl')
+  // `prove-prerequisite-producer.ts` reads the probe as the `omission` arm of the run it was sent in.
+  if (member === 'probe') facts.roleTags.add('omission')
+  if (second !== undefined && ts.isObjectLiteralExpression(second))
+    for (const prop of second.properties) {
+      const key = ts.isSpreadAssignment(prop) ? null : propNameOf(prop.name!)
+      if (key === null) facts.rolesDynamic = true
+      else arms.push(key)
+    }
+  for (const arm of arms)
+    for (const slot of PROVE_ARM_SLOTS.get(arm) ?? []) facts.roleTags.add(slot)
 }
 
 function noteRoleProperty(prop: ts.ObjectLiteralElementLike, facts: ExampleFacts): void {
@@ -142,6 +108,8 @@ function exampleFactsOf(script: string): ExampleFacts {
     mintKinds: new Set(),
     rolesDynamic: false,
     mintsDynamic: false,
+    hasSetup: false,
+    hasBurst: false,
   }
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
@@ -153,6 +121,10 @@ function exampleFactsOf(script: string): ExampleFacts {
     ts.forEachChild(node, visit)
   }
   visit(sf)
+  if (facts.hasBurst) {
+    for (const slot of ['serial', 'parallel']) facts.roleTags.add(slot)
+    if (facts.hasSetup) facts.roleTags.add('freshState')
+  }
   return facts
 }
 

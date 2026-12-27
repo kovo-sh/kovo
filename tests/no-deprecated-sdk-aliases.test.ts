@@ -3,12 +3,12 @@
  *
  * Banned script-facing aliases: `kovo.note` (-> `console.log`), `kovo.adopt` (-> firstSight / DOMParser / FormData),
  * `kovo.burst` / `kovo.race` (-> `kovo.sync`), `kovo.defer` (-> `afterEach`) and the top-level verbs
- * `kovo.get` / `post` / `put` / `patch` / `delete` (-> `user.fetch(url, { method })` / `kovo.http`), and the v1 helpers
- * `kovo.storedCompute` (-> two `kovo.mint('mathChallenge')` + plain `kovo.http` stored order), `kovo.bracket`
- * (-> `kovo.diff` / role-tagged `kovo.http`), `kovo.oob` (host settlement drains OOB callbacks itself), `kovo.login`
+ * `kovo.get` / `post` / `put` / `patch` / `delete` (-> `user.fetch(url, { method })`), and the v1 helpers
+ * `kovo.storedCompute` (-> two `kovo.mint('mathChallenge')` + plain `user.fetch` stored order), `kovo.bracket`
+ * (-> `kovo.probe(fn, { observe })`), `kovo.oob` (host settlement drains OOB callbacks itself), `kovo.login`
  * and `kovo.authHandshake` (-> `anon.loginAs(owner)` / `anon.loginAs({ label, steps })`) and the top-level
  * `kovo.secret(persona, slot)` (-> per-user `user.secret(slot)`). The linear SDK module (`prove-linear-sdk.ts`) stays
- * deleted. Scanned: the materialized `/kovo-shared/kovo.d.ts` and topic docs, every `/kovo-sdk/*` doc (per-oracle
+ * deleted, and so do the superseded members ({@link SUPERSEDED_MEMBERS}) and their modules. Scanned: the materialized `/kovo-shared/kovo.d.ts` and topic docs, every `/kovo-sdk/*` doc (per-oracle
  * contracts, examples, error cards), the plane README, the tool schemas, the proof preamble and `kovo-run --help` (no
  * positive or negative mention), the surface spec's member table, and the source of every script-facing surface /
  * example / registry file.
@@ -46,6 +46,16 @@ const DELETED_MEMBERS = [
   'login',
   'secret',
   'authHandshake',
+]
+/** The v1 proof / transport members the `kovo.setup` / `kovo.control` / `kovo.probe` blocks and `user.*` replaced. */
+const SUPERSEDED_MEMBERS = ['prove', 'diff', 'bind', 'http', 'browser']
+/** The modules that carried them. */
+const SUPERSEDED_MODULES = [
+  'prove-bind-setup.ts',
+  'prove-playwright-page-wrap.ts',
+  'prove-prove-api.ts',
+  'prove-prove-roles.ts',
+  'prove-race-probe.ts',
 ]
 /** Support declarations of the deleted helpers: none may be rendered into `kovo.d.ts` again. */
 const DELETED_TYPES = [
@@ -96,9 +106,10 @@ describe('SDK v2: deleted SDK v1 aliases stay deleted', () => {
 
   it('the sandbox kovo member table has no deleted member', () => {
     const members = Object.keys(SDK_SURFACE_SPEC.members)
-    assert.ok(members.includes('http') && members.includes('users'), 'the v2 surface is present')
+    for (const m of ['setup', 'control', 'probe', 'sync', 'user', 'users'])
+      assert.ok(members.includes(m), `the v2 surface has kovo.${m}`)
     assert.deepEqual(
-      members.filter(m => DELETED_MEMBERS.includes(m)),
+      members.filter(m => [...DELETED_MEMBERS, ...SUPERSEDED_MEMBERS].includes(m)),
       [],
     )
   })
@@ -138,8 +149,10 @@ describe('SDK v2: deleted SDK v1 aliases stay deleted', () => {
     assert.deepEqual(hits, [])
   })
 
-  it('the linear SDK module stays deleted', () => {
-    assert.equal(existsSync(join(PROVE_DIR, 'prove-linear-sdk.ts')), false)
+  it('the linear SDK and the superseded v1 modules stay deleted', () => {
+    assert.ok(existsSync(join(PROVE_DIR, 'prove-host-sandbox.ts')), 'the module directory is right')
+    for (const file of ['prove-linear-sdk.ts', ...SUPERSEDED_MODULES])
+      assert.equal(existsSync(join(PROVE_DIR, file)), false, file)
   })
 
   it('the alias pattern catches every deleted spelling (negative control)', () => {

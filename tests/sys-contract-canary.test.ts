@@ -221,7 +221,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(prompt.includes('--dry-run'), false, kind)
     assert.equal(prompt.includes('--oracle'), false, kind)
     assert.equal(opening.match(/\bfinish_scan\b/g)?.length ?? 0, kind === 'root' ? 1 : 0, kind)
-    // DJ-PROVE S1: one universal `kovo.prove` marker replaces the per-prompt oracle menu (catalog: `kovo-run --help`).
+    // DJ-PROVE S1: one universal `kovo.probe` marker replaces the per-prompt oracle menu (catalog: `kovo-run --help`).
     assert.equal(opening.match(/^Proofs: mark the ONE probe once/gm)?.length ?? 0, 1, kind)
     assert.equal(prompt.includes('Oracles, name (aliases'), false, kind)
     for (const witness of PROVE_WITNESS_KINDS) assert.ok(prompt.includes(witness), `${kind}: witness ${witness}`)
@@ -237,7 +237,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     for (const pivot of ['typedDenial=false', 'owner_does_not_outrank_probe', 'peer_pivot='])
       assert.equal(head.includes(pivot), false, `${kind}: ${pivot}`)
     assert.equal(head.split(NON_DESTRUCTIVE_SAFETY_RULES).length, 2, kind)
-    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
+    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist on the live target/)
     const bash = tools.find(t => t.function.name === 'bash')!.function.description.split('\n')
     // The SDK docs pointer lives once, in the bash discovery line (the prompt never repeats it).
     assert.equal(prompt.includes(`${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`), false, kind)
@@ -394,16 +394,14 @@ test('kovo.diff settle commands parse back to the fitted (oracle, mode, op) and 
   assert.ok(!/kovo-run --prove|<oracle>|<mode>/.test(fill.join('\n')), fill.join('\n'))
 })
 
-test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A1 nc-diff-preprobe)', async () => {
+test('kovo.probe optional control: kovo.d.ts, runtime and auto-settle agree (NC-A1 nc-diff-preprobe)', async () => {
   const dts = renderKovoSdkDts()
-  // SDK: `control?` is optional, `probe` required; a control-less call's result types `control: null`.
-  const diffOptions = dts.slice(dts.indexOf('interface KovoDiffOptions<S>'), dts.indexOf('type KovoDiffArm<S>'))
-  assert.ok(diffOptions.includes('control?: KovoDiffArm<S>'), diffOptions)
-  assert.ok(diffOptions.includes('  probe: KovoDiffArm<S>'), diffOptions)
-  assert.ok(
-    dts.includes('interface KovoDiffHostControlResult<S> {\n  readonly setup: Awaited<S>; readonly control: null;'),
-    'host-control-only result',
-  )
+  // SDK: `kovo.control` is a block of its own, so `kovo.probe` takes none and its result types `control` nullable.
+  const probeResult = /interface KovoProveResult \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
+  assert.ok(probeResult.includes('readonly probe: KovoResponse; readonly control: KovoResponse | null'), probeResult)
+  const probeOptions = /interface KovoProbeOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
+  assert.match(probeOptions, /readonly observe\?: /)
+  assert.doesNotMatch(probeOptions, /\bcontrol\??: /)
   // Runtime: a probe without a control runs on the one differential engine; the control slot is never bound and is recorded `null`.
   const calls: DiffCallRecord[] = []
   const bound: ProveSlotMap[] = []
@@ -466,8 +464,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'b8c9d0b3b4a9f5019179dff3e0cbc022a8148fa6d8f532b90f3df89cc4362831',
-    child_verify: '12251211f8cc347fe0b8339051b2a4be1268522a6361d19126d4ae42b94ac35d',
+    root: '57cc4b43ce0f1977e5972fbae82eb49fa9d393729b6d85ed45934009262dd686',
+    child_verify: 'a100ac7f4176e2b7be63b2a93de32bcedcea58d91211973f5b7d4a0aaaad16fc',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2146,16 +2144,18 @@ test('Check 30: the retired kovo.matrix member and --cell replay flag are gone f
   }
 })
 
-test('Check 31: the kovo.diff cutover is ONE contract across the member table, kovo.d.ts and the topic docs', () => {
+test('Check 31: the phase blocks are ONE contract across the member table, kovo.d.ts and the topic docs', () => {
   const dts = renderKovoSdkDts()
-  assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'diff'), 'kovo.diff is a sandbox member')
-  assert.ok(
-    dts.includes(
-      'readonly diff: { <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): ' +
-        'Promise<KovoDiffResult<S>>; <S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
-    ),
-  )
-  // Neither user.fetch nor kovo.http takes a `role`: kovo.diff arms / kovo.bind attribute every slot.
+  for (const member of ['setup', 'control', 'probe'])
+    assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, member), `kovo.${member} is a sandbox member`)
+  for (const signature of [
+    'readonly setup: <T>(fn: () => Promise<T> | T) => Promise<T>',
+    'readonly control: { (fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse>; ' +
+      '(name: KovoControlRole, fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse> }',
+    'readonly probe: (fn: (setup: any) => unknown, opts?: KovoProbeOptions) => Promise<KovoProveResult>',
+  ])
+    assert.ok(dts.includes(signature), signature)
+  // user.fetch takes no `role`: the phase blocks attribute every slot.
   assert.ok(dts.includes('fetch(url: string | URL | KovoPageRequest, init?: KovoFetchInit)'))
   assert.ok(dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'>"))
   const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
@@ -2168,17 +2168,18 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
   )
   assert.ok(dts.includes('redirectCanary: { opts: Record<string, never>; returns: string }'))
   const docs = renderProveSdkDocs()
-  assert.ok(docs.find(d => d.file === '02-users-and-fetch.md')?.markdown.includes('await kovo.diff({'))
+  const fetchDoc = docs.find(d => d.file === '02-users-and-fetch.md')?.markdown ?? ''
+  for (const block of ['await kovo.control(', 'await kovo.probe(']) assert.ok(fetchDoc.includes(block), block)
   for (const d of docs) assert.doesNotMatch(d.markdown, /\.fetch\([^\n]*\brole\s*:/, d.file)
 })
 
-/** The closed-world `kovo.*` surface: v2 members plus the v1 keys still live (adding a key edits this pin). */
+/** The closed-world `kovo.*` surface (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
-  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
-  ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
-  ...['personas', 'prove', 'settle', 'state', 'targetLogs', 'ws'],
+  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'crossSite', 'jar'],
+  ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'hop'],
+  ...['personas', 'settle', 'state', 'targetLogs', 'ws'],
   ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
-  ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.prove({ twins })`
+  ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.probe(() => kovo.sync([..]))`
 ].sort()
 
 test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {

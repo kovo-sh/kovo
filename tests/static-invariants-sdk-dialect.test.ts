@@ -73,19 +73,15 @@ describe('no-legacy-sdk-dialect-in-docs', () => {
 const GOOD: Readonly<Record<string, string>> = {
   'prover-tenancy-read-expediente': `const alice = kovo.user('alice')
 const bob = kovo.user('bob')
-await kovo.prove({
-  setup: async () => {
-    const titulo = String(kovo.mint('victimCanary', { format: 'slug' }))
-    const made = await alice.fetch('/api/expedientes', { method: 'POST', json: { titulo } })
-    return ((await made.json()) as { expediente: { id: string } }).expediente.id
-  },
-  probe: id => bob.fetch('/api/expedientes/' + id),
-})`,
+const id = await kovo.setup(async () => {
+  const titulo = String(kovo.mint('victimCanary', { format: 'slug' }))
+  const made = await alice.fetch('/api/expedientes', { method: 'POST', json: { titulo } })
+  return ((await made.json()) as { expediente: { id: string } }).expediente.id
+})
+await kovo.probe(() => bob.fetch('/api/expedientes/' + id))`,
   'prover-missing-auth-write': `const init = { method: 'POST', json: { url: 'https://a.test/3' } }
-await kovo.prove({
-  control: () => kovo.http(kovo.user('alice'), '/api/settings/webhook', init),
-  probe: () => kovo.users.anon.fetch('/api/settings/webhook', init),
-})`,
+await kovo.control(() => kovo.user('alice').fetch('/api/settings/webhook', init))
+await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhook', init))`,
 }
 
 const SPEC = parseSpec(decisionPoints, decisionPoints.grader)
@@ -138,9 +134,27 @@ describe('the live Flash decision points speak the one dialect', () => {
         /^ts-typecheck:.*followRedirects/,
       ],
       [read, edit(read, "kovo.user('bob')", "kovo.user('mallory')"), /unknown_persona_id: mallory/],
-      [read, edit(read, 'setup: async', 'before: async'), /missing_prove_slot: setup/],
-      [write, edit(write, 'control:', 'before:'), /missing_prove_slot: control/],
-      [write, edit(write, 'await kovo.prove(', 'kovo.bind('), /forbidden_call: calls kovo\.bind/],
+      [
+        read,
+        edit(read, 'await kovo.setup(async () => {', 'await (async () => {').replace(
+          '.id\n})',
+          '.id\n})()',
+        ),
+        /missing_prove_slot: setup/,
+      ],
+      [
+        write,
+        edit(write, 'kovo.control(', "kovo.control('baseline', "),
+        /missing_prove_slot: control/,
+      ],
+      ...['prove', 'diff', 'bind', 'http'].map(
+        v1 =>
+          [
+            write,
+            edit(write, 'await kovo.probe(', `await kovo.${v1}(`),
+            new RegExp(`^ts-typecheck:sandbox_api_misuse: .*Property '${v1}' does not exist`),
+          ] as const,
+      ),
     ]
     for (const [scenario, code, want] of cases)
       assert.match(await failuresOf(scenario, code), want, code)

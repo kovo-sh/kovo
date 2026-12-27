@@ -281,14 +281,17 @@ describe('one source per page and per script', () => {
   })
 })
 
-describe('kovo.d.ts declares the blocks beside the superseded members', () => {
-  it('setup / control / probe are current; prove / diff / http / browser are typed and @deprecated', () => {
-    const deprecated = (name: string): boolean =>
-      SDK_SURFACE_SPEC.members[name]!.doc.some(line => line.startsWith('@deprecated '))
+describe('kovo.d.ts declares the blocks and no superseded member', () => {
+  it('setup / control / probe are current; prove / diff / bind / http / browser are gone', () => {
+    const { members } = SDK_SURFACE_SPEC
     for (const name of ['setup', 'control', 'probe', 'sync', 'mint', 'users'])
-      assert.equal(deprecated(name), false, name)
-    for (const name of ['prove', 'diff', 'http', 'browser'])
-      assert.equal(deprecated(name), true, name)
+      assert.ok(Object.hasOwn(members, name), name)
+    for (const name of ['prove', 'diff', 'bind', 'http', 'browser'])
+      assert.equal(Object.hasOwn(members, name), false, name)
+    const deprecated = Object.keys(members).filter(name =>
+      members[name]!.doc.some(line => line.startsWith('@deprecated ')),
+    )
+    assert.deepEqual(deprecated, [])
   })
 
   it('the page declarations are the policy table render, with title() and { timeout }', () => {

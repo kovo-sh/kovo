@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s, $0) contract: `ORACLE_SPEC_REGISTRY` worked examples teach shapes the settlement + untouched kernel
  * accept, never one it always rejects:
- *   - the `serial_twin_race` `--help` example (two twins, each its own `kovo.mint('mutationCanary')` fresh state, an
- *     equal burst of N via `Promise.all` vs sequential awaits) runs VERBATIM through the real `createSeamScanRuntime`
+ *   - the `serial_twin_race` `--help` example (one `kovo.setup` the host re-runs for a fresh state per twin, one
+ *     `kovo.sync` burst of N the host replays serially and in parallel) runs VERBATIM through the real `createSeamScanRuntime`
  *     -> `CodingProveHost` -> kernel and confirms on a 127.0.0.1 racy app while its clean twin rejects (0 FP); a
  *     one-shared-fresh-state or unequal-burst script fails closed;
  *   - every registry example carries its mode's required roles + host mints (the `--dry-run` checklist);
@@ -59,27 +59,21 @@ describe('registry worked examples carry their contract', () => {
     assert.deepEqual(race.missingMints, raceMode().requiredMints)
   })
 
-  it('serial_twin_race example: two fresh-state twins, equal N, serial then one kovo.sync barrier, dry-run ready', async () => {
+  it('serial_twin_race example: one setup the host re-runs per twin, one kovo.sync burst, dry-run ready', async () => {
     const m = raceMode()
     const ex = m.exampleScript
-    // Pure v2: each twin binds its own freshState / beforeRead / afterRead (a repeated kovo.bind adds the exchange).
-    assert.equal(ex.match(/kovo\.bind\(\{ freshState: /g)?.length, 2, 'one freshState per twin')
-    assert.equal(ex.match(/kovo\.bind\(\{ beforeRead: /g)?.length, 2, 'one beforeRead per twin')
-    assert.equal(ex.match(/kovo\.bind\(\{ afterRead: /g)?.length, 2, 'one afterRead per twin')
-    assert.doesNotMatch(ex, /role: /)
-    assert.equal(ex.match(/kovo\.mint\('mutationCanary'\)/g)?.length, 2, 'one fresh mint per twin')
-    const barrier =
-      'kovo.bind({ parallel: await kovo.sync(Array.from({ length: N }, () => redeem)) })'
-    assert.match(ex, /const redeem = \(\) => kovo\.http\([^\n]*\)\n/)
-    assert.ok(ex.includes(barrier), 'the parallel twin is ONE kovo.sync barrier bound as parallel')
-    assert.ok(
-      ex.indexOf('kovo.bind({ serial })') < ex.indexOf('kovo.sync('),
-      'the serial twin runs before the barrier',
-    )
-    assert.match(
-      ex,
-      /for \(let i = 0; i < N; i\+\+\) serial\.push\(await kovo\.http\(a\.id, 'POST /,
-    )
+    // The host runs the serial and parallel twins itself: the script names the fresh state, the burst and the readback once.
+    assert.equal(ex.match(/kovo\.setup\(/g)?.length, 1, 'one setup, re-run for each twin')
+    assert.equal(ex.match(/kovo\.probe\(/g)?.length, 1, 'one probe')
+    assert.equal(ex.match(/kovo\.mint\('mutationCanary'\)/g)?.length, 1, 'one mint site')
+    const setup = ex.slice(ex.indexOf('await kovo.setup('), ex.indexOf('const redeem ='))
+    assert.ok(setup.includes("kovo.mint('mutationCanary')"), 'each twin mints its own fresh state')
+    assert.ok(setup.includes('return code'), 'each twin races the state its own setup created')
+    assert.doesNotMatch(ex, /role: |kovo\.control\(|\bserial\b[^\n]*=/)
+    assert.match(ex, /const redeem = code => \(\) => a\.fetch\([^\n]*json: \{ code \} \}\)\n/)
+    const burst = 'kovo.probe(code => kovo.sync(Array.from({ length: N }, () => redeem(code))), {'
+    assert.ok(ex.includes(burst), 'the burst is ONE kovo.sync barrier of N equal arms')
+    assert.match(ex, /observe: code => a\.fetch\(/)
     const out = await dryRunContract({ oracle: 'serial_twin_race', script: ex })
     assert.equal(out.ready, true, out.lines.join(' | '))
   })

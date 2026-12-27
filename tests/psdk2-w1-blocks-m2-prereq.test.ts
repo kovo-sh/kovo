@@ -1,7 +1,7 @@
 /**
  * Named `kovo.control(slot, fn, { observe? })` blocks, repeated `kovo.setup` and `kovo.probe({ before, after })`, end to
  * end: a script -> production prove host -> real broker -> loopback app -> the untouched kernel (no fork universe, <5s).
- *   - A named control fills exactly its own `kovo.bind` slot, before the setup (`commit`) or after the probe (`recheck`).
+ *   - A named control fills exactly its own settlement slot, before the setup (`commit`) or after the probe (`recheck`).
  *     Each such round confirms on the vulnerable app and rejects on its clean twin.
  *   - A name that is no slot fails closed twice: in the type preflight and, for a computed name, at run time.
  *   - The order rules that still hold (setup and the plain control before the probe) refuse, also once caught.
@@ -79,18 +79,26 @@ async function prove(
 const USERS = `
   const a = kovo.user('member_a'), b = kovo.user('owner_b')
   const step = (name, user = a) => user.fetch('/fixture-a/echo/' + name)
-  // A second slot for a bound exchange is refused with the one it holds.
-  const held = (label, res) => {
-    try { kovo.bind({ sessionBridge: res }); console.log(label, 'none') } catch (err) { console.log(label, err.message) }
-  }`
-/** The slot each `held(label, res)` line of round 1 names (`null`: no exclusive slot). */
-const slotsOf = (out: Parameters<typeof consoleNotesOf>[0]): Record<string, string | null> =>
-  Object.fromEntries(
-    Object.entries(consoleNotesOf(out)).map(([label, detail]) => [
-      label,
-      /already holds slot \\?"(\w+)/.exec(String(detail))?.[1] ?? null,
-    ]),
+`
+/** The slot the host trace gives each named echo step or `METHOD /path` of round 1 (`null`: untagged). */
+const slotsOf = (
+  out: { readonly trace?: readonly string[] | undefined },
+  requests: readonly string[],
+): Record<string, string | null> => {
+  const rows = (out.trace ?? []).flatMap(line => {
+    const [, slot, method, path] = /^#\d+ \S+ \[([^\]]+)\] (\S+) (\S+) -> /.exec(line) ?? []
+    return slot === undefined ? [] : [{ slot, request: `${method} ${path}` }]
+  })
+  return Object.fromEntries(
+    requests.map(r => {
+      const request = r.includes(' ') ? r : `GET /fixture-a/echo/${r}`
+      const slots = new Set(rows.filter(row => row.request === request).map(row => row.slot))
+      assert.equal(slots.size, 1, `${r}: ${[...slots].join()} in ${JSON.stringify(out.trace)}`)
+      const [slot] = slots
+      return [r, slot === '-' ? null : slot!]
+    }),
   )
+}
 /** The echo steps of round 1 in wire order (a rejected proof runs one round). */
 const stepsOf = (hits: readonly string[]): string[] =>
   hits.flatMap(h => /\/echo\/(\w+)$/.exec(h)?.[1] ?? [])
@@ -100,22 +108,37 @@ describe('a named control fills its own slot', () => {
     const { out, dump } = await prove(
       t,
       `${USERS}
-      held('before', await kovo.control('baseline', () => step('c1')))
+      await kovo.control('baseline', () => step('c1'))
       const plain = await kovo.control(() => step('c2'))
       const { control } = await kovo.probe(() => step('p'))
       console.log('same', control.exchangeId === plain.exchangeId)
-      held('after', await kovo.control('afterRead', () => step('c3')))
-      held('recheck', await kovo.control('recheck', () => step('c4')))
-      held('plain', plain)`,
+      await kovo.control('afterRead', () => step('c3'))
+      await kovo.control('recheck', () => step('c4'))`,
     )
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', dump)
-    const { same: _same, ...slots } = slotsOf(out)
     assert.deepEqual(
-      slots,
-      { before: 'baseline', after: 'afterRead', recheck: 'recheck', plain: null },
+      slotsOf(out, ['c1', 'c2', 'c3', 'c4']),
+      { c1: 'baseline', c2: 'control', c3: 'afterRead', c4: 'recheck' },
       dump,
     )
     assert.equal(String(consoleNotesOf(out)['same']), 'true', dump)
+  })
+
+  it('the same name again adds its exchange to the slot', async t => {
+    const { out, dump } = await prove(
+      t,
+      `${USERS}
+      for (const c of ['c1', 'c2']) await kovo.control('baseline', () => step(c))
+      await kovo.probe(() => step('p'))
+      for (const c of ['c3', 'c4']) await kovo.control('recheck', () => step(c))`,
+    )
+    assert.equal(out.confirmed, false, dump)
+    assert.notEqual(out.reasonCode, 'sandbox_api_misuse', dump)
+    assert.deepEqual(
+      slotsOf(out, ['c1', 'c2', 'c3', 'c4']),
+      { c1: 'baseline', c2: 'baseline', c3: 'recheck', c4: 'recheck' },
+      dump,
+    )
   })
 
   it('without an unnamed control the probe has none: a named one never stands in for it', async t => {
@@ -198,11 +221,11 @@ describe('kovo.setup repeats', () => {
       const made = await kovo.setup(() => b.fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
       const { id } = await made.json()
       await kovo.setup(() => step('s2', b))
-      await kovo.probe(() => a.fetch('/fixture-a/items/' + id))
-      held('plant', made)`,
+      await kovo.probe(() => a.fetch('/fixture-a/items/' + id))`,
       { twin: 'clean' },
     )
-    assert.equal(slotsOf(out)['plant'], 'victimSetup', dump)
+    const plant = 'POST /fixture-a/items'
+    assert.equal(slotsOf(out, [plant])[plant], 'victimSetup', dump)
   })
 
   it('a race re-runs every setup, in order, for each of its twins', async t => {
@@ -230,17 +253,15 @@ describe('owner readbacks', () => {
     const { out, hits, dump } = await prove(
       t,
       `${USERS}
-      let read
       await kovo.setup(() => 'v')
-      await kovo.control('baseline', () => step('named'), { observe: async v => (read = await step('o1' + v)) })
+      await kovo.control('baseline', () => step('named'), { observe: v => step('o1' + v) })
       await kovo.control(() => step('plain'), { observe: v => step('o2' + v) })
-      await kovo.probe(() => step('p'))
-      held('read', read)`,
+      await kovo.probe(() => step('p'))`,
     )
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', dump)
     const own = ['o1v', 'named', 'o1v', 'o2v', 'plain', 'o2v', 'p']
     assert.deepEqual(stepsOf(hits).slice(0, own.length), own, dump)
-    assert.equal(slotsOf(out)['read'], null, dump)
+    assert.deepEqual(slotsOf(out, ['o1v', 'o2v']), { o1v: null, o2v: null }, dump)
   })
 
   it('kovo.probe forwards before and after: before < probe < after, each in its slot', async t => {
@@ -249,14 +270,14 @@ describe('owner readbacks', () => {
       `${USERS}
       await kovo.control(() => step('c'))
       const ran = await kovo.probe(() => step('p'), { before: () => step('b1', b), after: () => step('a1', b) })
-      held('before', ran.before)
-      held('after', ran.after)`,
+      console.log('ran', (await ran.before.json()).step + (await ran.after.json()).step)`,
     )
     const order = stepsOf(hits)
     assert.ok(order.indexOf('c') < order.indexOf('b1'), dump)
     assert.ok(order.indexOf('b1') < order.indexOf('p'), dump)
     assert.ok(order.lastIndexOf('p') < order.indexOf('a1'), dump)
-    assert.deepEqual(slotsOf(out), { before: 'beforeRead', after: 'afterRead' }, dump)
+    assert.deepEqual(slotsOf(out, ['b1', 'a1']), { b1: 'beforeRead', a1: 'afterRead' }, dump)
+    assert.equal(String(consoleNotesOf(out)['ran']), 'b1a1', dump)
   })
 })
 
@@ -274,9 +295,9 @@ describe('a misused block fails closed', () => {
       says: new RegExp(`kovo\\.control: "${name}" is not a slot`),
     })),
     {
-      name: 'one slot filled twice',
-      script: `for (const c of ['c1', 'c2']) await kovo.control('baseline', () => step(c))\n${PROBE}`,
-      says: /kovo\.control: baseline already ran/,
+      name: 'the plain control twice',
+      script: `for (const c of ['c1', 'c2']) await kovo.control(() => step(c))\n${PROBE}`,
+      says: /kovo\.control: the unnamed control already ran/,
     },
     {
       name: 'a control observe that is no function',
