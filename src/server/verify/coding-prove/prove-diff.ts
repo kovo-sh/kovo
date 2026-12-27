@@ -80,6 +80,7 @@ import {
 } from './prove-exchange-scope.ts'
 import {
   causalSlotRefusalMessage,
+  ONE_WRITE_PER_PHASE,
   resolveCausalSlot,
   type CausalSlotRefusal,
 } from './prove-causal-slot-resolver.ts'
@@ -359,8 +360,8 @@ function attributedExchange(
     const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
     if (writes.some(w => w !== head))
       throw misuse(
-        `${label} returned a response but sent ${writes.length} state-changing request(s) another request ` +
-          'among them: a phase is attributed to its one state-changing request',
+        `${label} returned a response but sent ${writes.length} state-changing request(s), at least one of them not ` +
+          `the request it returned; ${ONE_WRITE_PER_PHASE}`,
       )
     if (resolved.kind === 'resolved' && resolved.exchange === head) return head
     // An explicit return disambiguates reads only: a jar, order or write refusal still fails closed.
@@ -382,7 +383,7 @@ function pageHintOf(refusal: CausalSlotRefusal): string {
       return " (a page's requests belong to the phase that opened it: call user.newPage() inside the phase)"
     case 'ambiguous_reads':
       return (
-        ', else the response it returns (`return await page.waitForResponse(...)` or ' +
+        ', or return the response the phase is about (`return await page.waitForResponse(...)` or ' +
         '`return await user.fetch(...)`)'
       )
     case 'mixed_jar_lineage':

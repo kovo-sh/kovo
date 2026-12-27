@@ -85,7 +85,8 @@ import {
   bindStoredTriggerLineage,
   carriedMints,
   inertMintDiagnostic,
-  internalSentinelFact,
+  externalOnlyHint,
+  INTERNAL_CONTROL_OVERLAP_HINT,
   lineageCounter,
   noHitCallbackBaseDiagnostic,
   oobTriggerLineageFact,
@@ -288,6 +289,8 @@ export async function drainOobRound<W extends OobRoundCapture, S>(args: {
 const OOB_DRAIN_WINDOW_SHORTFALL = 'oob_drain_window_shortfall'
 /** The kernel's reason for a callback whose boundary only an external listener witnessed (escalatable). */
 const OOB_EXTERNAL_BLIND_WEBHOOK_ONLY = 'oob_external_blind_webhook_only'
+/** The kernel's reason for an internal-service receipt inside the control's watch. */
+const OOB_INTERNAL_CONTROL_OVERLAP = 'oob_internal_control_overlap'
 /** The kernel's control-watch coverage reason. */
 const OOB_CONTROL_WINDOW_TOO_SHORT = 'oob_control_window_too_short'
 
@@ -549,16 +552,18 @@ export async function attestRoundOobCustody(args: {
             ? 'The broker saw a callback, so outbound reachability is real: send the request that carried the ' +
               'live canary inside kovo.probe(fn) and re-run.'
             : kernelCode === OOB_EXTERNAL_BLIND_WEBHOOK_ONLY
-              ? internalSentinelFact(port.internalSentinel())
-              : kernelCode === 'oob_internal_address_class_unattested'
-                ? addressClassFact(settled.input.boundary?.addressClass)
-                : kernelCode === OOB_NO_CONNECTION_HIT
-                  ? noHitCallbackBaseDiagnostic(
-                      live,
-                      port.internalSentinel(),
-                      facts.find(f => f.exchangeId === probe.exchangeId),
-                    )
-                  : '')
+              ? externalOnlyHint(port.internalSentinel())
+              : kernelCode === OOB_INTERNAL_CONTROL_OVERLAP
+                ? INTERNAL_CONTROL_OVERLAP_HINT
+                : kernelCode === 'oob_internal_address_class_unattested'
+                  ? addressClassFact(settled.input.boundary?.addressClass)
+                  : kernelCode === OOB_NO_CONNECTION_HIT
+                    ? noHitCallbackBaseDiagnostic(
+                        live,
+                        port.internalSentinel(),
+                        facts.find(f => f.exchangeId === probe.exchangeId),
+                      )
+                    : '')
     const settledHint =
       causal.kind === 'unarmed'
         ? `the round never armed a causal request (${causal.reason})`

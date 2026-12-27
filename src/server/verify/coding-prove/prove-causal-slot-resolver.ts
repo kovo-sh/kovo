@@ -60,6 +60,11 @@ export function resolveCausalSlot<E extends CausalSlotExchange>(
   return { kind: 'resolved', exchange: recorded[0]! }
 }
 
+/** The fix of every phase that wrote more than its one judged request. */
+export const ONE_WRITE_PER_PHASE =
+  'send one state-changing request per kovo.control / kovo.probe: move preparation into setup ' +
+  '(kovo.setup(fn)) and post-write reads into { observe: () => user.fetch(url) }'
+
 /** The script-facing explanation of a refusal for the arm `label` (names the fix, never a role tag). */
 export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): string {
   switch (r.kind) {
@@ -71,14 +76,11 @@ export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): s
         'preparation into setup, its re-read into observe and its restore into an afterEach(fn) registered in setup'
       )
     case 'ambiguous_writes':
-      return (
-        `${label} sent ${r.sent} requests (${r.writes} state-changing); a phase is attributed to its one ` +
-        'state-changing request, else its one request: move preparation into setup'
-      )
+      return `${label} sent ${r.sent} requests (${r.writes} state-changing); ${ONE_WRITE_PER_PHASE}`
     case 'trailing_after_write':
       return (
         `${label} sent ${r.trailing} request(s) after its state-changing request; the write must be the arm's last ` +
-        'request (re-read in observe; a replay after a revocation is its own arm)'
+        'request: move the re-read into { observe: () => user.fetch(url) } (a replay after a revocation is its own arm)'
       )
     case 'ambiguous_reads':
       return (
