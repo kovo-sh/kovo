@@ -83,8 +83,19 @@ const ROUTE_TOKEN_SPLIT_RE = /[/_.:?#-]+/ // @syntactic-regex: route token delim
  * an open grant token, or a member / role / permission / access token of the fact-graph share path vocabulary
  * (`path_share_grant`, per route token; Residual Heuristic (Debt): `SHARE_PATH_SEGS`), never a second kernel wordlist.
  */
-export const isGrantRouteWord = (f: FactExchange, raw: string): boolean =>
-  OPEN_GRANT_SEG_RE.test(raw) || sharePathSegment(f, raw.split(ROUTE_TOKEN_SPLIT_RE).join('/'))
+export const isGrantRouteWord = (f: FactExchange, raw: string): boolean => {
+  const segs = raw.split('/').filter(Boolean),
+    own = [normStr(f.canonicalActor), normStr(f.tenant)],
+    read = isReplaySafeReadMethod(f.method) && f.isReadOperation && !isMethodOverridden(f)
+  // P56-3B: a whole segment naming the hop's own attested actor or tenant is one name (`member_a`), never split into route
+  // words. A write ending in it (`POST /projects/1/member_a`) may seat that principal, so there it splits as any other.
+  // @syntactic-regex: lexer `ROUTE_TOKEN_SPLIT_RE` — route token delimiters
+  const tokens = (s: string): string => s.split(ROUTE_TOKEN_SPLIT_RE).join('/')
+  const words = segs.map((s, i) =>
+    (read || i < segs.length - 1) && own.includes(normStr(s)) ? s : tokens(s),
+  )
+  return OPEN_GRANT_SEG_RE.test(raw) || sharePathSegment(f, words.join('/'))
+}
 
 /** Any `/`-separated segment of `segments` is a whole share-path vocabulary segment (`path_share_grant`). */
 export function sharePathSegment(f: FactExchange, segments: string): boolean {
