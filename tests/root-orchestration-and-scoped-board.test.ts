@@ -450,6 +450,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2632,"child_verify":1754/)
+    assert.match(r.stdout, /"root":2732,"child_verify":1754/)
   })
 })
