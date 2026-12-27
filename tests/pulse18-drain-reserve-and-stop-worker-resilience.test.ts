@@ -71,6 +71,8 @@ function simulateCliRun(
   timeoutSec: number,
   hardStop: RunHardStop,
   drainMs: number,
+  /** Teardown, graph build and repo pin between the engine's end and the pass's `started`. */
+  closeGapMs = 0,
 ): CliOutcome & { effectiveDeadlineMs: number } {
   const engineDurationMs = timeoutSec * 1000 // the CLI hands the whole timeout through
   const setupMs = 5_000
@@ -96,14 +98,15 @@ function simulateCliRun(
   const effectiveDeadlineMs = horizon.deadlineMs
   const completedAt = effectiveDeadlineMs + drainMs
   const judgedWallMs = 30_000
-  const judgedEndAt = completedAt + judgedWallMs / 2
+  const startedAt = completedAt + closeGapMs
+  const judgedEndAt = startedAt + judgedWallMs / 2
   const events = [
     { id: 1, kind: 'v9.option7.completed', detail: {}, createdAt: completedAt },
     {
       id: 2,
       kind: TIER2_JUDGED_EVENT.started,
-      detail: { deadlineMs: completedAt + judgedWallMs },
-      createdAt: completedAt,
+      detail: { deadlineMs: startedAt + judgedWallMs },
+      createdAt: startedAt,
     },
     { id: 3, kind: TIER2_JUDGED_EVENT.settled, detail: {}, createdAt: judgedEndAt },
   ]
@@ -147,6 +150,18 @@ describe('(a) drain reserve inside the CLI hard stop', () => {
         hardStop.hardStopMs - reserveMs,
         'credited to the ceiling, the deadline keeps exactly one reserve',
       )
+      assert.deepEqual(
+        { status: run.status, exitCode: run.exitCode, persistedCompleted: run.persistedCompleted },
+        { status: 'complete', exitCode: 0, persistedCompleted: true },
+      )
+    })
+  }
+
+  for (const closeGapMs of [20_000, 57_000]) {
+    it(`a ${closeGapMs / 1000}s close before Tier 2 starts outlasts the reserve and still exits 0`, () => {
+      const hardStop = computeV9RunHardStop(T0, 600_000)
+      assert.ok(closeGapMs > hardStop.wrapReserveMs)
+      const run = simulateCliRun(600, hardStop, DRAIN_MS, closeGapMs)
       assert.deepEqual(
         { status: run.status, exitCode: run.exitCode, persistedCompleted: run.persistedCompleted },
         { status: 'complete', exitCode: 0, persistedCompleted: true },
