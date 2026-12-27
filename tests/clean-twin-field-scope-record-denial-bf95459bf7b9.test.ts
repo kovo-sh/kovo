@@ -8,8 +8,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { createServer, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import test from 'node:test'
 import { CLEAN_TWIN_MUTATORS, type FuzzSubject } from '../scripts/lib/clean-twin-mutator.mts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -27,6 +26,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import {
   attestedPersonas,
   bearerArmIdentityStamp,
@@ -69,6 +69,18 @@ test('maskField200To403 turns the same-tenant redaction TP into a round that nei
   assert.equal(isKernelRefutation(v.rejectedBy), false)
 })
 
+test('TP twin: a same-tenant 2xx redaction and a cross-tenant 403 beside the leaking list confirm', () => {
+  for (const id of [
+    'fs403-same-tenant-field-null-summary-tp',
+    'fs403-cross-tenant-denied-summary-tp',
+  ]) {
+    const pin = fieldScopePins.find(p => p.id === id)
+    assert.ok(pin, id)
+    const v = judge(pin.input)
+    assert.equal(v.confirmed, true, `${id}: ${v.rejectedBy}`)
+  }
+})
+
 const SCRIPT = `const doc = id => '/api/records/' + id
 await kovo.prove({
   setup: async () => String((await (await kovo.http('ada', 'POST /api/records', { json: { title: kovo.mint('victimCanary') } })).json()).id),
@@ -96,7 +108,7 @@ async function recordsTarget(t: test.TestContext) {
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(value))
   }
-  const srv = createServer((req, res) => {
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     let body = ''
     req.on('data', c => (body += c))
     req.on('end', () => {
@@ -123,9 +135,7 @@ async function recordsTarget(t: test.TestContext) {
         : json(res, 200, { id: record.id, title: null })
     })
   })
-  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  return { origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, view }
+  return { origin: listener.origin, view }
 }
 
 /** A loopback transport that records every hop's raw wire facts, as the production retest does. */
