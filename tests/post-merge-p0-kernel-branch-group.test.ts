@@ -15,6 +15,11 @@ import { dispatchOpenP0s } from '../scripts/lib/post-merge-p0-dispatch.mts'
 import { groupP0s } from '../scripts/lib/post-merge-p0-group.mts'
 import { sameKernelBranchIn } from '../scripts/lib/post-merge-p0-kernel.mts'
 import {
+  formatInboxMarker,
+  parseSteerLine,
+  writeDispatchedRecord,
+} from '../scripts/lib/worker-inbox.mts'
+import {
   type FindingRecord,
   appendLedger,
   foldLedger,
@@ -112,6 +117,59 @@ test('two kernel P0s of one review and one branch on disjoint files: one worker 
   const [node] = JSON.parse(readFileSync(join(p0Dir, `${ID_A}.dag.json`), 'utf8'))
   for (const file of [A, B]) assert.ok(node.lease.includes(file), file)
   assert.ok(!existsSync(join(p0Dir, `${ID_B}.dag.json`)), 'no second worker')
+})
+
+test('a P0 filed on the file of a running fix is told to its worker, once, with the trailer that closes it', async t => {
+  const f = fixture()
+  const stop = join(f.stateDir, 'stop')
+  t.after(() => writeFileSync(stop, ''))
+  // The worker outlives the passes below, as a real repair does.
+  put(
+    f.repo,
+    'scripts/kovo-dispatch.mjs',
+    `import { existsSync } from 'node:fs'
+console.log('[kovo-dispatch] start fake')
+const timer = setInterval(() => existsSync(${JSON.stringify(stop)}) && clearInterval(timer), 50)
+`,
+  )
+  appendLedger(ledgerPath(f.stateDir), [f.finding(ID_A, A)])
+  assert.equal((await f.dispatchOpen())[0]?.status, 'dispatched')
+  const late = f.finding(ID_B, A, { reviewId: 'rv-2', proof: 'the same defect, seen again' })
+  appendLedger(ledgerPath(f.stateDir), [late])
+  const pass = async () => (await f.dispatchOpen()).find(o => o.id === ID_B)
+  const inbox = join(f.stateDir, 'inbox.jsonl')
+  const told = () =>
+    (existsSync(inbox) ? readFileSync(inbox, 'utf8') : '')
+      .split('\n')
+      .filter(Boolean)
+      .map(parseSteerLine)
+      .flatMap(l => (l.kind === 'record' ? [l.record.text] : []))
+
+  assert.equal((await pass())?.status, 'grouped')
+  assert.deepEqual(told(), [], 'the worker has announced no inbox yet')
+
+  const stream = `fix-p0-${ID_A}`
+  const jobLog = join(f.stateDir, 'job.log')
+  const facts = { stream, backend: 'claude', node: 'local', host: null, sessionId: null } as const
+  const at = { worktreeDir: f.repo, inboxPath: inbox, updatedAt: new Date().toISOString() }
+  writeFileSync(
+    jobLog,
+    `${formatInboxMarker({ ...facts, ...at, pid: process.pid, state: 'running' })}\n`,
+  )
+  writeDispatchedRecord(
+    {
+      ...{ stream, backend: 'claude', pid: process.pid, owner: null, sessionId: null },
+      ...{ jobLogDir: f.stateDir, worktreeDir: null, state: 'running', jobLog },
+      updatedAt: at.updatedAt,
+    },
+    f.env,
+  )
+  assert.equal((await pass())?.status, 'grouped')
+  assert.equal((await pass())?.status, 'grouped')
+  const [text, ...more] = told()
+  assert.deepEqual(more, [], 'told once')
+  assert.ok(text?.includes(`\nFixes-post-merge: ${ID_B}\n`), text)
+  assert.ok(text?.includes('the same defect, seen again'), text)
 })
 
 test('the lead waits behind a queued ticket: its kernel sibling waits too, though its own file is free', async () => {
