@@ -22,8 +22,11 @@ export const spec: RouteRow = {
     '2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`). ' +
     'The bystander read must need a session: the same request sent as anonymous (`anonControl`) answers 401/403. ' +
     'The host sends it for a GET/HEAD read; for a POST GraphQL read send it yourself after `controlAfter`. ' +
+    'Pick a bystander page that repeats: every value it served before the probe must come back in `controlAfter` (a JSON ' +
+    'list may only gain items shaped like the ones it had). A page with a field that changes on every read (a clock, a ' +
+    'request id, a countdown) is refused, since that field may depend on the session too: read another page. ' +
     'Name the bystander read `controlAliveBefore`: the host then repeats a GET/HEAD read at once ' +
-    '(`controlAliveBeforeSecond`), so a value that moves on every read (a clock, a request id) is not read as an ended session.',
+    '(`controlAliveBeforeSecond`), and `controlAfter` must repeat both reads.',
   modes: [
     {
       spec:
