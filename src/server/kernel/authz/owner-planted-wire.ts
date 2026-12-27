@@ -3,7 +3,11 @@
  * its server reads it, the answer's leaves and records, and how two requests relate. Pure and sync; it decides no verdict.
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { isBatchOperation, type DecodedOperation } from '../../protocol/operation-ir.ts'
+import {
+  inspectGraphqlRequestSlots,
+  isBatchOperation,
+  type DecodedOperation,
+} from '../../protocol/operation-ir.ts'
 import { isDeepestSmallIntPathSlot } from '../causal/db-row-ownership.ts'
 import { hasShareOrGrantInput, isObjectIdKey } from '../fact-graph/predicates.ts'
 import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
@@ -29,6 +33,7 @@ import {
   headerPlaneOf,
   isFoldedJsonParam,
   isProtocolSucceedingEntry,
+  toEntryReqInput,
 } from '../support/protocol-entry-codec.ts'
 import { hostPartFields } from '../support/host-part-fields.ts'
 import { jsonText, readResponseJson, walkJson } from '../support/response-json.ts'
@@ -253,6 +258,10 @@ interface AskedOperation {
    */
   readonly address: readonly string[]
   readonly args: readonly string[]
+  /** Every member name of the request document at any depth, lower-case; an array position is none (`null`: unread). */
+  readonly memberNames: readonly string[] | null
+  /** The digest that alone names the stored document a call runs ({@link operationDigestOf}). */
+  readonly operationDigest: string | null
   /** No plane decodes it, so `args` are only the leaves its body shows (`askedVerbatim`). */
   readonly isVerbatim: boolean
 }
@@ -277,12 +286,41 @@ export function requestDocumentOf(e: Entry): { readonly json: unknown } | null {
   return frames.length > 1 && !frames.includes(undefined) ? { json: frames } : null
 }
 
+/** The member names of a request document (`null`: it holds a JSON body the document does not show, or does not walk whole). */
+function memberNamesOf(
+  surface: RequestAddressSurface,
+  json: unknown,
+): AskedOperation['memberNames'] {
+  const names: string[] = []
+  const skipObj = (o: Record<string, unknown>): boolean => {
+    names.push(...Object.keys(o).map(k => k.toLowerCase()))
+    return false
+  }
+  const isUnshown =
+    json === undefined &&
+    surface.kind === 'decoded' &&
+    surface.slots.some(s => s.carrier.plane === 'body_json')
+  return !isUnshown && walkJson(json, () => {}, { skipObj }) === 'complete' ? names : null
+}
+/**
+ * The SHA-256 digest of a persisted GraphQL call that sends no document. The codec makes it the operation key, and a control
+ * must carry the terminal's key, so it is one value in both requests: it cannot name the object that differs between them.
+ * Beside a document the key is the document's, so the digest is not bound and stays a value like any other.
+ */
+function operationDigestOf(e: Entry, { transport }: DecodedOperation): string | null {
+  if (transport !== 'graphql') return null
+  const slots = inspectGraphqlRequestSlots(toEntryReqInput(e)) ?? []
+  const [slot] = slots
+  return slots.length === 1 && slot?.type === 'persisted' ? slot.persistedHash : null
+}
+
 /** What a request no plane decodes still shows (a batch, `//rpc`): its body's leaves, and no address. */
 export function askedVerbatim(e: Entry): AskedOperation | null {
   const surface = extractRequestAddressSurface(addressedRequestOf(e))
   const args = documentLeaves(e)
   const { transport } = decodeEntryRequest(e)
-  return args === null ? null : { transport, surface, address: [], args, isVerbatim: true }
+  const unread = { memberNames: null, operationDigest: null, isVerbatim: true }
+  return args === null ? null : { transport, surface, address: [], args, ...unread }
 }
 
 /** `e`'s one reading (`null`: a batch, a repeated key, or a plane that does not decode whole). */
@@ -295,15 +333,18 @@ export function askedBy(e: Entry): AskedOperation | null {
   const on = (...planes: readonly string[]): readonly string[] =>
     surface.slots.filter(s => planes.includes(s.carrier.plane)).map(s => s.exact)
   const address = on('path', 'query')
+  const memberNames = memberNamesOf(surface, body.json)
+  const operationDigest = operationDigestOf(e, operation)
+  const read = { transport, surface, address, memberNames, operationDigest, isVerbatim: false }
   if (transport === 'rest') {
     const sent = surface.slots.filter(s => bodyMemberOf(s) !== null && !isOwnIdEcho(surface, s))
-    return { transport, surface, address, args: sent.map(s => s.exact), isVerbatim: false }
+    return { ...read, args: sent.map(s => s.exact) }
   }
   const call = decodeEntryCallArgs(e, operation)
   const args: string[] = []
   const walk = walkJson(call.args, v => void args.push(String(v)))
   const whole = call.decodeSucceeded && walk === 'complete'
-  return whole ? { transport, surface, address, args, isVerbatim: false } : null
+  return whole ? { ...read, args } : null
 }
 /** The member a body slot sits under, lower-case (`null`: a path, query or header slot). */
 const bodyMemberOf = ({ carrier: c }: AddressSlot): string | null =>
@@ -315,7 +356,8 @@ const bodyMemberOf = ({ carrier: c }: AddressSlot): string | null =>
 /**
  * The body members that repeat the address id `v` as the object's own. A query id is repeated only under its own name: any
  * other pair (`?acting_team_id=41` with `{"id":41}`) may name two objects. A path id is repeated by its record's `id`
- * (`note.id` under `/notes/41`), and by a root `id` only where the path ends: under `/notes/41/team` that is the team's.
+ * (`note.id` under `/notes/41`), by a root member typed by the path's own collection (`note_id`, `noteId`), and by a root
+ * `id` or `_id` only where the path ends: under `/notes/41/team` that is the team's.
  */
 function ownIdMembersOf(surface: RequestAddressSurface, v: string): readonly string[] {
   if (surface.kind !== 'decoded') return []
@@ -325,8 +367,10 @@ function ownIdMembersOf(surface: RequestAddressSurface, v: string): readonly str
     if (c.plane === 'query') return [c.foldedKey]
     if (c.plane !== 'path') return []
     const collection = path[path.findIndex(s => s.carrier === c) - 1]?.exact.toLowerCase() ?? ''
-    const one = collection.endsWith('s') ? [`${collection.slice(0, -1)}.id`] : []
-    return [...(c.terminal ? ['id'] : []), `${collection}.id`, ...one]
+    const one = collection.endsWith('s') ? collection.slice(0, -1) : ''
+    const words = one.replaceAll('-', '_')
+    const typed = one === '' ? [] : [`${one}.id`, `${words}_id`, `${words.replaceAll('_', '')}id`]
+    return [...(c.terminal ? ['id', '_id'] : []), `${collection}.id`, ...typed]
   })
 }
 /** Whether body slot `s` only repeats an address id as that object's own ({@link ownIdMembersOf}). */
@@ -336,23 +380,27 @@ const isOwnIdEcho = (surface: RequestAddressSurface, s: AddressSlot): boolean =>
 }
 /**
  * Whether a query, form or JSON member name holds `v` (`{"acting_teams":{"41":true}}`, `?team41=1`): it may name a second
- * object, and no list of values shows it. Any text that holds `v` counts, for a sibling's request is told by its text.
+ * object, and no list of values shows it. Any name that holds `v` counts, for a sibling's request is told by its text. The
+ * position of an array element is no name: no request spells it (`items[1].sku` for the object `1`).
  */
-const isInMemberName = (surface: RequestAddressSurface, v: string): boolean =>
-  surface.kind === 'decoded' &&
-  surface.slots.some(s => {
-    const name = s.carrier.plane === 'query' ? s.carrier.foldedKey : bodyMemberOf(s)
-    return name?.includes(v.toLowerCase()) === true
-  })
+const isInMemberName = ({ surface, memberNames }: AskedOperation, v: string): boolean => {
+  if (surface.kind !== 'decoded' || memberNames === null) return true
+  const params = surface.slots.flatMap(({ carrier: c }) =>
+    c.plane === 'query' || c.plane === 'form' ? [c.foldedKey] : [],
+  )
+  return [...memberNames, ...params].some(name => name.includes(v.toLowerCase()))
+}
 /**
  * Whether a call's address and body hold `v` once: a tenant in the endpoint's path (`/teams/41/rpc`) or in a member beside
  * the arguments (GraphQL `extensions`) is a second object, and `args` does not show it. A longer text among `args` is
  * compared whole there, so it does not count. The slots are counted: a codec may list one GraphQL variable twice in `args`.
+ * The digits of the call's own `operationDigest` name nothing.
  */
-const isNamedOnce = ({ surface, args }: AskedOperation, v: string): boolean =>
+const isNamedOnce = ({ surface, args, operationDigest }: AskedOperation, v: string): boolean =>
   surface.kind === 'decoded' &&
   surface.slots
-    .filter(s => s.carrier.plane !== 'header' && (s.exact === v || !args.includes(s.exact)))
+    .filter(s => s.carrier.plane !== 'header' && s.exact !== operationDigest)
+    .filter(s => s.exact === v || !args.includes(s.exact))
     .reduce((n, s) => n + s.exact.split(v).length - 1, 0) <= 1
 /**
  * The `ids` the request names as its exact leaf target. A REST body only references an object: one that repeats the address
@@ -365,7 +413,7 @@ export function targetsOf(asked: AskedOperation, ids: readonly string[]): readon
   if (isVerbatim) return ids.filter(v => args.includes(v))
   if (surface.kind !== 'decoded') return []
   if (transport !== 'rest')
-    return ids.filter(v => args.includes(v) && isNamedOnce(asked, v) && !isInMemberName(surface, v))
+    return ids.filter(v => args.includes(v) && isNamedOnce(asked, v) && !isInMemberName(asked, v))
   const unechoed = { ...surface, slots: surface.slots.filter(s => bodyMemberOf(s) === null) }
   return ids.filter(v => {
     if (address.filter(x => x === v).length !== 1) return false
@@ -373,7 +421,7 @@ export function targetsOf(asked: AskedOperation, ids: readonly string[]): readon
     const isQuery = surface.slots.some(s => s.exact === v && s.carrier.plane === 'query')
     return (
       named.every(s => isOwnIdEcho(surface, s)) &&
-      !isInMemberName(surface, v) &&
+      !isInMemberName(asked, v) &&
       (isQuery || isDeepestSmallIntPathSlot(unechoed, v))
     )
   })
