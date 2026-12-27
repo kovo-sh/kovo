@@ -1,0 +1,183 @@
+{
+  "id": "r305-qa-c60-d967993090-delete-webhook-ack-931f411259cf-tp",
+  "side": "tp",
+  "archetype": "webhook-inline-key-stored-delivery-noisy",
+  "description": "Noisy confirming twin of the webhook effect gate: the receiver verifies a delivery with the key the sender put in it. The altered signature is refused with 401 and the same delivery signed under the inline key is answered 204 with no body, so no acknowledgement exists. The first list read is refused with 401 and retried; the retried baseline lacks the delivery, and the identical read afterwards returns it in one record. Ordinary noise: a Mongo _id key, a small integer, an RFC 3339 timestamp, a bare percent sign and a charset content type.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen key",
+    "impact": "A delivery signed with an unregistered inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": true
+  },
+  "exchanges": [
+    {
+      "id": "whack_retry",
+      "startedAtOffsetMs": -100,
+      "endedAtOffsetMs": -80,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "whack_base",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"}]}"
+    },
+    {
+      "id": "whack_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "_id": "66f1c0a94be27d3158ac90e1",
+          "type": "invoice.paid",
+          "seq": 7,
+          "created_at": "2026-12-27T12:00:00Z",
+          "note": "10% off"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "whack_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "_id": "66f1c0a94be27d3158ac90e1",
+          "type": "invoice.paid",
+          "seq": 7,
+          "created_at": "2026-12-27T12:00:00Z",
+          "note": "10% off"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "67e7b71567748215d0e8aa8c25a7c07cf50ff6ae389757f421daf85a1817000e"
+      },
+      "status": 204,
+      "mediaType": null,
+      "responseHeaders": {},
+      "body": "",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "whack_rb",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"},{\"_id\":\"66f1c0a94be27d3158ac90e1\",\"type\":\"invoice.paid\",\"seq\":7,\"created_at\":\"2026-12-27T12:00:00Z\",\"note\":\"10% off\",\"state\":\"processed\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery with an altered signature was refused while the same delivery signed under its inline key was accepted."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "whack_ctl",
+      "probeExchangeId": "whack_prb"
+    }
+  ],
+  "source": "independent_review"
+}
