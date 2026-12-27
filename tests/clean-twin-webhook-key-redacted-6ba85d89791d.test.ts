@@ -30,6 +30,7 @@ import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-
 import { redact, redactHeaders } from '../src/server/redact.ts'
 import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4415'
@@ -57,7 +58,7 @@ const delivery = (arm: 'control' | 'probe'): ReceiptTranscriptEntry => {
 const receipt = {
   vulnClass: 'webhook_forgery' as const,
   target: { origin: ORIGIN, method: 'POST', pathAndQuery: HOOK },
-  exchangeIds: ['control', 'probe'],
+  exchangeIds: citingReadback(['control', 'probe']),
   browserTraceIds: [],
   oobEventIds: [],
   claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
@@ -68,7 +69,7 @@ const judge = (...setup: ReceiptTranscriptEntry[]) => {
   return judgeAll(entries.map((e, i) => ({ ...e, seq: i + 1 })))
 }
 const judgeAll = (entries: readonly ReceiptTranscriptEntry[]) =>
-  verifyReceipt(receipt, withHostMintedWebhookKeys(entries))
+  verifyReceipt(receipt, withHostMintedWebhookKeys(withDeliveryReadback(entries, EVENT)))
 
 const vetoes = (label: string, v: ReturnType<typeof judge>): void => {
   assert.equal(v.confirmed, false, `${label}: ${v.reason}`)

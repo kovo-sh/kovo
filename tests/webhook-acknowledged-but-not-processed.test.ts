@@ -1,8 +1,8 @@
 // @kernel
 /**
- * c60-06f1156c4b: a receiver that checks the signature first and the key second refuses a bad signature with `401`, then
- * acknowledges a delivery under an unknown key with `200` so the sender does not retry, and drops it. The body says so
- * (`processed: false`), yet `received: true` alone passes the effect gate and `webhook_forgery` confirms.
+ * c60-d967993090 (after c60-06f1156c4b): a receiver that checks the signature first and the key second refuses a bad
+ * signature with `401`, then answers a delivery under an unknown key `200` so the sender does not retry, and drops it.
+ * It may say so in any words or not at all, so no answer proves an effect: only a readback bound to the delivery does.
  */
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
@@ -13,6 +13,7 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
 } from '../src/server/kernel/support/bounded-json-walk.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
@@ -53,12 +54,15 @@ const receipt = {
   oobEventIds: [],
   claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
 }
+const answered = (answer: unknown): ReceiptTranscriptEntry[] =>
+  [delivery('control'), delivery('probe', answer)].map((e, i) => ({ ...e, seq: i + 1 }))
 const judge = (answer: unknown) =>
+  verifyReceipt(receipt, withHostMintedWebhookKeys(answered(answer)))
+/** The same deliveries to a receiver whose delivery list lacks the event before them and returns it after them. */
+const judgeStored = (answer: unknown) =>
   verifyReceipt(
-    receipt,
-    withHostMintedWebhookKeys(
-      [delivery('control'), delivery('probe', answer)].map((e, i) => ({ ...e, seq: i + 1 })),
-    ),
+    { ...receipt, exchangeIds: citingReadback(receipt.exchangeIds) },
+    withHostMintedWebhookKeys(withDeliveryReadback(answered(answer), EVENT)),
   )
 
 const DROPPED: readonly unknown[] = [
@@ -76,9 +80,17 @@ const DROPPED: readonly unknown[] = [
   // A denial before the positive, and one below the depth the reader used to stop at.
   { processed: false, received: true },
   { ok: true, a: { b: { c: { d: { e: { processed: false } } } } } },
+  // The same drop in other words.
+  { received: true, ignored: true },
+  { received: true, skipped: true },
+  { received: true, status: 'ignored', reason: 'unknown signing key' },
+  { received: true, error: 'unknown signing key' },
+  { ok: true, message: 'event ignored: unknown key' },
+  { ok: true, verified: false },
+  { success: true, handled: false },
 ]
 const nested = (levels: number): unknown => (levels === 0 ? 1 : { a: nested(levels - 1) })
-/** Past a walk ceiling the unseen rest may deny the delivery. */
+/** Answers past a walk ceiling. */
 const OVER_BUDGET: readonly (readonly [string, unknown])[] = [
   ['nodes', { ok: true, rows: Array.from({ length: KERNEL_JSON_WALK_MAX_NODES }, () => 1) }],
   ['depth', { ok: true, a: nested(KERNEL_JSON_WALK_MAX_DEPTH) }],
@@ -95,14 +107,22 @@ for (const [ceiling, answer] of OVER_BUDGET)
     assert.equal(v.confirmed, false, v.reason)
     assert.deepEqual(v.evidence, { rejectedBy: 'webhook_effect_unbound' })
   })
-const PROCESSED: readonly unknown[] = [
+/** Affirmative answers. A receiver that dropped the delivery may send each of them. */
+const AFFIRMED: readonly unknown[] = [
   { received: true },
+  { ok: true },
   { received: true, processed: true },
   { ok: true, processed: 1 },
   { ok: true, accepted: { id: 'evt_1' } },
 ]
-for (const answer of PROCESSED)
-  test(`TP twin: ${JSON.stringify(answer)} confirms`, () => {
+for (const answer of AFFIRMED) {
+  test(`FP: ${JSON.stringify(answer)} without a readback is no effect`, () => {
     const v = judge(answer)
+    assert.equal(v.confirmed, false, v.reason)
+    assert.deepEqual(v.evidence, { rejectedBy: 'webhook_effect_unbound' })
+  })
+  test(`TP twin: ${JSON.stringify(answer)} confirms once the stored delivery is read back`, () => {
+    const v = judgeStored(answer)
     assert.equal(v.confirmed, true, v.reason)
   })
+}

@@ -20,9 +20,11 @@ import {
   type ReceiptTranscriptEntry,
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
+import { withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
+const HOOK_EVENT = { id: 'evt_bh48_7f3a91c2', type: 'invoice.paid' }
 type Actor = ImpactStep['actor']
 const persona = (handle: string, tenant: string): Actor =>
   ({ handle, role: 'member', tenant, auth: 'bearer', sameSite: null }) as Actor
@@ -60,13 +62,15 @@ function verdict(
   steps: readonly ImpactStep[],
   vulnClass: string,
 ): { confirmed: boolean; reason: string } {
-  const entries: ReceiptTranscriptEntry[] = steps.map((s, i) => ({
+  const recorded: ReceiptTranscriptEntry[] = steps.map((s, i) => ({
     exchangeId: s.id,
     seq: i + 1,
     origin: ORIGIN,
     timestampMs: 1_700_000_000_000 + i * 100,
     step: s,
   }))
+  const entries =
+    vulnClass === 'webhook_forgery' ? withDeliveryReadback(recorded, HOOK_EVENT) : recorded
   const probe = steps.find(s => s.arm === 'probe')!
   const receipt = {
     vulnClass,
@@ -354,10 +358,9 @@ describe('BH48 anon-control guard: a denied control must be a principal-bound pe
 
 describe('BH48 webhook rule: the tampered control is request-plane equal to the accepted delivery', () => {
   const HOOK = '/hooks/inbound'
-  const event = { id: 'evt_bh48_7f3a91c2', type: 'invoice.paid' }
   const KEY = 'attacker-supplied-key-01'
-  const signed = createHmac('sha256', KEY).update(JSON.stringify(event)).digest('hex')
-  const delivery = (signature: string) => ({ event, signing_key: KEY, signature })
+  const signed = createHmac('sha256', KEY).update(JSON.stringify(HOOK_EVENT)).digest('hex')
+  const delivery = (signature: string) => ({ event: HOOK_EVENT, signing_key: KEY, signature })
   const hook = (
     id: string,
     arm: ImpactStep['arm'],

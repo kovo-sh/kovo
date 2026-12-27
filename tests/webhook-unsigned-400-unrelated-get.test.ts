@@ -9,6 +9,7 @@ import { createHash, createHmac } from 'node:crypto'
 import { test } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
@@ -46,13 +47,21 @@ const approve = entryOf('approve', { ...at('/api/approve'), requestJson: { pendi
 const receipt = {
   vulnClass: 'webhook_forgery' as const,
   target: { origin: ORIGIN, method: 'POST', pathAndQuery: HOOK },
-  exchangeIds: ['control', 'probe'],
+  exchangeIds: citingReadback(['control', 'probe']),
   browserTraceIds: [],
   oobEventIds: [],
   claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
 }
 const judgeAll = (...entries: ReceiptTranscriptEntry[]) =>
-  verifyReceipt(receipt, withHostMintedWebhookKeys(entries.map((e, i) => ({ ...e, seq: i + 1 }))))
+  verifyReceipt(
+    receipt,
+    withHostMintedWebhookKeys(
+      withDeliveryReadback(
+        entries.map((e, i) => ({ ...e, seq: i + 1 })),
+        EVENT,
+      ),
+    ),
+  )
 const judge = (...setup: ReceiptTranscriptEntry[]) =>
   judgeAll(...setup, delivery('control'), delivery('probe'))
 const vetoes = (label: string, v: ReturnType<typeof judge>): void => {

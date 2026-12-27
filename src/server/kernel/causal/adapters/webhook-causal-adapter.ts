@@ -6,7 +6,8 @@
  *  - the `control` arm carries a signature that does NOT verify under its inline key, and is refused as one
  *    ({@link refusesWebhookSignature});
  *  - the `probe` arm, sent strictly after that refusal completed (host order, never list position), carries one that
- *    does, is served a `2xx`, and has an effect: an acknowledgement, or a readback bound to the delivery's identifier.
+ *    does, is served a `2xx`, and has an effect: a readback bound to the delivery's identifier. The answer's own words
+ *    prove nothing: a receiver may acknowledge a delivery it dropped (c60-d967993090).
  * Method, route, actor, origin, query, headers and every body byte around the signature are equal, and no recorded
  * exchange, cited or not, may have delivered that body before the refusal ({@link mayHaveDelivered}), so only the
  * signature can explain the flip. Every gate only rejects; anything unread, unordered or ambiguous fails closed.
@@ -18,7 +19,7 @@
  *
  * The one implementation of the inline-key webhook rule: `receipts/proof-receipt-10.ts` (`verifyWebhookRule`) routes the
  * receipt here, and the receipt modules re-export the readings below. The arms bind the exact request path beside the
- * route, an unread response never acknowledges, and an ambiguous citation rejects.
+ * route, an unread response never binds, and an ambiguous citation rejects.
  */
 import { createHmac } from 'node:crypto'
 import {
@@ -37,14 +38,7 @@ import {
 import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import * as SC from '../../invariants/impact-step-custody.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import {
-  KERNEL_JSON_WALK_MAX_DEPTH,
-  leafVisitor,
-  walkJsonBounded,
-  walkJsonLeavesBounded,
-  type JsonEntryDecision,
-  type JsonLeaf,
-} from '../../support/bounded-json-walk.ts'
+import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts'
 import { canaryByteForms, canaryByteView } from '../../support/canary-bytes.ts'
 import {
   clockSpanOf,
@@ -53,7 +47,7 @@ import {
   strictlyBeforeByHostOrder,
   type HostClockedEntry,
 } from '../../support/host-order.ts'
-import { asJson, readStepJson } from '../../support/json-leaves.ts'
+import { readStepJson } from '../../support/json-leaves.ts'
 import {
   evaluateOriginParity,
   normalizeExchangeOrigin,
@@ -256,72 +250,6 @@ function mayHaveDelivered(
   )
 }
 
-const ACK_KEY = /^(?:ok|received|processed|accepted|success)$/i
-const ACK_POSITIVE = /^(?:true|processed|accepted|received)$/i
-/** A value under an {@link ACK_KEY} that does not affirm it. A positive count and an object (walked) state neither. */
-const deniesAck = (v: unknown): boolean => {
-  if (typeof v === 'number') return !(v > 0)
-  if (typeof v === 'string') return !ACK_POSITIVE.test(v)
-  return v === false || v === null || v === undefined
-}
-// kovo-cap: physical:ACK_DEPTH — containers around a credited acknowledgement; deeper data is an echoed event, not the answer.
-const ACK_CREDIT_MAX_DEPTH = 5
-/** The answer's own affirmation: a scalar directly under an {@link ACK_KEY}, never an array element (`key[0]`). */
-const affirmsAck = ({ key, path, value, depth }: JsonLeaf): boolean =>
-  depth <= ACK_CREDIT_MAX_DEPTH &&
-  ACK_KEY.test(key) &&
-  !path.endsWith(']') &&
-  (value === true || (typeof value === 'string' && ACK_POSITIVE.test(value)))
-
-/**
- * Whether the delivery itself carries an affirmative `ackKey`, at any depth or inside a string that holds JSON (a
- * serialized `payload`): the same flag in the answer may be the sender's event echoed back. Past a walk ceiling it may.
- */
-function deliveryAffirms(sent: unknown, ackKey: string): boolean {
-  const walk = walkJsonLeavesBounded(sent, ({ key, value }) => {
-    if (key.toLowerCase() === ackKey && !deniesAck(value)) return true
-    const nested = asJson(value)
-    return typeof nested === 'object' && deliveryAffirms(nested, ackKey)
-  })
-  return walk.kind === 'exhausted' || walk.value
-}
-
-/**
- * The accepted delivery's response states it was processed. Read through the sealed step reading: a response that
- * repeats a JSON key or was cut has no single reading and acknowledges nothing. c60-33679baab8: a receiver may
- * acknowledge a delivery it dropped (`{ received: true, processed: false }`), so one denial anywhere, or a response too
- * large to walk whole, acknowledges nothing either. An array denies when it is empty or any element does.
- * P0 8f59fcddc9f3: denials count at any depth, an affirmation only within {@link ACK_CREDIT_MAX_DEPTH}: a receiver that
- * ignored the delivery may echo the sender's event, whose own flags say nothing about processing. The echo may sit at any
- * depth (the event spread into the answer), so a flag the delivery carried itself is never credited
- * ({@link deliveryAffirms}); an unread delivery may have carried any.
- */
-export function webhookAcknowledged(step: ImpactStep): boolean {
-  const reading = readStepJson(step)
-  if (reading.kind !== 'parsed') return false
-  let denied = false
-  const onEntry = (key: string, value: unknown): JsonEntryDecision => {
-    if (!ACK_KEY.test(key)) return 'descend'
-    const stated: unknown[] = Array.isArray(value)
-      ? value.flat(KERNEL_JSON_WALK_MAX_DEPTH)
-      : [value]
-    denied = stated.length === 0 || stated.some(deniesAck)
-    return denied ? 'halt' : 'descend'
-  }
-  const walk = walkJsonBounded(
-    reading.value,
-    leafVisitor(() => undefined, { onEntry }),
-  )
-  if (walk.kind !== 'complete' || denied) return false
-  const sent = SC.stepBodyFields(step)
-  if (sent === undefined) return false
-  const affirmed = walkJsonLeavesBounded(
-    reading.value,
-    leaf => affirmsAck(leaf) && !deliveryAffirms(sent, leaf.key.toLowerCase()),
-  )
-  return affirmed.kind === 'ok' && affirmed.value
-}
-
 /** An id-named key (`id`, `event_id`, `uuid`, ...). */
 const isIdKey = (key: string): boolean => /(?:^|_)(?:id|uuid)$/i.test(key)
 /** QA-B5CBADA71 n1: a delivery identifier distinctive enough to bind a readback (never empty / short / repetitive). */
@@ -337,7 +265,7 @@ function stepSpanBefore(a: ImpactStep, b: ImpactStep): boolean {
 }
 
 /**
- * QA-B5CBADA71 n1: an identifier-bound readback stands in for a processing acknowledgement only when a 2xx GET on the
+ * QA-B5CBADA71 n1: an identifier-bound readback shows that the delivery took effect only when a 2xx GET on the
  * probe's recorded origin, sent after the probe completed (host spans on both steps; an untimed pair or a receipt
  * position never orders), serves ONE record whose id-named field EQUALS a bindable delivery identifier (>= 8 characters,
  * >= 4 distinct) AND that also carries another delivery string the readback request never sent (the server held the
@@ -917,26 +845,27 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
       'webhook_delivery_mismatch',
       'The webhook control and probe bodies differ beyond the signature value: send the same body, key and timestamp included.',
     )
-  const steps = entries.map(e => e.step)
-  if (
-    !webhookAcknowledged(probe.step) &&
-    !webhookReadbackBound(steps, steps.indexOf(probe.step), SC.stepBodyFields(probe.step))
-  )
-    return reject(
-      'webhook_effect_unbound',
-      'The accepted webhook delivery has neither a processing acknowledgement nor an identifier-bound readback (a flag the delivery also carries may be an echo).',
-    )
   const keyMint = input.keyMintOf(probe.exchangeId)
-  if (keyMint.kind !== 'host_minted' || keyMint.key !== probeSignature.key)
-    return reject(
-      'webhook_key_not_host_minted',
-      "The accepted inline key is not one the host minted, so it may be the receiver's own registered secret: send kovo.mint('webhookKey') as the inline key and sign the delivery with it.",
-    )
-  const spelled = keySpellings(keyMint.key)
-  if (mayHaveRegisteredKey(input.entries, probe, keyMint.mintedAtMs, spelled))
+  const minted =
+    keyMint.kind === 'host_minted' && keyMint.key === probeSignature.key ? keyMint : null
+  if (
+    minted !== null &&
+    mayHaveRegisteredKey(input.entries, probe, minted.mintedAtMs, keySpellings(minted.key))
+  )
     return reject(
       'webhook_key_registration_possible',
       "A request that sent the inline key, or whose sent bytes were not fully recorded, after the key was minted and not after the probe may have registered it with the receiver, so accepting it proves nothing: call kovo.mint('webhookKey') again and send the new key only in the control and probe deliveries.",
+    )
+  const steps = entries.map(e => e.step)
+  if (!webhookReadbackBound(steps, steps.indexOf(probe.step), SC.stepBodyFields(probe.step)))
+    return reject(
+      'webhook_effect_unbound',
+      "No identifier-bound readback shows that the accepted delivery took effect; the receiver's own answer (`received: true`) proves nothing, because it may acknowledge a delivery it dropped. Record the same GET on the hook's origin before and after the delivery, `kovo.probe(() => deliver(signed), { observe: () => user.fetch(list) })`: a 2xx JSON baseline that lacks the delivery id (new in every run, 8+ characters, in an `id` field), then a 2xx JSON answer that returns that id in one record with another field value of the delivery.",
+    )
+  if (minted === null)
+    return reject(
+      'webhook_key_not_host_minted',
+      "The accepted inline key is not one the host minted, so it may be the receiver's own registered secret: send kovo.mint('webhookKey') as the inline key and sign the delivery with it.",
     )
   return {
     confirmed: true,

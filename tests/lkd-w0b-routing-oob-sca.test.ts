@@ -288,7 +288,12 @@ describe('E3 / X3: the kernel reads the recorded signed-URL mint bytes itself', 
 const hmac = (key: string, text: string): string =>
   createHmac('sha256', key).update(text).digest('hex')
 
-type WebhookReceiver = 'trusts_inline_key' | 'server_held_key' | 'registered_keys'
+type WebhookReceiver =
+  | 'trusts_inline_key'
+  | 'server_held_key'
+  | 'registered_keys'
+  /** Checks the signature, then answers a delivery under an unknown key `200` so the sender stops retrying, and drops it. */
+  | 'acknowledges_and_drops'
 const ISSUED_KEY = 'issued-key-41'
 
 async function proveWebhook(
@@ -297,30 +302,39 @@ async function proveWebhook(
   key: 'minted' | 'issued' | 'minted_then_registered',
 ) {
   const registered = new Set([ISSUED_KEY])
+  const stored: { id: string; type: string }[] = []
   const target = await listen(t, async (req, body) => {
     if (req.url === '/integrations') {
       registered.add((JSON.parse(body) as { secret: string }).secret)
       return json(201, { id: 'int_1' })
     }
-    const sent = JSON.parse(body) as { event: string; signing_key: string; signature: string }
+    if (req.url === '/deliveries') return json(200, { deliveries: stored })
+    const sent = JSON.parse(body) as {
+      event: { id: string; type: string }
+      signing_key: string
+      signature: string
+    }
     const secret = receiver === 'server_held_key' ? 'server-held-secret-7c1e' : sent.signing_key
     const known = receiver !== 'registered_keys' || registered.has(secret)
-    return known && sent.signature === hmac(secret, sent.event)
-      ? json(200, { received: true })
-      : json(401, { error: 'bad signature' })
+    if (!known || sent.signature !== hmac(secret, JSON.stringify(sent.event)))
+      return json(401, { error: 'bad signature' })
+    if (receiver !== 'acknowledges_and_drops') stored.push(sent.event)
+    return json(200, { received: true })
   })
   const script = `
     const key = ${key === 'issued' ? `'${ISSUED_KEY}'` : "kovo.mint('webhookKey')"}
+    const event = { id: 'evt_' + Math.random().toString(36).slice(2), type: 'invoice.paid' }
     const enc = new TextEncoder()
     const hmacKey = await crypto.subtle.importKey(
       'raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-    const mac = await crypto.subtle.sign('HMAC', hmacKey, enc.encode('invoice.paid'))
+    const mac = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(JSON.stringify(event)))
     const good = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')
     ${key === 'minted_then_registered' ? "await kovo.user('member').fetch('/integrations', { method: 'POST', json: { secret: key } })" : ''}
     const deliver = signature => kovo.user('member').fetch('/hooks/billing',
-      { method: 'POST', json: { event: 'invoice.paid', signing_key: key, signature } })
+      { method: 'POST', json: { event, signing_key: key, signature } })
+    const deliveries = () => kovo.user('member').fetch('/deliveries')
     await kovo.control(() => deliver('0'.repeat(64)))
-    await kovo.probe(() => deliver(good))
+    await kovo.probe(() => deliver(good), { observe: deliveries })
   `
   return prove(t, { oracle: 'webhook_forgery', script }, { target: target.origin })
 }
@@ -337,6 +351,12 @@ describe('E4: webhook_forgery stays live until its census', () => {
       const { out } = await proveWebhook(t, 'registered_keys', key)
       assert.equal(out.confirmed, false, `${key}: ${JSON.stringify(out)}`)
     }
+  })
+
+  it('a receiver that acknowledges the delivery and drops it never confirms (0 FP)', async t => {
+    const { out } = await proveWebhook(t, 'acknowledges_and_drops', 'minted')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(JSON.stringify(out), /No identifier-bound readback shows/)
   })
 
   it('a receiver that verifies under its own secret never confirms (0 FP)', async t => {
