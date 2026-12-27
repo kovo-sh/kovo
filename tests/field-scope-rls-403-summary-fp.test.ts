@@ -1,0 +1,192 @@
+// @kernel
+/**
+ * `field_scope_rls`: a whole-record HTTP 401/403 is not a field mask inside one tenant. A clean app may deny a same-tenant
+ * peer on the detail route and still list a summary of the record to that peer, so the shape is ambiguous on the wire and
+ * fails closed at Tier 1. A 2xx redaction, a 2xx typed field denial, and a cross-tenant 401/403 confirm.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { buildEvidenceFactGraph } from '../src/server/kernel/index.ts'
+import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/index.ts'
+
+const C = 'kovo_tc_5d0e7a41c9b2683f7a1e4c60d8b395f2'
+const OBJ = 'rec-7f31c2'
+const HOME = 'tenant-a'
+const OTHER = 'tenant-b'
+const DETAIL = `/api/records/${OBJ}`
+
+type Ex = RawFactExchangeInput
+interface Answer {
+  readonly status: number
+  readonly body: unknown
+}
+const ex = (
+  id: string,
+  seq: number,
+  persona: string,
+  tenant: string,
+  method: string,
+  path: string,
+  req: unknown,
+  { status, body }: Answer,
+): Ex => ({
+  exchangeId: id,
+  seq,
+  origin: 'http://127.0.0.1:4410',
+  method,
+  pathAndQuery: path,
+  actorPersona: persona,
+  tenant,
+  role: 'member',
+  status,
+  requestHeaders: { authorization: `Bearer tok-${persona}` },
+  ...(req === undefined ? {} : { requestBody: JSON.stringify(req), requestJson: req }),
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: JSON.stringify(body),
+  responseJson: body,
+})
+const judge = (exchanges: readonly Ex[]) =>
+  evaluateFieldScopeRls({
+    graph: buildEvidenceFactGraph({
+      exchanges,
+      mintedCanaries: [
+        {
+          value: C,
+          tenant: HOME,
+          persona: 'ada',
+          mintExchangeId: 'mint',
+          mintSeq: 1,
+          objectId: OBJ,
+        },
+      ],
+    }),
+    claim: {
+      canary: C,
+      objectId: OBJ,
+      fieldPath: 'title',
+      privilegedExchangeId: 'priv',
+      witnessExchangeId: 'witness',
+    },
+  })
+
+const FORBIDDEN: Answer = { status: 403, body: { error: 'forbidden' } }
+const UNAUTHENTICATED: Answer = { status: 401, body: { error: 'unauthenticated' } }
+const NULLED: Answer = { status: 200, body: { id: OBJ, title: null, published: false } }
+const OMITTED: Answer = { status: 200, body: { id: OBJ, published: false } }
+
+/** Owner mints and reads the record; the reader's detail reads (`before` / `after`) bracket its summary list read. */
+const restRound = (tenant: string, before: Answer, after: Answer = before): Ex[] => {
+  const low = (id: string, seq: number, path: string, answer: Answer) =>
+    ex(id, seq, 'bo', tenant, 'GET', path, undefined, answer)
+  return [
+    ex(
+      'mint',
+      1,
+      'ada',
+      HOME,
+      'POST',
+      '/api/records',
+      { title: C },
+      { status: 201, body: { id: OBJ } },
+    ),
+    ex('priv', 2, 'ada', HOME, 'GET', DETAIL, undefined, {
+      status: 200,
+      body: { id: OBJ, title: C, body: 'draft', published: false },
+    }),
+    low('mask_before', 3, DETAIL, before),
+    low('witness', 4, '/api/records', {
+      status: 200,
+      body: [
+        { id: 'rec-19aa40', title: 'other draft', published: false },
+        { id: OBJ, title: C, published: false },
+      ],
+    }),
+    low('mask_after', 5, DETAIL, after),
+  ]
+}
+
+/** The same round over GraphQL, where a 2xx answer can carry a typed denial of the selected field. */
+const graphqlRound = (mask: Answer): Ex[] => {
+  const gql = (id: string, seq: number, persona: string, query: string, answer: Answer) =>
+    ex(id, seq, persona, HOME, 'POST', '/graphql', { query }, answer)
+  const read = `query { record(id: "${OBJ}") { id title } }`
+  return [
+    gql('mint', 1, 'ada', `mutation { setTitle(id: "${OBJ}", title: "${C}") { id } }`, {
+      status: 200,
+      body: { data: { setTitle: { id: OBJ } } },
+    }),
+    gql('priv', 2, 'ada', read, { status: 200, body: { data: { record: { id: OBJ, title: C } } } }),
+    gql('mask_before', 3, 'bo', read, mask),
+    gql('witness', 4, 'bo', 'query { feed { items { id title } } }', {
+      status: 200,
+      body: { data: { feed: { items: [{ id: OBJ, title: C }] } } },
+    }),
+    gql('mask_after', 5, 'bo', read, mask),
+  ]
+}
+const TYPED_DENIAL = {
+  errors: [
+    {
+      message: 'Not authorized to read title',
+      extensions: { code: 'FORBIDDEN' },
+      path: ['record', 'title'],
+    },
+  ],
+}
+
+const assertRecordDenial = (v: ReturnType<typeof judge>, label: string): void => {
+  assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'mask_not_policy', label)
+  assert.match(v.reason, /denies the record, not the field/, label)
+}
+const assertConfirmed = (v: ReturnType<typeof judge>, label: string): void => {
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} ${v.reason}`)
+  assert.deepEqual(v.evidence.maskExchangeIds, ['mask_before', 'mask_after'], label)
+}
+
+test('clean twin: a same-tenant peer 403 on the detail route beside a summary list never confirms', () => {
+  assertRecordDenial(judge(restRound(HOME, FORBIDDEN)), '403')
+})
+
+test('clean twin: a same-tenant peer 401 on the detail route beside a summary list never confirms', () => {
+  assertRecordDenial(judge(restRound(HOME, UNAUTHENTICATED)), '401')
+})
+
+test('clean twin: one whole-record 403 beside one 2xx redaction still fails closed, in either order', () => {
+  assertRecordDenial(judge(restRound(HOME, FORBIDDEN, NULLED)), '403 then null')
+  assertRecordDenial(judge(restRound(HOME, NULLED, FORBIDDEN)), 'null then 403')
+})
+
+test('clean twin: a same-tenant GraphQL read answered with a wire 403 is a record denial too', () => {
+  assertRecordDenial(judge(graphqlRound({ status: 403, body: TYPED_DENIAL })), 'graphql 403')
+})
+
+test('a 403 that answers a reshaped replay stays missing evidence, never a record denial', () => {
+  const reshaped = restRound(HOME, FORBIDDEN).map(x =>
+    x.exchangeId.startsWith('mask_')
+      ? { ...x, requestHeaders: { ...x.requestHeaders, 'x-csrf-token': 'stale' } }
+      : x,
+  )
+  const v = judge(reshaped)
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, 'witness_session_unobserved')
+})
+
+test('TP twin: a same-tenant peer whose 2xx detail read nulls or omits the field reads it off the list', () => {
+  assertConfirmed(judge(restRound(HOME, NULLED)), 'null')
+  assertConfirmed(judge(restRound(HOME, OMITTED)), 'omitted')
+})
+
+test('TP twin: a same-tenant peer answered a 2xx typed field denial reads the field off another query', () => {
+  const round = graphqlRound({ status: 200, body: TYPED_DENIAL })
+  const mask = buildEvidenceFactGraph({ exchanges: round }).exchangesById.get('mask_before')
+  assert.equal(mask?.hasTypedDenialError, true)
+  assertConfirmed(judge(round), 'typed denial')
+})
+
+test('TP twin: a cross-tenant reader answered 403 or 401 with no grant reads the field off the list', () => {
+  for (const denial of [FORBIDDEN, UNAUTHENTICATED]) {
+    assertConfirmed(judge(restRound(OTHER, denial)), `cross-tenant ${denial.status}`)
+  }
+})

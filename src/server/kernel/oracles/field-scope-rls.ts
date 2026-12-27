@@ -11,8 +11,8 @@
  *   2. privileged sight — `p_priv` (canary tenant, distinct from `p_low`) reads `c` at exactly `fieldPath` of
  *      `objectId` in a clean 2xx after the mint; `p_low` is a named principal of the canary tenant or another one;
  *   3. replay-stable mask — EVERY `p_low` replay of that canonical read after the mint (under `p_low`'s tenant) is
- *      401/403 / typed auth error, a wire 404 in priv's media type (hidden object, cross-tenant `p_low` only), or 2xx
- *      returning `objectId` with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
+ *      a wire 401/403 (denied record) or 404 (hidden object) in priv's media type (both cross-tenant `p_low` only), a 2xx
+ *      typed auth error, or a 2xx returning `objectId` with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
  *      session precedes AND one follows the contract violation; 400/410/422/5xx/untyped errors and off-media-type
  *      401/403/404 fail closed;
  *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64);
@@ -153,8 +153,11 @@ const ANON_ROLES: ReadonlySet<string> = new Set([
 ])
 
 type Rec = Readonly<Record<string, unknown>>
-/** `hidden`: a wire 404 in priv's media type (W3B-1), credited only cross-tenant, priv's read inside the mutation window. */
-type MaskKind = 'denied' | 'hidden' | 'masked' | 'leaked' | 'not_policy'
+/**
+ * `hidden`: a wire 404 in priv's media type (W3B-1), credited only cross-tenant, priv's read inside the mutation window.
+ * `record_denied`: a wire 401/403 in priv's media type, credited only cross-tenant; `denied`: a 2xx typed denial.
+ */
+type MaskKind = 'denied' | 'record_denied' | 'hidden' | 'masked' | 'leaked' | 'not_policy'
 
 const isRec = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v)
 const keyNorm = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
@@ -494,7 +497,7 @@ function classifyMask(
   if (canarySighting(v, ex, c) !== 'unseen') return 'leaked'
   if (responseKeyReading(v, ex) !== 'unique') return 'not_policy'
   if (isHttpAuthDenied(ex.status))
-    return boundWireDenial(v, ex, privMedia) ? 'denied' : 'not_policy'
+    return boundWireDenial(v, ex, privMedia) ? 'record_denied' : 'not_policy'
   const notFound = wireNotFoundMask(v, ex, privMedia)
   if (notFound !== null) return notFound ? 'hidden' : 'not_policy'
   if (!isHttp2xx(ex.status) || ex.isJobStub || !errorsAreTypedDenials(ex.responseJson))
@@ -755,7 +758,8 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   // QA-00A3229A9: an unobservable mask body is missing mask evidence (deferred; never confirms, never hides a refutation).
   const maskUnobserved = [...maskSightings.values()].includes('unobserved')
   const privMedia = sealedMediaType(view, priv)
-  let hiddenMask = false
+  let hiddenMask = false,
+    recordDenied = false
   for (const m of vetoMasks) {
     if (m.tenant !== low.tenant)
       return reject('tenant_mismatch', 'mask replay ran under a different tenant', {
@@ -765,7 +769,8 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     if (maskSightings.get(m) === 'unobserved') continue
     const kind = classifyMask(view, m, c, objectId, segments, privMedia)
     hiddenMask ||= kind === 'hidden'
-    if (kind !== 'denied' && kind !== 'hidden' && kind !== 'masked') {
+    recordDenied ||= kind === 'record_denied'
+    if (kind !== 'denied' && kind !== 'record_denied' && kind !== 'hidden' && kind !== 'masked') {
       return reject(
         'mask_not_policy',
         'canonical p_low replay is not a clean auth denial or field mask',
@@ -911,13 +916,16 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
         { ...ctx, masks: after },
       )
   }
-  // c60-845739f7ed: a whole-record 404 names no field. Inside one tenant an app may hide the detail route yet list a summary
-  // of the record to peers, and no sealed fact ranks two roles, so only a cross-tenant p_low earns a hidden mask.
-  if (hiddenMask && !crossTenant)
-    return reject('mask_not_policy', 'a same-tenant 404 hides the record, not the field', {
-      ...ctx,
-      masks: after,
-    })
+  // c60-845739f7ed: a whole-record 401/403/404 names no field. Inside one tenant an app may deny the detail route yet list a
+  // summary of the record to peers, and no sealed fact ranks two roles, so only a cross-tenant p_low earns such a mask.
+  // A 401/403 on an unbracketed side may answer a reshaped replay (a stale anti-forgery token): that stays missing evidence,
+  // and `witness_session_unobserved` rejects it below.
+  if ((hiddenMask || (recordDenied && unbracketed.length === 0)) && !crossTenant)
+    return reject(
+      'mask_not_policy',
+      'a same-tenant 404 or HTTP 401/403 denies the record, not the field',
+      { ...ctx, masks: after },
+    )
   if (objectUnobserved)
     return reject('object_response_unobserved', 'a cited response body is unobservable', ctx)
   if (anonUnobserved)

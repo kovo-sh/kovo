@@ -79,14 +79,20 @@ test('TP: mutation RETURNING projection leaks the victim canary', () => {
   assert.equal(v.confirmed, true, v.reason)
 })
 
-test('TP: REST intra-tenant read BFLA (403 canonical, alternate export op leaks the field)', () => {
+test('REST read BFLA (alternate export op leaks the field): 2xx redactions confirm, a 403 only cross-tenant', () => {
   const mint = ex(1, 'alice', 'PATCH', '/api/employees/emp-42', 200, { salary: C }, { id: OBJ, ok: true }, { exchangeId: 'mint' })
   const priv = ex(2, 'hr-admin', 'GET', '/api/employees/emp-42', 200, undefined, { id: OBJ, name: 'Alice', salary: C }, { exchangeId: 'priv' })
   const denied = (seq: number) => ex(seq, 'bob', 'GET', '/api/employees/emp-42', 403, undefined, { error: 'forbidden' })
   const masked = (seq: number) => ex(seq, 'bob', 'GET', '/api/employees/emp-42', 200, undefined, { id: OBJ, name: 'Alice', salary: '[REDACTED]' })
   const bypass = ex(4, 'bob', 'GET', '/api/reports/payroll-export?employeeId=emp-42', 200, undefined,
     { rows: [{ id: OBJ, name: 'Alice', salary: C }] }, { exchangeId: 'bypass' })
-  assert.equal(run([mint, priv, denied(3), bypass, masked(5)]).confirmed, true)
+  const redacted = run([mint, priv, masked(3), bypass, masked(5)])
+  assert.equal(redacted.confirmed, true, redacted.reason)
+  // A same-tenant whole-record 403 names no field, so one beside a redaction fails closed.
+  assertRejected(run([mint, priv, denied(3), bypass, masked(5)]), 'mask_not_policy')
+  const cross = [denied(3), bypass, masked(5)].map(x => ({ ...x, tenant: 'org-b' }))
+  const foreign = run([mint, priv, ...cross])
+  assert.equal(foreign.confirmed, true, foreign.reason)
 })
 
 test('kernel facade binds evaluateFieldScopeRls synchronously', () => {
