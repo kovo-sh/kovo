@@ -13,7 +13,8 @@ export const spec: RouteRow = {
     'Single-request bypass: a `control` the target denies anonymously (401/403, or a 3xx redirect leaving ' +
     'the probed path) plus a `probe` on the same method + route differing only in a client-supplied ' +
     'identity header/cookie that the target answers 2xx. It confirms only on proof of whose data the probe reached: a ' +
-    'signed-in persona first writes a fresh value (`victimCanary`, or any unique id it then reads back on this route) ' +
+    "signed-in persona first writes a fresh value (kovo.mint('victimCanary'), or any unique id it then reads back on " +
+    'this route) ' +
     'that the probe is served, or, for a write, reads the target before and after the probe. Without that proof the ' +
     'bypass goes to policy review.',
   modes: [
