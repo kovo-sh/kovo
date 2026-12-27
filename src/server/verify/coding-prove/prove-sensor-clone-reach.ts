@@ -15,29 +15,43 @@ type RoundSensor = LabPhysicalSensorKind | 'fs_sentinel'
 
 type SensorCloneReach = 'reaches_clone' | 'independent_boot_only'
 
-/** Exhaustive by type. A sensor reads `reaches_clone` only once it is shown to observe a process inside a guest VM. */
-const SENSOR_CLONE_REACH: Readonly<Record<RoundSensor, SensorCloneReach>> = Object.freeze({
-  fs_sentinel: 'independent_boot_only',
-  vfs_access: 'independent_boot_only',
-  host_exec_observer: 'independent_boot_only',
-  net_sinkhole: 'independent_boot_only',
-  db_wire_ast: 'independent_boot_only',
-  smtp_delivery: 'independent_boot_only',
-  webhook_delivery: 'independent_boot_only',
-})
+/**
+ * Exhaustive by type, and a sensor it does not declare reaches no clone. One reads `reaches_clone` only once it is shown
+ * to observe a process inside a guest VM.
+ */
+function sensorCloneReachOf(sensor: RoundSensor): SensorCloneReach {
+  switch (sensor) {
+    case 'fs_sentinel':
+    case 'vfs_access':
+    case 'host_exec_observer':
+    case 'net_sinkhole':
+    case 'db_wire_ast':
+    case 'smtp_delivery':
+    case 'webhook_delivery':
+      return 'independent_boot_only'
+    default:
+      sensor satisfies never
+      return 'independent_boot_only'
+  }
+}
 
-/** Whether `sensor` observes a template clone; one the map does not declare never does. */
+/** Whether `sensor` observes a template clone; an undeclared one never does. */
 export const sensorReachesClone = (sensor: string): boolean =>
-  Object.hasOwn(SENSOR_CLONE_REACH, sensor) &&
-  SENSOR_CLONE_REACH[sensor as RoundSensor] === 'reaches_clone'
+  sensorCloneReachOf(sensor as RoundSensor) === 'reaches_clone'
 
 type RoundMintKind = NonNullable<ReturnType<RoundState['mints']['get']>>['kind']
 
-/** The sensor that witnesses a mint, for the mints the target's own answer does not. */
-const MINT_SENSOR: Readonly<Partial<Record<RoundMintKind, RoundSensor>>> = Object.freeze({
-  fsSentinel: 'fs_sentinel',
-  blindExecChallenge: 'host_exec_observer',
-})
+/** The sensor that witnesses a mint (`null`: the target's own answer does). */
+function mintSensorOf(kind: RoundMintKind): RoundSensor | null {
+  switch (kind) {
+    case 'fsSentinel':
+      return 'fs_sentinel'
+    case 'blindExecChallenge':
+      return 'host_exec_observer'
+    default:
+      return null
+  }
+}
 
 /** The round facts a {@link ForkNeed} is derived from. */
 export type ForkNeedRound = Pick<RoundState, 'round' | 'mints'> & {
@@ -54,8 +68,8 @@ export function forkNeedOf({ round, mints, fork }: ForkNeedRound): ForkNeed {
 
 function mintsNeedHost(mints: RoundState['mints']): boolean {
   for (const { kind } of mints.values()) {
-    const sensor = MINT_SENSOR[kind]
-    if (sensor !== undefined && !sensorReachesClone(sensor)) return true
+    const sensor = mintSensorOf(kind)
+    if (sensor !== null && !sensorReachesClone(sensor)) return true
   }
   return false
 }

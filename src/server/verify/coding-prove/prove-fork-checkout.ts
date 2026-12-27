@@ -436,7 +436,7 @@ export async function checkoutFork(
   if (checkout.kind === 'forked') {
     const { entropy } = checkout.fork
     state.fork.served.push(entropy)
-    countServedEntropy(core, state.round, entropy)
+    if (purpose === 'prove') countServedEntropy(core, state.round, entropy)
   }
   return checkout
 }

@@ -423,7 +423,11 @@ export class IsolatedSessionCache {
   /** Told once per login whose credential equals a sibling clone's. */
   private readonly onSiblingCollision: (runId: string) => void
 
-  constructor(onSiblingCollision: (runId: string) => void = () => {}, maxPerRun = DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN, maxRuns = DEFAULT_MAX_ISOLATED_SESSION_RUNS) {
+  constructor(
+    onSiblingCollision: (runId: string) => void = () => {},
+    maxPerRun = DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN,
+    maxRuns = DEFAULT_MAX_ISOLATED_SESSION_RUNS,
+  ) {
     this.onSiblingCollision = onSiblingCollision
     this.maxPerRun = Math.max(1, maxPerRun)
     this.maxRuns = Math.max(1, maxRuns)
@@ -494,9 +498,9 @@ export class IsolatedSessionCache {
         const prior = logins.get(key) ?? { count: 0, mintedAt: 0 }
         const ordinal = prior.count, mintedAt = Math.max(Date.now(), prior.mintedAt + 1)
         logins.set(key, { count: ordinal + 1, mintedAt })
-        const { personaHandle } = input, loginObserved = raw.loginResponseValues ?? []
+        const { personaHandle } = input, { loginResponseValues: loginObserved = [], cookieScopes = [] } = raw
         const generation = mintSessionGeneration({ ordinal, personaHandle, mintedAt, headers, loginObserved })
-        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes: raw.cookieScopes ?? [], principal, generation, universe: mint.universe }
+        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes, principal, generation, universe: mint.universe }
         // Guard against race with `disposeRun` while mint was in flight.
         if (this.inFlightByRun.get(input.runId)?.get(key) === task) {
           this.storeEntry(input.runId, key, entry)

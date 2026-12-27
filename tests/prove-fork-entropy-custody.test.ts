@@ -244,7 +244,8 @@ describe('Round 2 never decides on a template clone', () => {
 
   it('refuses a clone a port was cast into serving', async t => {
     const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
-    const breached = /verify\.prove_fork\.boot_independent/
+    const breached = (error: unknown) =>
+      error instanceof Error && error.message.includes('verify.prove_fork.boot_independent')
     const { out, needs, disposed, count } = await withContractScope(scope, () =>
       prove(t, 'sequential', { lab: 'clone_for_every_need' }),
     )
