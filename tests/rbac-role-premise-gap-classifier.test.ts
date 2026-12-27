@@ -2,7 +2,8 @@
  * Rung-1 (<5s) pins for the typed `RolePremiseGap` split of `missing_role_restriction_premise` (c88 W0-A):
  *   - a host pre-kernel slot gap / unresolved citation (`resource_scoped_rbac.*`, `self_role_grant.*` exact stages)
  *     stays an `open` coverage obligation and the settlement counts `coverage.rbac.premise_gap_kept_open`;
- *   - the kernel's own settled absence over checked evidence (and an elevated self-grant writer) still classifies `not_applicable`;
+ *   - an elevated self-grant writer says nothing about the route's other personas: `open`, `host_unarmed`, never retired;
+ *   - the kernel's own settled absence over checked evidence still classifies `not_applicable`;
  *   - a confirmed verdict and every other reason code classify exactly as before.
  */
 import assert from 'node:assert/strict'
@@ -12,9 +13,15 @@ import { describe, test } from 'node:test'
 import {
   classifyProveOutcome,
   PREMISE_GAP_KEPT_OPEN_COUNTER,
+  proofSettlementStateOf,
+  proveGapKindOf,
   rolePremiseGapKeptOpen,
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
+import {
+  proveDispositionOf,
+  settlesOperation,
+} from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -47,7 +54,19 @@ describe('role-premise gap classifier: retryable host gaps stay open', () => {
     ]) {
       assert.equal(classifyProveOutcome(gap(stage)), 'open', stage)
       assert.equal(rolePremiseGapKeptOpen(gap(stage)), true, stage)
+      assert.equal(proveGapKindOf(gap(stage)), 'host_unarmed', stage)
     }
+  })
+
+  test('an elevated writer attempt never retires the route for other personas', () => {
+    const ev = gap('self_role_grant.premise_writer_elevated')
+    assert.equal(classifyProveOutcome(ev), 'open')
+    assert.equal(rolePremiseGapKeptOpen(ev), true)
+    assert.equal(proveGapKindOf(ev), 'host_unarmed')
+    assert.deepEqual(proofSettlementStateOf(ev), { kind: 'host_unarmed', outcome: 'open' })
+    const d = proveDispositionOf({ oracle: 'intra_tenant_rbac', opId: 'PATCH /api/me' }, ev)
+    assert.equal(d.kind, 'host_unarmed')
+    assert.equal(settlesOperation(d), false)
   })
 
   test('a rejected guard-anchor candidate stays open (until W2-A1 retires its producer)', () => {
@@ -57,14 +76,13 @@ describe('role-premise gap classifier: retryable host gaps stay open', () => {
 })
 
 describe('role-premise gap classifier: settled cells classify cleanly', () => {
-  test("the kernel's own checked premise absence and an elevated writer are not_applicable", () => {
+  test("the kernel's own checked premise absence is not_applicable", () => {
     const fact = { kind: 'role_premise_gap', probeServed: true, denialWitnessCount: 1 }
     const rejectionFacts = { witness: { kind: 'typed_fact', fact } }
     for (const ev of [
       { ...gap(), rejectionFacts },
       { ...gap(GAP), rejectionFacts },
       { ...gap('kernel_prove'), rejectionFacts },
-      gap('self_role_grant.premise_writer_elevated'),
     ]) {
       assert.equal(classifyProveOutcome(ev), 'not_applicable', String(ev.failedStage))
       assert.equal(rolePremiseGapKeptOpen(ev), false, String(ev.failedStage))
