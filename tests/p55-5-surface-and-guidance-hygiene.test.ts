@@ -1,7 +1,7 @@
 /**
- * A source route the wire serves under an observed mount is listed once, and an item `DELETE` beside a refused
- * collection is an open assigned formal prove until a kernel judges it (< 5s, `$0`): the real surface ledger, adapter,
- * legend and `route-coverage.json` spill.
+ * A source route keeps its own row beside a live operation under an observed mount, and an item `DELETE` beside a
+ * refused collection is an open assigned formal prove until a kernel judges it (< 5s, `$0`): the real surface ledger,
+ * adapter, legend and `route-coverage.json` spill.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -19,7 +19,6 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { discoveredRoutes } from './helpers/route-coverage.ts'
 
 const A = 'http://app-a.test'
-const B = 'http://app-b.test'
 
 function surface() {
   const ledger = new RunSurfaceLedger()
@@ -31,12 +30,12 @@ function surface() {
     onAnomaly: () => {},
   })
   let n = 0
-  const answer = (op: string, status: number, persona = 'principal_a', origin = A) => {
+  const answer = (op: string, status: number, persona = 'principal_a') => {
     const [method = '', path = ''] = op.split(' ')
     const by = { exchangeId: `ex-${++n}`, persona, authenticated: true, status }
     const at = { locationTemplate: null, workerId: 'w1', roundId: `r${n}`, liveExemplar: null }
     const universe = { kind: 'canonical' } as const
-    const out = ledger.recordExchange({ origin, method, path, universe, ...by, ...at })
+    const out = ledger.recordExchange({ origin: A, method, path, universe, ...by, ...at })
     assert.equal(out.kind, 'recorded')
   }
   const source = (...ops: string[]) =>
@@ -60,73 +59,39 @@ function surface() {
   return { ledger, adapter, answer, source, prove, liveMount, ops, sourceRoutes }
 }
 
-describe('a source route served under an observed mount', () => {
-  it('is one row, the live one, which stays an open source route; an unserved route keeps its row', () => {
-    const { adapter, answer, source, liveMount, ops, sourceRoutes } = surface()
-    source('GET /orders/{id}', 'GET /api/users', 'POST /orders', 'GET /reports')
-    answer('GET /orders/7', 404) // the unmounted spelling, tried and absent
-    assert.equal(ops().length, 4)
-    liveMount()
+describe('a source route beside a live operation under an observed mount', () => {
+  it('stays listed, unsent and unproved: no inferred prefix stands in for a request', () => {
+    const { adapter, source, prove, liveMount, ops, sourceRoutes } = surface()
+    source('GET /users')
+    liveMount() // `/ctx/api` is dominant and `/ctx/api/users` answered 2xx; nobody ever sent `/users`
     assert.deepEqual(discoveredRoutes(adapter), [
-      { op: 'POST /orders', sources: ['source_attested'] },
-      { op: 'GET /reports', sources: ['source_attested'] },
-      { op: 'GET /ctx/api/users', sources: ['source_attested'] },
-      { op: 'GET /ctx/api/orders/:id', sources: ['source_attested'] },
+      { op: 'GET /users', sources: ['source_attested'] },
     ])
-    // `/api/users` joined under the prefix's ancestor `/ctx`, `/orders/:id` under `/ctx/api`.
-    assert.deepEqual(sourceRoutes(), [
-      'POST /orders',
-      'GET /reports',
+    assert.deepEqual(ops(), [
+      'GET /users',
+      'GET /ctx/api/items',
       'GET /ctx/api/users',
       'GET /ctx/api/orders/:id',
     ])
+    assert.deepEqual(sourceRoutes(), ['GET /users'])
+    // A verdict on the mounted operation judges that operation alone.
+    prove('GET /ctx/api/users', { kind: 'kernel_judged', outcome: 'enforced_control' })
+    assert.deepEqual(sourceRoutes(), ['GET /users'])
     const { discovered, unsent, unproved } = adapter.tally()
-    assert.deepEqual([discovered, unsent, unproved.sourceRoutes], [4, 2, 4])
+    assert.deepEqual([discovered, unsent, unproved.sourceRoutes], [1, 1, 1])
   })
 
-  it('joins under a recorded mount sighting with a single live path', () => {
-    const { ledger, answer, source, ops } = surface()
+  it('stays listed beside a recorded mount sighting and after its own 404; the mount is its own fact', () => {
+    const { ledger, adapter, answer, source, ops, sourceRoutes } = surface()
     source('GET /orders')
     answer('GET /ctx/orders', 200)
-    assert.deepEqual(ops(), ['GET /orders', 'GET /ctx/orders'])
     ledger.recordMount({ kind: 'root_redirect', origin: A, path: '/ctx/login' })
-    assert.deepEqual(ops(), ['GET /ctx/orders'])
-  })
-
-  it('a kernel verdict on the live operation closes the source route', () => {
-    const { source, prove, liveMount, sourceRoutes } = surface()
-    source('GET /users')
-    liveMount()
-    prove('GET /ctx/api/users', { kind: 'kernel_judged', outcome: 'enforced_control' })
-    assert.deepEqual(sourceRoutes(), [])
-  })
-
-  it('keeps a spelling the wire or the source shows to be its own route', () => {
-    const kept = (arrange: (s: ReturnType<typeof surface>) => void): void => {
-      const s = surface()
-      s.source('GET /users')
-      s.liveMount()
-      assert.ok(!s.ops().includes('GET /users'))
-      arrange(s)
-      assert.ok(s.ops().includes('GET /users'), arrange.toString())
-      assert.ok(s.sourceRoutes().includes('GET /users'), arrange.toString())
-    }
-    kept(s => s.answer('GET /users', 403))
-    kept(s => s.answer('GET /users/7', 200)) // its own subtree is served unmounted
-    kept(s => s.source('GET /ctx/api/users')) // the source names both
-    kept(s => s.adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/users' }]))
-    kept(s => s.prove('GET /users', { kind: 'host_unarmed', outcome: 'transient_error' }))
-    kept(s => s.answer('GET /ctx/users', 200)) // two mounted operations fit it
-  })
-
-  it('joins only the same method, a 2xx answer and the same origin', () => {
-    const { answer, source, liveMount, ops } = surface()
-    source('DELETE /users', 'GET /refused', 'GET /elsewhere')
-    liveMount()
-    answer('GET /ctx/api/refused', 403)
-    answer('GET /ctx/api/elsewhere', 200, 'principal_a', B)
-    for (const op of ['DELETE /users', 'GET /refused', 'GET /elsewhere'])
-      assert.ok(ops().includes(op), op)
+    answer('GET /orders', 404)
+    assert.deepEqual(ops(), ['GET /orders', 'GET /ctx/orders'])
+    assert.deepEqual(sourceRoutes(), ['GET /orders'])
+    assert.deepEqual(adapter.coverage().mounts, [
+      { kind: 'root_redirect', origin: A, path: '/ctx/login' },
+    ])
   })
 })
 

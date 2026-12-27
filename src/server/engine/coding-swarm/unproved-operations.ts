@@ -6,18 +6,11 @@
  */
 import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import type {
-  ObservedMountFact,
   SurfaceAnswer,
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import {
-  expandMountPrefixAncestors,
-  inferObservedLiveMountPrefixes,
-  type MountPrefixEvidence,
-} from '../../core/url/mount-prefix.ts'
-import { assertNever } from './seam-contracts.ts'
 
 /** One unproved operation, spelled as its `route-coverage.json` `operations` row spells it. */
 export interface UnprovedOperationRow {
@@ -96,87 +89,6 @@ function refusalsByPlace(operations: readonly SurfaceOperationRecord[]): Map<str
     refusals.set(place, new Set([...(refusals.get(place) ?? []), ...refused]))
   }
   return refusals
-}
-
-const is2xx = (a: SurfaceAnswer): boolean => a.status >= 200 && a.status < 300
-
-/** The mount prefixes one origin's live `2xx` paths and recorded mount sightings show, with their ancestors. */
-function mountPrefixesOf(
-  operations: readonly SurfaceOperationRecord[],
-  mounts: readonly ObservedMountFact[],
-): string[] {
-  const evidence: MountPrefixEvidence[] = operations.map(o => ({
-    kind: 'live_shape',
-    path: o.identity.operation.template,
-  }))
-  const served: string[] = []
-  for (const { kind, path } of mounts)
-    switch (kind) {
-      case 'served_spec':
-        served.push(path)
-        break
-      case 'root_redirect':
-      case 'auth_path':
-        evidence.push({ kind, path })
-        break
-      default:
-        assertNever(kind, 'ObservedMountKind')
-    }
-  return expandMountPrefixAncestors([...served, ...inferObservedLiveMountPrefixes(evidence)])
-}
-
-/** The first path segment of an operation on its origin: the subtree its spelling claims. */
-const subtreeOf = ({ identity: { origin, operation } }: SurfaceOperationRecord): string =>
-  placeOf(origin, operation.template.split('/')[1] ?? '')
-
-/** One operation's slot with its template under `prefix` (dispatch query and protocol op kept). */
-const slotOf = ({ identity }: SurfaceOperationRecord, prefix: string): string => {
-  const { method, template, dispatch, opId } = identity.operation
-  return JSON.stringify([identity.origin, method, `${prefix}${template}`, dispatch, opId])
-}
-
-/**
- * `operations` with each stale unmounted source spelling (`/orders`) joined to the one operation that answered `2xx`
- * under an observed mount prefix (`/ctx/orders`), which takes over its `source_attested` mark. A spelling stays its own
- * row when anything but the source reading named it, a prove ran on it, its top-level subtree answered anything but
- * `404`, two mounted operations fit it, or the source names the mounted path too (two routes, not one).
- */
-export function joinMountedSourceRoutes(
-  operations: readonly SurfaceOperationRecord[],
-  mounts: readonly ObservedMountFact[],
-): readonly SurfaceOperationRecord[] {
-  const live = operations.filter(o => o.answers.some(a => a.phase === 'live' && is2xx(a)))
-  const liveBySlot = new Map(live.map(o => [slotOf(o, ''), o]))
-  const prefixes = new Map(
-    [...new Set(live.map(o => o.identity.origin))].map(origin => [
-      origin,
-      mountPrefixesOf(
-        live.filter(o => o.identity.origin === origin),
-        mounts.filter(m => m.origin === origin),
-      ),
-    ]),
-  )
-  const answeredSubtrees = new Set(
-    operations.filter(o => o.answers.some(a => a.status !== 404)).map(subtreeOf),
-  )
-  const stale = new Set<SurfaceOperationRecord>()
-  const attested = new Set<SurfaceOperationRecord>()
-  for (const o of operations) {
-    if (o.sources.length === 0 || o.sources.some(s => s !== 'source_attested')) continue
-    if (o.proofs.length > 0 || answeredSubtrees.has(subtreeOf(o))) continue
-    const mounted = (prefixes.get(o.identity.origin) ?? []).flatMap(
-      prefix => liveBySlot.get(slotOf(o, prefix)) ?? [],
-    )
-    const [only] = mounted
-    if (only === undefined || mounted.length > 1 || only.sources.includes('source_attested'))
-      continue
-    stale.add(o)
-    attested.add(only)
-  }
-  if (stale.size === 0) return operations
-  return operations
-    .filter(o => !stale.has(o))
-    .map(o => (attested.has(o) ? { ...o, sources: [...o.sources, 'source_attested'] } : o))
 }
 
 export function unprovedOperationsOf(
