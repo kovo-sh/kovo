@@ -69,9 +69,7 @@ describe('file_boundary: upload, then extract', () => {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(chunk as Buffer)
       const answer = (status: number, body: unknown) =>
-        void res
-          .writeHead(status, { 'content-type': 'application/json' })
-          .end(JSON.stringify(body))
+        void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       const raw = Buffer.concat(chunks)
       const type = req.headers['content-type'] ?? ''
       if (type.startsWith('multipart/')) {
@@ -145,7 +143,10 @@ describe('file_boundary: upload, then extract', () => {
 
   for (const [name, call] of [
     ['flagless', { oracle: 'universal' }],
-    ['--oracle file_boundary --mode archive_slip', { oracle: 'file_boundary', mode: 'archive_slip' }],
+    [
+      '--oracle file_boundary --mode archive_slip',
+      { oracle: 'file_boundary', mode: 'archive_slip' },
+    ],
   ] as const) {
     it(`${name}: the example confirms on the vulnerable target`, async t => {
       const out = await prove(t, 'vulnerable', { ...call, script: example })
@@ -166,7 +167,11 @@ describe('file_boundary: upload, then extract', () => {
       "{ method: 'POST', body: (() => { const f = new FormData(); " +
         "f.append('file', new Blob([Buffer.from(zip, 'base64')]), 'a.zip'); return f })() }",
     )
-    const out = await prove(t, 'vulnerable', { oracle: 'file_boundary', mode: 'archive_slip', script })
+    const out = await prove(t, 'vulnerable', {
+      oracle: 'file_boundary',
+      mode: 'archive_slip',
+      script,
+    })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'request_unrecorded', JSON.stringify(out))
   })
@@ -292,7 +297,10 @@ describe('browser_exec without a clean browser render', () => {
     assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing', JSON.stringify(out))
     const hint = out.hint ?? ''
     assert.match(hint, /user\.fetch inside kovo\.control is not a browser render/)
-    assert.match(hint, /user\.newPage\(\); await page\.goto\(<same route with a plain benign value>\)/)
+    assert.match(
+      hint,
+      /user\.newPage\(\); await page\.goto\(<same route with a plain benign value>\)/,
+    )
     assert.match(hint, /never user\.fetch/)
   })
 
