@@ -552,7 +552,10 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
     const s = setup(t)
     const red = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '1', FAKE_IMAGE_HASH: s.freshHash })
     assert.notEqual(red.status, 0, red.stdout + red.stderr)
-    assert.match(red.stdout + red.stderr, /merge-stream: GATE_FAILED .*docker boundary fidelity/)
+    assert.match(
+      red.stdout + red.stderr,
+      /merge-stream: GATE_FAILED .*docker landing suites \(tests\/docker-boundary-fidelity\.test\.ts\)/,
+    )
     assert.match(red.stderr, /== merge-stream: docker boundary fidelity \(worker\/Dockerfile\)/)
     assert.equal(s.stubRuns(), 'require=1\n')
     const green = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '0', FAKE_IMAGE_HASH: s.freshHash })

@@ -46,6 +46,13 @@ writeFileSync(join(repo, 'worker/a.txt'), 'b\n')
 writeFileSync(join(repo, 'tests/docker-boundary-fidelity.test.ts'), 'process.exit(1)\n')
 sh(`${g} add -A && ${g} commit -qm tip`, repo)
 const tip = sh('git rev-parse HEAD', repo)
+const VM_SUITE = 'tests/lab-vm-snapshot-x.test.ts'
+writeFileSync(
+  join(repo, VM_SUITE),
+  '/**\n * @landing-docker-images postgres:16-alpine\n */\nprocess.exit(1)\n',
+)
+sh(`${g} add -A && ${g} commit -qm vm`, repo)
+const vmTip = sh('git rev-parse HEAD', repo)
 const bin = join(tmp, 'bin')
 mkdirSync(bin)
 writeFileSync(
@@ -97,9 +104,19 @@ test('a docker fidelity host fault (exit 75) is infra, never a lane ejection', a
 test('a real fidelity suite failure is still a lane fault', async () => {
   const { got, stderr } = await check(base, tip)
   assert.ok(!got.ok && got.fault === 'lane', JSON.stringify(got))
-  assert.match(got.ok ? '' : got.reason, /FAILED|docker boundary fidelity/)
+  assert.match(
+    got.ok ? '' : got.reason,
+    /docker landing suites \(tests\/docker-boundary-fidelity\.test\.ts\) exited 1/,
+  )
   assert.match(stderr, /^== merge-stream: docker boundary fidelity \(.*worker\/a\.txt\)$/m)
   assert.match(stderr, /^FAIL tests\/docker-boundary-fidelity\.test\.ts$/m)
+})
+
+test('the suite that failed is the one the log and the reason name', async () => {
+  const { got, stderr } = await check(tip, vmTip)
+  assert.ok(!got.ok && got.fault === 'lane', JSON.stringify(got))
+  assert.equal(got.reason, `landing checks: docker landing suites (${VM_SUITE}) exited 1`)
+  assert.deepEqual(stderr.match(/^FAIL tests\/.*$/gm), [`FAIL ${VM_SUITE}`])
 })
 
 test('no boundary diff passes', async () => {
