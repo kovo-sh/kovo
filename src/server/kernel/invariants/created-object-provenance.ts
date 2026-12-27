@@ -8,6 +8,7 @@
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import { isAnonymousActor } from '../../proof-kernel/publicness.ts'
+import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from '../support/typed-outcome.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { selfReadJsonReadings } from './authorization-step-readings.ts'
 import {
@@ -17,7 +18,7 @@ import {
   sameImpactPrincipal,
   stepMayNameId,
 } from './impact-step-binding.ts'
-import { isDenied, isUnknownDerivedPrincipal, stepMayMutate } from './oracle-invariants-1.ts'
+import { isUnknownDerivedPrincipal, stepMayMutate } from './oracle-invariants-1.ts'
 
 /** The caller's object-id readers, injected so this leaf never imports the assessor modules that import it. */
 export interface ObjectIdReaders {
@@ -52,7 +53,7 @@ const targetSegments = (s: ImpactStep): readonly string[] => segmentsOf(s.pathAn
 const sameSegments = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((seg, i) => seg === b[i])
 
-/** The object id a creation's `Location` / `Content-Location` names: a 201's last segment, else only an id-like one. */
+/** The object id a creation's `Location` / `Content-Location` names: a 2xx's last segment, else only an id-like one. */
 function locationIds(w: ImpactStep, ids: ObjectIdReaders): readonly string[] {
   return Object.entries(w.responseHeaders ?? {}).flatMap(([name, value]) => {
     const header = name.trim().toLowerCase()
@@ -62,7 +63,7 @@ function locationIds(w: ImpactStep, ids: ObjectIdReaders): readonly string[] {
     if (id === undefined) return []
     // A redirect that names a page (`POST /login` -> `/admin`) created nothing.
     const idLike = ids.objectScoped({ pathAndQuery: `/${segments.slice(-2).join('/')}` })
-    return w.status === 201 || idLike ? [id] : []
+    return outcomeIsOk(foldStatus(w.status)) || idLike ? [id] : []
   })
 }
 
@@ -73,11 +74,9 @@ const servedIds = (w: ImpactStep, ids: ObjectIdReaders): ReadonlySet<string> =>
     ...locationIds(w, ids),
   ])
 
-/** The write may have been accepted (a 4xx never creates; `isDenied` covers the typed refusals). */
+/** The write may have been accepted (a 4xx never creates). */
 const mayHaveLanded = (w: ImpactStep): boolean =>
-  stepMayMutate(w) &&
-  !isDenied(w.status) &&
-  !(w.status !== null && w.status >= 400 && w.status < 500)
+  stepMayMutate(w) && !outcomeIsClientRejection(foldStatus(w.status))
 
 /** `w` posts to the collection that holds `id` on the target's path (`/notes` for `/notes/1001`). */
 function writesTargetCollection(w: ImpactStep, target: ImpactStep, id: string): boolean {
@@ -134,7 +133,7 @@ export function probeCreatedTarget(
     const creates =
       method === 'POST'
         ? writesTargetCollection(w, target, id)
-        : (method === 'PUT' || w.status === 201) && targetSegments(w).at(-1) === id
+        : method === 'PUT' && targetSegments(w).at(-1) === id
     return (
       creates &&
       !peers.some(p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, readers.idsOf))
