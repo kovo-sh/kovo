@@ -1,7 +1,6 @@
 /**
  * Runtime contracts of one coding-swarm run (`core/contracts`), checked by the board, the worker pool and the Root
  * orchestrator. Every `hard_abort` here is a state only host code can cause, so no target or model action trips one.
- * `prover_starved_with_open_leads` is an observation for the run's reader: it forces no spawn and gates nothing.
  */
 import {
   ContractViolationError,
@@ -16,7 +15,6 @@ const LEAD_ON_BOARD = defineContract('engine.board.lead_on_board', 'hard_abort')
 const LEAD_CLAIMS = defineContract('engine.board.lead_claim_conservation', 'hard_abort')
 const LEDGER_MATCHES_BOARD = defineContract('engine.board.ledger_matches_receipts', 'hard_abort')
 const FINISH_DRAINED = defineContract('engine.swarm.finish_scan_drain_conservation', 'hard_abort')
-const PROVER_STARVED = defineContract('engine.swarm.prover_starved_with_open_leads', 'diagnostic')
 
 /** The host named lead `seq` itself (never a model's argument), and the board holds no such lead. */
 export function leadMissingFromBoard(seq: number): never {
@@ -42,19 +40,6 @@ export function finishScanDrained(f: {
 }): void {
   const { runwaySpent, active, uncollected } = f
   post(FINISH_DRAINED, runwaySpent || (active === 0 && uncollected === 0), { active, uncollected })
-}
-
-/**
- * Whether open leads wait right after a dispatch while no prover runs. Recorded once per episode: `was` is the answer of
- * the previous dispatch.
- */
-export function observeProverStarvation(
-  was: boolean,
-  f: { readonly queuedProvers: number; readonly provers: number; readonly finders: number },
-): boolean {
-  const starved = f.queuedProvers > 0 && f.provers === 0
-  invariant(PROVER_STARVED, was || !starved, { queued: f.queuedProvers, finders: f.finders })
-  return starved
 }
 
 /**
