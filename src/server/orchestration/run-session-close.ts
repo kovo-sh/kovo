@@ -21,7 +21,7 @@ import { savedReportCounts } from '../storage/repos/reviewed-leads.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
-import { readRunEvidence } from './run-evidence.ts'
+import { heldRoutesOf, readRunEvidence } from './run-evidence.ts'
 import { settleRunSessionLeads, type ReviewLeadSet } from './run-session-leads.ts'
 import {
   sessionOwnsRun,
@@ -481,7 +481,9 @@ export function closeRunSession(
     guard('read_run_ownership', () => closeStandingOf(session, storage.run(run.id))) ?? null
   // Tier 2: every worker settled; reconcile the review leads with the sealed facts BEFORE the report is written. A
   // session without standing leaves them to the run's owner.
-  const evidence = readRunEvidence(graph, run.id, session.confirmedOperations, session.routes)
+  const evidence = readRunEvidence(graph, run.id, session.confirmedOperations, () =>
+    heldRoutesOf(session),
+  )
   const leadSet: ReviewLeadSet | null =
     standing === null
       ? null

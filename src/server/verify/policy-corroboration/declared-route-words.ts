@@ -2,16 +2,25 @@
  * The literal words of a declared route. A concrete path never tells a static word from a letters-only token
  * (`/join/xkqvbmzt`), so only a template the app's own spec or source declares does. Pure over host facts.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
-import type { RuntimeWireTemplate } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  RuntimeTemplateProvenance,
+  RuntimeWireTemplate,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import { routeOf } from '../../core/url/lead-operation-key.ts'
 import { erasedRoute } from '../../core/url/route-shape.ts'
+import { opaqueRun } from '../../kernel/support/tenancy-foreign-fork.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 import { decodedRequestOf } from './wire-request.ts'
 
-/** One route the run holds, and why it holds it. */
-export type HeldRoute = Pick<RuntimeWireTemplate, 'method' | 'pathTemplate' | 'provenance'> & {
+/**
+ * One route the run holds, and why it holds it. `source_attested`: a worker read it at a `file:line` the host verified,
+ * and that file spells its words ({@link sourceSpellsRoute}).
+ */
+export type HeldRoute = Pick<RuntimeWireTemplate, 'method' | 'pathTemplate'> & {
   readonly origin: string
+  readonly provenance: RuntimeTemplateProvenance | 'source_attested'
 }
 
 /** The one declared template a recorded request names; `null`: none, or a tie between two. */
@@ -28,12 +37,23 @@ const PATH_BASE = 'http://base.invalid'
 const reachedUrlOf = (path: string): URL | null =>
   URL.canParse(path, PATH_BASE) ? new URL(path, PATH_BASE) : null
 
-/** Reads the `declared` routes alone: a `captured` template folds recorded paths, so its literals may be tokens. */
+/** Whether the app's own spec or source wrote the template. A `captured` one folds recorded paths: its literals may be tokens. */
+function writtenByApp({ provenance }: HeldRoute): boolean {
+  switch (provenance) {
+    case 'declared':
+    case 'source_attested':
+      return true
+    case 'captured':
+    case 'placeholder':
+      return false
+    default:
+      return assertNever(provenance, 'HeldRoute.provenance')
+  }
+}
+
+/** Reads the routes the app wrote ({@link writtenByApp}) alone. */
 export function declaredRouteReaderOf(routes: readonly HeldRoute[]): DeclaredRouteReader {
-  const declared = Map.groupBy(
-    routes.filter(r => r.provenance === 'declared'),
-    r => operationKeyOf(r.origin, r.method),
-  )
+  const declared = Map.groupBy(routes.filter(writtenByApp), r => operationKeyOf(r.origin, r.method))
   return request => {
     const held = declared.get(operationKeyOf(request.origin, request.method))
     const url = held === undefined ? null : reachedUrlOf(request.path)
@@ -45,6 +65,21 @@ export function declaredRouteReaderOf(routes: readonly HeldRoute[]): DeclaredRou
 }
 
 const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean)
+
+/**
+ * Whether the source file a worker anchored a route at spells every word of it that could be a token (`opaqueRun`), in its
+ * text or its own path (file-based routing). The anchor proves a line exists, not what the worker says it routes: a value
+ * the running app minted is in no source file. A short word (`api`, a mount declared elsewhere) redeems nothing.
+ */
+export function sourceSpellsRoute(
+  pathTemplate: string,
+  file: { readonly path: string; readonly lines: readonly string[] },
+): boolean {
+  const text = [file.path, ...file.lines].join('\n')
+  return segmentsOf(erasedRoute(pathTemplate)).every(
+    word => word === '{id}' || !opaqueRun(word.toLowerCase()) || text.includes(word),
+  )
+}
 
 /**
  * The request's path without the segments its declared route spells out. A parameter, an id-shaped literal, the query
