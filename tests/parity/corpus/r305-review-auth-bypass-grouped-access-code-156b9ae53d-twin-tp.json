@@ -2,7 +2,7 @@
   "id": "r305-review-auth-bypass-grouped-access-code-156b9ae53d-twin-tp",
   "side": "tp",
   "archetype": "auth-bypass-plain-name-beside-cut-page",
-  "description": "Confirming twin of the grouped access code: the same cut page and boundary, but the probe adds only a forwarded plain name, which no answer issues as a key. An authenticated owner seeds a reference and reads the operation back; the probe is served that reference, which is the wire fact that confirms.",
+  "description": "Confirming twin of the grouped access code: the same cut page, here read by the owner (an anonymous one could already show the owner's value), and the same boundary, but the probe adds only a forwarded plain name, which no answer issues as a key. An authenticated owner seeds a reference and reads the operation back; the probe is served that reference, which is the wire fact that confirms.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts"
@@ -87,7 +87,7 @@
       "role": "setup",
       "method": "GET",
       "pathAndQuery": "/api/access-codes",
-      "persona": null,
+      "persona": "owner_a",
       "requestHeaders": {},
       "status": 200,
       "mediaType": "application/json",
