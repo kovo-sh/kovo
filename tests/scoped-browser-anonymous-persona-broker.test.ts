@@ -1,5 +1,5 @@
 /**
- * Unauthenticated `kovo.browser` visits reach the broker with NO persona (`kovo.http` parity). The
+ * Unauthenticated browser visits and live pages reach the broker with NO persona (`kovo.http` parity). The
  * shared scoped-browser grant binding strips `anonymous` / `anon` / `unauthenticated` before the visit request, so the
  * WireTap never hands the broker a handle no vault entry backs. Before the fix the handle rode every same-origin
  * request, the broker failed to resolve it (BrokerDenied), and the WireTap aborted the page document itself.
@@ -32,10 +32,8 @@ import {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 
@@ -49,6 +47,8 @@ interface Trace {
   readonly routes: string[]
   /** `persona` on the visit request / lease scope the grant binding handed the port (`-` = absent). */
   readonly visit: string[]
+  /** `persona` on each live page request the grant binding handed the port (`null` = zero credentials). */
+  readonly live: (string | null)[]
 }
 
 function route(url: string, resourceType: string, trace: Trace): WireTapRoute {
@@ -90,7 +90,7 @@ function runtimeOf(trace: Trace, broker: RequestBroker) {
   const port = createBrowserPort({
     openBrowser: async () => ({
       browser: {
-        openLivePage: unexpectedHandleLivePage,
+        openLivePage: drivenLivePage(async req => void trace.live.push(req.persona)),
         visitPage: async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
           trace.visit.push(req.persona ?? '-')
           const site: WireTapSite = {
@@ -152,25 +152,18 @@ async function harness(t: TestContext) {
   })
   const real = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => real.closeTransport())
-  const trace: Trace = { app: listener.origin, broker, routes: [], visit: [] }
+  const trace: Trace = { app: listener.origin, broker, routes: [], visit: [], live: [] }
   return { trace, app: listener.origin, runtime: runtimeOf(trace, real) }
 }
 const OK_ROUTES = ['fulfilled:document', 'fulfilled:fetch']
 
 describe('scoped-browser unauthenticated persona reaches the broker as no persona', () => {
   for (const alias of ['anonymous', 'anon', 'unauthenticated']) {
-    test(`kovo.browser visit + session as '${alias}' attach zero credentials and load`, async t => {
+    test(`browser visit, session and live page as '${alias}' attach zero credentials and load`, async t => {
       const { trace, app, runtime } = await harness(t)
-      const api = createProveBrowserApi({
-        browserPort: runtime,
-        emitCounter: () => undefined,
-        onCapturedExchange: () => undefined,
-        allowedOrigins: [app],
-        personas: ['owner'],
-        custody: testBrowserCustody(),
-      })
-      assert.equal((await api.visit(alias, '/home')).title, 'Public')
-      await api.session(alias, '/home', [{ kind: 'click', selector: '#go' }])
+      const opts = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
+      assert.equal((await runtime.visitPage(alias, `${app}/home`, opts)).title, 'Public')
+      await runtime.runSession(alias, `${app}/home`, [{ kind: 'click', selector: '#go' }], opts)
       assert.deepEqual(trace.visit, ['-', '-'], 'the visit request carries no persona')
       assert.deepEqual(
         trace.broker,
@@ -178,6 +171,9 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
         'no request on the wire carries a credential',
       )
       assert.deepEqual(trace.routes, [...OK_ROUTES, ...OK_ROUTES], 'nothing is aborted')
+      await visitLivePage(runtime, alias, `${app}/home`, { kind: 'none' })
+      await visitLivePage(runtime, 'owner', `${app}/home`, { kind: 'none' })
+      assert.deepEqual(trace.live, [null, 'owner'], 'nor does a live page of the alias')
     })
   }
 

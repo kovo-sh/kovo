@@ -1,10 +1,10 @@
 /**
- * `kovo.browser` script-chunk archiving (Rung-1, hermetic, < 1s): every in-scope script a rendered visit loads, lazy /
+ * Live-page script-chunk archiving (Rung-1, hermetic, < 1s): every in-scope script a rendered page loads, lazy /
  * dynamically imported route chunks included, flows WireTap `onJsChunk` -> the scoped-browser grant's chunk sink ->
  * the round's run-shared bundle archive (`/kovo-shared/bundles/<sha12>.js`, one `index.jsonl` line each), the same
  * content-addressed writer `kovo.fetchPageBundles` uses, so a bundle reached both ways is ONE `rg`-able file.
  * Off-scope scripts are never archived, a WireTap-clipped chunk is archived `bodyTruncated` and counted, and an
- * archive write failure fails the visit instead of vanishing inside the WireTap's sink guard.
+ * archive write failure fails the page's close instead of vanishing inside the WireTap's sink guard.
  *
  * Defensive QA verification only: a real `RequestBroker` over a stub outer-edge wire transport, a real archive on a
  * temp dir, benign canary markers, no network, no Chromium.
@@ -29,6 +29,7 @@ import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
+import type { LivePageRequest } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import type {
   BrowserVisitRequest,
   BrowserVisitResult,
@@ -48,7 +49,6 @@ import type {
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import type { PageBundleArchive } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import {
@@ -56,9 +56,8 @@ import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
 } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.chunks.example'
@@ -116,56 +115,72 @@ function route(url: string, resourceType: string): WireTapRoute {
   }
 }
 
+type ChunkSink = NonNullable<BrowserVisitRequest['onJsChunk']>
+
+/** The chunk sink a live page's request carries (`undefined`: a proof round's page captures nothing). */
+const chunkSinkOf = (req: LivePageRequest): ChunkSink | undefined =>
+  req.capture.kind === 'scratch' ? req.capture.onJsChunk : undefined
+
 /**
- * A BrowserPort whose visit drives the REAL WireTap interceptor the way the isolated visit installs it (site built
- * from the visit request: `onJsChunk: req.onJsChunk`): the document, its entry script, the entry's lazy
+ * A BrowserPort whose live page and isolated visit drive the REAL WireTap interceptor the way each installs it (site
+ * built from the request's own chunk sink): the document, its entry script, the entry's lazy
  * `import()` chunk, an over-ceiling script, an XHR, and an off-grant CDN script.
  */
 function wireTapPort(
   seen: { onJsChunk: boolean[] },
-  extraChunk?: (req: BrowserVisitRequest) => void,
+  extraChunk?: (onJsChunk: ChunkSink | undefined) => void,
 ) {
   const broker = assetBroker()
+  const load = async (
+    persona: string | undefined,
+    onJsChunk: ChunkSink | undefined,
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    seen.onJsChunk.push(onJsChunk !== undefined)
+    const site: WireTapSite = {
+      broker,
+      grant,
+      tier: 2,
+      allowLocalLab: false,
+      assetScope: undefined,
+      pageOrigin: APP,
+      persona,
+      brokerScope: {},
+      quiesceOf: HOP_LEASE_ONLY,
+      requestGuard: { kind: 'unguarded' },
+      secrets: [],
+      timeoutMs: 5_000,
+      signal,
+      xhrBodyBudget: { chars: 0 },
+      ...(onJsChunk ? { onJsChunk } : {}),
+      onDenied: () => undefined,
+      onRecord: () => undefined,
+    }
+    const deps = {
+      classify: classifyBrowserHttpRequest,
+      resolvePersona: resolvePersonaForBrowserRequest,
+    }
+    for (const [url, kind] of [
+      [`${APP}/dash`, 'document'],
+      [`${APP}/assets/entry.js`, 'script'],
+      [`${APP}/assets/route-settings.chunk.js`, 'script'],
+      [`${APP}/assets/huge.js`, 'script'],
+      [`${APP}/api/me`, 'fetch'],
+      [`${OTHER}/vendor.js`, 'script'],
+    ] as const) {
+      await interceptBrowserRequest(route(url, kind), tapContext, deps, site)
+    }
+    extraChunk?.(onJsChunk)
+  }
   return createBrowserPort({
     openBrowser: async () => ({
       browser: {
-        openLivePage: unexpectedHandleLivePage,
+        openLivePage: drivenLivePage((req, grant, signal) =>
+          load(req.persona ?? undefined, chunkSinkOf(req), grant, signal),
+        ),
         visitPage: async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
-          seen.onJsChunk.push(req.onJsChunk !== undefined)
-          const site: WireTapSite = {
-            broker,
-            grant,
-            tier: 2,
-            allowLocalLab: false,
-            assetScope: undefined,
-            pageOrigin: req.origin,
-            persona: req.persona,
-            brokerScope: {},
-            quiesceOf: HOP_LEASE_ONLY,
-            requestGuard: { kind: 'unguarded' },
-            secrets: [],
-            timeoutMs: 5_000,
-            signal,
-            xhrBodyBudget: { chars: 0 },
-            ...(req.onJsChunk ? { onJsChunk: req.onJsChunk } : {}),
-            onDenied: () => undefined,
-            onRecord: () => undefined,
-          }
-          const deps = {
-            classify: classifyBrowserHttpRequest,
-            resolvePersona: resolvePersonaForBrowserRequest,
-          }
-          for (const [url, kind] of [
-            [`${APP}/dash`, 'document'],
-            [`${APP}/assets/entry.js`, 'script'],
-            [`${APP}/assets/route-settings.chunk.js`, 'script'],
-            [`${APP}/assets/huge.js`, 'script'],
-            [`${APP}/api/me`, 'fetch'],
-            [`${OTHER}/vendor.js`, 'script'],
-          ] as const) {
-            await interceptBrowserRequest(route(url, kind), tapContext, deps, site)
-          }
-          extraChunk?.(req)
+          await load(req.persona, req.onJsChunk, grant, signal)
           return {
             ...QUIESCED_VISIT_OUTCOME,
             status: 200,
@@ -205,11 +220,12 @@ const runGrant: Grant = {
   personas: new Map([[OWNER.handle, OWNER]]),
 }
 
-function browserApi(
+/** The explore page of `owner`: `visit` opens, navigates and closes it. */
+function explorePage(
   root: string,
   bundles: PageBundleArchive,
   seen: { onJsChunk: boolean[] },
-  extra?: (req: BrowserVisitRequest) => void,
+  extra?: (onJsChunk: ChunkSink | undefined) => void,
 ) {
   const runtime = bindScopedBrowserGrant({
     port: wireTapPort(seen, extra),
@@ -218,21 +234,16 @@ function browserApi(
     maxConcurrent: 1,
   })
   const counters: string[] = []
-  const api = createProveBrowserApi({
-    browserPort: runtime,
-    emitCounter: name => counters.push(name),
-    onCapturedExchange: () => undefined,
-    allowedOrigins: [APP],
-    personas: ['owner'],
-    custody: testBrowserCustody(),
-    scratch: {
-      dir: join(root, 'browser'),
-      containerDir: '/kovo-scratch/browser',
-      shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
-      bundles,
-    },
-  })
-  return { api, counters }
+  const scratch = {
+    dir: join(root, 'browser'),
+    containerDir: '/kovo-scratch/browser',
+    shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+    bundles,
+    onCounter: (name: string) => void counters.push(name),
+  }
+  const visit = (path: string) =>
+    visitLivePage(runtime, 'owner', `${APP}${path}`, { kind: 'scratch', scratch })
+  return { visit, counters }
 }
 
 interface IndexLine {
@@ -243,7 +254,7 @@ interface IndexLine {
   readonly bodyTruncated: boolean
 }
 
-describe('kovo.browser archives every in-scope loaded script chunk into /kovo-shared/bundles', () => {
+describe('a captured live page archives every in-scope loaded script chunk into /kovo-shared/bundles', () => {
   test('lazy chunks are archived content-addressed, deduped with fetchPageBundles, off-scope never archived', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-onjschunk-'))
     const prevUmask = process.umask(0o077)
@@ -255,17 +266,17 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
     const archive = openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined })
     const seen = { onJsChunk: [] as boolean[] }
     // A misbehaving emitter forwarding an off-scope chunk straight to the sink is still refused by the grant.
-    const offScope = (req: BrowserVisitRequest) =>
-      req.onJsChunk?.({
+    const offScope = (onJsChunk: ChunkSink | undefined) =>
+      onJsChunk?.({
         url: `${OTHER}/smuggled.js`,
         origin: OTHER,
         status: 200,
         body: { kind: 'complete', text: 'off-scope-canary-91aa' },
         pageUrl: `${APP}/dash`,
       })
-    const { api, counters } = browserApi(root, archive, seen, offScope)
-    await api.visit('owner', '/dash')
-    assert.deepEqual(seen.onJsChunk, [true], 'the grant binds onJsChunk on a scratch-bound visit')
+    const { visit, counters } = explorePage(root, archive, seen, offScope)
+    await visit('/dash')
+    assert.deepEqual(seen.onJsChunk, [true], 'the grant binds onJsChunk on a scratch-bound page')
 
     const bundlesDir = join(root, 'shared', SHARED_BUNDLES_SUBDIR)
     const index = readFileSync(join(bundlesDir, SHARED_BUNDLES_INDEX_FILE), 'utf8')
@@ -331,7 +342,7 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
     assert.equal(jsFiles.length, 3, 'entry + lazy + huge; the re-fetched entry bundle adds no file')
   })
 
-  test('an archive write failure fails the visit instead of vanishing in the WireTap sink guard', async t => {
+  test('an archive write failure fails the page instead of vanishing in the WireTap sink guard', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-onjschunk-fail-'))
     // A real archive over a read-only (0500) shared plane: its first `bundles/` write fails with EACCES. The visit's
     // own scratch plane (`root/shared`) stays writable, so the failure can only come from the archive.
@@ -344,11 +355,11 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
     })
     const shared = { dir: archiveDir, containerDir: '/kovo-shared' }
     const readOnly = openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined })
-    const { api } = browserApi(root, readOnly, { onJsChunk: [] })
-    await assert.rejects(api.visit('owner', '/dash'), /EACCES[^\n]*archive-shared/)
+    const { visit } = explorePage(root, readOnly, { onJsChunk: [] })
+    await assert.rejects(visit('/dash'), /EACCES[^\n]*archive-shared/)
   })
 
-  test('a scratch-less visit (proof round) binds no chunk sink', async () => {
+  test('a scratch-less visit or live page (proof round) binds no chunk sink', async () => {
     const seen = { onJsChunk: [] as boolean[] }
     const runtime = bindScopedBrowserGrant({
       port: wireTapPort(seen),
@@ -360,6 +371,7 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
-    assert.deepEqual(seen.onJsChunk, [false])
+    await visitLivePage(runtime, 'owner', `${APP}/dash`, { kind: 'none' })
+    assert.deepEqual(seen.onJsChunk, [false, false])
   })
 })

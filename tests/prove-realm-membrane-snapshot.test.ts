@@ -12,7 +12,6 @@ import { describe, it } from 'node:test'
 import { Script } from 'node:vm'
 import ts from 'typescript-v6'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { isRealmBinaryShim } from '../src/server/verify/coding-prove/prove-sandbox-binary.ts'
 import { realmBodyCarrierOf } from '../src/server/verify/coding-prove/prove-form-carriers.ts'
@@ -27,7 +26,7 @@ import {
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
@@ -505,67 +504,90 @@ describe('prove realm membrane snapshot: realm built-ins and Blob / FormData nev
   })
 })
 
-describe('prove realm membrane snapshot: kovo.browser steps are snapshotted before any host read', () => {
-  const reached: unknown[] = []
-  const api = createProveBrowserApi({
-    browserPort: {
-      visitPage: async () => {
+describe('prove realm membrane: live page arguments run script code only under the round watchdog', () => {
+  /** One explore script over a live page; every load or action reaching the browser port lands in `reached`. */
+  async function pageRound(script: string, timeoutMs = 30_000) {
+    const reached: unknown[] = []
+    const port = withRenderedLivePages({
+      visitPage: async (_persona, url) => {
+        reached.push(url)
         throw new Error('port reached')
       },
       runSession: async (_persona, _url, steps) => {
         reached.push(steps)
         throw new Error('port reached')
       },
-    },
-    emitCounter: () => undefined,
-    onCapturedExchange: () => undefined,
-    allowedOrigins: ['http://127.0.0.1:9'],
-    personas: ['alice'],
-    custody: testBrowserCustody(),
-  })
-  const realm = buildProveSandboxGlobals(
-    {},
-    {},
-    new ProveRoundClock(liveHostRuntime),
-    INERT_PROVE_SCRIPT_GLOBALS,
-  )
-  realm['hits'] = 0
-  const realmSteps = (source: string): unknown =>
-    new Script(source, { filename: 'browser-steps.js' }).runInContext(realm)
-  const misuseOf = async (run: () => Promise<unknown>): Promise<string> => {
-    const err = await run().then(
-      () => assert.fail('the browser call did not fail closed'),
-      (e: unknown) => e,
-    )
-    assert.ok(err instanceof ProveSandboxApiMisuseError, String(err))
-    return err.message
-  }
-
-  it('a Proxy / getter / patched realm built-in step fails closed without running script code', async () => {
-    const hostile = [
-      `[new Proxy({ kind: 'click', selector: 'a' }, { get() { globalThis.hits++ }, ownKeys() { globalThis.hits++; return [] } })]`,
-      `[{ get kind() { globalThis.hits++; return 'click' }, selector: 'a' }]`,
-      `Object.defineProperty(Date.prototype, 'kind', { get() { globalThis.hits++; return 'click' } }); [new Date(0)]`,
-    ]
-    const problems: string[] = []
-    for (const source of hostile) {
-      problems.push(await misuseOf(() => api.session('alice', '/', realmSteps(source) as never)))
-    }
-    assert.equal(realm['hits'], 0, 'a step hook ran on the host')
-    assert.equal(reached.length, 0)
-    assert.ok(problems[0]?.startsWith('args[2][0] is a Proxy'), problems[0])
-    assert.ok(problems[1]?.startsWith('args[2][0].kind is a getter'), problems[1])
-    assert.ok(problems[2]?.startsWith('steps[0].kind must be'), problems[2])
-  })
-
-  it('options carrying a getter fail closed; plain host steps still reach the port', async () => {
-    const opts = realmSteps(`({ get timeoutMs() { globalThis.hits++; return 5 } })`)
-    const problem = await misuseOf(() => api.visit('alice', '/', opts as never))
-    assert.ok(problem.startsWith('args[2].timeoutMs is a getter'), problem)
-    assert.equal(realm['hits'], 0)
-    await assert.rejects(api.session('alice', '/', [{ kind: 'click', selector: '#go' }]), {
-      message: 'port reached',
     })
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'realm-live-page',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: attestedPersonas([...PERSONAS]),
+      send: async () => ({ status: 200, headers: {}, body: '{}' }),
+      browserPort: {
+        kind: 'bound',
+        forRound: () => port,
+        crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+        crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
+      },
+    })
+    return { out: await host.runExploreScript({ script, timeoutMs }), reached }
+  }
+  const PAGE = "const page = await kovo.user('alice').newPage();"
+
+  it('a Proxy url or a patched realm built-in fails closed without running script code', async () => {
+    const hostile = [
+      [
+        `await page.goto(new Proxy({}, { get() { globalThis.hits++; return 'a' } }))`,
+        /^url must be a non-empty string/,
+      ],
+      [
+        `Object.defineProperty(Date.prototype, 'name', { get() { globalThis.hits++; return 'a' } });
+         await page.locator('#f').setInputFiles([new Date(0)])`,
+        /files\[0\] needs string name, mimeType and content/,
+      ],
+      [
+        `await page.locator({ toString() { globalThis.hits++; return '#go' } }).click()`,
+        /selector must be a string/,
+      ],
+    ] as const
+    for (const [call, problem] of hostile) {
+      const { out, reached } = await pageRound(
+        `${PAGE} globalThis.hits = 0
+         try { ${call} } catch (e) { return [globalThis.hits, e.name, e.message] }`,
+      )
+      assert.equal(out.ok, true, JSON.stringify(out.error))
+      const [hits, name, message] = out.returnValue as readonly unknown[]
+      assert.equal(name, 'ProveSandboxApiMisuseError', `${call}: ${JSON.stringify(out)}`)
+      assert.match(String(message).replace(/^live page: /, ''), problem)
+      assert.equal(hits, 0, `a hook ran: ${call}`)
+      assert.deepEqual(reached, [])
+    }
+  })
+
+  for (const [what, call] of [
+    ['newPage options getter', `kovo.user('alice').newPage({ get viewport() { for (;;) {} } })`],
+    ['goto url Proxy trap', `page.goto(new Proxy({}, { ownKeys() { for (;;) {} } }))`],
+    ['goto options getter', `page.goto('/', { get timeout() { for (;;) {} } })`],
+    [
+      'file getter',
+      `page.locator('#f').setInputFiles([{ get name() { for (;;) {} }, mimeType: 'text/plain', buffer: Buffer.from('x') }])`,
+    ],
+    [
+      'file Proxy trap',
+      `page.locator('#f').setInputFiles([new Proxy({ name: 'a' }, { get() { for (;;) {} } })])`,
+    ],
+  ] as const)
+    it(`a never-returning ${what} is ended by the round deadline, never on the host stack`, async () => {
+      const { out, reached } = await pageRound(`${PAGE} await ${call}`, 400)
+      assert.equal(out.ok, false, JSON.stringify(out))
+      assert.equal(out.error?.reasonCode, 'sandbox_timeout', JSON.stringify(out.error))
+      assert.deepEqual(reached, [])
+    })
+
+  it('plain arguments still reach the port', async () => {
+    const { out, reached } = await pageRound(`${PAGE} await page.locator('#go').click()`)
+    assert.equal(out.error?.message, 'port reached')
     assert.deepEqual(reached, [[{ kind: 'click', selector: '#go' }]])
   })
 })

@@ -1,10 +1,10 @@
 /**
- * Rung-1 loopback (< 5s): OOB drain window + carrier re-read, and the `kovo.browser` C-8 attestation seam.
+ * Rung-1 loopback (< 5s): OOB drain window + carrier re-read, and the browser visit C-8 attestation seam.
  *
  *   (a) The host OOB drain mirrors the kernel `oob_custody` fallback grace, returns as soon as EVERY drained live token
  *       has called back (a fast target never waits the window out), keeps waiting for the newest carrier while an
  *       older mint already called back, and a stale pre-settlement snapshot never loses the kernel-confirmed callback.
- *   (b) `kovo.browser.visit(..., { attestationNonce })` carries the script-minted nonce through the grant binder to the
+ *   (b) a visit armed with `attestationNonce` carries the script-minted nonce through the grant binder to the
  *       host attestor (so a planted payload can attest), keeps the URL `#fragment`, and fails fast on a weak nonce.
  *   (c) A C-8 binding call from an `about:srcdoc` / `about:blank` / `blob:` frame attests the inherited / creator
  *       origin; a foreign inherited origin, an opaque `data:` frame and `blob:null` never attest (0 FP).
@@ -33,8 +33,6 @@ import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runt
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   NO_SESSION_JARS,
@@ -347,7 +345,7 @@ function srcdocPage(parentOrigin: string): FakeCdpBrowserPage {
   return fake
 }
 
-describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
+describe('(b) caller-minted attestation nonce + #fragment', () => {
   const NONCE = 'script-minted-nonce-0123456789abcdef'
 
   function harness() {
@@ -384,21 +382,18 @@ describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
       }),
     })
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
-    const counters: string[] = []
-    const api = createProveBrowserApi({
-      browserPort: runtime,
-      emitCounter: name => counters.push(name),
-      onCapturedExchange: () => undefined,
-      allowedOrigins: [APP],
-      personas: ['owner'],
-      custody: testBrowserCustody(),
-    })
-    return { seen, runtime, api, counters }
+    const visit = (path: string, opts: { attest?: boolean; attestationNonce?: string } = {}) =>
+      runtime.visitPage('owner', `${APP}${path}`, {
+        ...opts,
+        requestGuard: UNGUARDED_REQUESTS,
+        signal: undefined,
+      })
+    return { seen, visit }
   }
 
   it('the script-minted nonce reaches the attestor and the srcdoc payload attests the visit', async () => {
-    const { seen, api, counters } = harness()
-    const r = await api.visit('owner', '/notes/7?tab=raw#preview', { attestationNonce: NONCE })
+    const { seen, visit } = harness()
+    const r = await visit('/notes/7?tab=raw#preview', { attestationNonce: NONCE })
     assert.equal(seen[0]?.attestationNonce, NONCE)
     assert.equal(
       seen[0]?.pathAndQuery,
@@ -406,34 +401,27 @@ describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
       'the #fragment rides the navigation',
     )
     assert.equal(r.c8Attested, true)
-    assert.ok(counters.includes('coding_prove.browser.c8_attested'))
+    assert.equal(r.c8Attestation?.verified, true)
+    assert.equal(r.c8Attestation?.frameOrigin, APP)
   })
 
   it('plain attest mints a fresh host nonce a planted payload cannot know (never attests)', async () => {
-    const { seen, api } = harness()
-    const r = await api.visit('owner', '/', { attest: true })
+    const { seen, visit } = harness()
+    const r = await visit('/', { attest: true })
     assert.match(seen[0]?.attestationNonce ?? '', /^kovo_att_[0-9a-f]{32}$/)
     assert.equal(r.c8Attested, false)
-    const plain = await api.visit('owner', '/')
+    const plain = await visit('/')
     assert.equal(seen[1]?.attestationNonce, undefined)
     assert.equal(plain.c8Attested, false)
   })
 
-  it('a weak caller nonce fails fast at both the sandbox bridge and the grant binder', async () => {
-    const { seen, api, runtime } = harness()
-    await assert.rejects(api.visit('owner', '/', { attestationNonce: 'short' }), /attestationNonce/)
-    await assert.rejects(
-      api.visit('owner', '/', { attestationNonce: ` ${NONCE}` }),
-      /attestationNonce/,
-    )
-    await assert.rejects(
-      runtime.visitPage('owner', `${APP}/`, {
-        requestGuard: UNGUARDED_REQUESTS,
-        attestationNonce: 'short',
-        signal: undefined,
-      }),
-      TypeError,
-    )
+  it('a weak caller nonce fails fast at the grant binder', async () => {
+    const { seen, visit } = harness()
+    for (const attestationNonce of ['short', '', ` ${NONCE}`, `${NONCE} `])
+      await assert.rejects(
+        visit('/', { attestationNonce }),
+        (e: unknown) => e instanceof TypeError && /attestationNonce/.test(e.message),
+      )
     assert.equal(seen.length, 0, 'no browser lease opened for a misused nonce')
   })
 })

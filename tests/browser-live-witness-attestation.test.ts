@@ -28,7 +28,7 @@ import {
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
-import { crossSiteActionCustody } from '../src/server/verify/coding-prove/prove-playwright-page-wrap.ts'
+import { crossSiteActionCustody } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'

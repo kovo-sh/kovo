@@ -1,5 +1,5 @@
 /**
- * C41 W0-D: `kovo.browser` sandbox bridge end to end over the real grant binder + bounded lease pool + `BrowserPort`
+ * C41 W0-D: browser pages and visits end to end over the real grant binder + bounded lease pool + `BrowserPort`
  * against a real `127.0.0.1` loopback target. The browser handle is a deterministic lightweight driver (real HTTP to
  * the loopback server, structural same-origin hydration) so the test needs no Chromium and stays well under 5s.
  *
@@ -19,11 +19,8 @@ import type {
   BrowserXhrRecord,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import type { RuntimeBrowserExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
@@ -195,74 +192,115 @@ function harness(maxConcurrent = 2, signal?: AbortSignal) {
   } as unknown as Grant
   const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin], maxConcurrent })
   const counters = new Map<string, number>()
-  const captured: Array<{ persona: string; exchange: RuntimeBrowserExchange }> = []
-  const api = createProveBrowserApi({
-    browserPort: runtime,
-    emitCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-    onCapturedExchange: (persona, exchange) => captured.push({ persona, exchange }),
-    allowedOrigins: [origin],
-    personas: ['alice'],
-    custody: testBrowserCustody(),
-    ...(signal ? { signal } : {}),
-  })
-  return { api, runtime, stats, counters, captured }
+  const visit = (path: string, opts: { readonly attest?: boolean } = {}) =>
+    runtime.visitPage('alice', `${origin}${path}`, {
+      ...opts,
+      requestGuard: UNGUARDED_REQUESTS,
+      signal,
+    })
+  const host = codingHost(counters, withRenderedLivePages(runtime))
+  return { visit, runtime, stats, counters, host }
 }
 
-describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
+/** The real prove host over `browserPort` (absent: no browser bound to the run). */
+function codingHost(counters: Map<string, number>, browserPort?: ProveBrowserPort) {
+  return createCodingProveHost({
+    ...proveHostTestPorts(),
+    runId: 'sl2-browser-wiring',
+    targetOrigin: origin,
+    personas: [
+      { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true, routingHeaders: {} },
+    ],
+    send: async () => ({ status: 200, headers: {}, body: '{}' }),
+    onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+    ...(browserPort
+      ? {
+          browserPort: {
+            kind: 'bound',
+            forRound: () => browserPort,
+            crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+            crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
+          } as const,
+        }
+      : {}),
+  })
+}
+
+describe('browser pages and visits over the ScopedBrowser grant binder', () => {
   test('rendered visit sees hydrated DOM a raw GET cannot; telemetry + wire capture; zero credential leakage', async () => {
     const raw = await (await fetch(`${origin}/app`)).text()
     assert.match(raw, /<title>Loading<\/title>/)
-    const { api, stats, counters, captured } = harness()
-    const result = await api.visit('alice', '/app', { attest: true })
+    const { visit, stats, counters, host } = harness()
+    const result = await visit('/app', { attest: true })
     assert.equal(result.title, 'Dashboard')
     assert.match(result.domText, /Dashboard/)
     assert.equal(result.c8Attested, true)
     assert.equal(result.exchanges.length, 1, 'cross-origin XHR records are dropped')
-    assert.equal(captured.length, 1)
-    assert.equal(captured[0]?.persona, 'alice')
-    assert.ok((counters.get('coding_prove.browser.visits') ?? 0) > 0)
-    assert.equal(counters.get('wire_catalog.from_browser'), 1)
-    const serialized = JSON.stringify({ result, captured })
+    assert.equal(result.exchangesOmitted, 1, 'and counted, never silently')
+    assert.equal(stats.closes, 1, 'lease torn down after the visit')
+
+    const page = await host.runExploreScript({
+      script: `const page = await kovo.user('alice').newPage()
+        const res = await page.goto('/app')
+        return { title: await page.title(), dom: await page.content(), headers: res.headers() }`,
+    })
+    assert.equal(page.ok, true, JSON.stringify(page.error))
+    assert.match(JSON.stringify(page.returnValue), /<h1>Dashboard<\/h1>/)
+    assert.ok((counters.get('coding_prove.live_page.opened') ?? 0) > 0)
+    const serialized = JSON.stringify({ result, page })
     assert.ok(!serialized.includes(SESSION_CANARY), 'session canary must never reach the script')
     assert.ok(!/set-cookie|"cookie"|authorization/i.test(serialized), 'no header material')
-    assert.ok(Object.isFrozen(result) && Object.isFrozen(result.exchanges))
-    assert.equal(stats.closes, 1, 'lease torn down after the visit')
+    assert.equal(stats.closes, 2, 'lease torn down after the page load')
   })
 
-  test('session maps interactive steps and validates them fail-closed', async () => {
-    const { api } = harness()
-    const result = await api.session('alice', `${origin}/app`, [
-      { kind: 'fill', selector: '#q', value: 'benign' },
-      { kind: 'click', selector: '#go' },
-      { kind: 'waitForSelector', selector: '#done', timeoutMs: 500 },
-    ])
+  test('session maps interactive steps; a script locator is validated fail-closed', async () => {
+    const { runtime, host, stats } = harness()
+    const result = await runtime.runSession(
+      'alice',
+      `${origin}/app`,
+      [
+        { kind: 'fill', selector: '#q', value: 'benign' },
+        { kind: 'click', selector: '#go' },
+        { kind: 'waitForSelector', selector: '#done', timeoutMs: 500 },
+      ],
+      { requestGuard: UNGUARDED_REQUESTS, signal: undefined },
+    )
     assert.deepEqual(
       result.steps.map(s => s.kind),
       ['fill', 'click', 'waitForSelector'],
     )
-    await assert.rejects(api.session('alice', '/app', []), ProveSandboxApiMisuseError)
-    await assert.rejects(
-      api.session('alice', '/app', [{ kind: 'eval', selector: 'x' } as never]),
-      ProveSandboxApiMisuseError,
-    )
+    const loads = stats.signals.length
+    for (const act of ['page.locator(42).click()', "page.locator('#q').fill({ value: 'x' })"]) {
+      const out = await host.runExploreScript({
+        script: `const page = await kovo.user('alice').newPage(); await ${act}`,
+      })
+      assert.equal(out.ok, false, `${act}: ${JSON.stringify(out)}`)
+      assert.equal(
+        out.error?.reasonCode,
+        'sandbox_api_misuse',
+        `${act}: ${JSON.stringify(out.error)}`,
+      )
+    }
+    assert.equal(stats.signals.length, loads, 'a refused action never reaches the browser')
   })
 
-  test('origin and persona denial fail closed before any lease opens', async () => {
-    const { api, runtime, stats, counters } = harness()
-    await assert.rejects(
-      api.visit('alice', 'http://127.0.0.1:1/app'),
-      (e: unknown) =>
-        e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_origin_denied',
+  test('origin and persona denial fail closed before anything loads', async () => {
+    const { runtime, stats, counters, host } = harness()
+    const refusal = async (persona: string, url: string) => {
+      const out = await host.runExploreScript({
+        script: `const id = ${persona}; await (await kovo.user(id).newPage()).goto(${JSON.stringify(url)})`,
+      })
+      assert.equal(out.ok, false, JSON.stringify(out))
+      return out.error?.reasonCode
+    }
+    assert.equal(await refusal("'alice'", 'http://127.0.0.1:1/app'), 'browser_origin_denied')
+    assert.equal(
+      await refusal("'alice'", `http://u:p@${origin.slice(7)}/app`),
+      'browser_origin_denied',
     )
-    await assert.rejects(
-      api.visit('alice', `http://u:p@${origin.slice(7)}/app`),
-      ProveSandboxApiMisuseError,
-    )
-    await assert.rejects(
-      api.visit('mallory', '/app'),
-      (e: unknown) =>
-        e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_persona_denied',
-    )
+    const opened = counters.get('coding_prove.live_page.opened')
+    assert.equal(await refusal("['mal', 'lory'].join('')", '/app'), 'sandbox_api_misuse')
+    assert.equal(counters.get('coding_prove.live_page.opened'), opened, 'no page opened for it')
     await assert.rejects(
       runtime.visitPage('alice', 'http://127.0.0.1:1/app', {
         requestGuard: UNGUARDED_REQUESTS,
@@ -273,14 +311,13 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     assert.equal(stats.signals.length, 0)
     assert.equal(stats.closes, 0)
     assert.equal(counters.get('coding_prove.browser.origin_denied'), 2)
-    assert.equal(counters.get('coding_prove.browser.visits'), undefined)
   })
 
   test('AbortSignal cancellation tears the lease down and frees the pool slot', async () => {
     const round = new AbortController()
-    const { api, stats } = harness(1, round.signal)
-    const pending = api.visit('alice', '/slow')
-    const queued = api.visit('alice', '/app')
+    const { visit, stats } = harness(1, round.signal)
+    const pending = visit('/slow')
+    const queued = visit('/app')
     while (slowStarted === 0) await new Promise(r => setImmediate(r))
     round.abort(new Error('round cancelled'))
     await assert.rejects(pending)
@@ -289,11 +326,11 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     assert.equal(stats.closes, 1)
     while (slowAborted === 0) await new Promise(r => setImmediate(r))
     const fresh = harness(1)
-    assert.equal((await fresh.api.visit('alice', '/app')).title, 'Dashboard')
+    assert.equal((await fresh.visit('/app')).title, 'Dashboard')
   })
 
   test('timeout tears down; hardware-bounded FIFO pool never exceeds its width', async () => {
-    const { api, runtime, stats } = harness(1)
+    const { visit, runtime, stats } = harness(1)
     await assert.rejects(
       runtime.visitPage('alice', `${origin}/slow`, {
         requestGuard: UNGUARDED_REQUESTS,
@@ -302,7 +339,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
       }),
     )
     assert.equal(stats.closes, 1)
-    const results = await Promise.all([1, 2, 3].map(() => api.visit('alice', '/app')))
+    const results = await Promise.all([1, 2, 3].map(() => visit('/app')))
     assert.ok(results.every(r => r.title === 'Dashboard'))
     assert.equal(stats.maxInFlight, 1)
     assert.equal(stats.closes, 4)
@@ -311,27 +348,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
   test('user.newPage() is wired onto the real CodingProveHost sandbox (explore + --prove), fail-closed without a port', async () => {
     const counters = new Map<string, number>()
     const { runtime } = harness()
-    const host = (browserPort?: typeof runtime) =>
-      createCodingProveHost({
-        ...proveHostTestPorts(),
-        runId: 'sl2-browser-wiring',
-        targetOrigin: origin,
-        personas: [
-          { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true, routingHeaders: {} },
-        ],
-        send: async () => ({ status: 200, headers: {}, body: '{}' }),
-        onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-        ...(browserPort
-          ? {
-              browserPort: {
-                kind: 'bound',
-                forRound: () => browserPort,
-                crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
-                crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
-              } as const,
-            }
-          : {}),
-      })
+    const host = (browserPort?: ProveBrowserPort) => codingHost(counters, browserPort)
     const wired = host(withRenderedLivePages(runtime))
     const explore = await wired.runExploreScript({
       script: `const page = await kovo.user('alice').newPage()

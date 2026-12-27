@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`, no network) contract of the topic docs (`/kovo-shared/docs/*.md`): every mint kind and
- * `kovo.crossSite` render from `SDK_SURFACE_SPEC`, and the `twins` phase rules state what `twinProveOptionsOf` enforces.
+ * `kovo.crossSite` render from `SDK_SURFACE_SPEC`, and the race phase rules state what the phase blocks enforce.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -8,9 +8,9 @@ import {
   renderProveSdkDocs,
   type ProveSdkDocFile,
 } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
-import { PROVE_TWIN_KINDS } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { twinProveOptionsOf } from '../src/server/verify/coding-prove/prove-twin-race.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const docOf = (file: ProveSdkDocFile): string => {
   const doc = renderProveSdkDocs().find(d => d.file === file)
@@ -55,47 +55,110 @@ describe('topic docs cover the implemented SDK primitives', () => {
   })
 })
 
-describe('05-sync-and-concurrency.md states the twins phase rules the host enforces', () => {
+describe('05-sync-and-concurrency.md states the race phase rules the host enforces', () => {
   const md = docOf('05-sync-and-concurrency.md')
-  const rules = md.slice(md.indexOf('Phase rules of `twins`'))
-  const thunk = (): null => null
-  const race = { twins: 'race', setup: thunk, before: thunk, probe: thunk, after: thunk }
-  const prerequisite = { ...race, twins: 'prerequisite', control: thunk, prerequisite: thunk }
-  const refuses = (opts: Readonly<Record<string, unknown>>, why: RegExp): void =>
-    assert.throws(() => twinProveOptionsOf(opts), why)
+  const rules = md.slice(md.indexOf('Phase rules of a race'))
 
-  it('names every twin kind', () => {
-    assert.ok(rules.startsWith('Phase rules'))
-    for (const kind of PROVE_TWIN_KINDS) assert.ok(rules.includes(`\`'${kind}'\``), kind)
+  /** Run one proof round; the refusal it settled as, and what it put on the wire. */
+  async function round(script: string) {
+    const sent: string[] = []
+    let made = 0
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'race-phase-rules',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: attestedPersonas([
+        { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
+      ]),
+      send: async (_persona, req) => {
+        const { pathname } = new URL(req.url)
+        sent.push(`${req.method} ${pathname}`)
+        const body = pathname === '/api/c' ? { id: `c-${++made}` } : { left: 1 }
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      },
+    })
+    const out = await host.runProofScript({
+      oracle: 'race_condition',
+      script: `const owner = kovo.user('alice'); ${script}`,
+    })
+    assert.equal(out.confirmed, false)
+    return { reasonCode: out.reasonCode, hint: String(out.hint), sent }
+  }
+  const SETUP =
+    "await kovo.setup(async () => (await (await owner.fetch('/api/c', { method: 'POST', json: {} })).json()).id);"
+  const ARMS =
+    "kovo.sync([1, 2].map(() => () => owner.fetch('/api/c/' + id, { method: 'POST', json: {} })))"
+  const READ = "id => owner.fetch('/api/c/' + id)"
+  const refuses = async (script: string, why: RegExp): Promise<void> => {
+    const { reasonCode, hint, sent } = await round(script)
+    assert.equal(reasonCode, 'sandbox_api_misuse', `${script}\n${hint}`)
+    assert.match(hint, why, script)
+    assert.ok(!sent.includes('POST /api/c/undefined'), 'no raced arm rode a missing record')
+  }
+
+  it('states every rule', () => {
+    assert.ok(rules.startsWith('Phase rules of a race; a breach throws `sandbox_api_misuse`'))
   })
 
-  it('required thunks: setup, probe and the state reads', () => {
-    assert.ok(rules.includes('Every phase is a thunk, never a recorded response'))
-    assert.ok(rules.includes('`setup` and `probe` are required'))
-    assert.ok(rules.includes('pass both `before` and `after`, or one `observe` thunk'))
-    twinProveOptionsOf(race)
-    twinProveOptionsOf({ twins: 'race', setup: thunk, observe: thunk, probe: thunk })
-    refuses({ ...race, setup: undefined }, /setup is required/)
-    refuses({ ...race, probe: undefined }, /probe is required/)
-    refuses({ ...race, before: undefined }, /before and after \(or observe\) are required/)
-    refuses({ ...race, after: undefined }, /before and after \(or observe\) are required/)
-    refuses({ ...race, probe: { status: 200 } }, /probe must be a thunk/)
+  it('kovo.setup is required, and hands its value to the thunks', async () => {
+    assert.ok(rules.includes('`kovo.setup` is required and creates the raced record'))
+    await refuses(`const id = 'c-1'; await kovo.probe(() => ${ARMS})`, /setup must be a thunk/)
+    await refuses(
+      `const made = JSON.parse('{}'); await kovo.setup(made); await kovo.probe(id => ${ARMS})`,
+      /expected a function/,
+    )
   })
 
-  it('observe excludes before / after', () => {
-    assert.ok(rules.includes('`observe` together with `before` or `after` is refused'))
-    refuses({ ...race, observe: thunk, after: undefined }, /pass one of them/)
-    refuses({ ...race, observe: thunk, before: undefined }, /pass one of them/)
+  it('the probe is a thunk firing one kovo.sync and nothing else', async () => {
+    assert.ok(rules.includes('The probe fires ONE `kovo.sync([...])` and sends nothing else'))
+    await refuses(
+      `${SETUP} const res = JSON.parse('{}'); await kovo.probe(res)`,
+      /expected a function/,
+    )
+    await refuses(
+      `${SETUP} await kovo.probe(async id => { await owner.fetch('/api/c/' + id); return ${ARMS} })`,
+      /ONE kovo\.sync\(\[\.\.\.\]\) barrier and send nothing else/,
+    )
   })
 
-  it('only prerequisite takes control and prerequisite, and it needs both', () => {
-    assert.ok(rules.includes("`twins: 'prerequisite'` also requires `control`"))
-    assert.ok(rules.includes('Every other kind refuses `control` and `prerequisite`'))
-    twinProveOptionsOf(prerequisite)
-    refuses({ ...prerequisite, control: undefined }, /needs control/)
-    refuses({ ...prerequisite, prerequisite: undefined }, /needs control/)
-    for (const twins of PROVE_TWIN_KINDS.filter(k => k !== 'prerequisite'))
-      for (const key of ['control', 'prerequisite'])
-        refuses({ ...race, twins, [key]: thunk }, /takes no control \/ prerequisite/)
+  it('the state reads are observe, or before and after, or neither', async () => {
+    assert.ok(
+      rules.includes(
+        'The state reads are `observe`, or both `before` and `after` as functions, or neither',
+      ),
+    )
+    for (const half of ['before', 'after'])
+      await refuses(
+        `${SETUP} await kovo.probe(id => ${ARMS}, { ${half}: ${READ} })`,
+        /pass observe, or before and after both as functions, or none of them/,
+      )
+    for (const half of ['before', 'after'])
+      await refuses(
+        `${SETUP} await kovo.probe(id => ${ARMS}, { observe: ${READ}, ${half}: ${READ} })`,
+        /pass one of them/,
+      )
+    for (const opts of ['', `, { observe: ${READ} }`, `, { before: ${READ}, after: ${READ} }`]) {
+      const { reasonCode, hint, sent } = await round(
+        `${SETUP} await kovo.probe(id => ${ARMS}${opts})`,
+      )
+      assert.notEqual(reasonCode, 'sandbox_api_misuse', `${opts}: ${hint}`)
+      // Serial and burst twin, two arms each on the record its own setup made.
+      const arms = sent.filter(s => s.startsWith('POST /api/c/'))
+      assert.equal(arms.length, 4, `${opts}: ${sent.join()}`)
+      assert.equal(new Set(arms).size, 2, `${opts}: ${sent.join()}`)
+    }
+  })
+
+  it('no kovo.control beside a race, named or not', async () => {
+    assert.ok(rules.includes('No `kovo.control`, named or not: the serial twin is the control'))
+    for (const control of ['kovo.control(', "kovo.control('prerequisite', "])
+      await refuses(
+        `${SETUP} await ${control}() => owner.fetch('/api/c/x')); await kovo.probe(id => ${ARMS})`,
+        /control/,
+      )
   })
 })

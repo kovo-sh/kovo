@@ -138,7 +138,7 @@ export function withRenderedLivePages(
       signal: opts.signal,
       ...(nonce === undefined ? {} : { attestationNonce: nonce }),
     }
-    const show = (visit: Visit): void => {
+    const show = (visit: Visit, driven: string): void => {
       const load = visit.documentLoad
       load?.hops.forEach((hop, i) => {
         const next = load.hops[i + 1]
@@ -153,7 +153,8 @@ export function withRenderedLivePages(
         })
       })
       url = visit.finalUrl
-      const document = load?.finalUrl ?? url
+      // The page's own address (`finalUrl`) is page-writable: Chromium committed what the script drove.
+      const document = load?.finalUrl ?? driven
       committed.add(document)
       renders.push(visit)
       root.commit(document)
@@ -207,7 +208,8 @@ export function withRenderedLivePages(
       click: async () => {
         steps.push({ kind: 'click', selector })
         const run = steps.splice(0)
-        show(await render(url, () => runtime.runSession(persona, url, run, visitOptions)))
+        const from = url
+        show(await render(from, () => runtime.runSession(persona, from, run, visitOptions)), from)
       },
       ...{ fill: unused, hover: unused, check: unused, press: unused, selectOption: unused },
       ...{ textContent: unused, innerText: unused, inputValue: unused, getAttribute: unused },
@@ -229,7 +231,7 @@ export function withRenderedLivePages(
         lease.noteUrl(new URL(target))
         lease.noteScriptNavigation()
         const visit = await render(target, () => runtime.visitPage(persona, target, visitOptions))
-        show(visit)
+        show(visit, target)
         return responseOf(target, visit)
       },
       title: async () => renders.at(-1)?.title ?? '',

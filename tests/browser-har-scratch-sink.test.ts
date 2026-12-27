@@ -1,6 +1,6 @@
 /**
  * Lossless WireTap HAR -> `/kovo-scratch/browser/<visitId>.jsonl` (`har-scratch-sink.ts`), wired end to end:
- * `kovo.browser` bridge (`prove-browser.ts`) -> grant binder (`scoped-browser-grant.ts`) -> the real WireTap
+ * a script's captured live page, or an isolated visit / session -> grant binder (`scoped-browser-grant.ts`) -> the real WireTap
  * (`interceptBrowserRequest`) -> JSONL on disk. Pins the 1:1 frame/line contract (4xx/5xx + request bodies
  * included), strict credential scrubbing, DOM snapshots on scratch, and the Operation IR read-only browser policy.
  * Every WireTap hop rides a real `RequestBroker` over a stub outer-edge wire transport serving the `WIRE` table.
@@ -56,10 +56,10 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { redact, redactExactValues } from '../src/server/redact.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { scopedBrowserHref } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
@@ -432,7 +432,7 @@ describe('har-scratch-sink: container-readable modes', () => {
   })
 })
 
-describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
+describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
   test('visit/session persist per-visit HAR + DOM snapshot and return scratch paths and frame counts', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-har-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -440,7 +440,12 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
     const port = createBrowserPort({
       openBrowser: async () => ({
         browser: {
-          openLivePage: unexpectedHandleLivePage,
+          openLivePage: drivenLivePage(async ({ capture }) => {
+            assert.equal(capture.kind, 'scratch')
+            await driveWire(f => {
+              if (capture.kind === 'scratch') capture.onCapturedFrame(f)
+            })
+          }),
           visitPage: async (req: BrowserVisitRequest) => {
             seen.push(req)
             await driveWire(f => req.onCapturedFrame?.(f))
@@ -467,36 +472,35 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
     })
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
     const counters: string[] = []
-    const api = createProveBrowserApi({
-      browserPort: runtime,
-      emitCounter: name => counters.push(name),
-      onCapturedExchange: () => undefined,
-      allowedOrigins: [APP],
-      personas: ['owner'],
-      custody: testBrowserCustody(),
-      scratch: {
-        dir: join(root, 'browser'),
-        containerDir: '/kovo-scratch/browser',
+    const scratch = {
+      dir: join(root, 'browser'),
+      containerDir: '/kovo-scratch/browser',
+      shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+      bundles: openPageBundleArchive({
         shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
-        bundles: openPageBundleArchive({
-          shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
-          scrub: t => t,
-          onCounter: undefined,
-        }),
-      },
-    })
+        scrub: t => t,
+        onCounter: undefined,
+      }),
+      onCounter: (name: string) => void counters.push(name),
+    }
+    const options = { signal: undefined, requestGuard: UNGUARDED_REQUESTS, scratch }
 
-    const visited = await api.visit('owner', '/')
+    const visited = await runtime.visitPage('owner', `${APP}/`, options)
     assert.equal(visited.har?.frames, WIRE.length)
     assert.match(visited.har?.path ?? '', /^\/kovo-scratch\/browser\/v[0-9a-z]+\.jsonl$/)
     assert.equal(readJsonl(join(root, 'browser', basename(visited.har!.path))).length, WIRE.length)
 
-    const session = await api.session('owner', '/', [
-      { kind: 'navigate', url: '/settings' },
-      { kind: 'selectOption', selector: '#plan', value: 'pro' },
-      { kind: 'waitForXhr', urlPattern: '/api/me' },
-      { kind: 'domSnapshot' },
-    ])
+    const session = await runtime.runSession(
+      'owner',
+      `${APP}/`,
+      [
+        { kind: 'navigate', url: `${APP}/settings` },
+        { kind: 'selectOption', selector: '#plan', value: 'pro' },
+        { kind: 'waitForXhr', urlPattern: '/api/me' },
+        { kind: 'domSnapshot' },
+      ],
+      options,
+    )
     assert.deepEqual(seen[1]!.actions, [
       { type: 'navigate', url: `${APP}/settings` },
       { type: 'select_option', selector: '#plan', value: 'pro' },
@@ -509,46 +513,59 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
     assert.equal(html, '<html><body>[redacted:persona]</body></html>')
     assert.equal(session.har?.frames, WIRE.length)
     assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 2 * WIRE.length)
+    await visitLivePage(runtime, 'owner', `${APP}/`, { kind: 'scratch', scratch })
+    assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 3 * WIRE.length)
+    const files = readdirSync(join(root, 'browser')).filter(f => f.endsWith('.jsonl'))
+    const known = [visited, session].map(r => basename(r.har!.path))
+    const [livePage, ...rest] = files.filter(f => !known.includes(f))
+    assert.deepEqual(rest, [])
+    assert.equal(readJsonl(join(root, 'browser', livePage!)).length, WIRE.length)
     const onDisk = readdirSync(join(root, 'browser')).join('\n')
     assert.equal(
       onDisk.split('\n').length,
-      5,
-      'two visit JSONL files + their two meta.json sidecars + one DOM snapshot',
+      7,
+      'visit, session and live-page JSONL files + their three meta.json sidecars + one DOM snapshot',
     )
     for (const name of onDisk.split('\n')) {
       assert.equal(readFileSync(join(root, 'browser', name), 'utf8').includes(NEEDLE), false, name)
     }
 
-    await assert.rejects(
-      api.session('owner', '/', [{ kind: 'navigate', url: 'https://evil.example/x' }]),
+    // The one origin gate of a script navigation (`page.goto`), and the grant's own refusal behind it.
+    const offScope = 'https://evil.example/x'
+    const gate = { base: APP, allowed: new Set([APP]), emitCounter: () => undefined }
+    assert.throws(
+      () => scopedBrowserHref(offScope, gate, 'page.goto(url)'),
       (err: Error & { reasonCode?: string }) => err.reasonCode === 'browser_origin_denied',
     )
+    const visits = seen.length
+    await assert.rejects(runtime.visitPage('owner', offScope, options), /refused off-scope origin/)
+    assert.equal(seen.length, visits, 'the refused origin never opened a page')
   })
 
-  test('domSnapshot without a bound scratch dir fails closed before any lease opens', async () => {
-    let opened = 0
-    const api = createProveBrowserApi({
-      browserPort: {
-        visitPage: async () => {
-          opened += 1
-          throw new Error('unreachable')
+  test('a DOM snapshot without a bound scratch dir fails closed: its markup is never returned', async () => {
+    const port = createBrowserPort({
+      openBrowser: async () => ({
+        browser: {
+          openLivePage: drivenLivePage(async () => undefined),
+          visitPage: async () =>
+            ({
+              ...QUIESCED_VISIT_OUTCOME,
+              ...{ status: 200, finalUrl: `${APP}/`, title: 't', domSnippet: 'd' },
+              ...{ xhrRequests: [], consoleMessages: [], exchangeIds: [] },
+              actionResults: [{ type: 'dom_snapshot', ok: true, data: { html: '<p>x</p>' } }],
+            }) as unknown as BrowserVisitResult,
         },
-        runSession: async () => {
-          opened += 1
-          throw new Error('unreachable')
-        },
-      },
-      emitCounter: () => undefined,
-      onCapturedExchange: () => undefined,
-      allowedOrigins: [APP],
-      personas: ['owner'],
-      custody: testBrowserCustody(),
+        close: async () => undefined,
+      }),
     })
+    const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
     await assert.rejects(
-      api.session('owner', '/', [{ kind: 'domSnapshot' }]),
-      (err: Error & { reasonCode?: string }) => err.reasonCode === 'browser_scratch_unavailable',
+      runtime.runSession('owner', `${APP}/`, [{ kind: 'domSnapshot' }], {
+        signal: undefined,
+        requestGuard: UNGUARDED_REQUESTS,
+      }),
+      /domSnapshot requires a scratch dir/,
     )
-    assert.equal(opened, 0)
   })
 })
 

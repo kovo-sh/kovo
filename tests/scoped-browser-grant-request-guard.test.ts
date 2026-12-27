@@ -34,17 +34,14 @@ import type { BrowserRequestGuard } from '../src/server/boundary/browser/wire-ta
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  createProveBrowserApi,
-  type ProveBrowserPort,
-} from '../src/server/verify/coding-prove/prove-browser.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { LivePageWriteSeal } from '../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import {
-  unexpectedHandleLivePage,
-  unexpectedRuntimeLivePage,
-} from './helpers/live-page-test-fakes.ts'
+import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
@@ -143,15 +140,15 @@ describe('scoped browser request guard is a required seam member', () => {
     assert.ok(seen.every(r => r.quiesceOf === HOP_LEASE_ONLY))
   })
 
-  test('every script kovo.browser page opens with the guard of its own write seal', async () => {
+  test('a visit the host settles rides the guard of the write seal opened for it', async () => {
     const seen: ScopedBrowserVisitOptions[] = []
-    const port: ProveBrowserPort = {
-      openLivePage: unexpectedRuntimeLivePage,
-      visitPage: async (_p, url, opts) => (seen.push(opts), emptyVisit(url)),
-      runSession: async (_p, url, _steps, opts) => (seen.push(opts), emptyVisit(url)),
-    }
-    const seals: BrowserRequestGuard[] = []
-    const openWriteSeal = () => {
+    const port = scopedRenderSweepPort(
+      { visitPage: async (_p, url, opts) => (seen.push(opts), emptyVisit(url)) },
+      new AbortController().signal,
+      () => undefined,
+    )
+    const seals: LivePageWriteSeal['requestGuard'][] = []
+    for (let i = 0; i < 2; i++) {
       const requestGuard: LivePageWriteSeal['requestGuard'] = {
         kind: 'admitted',
         admit: async () => undefined,
@@ -159,21 +156,59 @@ describe('scoped browser request guard is a required seam member', () => {
         admitClientMessage: async () => undefined,
       }
       seals.push(requestGuard)
-      return { requestGuard, refused: () => null }
+      await port.visit({
+        ...{ persona: 'alice', url: `${APP}/`, timeoutMs: 1_000 },
+        attestationNonce: 'guard-seal-nonce-0123456789',
+        guard: { kind: 'write_seal', requestGuard },
+      })
     }
-    const api = createProveBrowserApi({
-      browserPort: port,
-      emitCounter: () => {},
-      onCapturedExchange: () => {},
-      allowedOrigins: [APP],
-      personas: ['alice'],
-      custody: { ...testBrowserCustody(), openWriteSeal },
-    })
-    await api.visit('alice', '/')
-    await api.session('alice', '/', [{ kind: 'click', selector: '#go' }])
     assert.equal(seen.length, 2)
-    assert.equal(seals.length, 2)
     assert.ok(seen.every((o, i) => o.requestGuard === seals[i]))
+  })
+
+  test('every script page opens with the guard of its own write seal, on every load and action', async () => {
+    const opened: BrowserRequestGuard[] = []
+    const loads: BrowserRequestGuard[] = []
+    const rendered = withRenderedLivePages({
+      visitPage: async (_p, url, opts) => (loads.push(opts.requestGuard), emptyVisit(url)),
+      runSession: async (_p, url, _steps, opts) => (loads.push(opts.requestGuard), emptyVisit(url)),
+    })
+    const port: ProveBrowserPort = {
+      ...rendered,
+      openLivePage: (persona, opts) => {
+        opened.push(opts.requestGuard)
+        return rendered.openLivePage(persona, opts)
+      },
+    }
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'browser-request-guard',
+      targetOrigin: APP,
+      personas: [
+        { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true, routingHeaders: {} },
+      ],
+      send: async () => ({ status: 200, headers: {}, body: '{}' }),
+      browserPort: {
+        kind: 'bound',
+        forRound: () => port,
+        crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+        crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
+      },
+    })
+    const out = await host.runExploreScript({
+      script: `for (let i = 0; i < 2; i++) {
+        const page = await kovo.user('alice').newPage()
+        await page.goto('/')
+        await page.locator('#go').click()
+      }`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.equal(opened.length, 2)
+    assert.ok(opened.every(g => g.kind === 'admitted'))
+    assert.notEqual(opened[0], opened[1], 'each page has its own seal')
+    const [first, second] = opened
+    assert.equal(loads.length, 4)
+    assert.ok(loads.every((g, i) => g === (i < 2 ? first : second)))
   })
 })
 

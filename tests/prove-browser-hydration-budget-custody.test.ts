@@ -1,12 +1,12 @@
 /**
- * Proof (P1 candidate 3, `budget-exhausted-as-refutation`): an armed `kovo.browser` probe visit whose isolated-visit
+ * Proof (P1 candidate 3, `budget-exhausted-as-refutation`): an armed probe visit whose isolated-visit
  * hydration ran out of budget (`quiescence.kind = 'budget_exhausted'`, requests still in flight) never observed the
  * page settle, so a missing binding call is NOT a refutation of the sink. The host must carry that outcome into the
  * recorded navigation so the `browser_exec` settlement can fail closed (inconclusive) instead of relaying the kernel's
  * `binding_not_invoked`, which `BROWSER_REJECT_CODES` lists as `refuted` (lead poisoned, retest reads "fixed").
  *
- * Drives the REAL scoped-browser grant projection (`bindScopedBrowserGrant`) into the REAL `createProveBrowserApi`
- * navigation recorder. Clean-twin positive: a quiesced probe visit records the same way and carries no budget flag.
+ * Drives the REAL scoped-browser grant projection (`bindScopedBrowserGrant`) into the REAL render-sweep port
+ * and the record the settlement judges. Clean-twin positive: a quiesced probe visit records the same way and carries no budget flag.
  *
  * Hermetic: in-memory browser port; no Chromium, no network, well under 5s.
  */
@@ -21,12 +21,13 @@ import type {
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { silentUnsettled } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
 import { BROWSER_REJECT_CODES } from '../src/server/verify/leads/reject-codes/browser.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { sweptNavigation } from './helpers/armed-navigation-record.ts'
 
 const APP = 'http://127.0.0.1:9'
+const PAGE = `${APP}/comments/c1`
 const NONCE = 'kovo-probe-nonce-0123456789abcdef0123456789abcdef'
 
 const grant = {
@@ -54,9 +55,13 @@ const QUIESCED: BrowserHydrationQuiescence = {
 function armedVisit(req: BrowserVisitRequest, quiescence: BrowserHydrationQuiescence) {
   return {
     status: 200,
-    finalUrl: `${APP}/comments/c1`,
+    finalUrl: PAGE,
     title: 'Comment',
     domSnippet: '<html><body><p>loading…</p></body></html>',
+    documentLoad: {
+      ...{ url: PAGE, finalUrl: PAGE, status: 200 },
+      hops: [{ url: PAGE, status: 200 }],
+    },
     xhrRequests: [],
     consoleMessages: [],
     attestation: {
@@ -90,25 +95,15 @@ async function recordProbe(quiescence: BrowserHydrationQuiescence) {
     }),
   })
   const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
-  // Near the round deadline: `roundBoundedTimeout` clips the visit budget to the remaining round time.
-  const custody = testBrowserCustody(1_000)
-  const api = createProveBrowserApi({
-    browserPort: runtime,
-    emitCounter: () => {},
-    onCapturedExchange: () => {},
-    allowedOrigins: [APP],
-    personas: ['alice'],
-    custody,
-  })
-  await api.visit('alice', '/comments/c1', { attestationNonce: NONCE, role: 'probe' })
-  assert.equal(custody.navigations.length, 1, 'the armed probe navigation is recorded')
-  const nav = custody.navigations[0]!
+  // Near the round deadline: the visit runs under the remaining round time only.
+  const target = { persona: 'alice', url: PAGE, nonce: NONCE, role: 'probe' } as const
+  const nav = await sweptNavigation(runtime, target, 1_000)
   assert.equal(nav.roleTag, 'probe')
   assert.equal(nav.callback, null, 'no binding call reached the host (kernel: binding_not_invoked)')
   return nav
 }
 
-describe('armed kovo.browser probe: hydration budget custody', () => {
+describe('armed probe visit: hydration budget custody', () => {
   test('premise: the kernel code an un-invoked binding relays is a refutation', () => {
     assert.equal(BROWSER_REJECT_CODES.refuted.binding_not_invoked, 'target_safe')
   })
@@ -120,10 +115,12 @@ describe('armed kovo.browser probe: hydration budget custody', () => {
       'recorded navigation drops hydration.quiescence = budget_exhausted: an unobserved page reads as ' +
         `binding_not_invoked (refuted). Recorded keys: ${Object.keys(nav).sort().join(', ')}`,
     )
+    assert.equal(silentUnsettled(nav), true, 'the settlement reads its silence as unobserved')
   })
 
   test('clean twin: a quiesced probe visit records with no budget-exhausted flag', async () => {
     const nav = await recordProbe(QUIESCED)
     assert.ok(!JSON.stringify(nav).includes('budget_exhausted'))
+    assert.equal(silentUnsettled(nav), false)
   })
 })

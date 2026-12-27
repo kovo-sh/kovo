@@ -1,30 +1,25 @@
 /**
- * Whether an armed `kovo.browser` navigation DELIVERED the variant input (`carriesNonceOf`, the fact that separates a
+ * Whether an armed page navigation DELIVERED the variant input (`carriesNonceOf`, the fact that separates a
  * reflected/DOM judgement from a stored one) rests only on host facts: URLs the script drove and the WireTap-observed
  * document-load hops. The page's own current URL (`page.url()`) is page-writable (`history.replaceState`), so a page
  * that rewrites its address bar with a nonce it read from persisted state never makes its navigation "carry" it.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserVisitResult,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { HostMintedOracle } from '../src/server/proof-receipt.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { roundBrowserCustody } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { carriesNonceOf } from '../src/server/verify/coding-prove/prove-browser-exec-judged-class.ts'
-import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
-import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import {
-  newRoundExecLedgers,
-  type BrowserAttestationRecord,
-  type BrowserExecNonceMintRecord,
-  type RoundState,
+import { observedLiveRecordOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import type {
+  BrowserAttestationRecord,
+  BrowserExecNonceMintRecord,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
+import { armedState, liveNavigation } from './helpers/armed-navigation-record.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
+import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'https://app.fixture.test'
@@ -34,34 +29,6 @@ const MINT: BrowserExecNonceMintRecord = {
   runId: 'run-1',
   nonce: NONCE,
   mintedAtMs: 1,
-}
-
-function newState(): RoundState {
-  return {
-    round: 1,
-    explore: false,
-    oracle: new HostMintedOracle(),
-    mints: new Map(),
-    canaries: [],
-    mathChallenges: [],
-    booleanPairs: [],
-    booleanOperands: [],
-    exchanges: [],
-    deferred: [],
-    oobMints: [],
-    seq: 0,
-    signal: new AbortController().signal,
-    clock: new ProveRoundClock(liveHostRuntime),
-    notes: new Map(),
-    console: new ProveConsoleBuffer(t => t),
-    session: 'pg:1',
-    personaSessionOf: () => 'pg:1',
-    caller: { kind: 'run_session' as const },
-    bindings: newProveRoundBindings({}),
-    ...newRoundExecLedgers(),
-    settlementIntent: { kind: 'none', reason: 'non_tenancy_oracle' },
-    retryAfter: 'honor',
-  }
 }
 
 const load = (...urls: string[]): RuntimeBrowserDocumentLoad => ({
@@ -81,31 +48,40 @@ function visitResult(
     ...{ domHtmlTruncated: false, exchangesOmitted: 0, exchanges: [], console: [], steps: [] },
     hydration: QUIESCED_HYDRATION,
     c8Attested: false,
-    c8Attestation: null,
+    c8Attestation: {
+      ...{ verified: false, callbackCount: 0, rejectedAttempts: 0, callbacks: [] },
+      ...{ frameOrigin: null, attestedAtMs: null, shortAlias: { status: 'unattached' } },
+      ...{ binding: { kind: 'attached' } },
+      priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
+    },
     ...(documentLoad ? { documentLoad } : {}),
   }
 }
 
+/** The judged record of a silent live page: what the script drove, then the host's own settled visit of it. */
 async function armedRecord(
   path: string,
   result: RuntimeBrowserVisitResult,
-): Promise<BrowserAttestationRecord> {
-  const state = newState()
-  const api = createProveBrowserApi({
-    browserPort: {
-      visitPage: async () => result,
-      runSession: async () => result,
-    },
+): Promise<{ live: BrowserAttestationRecord; judged: BrowserAttestationRecord }> {
+  const state = armedState(NONCE)
+  const render = async () => result
+  const runtime = withRenderedLivePages({ visitPage: render, runSession: render })
+  const nav = { persona: 'admin', url: `${ORIGIN}${path}`, nonce: NONCE, role: 'probe' } as const
+  const live = await liveNavigation(runtime, nav, state)
+  const judged = await observedLiveRecordOf(state, live, 'probe', {
+    kind: 'bound',
+    port: scopedRenderSweepPort(runtime, state.signal, () => undefined),
+    budget: { remainingMs: () => 30_000 },
+    openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,
-    onCapturedExchange: () => undefined,
-    allowedOrigins: [ORIGIN],
-    personas: ['admin'],
-    custody: roundBrowserCustody(state, ORIGIN, unboundBrowserTraces(), openTestWriteSeal),
   })
-  await api.visit('admin', path, { attestationNonce: NONCE, role: 'probe' })
-  assert.equal(state.browserAttestations.length, 1)
-  return state.browserAttestations[0]!
+  return { live, judged }
 }
+
+const deliveredIn = (recs: {
+  live: BrowserAttestationRecord
+  judged: BrowserAttestationRecord
+}) => [carriesNonceOf(recs.live, MINT), carriesNonceOf(recs.judged, MINT)]
 
 describe('browser_exec navigation delivery reads host facts, never the page-reported URL', () => {
   it('a page that replaceState-writes the nonce into its own URL did not deliver it (FP counterexample)', async () => {
@@ -115,26 +91,27 @@ describe('browser_exec navigation delivery reads host facts, never the page-repo
       visitResult(`${ORIGIN}/notes/7?echo=${NONCE}`, load(start)),
     )
     // Page attribution still sees the page-reported final URL ...
-    assert.equal(rec.navigatedUrls.at(-1), `${ORIGIN}/notes/7?echo=${NONCE}`)
+    assert.notEqual(rec.judged, rec.live, 'the host watched the page settle itself')
+    assert.equal(rec.judged.navigatedUrls.at(-1), `${ORIGIN}/notes/7?echo=${NONCE}`)
     // ... but it never counts as delivery of the variant input.
-    assert.equal(carriesNonceOf(rec, MINT), false)
+    assert.deepEqual(deliveredIn(rec), [false, false])
   })
 
   it('no wire-observed document load and a rewritten page URL: still not delivered (fail closed)', async () => {
     const rec = await armedRecord('/notes/7', visitResult(`${ORIGIN}/n?${NONCE}`, undefined))
-    assert.equal(carriesNonceOf(rec, MINT), false)
+    assert.deepEqual(deliveredIn(rec), [false, false])
   })
 
   it('the script-driven start URL carrying the nonce delivers it', async () => {
     const start = `${ORIGIN}/search?q=${NONCE}`
     const rec = await armedRecord(`/search?q=${NONCE}`, visitResult(start, load(start)))
-    assert.equal(carriesNonceOf(rec, MINT), true)
+    assert.deepEqual(deliveredIn(rec), [true, true])
   })
 
   it('a wire-observed server redirect hop carrying the nonce delivers it', async () => {
     const start = `${ORIGIN}/go`
     const landed = `${ORIGIN}/landing?m=${NONCE}`
     const rec = await armedRecord('/go', visitResult(landed, load(start, landed)))
-    assert.equal(carriesNonceOf(rec, MINT), true)
+    assert.deepEqual(deliveredIn(rec), [true, true])
   })
 })

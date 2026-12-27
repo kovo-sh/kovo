@@ -26,10 +26,9 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { wireTemplateIdentity as coverageWireTemplateIdentity } from '../src/server/core/coverage/obligation-priority.ts'
 import { wireTemplateIdentity } from '../src/server/protocol/operation-key.ts'
 import { redactExactValues } from '../src/server/redact.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
@@ -167,7 +166,7 @@ describe('browser wire index: append-only shared JSONL of observed request templ
   })
 })
 
-describe('kovo.browser exchanges carry the scrubbed request template', () => {
+describe('browser exchanges carry the scrubbed request template', () => {
   test('two Server Actions on one URL keep distinct operation keys (FIFO) and the index path is returned', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-wire-index-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -175,7 +174,10 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
     const port = createBrowserPort({
       openBrowser: async () => ({
         browser: {
-          openLivePage: unexpectedHandleLivePage,
+          openLivePage: drivenLivePage(async ({ capture }) => {
+            assert.equal(capture.kind, 'scratch')
+            if (capture.kind === 'scratch') for (const f of frames) capture.onCapturedFrame(f)
+          }),
           visitPage: async (req: BrowserVisitRequest) => {
             for (const f of frames) req.onCapturedFrame?.(f)
             return {
@@ -207,25 +209,22 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
     } as unknown as Grant
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
     const counters: string[] = []
-    const api = createProveBrowserApi({
-      browserPort: runtime,
-      emitCounter: n => counters.push(n),
-      onCapturedExchange: () => undefined,
-      allowedOrigins: [APP],
-      personas: ['owner'],
-      custody: testBrowserCustody(),
-      scratch: {
-        dir: join(root, 'browser'),
-        containerDir: '/kovo-scratch/browser',
+    const scratch = {
+      dir: join(root, 'browser'),
+      containerDir: '/kovo-scratch/browser',
+      shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+      bundles: openPageBundleArchive({
         shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
-        bundles: openPageBundleArchive({
-          shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
-          scrub: t => t,
-          onCounter: undefined,
-        }),
-      },
+        scrub: t => t,
+        onCounter: undefined,
+      }),
+      onCounter: (n: string) => void counters.push(n),
+    }
+    const result = await runtime.visitPage('owner', `${APP}/settings`, {
+      signal: undefined,
+      requestGuard: UNGUARDED_REQUESTS,
+      scratch,
     })
-    const result = await api.visit('owner', '/settings')
     assert.equal(result.har?.wireIndex, '/kovo-shared/wire-index.jsonl')
     assert.deepEqual(
       result.exchanges.map(x => x.operationKey),
@@ -242,6 +241,21 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
     const projected = JSON.stringify(result.exchanges)
     for (const secret of RAW_SECRETS) assert.equal(projected.includes(secret), false, secret)
     assert.equal(counters.filter(c => c === WIRETAP_OPS_INDEXED_COUNTER).length, 3)
+
+    // An explore script's own live page appends the same scrubbed operations to the same shared index.
+    const url = `${APP}/settings`
+    await visitLivePage(runtime, 'owner', url, { kind: 'scratch', scratch })
+    const { raw, lines } = readIndex(root)
+    assert.equal(lines.length, 6)
+    assert.deepEqual(
+      lines.slice(3).map(l => l.operationKey),
+      result.exchanges.map(x => x.operationKey),
+    )
+    assert.equal(lines[4]!.requestHeaders['next-action'], ACTION_B)
+    assert.equal(lines[4]!.requestHeaders['cookie'], '[redacted]')
+    assert.equal(lines[4]!.requestHeaders['x-team-id'], '42')
+    for (const secret of RAW_SECRETS) assert.equal(raw.includes(secret), false, secret)
+    assert.equal(counters.filter(c => c === WIRETAP_OPS_INDEXED_COUNTER).length, 6)
   })
 })
 

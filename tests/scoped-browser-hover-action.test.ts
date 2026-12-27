@@ -1,6 +1,6 @@
 /**
- * `kovo.browser.session` pointer `hover` step, end to end through the shared browser spine: the sandbox step validator
- * admits `{ kind: 'hover', selector }` (and fails closed without a selector), the grant maps it to the interactive
+ * Pointer hover, end to end through the shared browser spine: a script's `page.locator(selector).hover()` reaches the
+ * live page (and fails closed without a selector), the grant maps an isolated session's `hover` step to the interactive
  * `hover` action and echoes the camelCase kind, the safe-selector screen covers it, the executor drives Playwright's
  * `hover(selector, { timeout })` with the same `min(5s, remaining)` bound as `click` (an in-page pointer/mouse event
  * fallback when the page shim lacks it), and the rendered SDK `.d.ts` advertises it.
@@ -21,22 +21,14 @@ import type {
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { validateVisitActions } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
 import { BrokerDenied, type Grant } from '../src/server/boundary/transport/broker.ts'
-import type {
-  RuntimeBrowserStep,
-  RuntimeBrowserVisitResult,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
-import {
-  createProveBrowserApi,
-  type ProveBrowserPort,
-} from '../src/server/verify/coding-prove/prove-browser.ts'
-import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import {
-  unexpectedHandleLivePage,
-  unexpectedRuntimeLivePage,
-} from './helpers/live-page-test-fakes.ts'
+import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'http://127.0.0.1:9'
@@ -66,47 +58,61 @@ function emptyVisit(url: string): RuntimeBrowserVisitResult {
   }
 }
 
-describe('kovo.browser.session hover step validation', () => {
-  function sandboxApi() {
-    const sessions: RuntimeBrowserStep[][] = []
+describe('page.locator(selector).hover()', () => {
+  /** One script on the real prove host; every locator the page built and hovered lands in `hovers`. */
+  async function runScript(script: string) {
+    const hovers: string[] = []
+    const visit = async (_persona: string, url: string) => emptyVisit(url)
+    const rendered = withRenderedLivePages({ visitPage: visit, runSession: visit })
     const port: ProveBrowserPort = {
-      openLivePage: unexpectedRuntimeLivePage,
-      visitPage: async (_p, url) => emptyVisit(url),
-      runSession: async (_p, url, steps) => {
-        sessions.push([...steps])
-        return emptyVisit(url)
+      ...rendered,
+      openLivePage: async (persona, opts) => {
+        const page = await rendered.openLivePage(persona, opts)
+        const locator: typeof page.locator = selector => ({
+          ...page.locator(selector),
+          hover: async () => void hovers.push(selector),
+        })
+        return { ...page, locator }
       },
     }
-    const api = createProveBrowserApi({
-      browserPort: port,
-      emitCounter: () => {},
-      onCapturedExchange: () => {},
-      allowedOrigins: [APP],
-      personas: ['alice'],
-      custody: testBrowserCustody(),
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'browser-hover',
+      targetOrigin: APP,
+      personas: [
+        { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true, routingHeaders: {} },
+      ],
+      send: async () => ({ status: 200, headers: {}, body: '{}' }),
+      browserPort: {
+        kind: 'bound',
+        forRound: () => port,
+        crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+        crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
+      },
     })
-    return { api, sessions }
+    const out = await host.runExploreScript({
+      script: `const page = await kovo.user('alice').newPage(); await page.goto('/'); ${script}`,
+    })
+    return { out, hovers }
   }
 
-  test('a hover step with a selector reaches the runtime port unchanged', async () => {
-    const { api, sessions } = sandboxApi()
-    await api.session('alice', '/', [{ kind: 'hover', selector: '.tooltip-anchor' }])
-    assert.deepEqual(sessions, [[{ kind: 'hover', selector: '.tooltip-anchor' }]])
+  test('a hover with a selector reaches the live page unchanged', async () => {
+    const { out, hovers } = await runScript("await page.locator('.tooltip-anchor').hover()")
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(hovers, ['.tooltip-anchor'])
   })
 
-  test('a hover step without a selector fails closed before any lease opens', async () => {
-    const { api, sessions } = sandboxApi()
-    await assert.rejects(
-      api.session('alice', '/', [{ kind: 'hover' } as unknown as RuntimeBrowserStep]),
-      (e: unknown) =>
-        e instanceof ProveSandboxApiMisuseError &&
-        /selector must be a non-empty string for hover/.test(e.message),
-    )
-    assert.equal(sessions.length, 0)
+  test('a hover without a selector fails closed before the page acts', async () => {
+    for (const selector of ['', 'null', '42']) {
+      const { out, hovers } = await runScript(`await page.locator(${selector}).hover()`)
+      assert.equal(out.ok, false, selector)
+      assert.equal(out.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(out.error))
+      assert.deepEqual(hovers, [])
+    }
   })
 
-  test('the rendered SDK .d.ts advertises the hover step kind', () => {
-    assert.ok(renderKovoSdkDts().includes("{ kind: 'click' | 'hover'; selector: string"))
+  test('the rendered SDK .d.ts advertises locator.hover()', () => {
+    assert.match(renderKovoSdkDts(), /\bhover\(options\?: [^)]*\): Promise<void>/)
   })
 })
 

@@ -4,11 +4,10 @@
  *     be the target origin from a frame of the probe page (a sandboxed iframe / `CSP: sandbox` document runs in an
  *     opaque origin), no callback tuple may be omitted, the clean twin's WireTap document must be a 2xx of that page,
  *     and a stored write confirms only from a declared `low` or wire-attested credential-free `anon` writer;
- *   - host plumbing: `kovo.browser` records EVERY callback tuple and the visit's document load on the round record;
+ *   - host plumbing: an armed page records EVERY callback tuple and the visit's document load on the round record;
  *   - the REAL `CodingProveHost` settles an admin-authored stored render as `xss_stored_privileged_writer` (0 FP)
  *     while the same render planted by a declared member keeps confirming.
  */
-import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
@@ -18,15 +17,13 @@ import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  createProveBrowserApi,
-  type ProveBrowserNavigation,
-  type ProveBrowserPort,
-} from '../src/server/verify/coding-prove/prove-browser.ts'
+import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { judgeLegacyBrowserPin as evaluateBrowserExec } from './helpers/browser-exec-legacy-pin.ts'
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { liveNavigation, sweptNavigation } from './helpers/armed-navigation-record.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { attestedLivePages } from './helpers/attested-live-page.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
@@ -114,9 +111,8 @@ describe('browser_exec executing context + writer privilege pins (@kernel)', () 
   })
 })
 
-describe('kovo.browser records every callback tuple and the document load', () => {
+describe('an armed page records every callback tuple and the document load', () => {
   it('keeps both tuples (not just the first) and the WireTap document on the round record', async () => {
-    const recorded: ProveBrowserNavigation[] = []
     const url = `${ORIGIN}/docs/42`
     const callbacks: RuntimeBrowserAttestedCallback[] = [
       { frameUrl: url, runtimeOrigin: ORIGIN, attestedAtMs: 1, channel: 'isolated_binding' },
@@ -145,33 +141,24 @@ describe('kovo.browser records every callback tuple and the document load', () =
       },
       documentLoad,
     }
-    const api = createProveBrowserApi({
-      browserPort: {
-        visitPage: async () => result,
-        runSession: async () => result,
-      },
-      emitCounter: () => undefined,
-      onCapturedExchange: () => undefined,
-      allowedOrigins: [ORIGIN],
-      personas: ['bob'],
-      custody: {
-        resolveUrl: h => h,
-        resolveText: t => t,
-        exchangeCount: () => 0,
-        remainingRoundMs: () => null,
-        openWriteSeal: openTestWriteSeal,
-        recordNavigation: nav => void recorded.push(nav),
-      },
-    })
-    await api.visit('bob', '/docs/42', {
-      attestationNonce: 'k5ArmedNonce_7fQ2xLm9Rk4',
+    const render = async () => result
+    const runtime = withRenderedLivePages({ visitPage: render, runSession: render })
+    const nav = {
+      persona: 'bob',
+      url,
+      nonce: 'k5ArmedNonce_7fQ2xLm9Rk4',
       role: 'probe',
-    })
-    assert.equal(recorded.length, 1)
-    assert.deepEqual(recorded[0]!.callbacks, callbacks)
-    assert.equal(recorded[0]!.callbackCount, 3)
-    assert.deepEqual(recorded[0]!.documentLoad, documentLoad)
-    assert.deepEqual(recorded[0]!.callback, { frameOrigin: ORIGIN, attestedAtMs: 1, frameUrl: url })
+    } as const
+    // The script's own live page and the host's isolated visit keep the same facts.
+    for (const recorded of [
+      await liveNavigation(runtime, nav),
+      await sweptNavigation(runtime, nav),
+    ]) {
+      assert.deepEqual(recorded.callbacks, callbacks)
+      assert.equal(recorded.callbackCount, 3)
+      assert.deepEqual(recorded.documentLoad, documentLoad)
+      assert.deepEqual(recorded.callback, { frameOrigin: ORIGIN, attestedAtMs: 1, frameUrl: url })
+    }
   })
 })
 

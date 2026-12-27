@@ -1,6 +1,6 @@
 /**
  * Prove-sandbox custody at the script boundary: script-forged `__KOVO_MINT_*__` placeholders never reach the wire
- * (`user.fetch` and `kovo.browser`), a broker refusal of a browser drive names its denial reason and origin, and a
+ * (`user.fetch` and a live page), a broker refusal of a page load or action ends the script naming itself, and a
  * minted plaintext reflected in a custom-named `Set-Cookie` stays scrubbed from every script-facing view.
  *
  * Defensive QA only: in-process fake transports and a fake browser port, benign fixture canaries.
@@ -11,14 +11,12 @@ import { describe, it } from 'node:test'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import {
   assertNoForgedMintHandle,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -111,80 +109,73 @@ describe('unminted __KOVO_MINT_ placeholders fail closed', () => {
   })
 })
 
-function fakeBrowser(fail: () => never): {
-  port: ScopedBrowserRuntime
-  calls: string[]
-} {
+/** One explore script over a live page whose every load and action ends in `fail`. */
+async function pageRound(fail: () => never, script: string) {
   const calls: string[] = []
-  const port: ScopedBrowserRuntime = {
-    openLivePage: unexpectedRuntimeLivePage,
-    visitPage: async url => (calls.push(url), fail()),
-    runSession: async url => (calls.push(url), fail()),
-  }
-  return { port, calls }
-}
-
-function browserApi(port: ScopedBrowserRuntime, counters: Map<string, number>) {
-  return createProveBrowserApi({
-    browserPort: port,
-    emitCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-    onCapturedExchange: () => {},
-    allowedOrigins: [ORIGIN],
-    personas: ['alice'],
-    custody: testBrowserCustody(),
+  const port: ScopedBrowserRuntime = withRenderedLivePages({
+    visitPage: async (_persona, url) => (calls.push(url), fail()),
+    runSession: async (_persona, url) => (calls.push(url), fail()),
   })
+  const host = createCodingProveHost({
+    ...proveHostTestPorts(),
+    runId: 'browser-refusals',
+    targetOrigin: ORIGIN,
+    personas: attestedPersonas([...PERSONAS]),
+    send: async () => ({ status: 200, headers: {}, body: '{}' }),
+    browserPort: {
+      kind: 'bound',
+      forRound: () => port,
+      crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+      crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
+    },
+  })
+  const out = await host.runExploreScript({
+    script: `const page = await kovo.user('alice').newPage(); ${script}`,
+  })
+  assert.equal(out.ok, false, JSON.stringify(out))
+  return { error: out.error, calls }
 }
 
-describe('kovo.browser broker.denied carries reason + origin', () => {
-  it('an admission denial names its reasonCode and the refused origin', async () => {
-    const counters = new Map<string, number>()
-    const { port } = fakeBrowser(() => {
+describe('a broker refusal of a live page reaches the script as itself', () => {
+  it('an admission denial of a page load names the denial', async () => {
+    const { error, calls } = await pageRound(() => {
       throw new BrokerDenied('Invalid browser visit path.', 'malformed_path')
-    })
-    await assert.rejects(browserApi(port, counters).visit('alice', '/a'), (err: unknown) => {
-      assert.ok(err instanceof ProveSandboxApiMisuseError)
-      assert.equal(err.reasonCode, 'sandbox_api_misuse')
-      assert.match(
-        err.message,
-        /^broker\.denied reason=malformed_path origin=http:\/\/127\.0\.0\.1:9: Invalid/,
-      )
-      assert.match(err.message, /kovo\.browser\.visit\(/, 'visit usage')
-      return true
-    })
-    assert.equal(counters.get('coding_prove.browser.broker_denied'), 1)
+    }, "await page.goto('/a')")
+    assert.equal(error?.name, 'BrokerDenied')
+    assert.equal(error?.message, 'Invalid browser visit path.')
+    assert.deepEqual(calls, [`${ORIGIN}/a`])
   })
 
-  it('a broker-local session refusal falls back to reason=broker_denied with session usage', async () => {
-    const { port } = fakeBrowser(() => {
+  it('a refused page action names the denial', async () => {
+    const { error } = await pageRound(() => {
       throw new BrokerDenied('Browser selector must be a safe CSS selector.')
-    })
-    await assert.rejects(
-      browserApi(port, new Map()).session('alice', '/a', [{ kind: 'click', selector: '#go' }]),
-      /broker\.denied reason=broker_denied origin=http:\/\/127\.0\.0\.1:9: .*kovo\.browser\.session\(/,
-    )
+    }, "await page.locator('#go').click()")
+    assert.equal(error?.name, 'BrokerDenied')
+    assert.equal(error?.message, 'Browser selector must be a safe CSS selector.')
   })
 
   it('non-broker errors pass through untouched', async () => {
-    const boom = new Error('page crashed')
-    const counters = new Map<string, number>()
-    const { port } = fakeBrowser(() => {
-      throw boom
-    })
-    await assert.rejects(browserApi(port, counters).visit('alice', '/a'), e => e === boom)
-    assert.equal(counters.get('coding_prove.browser.broker_denied'), undefined)
+    const { error } = await pageRound(() => {
+      throw new Error('page crashed')
+    }, "await page.goto('/a')")
+    assert.equal(error?.name, 'Error')
+    assert.equal(error?.message, 'page crashed')
+    assert.equal(error?.reasonCode, undefined)
   })
 
-  it('forged handles in a browser url or typed value are refused before the port runs', async () => {
-    const { port, calls } = fakeBrowser(() => {
-      throw new Error('unreachable')
-    })
-    const api = browserApi(port, new Map())
-    await assert.rejects(api.visit('alice', '/a?x=__KOVO_MINT_x__'), ProveSandboxApiMisuseError)
-    await assert.rejects(
-      api.session('alice', '/a', [{ kind: 'fill', selector: '#q', value: '__KOVO_MINT_victim__' }]),
-      ProveSandboxApiMisuseError,
-    )
-    assert.deepEqual(calls, [])
+  it('forged handles in a page url or typed value are refused before the port runs', async () => {
+    for (const [script, forged] of [
+      ["await page.goto('/a?x=__KOVO_MINT_x__')", '__KOVO_MINT_x__'],
+      ["await page.locator('#q').fill('__KOVO_MINT_victim__')", '__KOVO_MINT_victim__'],
+    ] as const) {
+      const { error, calls } = await pageRound(() => {
+        throw new Error('unreachable')
+      }, script)
+      assert.equal(error?.name, 'ProveSandboxApiMisuseError')
+      assert.equal(error?.reasonCode, 'sandbox_api_misuse')
+      assert.ok(error?.message.includes(`"${forged}"`), error?.message)
+      assert.deepEqual(calls, [])
+    }
   })
 })
 
