@@ -14,7 +14,7 @@ import type {
   BrokerWebsocketResult,
 } from '../src/server/boundary/transport/broker-ws.ts'
 import { hasReflectionInRequest } from '../src/server/kernel/fact-graph/predicates.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'

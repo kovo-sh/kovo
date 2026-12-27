@@ -15,7 +15,7 @@ import type {
 import {
   canaryEntityIds,
   innermostCanaryObjectId,
-} from '../src/server/kernel/oracles/tenancy-context-swap.ts'
+} from '../src/server/kernel/support/canary-object-custody.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_5c1e9a7d3b2f4e6a8c0d1b3f5a7e9c2d'

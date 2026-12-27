@@ -23,7 +23,7 @@ import { decodeRecordedBody, renderRecordedBody } from '../src/server/core/http/
 import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   bodyPresence,
   observedBodyText,
@@ -31,7 +31,7 @@ import {
 } from '../src/server/kernel/support/body-presence.ts'
 import { binaryUploadPlants } from '../src/server/kernel/support/missing-authentication-binary-upload.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { requestCarries } from '../src/server/kernel/support/object-binding-types.ts'
+import { requestCarries } from '../src/server/kernel/support/object-reject-codes.ts'
 import { exchangeMentions } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import type {
   TenancyCanaryExchange,

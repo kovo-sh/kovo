@@ -19,7 +19,7 @@ import {
 } from '../scripts/lib/path-aliases.ts'
 import type { Finding } from '../src/domain.ts'
 import { mintVerificationLead, type LeadRejectClass, type VerificationLead } from '../src/lead.ts'
-import type { ObjectBindingRejectCode } from '../src/server/kernel/support/object-binding-types.ts'
+import type { ObjectBindingRejectCode } from '../src/server/kernel/support/object-reject-codes.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,

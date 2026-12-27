@@ -72,18 +72,6 @@ function readbackOwnerOf(
   return setup?.actorPersona ?? null
 }
 
-/**
- * Which exchanges fill a settlement's owner `afterRead` and `probe` slots: the ones the round recorded ({@link
- * selectOwnerReadbacks}, the tagged probe), or the host's jar-ablation replay of one (`prove-jar-snapshot-replay.ts`:
- * `jar_replayed` the owner `afterRead`, `probe_jar_replayed` a peer read's probe), whose original stays on the transcript.
- */
-export type SettledAfterRead =
-  | { readonly kind: 'recorded' }
-  | { readonly kind: 'jar_replayed'; readonly exchange: RecordedProveExchange }
-  | { readonly kind: 'probe_jar_replayed'; readonly exchange: RecordedProveExchange }
-
-export const RECORDED_AFTER_READ: SettledAfterRead = Object.freeze({ kind: 'recorded' })
-
 /** The tenancy settlement modes these hints serve (`secondary_fk_write` settles through its own planner). */
 export type TenancyHintMode = 'read' | 'write' | 'delete'
 

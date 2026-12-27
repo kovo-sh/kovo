@@ -10,12 +10,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateBoundaryWitness } from '../src/server/kernel/oracles/boundary-witness.ts'
+import { evaluateBoundaryWitness } from '../src/server/kernel/support/boundary-witness.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryMode,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { ActorIdentity, ImpactStep } from '../src/server/oracle-invariants.ts'
 import {

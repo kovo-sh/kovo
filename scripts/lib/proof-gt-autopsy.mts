@@ -2,27 +2,15 @@
  * TIER1-PROOF-CEILING M0: the per-capsule half of `scripts/proof-gt-replay.mts --autopsy-subbuckets`. Pure and
  * read-only over ONE recorded snapshot, inside the replay process that already holds it (never the parent). It reports
  * which proof ingredients the capsule recorded; it decides nothing and never feeds a verdict or the 0-FP gate.
- *
- * The PRG verdict and the witness tokens come from the kernel's own exports (`prgNodeBinding`, `prgClaimOf`), because
- * the live reject reason (`victim_object_binding_missing`) erases the PRG refusal. The leg is replayed STANDALONE: an
- * earlier kernel gate may have rejected first, so read `prg` beside the case's `rejectReason`. Rows carry states,
- * counts, closed kernel codes and the kernel's own reason text, never a canary, id, header or body.
+ * Rows carry states, counts, closed kernel codes and the kernel's own reason text, never a canary, id, header or body.
  */
-import type { TenancyCanaryInput } from '../../src/server/kernel/index.ts'
-import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { isDenied, isSuccess } from '../../src/server/kernel/invariants/oracle-invariants-1.ts'
-import * as prgSeal from '../../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
 import type {
   BindingLedgerRefusalCode,
   BindingObservation,
 } from '../../src/server/kernel/support/binding-ledger-types.ts'
-import { prgNodeBinding } from '../../src/server/kernel/support/tenancy-prg-node-binding.ts'
-import { prgClaimOf, runPool } from '../../src/server/kernel/support/tenancy-sealed-run.ts'
 import {
-  hydrateTenancyCanaryInput,
   type KernelInputSnapshotV1,
-  kernelFamilyOf,
   type KisFact,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 
@@ -39,22 +27,6 @@ export type LedgerSpanState =
       readonly count: number
       readonly codes: readonly BindingLedgerRefusalCode[]
     }
-
-export type PrgAutopsy =
-  /** Not a tenancy read / write / delete claim. */
-  | { readonly state: 'not_applicable' }
-  /** The capsule records no anchor or mint exchange to start the leg from. */
-  | { readonly state: 'mint_unrecorded' }
-  | { readonly state: 'not_prg' }
-  | { readonly state: 'unsealed' }
-  | { readonly state: 'write_unlanded' }
-  | { readonly state: 'bound'; readonly arm: string }
-  | { readonly state: 'refused'; readonly detail: string }
-
-export type WitnessCanaryState =
-  | { readonly state: 'not_applicable' }
-  | { readonly state: 'absent' }
-  | { readonly state: 'present'; readonly count: number }
 
 /** `static`: declared off the wire (source or schema); `wire`: re-derived by the kernel from recorded exchanges. */
 export type PremiseState =
@@ -90,8 +62,6 @@ export interface SubbucketAutopsy {
   readonly planted_row_custody: LedgerSpanState
   readonly db_create_span: LedgerSpanState
   readonly bracket_span: LedgerSpanState
-  readonly witnessCanaries: WitnessCanaryState
-  readonly prg: PrgAutopsy
   readonly policyPremise: PremiseState
   readonly rbac: RbacAutopsy
   /** The kernel's own verdict text (`null`: confirmed or unreplayable). */
@@ -121,63 +91,6 @@ function ledgerSpan(s: KernelInputSnapshotV1, kind: BindingObservation['kind']):
   const codes = ledger.refusals.filter(r => r.claim.kind === kind).map(r => r.code)
   if (count > 0) return { state: 'sealed', count, codes }
   return codes.length > 0 ? { state: 'refused', codes } : { state: 'not_claimed' }
-}
-
-/** The modes with a PRG claim (`prgClaimOf`); `secondary_fk_write` and `derived_copy` bind on their own legs. */
-const PRG_MODES: ReadonlySet<string> = new Set<TenancyCanaryInput['mode']>([
-  'read',
-  'write',
-  'delete',
-])
-
-/** The victim mint's fact key, selected as the oracle's admission does (`tenancy-canary-admission.ts`). */
-function mintKeyOf(input: TenancyCanaryInput): string | null {
-  const anchor = input.mode === 'read' ? input.victimSetupExchange : input.beforeReadExchange
-  if (anchor === undefined) return null
-  if (input.mode === 'read') return oracleFactId(anchor)
-  const mint = input.hostMintLedger.find(
-    m => m.canary === input.victimCanary && m.purpose === 'victim_seed',
-  )
-  const id = mint?.mintedInExchangeId ?? null
-  const minted =
-    id === null
-      ? undefined
-      : [...runPool(input), ...(input.transcript ?? [])].find(x => x.exchangeId === id)
-  return minted === undefined ? null : oracleFactId(minted)
-}
-
-function prgAutopsy(input: TenancyCanaryInput): PrgAutopsy {
-  const mintKey = mintKeyOf(input)
-  if (mintKey === null) return { state: 'mint_unrecorded' }
-  const graph = buildOracleFactGraph([...runPool(input), ...(input.transcript ?? [])])
-  const b = prgNodeBinding(graph, input, mintKey, prgSeal)
-  switch (b.kind) {
-    case 'not_prg':
-    case 'unsealed':
-    case 'write_unlanded':
-      return { state: b.kind }
-    case 'bound':
-      return { state: 'bound', arm: b.arm }
-    case 'refused':
-      return { state: 'refused', detail: b.detail }
-    default: {
-      const never: never = b
-      throw new Error(`unknown PRG binding ${JSON.stringify(never)}`)
-    }
-  }
-}
-
-function tenancyAutopsy(
-  s: KernelInputSnapshotV1,
-): Pick<SubbucketAutopsy, 'prg' | 'witnessCanaries'> {
-  const input = kernelFamilyOf(s.oracle) === 'tenancy_canary' ? hydrateTenancyCanaryInput(s) : null
-  if (input === null || !PRG_MODES.has(input.mode))
-    return { prg: { state: 'not_applicable' }, witnessCanaries: { state: 'not_applicable' } }
-  const count = prgClaimOf(input, () => null).witnessCanaries.length
-  return {
-    prg: prgAutopsy(input),
-    witnessCanaries: count === 0 ? { state: 'absent' } : { state: 'present', count },
-  }
 }
 
 const requestKey = (f: KisFact): string =>
@@ -252,7 +165,6 @@ export function autopsySnapshot(
     planted_row_custody: ledgerSpan(s, 'planted_row_custody'),
     db_create_span: ledgerSpan(s, 'db_create_span'),
     bracket_span: ledgerSpan(s, 'bracket_span'),
-    ...tenancyAutopsy(s),
     policyPremise: premiseState(s),
     rbac: rbacAutopsy(s),
     kernelReason,

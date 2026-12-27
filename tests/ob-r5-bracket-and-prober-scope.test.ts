@@ -31,8 +31,8 @@ import {
   selectBoundObjectLeg,
 } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
-import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-reject-codes.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'

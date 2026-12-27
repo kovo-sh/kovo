@@ -174,11 +174,9 @@ export function roundSettlementIntentOf(
 }
 
 /**
- * Residual Heuristic (Debt): host copy of the tenancy kernel's REST parent derivation (`tenancy-canary.ts`, the
- * caller-baseline `restParentPath`): the probe's decoded `pathTemplate` minus its last segment, only when that last
- * segment is an id placeholder (`{id}` / `:id`) and at least two segments remain; else `null` (the kernel accepts no
+ * Residual Heuristic (Debt): the host's REST parent derivation (the caller-baseline read's parent route): the probe's decoded `pathTemplate` minus its last segment, only when that last
+ * segment is an id placeholder (`{id}` / `:id`) and at least two segments remain; else `null` (no
  * parent read). Pinned by the host/decoder parity test in `tests/coding-prove-preprobe-and-multipart.test.ts`.
- * Deletion trigger: the kernel exports its parent derivation, or returns it in a typed rejection (future R3-05).
  */
 export function restParentOf(pathTemplate: string): string | null {
   const segs = pathTemplate.split('/').filter(Boolean)

@@ -13,8 +13,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph, scalarPk } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { wireDeniedVisibilityPairs } from '../src/server/kernel/oracles/tenancy-visibility-wire-control.ts'
+import {
+  buildOracleFactGraph,
+  scalarPk,
+} from '../src/server/kernel/support/share-grant-visibility.ts'
+import { wireDeniedVisibilityPairs } from '../src/server/kernel/support/anchor-wire-control.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 
 const CANARY = 'kovo_tc_8e2b5f1a9c4d7e0b3a6f2c9d1e8b5a47'

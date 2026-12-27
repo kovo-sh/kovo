@@ -14,7 +14,7 @@ import {
 import { isRec, patchExchanges, type FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { isShareOrGrantFact } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { isShareOrGrantFact } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 

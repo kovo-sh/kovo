@@ -26,7 +26,7 @@ import {
 import {
   conservationWitness,
   evaluateBoundaryWitness,
-} from '../src/server/kernel/oracles/boundary-witness.ts'
+} from '../src/server/kernel/support/boundary-witness.ts'
 import {
   evaluateEconomicConservation,
   type EconomicConservationInput,
@@ -38,7 +38,7 @@ import {
 } from '../src/server/kernel/oracles/flow-canary.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import {

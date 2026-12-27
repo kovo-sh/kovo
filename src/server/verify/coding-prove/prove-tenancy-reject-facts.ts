@@ -17,25 +17,20 @@
  * `tenancySettledResult` also relays the kernel's typed `subReason` and the probe's observability, so an absence the
  * kernel never observed settles as a registered inconclusive host gap, never as the refuted code it rides on.
  */
-import { tenancySetupGapOf, type TenancySetupGap } from '../leads/reject-codes/tenancy.ts'
 import type { KernelCitations } from '../../kernel/primitives/index.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../../kernel/support/share-grant-visibility.ts'
 import { isRefusedExchange } from '../../kernel/support/canonical-refusal.ts'
-import { isIdSegment } from '../../kernel/oracles/tenancy-created-id-html-read.ts'
+import { isIdSegment } from '../../kernel/support/id-segment.ts'
 import { isAnonExchange, normStr } from '../../kernel/support/tenant-identity.ts'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
-import { strictDenialRedirect } from '../../kernel/support/object-binding-minted-int-legs.ts'
-import { headerCI } from '../../core/http/header-read.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
 import { anchorRootIdsOf, ownerLineageAfter } from './prove-object-binding-facts.ts'
-import { createdLocationDocument, mintedLocationSegmentsOf } from './prove-redirect-create.ts'
+import { createdLocationDocument } from './prove-redirect-create.ts'
 import { withSettledProbe } from './prove-receipt-probe.ts'
 import type {
   RoundRejectFacts,
@@ -44,22 +39,15 @@ import type {
 } from './prove-reject-facts-types.ts'
 import { citedIdsOf } from './prove-rejection-facts.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import {
-  isHttp2xx,
-  isTenantAttributedActor,
-  pathSegmentsOf,
-  requestScalarLeaves,
-  requestTargetsOf,
-  smallIntIdValues,
-} from './prove-request-targets.ts'
+import { isTenantAttributedActor, pathSegmentsOf } from './prove-request-targets.ts'
 import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 import { tenancyVerdictResult, type RoundExecutionResult } from './prove-round-state.ts'
+import type { TenancyStandingCode } from './prove-tenancy-standing.ts'
 
 type GrantVetoFacts = Extract<RoundRejectFacts, { kind: 'grant_veto' }>
 type ObjectBindingGapFacts = Extract<RoundRejectFacts, { kind: 'object_binding_gap' }>
 type PublicVetoFacts = Extract<RoundRejectFacts, { kind: 'public_veto' }>
 type SeedCustodyFacts = Extract<RoundRejectFacts, { kind: 'seed_custody_fact' }>
-type DeniedReadPairGapFacts = Extract<RoundRejectFacts, { kind: 'denied_read_pair_gap' }>
 
 /** The cited grant's principal as the kernel read it (round hop: its own stamps; run-wide: the fact-log actor). */
 interface GrantPrincipal {
@@ -167,155 +155,6 @@ function objectBindingGapFactsOf(
   }
 }
 
-/** The kernel codes an unbound small-int owner id rides on (the `denied_read_pair_gap` witness's scope). */
-type UnboundOwnerIdCode = DeniedReadPairGapFacts['rejectedBy']
-
-/** One host-recorded request path (a query, if any, is ignored). */
-type RecordedPath = Pick<RecordedProveExchange, 'path'>
-
-const isRead = (e: RecordedProveExchange): boolean => isReplaySafeReadMethod(e.method)
-const pathOf = (e: RecordedPath): string[] => pathSegmentsOf(e.path.split('?')[0] ?? '')
-
-/** A created `Location`'s resolved URL (path segments re-encoded, query kept), else null. */
-function createdLocationUrl(anchor: RecordedProveExchange): string | null {
-  const doc = createdLocationDocument(anchor)
-  if (doc === null) return null
-  const q = new URLSearchParams(doc.location.query).toString()
-  return `/${doc.location.path.map(encodeURIComponent).join('/')}${q ? `?${q}` : ''}`
-}
-
-/**
- * A recorded read answered by the kernel's strict non-canonical denial redirect (`strictDenialRedirect`: one same-origin
- * `Location`, no `Refresh`, a cookie-free login sink or a path-prefix bounce dropping `id`'s path slot).
- */
-function isStrictDenialRedirect(d: RecordedProveExchange, id: string): boolean {
-  const location = headerCI(d.responseHeaders, 'location')
-  const slot = pathOf(d)
-    .filter(g => g !== '')
-    .indexOf(id)
-  const wire = {
-    origin: d.origin,
-    target: d.pathAndQuery,
-    status: d.status,
-    locations: location === '' ? [] : [location],
-    refreshes: headerCI(d.responseHeaders, 'refresh') === '' ? 0 : 1,
-    setsCookie: headerCI(d.responseHeaders, 'set-cookie') !== '',
-  }
-  return strictDenialRedirect(wire, id, slot < 0 ? null : slot) !== null
-}
-
-/** A path segment the route-shape normalizer folds to `:id` (UUID / pure-numeric / long-hex token). */
-const isIdShaped = (seg: string): boolean =>
-  normalizePathTemplate(`/${encodeURIComponent(seg)}`) === '/:id'
-
-/** The prefix key of a path's non-empty (decoded) segments through slot `i` (that slot included). */
-export const prefixKeyOf = (segs: readonly string[], i: number): string =>
-  JSON.stringify(segs.slice(0, i + 1))
-
-/**
- * Prefix keys ({@link prefixKeyOf}) of the small-int path segments the given recorded request paths share as a static
- * mount / version prefix across unrelated operations: under the same parent segments that slot only ever carries this
- * ONE id-shaped value, and at least two distinct static (non-id) segments follow it (`/1/projects/7` beside
- * `/1/users/me`: `1` roots both trees). A collection's object ids vary in that slot across the recorded objects, so an
- * id addressed beside another id of its collection is never a prefix. Recorded host paths only (no route
- * vocabulary): with one recorded tree the slot stays a candidate. One object's sibling sub-collections recorded with no
- * other object of its collection fold away too: a missed witness line only, never a kernel input.
- */
-export function sharedNumericPrefixesOf(exchanges: readonly RecordedPath[]): ReadonlySet<string> {
-  const slotValues = new Map<string, Set<string>>()
-  const children = new Map<string, { readonly parent: string; readonly next: Set<string> }>()
-  for (const e of exchanges) {
-    const segs = pathOf(e).filter(g => g !== '')
-    segs.forEach((seg, i) => {
-      if (!isIdShaped(seg)) return
-      const parent = JSON.stringify(segs.slice(0, i))
-      slotValues.set(parent, (slotValues.get(parent) ?? new Set()).add(seg))
-      const next = segs[i + 1]
-      if (!isSmallIntKey(seg) || next === undefined || isIdShaped(next)) return
-      const key = prefixKeyOf(segs, i)
-      const kids = children.get(key) ?? { parent, next: new Set<string>() }
-      children.set(key, { ...kids, next: kids.next.add(next) })
-    })
-  }
-  const shared = [...children].filter(
-    ([, c]) => c.next.size >= 2 && slotValues.get(c.parent)?.size === 1,
-  )
-  return new Set(shared.map(([key]) => key))
-}
-
-/** A path's non-empty segments minus the shared numeric prefixes ({@link sharedNumericPrefixesOf}). */
-const objectSegmentsOf =
-  (prefixes: ReadonlySet<string>) =>
-  (path: readonly string[]): string[] => {
-    const segs = path.filter(g => g !== '')
-    return segs.filter((_, i) => !prefixes.has(prefixKeyOf(segs, i)))
-  }
-
-/**
- * `denied_read_pair_gap` facts (else null): the probe targeted a small-int id the `victimSetup` owner returned (its
- * id-keyed response scalars, its GET path, or its created `Location`), and before the probe the round recorded no
- * prober 403 / 404 / strict denial-redirect read of the exact owner GET URL beside the owner's 2xx read of it (the
- * kernel's small-int FK leg (b) `deniedReadPair`). The URL is the `victimSetup` GET itself, else the owner's first later 2xx read naming the id,
- * else the created `Location`; none of those: null (the next move never invents a URL).
- */
-function deniedReadPairGapFactsOf(
-  exchanges: readonly RecordedProveExchange[],
-  anchor: RecordedProveExchange | undefined,
-  probe: RecordedProveExchange,
-  rejectedBy: UnboundOwnerIdCode,
-): DeniedReadPairGapFacts | null {
-  if (anchor === undefined) return null
-  const targets = new Set([...requestTargetsOf(probe), ...requestScalarLeaves(probe)])
-  const location = createdLocationDocument(anchor)?.location.path ?? []
-  const prefixes = sharedNumericPrefixesOf(exchanges)
-  const objectSegments = objectSegmentsOf(prefixes)
-  const mintedIds = mintedLocationSegmentsOf(anchor)
-    .filter(m => !prefixes.has(prefixKeyOf(location, m.slot)))
-    .map(m => m.value)
-  // Path and `Location` segments are walked leaf-first: the deepest numeric segment names the object, an earlier one
-  // is a numeric mount prefix (`/en/123/analytics/view-snapshot/5/` -> `5`, never `123`); a numeric segment the round
-  // shares as a static prefix of unrelated routes (`/1/projects` beside `/1/users/me`) is never an object id,
-  // and neither is a `Location` segment the create request's own path already carried (`mintedLocationSegmentsOf`).
-  const anchorIds = [
-    ...smallIntIdValues(anchor.responseJson),
-    ...(isRead(anchor) ? objectSegments(pathOf(anchor)) : []).toReversed(),
-    ...mintedIds.toReversed(),
-  ]
-  const id = anchorIds.find(v => isSmallIntKey(v) && targets.has(v))
-  if (id === undefined) return null
-  const sameOwner = (e: RecordedProveExchange) =>
-    normStr(e.actorPersona) === normStr(anchor.actorPersona) &&
-    normStr(e.actorTenant) === normStr(anchor.actorTenant)
-  const window = exchanges.filter(e => e.seq >= anchor.seq && e.seq < probe.seq && e !== probe)
-  const ownerOk = window.filter(e => sameOwner(e) && isRead(e) && isHttp2xx(e.status))
-  const ownerGetUrl =
-    ownerOk.find(e => objectSegments(pathOf(e)).includes(id))?.pathAndQuery ??
-    (objectSegments(location).includes(id) ? createdLocationUrl(anchor) : null)
-  if (ownerGetUrl === null) return null
-  const ownerRead = ownerOk.find(e => e.pathAndQuery === ownerGetUrl)
-  const proberDenied = window.some(
-    d =>
-      isRead(d) &&
-      (d.status === 403 || d.status === 404 || isStrictDenialRedirect(d, id)) &&
-      d.pathAndQuery === ownerGetUrl &&
-      normStr(d.actorPersona) === normStr(probe.actorPersona),
-  )
-  if (ownerRead !== undefined && proberDenied) return null
-  return {
-    kind: 'denied_read_pair_gap',
-    rejectedBy,
-    smallIntId: id,
-    ownerGetUrl,
-    ownerReadStep: ownerRead ? stepOf(exchanges, ownerRead) : null,
-    nextMove: {
-      kind: 'observe_denied_read_pair',
-      ownerExpect: '2xx',
-      proberExpect: '403_or_404',
-      order: 'before_write_probe',
-    },
-  }
-}
-
 /** The kernel's anonymous publicness veto of a tenancy claim. */
 const PUBLIC_VETO_CODE = 'public_route_or_anon_canary_leak'
 
@@ -418,7 +257,19 @@ export function crossTenantDenialPivotOf(
   return facts.peers.length > 0 ? facts : null
 }
 
-/** A rejected tenancy verdict as the witness reads it (the kernel's `rejectedBy` + citation, the round's arms). */
+/** The typed witness of an authenticated round's standing code: a same-tenant pair's RBAC pivot, a public object's controls. */
+export function standingRejectFactsOf(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+  code: TenancyStandingCode,
+  victimCanary: string,
+): RoundRejectFacts | null {
+  if (code === SAME_TENANT_PIVOT.gap)
+    return tenancyTopologyGapOf(exchanges, probe, SAME_TENANT_PIVOT)
+  return code === PUBLIC_VETO_CODE ? publicVetoFactsOf(exchanges, probe, victimCanary) : null
+}
+
+/** A rejected anonymous read verdict as the witness reads it (the kernel's `rejectedBy` + citation, the round's arms). */
 interface TenancyRejection {
   readonly rejectedBy: string | null
   readonly citations: KernelCitations | undefined
@@ -428,10 +279,9 @@ interface TenancyRejection {
 }
 
 /**
- * The typed witness of a rejected tenancy round: an unbound small-int owner id's missing denied-read-pair next move,
- * an unbound owner object's binding facts, a same-tenant pair's RBAC
- * pivot, a public veto's anonymous controls, else the comparisons of a kernel grant citation; `null` for every other
- * rejection (the kernel's citation / obligation diff stays its witness).
+ * The typed witness of a rejected anonymous read: an unbound owner object's binding facts, a public veto's anonymous
+ * controls, else the comparisons of a kernel grant citation; `null` for every other rejection (the kernel's citation /
+ * obligation diff stays its witness).
  */
 export function tenancyRejectFactsOf(
   exchanges: readonly RecordedProveExchange[],
@@ -440,51 +290,15 @@ export function tenancyRejectFactsOf(
   runWide: RunWideGrantLookup,
 ): RoundRejectFacts | null {
   if (r.rejectedBy === 'victim_object_binding_missing')
-    return (
-      deniedReadPairGapFactsOf(exchanges, r.victimSetup, r.probe, r.rejectedBy) ??
-      objectBindingGapFactsOf(exchanges, r.victimSetup, r.probe, victimCanary)
-    )
-  if (r.rejectedBy === 'missing_host_victim_canary') {
-    const gap = deniedReadPairGapFactsOf(exchanges, r.victimSetup, r.probe, r.rejectedBy)
-    if (gap !== null) return gap
-  }
-  if (r.rejectedBy === SAME_TENANT_PIVOT.gap)
-    return tenancyTopologyGapOf(exchanges, r.probe, SAME_TENANT_PIVOT)
+    return objectBindingGapFactsOf(exchanges, r.victimSetup, r.probe, victimCanary)
   if (r.rejectedBy === PUBLIC_VETO_CODE) return publicVetoFactsOf(exchanges, r.probe, victimCanary)
   return grantVetoFactsOf(r.citations, exchanges, r.probe, r.victimTenant, runWide)
 }
 
-/** The registered inconclusive host gap of a kernel tenancy reject whose refuting absence was never observed. */
-export type TenancyUnobservedGap = Extract<
-  TenancySetupGap,
-  'small_int_fk_unproven' | 'canary_absence_unobservable'
->
-
 /**
- * The unobserved-absence gap of a rejected tenancy verdict, else null:
- *   - `small_int_fk_unproven`: the kernel's own typed `subReason` (a small-int FK reject whose only denial pair is a 401
- *     without its live-session proof, or a 5xx control without its no-persist proof), never parsed from prose;
- *   - `canary_absence_unobservable`: `canary_absent_from_probe_data` over a probe whose response the broker captured as
- *     non-UTF-8 bytes (`binaryCustody`): the kernel searched a lossy text decode, so the absence was never observed.
- */
-export function tenancyUnobservedGapOf(
-  verdict: Pick<TenancyCanaryVerdict, 'confirmed' | 'rejectedBy' | 'subReason'>,
-  probe: Pick<RecordedProveExchange, 'binaryCustody'>,
-): TenancyUnobservedGap | null {
-  if (verdict.confirmed) return null
-  const gap = tenancySetupGapOf({
-    rejectedBy: verdict.rejectedBy,
-    subReason: verdict.subReason ?? null,
-    mutationCanarySupplied: true,
-    afterReadSupplied: true,
-    probeBodyBinary: probe.binaryCustody !== undefined,
-  })
-  return gap === 'small_int_fk_unproven' || gap === 'canary_absence_unobservable' ? gap : null
-}
-
-/**
- * A tenancy kernel verdict as a round result: the kernel's machine code, except an unobserved absence
- * ({@link tenancyUnobservedGapOf}) settles as its inconclusive host gap with the kernel code kept in the hint.
+ * The kernel's verdict on an anonymous read as a round result: its machine code, except that an absence searched in a
+ * lossy text decode (the broker captured the response as non-UTF-8 bytes: `binaryCustody`) was never observed, and
+ * settles as the inconclusive host gap `canary_absence_unobservable`.
  */
 export function tenancySettledResult(
   verdict: TenancyCanaryVerdict,
@@ -495,15 +309,10 @@ export function tenancySettledResult(
     tenancyVerdictResult(verdict, probe.path, exchanges),
     probe.exchangeId,
   )
-  const gap = tenancyUnobservedGapOf(verdict, probe)
-  if (gap === null) return result
-  const kernelCode = verdict.subReason
-    ? `${verdict.rejectedBy}/${verdict.subReason}`
-    : verdict.rejectedBy
-  return {
-    ...result,
-    reasonCode: gap,
-    failedStage: gap,
-    hint: `${gap}: kernel ${kernelCode} rests on an absence the round never observed: ${result.hint ?? ''}`,
-  }
+  const isUnobserved =
+    verdict.rejectedBy === 'canary_absent_from_probe_data' && probe.binaryCustody !== undefined
+  if (!isUnobserved) return result
+  const gap = 'canary_absence_unobservable'
+  const why = `${gap}: the kernel searched a lossy decode of binary bytes: ${result.hint ?? ''}`
+  return { ...result, reasonCode: gap, failedStage: gap, hint: why }
 }

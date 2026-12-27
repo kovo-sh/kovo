@@ -13,7 +13,7 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,

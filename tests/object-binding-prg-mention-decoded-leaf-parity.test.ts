@@ -16,8 +16,8 @@ import { foldRequestHeaders } from '../src/server/kernel/support/object-address-
 import {
   clientSentMentionsId,
   requestRawMentionsId,
-} from '../src/server/kernel/support/object-binding-prg-mention.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/host-part-fields.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const MP = 'multipart/form-data; boundary=formBoundaryQx7Lm2'

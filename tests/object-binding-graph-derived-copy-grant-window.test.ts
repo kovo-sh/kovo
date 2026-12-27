@@ -21,7 +21,7 @@ import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-b
 import type {
   BindingExchange,
   ObjectBindingVerdict,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 
 interface Who {
   readonly principal: string

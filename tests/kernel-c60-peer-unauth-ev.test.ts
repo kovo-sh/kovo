@@ -22,7 +22,7 @@ import {
   assessUnauthClaim,
   assessUnauthPrivateWitness,
 } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')

@@ -15,10 +15,7 @@ import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invarian
 const PREDICATE = 'src/server/kernel/support/delete-held.ts'
 const ENTRIES: ReadonlySet<string> = new Set(['deleteHeld', 'transcriptDeleteHeld'])
 /** The kernel delete-effect credit sites (a vanished one fails closed: `ctx.read` throws). */
-const DELETE_PATHS = [
-  'src/server/kernel/causal/anon-mutation-entitlement.ts',
-  'src/server/kernel/oracles/tenancy-canary-settlement.ts',
-] as const
+const DELETE_PATHS = ['src/server/kernel/causal/anon-mutation-entitlement.ts'] as const
 /** RFC 9110 not-found / gone statuses: only the shared predicate (or the typed fold) reads them. */
 const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410])
 
@@ -108,7 +105,6 @@ const routed = (spec: string, call: string): string =>
 const CLEAN: Record<string, string> = {
   [PREDICATE]: PREDICATE_SRC,
   [DELETE_PATHS[0]]: routed('../support/delete-held.ts', 'deleteHeld'),
-  [DELETE_PATHS[1]]: routed('../support/delete-held.ts', 'transcriptDeleteHeld'),
 }
 
 export const invariant: RepoInvariant = {
@@ -121,9 +117,8 @@ export const invariant: RepoInvariant = {
     violating: {
       ...CLEAN,
       // An ad-hoc single-readback status check, never the shared predicate.
-      [DELETE_PATHS[0]]: 'export const judge = (after) => after.fact.status === 404\n',
-      // Routed, but a hand-rolled gone status beside it.
-      [DELETE_PATHS[1]]:
+      // (A routed call with a hand-rolled gone status beside it is flagged the same way.)
+      [DELETE_PATHS[0]]:
         routed('../support/delete-held.ts', 'transcriptDeleteHeld') +
         'export const gone = (f) => f.status === 410\n',
     },

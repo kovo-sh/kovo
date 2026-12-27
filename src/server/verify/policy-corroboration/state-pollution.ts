@@ -29,7 +29,10 @@ import {
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
 import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
 import { mutationMayHaveCommitted } from '../../kernel/fact-graph/builder.ts'
-import { buildOracleFactGraph, isEffectiveGrant } from '../../kernel/oracles/tenancy-visibility.ts'
+import {
+  buildOracleFactGraph,
+  isEffectiveGrant,
+} from '../../kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'

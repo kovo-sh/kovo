@@ -16,7 +16,7 @@ import {
   jsonSubstantiveness,
 } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { attackerCarrierVeto } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
+import { attackerCarrierVeto } from '../src/server/kernel/support/canary-object-custody.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { KERNEL_JSON_WALK_MAX_DEPTH } from '../src/server/kernel/support/bounded-json-walk.ts'
 

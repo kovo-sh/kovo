@@ -21,14 +21,14 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
-import { sealFactTranscript } from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { isReadbackOfAnchor } from '../src/server/kernel/oracles/tenancy-probe-window.ts'
+import { sealFactTranscript } from '../src/server/kernel/support/created-location-id.ts'
+import { isReadbackOfAnchor } from '../src/server/kernel/support/tenancy-probe-window.ts'
 import {
   creditsBetweenSeq,
   isBetweenSeq,
   seqOrderValid,
 } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')

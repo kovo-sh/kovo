@@ -19,11 +19,11 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import {
   priorRunGrantVeto,
   windowGrantVetoes,
-} from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+} from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,

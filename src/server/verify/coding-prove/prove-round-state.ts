@@ -64,7 +64,6 @@ import type { RoundSettlementIntent } from './choreography/control-arm-builders.
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
 import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
 import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
-import type { JarReplayOutcome } from './prove-jar-snapshot-replay.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { RegisteredRejectCode } from '../leads/reject-codes/types.ts'
 import type {
@@ -91,7 +90,7 @@ export type ProveMintKind =
   | 'stepUpFactor'
 
 /**
- * Ledger-only mint kinds: the per-arm plaintexts of a composite mint and the host's `prg_witness` canary. They live in `RoundState.mints` (so handle
+ * Ledger-only mint kinds: the per-arm plaintexts of a composite mint. They live in `RoundState.mints` (so handle
  * substitution, blanking and scrubbing cover them) but are never a `kovo.mint(kind)` argument.
  */
 export type RoundLedgerMintKind =
@@ -103,7 +102,6 @@ export type RoundLedgerMintKind =
   | 'booleanOperandA'
   | 'booleanOperandEqual'
   | 'booleanOperandUnequal'
-  | 'prg_witness'
 
 /**
  * The `kovo.bindFromHop` mint kind: a target-produced chain value held under an opaque handle (substituted on egress,
@@ -332,28 +330,10 @@ export interface RoundState {
   readonly fork: RoundForkLedger
   /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
   preProbeObserve: PreProbeObserve
-  /** The tenancy re-arms the round already sent, shared by every settlement pass and universal candidate. */
-  readonly tenancyRearms: TenancyRearmLedger
   /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
   earlierRounds: readonly EarlierRound[]
   /** What the running universal settlement pass falls back to at the phase deadline (`null`: no pass is running). */
   standingSettlement: StandingSettlement | null
-}
-
-/** Every in-pass tenancy re-arm (`choreography/families/tenancy.choreography.ts`). */
-export type TenancyRearmKind =
-  | 'third_tenant_control'
-  | 'prg_witness'
-  | 'after_read_jar'
-  | 'probe_jar'
-
-/**
- * The round's one send per tenancy re-arm, by its (claim, probe, kind) key: the control / witness kinds only mark it
- * (their hops are read off the transcript), a jar replay holds its outcome (it is judged in another hop's slot).
- */
-export interface TenancyRearmLedger {
-  readonly sent: Set<string>
-  readonly jarReplays: Map<string, JarReplayOutcome>
 }
 
 /**
@@ -389,7 +369,6 @@ export const newRoundExecLedgers = (): Pick<
   | 'dbRowSnapshots'
   | 'fork'
   | 'preProbeObserve'
-  | 'tenancyRearms'
   | 'standingSettlement'
   | 'earlierRounds'
 > => ({
@@ -409,7 +388,6 @@ export const newRoundExecLedgers = (): Pick<
   dbRowSnapshots: newDbBracketLedger(),
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
-  tenancyRearms: { sent: new Set(), jarReplays: new Map() },
   standingSettlement: null,
   earlierRounds: [],
 })

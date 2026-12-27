@@ -1,5 +1,4 @@
 /** The recorded tenancy rounds of the parity corpus as law bases: the kernel's verdict on one, live and replayed. */
-import { evaluateTenancyCanary } from '../../../src/server/kernel/index.ts'
 import { handleUniverseOf } from '../../../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
@@ -15,6 +14,7 @@ import {
 } from '../../../tests/helpers/ep-corpus-tenancy-input.ts'
 import { captureCorpusTenancySnapshot } from '../../../tests/helpers/pre-w1-tenancy-capsule.ts'
 import type { Rng } from '../seeded-rng.mts'
+import { evaluateAnonymousPrivateRead } from '../../../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
 
 type CorpusInput = ReturnType<typeof corpusTenancyInput>
 export interface Verdict {
@@ -49,21 +49,20 @@ export function drawRound(rng: Rng, index: number): PinnedCorpusCase {
   return rng.pick(index % 2 === 0 ? tp : fp)
 }
 
-const verdictOf = (v: ReturnType<typeof evaluateTenancyCanary>): Verdict => ({
+const verdictOf = (v: ReturnType<typeof evaluateAnonymousPrivateRead>): Verdict => ({
   confirmed: v.confirmed,
   code: v.confirmed ? null : v.rejectedBy,
 })
 export const liveVerdict = (input: TenancyCanaryInput): Verdict =>
-  verdictOf(evaluateTenancyCanary(input))
+  verdictOf(evaluateAnonymousPrivateRead(input))
 
 /** The live verdict on `input` and the capsule the settlement captures from it. */
 export function captureRound(input: CorpusInput): {
   readonly live: Verdict
   readonly captured: KernelInputSnapshotV1
 } {
-  const v = evaluateTenancyCanary(input)
+  const v = evaluateAnonymousPrivateRead(input)
   const captured = captureCorpusTenancySnapshot(input, v, {
-    ...(input.bindingLedger ? { bindingLedger: input.bindingLedger } : {}),
     ...(input.runGrantCustody ? { runGrantCustody: input.runGrantCustody } : {}),
   })
   return { live: verdictOf(v), captured }

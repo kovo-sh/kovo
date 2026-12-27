@@ -11,11 +11,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   pinnedCase,
   pinnedVerdict,

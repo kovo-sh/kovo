@@ -12,7 +12,7 @@
  *     request never carries it (no reflection);
  *   - it is not the first exchange on that lineage after the setup: a failed create that redirects back to the form
  *     can replay its submitted input from one-shot session flash for exactly one follow-up request. The one exception
- *     is the kernel's own slot-0 rule ({@link createdIdCoLocated}): a read addressing the custodied `Location`'s
+ *     is the slot-0 rule ({@link createdIdCoLocated}): a read addressing the custodied `Location`'s
  *     server-minted id whose JSON holds the canary beside that id in ONE object (flash never supplies that id);
  *   - no other persona or credential lineage sent the canary before that readback (nobody else could have planted it);
  *   - the broker never attested a duplicated or clipped `Location` on the setup ({@link locationCustodyBroken}): the kernel
@@ -23,9 +23,6 @@
  * A `202 Accepted` owner write ({@link deferredCreateProven}) is the deferred-commit variant: RFC 9110 §15.3.3 says
  * processing has not completed, so it binds only on the same proving readback (no flash hop to skip: it never
  * redirects). `createdLocationDocument` is the ONE decoded view of a created-object `Location` (`201` or PRG).
- * When every owner echo of a read-mode PRG setup still sits in a kernel flash slot ({@link inFlashSlot}),
- * {@link prgFlashDrainOf} plans the host's ONE bare owner re-read of its URL (`prove-prg-flash-drain.ts`): stored state
- * echoes again and anchors; a drained flash never does. Write and delete rounds never get it (no post-probe intrusion).
  */
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
@@ -97,7 +94,7 @@ function setupSubmitted(setup: RecordedProveExchange, value: string): boolean {
 }
 
 /**
- * The kernel's slot-0 anchor rule (`object-binding-audience.ts` `causalAnchor`) for a PRG's first follow-up read. The
+ * The slot-0 anchor rule for a PRG's first follow-up read. The
  * setup's custodied created `Location` names a server-minted id: a path segment the setup request never sent. The read
  * must address that id (an exact decoded path segment or query value of its own request), and its unique-key JSON must
  * hold in ONE object a scalar carrying the canary beside a scalar equal to that id. A flashed failed-create form
@@ -295,105 +292,6 @@ function prgSetupsOf<E extends RecordedProveExchange>(
   )
 }
 
-/** The ONE bare owner `GET` the host replays to drain a one-shot flash (the persona's own jar, no body, no headers). */
-export interface PrgFlashDrain {
-  readonly persona: string
-  readonly url: string
-}
-
-/**
- * The bare owner `GET` that settles whether a read-mode PRG setup's canary echo is stored state or one-shot flash, else
- * `undefined`. It exists only when no PRG setup carrying a seed is anchored yet and an HTML owner echo of the latest such
- * setup still sits in the kernel's flash slot ({@link inFlashSlot}), with no other persona or lineage ever sending the
- * canary. The replay re-reads that exact URL as the setup's persona, so it lands on the same lineage after the echo:
- * persisted state echoes again and leaves the slot; a drained flash does not (fail closed). Bounded structurally to ONE
- * replay: a recorded same-lineage re-read of that URL after the echo has already decided the question.
- * `write` / `delete` never plan one: a post-probe owner read would intrude on the DB bracket, and those kernels only
- * accept readbacks sent before the probe.
- */
-export function prgFlashDrainOf(
-  exchanges: readonly RecordedProveExchange[],
-  mints: readonly SeedMint[],
-  mode: TenancyCanaryInput['mode'],
-): PrgFlashDrain | undefined {
-  if (mode !== 'read') return undefined
-  const lineages = credentialLineagesOf(exchanges)
-  const plans = mints.flatMap(mint =>
-    prgSetupsOf(exchanges, mint).map(setup => flashStateOf(exchanges, setup, mint, lineages)),
-  )
-  if (plans.some(p => p.kind === 'anchored')) return undefined
-  return plans.findLast(p => p.kind === 'drain')?.drain
-}
-
-type FlashState =
-  | { readonly kind: 'anchored' }
-  | { readonly kind: 'undecidable' }
-  | { readonly kind: 'drain'; readonly drain: PrgFlashDrain }
-
-function flashStateOf(
-  exchanges: readonly RecordedProveExchange[],
-  setup: RecordedProveExchange,
-  mint: SeedMint,
-  lineages: CredentialLineages,
-): FlashState {
-  const later = exchanges
-    .filter(e => e.seq > setup.seq && sameCredential(lineages, e, setup))
-    .sort((a, b) => a.seq - b.seq)
-  const line = [setup, ...later]
-  const echoes = later.filter(e => echoesMint(e, mint) && !requestCarries(e, mint))
-  const proof = provingReadbackOf(exchanges, setup, mint, lineages)
-  // The flash slot is the kernel's page rule: a proving non-HTML (JSON) readback is anchored on its own.
-  if (proof !== undefined && !isHtmlPage(proof)) return { kind: 'anchored' }
-  if (echoes.some(e => isHtmlPage(e) && !inFlashSlot(line, line.indexOf(e), mint)))
-    return { kind: 'anchored' }
-  const echo = echoes.findLast(e => e.method.toUpperCase() === 'GET')
-  if (echo === undefined) return { kind: 'undecidable' }
-  if (later.some(e => e.seq > echo.seq && sameTarget(e, echo))) return { kind: 'undecidable' }
-  if (exchanges.some(e => requestCarries(e, mint) && !sameCredential(lineages, e, setup)))
-    return { kind: 'undecidable' }
-  const url = `${echo.origin}${echo.pathAndQuery}`
-  return { kind: 'drain', drain: { persona: setup.actorPersona, url } }
-}
-
-const isHtmlPage = (e: RecordedProveExchange): boolean =>
-  hasMediaType(e.responseHeaders, 'text/html') ||
-  hasMediaType(e.responseHeaders, 'application/xhtml+xml')
-
-/**
- * The kernel's `flashSlot` (`tenancy-created-id-html-read.ts`) over the setup-headed owner lineage `line`: `line[i]` may
- * show one-shot session data unless, since the last owner mutation, an HTML page that is that mutation's own PRG landing
- * or an earlier render of the same URL already rendered the canary.
- */
-function inFlashSlot(line: readonly RecordedProveExchange[], i: number, mint: SeedMint): boolean {
-  const read = line[i]!
-  const m = line.findLastIndex((e, k) => k < i && (k === 0 || !decodedRequestOf(e).isReadOperation))
-  const mutation = line[m]!
-  const landing = exchangeIsPostRedirectGet(mutation)
-    ? exchangeNamesCreatedLocation(mutation)
-    : null
-  const landsOn = (e: RecordedProveExchange): boolean =>
-    landing !== null &&
-    landing.target.hash === '' &&
-    e.origin === mutation.origin &&
-    e.pathAndQuery === landing.target.pathname + landing.target.search
-  return !line
-    .slice(m + 1, i)
-    .some(
-      e =>
-        e.origin === read.origin &&
-        isHtmlPage(e) &&
-        echoesMint(e, mint) &&
-        !requestCarries(e, mint) &&
-        (landsOn(e) || e.pathAndQuery === read.pathAndQuery),
-    )
-}
-
-/** A read of exactly `echo`'s origin + request target (path and query). */
-const sameTarget = (e: RecordedProveExchange, echo: RecordedProveExchange): boolean =>
-  decodedRequestOf(e).isReadOperation &&
-  e.origin === echo.origin &&
-  e.pathAndQuery === echo.pathAndQuery
-
 /**
  * A tenant owner's `202 Accepted` write carrying `mint` binds only when a later same-credential owner readback serves
  * the canary it never sent (the deferred commit materialized), with no foreign sender of the canary before it. Any
@@ -510,10 +408,3 @@ export function createdLocationReadbackOf<E extends RecordedProveExchange>(
       e.responseBody.includes(value),
   )
 }
-
-/** A non-probe 2xx read operation whose response echoes `mint` (stored state, or a flash / reflection replay). */
-const echoesMint = (e: RecordedProveExchange, mint: SeedMint): boolean =>
-  e.roleTag !== 'probe' &&
-  isHttp2xx(e.status) &&
-  decodedRequestOf(e).isReadOperation &&
-  e.responseBody.includes(mint.plaintext)

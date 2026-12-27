@@ -16,7 +16,7 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,

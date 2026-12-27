@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { createdObjectBinding } from '../src/server/kernel/oracles/tenancy-created-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { createdObjectBinding } from '../src/server/kernel/support/canary-request-planes.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type {
   TenancyCanaryExchange,

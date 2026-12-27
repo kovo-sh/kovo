@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isRefusedControl } from '../src/server/kernel/oracles/boundary-witness.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { isRefusedControl } from '../src/server/kernel/support/boundary-witness.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { returnToRedirectResidue } from '../src/server/kernel/support/typed-outcome.ts'
 

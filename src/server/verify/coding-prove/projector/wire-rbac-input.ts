@@ -10,12 +10,21 @@
 import type { WireRbacInput } from '../../../kernel/authz/wire-rbac-core.ts'
 import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
 import type { SealedSighting } from '../prove-auto-infer.ts'
-import { requestPlanes } from '../prove-binding-ledger.ts'
 import { around, isAnon, sameActor, sameAddress, sameWire, served } from './round-hops.ts'
 import type { AttestedRound, AuthzCoreBuild } from './attested-round.ts'
+import { proveWireBodyScanText } from '../prove-recorded-wire-body.ts'
 
 type Build = AuthzCoreBuild<WireRbacInput>
 const none = (reason: string): Build => ({ kind: 'not_applicable', reason })
+
+/** Whether `h`'s own request carries `value` in any recognised encoding, a sealed byte body included. */
+const sentBy = ({ ex }: SealedSighting, value: string): boolean =>
+  [
+    ex.pathAndQuery,
+    ex.rawRequestBody ?? ex.requestBody ?? '',
+    ...(ex.wireRequestBody === undefined ? [] : [proveWireBodyScanText(ex.wireRequestBody)]),
+    ...Object.values(ex.rawRequestHeaders),
+  ].some(plane => carriesCanaryBytes(plane, value))
 
 /** The probe's `superior`: the last named principal other than the prober that was served exactly `wire`. */
 const superiorOf = (round: AttestedRound, wire: SealedSighting): SealedSighting | undefined =>
@@ -27,7 +36,7 @@ function refusalClaim(round: AttestedRound, base: Omit<WireRbacInput, 'claim'>):
   const { probe, hops, canaryLeaves } = round
   const shown = canaryLeaves.filter(c => carriesCanaryBytes(probe.ex.responseBody, c))
   // A canary the prober sent (the object's own slug) may be an echo; the core refuses it, so an unsent one goes first.
-  const marker = shown.find(c => requestPlanes(probe.ex, c).length === 0) ?? shown[0]
+  const marker = shown.find(c => !sentBy(probe, c)) ?? shown[0]
   if (marker === undefined) return none('no_host_marker_in_probe')
   const refusedThere = (h: SealedSighting): boolean =>
     sameActor(h, probe) && !served(h) && sameAddress(h.ex, probe.ex) && !sameWire(h.ex, probe.ex)

@@ -17,7 +17,7 @@ import { classifySessionBoundary } from '../src/server/kernel/support/session-bo
 import {
   objectHasPublicShareIntent,
   objectHasShareKey,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 
 /** Whether the entry's answer says the session was lost, as the composite AuthZ core reads it. */
 const isLostSession = (e: HostTranscriptEntry): boolean =>

@@ -33,7 +33,7 @@ import { evaluateStateDeltaAndConservation } from '../src/server/kernel/oracles/
 import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { causalAnchor } from '../src/server/kernel/support/object-binding-audience.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 import type { HostSignedRecord } from '../src/server/kernel/oracles/family-1.ts'
 
 /** A 20-digit numeral and the distinct numeral its IEEE-754 double prints as. */

@@ -12,7 +12,7 @@ import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapte
 import { admitTenancyClaim } from '../src/server/kernel/oracles/tenancy-canary-admission.ts'
 import { verifyProbeAndBaseline } from '../src/server/kernel/oracles/tenancy-canary-probe.ts'
 import { settleTenancyControls } from '../src/server/kernel/oracles/tenancy-canary-settlement.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,

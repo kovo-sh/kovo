@@ -16,7 +16,6 @@
     "src/server/kernel/oracles/protocol-state-reauth.ts": 1,
     "src/server/kernel/oracles/protocol-state.ts": 1,
     "src/server/kernel/oracles/resource-scoped-rbac.ts": 1,
-    "src/server/kernel/oracles/tenancy-sanitized-subset.ts": 1,
     "src/server/kernel/oracles/timing-dose.ts": 1,
     "src/server/kernel/receipts/composite-receipt-2.ts": 1,
     "src/server/kernel/receipts/proof-receipt-4.ts": 1,
@@ -47,7 +46,6 @@
     "pending": {
       "src/server/kernel/oracles/identity-binding.ts": 2,
       "src/server/kernel/oracles/protocol-state-mixed-race.ts": 1,
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 1,
       "src/server/kernel/support/unauth-denial-parity.ts": 2
     }
   },
@@ -64,12 +62,7 @@
     "pending": {
       "src/server/kernel/invariants/impact-step-binding.ts": 1,
       "src/server/kernel/invariants/state-witness.ts": 1,
-      "src/server/kernel/oracles/boundary-witness.ts": 1,
       "src/server/kernel/oracles/self-role-grant.ts": 1,
-      "src/server/kernel/oracles/tenancy-canary-primitives.ts": 2,
-      "src/server/kernel/oracles/tenancy-probe-window.ts": 2,
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 1,
-      "src/server/kernel/support/tenancy-visibility-defaults.ts": 1,
       "src/server/kernel/support/tenancy-visibility-helpers.ts": 1
     }
   }

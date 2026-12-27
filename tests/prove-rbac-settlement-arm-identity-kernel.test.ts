@@ -13,7 +13,7 @@ import type { HostArmIdentity } from '../src/server/core/ports/arm-identity-port
 import { factActorWitnessOf } from '../src/server/engine/live-egress-witness-fields.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { factLogArmIdentity } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'

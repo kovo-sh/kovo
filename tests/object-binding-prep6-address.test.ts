@@ -18,7 +18,7 @@ import {
   foldRequestHeaders,
 } from '../src/server/kernel/support/object-address-planes.ts'
 import type { AddressRequest } from '../src/server/kernel/support/object-address-planes.ts'
-import { resolveScopedAddress } from '../src/server/kernel/support/object-binding-scope.ts'
+import { resolveScopedAddress } from '../src/server/kernel/support/small-int-key.ts'
 import type { AttestedObjectId } from '../src/shared/brands.ts'
 
 const req = (

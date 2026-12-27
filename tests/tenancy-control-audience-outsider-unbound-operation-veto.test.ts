@@ -16,7 +16,7 @@ import { outsiderServedListing } from '../src/server/kernel/oracles/tenancy-cont
 import {
   buildOracleFactGraph,
   sameConcreteObject,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   bindEvidence,
   operationRequirement,

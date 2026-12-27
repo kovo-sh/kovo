@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { bareObjectActionGet } from '../src/server/kernel/support/bare-object-action-get.ts'
 import type {
   TenancyCanaryExchange,

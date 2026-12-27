@@ -24,7 +24,7 @@ import {
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { sealFactCustodyView } from '../src/server/kernel/support/scoped-capability-lattice.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'

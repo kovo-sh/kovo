@@ -32,7 +32,7 @@ const REJECT_REGISTRIES = 'src/server/verify/leads/reject-codes'
 const CITATION_MODULES = [
   'src/server/kernel/primitives/obligation-types.ts',
   'src/server/kernel/primitives/index.ts',
-  'src/server/kernel/oracles/tenancy-prior-grant-scope.ts',
+  'src/server/kernel/support/tenancy-prior-grant-scope.ts',
 ]
 
 const RULES = [

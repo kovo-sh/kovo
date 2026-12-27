@@ -17,7 +17,7 @@ import type {
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { rawResponseContainsCanary } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
-import { servedCustodyMayHold } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { servedCustodyMayHold } from '../src/server/kernel/support/share-grant-visibility.ts'
 
 const CASE_ID = 'r305-c84-w3-custody-tenancy-fp'
 const PROJ = 'prj_a71c9e2f4b83d6'

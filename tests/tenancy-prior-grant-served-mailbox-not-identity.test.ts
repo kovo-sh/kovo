@@ -16,7 +16,7 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 
 const ORIGIN = 'http://127.0.0.1:49417'
 const BEFORE = 'kovo_tc_6c1e9a3f7b2d4e8a0c5f1b9d3e7a2c64'

@@ -535,7 +535,7 @@ export function replayFixture(f: GoldenFixture, kernel: BoundKernel = createKern
       priorRunGrants: [], // golden transcripts carry no run-wide sibling log
       ...opt('secondaryFkAttachWitness', ownFkWitnessOf(f, b, get)),
     }
-    const v = kernel.evaluateTenancyCanary(input)
+    const v = kernel.evaluateAnonymousPrivateRead(input)
     return { id: f.id, confirmed: v.confirmed, rejectedBy: v.rejectedBy, probeTransport, graphIntegrityOk: graph.integrity.ok }
   }
   throw new Error(`fixture ${f.id}: oracle ${f.oracle} has no replay route`)

@@ -7,7 +7,6 @@
  * turn into a clean twin, or only a re-sealing evaluator can judge, are fuzzed apart ({@link fuzzScopedSeeds}).
  */
 import { serialize } from 'node:v8'
-
 import {
   settleQueryDifferentialRound,
   type SqlContainmentRound,
@@ -91,7 +90,7 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
   // An oracle-input case is the oracle's own input shape; the kernel validates every field (fail closed).
   switch (subject.oracle) {
     case 'tenancy_canary':
-      return kernel.evaluateTenancyCanary(subject.input as TenancyCanaryInput)
+      return kernel.evaluateAnonymousPrivateRead(subject.input as TenancyCanaryInput)
     case 'same_tenant_refused_then_done':
       return kernel.evaluateSameTenantRefusedThenDone(subject.input as RefusedThenDoneInput)
     case 'prerequisite_omission': {

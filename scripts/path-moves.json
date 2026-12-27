@@ -513,7 +513,7 @@
     },
     {
       "from": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "to": "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "to": "src/server/kernel/support/tenancy-peer-binding.ts",
       "wave": "W4",
       "shimExpiresWave": "W5",
       "kind": "split",

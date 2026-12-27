@@ -1,9 +1,9 @@
 /**
  * TENANCY-HANDLE-SQUAT S1: standalone `tenancy_handle_squat` confirmation oracle (pure, sync, zero I/O, fail-closed).
  * principal_a (prober) reaches principal_b's host-minted `victim_seed` canary through a handle principal_a committed to
- * BEFORE principal_b's object existed, so the handle was predictable rather than handed over. `tenancy-canary.ts` keeps
- * rejecting the same transcript (`victimIssuedHandle`: principal_b's create issued the handle the probe carries); this
- * oracle confirms it only with the commitment-before-disclosure custody below. No wordlists, shape regexes or new caps.
+ * BEFORE principal_b's object existed, so the handle was predictable rather than handed over. A read
+ * claim keeps rejecting the same transcript (`victimIssuedHandle`: principal_b's create issued the handle the probe
+ * carries); this oracle confirms it only with the commitment-before-disclosure custody below. No wordlists, shape regexes or new caps.
  *
  * Shared gates: `originQuiesceReject`; every hop host fact-log stamped (`factLogSeq`, unique); principal_a / principal_b
  * distinct named tenants with distinct personas (anonymous principal_a unsupported in v1); principal_b's canary a
@@ -44,7 +44,7 @@ import { hostSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { MAX_WIRE_BODY_CHARS, walkJsonLeaves } from '../wire-leaves.ts'
 import type { HostCanaryMintRecord, TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import { namesHandle } from '../support/first-sight.ts'
-import { objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
+import { objectBoundCanary, responseLeaf } from '../support/canary-object-custody.ts'
 import {
   exchangeMentions,
   exchangeShowsMention,
@@ -52,10 +52,10 @@ import {
   sealFactTranscript,
   sealedRequestBody,
   type SealedRequestBody,
-} from './tenancy-location-id.ts'
+} from '../support/created-location-id.ts'
 import { sameRequestPlane } from './tenancy-peer-unauth.ts'
 import type { KernelCitations } from '../support/kernel-citations.ts'
-import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto, windowGrantVetoes } from '../support/tenancy-prior-grant-scope.ts'
 import {
   dataPayloadContainsCanary,
   hasEmptyReqBody,
@@ -78,7 +78,11 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAttestedRefusal } from '../support/canonical-refusal.ts'
-import { buildOracleFactGraph, isEffectiveGrant, isShareOrGrantFact } from './tenancy-visibility.ts'
+import {
+  buildOracleFactGraph,
+  isEffectiveGrant,
+  isShareOrGrantFact,
+} from '../support/share-grant-visibility.ts'
 import { sealedBareGet } from '../support/bare-object-action-get.ts'
 import { oracleFactId, safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import {

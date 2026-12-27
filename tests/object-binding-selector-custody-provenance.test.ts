@@ -14,7 +14,7 @@ import {
   wireSelectorCustody,
   type SelectorProvenance,
 } from '../src/server/kernel/support/object-binding-selector-custody.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 
 const ORIGIN = 'http://127.0.0.1:4612'
 const CANARY = 'kovo_tc_3e8b1d7a9c4f26e0b5a1d9c3f7e2b840'

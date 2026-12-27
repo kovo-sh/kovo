@@ -30,12 +30,7 @@
  * name: every rule is the kernel's.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import {
-  captureOmitsTables,
-  verifyHostDbRowSnapshotFact,
-  type DbRowObservation,
-  type HostDbRowSnapshotFact,
-} from '../../host-db-snapshot-log.ts'
+import { type DbRowObservation, type HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import { hostDraw } from '../../kernel/causal/db-row-create-binding.ts'
 import { carriesToken } from '../../kernel/support/carries-token.ts'
 import type {
@@ -49,7 +44,6 @@ import type {
   DbSnapshotOwnershipContext,
   PrePlantRead,
 } from '../../runtime/lab/db-row-snapshot.ts'
-import type { BindingObservationClaim } from './prove-binding-ledger.ts'
 import {
   actorUnresolved,
   norm,
@@ -623,52 +617,4 @@ export async function sealDbCreateBracketOnArrival(
       await sealOnProbe(core, state, b, read, recorded, signal)
     else core.onCounter?.(`${COUNTER}.probe_void.span_moved`)
   }
-}
-
-/**
- * The span of the settlement's owner `create` sealed for its bound `probe`, as the `db_create_span` binding claim the
- * ledger re-checks (none: no span sealed for the pair; one still open on it counts `unsealed.<stage>`).
- */
-export function dbCreateSpanClaims(
-  core: ProveHostCore,
-  state: RoundState,
-  hops: { readonly create: string; readonly probe: string },
-): BindingObservationClaim[] {
-  const { creates, signingKey } = state.dbRowSnapshots
-  return [...creates.spans.values()].flatMap((b): BindingObservationClaim[] => {
-    if (b.kind === 'void' || (b.kind === 'created' && b.create !== hops.create)) return []
-    const miss = (reason: string): [] => {
-      core.onCounter?.(`${COUNTER}.${reason}`)
-      return []
-    }
-    const span = b.kind === 'created' ? b.sealedByProbe.get(hops.probe) : undefined
-    if (span === undefined) return miss(`unsealed.${b.kind}`)
-    if (!createSpanSignedUnder(span, signingKey)) return miss('snapshot_unsigned')
-    if (!createSpanCoversTables(span)) return miss('snapshot_omits_tables')
-    return [{ kind: 'db_create_span', span }]
-  })
-}
-
-/**
- * AUDIT20 PR3: the kernel's create credit rests on absence claims (the created row is the ONLY row that appeared, no
- * other table's row shares its key, no actor link), and `attestDbOwnerCreate` never reads a read's host-signed
- * `omittedTables`. So a span any whole read of which names a table it could not cover is never cited (fail closed).
- * A row-free read is the kernel's to refuse by its typed capture, so only `complete` reads are checked here.
- */
-export function createSpanCoversTables(span: DbOwnerCreateSpan): boolean {
-  const tail = span.sPostProbe.kind === 'read' ? [span.sPostProbe.fact] : []
-  const facts = [span.sCreatePre, span.sCreatePost, span.sPreProbe, ...tail]
-  return !facts.some(f => f.capture.kind === 'complete' && captureOmitsTables(f.capture))
-}
-
-/**
- * Audit 16 A4: the kernel's keyless replay checks only signature shape, so every read of an owner-create span is
- * re-verified under the round's host key before it is cited (as the insert / read / row brackets do): a cell edited
- * after sealing (row digest recomputed or not) fails here, at cite time.
- */
-export function createSpanSignedUnder(span: DbOwnerCreateSpan, signingKey: string): boolean {
-  const tail = span.sPostProbe.kind === 'read' ? [span.sPostProbe.fact] : []
-  return [span.sCreatePre, span.sCreatePost, span.sPreProbe, ...tail].every(fact =>
-    verifyHostDbRowSnapshotFact(fact, signingKey),
-  )
 }

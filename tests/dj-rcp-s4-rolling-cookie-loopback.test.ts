@@ -32,7 +32,7 @@ import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transpo
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { sealedLineage } from '../src/server/kernel/support/object-binding-lineage-seal.ts'
 import { runPool, sealedRun } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {

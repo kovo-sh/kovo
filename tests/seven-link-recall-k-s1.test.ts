@@ -36,7 +36,7 @@ import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fa
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { unissuedCapabilityGap } from '../src/server/kernel/oracles/missing-authentication-unauth-tokens.ts'
 import { smallIntFkResponseShown } from '../src/server/kernel/oracles/tenancy-secondary-fk-readback.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   objectBindingKey,
   victimPrivateObjectHandle,
@@ -44,8 +44,8 @@ import {
 import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { bracketFreshId } from '../src/server/kernel/support/object-binding-bracket.ts'
-import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-reject-codes.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,

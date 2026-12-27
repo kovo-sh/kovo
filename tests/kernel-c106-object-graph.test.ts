@@ -34,8 +34,8 @@ import type { ObjectBindingCase } from '../src/server/kernel/support/object-bind
 import {
   resolveScopedAddress,
   sameAddressTemplate,
-} from '../src/server/kernel/support/object-binding-scope.ts'
-import type { ScopeAnchorClaim } from '../src/server/kernel/support/object-binding-scope.ts'
+} from '../src/server/kernel/support/small-int-key.ts'
+import type { ScopeAnchorClaim } from '../src/server/kernel/support/small-int-key.ts'
 import type {
   BindingExchange,
   ColumnName,
@@ -44,7 +44,7 @@ import type {
   OriginProvenance,
   PlantedPk,
   TableName,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 
 const CANARY = 'kovo_c106_9d2f7a41c3e8b605'
 const NOTE = 'nt_8f3kq2wz'

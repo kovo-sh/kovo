@@ -13,8 +13,8 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { createdParentSubresourceId } from '../src/server/kernel/oracles/tenancy-created-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { createdParentSubresourceId } from '../src/server/kernel/support/canary-request-planes.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'

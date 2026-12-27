@@ -72,11 +72,6 @@ import {
   type TwinReadbacks,
 } from './prove-twin-race.ts'
 import { raceProbeMisuse, watchRaceProbe } from './prove-race-probe.ts'
-import {
-  PRG_SWITCH_PROBE_AMBIGUOUS_COUNTER,
-  PRG_SWITCH_PROBE_RESOLVED_COUNTER,
-  resolvePrgSwitchProbe,
-} from './prove-prg-cookie-switch.ts'
 
 const PROVE_USAGE =
   'await kovo.prove({ probe: () => alice.fetch(url, init) | probeResponse, control?: () => owner.fetch(url, init) ' +
@@ -235,25 +230,10 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
         ? { kind: 'thunk', fn: v as ScriptCallback }
         : { kind: 'recorded', ex: recordedOf(key, v) }
     }
-    const marked = arm('probe')
-    if (marked === null) throw misuse('probe is required')
+    const probe = arm('probe')
+    if (probe === null) throw misuse('probe is required')
     const [control, before, after] = [arm('control'), arm('before'), arm('after')]
     const observe = opts['observe']
-    // A recorded PRG context switch resolves to the read that rode its switched jar (`prove-prg-cookie-switch.ts`);
-    // `after` / `observe` claim the write itself, a recorded `before` only when it is no baseline of that read.
-    const bracketed = before?.kind === 'thunk' || after !== null || observe !== undefined
-    const prg =
-      marked.kind === 'recorded' && !bracketed
-        ? resolvePrgSwitchProbe(
-            marked.ex,
-            deps.exchanges(),
-            deps.canaries(),
-            before === null ? null : before.ex,
-          )
-        : null
-    if (prg?.kind === 'resolved') deps.diff.onCounter?.(PRG_SWITCH_PROBE_RESOLVED_COUNTER)
-    if (prg?.kind === 'ambiguous') deps.diff.onCounter?.(PRG_SWITCH_PROBE_AMBIGUOUS_COUNTER)
-    const probe: ProveArm = prg === null ? marked : { kind: 'recorded', ex: prg.probe }
     if (observe !== undefined && typeof observe !== 'function')
       throw misuse('observe must be a function (the host runs it before and after the probe)')
     if (observe !== undefined && (before !== null || after !== null))

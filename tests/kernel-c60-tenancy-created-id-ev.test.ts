@@ -20,7 +20,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { createdObjectIdForProbe } from '../src/server/kernel/oracles/tenancy-created-id.ts'
+import { createdObjectIdForProbe } from '../src/server/kernel/support/canary-request-planes.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'

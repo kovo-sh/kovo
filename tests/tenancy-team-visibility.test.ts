@@ -16,10 +16,10 @@ import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-
 import {
   conservationWitness,
   sameCanonicalReplay,
-} from '../src/server/kernel/oracles/boundary-witness.ts'
+} from '../src/server/kernel/support/boundary-witness.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 

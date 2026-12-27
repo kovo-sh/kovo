@@ -34,7 +34,7 @@ import type {
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import { dbCreateCreditedId } from '../src/server/kernel/support/tenancy-db-create-credit.ts'
 import type {

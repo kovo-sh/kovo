@@ -15,7 +15,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import {
   hostPlantedRowCustodyOf,
@@ -345,7 +344,7 @@ function tenancySeedOf(file: string, parsed: PinnedCorpusCase): FuzzFixture | nu
   if (!isRec(parsed) || parsed.side !== 'tp' || parsed.tenancyPin === undefined) return null
   const { runGrantCustody: _custody, ...input } = corpusTenancyInput(parsed)
   try {
-    if (!kernel.evaluateTenancyCanary(input).confirmed) return null
+    if (!kernel.evaluateAnonymousPrivateRead(input).confirmed) return null
   } catch {
     return null // a kernel throw on a recorded TP is a fail-closed non-confirming seed (a parity-pin concern)
   }

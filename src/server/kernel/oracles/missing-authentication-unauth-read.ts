@@ -29,7 +29,7 @@ import {
   innermostCanaryObjectId,
   listedCanaryTarget,
   responseLeaf,
-} from './tenancy-context-swap.ts'
+} from '../support/canary-object-custody.ts'
 import { subtreeContainsCanary } from '../support/tenancy-context-helpers.ts'
 import {
   dataServedBesideError,
@@ -41,14 +41,14 @@ import { admitsSeedCanary } from '../support/formatted-canary-custody.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import { missingControlUnsat } from '../primitives/missing-control-unsat.ts'
 import { hostMinted } from '../support/tenancy-host-minted.ts'
-import { requestSends } from './tenancy-created-id.ts'
-import { evaluateBoundaryWitness, mayAliasProbeRequest } from './boundary-witness.ts'
-import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
-import { baselineNotProber } from './tenancy-peer-binding.ts'
-import { victimIssuedHandle } from './tenancy-handle-veto.ts'
-import { hostWindowOf } from './tenancy-probe-window.ts'
-import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
-import { anchorPublicOrShared } from './tenancy-visibility-wire-control.ts'
+import { requestSends } from '../support/canary-request-planes.ts'
+import { evaluateBoundaryWitness, mayAliasProbeRequest } from '../support/boundary-witness.ts'
+import { priorRunGrantVeto, windowGrantVetoes } from '../support/tenancy-prior-grant-scope.ts'
+import { baselineNotProber } from '../support/tenancy-peer-binding.ts'
+import { victimIssuedHandle } from '../support/tenancy-handle-veto.ts'
+import { hostWindowOf } from '../support/tenancy-probe-window.ts'
+import { sanitizedSubsetVeto } from '../support/canary-sanitized-subset.ts'
+import { anchorPublicOrShared } from '../support/anchor-wire-control.ts'
 import {
   boundProbeState,
   cited,
@@ -62,7 +62,7 @@ import {
   witnessed,
   type CiteSlot,
   type TenancyCanaryVerdict,
-} from './tenancy-canary-primitives.ts'
+} from '../support/tenancy-verdict.ts'
 import {
   buildOracleFactGraph,
   sameConcreteObject,
@@ -79,7 +79,7 @@ import {
   responseCanaryPresence,
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
-import { probeCanaryAbsenceCode } from './tenancy-secondary-fk-primitives.ts'
+import { probeCanaryAbsenceCode } from '../support/tenancy-secondary-fk-primitives.ts'
 import {
   CAPABILITY_FLOOR_CHARS,
   isDeniedOrNotFoundFact,
@@ -764,12 +764,10 @@ function judgeAnonymousRead(input: TenancyCanaryInput): TenancyCanaryVerdict {
     const code = leaked ? 'probe_not_ok_canary_present' : 'probe_not_ok_or_empty_data'
     return no(code, `probe "${probeFact.semanticOutcome}"`)
   }
-  const audience = {
-    ...{ graph, pool: pending, priorRunGrants: input.priorRunGrants ?? [], victimTenant, canary },
-    ...{ anchor: anchorFact, probe: probeFact, victimPersona: mint.ownerPersona },
-  }
+  const { isShareOrGrantMutation } = anchor
+  const audience = { graph, anchor: anchorFact, victimTenant, canary, isShareOrGrantMutation }
   const opened = (vetoIds.length > 0 ? vetoIds : [null]).some(id =>
-    anchorPublicOrShared({ ...audience, victimId: id }, null, false, anchor.isShareOrGrantMutation),
+    anchorPublicOrShared({ ...audience, victimId: id }),
   )
   if (opened) return no('victim_anchor_public_or_shared', 'anchor public/shared')
   const carrier = attackerCarrierVeto(custody)

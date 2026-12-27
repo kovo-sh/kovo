@@ -57,8 +57,7 @@ export const UNATTESTED_READ_SEED_WIRE_LIFTED_COUNTER =
   'coding_prove.unattested_read_seed_wire_lifted'
 
 /**
- * A same-tenant (owner, probe) role pair the host hands the kernel, mirroring `tenancy-canary.ts`'s same-tenant gates
- * exactly: an equal non-elevated peer (`assessPeerTier`), or a ranked non-elevated prober below a named holder off the
+ * A same-tenant (owner, probe) role pair the host hands the kernel, under the kernel's same-tenant gates: an equal non-elevated peer (`assessPeerTier`), or a ranked non-elevated prober below a named holder off the
  * peer ladder (`holderOutranks`, judged further by the kernel's `heldAbove` custody witness). A prober that outranks
  * the owner, an unequal ranked pair on the ladder, an unranked prober, or an equal elevated pair never qualifies.
  */

@@ -355,7 +355,7 @@ export function dryQuiesceEligibilityOf(
     raced += 1
     const epochEnd = proof.epochStart + proof.ownMutatingExchanges
     const quiet = { ...proof, foreignMutationsInWindow: 0, epochEnd }
-    if (kernel.evaluateTenancyCanary({ ...input, originQuiesceProof: quiet }).confirmed)
+    if (kernel.evaluateAnonymousPrivateRead({ ...input, originQuiesceProof: quiet }).confirmed)
       return 'eligible'
   }
   return raced === 0 || race === 'host_window' ? 'unprobed' : 'ineligible'

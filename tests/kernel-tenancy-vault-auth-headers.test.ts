@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { sameRequestPlane } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { searchDecodedPlane } from '../src/server/kernel/support/plane-decode.ts'
 import {
   queryRecordOf,

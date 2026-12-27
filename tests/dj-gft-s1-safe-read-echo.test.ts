@@ -31,7 +31,7 @@ import {
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   type ResponseEnvelope,
   wireRefusalStanding,

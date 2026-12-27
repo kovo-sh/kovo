@@ -19,9 +19,9 @@ import {
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { serverMintedOnFirstSight } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { extractServerMintedLocationId } from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { serverMintedOnFirstSight } from '../src/server/kernel/support/canary-object-custody.ts'
+import { extractServerMintedLocationId } from '../src/server/kernel/support/created-location-id.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { namesHandle } from '../src/server/kernel/support/first-sight.ts'
 import type {
   TenancyCanaryExchange,

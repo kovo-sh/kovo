@@ -16,7 +16,7 @@ import { scopesAudience } from '../src/server/kernel/oracles/tenancy-control-aud
 import {
   buildOracleFactGraph,
   oracleFactId,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import { repeatsHeaderName } from '../src/server/kernel/support/request-credentials.ts'
 
 const ORIGIN = 'http://127.0.0.1'

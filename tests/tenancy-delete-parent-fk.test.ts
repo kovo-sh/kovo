@@ -15,8 +15,8 @@ import type {
 import {
   deleteParentFk,
   victimCanaryDeleted,
-} from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/canary-object-custody.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const CANARY = 'kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d'

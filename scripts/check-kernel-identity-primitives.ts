@@ -27,7 +27,7 @@
  * `URLSearchParams` receiver (`new URLSearchParams(..)`, `<x>.searchParams`, or a local / parameter bound to either or
  * annotated `URLSearchParams`) silently folds a repeated query key to its FIRST value, while WHATWG/Rack/Express servers
  * read the LAST one; credit-side identity binds through the one `DecodedParamPlane` (`sameQueryReading` /
- * `sameBodyReading` in `tenancy-visibility.ts`). Legacy non-credit sites are exact-pinned in
+ * `sameBodyReading` in `share-grant-visibility.ts`). Legacy non-credit sites are exact-pinned in
  * {@link FIRST_WINS_QUERY_READ_LEGACY} (growth fails; a pin above the count of an existing file is stale and fails).
  * QA-A306F7B55: a `lossyQueryMap` ban rides it too: a `for..of` over `URLSearchParams` pairs storing into a case-folded
  * key it never tests first (`out[k.toLowerCase()] = v`, `m.set(lk, v)`: a case / whitespace variant duplicate wins
@@ -126,9 +126,6 @@ export interface FirstWinsQueryRead {
  * by hand only to lower or delete). Every other kernel file is held at zero.
  */
 const FIRST_WINS_QUERY_READ_LEGACY: Readonly<Record<string, number>> = {
-  // pctDecoded: veto-polarity path-segment decoder (the raw segment is vetoed too); an `&x=` inside a segment truncates
-  // the decoded spelling. Follow-up: decode via the DecodedParamPlane under an oracles lease.
-  'src/server/kernel/oracles/tenancy-context-swap.ts': 1,
   // decodePair: decodes one `&`-split plain pair's value (a single key by construction), never a repeated-key read.
   'src/server/kernel/support/resource-identity.ts': 1,
 }

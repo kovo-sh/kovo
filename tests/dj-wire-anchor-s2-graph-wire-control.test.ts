@@ -27,7 +27,7 @@ import type { ObjectBindingCase } from '../src/server/kernel/support/object-bind
 import type {
   BindingExchange,
   ObjectBindingVerdict,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 
 const CANARY = 'kovo_s2_q8d2f7a51c3e8b605'
 const PROJECT = 'prj_qxzkwm'

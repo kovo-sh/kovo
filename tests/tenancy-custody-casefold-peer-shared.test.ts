@@ -11,7 +11,7 @@ import test from 'node:test'
 import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { rawResponseContainsCanary } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
-import { servedCustodyMayHold } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { servedCustodyMayHold } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { custodyWitness } from '../src/server/kernel/support/custody-token.ts'
 
 const CASE_ID = 'r305-c84-w3-review-casefold-sigma-peer-shared-fp'

@@ -21,7 +21,7 @@ import {
 import {
   buildOracleFactGraph,
   oracleFactId,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { IntraTenantRbacExchange as Ex } from '../src/server/kernel/index.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')

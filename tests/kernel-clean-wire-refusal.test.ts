@@ -18,7 +18,7 @@ import {
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   isCleanWireRefusal,

@@ -33,8 +33,8 @@ import {
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { selectBoundObjectLeg } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
-import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-reject-codes.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 

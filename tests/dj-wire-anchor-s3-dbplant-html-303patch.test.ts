@@ -40,7 +40,7 @@ import { ownerRecordHolds } from '../src/server/kernel/support/object-binding-id
 import type {
   BindingExchange,
   ColumnName,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'

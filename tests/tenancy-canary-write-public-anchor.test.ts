@@ -15,7 +15,7 @@ import type {
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,

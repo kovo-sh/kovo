@@ -15,8 +15,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import * as locationId from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import * as locationId from '../src/server/kernel/support/created-location-id.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   objectBindingKey,
@@ -24,7 +24,7 @@ import {
 } from '../src/server/kernel/support/entity-handle.ts'
 import { redirectSite } from '../src/server/kernel/support/object-binding-prg-arms.ts'
 import { prgObjectLeg, prgStartIds } from '../src/server/kernel/support/object-binding-prg-legs.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 import { victimLegsInputs } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {
   TenancyCanaryExchange,

@@ -40,8 +40,8 @@ import {
 } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { PrgClaim } from '../src/server/kernel/support/object-binding-prg-legs.ts'
-import type { ScopeAnchorClaim } from '../src/server/kernel/support/object-binding-scope.ts'
-import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
+import type { ScopeAnchorClaim } from '../src/server/kernel/support/small-int-key.ts'
+import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-reject-codes.ts'
 import type {
   BindingExchange,
   ColumnName,
@@ -50,7 +50,7 @@ import type {
   OriginProvenance,
   PlantedPk,
   TableName,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import type { RecordedSelection } from './helpers/bound-leg-spy.ts'
 

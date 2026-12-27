@@ -8,9 +8,9 @@
  * STANDALONE from EVERY segment and query value of the create's sealed `Location` and every PRG start id (an adversarial
  * start: no start may bind a node other than the authoritative one). Every other export is the real module's.
  */
-import { createdObjectBinding as realBinding } from '../../src/server/kernel/oracles/tenancy-created-id.ts'
-import { isNonJsonCreate } from '../../src/server/kernel/oracles/tenancy-created-id-html-read.ts'
-import * as locationId from '../../src/server/kernel/oracles/tenancy-location-id.ts'
+import { createdObjectBinding as realBinding } from '../../src/server/kernel/support/canary-request-planes.ts'
+import { isNonJsonCreate } from '../../src/server/kernel/support/id-segment.ts'
+import * as locationId from '../../src/server/kernel/support/created-location-id.ts'
 import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   objectBindingKey,
@@ -22,19 +22,19 @@ import {
   prgObjectLeg,
   prgStartIds,
 } from '../../src/server/kernel/support/object-binding-prg-legs.ts'
-import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../../src/server/kernel/support/share-grant-visibility.ts'
 import { prgNodeBinding } from '../../src/server/kernel/support/tenancy-prg-node-binding.ts'
 import { victimLegsInputs } from '../../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {
   BindingExchange,
   BindingView,
-} from '../../src/server/kernel/support/object-binding-types.ts'
+} from '../../src/server/kernel/support/object-reject-codes.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../../src/server/kernel/support/tenancy-types.ts'
 
-export * from '../../src/server/kernel/oracles/tenancy-created-id.ts'
+export * from '../../src/server/kernel/support/canary-request-planes.ts'
 
 /** One recorded PRG-eligible call: the authoritative k2 PRG binding beside every adversarial standalone start. */
 export interface PrgShadow {

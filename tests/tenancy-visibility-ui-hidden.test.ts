@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { objectHasPublicShareIntent, objectHasShareKey } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { objectHasPublicShareIntent, objectHasShareKey } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 

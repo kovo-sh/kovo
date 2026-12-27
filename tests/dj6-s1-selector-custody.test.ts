@@ -25,7 +25,7 @@ import {
   wireSelectorCustody,
   type SelectorCustody,
 } from '../src/server/kernel/support/object-binding-selector-custody.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 

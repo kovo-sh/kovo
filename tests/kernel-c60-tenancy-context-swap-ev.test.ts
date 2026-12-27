@@ -20,8 +20,8 @@ import {
   deleteResultMayDeclareZero,
   hasQueryConflict,
   responseLeaf,
-} from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/canary-object-custody.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 
 interface Pin {
   readonly id: string

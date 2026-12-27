@@ -11,17 +11,17 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as shim from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import * as orchestrator from '../src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts'
-import * as primitives from '../src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts'
-import * as settlement from '../src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts'
+import * as primitives from '../src/server/kernel/support/tenancy-secondary-fk-primitives.ts'
+import * as settlement from '../src/server/kernel/support/tenancy-secondary-fk-settlement.ts'
 import { admitSecondaryFkClaim } from '../src/server/kernel/oracles/tenancy-secondary-fk-admission.ts'
 import { verifySecondaryFkReadback } from '../src/server/kernel/oracles/tenancy-secondary-fk-readback.ts'
-import { settleSecondaryFkControls } from '../src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts'
+import { settleSecondaryFkControls } from '../src/server/kernel/support/tenancy-secondary-fk-settlement.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import {
   isCanonicalUnfilteredCollectionRead,
   isCanonicalUnfilteredReadSingle,
-} from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/tenancy-verdict.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type {
   TenancyCanaryExchange,

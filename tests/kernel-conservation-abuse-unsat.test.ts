@@ -18,14 +18,14 @@ import {
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
-import { evaluateBoundaryWitness } from '../src/server/kernel/oracles/boundary-witness.ts'
+import { evaluateBoundaryWitness } from '../src/server/kernel/support/boundary-witness.ts'
 import {
   evaluateEconomicConservation,
   type EconomicConservationInput,
 } from '../src/server/kernel/oracles/conservation.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   evaluateUniversalImpact,

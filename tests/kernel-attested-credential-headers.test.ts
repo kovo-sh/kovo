@@ -13,7 +13,7 @@ import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { credKey } from '../src/server/kernel/support/request-credentials.ts'
-import { tenantHeaderSwaps } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
+import { tenantHeaderSwaps } from '../src/server/kernel/support/canary-object-custody.ts'
 import {
   ANTI_FORGERY_HEADER_NAMES,
   NON_CREDENTIAL_SHAPING_HEADERS,

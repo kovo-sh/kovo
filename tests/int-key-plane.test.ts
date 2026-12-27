@@ -14,11 +14,8 @@ import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { firstSight } from '../src/server/kernel/support/first-sight.ts'
 import { carriesIntKey } from '../src/server/kernel/support/int-key-plane.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import {
-  perTenantCollision,
-  responseShowsKey,
-} from '../src/server/kernel/support/object-binding-scope.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import { perTenantCollision, responseShowsKey } from '../src/server/kernel/support/small-int-key.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 
 const ORIGIN = 'http://127.0.0.1:4600'
 const HTML = 'text/html; charset=utf-8'

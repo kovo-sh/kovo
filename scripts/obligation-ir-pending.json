@@ -9,17 +9,6 @@
     "src/server/kernel/oracles/protocol-state-readback.ts",
     "src/server/kernel/oracles/protocol-state-reauth.ts",
     "src/server/kernel/oracles/protocol-state.ts",
-    "src/server/kernel/oracles/tenancy-canary-primitives.ts",
-    "src/server/kernel/oracles/tenancy-canary-probe.ts",
-    "src/server/kernel/oracles/tenancy-canary-settlement.ts",
-    "src/server/kernel/oracles/tenancy-context-swap.ts",
-    "src/server/kernel/oracles/tenancy-control-audience.ts",
-    "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-    "src/server/kernel/oracles/tenancy-handle-squat.ts",
-    "src/server/kernel/oracles/tenancy-handle-veto.ts",
-    "src/server/kernel/oracles/tenancy-peer-isolation.ts",
-    "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-    "src/server/kernel/oracles/tenancy-probe-window.ts",
-    "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts"
+    "src/server/kernel/oracles/tenancy-handle-squat.ts"
   ]
 }

@@ -25,7 +25,7 @@ import {
   seqOrderValid,
   targetsExactObject,
 } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const CANARY = 'kovo_tc_3f9a1c7e5b2d4f6a8c0e2b4d6f8a1c3e'

@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   classifyOwnCredOnly,
   readablePlanes,

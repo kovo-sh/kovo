@@ -10,7 +10,7 @@ const FILES = [
   'src/server/oracle-invariants.ts',
   'src/server/kernel/wire-leaves.ts',
   'src/server/kernel/oracles/flow-canary.ts',
-  'src/server/kernel/oracles/tenancy-visibility.ts',
+  'src/server/kernel/support/share-grant-visibility.ts',
   'src/server/kernel/oracles/effect-typing.ts',
   'src/server/kernel/oracles/header-contract.ts',
   'src/server/proof-kernel/publicness.ts',

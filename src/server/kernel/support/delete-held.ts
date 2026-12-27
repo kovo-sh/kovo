@@ -25,14 +25,12 @@
  * by a wire `404` / `410` stays `wire_not_found_only` (a later served `200` never reads it gone).
  */
 import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
-import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { credentialHeaderEntries } from './request-credentials.ts'
 import {
   foldSealedOutcome,
   outcomeIsNotFound,
   outcomeIsWholeOk,
-  projectFactEvidence,
   type CustodyArm,
   type FactEvidenceProjection,
 } from './typed-outcome.ts'
@@ -200,19 +198,4 @@ export function deleteHeld(
     if (credentialFreeDenial(window, owner, arm)) return true
     return goneOnWire(window, arm) || goneOnWholeOk(window, arm, later)
   })
-}
-
-/**
- * The fact-graph oracles' window: the whole sealed transcript `exchanges` (one live projection) and its cited owner
- * `readback` (its owner too), judged under the caller's `polarity`. `false` when the seal refuses the transcript or the
- * readback (fail closed).
- */
-export function transcriptDeleteHeld(
-  exchanges: readonly FactExchange[],
-  readback: FactExchange,
-  polarity: LaterGonePolarity,
-): boolean {
-  const p = projectFactEvidence(exchanges, sealLiveEvidenceView)
-  const arm = p?.arm(readback) ?? null
-  return p !== null && arm !== null && deleteHeld(p, arm, arm, polarity)
 }

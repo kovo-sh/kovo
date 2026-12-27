@@ -13,8 +13,8 @@ import {
   oracleFactId,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { tenantContextSwap } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { tenantContextSwap } from '../src/server/kernel/support/canary-object-custody.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { anonArmOf, anonReplayRefusal } from '../src/server/kernel/support/anon-replay-refusal.ts'
 
 const ORIGIN = 'https://app.example.test'

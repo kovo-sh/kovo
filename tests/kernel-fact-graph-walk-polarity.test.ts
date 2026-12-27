@@ -16,7 +16,7 @@ import {
   hasShareOrGrantInput,
 } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { isShareOrGrantFact } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { isShareOrGrantFact } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   codecRequestBody,
   readRequestWireBody,

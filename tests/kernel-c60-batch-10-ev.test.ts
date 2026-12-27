@@ -15,14 +15,14 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   baselineHostBound,
   baselineWindowOf,
   hostWindowOf,
   isReadbackOfAnchor,
   surelyAfter,
-} from '../src/server/kernel/oracles/tenancy-probe-window.ts'
+} from '../src/server/kernel/support/tenancy-probe-window.ts'
 
 interface Pin {
   readonly id: string

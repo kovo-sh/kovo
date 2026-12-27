@@ -25,7 +25,7 @@ import type { AttestedObjectId } from '../src/shared/brands.ts'
 import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   creditPlane,
   mayHaveSetCookie,
@@ -37,11 +37,11 @@ import {
 } from '../src/server/kernel/support/object-binding-lineage-seal.ts'
 import { deniedReadPair } from '../src/server/kernel/support/object-binding-minted-int-legs.ts'
 import type { MintedIntLegCtx } from '../src/server/kernel/support/object-binding-minted-int-legs.ts'
-import { resolveScopedAddress } from '../src/server/kernel/support/object-binding-scope.ts'
+import { resolveScopedAddress } from '../src/server/kernel/support/small-int-key.ts'
 import type {
   BindingExchange,
   BindingView,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 import { runPool, sealedRun } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type { SealedRun } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {

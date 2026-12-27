@@ -10,13 +10,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { conservationWitness } from '../src/server/kernel/oracles/boundary-witness.ts'
+import { conservationWitness } from '../src/server/kernel/support/boundary-witness.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 
 const CANARY = 'kovo_tc_9c3e6a1f4b7d0e2a5c8f1b4d7e0a3c6f'

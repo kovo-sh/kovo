@@ -25,7 +25,7 @@ import { foldHostMarkers, foldRewrittenSegments } from '../../core/url/host-mark
 import {
   objectHasPublicShareIntent,
   objectHasShareKey,
-} from '../../kernel/oracles/tenancy-visibility.ts'
+} from '../../kernel/support/share-grant-visibility.ts'
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

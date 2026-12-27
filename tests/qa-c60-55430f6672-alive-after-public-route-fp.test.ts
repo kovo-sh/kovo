@@ -19,13 +19,13 @@ import {
   victimPrivateObjectHandle,
 } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { aliveAfter } from '../src/server/kernel/support/object-binding-credential-plane.ts'
+import { aliveAfter } from '../src/server/kernel/support/auth-refusal.ts'
 import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-binding-graph.ts'
 import type {
   BindingExchange,
   BindingView,
   ObjectBindingVerdict,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 
 const ORIGIN = 'http://127.0.0.1:4700'
 const CORPUS_ID = 'r305-qa-c60-55430f6672-alive-after-fp'

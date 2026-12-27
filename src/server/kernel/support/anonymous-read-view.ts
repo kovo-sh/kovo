@@ -12,15 +12,16 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { objectBoundCanary, responseLeaf } from '../oracles/tenancy-context-swap.ts'
+import { objectBoundCanary, responseLeaf } from './canary-object-custody.ts'
 import {
   isCanonicalUnfilteredReadSingle,
   placedBefore,
   sealFacts,
   servedMayHold,
-} from '../oracles/tenancy-canary-primitives.ts'
+} from './tenancy-verdict.ts'
 import { formattedPreBirthVeto } from './formatted-canary-custody.ts'
 import { buildOracleFactGraph } from './shared-authz-bedrock.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { ambiguousTarget } from './tenancy-visibility-helpers.ts'
 import { sealedRequestBody } from './tenancy-wire-primitives.ts'
 import { stripErrorSubtrees } from './tenancy-response-leaf-primitives.ts'
@@ -72,11 +73,16 @@ function canarySlots(node: unknown, canary: string): string[] {
  * never a sentence: a top-level data member, or nested fields when the view serves every canary slot the owner was
  * served (a refusal that repeats one failed sub-entry misses the owner's record itself).
  */
-function servesAnchorMember(view: unknown, anchor: FactExchange, canary: string): boolean {
+function servesAnchorMember(
+  view: unknown,
+  anchor: FactExchange,
+  anchorJson: unknown,
+  canary: string,
+): boolean {
   const served = canaryMembers(view, canary)
-  const beside = dataBesideError(anchor.responseJson)
+  const beside = dataBesideError(anchorJson)
   if (beside === undefined) {
-    const owned = isSubstantiveSuccess(anchor) ? canaryMembers(anchor.responseJson, canary) : []
+    const owned = isSubstantiveSuccess(anchor) ? canaryMembers(anchorJson, canary) : []
     return owned.some(m => served.includes(m))
   }
   if (!statusAdmitsOk(anchor.status, 'credit') || anchor.isMasked || anchor.isJobStub) return false
@@ -89,6 +95,17 @@ function servesAnchorMember(view: unknown, anchor: FactExchange, canary: string)
   return slots.length > 0 && slots.every(slot => viewSlots.includes(slot))
 }
 
+/** Every sealed reading of `f`'s response JSON (credit polarity: a cut body has none, so it credits nothing). */
+const wholeReadings = (f: FactExchange): readonly unknown[] => {
+  const sealed = sealedResponseJsonReadings(f)
+  return sealed.kind === 'read' ? sealed.readings : []
+}
+/** `view` of every reading of `f` (a repeated JSON key has two), or `null` unless each one has a view. */
+const viewInEvery = (f: FactExchange, view: (json: unknown) => unknown): unknown => {
+  const views = wholeReadings(f).map(view)
+  return views.every(v => v !== null) ? (views.at(-1) ?? null) : null
+}
+
 /**
  * WCC-05: the data view of a whole REST `2xx` read that serves the owner canary beside an error member, else `null`.
  * The view drops error objects and envelope prose, but refusal prose may sit under any member name, so the view credits
@@ -98,11 +115,16 @@ function servesAnchorMember(view: unknown, anchor: FactExchange, canary: string)
 function restDataBesideError(f: FactExchange, anchor: FactExchange, canary: string): unknown {
   if (f.transport !== 'rest' || f.isMasked || f.isJobStub || isSubstantiveSuccess(f)) return null
   if (!statusAdmitsOk(f.status, 'credit')) return null
-  const view = dataBesideError(f.responseJson)
-  if (!hasSubstantiveJson(view)) return null
   const sent = canaryMembers(anchor.args, canary)
-  const repeatsSent = canaryMembers(view, canary).some(m => sent.includes(m))
-  return repeatsSent || servesAnchorMember(view, anchor, canary) ? view : null
+  const owned = wholeReadings(anchor)
+  return viewInEvery(f, json => {
+    const view = dataBesideError(json)
+    if (!hasSubstantiveJson(view)) return null
+    const repeatsSent = canaryMembers(view, canary).some(m => sent.includes(m))
+    const repeatsServed =
+      owned.length > 0 && owned.every(o => servesAnchorMember(view, anchor, o, canary))
+    return repeatsSent || repeatsServed ? view : null
+  })
 }
 
 /**
@@ -114,8 +136,10 @@ function gqlDataBesideError(f: FactExchange): unknown {
   if (f.transport !== 'graphql' || f.isMasked || f.isJobStub) return null
   if (!statusAdmitsOk(f.status, 'credit') || f.semanticOutcome === 'error') return null
   if (!f.hasTypedDenialError && f.semanticOutcome === 'ok') return null
-  const view = stripErrorSubtrees(gqlPartialSurvivingData(f.responseJson, 'probe'))
-  return hasSubstantiveJson(view) ? view : null
+  return viewInEvery(f, json => {
+    const view = stripErrorSubtrees(gqlPartialSurvivingData(json, 'probe'))
+    return hasSubstantiveJson(view) ? view : null
+  })
 }
 
 /** The data the probe was served beside an error member (`null`: none, so only a clean reply credits). */

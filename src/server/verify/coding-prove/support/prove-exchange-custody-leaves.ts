@@ -33,12 +33,11 @@ export const proveOperationKeyOf = (ex: RecordedProveExchange): string =>
   decodedRequestOf(ex).operationKey
 
 /**
- * A host canary mint and its host-attributed owner: `kovo.mint('victimCanary' | 'mutationCanary')`, or the host-only
- * `prg_witness` canary of a P38 second owner create (`prove-prg-disjoint-witness.ts`; never a primary owner seed).
+ * A host canary mint and its host-attributed owner: `kovo.mint('victimCanary' | 'mutationCanary')`.
  */
 export interface ProveCanaryMint {
   readonly handle: string
-  readonly kind: 'victimCanary' | 'mutationCanary' | 'prg_witness'
+  readonly kind: 'victimCanary' | 'mutationCanary'
   readonly plaintext: string
   /** `kovo.mint('victimCanary', { format })`: self-substituting strict-field secret (no kernel seed prefix). */
   readonly format?: ProveCanaryFormat
@@ -138,13 +137,11 @@ export interface OwnerBaselineBinding<E> {
 }
 
 /**
- * The kernel purpose of a round mint. A `prg_witness` is a second host-minted seed of the same owner: the kernel reads
- * every owner `victim_seed` other than the claim's victim canary as a second-create witness token.
+ * The kernel purpose of a round mint.
  */
 function ledgerPurposeOf(kind: ProveCanaryMint['kind']): HostCanaryMintRecord['purpose'] {
   switch (kind) {
     case 'victimCanary':
-    case 'prg_witness':
       return 'victim_seed'
     case 'mutationCanary':
       return 'attacker_mutation'

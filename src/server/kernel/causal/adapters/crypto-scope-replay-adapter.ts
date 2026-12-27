@@ -19,7 +19,11 @@ import { all, need } from '../../primitives/obligation-core.ts'
 import type { CodesOf } from '../../primitives/obligation-types.ts'
 import { sealFactCustodyView } from '../../evidence-view/custody-view.ts'
 import { personaTenancyContrast, type PersonaCustody } from '../../ir/persona-privilege.ts'
-import { namesId } from '../../support/object-binding-id-plane.ts'
+import type { FactExchange } from '../../fact-graph/types.ts'
+import { sealedResponseJsonReadings } from '../../support/principal-planes.ts'
+import { boundedContains } from '../../support/bounded-contains.ts'
+import { sealFactTranscript } from '../../support/shared-authz-bedrock.ts'
+import { exchangeMentions, sealedRequestBody } from '../../support/tenancy-wire-primitives.ts'
 import {
   foldSealedOutcome,
   type CustodyArm,
@@ -256,4 +260,86 @@ export function adaptCryptoScopeReplay(
   if (unordered !== null) return unordered
   const miss = signedValueMiss(p, e)
   return miss === null ? settlePersonaBounded(e.family, e, e.replay, e.effect, p) : no(miss)
+}
+
+/** C10V4: a short decimal id (`8`) that collides with counts, sizes, statuses and page numbers in unrelated fields. */
+const isShortDecimalId = (id: string): boolean =>
+  id.length >= 1 && id.length <= 3 && [...id].every(c => c >= '0' && c <= '9')
+const ID_KEY_TAIL_RE = /(?:ids?|pk)$/
+const isIdKey = (k: string): boolean => ID_KEY_TAIL_RE.test(k.toLowerCase().replace(/[_-]/g, ''))
+const NO_SIBLINGS: ReadonlySet<string> = new Set()
+/**
+ * A whole-token `needle` (lowercased) as a URL path segment (`/8` then a non-id character), as the value of an id-named key
+ * (`"id": 8`, `"savingsId":"8"`, `"pk": 8`, `data-id="8"`, `ids=[8`: the key ends in `id` / `ids` / `pk`, then 1-6 non-word
+ * separator characters), or (R3-05 review) in a `key=value` / markup attribute value position (`?account=8`, `account=8`,
+ * `<option value="8">`, `<input name="account_id" value="8">`: a query / form pair or a form control naming an object to the
+ * principal). DJ-WIRE-ANCHOR S3: a path segment directly under a `siblings` collection (another collection of the owner's
+ * own route, `/events/1` beside `/events/2/entries/1`) names that collection's object, never this one. Linear: one bounded
+ * look-behind window per occurrence.
+ */
+function shortIdScan(
+  hay: string,
+  needle: string,
+  idKeyOnly: boolean,
+  siblings: ReadonlySet<string>,
+): boolean {
+  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
+    if (/[a-z0-9_-]/.test(hay[i + needle.length] ?? ' ') || /[a-z0-9_-]/.test(hay[i - 1] ?? ' '))
+      continue
+    const w = hay.slice(Math.max(0, i - 12), i)
+    if (/(?:ids?|pk)\W{1,6}$/.test(w)) return true
+    if (idKeyOnly) continue
+    if (hay[i - 1] === '/' && !siblings.has(hay.slice(hay.lastIndexOf('/', i - 2) + 1, i - 1)))
+      return true
+    if (/=\s*["']?$/.test(w)) return true
+  }
+  return false
+}
+/** {@link shortIdScan} over every plane: a URL path segment, an id-key value, or a `key=value` / attribute value. */
+const shortIdContains = (hay: string, needle: string): boolean =>
+  shortIdScan(hay, needle, false, NO_SIBLINGS)
+/** The id-key plane of {@link shortIdContains} alone (`"id": 8`, `project_id=8`, `data-id="8"`, `ids=[8`). */
+const shortIdKeyContains = (hay: string, needle: string): boolean =>
+  shortIdScan(hay, needle, true, NO_SIBLINGS)
+/** An id-named key (any depth) whose scalar, or scalar array element, is `id`; fail-closed past depth 8. */
+const idKeyHolds = (n: unknown, id: string, d = 0): boolean =>
+  d > 8 ||
+  (!!n &&
+    typeof n === 'object' &&
+    Object.entries(n).some(
+      ([k, v]) =>
+        (isIdKey(k) &&
+          [v]
+            .flat()
+            .some(
+              x => (typeof x === 'string' || typeof x === 'number') && String(x).trim() === id,
+            )) ||
+        idKeyHolds(v, id, d + 1),
+    ))
+
+/**
+ * `f` names `id` (veto reading: an unobservable plane counts). A long id: any whole-token mention in any plane. C10V4: a
+ * short decimal id ({@link isShortDecimalId}) only on its URL / id-key / value planes (`scan`, default {@link shortIdContains},
+ * over every plane, plus id-keyed JSON arrays and id-named headers of the request and response), so `"count": 8` or
+ * `Content-Length: 8` never names object `8`.
+ */
+function namesId(f: FactExchange, id: string, scan = shortIdContains): boolean {
+  if (!isShortDecimalId(id)) return exchangeMentions(f, id, 'all', boundedContains)
+  return exchangeMentions(f, id, 'all', scan) || idKeyNamesShortId(f, id)
+}
+/**
+ * The id-key planes of {@link namesId} for a short decimal id: id-keyed JSON of the request and response, id-named headers
+ * (`X-Account-Id: 8`), and id-key positions in any plane ({@link shortIdKeyContains}).
+ */
+function idKeyNamesShortId(f: FactExchange, id: string): boolean {
+  const v = sealFactTranscript([f]),
+    r = v?.ref(f.exchangeId),
+    req = v && r && !('kind' in r) ? sealedRequestBody(v, f)?.json : undefined,
+    res = sealedResponseJsonReadings(f)
+  return (
+    res.kind === 'cut' ||
+    exchangeMentions(f, id, 'all', shortIdKeyContains) ||
+    [req, ...res.readings].some(n => idKeyHolds(n, id)) ||
+    [f.requestHeaders, f.responseHeaders].some(h => idKeyHolds(h, id))
+  )
 }

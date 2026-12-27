@@ -17,11 +17,8 @@ import type { AddressRequest } from '../src/server/kernel/support/object-address
 import {
   resolveScopedAddress,
   sameAddressTemplate,
-} from '../src/server/kernel/support/object-binding-scope.ts'
-import type {
-  ScopeAnchorClaim,
-  ScopedAddress,
-} from '../src/server/kernel/support/object-binding-scope.ts'
+} from '../src/server/kernel/support/small-int-key.ts'
+import type { ScopeAnchorClaim, ScopedAddress } from '../src/server/kernel/support/small-int-key.ts'
 
 const CARD = 'crd_4m7t2q'
 const key = objectBindingKey(victimPrivateObjectHandle(CARD)) as AttestedObjectId

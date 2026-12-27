@@ -13,7 +13,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { sanitizedSubsetVeto } from '../src/server/kernel/oracles/tenancy-sanitized-subset.ts'
+import { sanitizedSubsetVeto } from '../src/server/kernel/support/canary-sanitized-subset.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_5c1e9a3b7d2f4086c1e9a3b5d7f20e91'

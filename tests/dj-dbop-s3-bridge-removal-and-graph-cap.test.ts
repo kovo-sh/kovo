@@ -20,7 +20,7 @@ import test from 'node:test'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { SealInput } from '../src/server/kernel/evidence-view/types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-binding-graph.ts'
@@ -33,7 +33,7 @@ import type {
   OriginProvenance,
   PlantedPk,
   TableName,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 import * as plane from '../src/server/kernel/support/tenancy-html-response-plane.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -356,7 +356,7 @@ test('bridge removal: the planted-row HTTP bridges and their orphaned helpers ar
     'planted-row-target.ts',
   ])
     assert.equal(existsSync(join(ROOT, 'src/server/kernel/support', f)), false, f)
-  const htmlRead = await import('../src/server/kernel/oracles/tenancy-created-id-html-read.ts')
+  const htmlRead = await import('../src/server/kernel/support/id-segment.ts')
   const idPlane = await import('../src/server/kernel/support/object-binding-id-plane.ts')
   assert.equal('dbPlantedInPlaceHtmlReadId' in htmlRead, false)
   assert.equal('plantedQuietDenials' in idPlane, false)

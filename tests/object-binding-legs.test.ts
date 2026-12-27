@@ -24,8 +24,8 @@ import {
   selectBoundObjectLeg,
 } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
-import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-reject-codes.ts'
+import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
 
 const ORIGIN = 'http://127.0.0.1:4611'

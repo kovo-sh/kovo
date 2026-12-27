@@ -4,7 +4,7 @@
  * the browser security policies. Closed by the standards' own field names, never by value.
  *
  * Response plane ONLY. The request plane keeps `isTransportHeaderKey`: a caller that sends one of these names chose its
- * value, and `signed-url-exchange.ts` / `owner-sent-capability.ts` must still see it. Never listed here: a field that
+ * value, and `signed-url-exchange.ts` must still see it. Never listed here: a field that
  * carries a session, credential, redirect, caller or resource identity (`Set-Cookie`, `Location`, `Content-Location`,
  * `WWW-Authenticate`, `Link`, `X-Request-Id`, `Access-Control-Allow-Origin`) or any application header.
  */

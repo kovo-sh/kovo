@@ -20,7 +20,7 @@ import {
   buildOracleFactGraph,
   isEffectiveGrant,
   oracleFactId,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../src/server/verify/inline/live-tenancy-prior-grants.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'

@@ -25,7 +25,6 @@ const ENVELOPE_SETTLEMENTS: readonly string[] = [
   `${PROVE_DIR}/choreography/families/rbac.choreography.ts`,
   `${PROVE_DIR}/prove-resource-rbac-settlement.ts`,
   `${PROVE_DIR}/prove-tenancy-kernel-input.ts`,
-  `${PROVE_DIR}/prove-binding-ledger.ts`,
 ]
 const LOOKUPS: ReadonlySet<string> = new Set(['hostOrder', 'wireAuthCustodyOf', 'armIdentityOf'])
 const CUSTODY = 'wireAuthCustody'
@@ -55,7 +54,7 @@ function fileViolations(file: string, sf: ts.SourceFile): string[] {
         const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
         out.push(
           `${file}:${line}: a live exchange view stamps ${CUSTODY} without ${IDENTITY}; project the fact's sealed ` +
-            'arm identity beside it (recordedArmIdentityOf / factLogArmIdentity)',
+            'arm identity beside it (recordedArmIdentityOf)',
         )
       }
     }
@@ -63,9 +62,7 @@ function fileViolations(file: string, sf: ts.SourceFile): string[] {
   }
   visit(sf)
   if (projected === 0)
-    out.push(
-      `${file}: the live exchange view never projects ${IDENTITY} (recordedArmIdentityOf / factLogArmIdentity)`,
-    )
+    out.push(`${file}: the live exchange view never projects ${IDENTITY} (recordedArmIdentityOf)`)
   return out
 }
 

@@ -288,32 +288,6 @@ interface CustodyInput<X> {
 }
 
 /**
- * Write mode: the attacker's `mutationCanary` must be a distinct 128-bit attacker-tenant `attacker_mutation` mint
- * ({@link admitsSeedCanary}) whose formatted draw passes pre-birth custody (`preBirth`); `[code, reason]` on reject.
- */
-export function mutationCanaryReject<X, I extends CustodyInput<X>>(
-  input: I,
-  attackerTenant: string,
-  preBirth: (input: I, record: CustodyMintRecord) => boolean,
-): readonly [string, string] | null {
-  const mc = input.mutationCanary
-  const minted = input.hostMintLedger.find(
-    m =>
-      m.canary === mc &&
-      m.purpose === 'attacker_mutation' &&
-      normStr(m.ownerTenant) === attackerTenant,
-  )
-  if (!admitsSeedCanary(mc, minted))
-    return ['mutation_canary_missing_or_weak', '128-bit mutationCanary required']
-  if (mc === input.victimCanary)
-    return ['mutation_canary_not_distinct', 'mutationCanary matches victimCanary']
-  if (!minted) return ['unminted_mutation_canary', 'mutationCanary unminted']
-  return preBirth(input, minted)
-    ? ['formatted_canary_pre_birth', 'formatted mutationCanary seen before its first send']
-    : null
-}
-
-/**
  * An exchange as pre-birth custody places it: its attributed actor persona, and its declared request headers (only the
  * `Content-Type` is read, to gate {@link requestCarriesCanary}'s form-body decode; credit-side only).
  */

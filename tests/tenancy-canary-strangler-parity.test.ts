@@ -11,11 +11,11 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as shim from '../src/server/kernel/oracles/tenancy-canary.ts'
 import * as orchestrator from '../src/server/kernel/oracles/tenancy-canary-orchestrator.ts'
-import * as primitives from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
+import * as primitives from '../src/server/kernel/support/tenancy-verdict.ts'
 import { admitTenancyClaim } from '../src/server/kernel/oracles/tenancy-canary-admission.ts'
 import { verifyProbeAndBaseline } from '../src/server/kernel/oracles/tenancy-canary-probe.ts'
 import { settleTenancyControls } from '../src/server/kernel/oracles/tenancy-canary-settlement.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type {
   TenancyCanaryExchange,

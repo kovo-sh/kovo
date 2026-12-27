@@ -17,8 +17,8 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { createdObjectBinding } from '../src/server/kernel/oracles/tenancy-created-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { createdObjectBinding } from '../src/server/kernel/support/canary-request-planes.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')

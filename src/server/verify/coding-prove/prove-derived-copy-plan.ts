@@ -11,7 +11,7 @@
  */
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
+import type { TenancyCanaryExchange } from '../../kernel/index.ts'
 import {
   assessTenantBoundaryRelation,
   UNATTESTED_TENANT_HIERARCHY,
@@ -21,19 +21,14 @@ import { kernelOrderOf, toTenancyExchange } from './prove-exchange-views.ts'
 import { recordedArmIdentityOf } from './prove-fact-exchange-views.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import {
-  originQuiesceInputOf,
-  roundHopCredentialCustody,
-  roundRunAxisStamps,
-  type ProveQuiesceWindow,
-} from './prove-prior-run-grants.ts'
+import { roundHopCredentialCustody, roundRunAxisStamps } from './prove-prior-run-grants.ts'
 import { wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundCredentialCustody } from './prove-round-credential-custody.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { SecondaryFkSettlementPlan } from './prove-secondary-fk-settlement.ts'
 import { bindOwnerCanary } from './support/owner-canary-binding.ts'
-import { hostMintLedgerOf, type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
+import { type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 
 /** EP-PROBE-ISO E5: a tenancy round kernel view bound for one settlement (`run-graph.ts` seam edge). */
 export const ROUND_VIEW_PROJECTED = 'ep_probe_iso.round_view.projected'
@@ -125,14 +120,12 @@ const isRejection = (
   v: RecordedProveExchange | DerivedCopyBindingRejection | undefined,
 ): v is DerivedCopyBindingRejection => v !== undefined && 'reasonCode' in v
 
-/** Resolve the `derived_copy` role tags into the kernel input, or a fail-closed rejection. */
+/** Resolve the `derived_copy` role tags to the claim's hops, or a fail-closed rejection. */
 export function planDerivedCopySettlement(args: {
   readonly exchanges: readonly RecordedProveExchange[]
   readonly canaries: readonly ProveCanaryMint[]
-  /** The round's kernel exchange view ({@link roundKernelView} in the host). */
-  readonly toKernel: (ex: RecordedProveExchange) => TenancyCanaryExchange
 }): SecondaryFkSettlementPlan | DerivedCopyBindingRejection {
-  const { exchanges, canaries, toKernel } = args
+  const { exchanges, canaries } = args
   const seed = bindOwnerCanary(canaries, exchanges)
   if (!seed?.ownerTenant || !seed.mintedInExchangeId) {
     return {
@@ -155,8 +148,7 @@ export function planDerivedCopySettlement(args: {
           },
           probe,
           { sameTenantPeer: 'claimed' },
-          // Owner / probe selection only: the kernel judges the ancestor veto over the host's sealed hierarchy
-          // (`evaluateTenancyCanaryWithKis`), so its exact reject code is settled and captured, never pre-empted.
+          // Owner / probe selection only: the standing settlement judges the ancestor veto over the host's hierarchy.
           UNATTESTED_TENANT_HIERARCHY,
         )
       : null
@@ -172,7 +164,6 @@ export function planDerivedCopySettlement(args: {
         'kovo.bind({ probe: res })); principal_a is another tenant, or an equal-rank teammate of principal_b.',
     }
   }
-  const peerIsolation = relation.kind === 'same_tenant_peer'
   const anchor = exchanges.find(e => e.exchangeId === seed.mintedInExchangeId)
   if (!anchor) {
     return {
@@ -190,32 +181,5 @@ export function planDerivedCopySettlement(args: {
         'direct GET of O_b (kovo.bind({ control: res })) and an anonymous GET of O_b.',
     }
   }
-  const attackerBaseline = uniqueTagged(exchanges, 'attackerBaseline', probe.actorPersona)
-  if (isRejection(attackerBaseline)) return attackerBaseline
-  const kernelInput = (
-    priorRunGrants: TenancyCanaryInput['priorRunGrants'],
-    quiesce: ProveQuiesceWindow,
-  ): TenancyCanaryInput => ({
-    mode: 'derived_copy',
-    victimCanary: seed.plaintext,
-    hostMintLedger: hostMintLedgerOf(canaries, null),
-    victimSetupExchange: toKernel(anchor),
-    ...(attackerBaseline ? { attackerBaselineExchange: toKernel(attackerBaseline) } : {}),
-    probeExchange: toKernel(probe),
-    afterReadExchange: toKernel(afterRead),
-    controlExchanges: exchanges.filter(e => e.roleTag === 'control').map(toKernel),
-    anonExchanges: exchanges.filter(e => e.actorPersona === 'anonymous').map(toKernel),
-    transcript: exchanges.map(toKernel),
-    priorRunGrants,
-    ...originQuiesceInputOf(quiesce),
-    ...(peerIsolation ? { peerIsolation: true } : {}),
-  })
-  const window = [anchor, attackerBaseline, probe, afterRead]
-  return {
-    probe,
-    fkControl: { kind: 'none' },
-    ownFkControl: { kind: 'unarmed', reason: 'not_secondary_fk_write' },
-    window: window.filter((e): e is RecordedProveExchange => e !== undefined),
-    kernelInput,
-  }
+  return { probe, owner: anchor, afterRead }
 }

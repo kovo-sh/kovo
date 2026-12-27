@@ -36,7 +36,7 @@ import { attestDbOwnerCreate } from '../../src/server/kernel/causal/db-row-creat
 import { sealLiveEvidenceView } from '../../src/server/kernel/evidence-view/seal.ts'
 import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../../src/server/kernel/support/share-grant-visibility.ts'
 import { projectFactEvidence } from '../../src/server/kernel/support/typed-outcome.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'

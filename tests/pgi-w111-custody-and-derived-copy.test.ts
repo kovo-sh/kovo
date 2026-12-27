@@ -15,7 +15,7 @@ import { describe, it } from 'node:test'
 import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
-import { hostMinted as legacyHostMinted } from '../src/server/kernel/oracles/tenancy-handle-veto.ts'
+import { hostMinted as legacyHostMinted } from '../src/server/kernel/support/tenancy-handle-veto.ts'
 import { hostMinted } from '../src/server/kernel/support/tenancy-host-minted.ts'
 import type {
   HostTenancySettlementInput,

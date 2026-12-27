@@ -39,7 +39,7 @@ import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import { refusalIssuerReading } from '../src/server/kernel/support/refusal-request-echo.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'

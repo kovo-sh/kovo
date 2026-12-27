@@ -26,7 +26,7 @@ import { servedRecord } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { wireRefusalStanding } from '../src/server/kernel/support/clean-wire-refusal.ts'
 import {
   principalPlanesOf,

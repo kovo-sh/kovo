@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import ts from 'typescript-v6'
-import { isSmallIntKey } from '../src/server/kernel/support/object-binding-scope.ts'
+import { isSmallIntKey } from '../src/server/kernel/support/small-int-key.ts'
 import {
   ANY_ANON_CONTROL as ANY,
   type AnonControlPlan,

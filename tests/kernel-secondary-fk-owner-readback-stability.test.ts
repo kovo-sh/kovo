@@ -12,11 +12,11 @@ import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapte
 import {
   isCanonicalUnfilteredCollectionRead,
   isCanonicalUnfilteredReadSingle,
-} from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
+} from '../src/server/kernel/support/tenancy-verdict.ts'
 import { admitSecondaryFkClaim } from '../src/server/kernel/oracles/tenancy-secondary-fk-admission.ts'
 import { verifySecondaryFkReadback } from '../src/server/kernel/oracles/tenancy-secondary-fk-readback.ts'
-import { settleSecondaryFkControls } from '../src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { settleSecondaryFkControls } from '../src/server/kernel/support/tenancy-secondary-fk-settlement.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 

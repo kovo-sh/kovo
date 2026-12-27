@@ -22,8 +22,8 @@ import type {
 import {
   serverMintedOnFirstSight,
   timelineSightedValue,
-} from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { exchangeTouch } from '../src/server/kernel/oracles/tenancy-location-id.ts'
+} from '../src/server/kernel/support/canary-object-custody.ts'
+import { exchangeTouch } from '../src/server/kernel/support/created-location-id.ts'
 import { touchRefutesTargetCredit } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'

@@ -79,7 +79,6 @@ import { authzCoreParses, type KisAuthzCoreCapsule } from './kis-authz-core-shap
 import { parseHostGapCapsule, type KisHostGapSnapshotV1 } from './kis-host-gap-capsule.ts'
 import { upcastKisCausalCapsule } from './kis-causal-capsule-upcast.ts'
 import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
-
 import {
   anchorsVictimSetup,
   kisCanariesOfLedger,
@@ -266,7 +265,7 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   /** The role premise a retired `access_control` round recorded; no live capture writes one. */
   readonly policyPremise: KisPolicyPremise | null
   readonly verdict: KisKernelResult
-  /** OB-W1C: the settlement's sealed host binding ledger (tenancy live settlements); absent on other / legacy capsules. */
+  /** The host binding ledger of a capsule recorded while a settlement sealed one: read (Tier 2), never written. */
   readonly bindingLedger?: SealedHostBindingLedger
   /** PGI E5: the probe's run-grant custody (`pre_run_vault` atoms + prober identity); absent on legacy capsules. */
   readonly runGrantCustody?: KisRunGrantCustody
@@ -359,7 +358,6 @@ export interface KisCaptureMeta {
   readonly opId?: string | null
   readonly failedStage?: string | null
   readonly personas?: readonly KisPersona[]
-  readonly bindingLedger?: SealedHostBindingLedger
   readonly runGrantCustody?: RunGrantIsolationCustody
 }
 
@@ -508,7 +506,6 @@ function exchangeFamilySnapshot(
     facts,
     personas: personasFromFacts(facts, meta.personas),
     ...rest,
-    ...(meta.bindingLedger ? { bindingLedger: meta.bindingLedger } : {}),
     ...(meta.runGrantCustody ? { runGrantCustody: encodeCustodyPlane(meta.runGrantCustody) } : {}),
     verdict: {
       confirmed: verdict.confirmed,
@@ -536,9 +533,7 @@ export function captureTenancyCanarySnapshot(
     input.attackerBaselineExchange,
     ...(w ? [w.ownWrites[0].exchange, w.ownWrites[1].exchange, w.controlAfterRead] : []),
   ])
-  // The kernel's typed `subReason` is the capsule's failed stage: a lead selector never re-reads it from prose.
-  const staged = { ...meta, failedStage: meta.failedStage ?? verdict.subReason ?? null }
-  return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, staged, facts, {
+  return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, meta, facts, {
     canaries: kisCanariesOfLedger(input.hostMintLedger),
     policyPremise: null,
     claims: {

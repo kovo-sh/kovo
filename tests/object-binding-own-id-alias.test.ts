@@ -12,9 +12,9 @@ import test from 'node:test'
 
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { VICTIM_NODE_PORT } from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
+import { VICTIM_NODE_PORT } from '../src/server/kernel/support/tenancy-verdict.ts'
 import { victimNodeBinding } from '../src/server/kernel/support/tenancy-graph-binding.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,

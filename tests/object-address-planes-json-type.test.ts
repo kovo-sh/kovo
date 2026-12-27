@@ -26,7 +26,7 @@ import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-b
 import type {
   BindingExchange,
   ObjectBindingVerdict,
-} from '../src/server/kernel/support/object-binding-types.ts'
+} from '../src/server/kernel/support/object-reject-codes.ts'
 
 const ORIGIN = 'http://127.0.0.1:4600'
 const json = (v: unknown): string | null =>

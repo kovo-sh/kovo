@@ -199,35 +199,6 @@ export const stepOf = (
   ex: RecordedProveExchange,
 ): string => `#${exchanges.indexOf(ex) + 1} [${ex.roleTag ?? '-'}] HTTP ${ex.status}`
 
-/** Scalar values under id-classified keys (`baselineIdKeyKind`) of a response, numeric ones included; none when clipped. */
-function responseIdValues(json: unknown): string[] {
-  const out: string[] = []
-  if (!json || typeof json !== 'object') return out
-  const walk = walkJsonBfs(json, node => {
-    for (const [k, v] of Object.entries(node))
-      if ((typeof v === 'string' || typeof v === 'number') && baselineIdKeyKind(k) !== null)
-        out.push(String(v).trim())
-  })
-  return walk.kind === 'complete' ? out : []
-}
-
-/** Small-int (`isSmallIntKey`) scalars under id-classified keys of a response: an owner-returned small-int id. */
-export const smallIntIdValues = (json: unknown): string[] =>
-  responseIdValues(json).filter(isSmallIntKey)
-
-/** Request body scalar leaves: string leaves plus JSON integer leaves (a small-int FK is often a JSON number). */
-export function requestScalarLeaves(ex: RecordedProveExchange): string[] {
-  const json = requestJsonOf(ex) ?? tryParseJson(ex.requestBody)
-  const ints: string[] = []
-  if (json && typeof json === 'object') {
-    const walk = walkJsonBfs(json, node => {
-      for (const v of Object.values(node)) if (Number.isSafeInteger(v)) ints.push(String(v))
-    })
-    if (walk.kind !== 'complete') return []
-  }
-  return [...requestStringLeaves(ex), ...ints]
-}
-
 /*
  * DJ-7 S1: the one attested-redirect read shared by the auto-armer's credential-free walks (the CSRF warm-up's
  * same-origin redirect walk, the anonymous control's redirect closure).

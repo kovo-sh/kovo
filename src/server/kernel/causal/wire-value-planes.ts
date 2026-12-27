@@ -143,15 +143,6 @@ function bodyCodecOf(contentType: string): BodyCodec {
   return CODEC_OF_MEDIA_TYPE.get(m) ?? (m.endsWith('+json') ? 'json' : 'other')
 }
 
-function mediaCodecOf(contentType: string): WireMediaCodec {
-  const codec = bodyCodecOf(contentType)
-  return codec === 'delimited' ? 'other' : codec
-}
-
-/** The body codec `f`'s response `content-type` declares. */
-export const responseMediaCodec = (f: FactExchange): WireMediaCodec =>
-  mediaCodecOf(f.responseHeaders['content-type'] ?? '')
-
 /** RFC 6901 pointer segment (`~` -> `~0`, `/` -> `~1`). */
 const pointerSegment = (k: string): string => k.replaceAll('~', '~0').replaceAll('/', '~1')
 

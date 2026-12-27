@@ -19,12 +19,6 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
-import {
-  parseWireJsonText,
-  readSpelledLeaf,
-  spelledJsonReading,
-} from '../../core/json/wire-json.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 
 const isDigit = (code: number): boolean => code >= 48 && code <= 57
 /** The `carriesToken` boundary alphabet: ASCII letters and digits. */
@@ -55,52 +49,4 @@ export function carriesIntKey(text: string, key: string, times: 1 | 2): boolean 
     if (++hits >= times) return true
   }
   return false
-}
-
-/**
- * The verbatim JSON wire numeral `n` (RFC 8259 grammar) is exactly the decimal integer `key`, compared in decimal digits,
- * never through a double: `3`, `3.0`, `3e0`, `30e-1` and `0.3E1` are `3`; `3.5`, `-3` and `0` never are.
- */
-function numeralIsKey(n: string, key: string): boolean {
-  if (n.startsWith('-')) return false
-  let e = 0
-  while (e < n.length && n[e] !== 'e' && n[e] !== 'E') e++
-  const mantissa = n.slice(0, e)
-  const exponent = e < n.length ? Number(n.slice(e + 1)) : 0
-  const dot = mantissa.indexOf('.')
-  const fraction = dot < 0 ? '' : mantissa.slice(dot + 1)
-  const all = (dot < 0 ? mantissa : mantissa.slice(0, dot)) + fraction
-  let lead = 0
-  while (lead < all.length && all[lead] === '0') lead++
-  let end = all.length
-  while (end > lead && all[end - 1] === '0') end--
-  const digits = all.slice(lead, end)
-  // The value is `digits` x 10^shift; an integer exactly when `shift >= 0` and its zero padding spells `key`.
-  const shift = exponent - fraction.length + (all.length - end)
-  if (digits === '' || shift < 0 || shift !== key.length - digits.length) return false
-  return key === digits + '0'.repeat(shift)
-}
-
-/**
- * Rule 2: a numeric leaf of a unique JSON body equals `key` exactly (its verbatim wire numeral, `spelledJsonReading`). It
- * only adds sightings to the token scan: a duplicate-key or non-JSON body, or leaves past the bounded walk's budget, add
- * none.
- */
-function jsonNumeralShowsKey(text: string, key: string): boolean {
-  const wire = parseWireJsonText(text)
-  if (wire.kind !== 'unique') return false
-  let hit = false
-  walkJsonBounded(
-    spelledJsonReading(wire),
-    leafVisitor(v => {
-      const leaf = typeof v === 'string' ? readSpelledLeaf(v) : null
-      if (leaf?.valueType === 'json_number' && numeralIsKey(leaf.spelling, key)) hit = true
-    }),
-  )
-  return hit
-}
-
-/** One response body shows the decimal-integer `key`: rule 1 over its raw text, plus rule 2's exact JSON numerals. */
-export function responseShowsIntKey(text: string, key: string): boolean {
-  return carriesIntKey(text, key, 1) || jsonNumeralShowsKey(text, key)
 }

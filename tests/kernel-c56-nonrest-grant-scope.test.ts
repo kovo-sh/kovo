@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { TenancyCanaryEvidence } from '../src/server/kernel/support/tenancy-types.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
@@ -277,7 +277,7 @@ describe('@kernel C56-M2B non-REST sibling grant scope', () => {
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     assert.deepEqual(v.evidence, {})
     assert.equal(v.reason, 'intervening_share_or_grant: run-wide grant perm')
-    const mod: object = await import('../src/server/kernel/oracles/tenancy-prior-grant-scope.ts')
+    const mod: object = await import('../src/server/kernel/support/tenancy-prior-grant-scope.ts')
     assert.equal('withGrant' in mod, false)
     // Compile-time pin: the canary evidence carries no grant provenance fields.
     type NoProvenance = Extract<keyof TenancyCanaryEvidence, 'grantScope' | 'grantExchangeIds'>

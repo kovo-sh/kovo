@@ -27,7 +27,7 @@ import {
   buildOracleFactGraph,
   isEffectiveGrant,
   isShareOrGrantFact,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
