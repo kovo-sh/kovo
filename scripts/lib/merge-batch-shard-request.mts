@@ -4,7 +4,7 @@
  *
  *   default      the gate's own selection (`worker-gate.sh --print-plan` on the merged tip);
  *   residual     a FAST_IMPACT_P0 closure (merge-batch-default-gate.mts) or a caller's own list: exactly these files.
- *                One node: `--shard 1/1 --shard-files-from <list>`; K nodes: the tip selection restricted to them
+ *                One node: `--shard 1/1 --shard-files-from <list>`; K nodes: the same files as one selection
  *                (`requestSelection`), lane `residual`, so a PASS still owes the post-merge full sweep;
  *   select_base  incremental base-move re-gate (merge-batch-regate.mts): KOVO_GATE_SELECT_BASE_REF=<old base> in the
  *                plan env and in every shard's worker-gate env;
@@ -64,9 +64,10 @@ export function shardRequestExports(r: ShardRequest): string {
 }
 
 /**
- * The selection a sharded gate covers: the tip's own, or (residual) that selection restricted to the residual files.
- * A residual file outside the tip selection, or listed twice, cannot be proven covered by the plan: the single-node
- * gate runs the residual list instead (`fallback`), never a silently narrower shard set.
+ * The selection a sharded gate covers: the tip's own, or (residual) exactly the residual files. The tip's selection says
+ * which of those read build/; a residual file it does not name (a batch member's own diff can reach one more test than
+ * the tip's) is taken to read it, so it runs where the build is. One such file used to send the whole list, 4,000 tests,
+ * to a single node (2026-12-27). A file listed twice is no cover: the single-node gate runs the list (`fallback`).
  */
 export function requestSelection(sel: GateSelection, r: ShardRequest): GateSelection {
   if (r.kind !== 'residual' || sel.kind === 'fallback') return sel
@@ -75,17 +76,13 @@ export function requestSelection(sel: GateSelection, r: ShardRequest): GateSelec
     return { kind: 'fallback', reason: 'residual lists a test file twice' }
   const selected = new Set(sel.files)
   const outside = r.files.filter(f => !selected.has(f))
-  if (outside.length > 0) {
-    const why = `${outside.length} residual file(s) outside the tip's ${sel.lane} selection (${outside[0]})`
-    return { kind: 'fallback', reason: why }
-  }
   return {
     kind: 'selected',
     lane: 'residual',
-    reason: `${r.files.length} residual of ${sel.lane} ${sel.files.length}: ${sel.reason}`,
-    files: sel.files.filter(f => keep.has(f)),
+    reason: `${r.files.length} residual (${outside.length} beyond ${sel.lane} ${sel.files.length}): ${sel.reason}`,
+    files: [...outside, ...sel.files.filter(f => keep.has(f))],
     total: sel.total,
-    buildConsumers: (sel.buildConsumers ?? []).filter(f => keep.has(f)),
+    buildConsumers: [...outside, ...(sel.buildConsumers ?? []).filter(f => keep.has(f))],
   }
 }
 
