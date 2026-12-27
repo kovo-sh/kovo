@@ -74,7 +74,7 @@ function rig(t: TestContext) {
     return { status: r.status, stderr: r.stderr, ctx: `${r.stdout}\n${r.stderr}` }
   }
   return {
-    ...{ repo: repo!, sha, base, queue, run },
+    ...{ repo: repo!, env, sha, base, queue, run },
     enqueue: () => enqueueBranch({ branch: BRANCH, sha, nonKernel: true }, { file: queue, env }),
     main: () => git('rev-parse', 'main'),
     originMain: () => git('ls-remote', origin!, 'refs/heads/main').split('\t')[0],
@@ -122,6 +122,15 @@ test('a gate placement the train cannot honor is refused, never run as auto', t 
     assert.ok(stderr.includes(`invalid --remote-gate '${value}'`), stderr)
   }
   assert.equal(r.main(), r.base, 'nothing landed')
+})
+
+test("a gate host exported for merge-stream.sh is not the train's: a consumer that inherits it still lands", t => {
+  const r = rig(t)
+  r.enqueue()
+  r.env.KOVO_MERGE_REMOTE_GATE = 'node-a'
+  const { status, ctx } = r.run(DAEMON, '--once', '--queued-only', '--no-push')
+  assert.equal(status, 0, ctx)
+  assert.equal(r.main(), r.sha, ctx)
 })
 
 test('the queue CLI refuses an unknown flag or a missing value and leaves the queue alone', t => {

@@ -23,6 +23,7 @@ import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import { crossSiteSeedCookies } from '../../src/server/boundary/browser/cross-site-browser-session.ts'
 import { attestedCrossSiteCookies } from '../../src/server/boundary/browser/cross-site-origin-server.ts'
+import { custodyCookieOfRecord } from '../../src/server/boundary/custody/session-snapshot-codec.ts'
 import {
   scopeToPersona,
   frameForSessionOrigin,
@@ -155,7 +156,7 @@ describe('browser sign-in in real Chromium', () => {
     assert.ok(byName(cookies, 'scripted'))
     assert.equal(byName(cookies, 'scripted')?.issuedSameSite, undefined)
 
-    const attested = attestedCrossSiteCookies(cookies, randomBytes(32))
+    const attested = attestedCrossSiteCookies(cookies.map(custodyCookieOfRecord), randomBytes(32))
     assert.deepEqual(
       attested.map(c => [c.name, c.sameSite]).sort(),
       [
@@ -199,7 +200,7 @@ describe('browser sign-in in real Chromium', () => {
       assert.ok(replayed(app).includes('local') && replayed(app).includes('shared'))
       assert.deepEqual(replayed(api), ['shared'])
 
-      const { seeds } = crossSiteSeedCookies(cookies, new URL(api))
+      const { seeds } = crossSiteSeedCookies(cookies.map(custodyCookieOfRecord), new URL(api))
       const proof = await browser.newContext()
       await proof.addCookies([...seeds])
       const request = (await (await proof.newPage()).goto(`${api}/login`))?.request()

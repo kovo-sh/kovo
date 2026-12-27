@@ -75,7 +75,10 @@ export type RoundCrossSitePort =
   | {
       readonly kind: 'bound'
       readonly open: (
-        req: Omit<CrossSiteLiveOriginRequest, 'upstreams' | 'custody' | 'universe'>,
+        req: Omit<
+          CrossSiteLiveOriginRequest,
+          'upstreams' | 'custody' | 'universe' | 'cookieSource'
+        >,
       ) => Promise<RoundCrossSiteOrigin | { readonly kind: 'unavailable'; readonly reason: string }>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }

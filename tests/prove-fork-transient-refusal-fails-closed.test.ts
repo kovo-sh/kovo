@@ -38,7 +38,7 @@ import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cro
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { openExactOriginProxy } from './helpers/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -478,7 +478,7 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
       openCrossSiteLiveOrigin(
         { ...req, upstreams: NO_UPSTREAMS },
         grant as unknown as Grant,
-        () => [],
+        new RequestBroker(),
       ),
     )
     const lab = await labOf(t, 'not_started', browser)

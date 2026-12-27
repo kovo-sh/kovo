@@ -14,7 +14,7 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../../src/server/boundary/browser/launch.ts'
-import type { Grant } from '../../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { selectCrossSiteRequest } from '../../src/server/verify/coding-prove/prove-cross-site-record-assembly.ts'
 import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 
@@ -59,12 +59,13 @@ describe('CDP witness bus (real Chromium)', () => {
       {
         targetOrigin: origin,
         universe: CANONICAL_LOGIN,
+        cookieSource: { kind: 'persona_baseline' },
         upstreams: new Map(),
         custody: { kind: 'guarded', admit: async () => undefined },
         signal,
       },
       grant as unknown as Grant,
-      () => [],
+      new RequestBroker(),
       launcher,
     )
     assert.ok(xs.kind === 'open')

@@ -40,6 +40,7 @@ import type { TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
 
 import { providerSettings } from '../src/domain.ts'
+import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -672,7 +673,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       { name: 'secure_on_http', value: 'v5', domain: '10.0.0.5', path: '/', secure: true },
       { name: 'plain_on_http', value: 'v6', domain: '10.0.0.5', path: '/', secure: false },
       { name: 'secure_on_loopback', value: 'v7', domain: '127.0.0.1', path: '/', secure: true },
-    ]
+    ].map(custodyCookieOfRecord)
     const httpsFiltered = filterCookiesForOrigin(cookies, 'https://app.example.com')
     assert.deepEqual(httpsFiltered.map(c => c.name), ['exact_ok', 'sub_ok'])
 

@@ -11,6 +11,7 @@ import { admitVisitHop } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { WsConnectPermits } from '../../boundary/browser/ws-connect-permits.ts'
 import type { LoopbackForwardHop } from '../../boundary/egress/gateway-types.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { roundCookieSourceOf } from './prove-cors-browser-witness.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import { hopLoginUniverseOf, openPageDialOf, pageHopDialOf } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -75,7 +76,10 @@ export function roundCrossSitePortOf(core: ProveHostCore, state: RoundState): Ro
       const admit = (hop: LoopbackForwardHop): Promise<void> =>
         admitPageHop(state, () => admission(hop))
       const universe = hopLoginUniverseOf(dial)
-      const opened = await port.open({ ...req, universe, custody: { kind: 'guarded', admit } })
+      const opened = await port.open({
+        ...{ ...req, universe, custody: { kind: 'guarded', admit } },
+        cookieSource: roundCookieSourceOf(core, state),
+      })
       if (opened.kind === 'unavailable') return opened
       const close = async (): Promise<void> => {
         await opened.close()

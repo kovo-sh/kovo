@@ -32,11 +32,7 @@ export const MERGE_HOOK_ENV_KEYS: readonly string[] = Object.freeze([
   'KOVO_MERGE_AUTO_SYNC_FARM',
 ])
 /** Every consumer-wide landing switch (merge-batch reads KOVO_MERGE_NO_PUSH as the cycle kill switch). */
-const CONSUMER_LANDING_ENV_KEYS: readonly string[] = [
-  'KOVO_MERGE_NO_PUSH',
-  'KOVO_MERGE_REMOTE_GATE', // merge-stream.sh also takes a host here; the train places its own gates
-  ...MERGE_HOOK_ENV_KEYS,
-]
+const CONSUMER_LANDING_ENV_KEYS: readonly string[] = ['KOVO_MERGE_NO_PUSH', ...MERGE_HOOK_ENV_KEYS]
 
 /**
  * Whether one merge-batch run pushes: KOVO_MERGE_NO_PUSH=1 never does, an explicit `--push` / `--no-push` decides

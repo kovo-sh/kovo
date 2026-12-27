@@ -8,7 +8,7 @@ import { describe, test } from 'node:test'
 
 import { openCrossSiteLiveOrigin } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { PlaywrightBrowser } from '../src/server/boundary/browser/launch.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -35,12 +35,13 @@ async function withOrigin(
     {
       targetOrigin: TARGET,
       universe: CANONICAL_LOGIN,
+      cookieSource: { kind: 'persona_baseline' },
       upstreams: new Map(),
       custody: { kind: 'read_only' },
       signal: controller.signal,
     },
     grant,
-    () => [],
+    new RequestBroker(),
     async () => browser,
   )
   assert.equal(opened.kind, 'open')

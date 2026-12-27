@@ -171,7 +171,7 @@ async function hostOf(t: TestContext, twin: Twin) {
       crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
       crossSite: {
         kind: 'bound',
-        open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => []),
+        open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, broker),
       },
     },
     onCounter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),

@@ -28,6 +28,8 @@ interface Rig {
   readonly heads: string[][]
   readonly specGates: string[][]
   readonly run: () => ReturnType<typeof runSpeculativeBatches>
+  /** A merge-train fix lands: this process now runs replaced code. */
+  readonly replaceCode: () => void
 }
 
 /**
@@ -54,6 +56,9 @@ function rig(
   const heads: string[][] = []
   const specGates: string[][] = []
   let main = 'm0'
+  let replaced = false
+  const code = () =>
+    replaced ? ({ stale: true, old: 'old', new: 'new' } as const) : ({ stale: false } as const)
   const io: SpeculativeIo = {
     runMergeBatch: async (opts, deps) => {
       const branches = opts.branches as string[]
@@ -111,6 +116,7 @@ function rig(
       }),
     },
     redLockPath: join(stateDir, 'main-red.lock'),
+    codeFreshness: { check: code },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),
@@ -121,6 +127,7 @@ function rig(
     queue,
     heads,
     specGates,
+    replaceCode: () => void (replaced = true),
     run: () => runSpeculativeBatches({ repo: stateDir, base: 'main' }, {}, {}, io),
   }
 }
@@ -169,6 +176,30 @@ test('a waiting fast lane stops the speculative claim beside the head gate', asy
     r.queue.map(c => c.branch),
     ['agents/b'],
   )
+})
+
+test('merge-train code replaced during a head pass ends the pipeline before the next claim', async t => {
+  const r: Rig = rig(t, 0, async () => r.replaceCode())
+  const out = await r.run()
+  assert.deepEqual(r.heads, [['agents/a']], 'the head it holds still lands')
+  assert.deepEqual(out?.merged, ['agents/a'])
+  assert.ok(has(r.logs, 'PIPELINE_END reason=code_stale gate=2 old=old new=new'), r.logs.join('\n'))
+  assert.deepEqual(
+    r.queue.map(c => c.branch),
+    ['agents/b'],
+    'left to the restarted consumer',
+  )
+})
+
+test('replaced merge-train code starts no speculative gate beside the head', async t => {
+  const r: Rig = rig(t, 1, async () => {
+    r.replaceCode()
+    await delay(30) // many speculation polls while the head gate runs
+  })
+  await r.run()
+  assert.deepEqual(r.specGates, [])
+  assert.ok(has(r.logs, 'SPECULATIVE_YIELD_CODE_STALE gate=2'), r.logs.join('\n'))
+  assert.deepEqual(r.heads, [['agents/a']])
 })
 
 /** A fast lane arrives while the candidate for `b`, stacked on `a`, is gating. */

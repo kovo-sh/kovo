@@ -22,7 +22,8 @@ import {
   type CrossSiteLauncher,
   type PersonaCorsReadTarget,
 } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
@@ -144,7 +145,7 @@ function readerFor(custody: PersonaCustody, launcher?: CrossSiteLauncher) {
     personas: custody,
   } as unknown as Grant
   return (persona: string, target: PersonaCorsReadTarget) =>
-    runCrossSiteRead({ ...target, persona }, grant, launcher)
+    runCrossSiteRead({ ...target, persona }, grant, new RequestBroker(), launcher)
 }
 
 const sessionCookie = (sameSite: 'None' | 'Lax'): PersonaCookieRecord => ({
@@ -169,10 +170,16 @@ function hostWith(port: ProveCorsReadPort, counters: string[]) {
       crossSite: { kind: 'unavailable' as const, reason: 'test_no_cross_site' },
     },
     onCounter: (name: string) => void counters.push(name),
+    originQuiesce: { kind: 'unavailable' as const, reason: 'test_no_round_custody' },
   }
 }
 
-const round = () => ({ signal: AbortSignal.timeout(15_000) })
+const BASELINE = { kind: 'persona_baseline' } as const
+const round = () => ({
+  signal: AbortSignal.timeout(15_000),
+  session: 'r1:1',
+  caller: RUN_SESSION_CALLER,
+})
 
 let chromiumGap: string | null = null
 before(async () => {
@@ -241,6 +248,7 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       targetUrl: `${strict.origin}/api/me`,
       method: 'GET',
       universe: CANONICAL_LOGIN,
+      cookieSource: BASELINE,
       signal: AbortSignal.timeout(15_000),
     })
     assert.equal(probe.kind, 'blocked', JSON.stringify(probe))
@@ -258,13 +266,19 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
       universe: CANONICAL_LOGIN,
+      cookieSource: BASELINE,
       signal: AbortSignal.timeout(15_000),
     })
     assert.equal(probe.kind, 'blocked', JSON.stringify(probe))
     // Even handed the strict twin's arms directly, the producer only reports Chromium's refusal.
     const produced = await produceCorsBrowserWitness(
       { kind: 'bound', read },
-      { ...arms, universe: CANONICAL_LOGIN, signal: AbortSignal.timeout(15_000) },
+      {
+        ...arms,
+        universe: CANONICAL_LOGIN,
+        cookieSource: BASELINE,
+        signal: AbortSignal.timeout(15_000),
+      },
     )
     assert.equal(produced.kind, 'none')
     assert.equal(produced.kind === 'none' && produced.code, 'cors_browser_read_blocked')
@@ -333,7 +347,12 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
     })
     const failed = await produceCorsBrowserWitness(
       { kind: 'bound', read: noChromium },
-      { ...arms, universe: CANONICAL_LOGIN, signal: AbortSignal.timeout(5_000) },
+      {
+        ...arms,
+        universe: CANONICAL_LOGIN,
+        cookieSource: BASELINE,
+        signal: AbortSignal.timeout(5_000),
+      },
     )
     assert.equal(failed.kind === 'none' && failed.code, 'cors_browser_runtime_unavailable')
     assert.deepEqual(launches, ['launch'])
@@ -346,6 +365,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
       universe: CANONICAL_LOGIN,
+      cookieSource: BASELINE,
       signal: AbortSignal.timeout(5_000),
     })
     assert.deepEqual(cookieless, {
@@ -358,6 +378,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
       universe: CANONICAL_LOGIN,
+      cookieSource: BASELINE,
       signal: AbortSignal.timeout(5_000),
     })
     assert.deepEqual(sameOrigin, { kind: 'unavailable', reason: 'cors_probe_canary_same_origin' })
@@ -387,6 +408,7 @@ test('an https canary for a non-loopback http target fails closed before launch 
     targetUrl: `${target}/api/me`,
     method: 'GET',
     universe: CANONICAL_LOGIN,
+    cookieSource: BASELINE,
     signal: AbortSignal.timeout(5_000),
   })
   assert.deepEqual(outcome, { kind: 'unavailable', reason: 'cors_probe_canary_scheme_mismatch' })
