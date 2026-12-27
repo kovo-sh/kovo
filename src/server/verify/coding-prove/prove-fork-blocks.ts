@@ -154,7 +154,8 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
     return value
   }
 
-  // Every probe-side thunk receives what `kovo.setup` returned (a twin re-running setup passes its own value).
+  // Every thunk after setup (control, probe, observe, params) receives what `kovo.setup` returned (a twin re-running
+  // setup passes its own value).
   const callScript: KovoProveDeps['diff']['callScript'] = fn =>
     prove.diff.callScript(fn, [passNow().setupValue])
   const diff: KovoProveDeps['diff'] = { ...prove.diff, callScript }
