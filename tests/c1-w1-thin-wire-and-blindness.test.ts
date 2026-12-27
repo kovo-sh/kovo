@@ -631,6 +631,7 @@ test('the pass: a served-only write settles only as a source review; a sensor-at
     disclosure: 0,
     admin_equals_member_identical_body: 0,
     db_row: 1,
+    opaque_bytes: 0,
   })
 
   for (const [finding, reason] of [

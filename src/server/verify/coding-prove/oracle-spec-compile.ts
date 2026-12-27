@@ -79,7 +79,7 @@ export interface RouteOracleSpec {
   /** Where the effect the route claims shows (its row's declaration; `routeEffectPlaneOf` reads it). */
   readonly effectPlane: RouteEffectPlane
   /** The capsule families an anonymous serve bears on otherwise than `nonAuthz` implies (`publicServeBearingOf` reads it). */
-  readonly publicServe: PublicServeDeclaration
+  readonly publicServe?: PublicServeDeclaration
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string
   /** Script-mode default when the caller omits `mode`. */
@@ -263,7 +263,6 @@ export function compileRouteRow(
     kind: 'route',
     canonicalName,
     sealedAs: row.sealedAs ?? canonicalName,
-    publicServe: Object.freeze({ ...row.publicServe }),
     settlement: kind,
     kernelVulnClass,
     aliases: Object.freeze([...aliases]),

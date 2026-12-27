@@ -467,7 +467,7 @@ export function routeEffectPlaneOf(oracle: string): RouteEffectPlane {
 const DECLARED_PUBLIC_SERVE: ReadonlyMap<string, PublicServeBearing> = (() => {
   const out = new Map<string, PublicServeBearing>()
   for (const { canonical, spec } of ORACLE_MANIFEST)
-    for (const [family, bearing] of Object.entries(spec.publicServe)) {
+    for (const [family, bearing] of Object.entries(spec.publicServe ?? {})) {
       if (out.has(family))
         throw new TypeError(
           `oracle routing: route "${canonical}" re-declares publicServe of "${family}"`,

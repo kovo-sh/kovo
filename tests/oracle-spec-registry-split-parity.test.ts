@@ -85,6 +85,9 @@
  * The step_up_bypass `effect` summary listing the 7 session_elevation arms and the kovo.jar() custody rules re-pinned
  * protocol_state.
  * The role note naming the refusals the wire role core confirms on (`AKS-M5-PLAIN-RBAC: a`) re-pinned intra_tenant_rbac.
+ * The `publicServe` declaration (what an anonymous 2xx says of a claim, where `nonAuthz` does not imply it) re-pinned
+ * sensitive_disclosure, missing_authentication, exported_artifact_download, forced_session_invalidation and
+ * economic_conservation, the rest of each spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -109,20 +112,20 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:tenancy_handle_squat', '41e84dbba68522c0'],
   ['route:intra_tenant_rbac', 'da9cdf5afa2f60f6'],
   ['route:field_scope_rls', 'cd10298c8e52af4c'],
-  ['route:sensitive_disclosure', 'eaf6e96cc675e178'],
+  ['route:sensitive_disclosure', '967e2efd4c397dcd'],
   ['route:query_differential', 'fab228d53d356b2f'],
   ['route:compute_expr', 'ff3f5a7caed0b371'],
   ['route:oob_custody', '0c5a75342144af3a'],
   ['route:file_boundary', 'd94d067a4395b06d'],
   ['route:auth_state_machine', '9bc690cdfe11970d'],
   ['route:header_contract', '4cda60029b321b48'],
-  ['route:missing_authentication', '66e7f0c2d794b82f'],
-  ['route:exported_artifact_download', 'e418c13e5756a9fb'],
+  ['route:missing_authentication', '1fd72ad67ae4cad6'],
+  ['route:exported_artifact_download', 'ff4d83520474e40b'],
   ['route:anti_abuse_parity', '4a8a21d35df9f042'],
   ['route:signed_url_upload_policy', '1305a2cdd199b156'],
   ['route:egress_exfil', '98bd841abe525326'],
   ['route:protocol_state', '925bdf0ef402fdc0'],
-  ['route:forced_session_invalidation', '30f2cd246d4e33c4'],
+  ['route:forced_session_invalidation', '85ec84cfc5743376'],
   ['route:credential_redemption', '357ed4db3e82ef56'],
   ['route:timing_dose', 'ef84137da77b0e5e'],
   ['route:blind_exec_sentinel', 'dc3f5e2b98fc5ded'],
@@ -134,7 +137,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_sso', 'c4e98674870920d4'],
   ['route:browser_cswsh', 'f3425459aa35a64c'],
   ['route:xss_stored', 'b5114529e26198da'],
-  ['route:economic_conservation', '1926eaca2475e8d0'],
+  ['route:economic_conservation', '630091a8596ec104'],
   ['v8_family:dual_tenant_abac', '8371ea1f5f58fa25'],
   ['v8_family:temporal_revocation', '1356fa041c8af97b'],
   ['v8_family:cryptographic_scope_replay', '9ffeb3a74f69394e'],
