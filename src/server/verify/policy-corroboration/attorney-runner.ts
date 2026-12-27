@@ -79,12 +79,14 @@ import {
   type ProviderStrainFeed,
 } from './attorney-burst-pacer.ts'
 import {
-  LEAD_FAULT,
+  leadFaulted,
   outcomeKey,
   reviewEndOf,
+  settlementFaulted,
   WALL_EXHAUSTED,
   type AbstainedOutcome,
   type LeadAbstention,
+  type LeadFault,
   type LeadJudgedOutcome,
 } from './attorney-outcomes.ts'
 import { priorExchangeBodiesOf, type PriorExchangeBody } from './prior-exchange-bodies.ts'
@@ -220,6 +222,8 @@ export interface Tier2JudgedSummary {
   readonly faulted: number
   /** The host errors behind the `faulted` reviews (one whose settlement threw has none). */
   readonly hostFaults: readonly HostReviewFault[]
+  /** Every `faulted` lead with the step that threw, a settlement included. */
+  readonly faultedLeads: readonly LeadFault[]
   readonly outcomes: Readonly<Record<string, number>>
   /** Every sealed effect that settled `abstain` before the wall, with its full detail (advisory telemetry). */
   readonly abstentions: readonly LeadAbstention[]
@@ -452,10 +456,15 @@ async function converse(
 type CountSpanClaim = (outcome: SpanClaimOutcome) => void
 
 /** Settle a review the host could not finish. After the abort it was already reported unsettled. */
-function faulted(pass: Tier2JudgedPass, fault: HostReviewFault, count: CountSpanClaim) {
+function faulted(
+  pass: Tier2JudgedPass,
+  leadId: string,
+  fault: HostReviewFault,
+  count: CountSpanClaim,
+): LeadJudgedOutcome {
   if (pass.signal.aborted) return WALL_EXHAUSTED
   count(fault)
-  return LEAD_FAULT
+  return leadFaulted({ leadId, stage: fault.stage, detail: fault.detail })
 }
 
 function abstain(pass: Tier2JudgedPass, outcome: AbstainedOutcome): AbstainedOutcome {
@@ -494,7 +503,7 @@ async function judge(
 ): Promise<LeadJudgedOutcome> {
   const { lead, question, shownDenials, shown, brief, packetSha256, effect, bearing } = sealed
   const outcome = await adjudicate(pass, sealed, count)
-  if (outcome.kind === 'host_fault') return faulted(pass, outcome, count)
+  if (outcome.kind === 'host_fault') return faulted(pass, lead.id, outcome, count)
   const verdict = settleTier2Assessment({
     operation: operationOf(lead),
     packetSha256,
@@ -572,13 +581,14 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     run: () => Promise<LeadJudgedOutcome>,
   ): Promise<LeadJudgedOutcome> => {
     if (!(await pacer.admit(position))) return WALL_EXHAUSTED
-    let outcome: LeadJudgedOutcome = LEAD_FAULT
+    let outcome: LeadJudgedOutcome = WALL_EXHAUSTED
     try {
       timeline.opened(c)
       argued += 1
       outcome = await Promise.race([run(), aborted])
     } catch (error) {
       timeline.threw(c, error)
+      outcome = settlementFaulted(c.leadId, error)
     } finally {
       const unfinished = outcome.kind === 'faulted' || outcome.kind === 'unsettled'
       pacer.release(unfinished ? 'neutral' : 'healthy')
@@ -614,6 +624,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     wallExhausted: countOf('unsettled'),
     faulted: countOf('faulted'),
     hostFaults: checked.flatMap(f => (f.kind === 'host_fault' ? [f] : [])),
+    faultedLeads: settled.flatMap(o => (o.kind === 'faulted' ? [o.fault] : [])),
     outcomes: Object.fromEntries(outcomes),
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
     sourceAbstentions: [],

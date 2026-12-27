@@ -29,7 +29,8 @@
  * The model is operator-configurable (`KOVO_TIER2_ATTORNEY_PROFILE`, any provider family). Every citation is resolved at
  * the run's pinned intake commit. A sealed live effect persists ONLY a `judged` verdict (Tier 2,
  * `policy_corroborated_assessments`); each abstain is one advisory `policy.tier2_judged.lead_abstained` run event (`review`,
- * reason, detail, reply, packet hash). A fault is recorded as `policy.tier2_judged.failed` and swallowed here: the review
+ * reason, detail, reply, packet hash). A lead whose review faulted is named in the end event's `faultedLeads`, and the pass still
+ * settles on its siblings. A fault of the pass, or of every review it argued, is recorded as `policy.tier2_judged.failed` and swallowed here: the review
  * never changes the CLI exit code.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
@@ -250,11 +251,14 @@ type PassEnd =
   | { readonly kind: 'lead_faulted'; readonly summary: PassSummary }
   | { readonly kind: 'wall_exhausted'; readonly summary: PassSummary }
 
-/** A settled pass's end: unsettled leads (the wall aborted them) outrank per-lead faults, then a clean settle. */
+/**
+ * A settled pass's end: unsettled leads (the wall aborted them) come first. A fault is its own lead's (`faultedLeads`): the
+ * pass failed only when no review it argued got past one, and otherwise settled with every sibling's verdict.
+ */
 const passEndOf = (summary: PassSummary): PassEnd =>
   summary.wallExhausted > 0
     ? { kind: 'wall_exhausted', summary }
-    : summary.faulted > 0
+    : summary.faulted > 0 && summary.faulted >= summary.argued
       ? { kind: 'lead_faulted', summary }
       : { kind: 'settled', summary }
 

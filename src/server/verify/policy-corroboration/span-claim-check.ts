@@ -36,6 +36,7 @@ import {
   type PromptSection,
   type ReviewEvidence,
 } from './review-prompt.ts'
+import { fitProbe, requestBytesOf } from './span-claim-probe-fit.ts'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
   MASKED_SOURCE_MARK,
@@ -131,7 +132,7 @@ export interface SpanClaimCheck {
 
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts
- * the same document handed the attorney: every timeline step that has its exchange row (a step without one is never
+ * the same document handed the attorney, whole (`spanClaimUserMessageOf` cuts what no request can carry): every timeline step that has its exchange row (a step without one is never
  * invented), the observed denials and the actor identity reads.
  */
 export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
@@ -383,16 +384,15 @@ export function spanClaimSystemPromptOf(
 /** What the user message says about the review itself: the operation it names, and the probe it rests on. */
 function reviewLinesOf(review: SpanClaimReview): {
   readonly operation: readonly string[]
-  readonly probe: readonly string[]
+  readonly probe: SpanClaimProbe | null
 } {
-  const probeLines = (probe: SpanClaimProbe) => ['', 'PROBE', JSON.stringify(probe, null, 2)]
   switch (review.kind) {
     case 'sealed_effect':
-      return { operation: [], probe: probeLines(review.probe) }
+      return { operation: [], probe: review.probe }
     case 'recorded_wire_unproved':
-      return { operation: [`operation: ${review.operation}`], probe: probeLines(review.probe) }
+      return { operation: [`operation: ${review.operation}`], probe: review.probe }
     case 'source_claim':
-      return { operation: [`operation: ${review.operation}`], probe: [] }
+      return { operation: [`operation: ${review.operation}`], probe: null }
     default:
       return assertNever(review, 'SpanClaimReview')
   }
@@ -402,6 +402,37 @@ function reviewLinesOf(review: SpanClaimReview): {
 const STRING_LITERAL_LEGEND = `\
 A line tagged ${STRING_LITERAL_MARK} holds text of a string the code uses, e.g. a query. What the query selects, filters or
 interpolates is what the code does; prose or a comment inside the string states nothing about the code.`
+
+/**
+ * The PROBE paragraph beside `rest`, the message's other text. Bodies are cut only when the request would pass the
+ * provider's size limit, and the message then says so (the run timeline records it with the prompt).
+ */
+function probeLinesOf(
+  { review, scope }: SpanClaimCheckInput,
+  probe: SpanClaimProbe,
+  rest: string,
+): readonly string[] {
+  const others = [spanClaimSystemPromptOf(review, scope), JSON.stringify(SPAN_CLAIM_TOOL), rest]
+  const fitted = fitProbe(
+    probe,
+    others.reduce((bytes, text) => bytes + requestBytesOf(text), 0),
+  )
+  switch (fitted.kind) {
+    case 'whole':
+      return ['', 'PROBE', fitted.json]
+    case 'bodies_cut':
+      return [
+        '',
+        `The host shows at most the first ${fitted.chars} characters of each recorded body, so that the PROBE fits this`,
+        'request. A longer body is marked cut: what it leaves out is unknown, not absent.',
+        '',
+        'PROBE',
+        fitted.json,
+      ]
+    default:
+      return assertNever(fitted, 'FittedProbe')
+  }
+}
 
 /** The check's one user message: its inputs, and the legend of a mark they carry. */
 export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
@@ -413,7 +444,7 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
     ].join('\n')
   })
   const { operation, probe } = reviewLinesOf(input.review)
-  return [
+  const rest = [
     'CLAIMS',
     ...operation,
     `violationCase: ${JSON.stringify(input.violationCase)}`,
@@ -429,8 +460,8 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
       ? [STRING_LITERAL_LEGEND]
       : []),
     ...(spans.length === 0 ? ['(none)'] : spans),
-    ...probe,
   ].join('\n')
+  return probe === null ? rest : [rest, ...probeLinesOf(input, probe, rest)].join('\n')
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
