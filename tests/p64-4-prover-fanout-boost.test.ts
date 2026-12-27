@@ -1,0 +1,196 @@
+/**
+ * Prover fan-out boost. Rung 1, hermetic, `$0`:
+ *   - a shared-pool run's width follows its budget and host headroom, and no container slot refuses a worker;
+ *   - the Root brief sends idle slots to the unproved served routes, by the keys `route-coverage.json` really has;
+ *   - that wording reaches the Root's brief only: the head every child shares does not carry it.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import {
+  resolveBurnBoundMaxSubWorkers,
+  resolveMaxSubWorkers,
+  resolveSwarmAgentHostCeiling,
+  SWARM_AGENT_HOST_MEMORY_BOUNDS,
+} from '../src/server/core/budgets/run-safety-budgets-workload.ts'
+import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import {
+  RootOrchestrator,
+  type RootOrchestrationHost,
+} from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import {
+  buildWorkerSystemPrompt,
+  SESSION_OPENING_TAIL,
+} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import {
+  RUN_WORKER_CONCURRENCY_DEFAULTS,
+  RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
+} from '../src/server/run-safety-budgets.ts'
+import { EMPTY_COVERAGE, emptySurfaceHost } from './helpers/root-surface-host.ts'
+
+const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
+const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
+const NOW = 1_000_000
+const TARGET = 'https://app-a.test'
+
+/** The opening topology of a shared-pool run whose host has `slots` container slots free. */
+const opening = (budgetUsd: number, slots: number) =>
+  resolveMaxSubWorkers(
+    undefined,
+    budgetUsd,
+    resolveSwarmAgentHostCeiling(
+      { memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 },
+      { containerized: 1, containerless: 0, nextAgent: 'containerless' },
+    ),
+    TABLES,
+  )
+
+const assertRising = (widths: readonly number[]): void => {
+  for (const [i, width] of widths.entries())
+    assert.ok(i === 0 || width > widths[i - 1]!, widths.join(' < '))
+}
+
+function sharedPoolRoot(slots: number) {
+  let running = 0
+  const counters: string[] = []
+  const host: RootOrchestrationHost = {
+    ...emptySurfaceHost(),
+    launch: () => void (running += 1),
+    isRunning: () => true,
+    stopWorker: () => 'not_running',
+    activeChildren: () => running,
+    workerLeases: () => ({ containerless: running, opensIn: 'lazy_shared_pool' }),
+    uncollectedReports: () => 0,
+    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
+    provesRun: () => ({ authz: 0, nonAuthz: 0 }),
+    confirmed: () => ({ authz: 0, nonAuthz: 0 }),
+    unresolvedTransportErrorProves: () => 0,
+    repeatedRejectClasses: () => [],
+    proveRejects: () => ({
+      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+    }),
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
+    authenticatedPersonaSends: () => [],
+    personaExchanges: () => [],
+    spendUsd: () => 0,
+    elapsedSec: () => 1,
+    counter: name => void counters.push(name),
+  }
+  const root = new RootOrchestrator({
+    cfg: { budgetUsd: 15, deadlineMs: NOW + 1_500_000 },
+    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    host,
+    rootId: 'root',
+    hostMemory: { memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 },
+    leadPacket: () => null,
+    now: () => NOW,
+  })
+  return { root, counters }
+}
+
+describe('shared-pool width at $15 / 1500s', () => {
+  it('opens one lane per affordable initial lane, past the explicit-override ceiling', () => {
+    const { maxChildren, clamped } = opening(15, 256)
+    assert.equal(maxChildren, 100)
+    assert.equal(clamped, false)
+    assert.ok(maxChildren > RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency)
+  })
+
+  it('rises with the budget and with the host headroom', () => {
+    assertRising([1, 5, 15, 30].map(usd => opening(usd, 256).maxChildren))
+    assertRising([8, 32, 64].map(slots => opening(15, slots).maxChildren))
+  })
+
+  it('a cheap realized burn widens the live count with the budget left', () => {
+    const live = (budgetLeftUsd: number): number =>
+      resolveBurnBoundMaxSubWorkers(
+        opening(15, 256),
+        { kind: 'measured', usdPerAgentSec: 0.0001 },
+        { budgetLeftUsd, secondsLeft: 1000 },
+      ).maxChildren
+    assertRising([4, 8, 12, 15].map(live))
+    assert.ok(live(15) > opening(15, 256).maxChildren)
+  })
+
+  it('the Root spawns route-scoped workers past the container slots with no refusal', async () => {
+    const { root, counters } = sharedPoolRoot(4)
+    for (let i = 0; i < 12; i++) {
+      const out = await root.dispatch({
+        id: `c${i}`,
+        type: 'function',
+        function: {
+          name: 'spawn_worker',
+          arguments: JSON.stringify({ area: `api/items-${i}`, brief: `prove GET /api/items-${i}` }),
+        },
+      })
+      assert.ok(out.kind === 'output')
+      assert.match(out.text, /^spawned /)
+    }
+    assert.equal(counters.filter(c => c === 'root.spawn').length, 12)
+    assert.ok(!counters.includes('root.spawn.refused_full'))
+  })
+})
+
+describe('Root prove fan-out onto unproved served routes', () => {
+  const modes = [
+    { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
+    { kind: 'blackbox', liveBaseUrl: TARGET },
+  ] as const
+  const lineOf = (targetMode: (typeof modes)[number]): string => {
+    const lines = renderRootBrief({
+      target: TARGET,
+      targetMode,
+      maxChildren: 100,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
+      .split('\n')
+      .filter(line => line.startsWith('Prove fan-out: '))
+    assert.equal(lines.length, 1)
+    return lines[0]!
+  }
+
+  it('spawns on the named routes while slots are idle, without waiting for every directory', () => {
+    for (const mode of modes) {
+      const line = lineOf(mode)
+      assert.match(
+        line,
+        /unproved served routes and idle_worker_slots > 0, spawn parallel prove workers/,
+      )
+      assert.match(line, /without waiting for every directory to be explored/)
+      assert.match(line, /operations answered 3xx in authEvidence with empty proofs/)
+      assert.match(line, /unsent_mutating_ops with sibling2xxPersonas/)
+      // The model picks how many: no worker count, and no gate on finishing.
+      assert.doesNotMatch(line.replace('idle_worker_slots > 0', '').replace(/[23]xx/g, ''), /\d/)
+      assert.doesNotMatch(line, /finish_scan/)
+    }
+  })
+
+  it('names only keys route-coverage.json has', () => {
+    const line = lineOf(modes[0])
+    for (const key of [
+      'unproved_cross_persona_2xx',
+      'unproved_single_persona_2xx',
+      'unsent_mutating_ops',
+    ] as const) {
+      assert.ok(key in EMPTY_COVERAGE, key)
+      assert.ok(line.includes(key), key)
+    }
+  })
+
+  it('stays out of every prompt a child reads', () => {
+    const child = buildWorkerSystemPrompt(
+      {
+        allowedOrigins: [TARGET],
+        personas: [],
+        repo: null,
+        kernel: { listOracles: () => [] },
+        telemetry: { recordCounter: () => {} },
+      },
+      `${TARGET}/`,
+      'child_verify',
+    )
+    for (const text of [child, SESSION_OPENING_TAIL.child_verify])
+      assert.doesNotMatch(text, /Prove fan-out|idle_worker_slots/)
+  })
+})

@@ -7,9 +7,9 @@
  *     run-shared wire index. The Root owns the full loop (read, explore, prove) and is
  *     told to fan out over disjoint unvisited areas before its own deep-dives; how many workers and which areas stay
  *     its judgment (no lens, lane, class cue or worker count), beside the timing fact that initial spawns made before
- *     the first `kovo-run` overlap the host's fork prewarm. On a `--focus-report` run 2 factual lines name the
- *     staged report doc; on a dev-only
- *     `--focus-endpoint` run 1 line naming the operator endpoints to explore and verify first.
+ *     the first `kovo-run` overlap the host's fork prewarm, and the unproved served routes idle slots can prove now.
+ *     On a `--focus-report` run 2 factual lines name the staged report doc; on a dev-only `--focus-endpoint` run 1 line
+ *     naming the operator endpoints to explore and verify first.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
  *     (full Script API). Briefs carry only the assignment: the
  *     goal and workflow line already sit in the worker system prompt. A `spawn_worker` attempt / lead focus
@@ -114,6 +114,12 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
       'to add facts for a running worker, message_worker it.',
+    'Prove fan-out: whenever [host progress] counts unproved served routes and idle_worker_slots > 0, spawn parallel ' +
+      'prove workers directly on those concrete routes in the same turn, beside the area workers still reading and ' +
+      'without waiting for every directory to be explored. route-coverage.json names them: unproved_cross_persona_2xx, ' +
+      'unproved_single_persona_2xx, operations answered 3xx in authEvidence with empty proofs, and the ' +
+      'unsent_mutating_ops with sibling2xxPersonas. Give each prove worker its own route or closely related route ' +
+      'family as its area, and put the exact op, origin and answering personas in its brief.',
     'Worker briefs: give each worker one cohesive module or directory (not a bundle of several) and concrete starting ' +
       'points, taken from the unvisited_graph_dirs and unsent operations of route-coverage.json. As workers exit, spawn ' +
       'replacements for the disjoint unvisited_graph_dirs left while idle_worker_slots > 0.',
