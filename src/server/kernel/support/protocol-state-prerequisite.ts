@@ -486,9 +486,10 @@ export function evaluatePrerequisiteOmission<
   })
   if (!derived) return fail('effect_request_echo', ev)
   // c60-835ec7e9f2: the omission's effect must hold on every later read of its object, before or after the control run.
-  // Runs that share one address read one object in turn: there the control's own setup re-created it, which ends the
-  // window. An address naming the run's token is that run's object alone, so no other run's write ends it.
-  const sharedAddress = c.beforeReadback.pathAndQuery === o.beforeReadback.pathAndQuery
+  // The run readbacks are one request apart from each run's token (`readback_not_twin`). One naming the token reads that
+  // run's object alone, so no other run's write ends the window. One naming none reads a single object the runs take in
+  // turn: there the control's own setup re-created it, which ends the window.
+  const ownObject = H.requestCarries(o.afterReadback, tok[2]!)
   const reader = H.principal(o.afterReadback)
   const effectShown = (later: X): boolean => {
     const res = av.response(later)
@@ -505,7 +506,7 @@ export function evaluatePrerequisiteOmission<
     // Another host persona, or no persona and no credential: never the omission's reader.
     neverOwnerRead: x => H.principal(x) !== reader && (H.principal(x) !== '' || !credential(x)),
     stillShown: effectShown,
-    writesTarget: x => sharedAddress && x.exchangeId === s0.exchangeId,
+    writesTarget: x => !ownObject && x.exchangeId === s0.exchangeId,
   })
   if (!held) return fail('state_not_persisted', ev)
   if (denied) {
