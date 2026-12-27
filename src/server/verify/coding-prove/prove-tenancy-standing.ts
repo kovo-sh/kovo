@@ -154,8 +154,10 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
 
 /** What a write or delete claim is judged on, in the SDK's own terms (one line on every standing settlement). */
 const EVIDENCE_LINE =
-  "a write needs kovo.mint('mutationCanary') carried by the cross-tenant probe, and a write or delete needs the victim " +
-  "owner's readback of the object after the probe: kovo.control('afterRead', fn), or observe on kovo.probe"
+  "a free-text write carries kovo.mint('mutationCanary') in the cross-tenant probe; an enum or state-transition command " +
+  "sends its valid body with no mint, plus the victim owner's reads of the object before the probe (twice, for " +
+  'stability) and after it, and a text state also needs the owner to run the same command twice on a second object of ' +
+  'their own first, reading it around each run; a delete needs the owner read after it: observe on kovo.probe'
 
 /** Codes the host settles by itself; the rest keep the tenancy family's machine-code prefix. */
 const HOST_CODES: ReadonlySet<TenancyStandingCode> = new Set<TenancyStandingCode>([

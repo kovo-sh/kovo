@@ -46,7 +46,10 @@ import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-ex
 import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-round-exchange-ledger.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
@@ -111,6 +114,7 @@ function roundOf(deleteIntent = false) {
     seq: 0,
     settlementIntent: deleteIntent ? { kind: 'tenancy', mode: 'delete' } : { kind: 'none' },
     bindings: { adopted: [] },
+    dbRowSnapshots: newRoundExecLedgers().dbRowSnapshots,
     fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
@@ -704,9 +708,18 @@ function ownerSetup(state: RoundState): void {
 
 describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page probe', () => {
   /** A probe-phase PATCH by the outsider; the anon CONTROL_FIRST send attempts counted before the probe's send tick. */
-  async function pageWriteProbe(victimCanary: boolean, setup = false) {
+  async function pageWriteProbe(victimCanary: boolean, { setup = false, carries = false } = {}) {
     const { state, tap, counters } = roundOf(victimCanary)
     Object.assign(state, { settlementIntent: { kind: 'tenancy', mode: 'write' } })
+    if (carries) {
+      const mint = {
+        kind: 'mutationCanary',
+        handle: 'mutation-9',
+        plaintext: 'mutation-9',
+      } as const
+      state.canaries.push(mint)
+      state.mints.set(mint.handle, mint)
+    }
     if (setup) ownerSetup(state)
     ownerBaselineRead(state)
     const anonAttempts = () =>
@@ -723,7 +736,7 @@ describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page prob
       probe: async () =>
         openLease(watched, 'outsider').hop({
           method: 'PATCH',
-          path: '/api/notes/9',
+          path: `/api/notes/9${carries ? '?note=mutation-9' : ''}`,
           resourceType: 'fetch',
         }),
     })
@@ -738,8 +751,15 @@ describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page prob
     assert.ok(atHook >= 1, 'the CONTROL_FIRST anonymous control was sent before the probe')
   })
 
-  test('clean twin: an owner-canary round with an in-round owner setup keeps its post-probe controls', async () => {
-    const { counters, atHook } = await pageWriteProbe(true, true)
+  test('an in-round owner setup arms it too when the write carries no mutation canary', async () => {
+    const { counters, atHook } = await pageWriteProbe(true, { setup: true })
+    assert.ok(!counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
+    assert.ok(counters.includes('coding_prove.control_first.armed'), counters.join('\n'))
+    assert.ok(atHook >= 1)
+  })
+
+  test('a write that carries its mutation canary keeps its post-probe controls', async () => {
+    const { counters, atHook } = await pageWriteProbe(true, { setup: true, carries: true })
     assert.ok(counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
     assert.ok(!counters.includes('coding_prove.control_first.armed'))
     assert.equal(atHook, 0)

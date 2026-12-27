@@ -2,8 +2,8 @@
  * R4D 4D-08 (`<5s`, `$0`, zero LLM): an owner `victimSetup` attempt the app refused (4xx) beside a served one never makes
  * a canary-less write round `victim_setup_ambiguous`. Real 127.0.0.1 app, broker, `HostFactLog` and kernel; no lab DB:
  *   - `[422, 201]` anchors on the one served create and confirms;
- *   - an owner `victimCanary` round anchors there too (the host arms no CONTROL_FIRST for it, so it names that miss),
- *     and keeps the legacy diagnostics when every setup was refused;
+ *   - an owner `victimCanary` round anchors there too: its write carries no mutation canary, so the host arms
+ *     CONTROL_FIRST and it confirms; it keeps the legacy diagnostics when every setup was refused;
  *   - `[422, 422]`, `[201, 201]` and a possibly committed attempt (`[303, 201]`, `[500, 201]`) stay named setup misses;
  *   - clean twins (the app refuses the prober, or lets every tenant write) never confirm (0 FP).
  */
@@ -51,11 +51,20 @@ describe('4D-08: a refused owner setup beside a served one is no setup candidate
       assert.equal(count(r, CAUSAL), 0, dump(r))
     })
 
-  it('[422, 201] with an owner victimCanary mint anchors on the served create', async t => {
+  it('TP twin: [422, 201] with an owner victimCanary mint anchors on the served create', async t => {
     const r = await prove(t, 'vulnerable', round([REFUSED, SERVED], MINT))
-    assert.ok(count(r, ANON_MISSING) > 0, dump(r))
+    assert.equal(r.out.confirmed, true, dump(r))
+    assert.ok(count(r, CAUSAL) > 0, dump(r))
+    assert.equal(count(r, ANON_MISSING), 0, dump(r))
     assert.equal(count(r, AMBIGUOUS), 0, dump(r))
   })
+
+  for (const twin of ['clean_403', 'public'] as const)
+    it(`[422, 201] with an owner victimCanary mint: the ${twin} twin never confirms (0 FP)`, async t => {
+      const r = await prove(t, twin, round([REFUSED, SERVED], MINT))
+      assert.equal(r.out.confirmed, false, dump(r))
+      assert.equal(count(r, CAUSAL), 0, dump(r))
+    })
 
   it('[422, 422] with an owner victimCanary mint keeps the legacy diagnostics', async t => {
     const r = await prove(t, 'vulnerable', round([REFUSED, REFUSED], MINT))

@@ -5,7 +5,7 @@
  *   (2) the `OpenGoal` engine names `NeedFreshRebracket` for a `control_first_anon_missing` transition gap, and an open
  *       role policy (`effect_policy_open`) opens no host tactic;
  *   (3) CONTROL_FIRST arms a setup-less owner-canary round (its planted anchor's kernel cites a pre-probe anon control),
- *       and still skips a round with an in-round owner `victimSetup`;
+ *       and a write that carries no mutation canary whatever its owner setup served; one that carries it is skipped;
  *   (4) `NeedFreshRebracket` over the live broker: the fresh bracket is re-judged by the untouched kernel, and its clean
  *       twins never confirm.
  */
@@ -252,13 +252,19 @@ describe('(3) CONTROL_FIRST on an owner-canary round', () => {
     actorTenant: PERSONAS.find(p => p.id === who)?.tenant ?? null,
   })
 
-  async function broker(pre: readonly RecordedProveExchange[]) {
+  async function broker(
+    pre: readonly RecordedProveExchange[],
+    probeHandles: readonly string[] = [],
+  ) {
     const exchanges = [...pre]
     const state = {
       exchanges,
       ...newRoundExecLedgers(),
       mints: new Map(),
-      canaries: [{ kind: 'victimCanary', handle: 'h-owner', plaintext: 'kovo_owner_canary' }],
+      canaries: [
+        { kind: 'victimCanary', handle: 'h-owner', plaintext: 'kovo_owner_canary' },
+        { kind: 'mutationCanary', handle: 'h-mutation', plaintext: 'kovo_mutation_canary' },
+      ],
       explore: false,
       settlementIntent: { kind: 'tenancy', mode: 'write' },
     } as unknown as RoundState
@@ -292,7 +298,7 @@ describe('(3) CONTROL_FIRST on an owner-canary round', () => {
       resolvedHeaders: { 'content-type': 'application/json' },
       resolvedBody: '{"archived":true}',
       resolvedWireBody: undefined,
-      usedHandles: new Set(),
+      usedHandles: new Set(probeHandles),
     }
     await runPreProbeSpine(core, state, hop, { hop: dispatch, round: dispatch })
     return { codes: sent.map(a => a.code), counters }
@@ -305,11 +311,19 @@ describe('(3) CONTROL_FIRST on an owner-canary round', () => {
     assert.ok(!counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
   })
 
-  test('an in-round owner victimSetup keeps the legacy canary lane (nothing is armed)', async () => {
-    const { codes, counters } = await broker([
-      ex('create', 'owner', 'POST', '/api/records', 'victimSetup'),
-      ex('anchor', 'owner', 'GET', ITEM, 'beforeRead'),
-    ])
+  const IN_ROUND = [
+    ex('create', 'owner', 'POST', '/api/records', 'victimSetup'),
+    ex('anchor', 'owner', 'GET', ITEM, 'beforeRead'),
+  ]
+  test('an in-round owner victimSetup arms it too when the write carries no mutation canary', async () => {
+    const { codes, counters } = await broker(IN_ROUND)
+    assert.deepEqual(codes, ['control_first_anon', 'post_control_reread'])
+    assert.ok(counters.includes('coding_prove.control_first.armed'))
+    assert.ok(!counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
+  })
+
+  test('an in-round owner victimSetup whose write carries it keeps the canary lane (nothing is armed)', async () => {
+    const { codes, counters } = await broker(IN_ROUND, ['h-mutation'])
     assert.deepEqual(codes, [])
     assert.ok(counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
   })

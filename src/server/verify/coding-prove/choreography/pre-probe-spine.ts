@@ -19,7 +19,8 @@
  *   5. `control_first_peer`: the probe's request as a THIRD-tenant principal on its own forgery plane;
  *   6. `post_control_reread`: the owner's baseline replayed, the witness that the controls left the target as it was.
  *   Arms 3, 5 and 6 are the CONTROL_FIRST set of a CANARY-LESS round, the one the causal kernel settles alone
- *   (`prove-canaryless-write-settlement.ts`). A round whose owner canary was served keeps its post-probe controls: a
+ *   (`prove-canaryless-write-settlement.ts`): a `write` that carries no mutation canary, or a `delete` whose owner canary
+ *   was not served. A served owner-canary round otherwise (or inside an open DB bracket) keeps its post-probe controls: a
  *   served pre-probe peer write would land the probe's own mutation canary first (`intervening_mutation`) and erase a
  *   true finding. A `delete` arms them only with a third-tenant peer (the settlement's required `outsider`); without one
  *   its anonymous control is sent only when the owner object is held by a typed custody premise (C93 W0-D), since a
@@ -151,7 +152,9 @@ async function runTenancyWriteSpine(spine: Spine, mode: TenancyWriteMode): Promi
   // A replay-safe probe (a GET state change) has no CONTROL_FIRST set.
   const isBracketed = state.bracketPeer === 'required' && dbBracketWindowOpen(state)
   const anchor =
-    isReplaySafeReadMethod(hop.method) || isBracketed ? null : await controlFirstAnchorOf(spine)
+    isReplaySafeReadMethod(hop.method) || isBracketed
+      ? null
+      : await controlFirstAnchorOf(spine, mode)
   if (mode === 'write')
     await sendArms(spine, attackerBaselineArm(core, state, hop, decoded), lanes.hop)
   const set = anchor === null ? null : await controlFirstSetOf(spine, mode, anchor)
@@ -187,12 +190,20 @@ type HeldAnchor = Extract<OwnerReadAnchor, { readonly kind: 'held' }>
  * is read here, ahead of every control: always when the owner never read the probe's target, and in a canary-less round
  * also when only an untagged script read of it exists (that round needs a baseline the host itself holds).
  */
-async function controlFirstAnchorOf(spine: Spine): Promise<HeldAnchor | null> {
+async function controlFirstAnchorOf(
+  spine: Spine,
+  mode: TenancyWriteMode,
+): Promise<HeldAnchor | null> {
   const { core, state, hop, lanes, onCounter } = spine
-  const served = ownerCanaryServed(state, hop.persona)
   // A served pre-probe peer control would land the probe's own canary first. A mint the probe never carries is no such
-  // canary (the settlement's own rule).
-  const canaryless = !served && !carriesMutationCanary(state.canaries, hop.usedHandles)
+  // canary (the settlement's own rule), so a `write` carrying none is canary-less whatever the owner's setup served. Two
+  // owner-canary rounds keep their lane all the same: a `delete` (a served pre-probe peer `DELETE` destroys the target),
+  // and a write inside an open DB bracket (it sends its own controls, and an owner reread in its window vetoes the diff).
+  const carries = carriesMutationCanary(state.canaries, hop.usedHandles)
+  const served =
+    ownerCanaryServed(state, hop.persona) &&
+    (mode === 'delete' || carries || dbBracketWindowOpen(state))
+  const canaryless = !served && !carries
   let anchor = ownerReadAnchorOf(state.exchanges, hop.persona)
   if (
     anchor.kind === 'none' &&
