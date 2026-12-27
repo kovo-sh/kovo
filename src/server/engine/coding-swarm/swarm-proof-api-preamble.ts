@@ -71,8 +71,8 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   await kovo.probe(made => alice.fetch('/api/items/' + made.id))
   Races: omit kovo.control when the probe calls kovo.sync, the host replays the arms one by one as the control:
   await kovo.probe(made => kovo.sync([() => owner.fetch(...), () => owner.fetch(...)]), { observe: made => owner.fetch(...) })
-  setup runs again for that replay, so read made from the thunk's argument, never from an outer const.
-  kovo.prove({ setup, control, probe, observe }) is the older one-call form of the same proof; only it takes
+  setup runs again for that replay, so read made from the thunk's argument, never an outer const.
+  kovo.prove({ setup, control, probe, observe }) is the older one-call form; only it takes
   twins: 'race_mutual', or for skipped steps twins: 'prerequisite' with control, prerequisite.
   Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })
   The host settles through the one oracle its sealed facts admit; fails closed when several confirm
@@ -85,11 +85,10 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   - 'field_scope': the probe reaches an out-of-scope field on an object it may access
   - 'protocol_state': parallel probes overrun a one-use or counted limit, or the probe skips or reorders a
     required step (a kovo.sync probe, or twins)
-  - 'browser_exec': a payload calling __kovoAttestExecution(nonce), nonce from kovo.mint('browserExecNonce'),
-    runs in a host page visit
+  - 'browser_exec': a payload's __kovoAttestExecution(nonce) runs in a host visit; nonce: kovo.mint('browserExecNonce')
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
   Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog --help).
 A script calling kovo.probe(...) runs TWICE with fresh mints, on its own forked copy or the live target: write ONE
 round that creates the records it probes. Any other script explores once. A rejection's failedStage / reasonCode / hint name
-the gap: fix exactly it and resubmit.`
+the gap: fix it, resubmit.`

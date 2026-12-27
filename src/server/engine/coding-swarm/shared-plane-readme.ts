@@ -166,7 +166,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
       'operations row per operation and origin, parameters and ids as :id. A source route stays as the source spells ' +
-      'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one. ' +
+      'it until its mounted path answers 2xx under an observed base path: then the mounted row alone lists it, source_attested ' +
+      'among its sources. mounts names the base paths seen. ' +
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
@@ -176,7 +177,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
-      'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], anchoredDirs, declared_spec_ops, ' +
+      "unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas, formalProve: 'open_assigned'}], " +
+      'anchoredDirs, declared_spec_ops, ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +

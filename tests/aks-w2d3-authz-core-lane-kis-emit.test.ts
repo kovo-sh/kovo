@@ -47,6 +47,7 @@ function coreCapsulesOf({ rows, counters, why }: Proved, family: Family): Kernel
   for (const s of capsules) {
     assert.equal(s.oracle, family)
     assert.equal(authzCoreOf(s)?.family, family)
+    assert.ok(s.opId?.startsWith('GET /api/'), `the capsule names its operation: ${s.opId}`)
     assert.deepEqual(evaluateSnapshot(s), s.verdict, why)
     const text = JSON.stringify(s)
     for (const c of CREDENTIALS) assert.equal(text.includes(c), false, 'a credential survived')

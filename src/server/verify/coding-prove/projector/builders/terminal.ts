@@ -4,15 +4,16 @@
  * through causal kernel `evaluateCausalProof` (`prove-temporal-revocation-settlement.ts`), a planted
  * v8 round through its persona-bounded causal adapter (`prove-v8-adapter-wiring.ts`), a cross-site browser route
  * through its per-oracle handler over the round's `kovo.crossSite` recordings (`prove-cross-site-settlement.ts`),
- * `economic_conservation` race twins through the live conservation producer (`prove-conservation-producer.ts`), every
- * other round through the terminal / OOB fallback (`prove-terminal-settlement.ts`) and `judgeKernelWithKis`. Every
- * host leg those rounds need was already sent (`preparations/terminal.ts`).
+ * `economic_conservation` race twins through the live conservation producer (`prove-conservation-producer.ts`), an
+ * out-of-band round through its causal verdict (`projector/oob-custody-settlement.ts`), every other round through the
+ * terminal receipt fallback (`prove-terminal-settlement.ts`) and `judgeKernelWithKis`. Every host leg those rounds need
+ * was already sent (`preparations/terminal.ts`).
  */
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { raceTwinsGapOf, settleEconomicConservation } from '../../prove-conservation-producer.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
-import type { ProveOobRoundAttestation } from '../../oob/custody-session.ts'
+import type { OobCustodyAttestation } from '../../oob/custody-session.ts'
 import {
   settleCrossSiteRound,
   type CrossSiteRoundDrain,
@@ -28,14 +29,16 @@ import {
   type PreparedPersonaBounded,
 } from '../../prove-v8-adapter-wiring.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
+import { settleOobCustodyRound } from '../oob-custody-settlement.ts'
 
-/** Which settlement the host prepared the round for, with the OOB custody a fallback round is judged under. */
+/** Which settlement the host prepared the round for; `terminal_receipt`: no richer arm and no OOB custody owns it. */
 export type TerminalEvidence =
   | { readonly kind: 'temporal_same_surface' }
   | { readonly kind: 'v8_persona_bounded'; readonly round: PreparedPersonaBounded }
   | { readonly kind: 'cross_site'; readonly drained: CrossSiteRoundDrain }
   | { readonly kind: 'live_conservation' }
-  | { readonly kind: 'oob_attestation'; readonly attestation: ProveOobRoundAttestation }
+  | { readonly kind: 'oob_attestation'; readonly attestation: OobCustodyAttestation }
+  | { readonly kind: 'terminal_receipt' }
 
 export const settle: ProjectorSettle<TerminalEvidence> = ({
   core,
@@ -55,9 +58,11 @@ export const settle: ProjectorSettle<TerminalEvidence> = ({
       return settleEconomicConservation(core, state, input)
     case 'oob_attestation':
       return withRejectFacts(
-        settleFallback(core, envelope, input, prepared.attestation),
+        settleOobCustodyRound(core, envelope, input, prepared.attestation),
         raceTwinsGapOf(input, state),
       )
+    case 'terminal_receipt':
+      return withRejectFacts(settleFallback(core, envelope, input), raceTwinsGapOf(input, state))
     default:
       return assertNever(prepared, 'TerminalEvidence')
   }
@@ -67,14 +72,12 @@ function settleFallback(
   core: ProveHostCore,
   envelope: ProofRoundEnvelope,
   input: ProofScriptInput,
-  attestation: ProveOobRoundAttestation,
 ): RoundExecutionResult {
   const probe = roundProbeOf(envelope)
   return settleTerminalFallback(
     core,
     envelope,
     input,
-    attestation,
     (factLog, pointerRef, policyContext = {}) =>
       judgeKernelWithKis(core, {
         family: 'terminal',

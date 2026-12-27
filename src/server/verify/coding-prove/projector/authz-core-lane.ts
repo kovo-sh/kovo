@@ -27,6 +27,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../../replay/kernel-input-snapshot.ts'
 import type { KisAuthzCaptureMeta } from '../../replay/kis-authz-core-capsule.ts'
+import { resolvedOpIdOf } from '../../replay/live-kis-sink.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
@@ -75,11 +76,14 @@ function readingOf(
       kind: 'input',
       input: {
         evaluate: k => judge(k, input),
-        capture: outcome =>
-          snapshot(input, outcome, {
+        capture: outcome => {
+          const meta: KisAuthzCaptureMeta = {
             exchanges: round.rawExchanges,
             priorRunGrants: priorRun().map(kisFactOf),
-          }),
+          }
+          const opId = resolvedOpIdOf(() => snapshot(input, outcome, meta))
+          return snapshot(input, outcome, { ...meta, opId })
+        },
       },
     }
   }
@@ -116,7 +120,11 @@ const policyOpen = (
   ...standing,
   failedStage: `${family}.${reason}`,
   reasonCode: EFFECT_POLICY_OPEN,
-  hint: `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows the effect but no refusal of this operation, so the source decides who may do this. ${standing.hint ?? ''}`.trim(),
+  hint: (
+    `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows the effect but no refusal of this operation, so the source ` +
+    'decides who may do this. The live effect is already sealed for Tier 2 review: do not hunt for a 403 on this ' +
+    `same operation. ${standing.hint ?? ''}`
+  ).trim(),
 })
 
 /**

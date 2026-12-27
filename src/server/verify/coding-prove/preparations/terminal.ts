@@ -7,7 +7,8 @@
  *     probe's anonymous replay, then its disclosure citation's host binding (which may send one third-tenant control);
  *   - a cross-site browser route: its open pages drain (`prove-cross-site-settlement.ts`);
  *   - live `economic_conservation` race twins: nothing;
- *   - every other round: the host's OOB custody attestation (with host arms).
+ *   - an out-of-band round: the host's OOB custody attestation (with host arms);
+ *   - every other round: nothing (its receipt rule settles it).
  */
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -138,7 +139,9 @@ export async function prepareTerminalRound({
     vulnClass !== null && isOobReceiptClass(vulnClass)
       ? await attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
       : NO_OOB_ATTESTATION
-  return { kind: 'oob_attestation', attestation }
+  return attestation.kind === 'none'
+    ? { kind: 'terminal_receipt' }
+    : { kind: 'oob_attestation', attestation }
 }
 
 export const prepare: ArmPrepare<TerminalEvidence> = async ctx => ({

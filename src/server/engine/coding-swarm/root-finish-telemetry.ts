@@ -247,7 +247,10 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
-/** The `unproved_*` counts, elided (lossless) at zero; `route-coverage.json` holds their rows. */
+/**
+ * The `unproved_*` counts, elided (lossless) at zero; `route-coverage.json` holds their rows, and `finish-facts.json`
+ * (`footer.surface.unproved.rows`) the ones still open at a `finish_scan`, each `formalProve` assignment included.
+ */
 function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   const [reads, writes] = [u.crossPersonaReads, u.crossPersonaWrites]
   const key = 'unproved_cross_persona_2xx'

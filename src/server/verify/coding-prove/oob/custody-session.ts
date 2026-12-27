@@ -48,6 +48,7 @@ import {
 import type { HostOrderFields } from '../prove-host-order.ts'
 import {
   evidenceFactLog,
+  FACT_LOG_UNBOUND,
   type InternalSentinelPort,
   type ProveEvidenceBinding,
   type ProveOobCallback,
@@ -370,6 +371,9 @@ export type ProveOobRoundAttestation =
   /** The round-close drain did not complete (`oob_callback_base_unroutable`): the kernel never ran. */
   | { readonly kind: 'drain_rejected'; readonly witness: OobRoundDrainIncomplete }
 
+/** An attestation that owns the round's verdict (`projector/oob-custody-settlement.ts` settles every arm of it). */
+export type OobCustodyAttestation = Exclude<ProveOobRoundAttestation, { readonly kind: 'none' }>
+
 export const NO_OOB_ATTESTATION: ProveOobRoundAttestation = Object.freeze({ kind: 'none' })
 const HOST_GATE = Object.freeze({ kind: 'host_gate' } as const)
 
@@ -390,8 +394,9 @@ export type OobCarrierRung =
  * Attest an OOB-rule round: drain the broker, settle the round's recorded exchanges through the causal `oob_custody`
  * kernel (`settleRoundOobCausal`) and, ONLY on a confirmed `oob_callback` discharge, record the carrier's first
  * post-send broker callback into the fact log with the kernel-derived boundary tier. An `oob_custody` round that minted
- * no live canary rejects with `oob_missing_live_mint` (+ mint usage); any other OOB-rule oracle yields
- * `none` (its own receipt rule settles it).
+ * no live canary rejects with `oob_missing_live_mint` (+ mint usage) and one with no bound fact log with
+ * `fact_log_unbound`; any other OOB-rule oracle (a `webhook_forgery` delivery) then yields `none`: its own receipt rule
+ * settles it.
  */
 export async function attestRoundOobCustody(args: {
   readonly port: ProveOobCustodyPort
@@ -427,7 +432,8 @@ export async function attestRoundOobCustody(args: {
   }
   const factLog = evidenceFactLog(args.evidence)
   const live = args.mints.filter(m => m.carrier !== 'inert')
-  if (live.length === 0 && everyModeMints(args.oracle, 'oobCanary')) {
+  const oobRoute = everyModeMints(args.oracle, 'oobCanary')
+  if (live.length === 0 && oobRoute) {
     args.onCounter?.('coding_prove.oob.missing_live_mint')
     return {
       kind: 'rejected',
@@ -436,6 +442,15 @@ export async function attestRoundOobCustody(args: {
         'kovo-run --prove oob_custody needs a live out-of-band canary minted in the proof script: call ' +
         'kovo.mint("oobCanary") and send it in the probe request (plus an inert control twin). ' +
         OOB_MINT_USAGE,
+      witness: HOST_GATE,
+    }
+  }
+  if (args.evidence.kind === 'unbound' && oobRoute) {
+    args.onCounter?.(`coding_prove.oob.custody_rejected.${FACT_LOG_UNBOUND}`)
+    return {
+      kind: 'rejected',
+      reasonCode: FACT_LOG_UNBOUND,
+      hint: `Oracle "${args.oracle}" requires a bound host fact log (${args.evidence.reason}).`,
       witness: HOST_GATE,
     }
   }
