@@ -212,7 +212,7 @@ export interface ProviderFailoverWindow {
 }
 
 /**
- * HA-W0-3: per-tier failover switch windows (`provider-runtime-policy.ts` `resolveTurnTimeouts`, `live-turn-driver.ts`
+ * HA-W0-3: per-tier failover switch windows (`provider-runtime-policy.ts` `resolveTurnTimeouts`, `live-turn-timeouts.ts`
  * `resolveV9TurnTimeouts`). Fast models fail over at 10s because a stall there is almost always a dead provider. Medium
  * and reasoning tiers think silently before the first substantive token, so the same window would abandon healthy
  * reasoning turns whenever a backup exists. Every window is a base: the profile's rolling served-latency p99 floors it
