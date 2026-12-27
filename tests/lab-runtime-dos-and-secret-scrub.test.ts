@@ -410,6 +410,7 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
               user: '1000:1000',
             },
             cloneName: 'kovo-lab-data-fork-0011',
+            layout: 'volume_root',
           }
         : { kind: 'live_mounts' },
       ownMounts,

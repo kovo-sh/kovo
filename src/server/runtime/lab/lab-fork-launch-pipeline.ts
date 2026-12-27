@@ -61,6 +61,7 @@ import {
 import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
 import type { FrozenSqliteS0 } from './lab-fork-sqlite-s0.ts'
 import { settleForkSteps } from './lab-fork-volume-clone.ts'
+import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 import { checkoutFaultOf, forkRefusal } from './lab-s0-forkability.ts'
@@ -309,6 +310,21 @@ async function readForkBoot(
 
 export const LAUNCHED_FORK_FORMAT = '[{{json .Id}},{{json .State.StartedAt}}]'
 
+/** The SQLite fork `container` reads its own clone volume `cloneName` at the live path. */
+export function bindVolumeClone(
+  rewrite: Extract<ForkDbStaging, { readonly kind: 'in_place' }>['rewrite'],
+  container: string,
+  cloneName: string,
+  layout: LabDataCloneLayout,
+): BoundForkDb {
+  return {
+    rewrite,
+    connections: [{ engine: 'sqlite', container, file: rewrite.liveFile }],
+    volume: { kind: 'clone', live: rewrite.volume, cloneName, layout },
+    staged: { kind: 'none' },
+  }
+}
+
 /** The fork's own copy of the run's SQLite `S_0`: a clone of its volume, or a host file the fork mounts. */
 export async function copySqliteS0(
   deps: ForkIo,
@@ -328,21 +344,14 @@ export async function copySqliteS0(
     case 'in_place': {
       if (s0.copy.kind !== 'volume') throw new Error(`lab fork ${forkId}: S_0 is in no volume`)
       const { rewrite } = staging
-      const { volume: live, liveFile } = rewrite
+      const { volume: live } = rewrite
       const nonce = randomBytes(4).toString('hex')
       const into = { ...live, volumeName: labDataVolumeName(runId, 'fork', nonce) }
       const content = { kind: 'whole' } as const
       const copy = { runId, imageName: target.image, fromVolume: s0.copy.volume, into, content }
       await cloneAttachForkVolume(forkVolumeIo(deps), copy, clones, signal)
       cloned()
-      // The app reads its own clone volume at the live path.
-      const conn = { engine: 'sqlite', container: containerName, file: liveFile } as const
-      return {
-        rewrite,
-        connections: [conn],
-        volume: { kind: 'clone', live, cloneName: into.volumeName },
-        staged: { kind: 'none' },
-      }
+      return bindVolumeClone(rewrite, containerName, into.volumeName, 'volume_root')
     }
     case 'host_staged': {
       const { mount, connection } = await staging.stage(containerName)

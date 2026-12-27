@@ -35,7 +35,7 @@ import {
   forkVolumeMountArgs,
   labVolumeCloneLabels,
 } from './lab-fork-volume-clone.ts'
-import type { LabVolumeCloneContent } from './lab-fork-volume-clone.ts'
+import type { LabDataCloneLayout, LabVolumeCloneContent } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
@@ -263,7 +263,12 @@ export type StagedForkMount =
 /** The fork's data volume: the live mounts verbatim, or the live data volume swapped for its per-fork clone. */
 export type AttachForkVolumeMount =
   | { readonly kind: 'live_mounts' }
-  | { readonly kind: 'clone'; readonly live: LabPrimaryVolume; readonly cloneName: string }
+  | {
+      readonly kind: 'clone'
+      readonly live: LabPrimaryVolume
+      readonly cloneName: string
+      readonly layout: LabDataCloneLayout
+    }
 
 /** Whether primary mount `m` is the live data volume the fork's clone replaces (the one mount the fork may write). */
 export function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount): boolean {
@@ -338,7 +343,7 @@ export function buildAttachForkRunArgs(input: {
     case 'live_mounts':
       break
     case 'clone':
-      mountArgs = forkVolumeMountArgs(mountArgs, volume.live, volume.cloneName)
+      mountArgs = forkVolumeMountArgs(mountArgs, volume.live, volume.cloneName, volume.layout)
       break
     default:
       return assertNever(volume)

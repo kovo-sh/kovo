@@ -21,7 +21,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { toMountArg } from '../sandbox/mount-manifest.ts'
 import { isSameMount, ownMountFor } from './lab-attach-fork-launch.ts'
-import type { AttachMount, ForkOwnMount } from './lab-attach-fork-launch.ts'
+import type { AttachForkVolumeMount, AttachMount, ForkOwnMount } from './lab-attach-fork-launch.ts'
 import { readableMountsOfArgs } from './lab-fork-pg-route.ts'
 import { forkVolumeMountArgs } from './lab-fork-volume-clone.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
@@ -111,7 +111,7 @@ export function admissionMounts(
 export function bootedForkMountArgs(
   mountArgs: readonly string[],
   input: {
-    readonly clone: { readonly live: LabPrimaryVolume; readonly cloneName: string } | null
+    readonly clone: Extract<AttachForkVolumeMount, { readonly kind: 'clone' }> | null
     readonly own: readonly ForkOwnMount[]
     /** Fork-owned `--mount` values with no live counterpart (a fork-owned sentinel pair). */
     readonly added: readonly string[]
@@ -122,7 +122,7 @@ export function bootedForkMountArgs(
   let rest = [...mountArgs]
   const { clone } = input
   if (clone !== null) {
-    const swapped = forkVolumeMountArgs(rest, clone.live, clone.cloneName)
+    const swapped = forkVolumeMountArgs(rest, clone.live, clone.cloneName, clone.layout)
     const at = swapped.findIndex((arg, i) => arg !== rest[i])
     own.push('--mount', swapped[at] ?? '')
     rest = [...swapped.slice(0, at - 1), ...swapped.slice(at + 1)]
