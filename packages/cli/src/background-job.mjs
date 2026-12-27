@@ -174,6 +174,17 @@ function removeEnded(home, name, ended, now) {
 }
 
 /**
+ * Forget job `name`'s unread "ready": the caller just saw that what the job started is down, so that result is from
+ * before (e.g. a reboot) and {@link awaitJob} must start a fresh job instead of handing it out. A failure stays: its
+ * reader has not seen it yet. While another caller holds the claim, that caller is the one taking the result.
+ * @param {string} home @param {string} name @param {number} now
+ */
+export function dropOutdatedReady(home, name, now) {
+  const view = viewJob(home, name, now)
+  if (view.kind === 'finished' && view.record.result?.kind === 'ready') removeEnded(home, name, view.record, now)
+}
+
+/**
  * Start job `name` unless one is live, then wait until it finishes or `deadline` passes.
  * @param {JobClock} ctx @param {string} home @param {string} name @param {object} task JSON-safe task description
  * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean,

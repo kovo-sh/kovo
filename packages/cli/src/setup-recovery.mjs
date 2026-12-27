@@ -5,7 +5,7 @@ import { redactText } from './fix-prompt.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
-import { SKIPPABLE_STEPS, statusData } from './setup-state.mjs'
+import { SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { CliError } from './util.mjs'
@@ -163,13 +163,18 @@ export async function connectModel(ctx, home, flags, deps) {
   }
 }
 
-/** Map a non-ready runtime result to the setup envelope (shared by `start` and live-state recovery). */
-export function emitRuntimeIssue(emit, state, result) {
+/** Map a non-ready runtime result to the envelope of `step` (shared by `start` and live-state recovery). */
+export function emitRuntimeIssue(emit, state, step, result) {
   const issue = runtimeOutcome(result)
+  const command = STEP_COMMANDS[step]
+  const next =
+    issue.kind === 'failed'
+      ? { kind: 'run', step, command }
+      : { kind: 'needs_human', step, reason: issue.reason, action: issue.action, command }
   return emit(
     issue.kind === 'failed' ? 'env_missing' : 'needs_human',
     issue.reason,
-    { ...statusData(state), ...issue.data },
+    { ...stoppedData(state, next), ...issue.data },
     issue.fixes ?? issue.remediation ?? [remediation(issue.action)],
   )
 }

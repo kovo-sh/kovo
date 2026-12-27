@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
+import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { runtimeFor, systemDocker } from './runtime/index.mjs'
 import { kvmGroupRoute } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
@@ -199,7 +200,7 @@ export async function enableLocalLab(ctx, home) {
   } catch (error) {
     const hint = error instanceof CliError && error.hint ? ` ${error.hint}` : ''
     const message = String(error?.message ?? error).replace(/\.$/, '')
-    const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`)
+    const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
     return { kind: 'failed', reason, fixes: errorFixes(error) }
   }
 }
@@ -383,8 +384,20 @@ export function requireStack(config) {
   }
 }
 
+/**
+ * A failed Docker command as an error. Docker names the cause last, so the last lines are kept whole; only earlier
+ * lines of a long log are left out, and the message says how many.
+ * @param {string} what @param {{ code: number, stdout?: string, stderr?: string }} res
+ */
 export function dockerFailure(what, res) {
-  const detail = String(res.stderr || res.stdout || '').trim().split('\n').slice(-3).join(' | ').slice(0, 400)
+  const lines = String(res.stderr || res.stdout || '')
+    .replace(ANSI_ESCAPES, '')
+    .split(/\r?\n|\r/)
+    .map(line => line.trim())
+    .filter(Boolean)
+  const tail = lines.slice(-LAB_BOOT_LOG_TAIL_LINES).map(line => redactText(line, { max: Number.POSITIVE_INFINITY }))
+  const left = lines.length - tail.length
+  const detail = [...(left > 0 ? [`[${left} earlier lines left out]`] : []), ...tail].join(' | ')
   return new CliError(`${what} failed (exit ${res.code})${detail ? `: ${detail}` : ''}.`, { hint: 'Run `kovo doctor` to diagnose Docker.' })
 }
 

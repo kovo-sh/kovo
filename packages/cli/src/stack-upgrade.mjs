@@ -86,7 +86,7 @@ export async function cmdUpgrade(ctx, flags) {
     }
     if (!(error instanceof CliError)) throw error
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
-    const message = redactText(error.message)
+    const message = redactText(error.message, { max: Number.POSITIVE_INFINITY })
     const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
     return emitAgentEnvelope(envelope(status, { message }, fixes), { write: ctx.write })
   }

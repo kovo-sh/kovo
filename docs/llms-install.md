@@ -147,9 +147,10 @@ prompt. On Linux without KVM access, maybe one admin command to run. Nothing els
 
 ## Step 3: after a restart, or in a new session
 
-Always check progress first with `kovo status --json`, then run its `next.command` (usually `kovo setup --json`, which
-restarts Kovo and the lab when `data.live.kind` is `down` or `lab_down`; if `next.kind` is `running`, wait a few
-seconds and check again). Never start over, and never re-run the installer just to resume.
+Always check progress first with `kovo status --json`, then run its `next.command` (usually `kovo setup --json`; if
+`next.kind` is `running`, wait a few seconds and check again). When `data.live.kind` is `down` or `lab_down`, that one
+setup call restarts Kovo and the lab. If it cannot, `data.complete` is `false` and `data.next` names what to do. Never
+start over, and never re-run the installer just to resume.
 
 ## Step 4: choose the app and boot the lab
 
