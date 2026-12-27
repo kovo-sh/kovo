@@ -65,10 +65,7 @@ import {
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import { withTacticLoopEnd } from './prove-reject-facts-types.ts'
 import { crossSiteSurfaceOf } from './prove-cross-site-surface.ts'
-import {
-  type RoundClaimFacts,
-  sealedRoundFactsOf,
-} from './prove-sealed-round-facts.ts'
+import { type RoundClaimFacts, sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
