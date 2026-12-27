@@ -1,6 +1,6 @@
 // Linux sandbox runtime: reuse a working Docker engine, else install rootless Docker (official static binaries,
 // pinned + SHA-256 verified) side by side under `~/.kovo/runtime/docker`. Never calls sudo: every one-time root fix
-// (uidmap, subuid range, userns sysctl, the rootlesskit and the scoped Chromium AppArmor userns profiles) is written
+// (uidmap, nftables, subuid range, userns sysctl, the rootlesskit and the scoped Chromium AppArmor userns profiles) is written
 // to ONE script the human runs. `ensureRunning` restarts Kovo's engine on demand (e.g. after a reboot without linger).
 // Every process / file / network effect goes through the injected `ctx`, so tests can fake them.
 import { createHash } from 'node:crypto'
@@ -9,10 +9,12 @@ import { extractTarGz } from '../extract-tgz.mjs'
 import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import {
-  exists, hasCommand, identity, linuxArch, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, RESUME_COMMAND, run, runtimeDir,
-  SERVICE_NAME,
+  exists, identity, linuxArch, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, RESUME_COMMAND, run, runtimeDir,
+  SERVICE_NAME, systemPath,
 } from './linux-host.mjs'
-import { chromiumFix, hostFixes, needsHuman, rootlesskitStep, writeRootUninstall } from './linux-root-fixes.mjs'
+import {
+  chromiumFix, firewallFailure, firewallTool, hostFixes, needsHuman, rootlesskitStep, writeRootUninstall,
+} from './linux-root-fixes.mjs'
 import { cgroupDriverArgs, kvmGroupRoute, stopDockerd, waitForUserManager } from './linux-session.mjs'
 
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
@@ -495,7 +497,7 @@ async function useSystemd(ctx, ident) {
 async function dockerdLaunch(ctx) {
   const dns = await dockerdDns(ctx)
   const args = ['--data-root', linuxPaths(ctx.homedir).dataRoot, ...dns.args]
-  if (!(await hasCommand(ctx, 'iptables'))) args.push('--firewall-backend=nftables')
+  if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
   return { args, env: dns.env }
 }
 
@@ -527,7 +529,7 @@ async function spawnBackground(ctx, ident, launch) {
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.mkdir(xdg, { recursive: true, mode: 0o700 })
   const args = [...launch.args, ...(await cgroupDriverArgs(ctx, ident.uid, xdg))]
-  const path = `${p.bin}:${ctx.env.PATH ?? '/usr/bin:/bin'}`
+  const path = `${p.bin}:${systemPath(ctx)}`
   const env = { ...ctx.env, ...launch.env, XDG_RUNTIME_DIR: xdg, PATH: path, KOVO_DOCKERD_LOG: p.dockerdLog }
   const spawn = await ctx.exec(
     'sh',
@@ -630,6 +632,9 @@ async function engineDidNotStart(ctx, ident, mode) {
     const reasons = ['AppArmor blocks unprivileged user namespaces', ...chromium.reasons]
     return needsHuman(ctx, reasons, [rootlesskitStep(p.rootlesskit), ...chromium.steps])
   }
+  const firewall = await firewallFailure(ctx, tail)
+  if (firewall.kind === 'fixes') return needsHuman(ctx, firewall.reasons, firewall.steps)
+  if (firewall.kind === 'blocked') return firewall
   const kvm = await kvmGroupRoute(ctx, ident.user)
   return {
     kind: 'blocked',

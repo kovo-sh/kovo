@@ -156,7 +156,7 @@ test('the sandbox script message and data list every change of the steps that wr
   const { ctx, written } = bareHost(t)
   const fixes = await rootFixes.hostFixes(ctx, { user: 'ana', uid: '1000' })
   assert.equal(fixes.kind, 'fixes')
-  assert.equal(fixes.steps.length, 7)
+  assert.equal(fixes.steps.length, 8)
   const result = await rootFixes.needsHuman(ctx, fixes.reasons, fixes.steps)
   assert.deepEqual(
     result.script.changes,
