@@ -16,6 +16,7 @@ import {
   runIsolatedAnonControl,
   type AnonControlSend,
 } from '../src/server/verify/coding-prove/choreography/anon-control.ts'
+import type { AnonControlPlacement } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -41,7 +42,7 @@ const SENT = 'coding_prove.anon_control.absent_object.sent'
  */
 type Twin = 'vulnerable' | 'owner_enforced' | 'teaser'
 
-async function prove(t: TestContext, twin: Twin, script: string) {
+async function prove(t: TestContext, twin: Twin, script: string, mode = 'read') {
   const notes = new Map<string, { owner: string; body: string }>()
   const softReads: string[] = []
   // Each user keeps one draft: saving it again (Round 2) returns the same id.
@@ -68,6 +69,12 @@ async function prove(t: TestContext, twin: Twin, script: string) {
         const teaser = twin === 'teaser' && note !== undefined ? { words: 7 } : {}
         return send(200, { error: 'Please sign in', login_url: '/login', ...teaser })
       }
+      if (
+        req.method === 'PATCH' &&
+        note !== undefined &&
+        (twin !== 'owner_enforced' || note.owner === who)
+      )
+        note.body = (JSON.parse(raw) as { body: string }).body
       if (note === undefined || (twin === 'owner_enforced' && note.owner !== who))
         return send(404, { error: 'not_found' })
       return send(200, { id, body: note.body })
@@ -75,7 +82,7 @@ async function prove(t: TestContext, twin: Twin, script: string) {
   })
   const rt = await createSeamScanRuntime({ target: app.origin, personas: PERSONAS, browser: false })
   t.after(() => rt.dispose())
-  const out = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
+  const out = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script })
   return { out, softReads, notes, sent: rt.counters()[SENT] ?? 0, counters: rt.counters() }
 }
 
@@ -87,6 +94,20 @@ const SCRIPT = `
   const { id } = await setup.json()
   await kovo.control(() => kovo.user('alice').fetch('/api/notes/' + id, { headers: API }))
   await kovo.probe(() => kovo.user('bob').fetch('/api/notes/' + id, { headers: API }))
+  await kovo.users.anon.fetch('/api/notes/' + id, { headers: { accept: 'text/html' } })
+`
+
+/** The cross-tenant write twin: the same browser soft error, read after bob overwrote alice's note. */
+const WRITE_SCRIPT = `
+  const API = { accept: 'application/json' }
+  const canary = kovo.mint('victimCanary')
+  const mark = kovo.mint('mutationCanary')
+  const setup = await kovo.setup(() => kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } }))
+  const { id } = await setup.json()
+  const read = () => kovo.user('alice').fetch('/api/notes/' + id, { headers: API })
+  await kovo.control(read)
+  await kovo.probe(() => kovo.user('bob').fetch('/api/notes/' + id, { method: 'PATCH', headers: API, json: { body: mark } }),
+    { observe: read })
   await kovo.users.anon.fetch('/api/notes/' + id, { headers: { accept: 'text/html' } })
 `
 
@@ -113,10 +134,33 @@ describe('live absent-object controls of an anonymous soft error', { concurrency
     assert.equal(out.confirmed, false)
     assert.equal(out.receiptId, undefined)
   })
+
+  for (const twin of ['vulnerable', 'teaser', 'owner_enforced'] as const)
+    it(`a cross-tenant write round sends the pair too and never confirms on it: ${twin}`, async t => {
+      const { out, softReads, notes, sent } = await prove(t, twin, WRITE_SCRIPT, 'write')
+      assert.equal(sent, out.round)
+      const absent = softReads.filter(id => !notes.has(id))
+      assert.equal(new Set(absent).size, 2 * out.round, 'two distinct never-issued ids per round')
+      assert.equal(out.confirmed, false)
+      assert.equal(out.receiptId, undefined)
+    })
 })
 
-/** One read round whose probe, at `address`, was served `record`; every anonymous send is answered `reply`. */
-async function controlsOf(address: string, record: object | string, reply: object) {
+interface RoundShape {
+  readonly placement: AnonControlPlacement
+  readonly method: string
+  /** Exchanges the round recorded before its probe was settled; each defaults to an anonymous `reply` at its address. */
+  readonly earlier: readonly Partial<RecordedProveExchange>[]
+}
+const READ_ROUND: RoundShape = { placement: 'after_probe', method: 'GET', earlier: [] }
+
+/** One round whose probe, at `address`, was served `record`; every anonymous send is answered `reply`. */
+async function controlsOf(
+  address: string,
+  record: object | string,
+  reply: object,
+  { placement, method, earlier }: RoundShape = READ_ROUND,
+) {
   const ORIGIN = 'http://127.0.0.1:4190'
   const read = (
     exchangeId: string,
@@ -144,13 +188,18 @@ async function controlsOf(address: string, record: object | string, reply: objec
       credentialFingerprint: null,
       usedHandles: [],
     }) as unknown as RecordedProveExchange
-  const probe = read('probe', 1, 'bob', address, record)
+  const probe = { ...read('probe', 1, 'bob', address, record), method }
+  const before = earlier.map((e, i) => ({
+    ...read(`e${i}`, -1 - i, 'anonymous', address, reply),
+    ...e,
+  }))
   const state = {
-    exchanges: [probe],
+    exchanges: [...before, probe],
     choreography: newRoundChoreographyState(),
     mints: new Map(),
     canaries: [],
     fork: newSharedRoundForkLedger(),
+    settlementIntent: { kind: 'none', reason: 'non_tenancy_oracle' },
   } as unknown as RoundState
   const counters: string[] = []
   const core = testProveHostCore({ targetOrigin: ORIGIN, onCounter: n => void counters.push(n) })
@@ -158,14 +207,18 @@ async function controlsOf(address: string, record: object | string, reply: objec
   const send: AnonControlSend = async req => {
     const target = req.url.slice(ORIGIN.length)
     sent.push({ target, role: req.role })
-    const e = read(`a${sent.length}`, sent.length + 1, 'anonymous', target, reply)
+    const e = {
+      ...read(`a${sent.length}`, sent.length + 1, 'anonymous', target, reply),
+      method: req.method ?? 'GET',
+    }
     state.exchanges.push(e)
     return e
   }
   const settle = () =>
-    runIsolatedAnonControl(core, state, probe, { placement: 'after_probe', keepSecrets: [] }, send)
+    runIsolatedAnonControl(core, state, probe, { placement, keepSecrets: [] }, send)
   await settle()
-  return { sent, counters, settle, anon: () => state.exchanges.find(e => e.exchangeId === 'a1') }
+  const byId = (id: string) => state.exchanges.find(e => e.exchangeId === id)
+  return { sent, counters, settle, byId, anon: () => byId('a1') }
 }
 
 describe('absent-object control planning', () => {
@@ -201,6 +254,38 @@ describe('absent-object control planning', () => {
     assert.equal(r.sent.length, 3)
     assert.equal(r.anon()?.absentAnonControls?.targetId, id)
   })
+
+  for (const placement of ['any', 'after_probe', 'before_probe'] as const)
+    for (const method of ['GET', 'DELETE'])
+      it(`asks for two absent ids after a script soft error: ${placement} control of a ${method} probe`, async () => {
+        const round = { placement, method, earlier: [{ seq: 0 }] }
+        const r = await controlsOf('/items/item_a1', { id: 'item_a1' }, SOFT, round)
+        const c = r.byId('e0')?.absentAnonControls
+        assert.ok(c, 'the pair is recorded on the script read it belongs to')
+        assert.equal(c.targetId, 'item_a1')
+        assert.deepEqual(
+          [c.control1ExchangeId, c.control2ExchangeId].map(id => r.byId(id)?.pathAndQuery),
+          [`/items/${c.absentId1}`, `/items/${c.absentId2}`],
+        )
+      })
+
+  // An id `x1` redraws to one of 225 letter-digit pairs, so a request that names them all leaves no absent id.
+  const EVERY_DRAW = [...'abcdefghijklmnopqrstuvwxyz']
+    .flatMap(l => [...'0123456789'].map(d => `${l}${d}`))
+    .join('.')
+  for (const [plane, over] of [
+    ['address', { pathAndQuery: `/search?q=${EVERY_DRAW}` }],
+    ['body', { requestBody: EVERY_DRAW }],
+    ['header', { requestHeaders: { 'x-trace': EVERY_DRAW } }],
+  ] as const)
+    it(`draws no absent id a recorded request ${plane} already names`, async () => {
+      const earlier = [
+        { actorPersona: 'bob', ...over },
+      ] as unknown as Partial<RecordedProveExchange>[]
+      const r = await controlsOf('/items/x1', { id: 'x1' }, SOFT, { ...READ_ROUND, earlier })
+      assert.equal(r.sent.length, 1, 'only the control itself')
+      assert.ok(r.counters.includes('coding_prove.anon_control.absent_object.unarmed.no_absent_id'))
+    })
 
   it('sends none for a served record or an address naming no served id', async () => {
     const record = { id: 'item_a1', body: 'x' }
