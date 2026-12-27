@@ -141,6 +141,18 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     assert.throws(() => fuzzScopedSeeds({ ...corpus, dbCreate: [] }), /VACUOUS db-create fuzz/)
   })
 
+  test('proof 2: a lane is retired only once the kernel method that judges it is gone and it has no seed', () => {
+    const corpus = loadAllCorpusSeeds()
+    const empty = { ...corpus, dbCreate: [], plantedCredit: [], besideError: [] }
+    assert.throws(() => fuzzScopedSeeds(empty), /VACUOUS db-create fuzz/)
+    const withoutTenancy = {}
+    assert.ok(fuzzScopedSeeds(empty, withoutTenancy).appliedCount > 0)
+    assert.throws(
+      () => fuzzScopedSeeds({ ...empty, lifecycle: [] }, withoutTenancy),
+      /VACUOUS lifecycle/,
+    )
+  })
+
   test('proof 3: corpus seeds never stand in for a twin-cell scenario lane that fuzzed nothing', () => {
     const corpusOnly = fuzz([
       { fixture: CORPUS, mutator: 'swap403To401', variant: null, rejectedBy: 'x' },
