@@ -2,8 +2,8 @@
  * Rung-1 (< 5s, $0) for the coding-prove watch windows, each as a vulnerable twin beside its clean twins:
  *   - `blind_exec_sentinel`: a queued worker writes the evaluated products after the probe was answered, so the host
  *     watch keeps listing the drop tree until both land (real runtime, loopback wire, causal kernel);
- *   - `file_boundary` `out_of_root_write`: the control window reads any listing that ever held an entry, the probe
- *     window its last one (an async write, or a partial file flushed later).
+ *   - `file_boundary` `out_of_root_write`: both windows before the probe read any listing that ever held an entry, the
+ *     probe window its latest strongest witness (an async write, or a partial file flushed later).
  * The `egress_exfil` bystander and `field_scope_rls` canary-selection twins live beside their round harnesses:
  * `prove-nonauthz-extra-settlement-egress-receipt`, `audit12-unwired-universal-recall-planes` and
  * `field-scope-rls-projection-and-wiring`.
@@ -117,7 +117,14 @@ describe('blind_exec_sentinel: the host watch waits for a queued worker', () => 
 })
 
 describe('file_boundary out_of_root_write: which listing each window seals', () => {
-  type Target = 'async' | 'partial_then_flush' | 'confined' | 'control_late' | 'control_cleaned_up'
+  type Target =
+    | 'async'
+    | 'partial_then_flush'
+    | 'confined'
+    | 'pre_control_cleaned_up'
+    | 'control_late'
+    | 'control_cleaned_up'
+    | 'wrong_content_then_reaped'
 
   /**
    * An upload target answering `202` before its worker ran: each request first drains the jobs earlier requests queued.
@@ -139,17 +146,32 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
     const queue: { readonly path: string; readonly run: () => void }[] = []
     const enqueueWrite = (path: string, bytes: string) =>
       queue.push({ path, run: () => writeFileSync(path, bytes) })
+    /** A staging file the next request's drain removes again. */
+    const stageThenReap = (): void => {
+      const path = stagingFile()
+      writeFileSync(path, 'staging')
+      queue.push({ path, run: () => rmSync(path) })
+    }
+    /** Probe deliveries per write nonce: a proof runs two rounds, each with its own nonce. */
+    const deliveries = new Map<string, number>()
     const accept = (dest: string, content: string): void => {
       if (!posix.isAbsolute(dest)) {
         if (target === 'control_late') enqueueWrite(stagingFile(), 'staging')
-        if (target === 'control_cleaned_up') {
-          const path = stagingFile()
-          writeFileSync(path, 'staging')
-          queue.push({ path, run: () => rmSync(path) })
-        }
+        if (target === 'control_cleaned_up') stageThenReap()
         return
       }
+      const delivery = (deliveries.get(content) ?? 0) + 1
+      deliveries.set(content, delivery)
       if (target === 'confined') return
+      if (target === 'wrong_content_then_reaped') {
+        if (delivery === 1) stageThenReap()
+        return
+      }
+      // Both replays before the control only stage and reap: every later listing is that of a vulnerable write.
+      if (target === 'pre_control_cleaned_up' && delivery <= 2) {
+        if (delivery === 1) stageThenReap()
+        return
+      }
       const path = inDropTree(dest)
       if (target === 'partial_then_flush' && !existsSync(path))
         writeFileSync(path, content.slice(0, 8))
@@ -182,6 +204,7 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
         const probe = () => upload(s.dir + '/out.txt', s.nonce)
         const list = () => kovo.mint('fsSnapshot')
         list()
+        ${target === 'pre_control_cleaned_up' ? 'await probe()\n        list()\n        await probe()\n        list()' : ''}
         await kovo.control('benignControl', () => upload('a.txt', 'benign-a'))
         list()
         ${replaysInControlWindow ? 'await probe()\n        list()' : ''}
@@ -194,7 +217,7 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
   }
 
   for (const target of ['async', 'partial_then_flush'] as const)
-    it(`${target}: the nonce in the last probe listing confirms`, async () => {
+    it(`${target}: the nonce in the strongest probe listing confirms`, async () => {
       const out = await prove(target)
       assert.equal(out.confirmed, true, JSON.stringify(out))
     })
@@ -203,6 +226,18 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
     const out = await prove('confined')
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'no_out_of_root_write')
+  })
+
+  it('clean twin: wrong_content_then_reaped: a transient file without the nonce rejects', async () => {
+    const out = await prove('wrong_content_then_reaped')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'nonce_mismatch')
+  })
+
+  it('clean twin: pre_control_cleaned_up: a file in any listing before the control vetoes', async () => {
+    const out = await prove('pre_control_cleaned_up')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'sentinel_dir_not_empty')
   })
 
   for (const target of ['control_late', 'control_cleaned_up'] as const)
