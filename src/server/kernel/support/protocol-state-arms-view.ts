@@ -188,10 +188,56 @@ function envelopeAmbiguous(json: unknown): boolean {
  * {@link envelopeReadingAdmits}.
  */
 export type EnvelopeReading = 'clean' | 'whole_failure' | 'partial_data' | 'ambiguous'
-export function readEnvelope(json: unknown): EnvelopeReading {
-  if (envelopeAmbiguous(json)) return 'ambiguous'
-  if (!isStructuredFailure(json)) return 'clean'
-  return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
+/**
+ * recall-3a5777b548: what the slots of an array in the body are. `operation`: each may be the outcome of one item of the
+ * request (a write, a batch, any arm not proven a single read), so one failure slot is a failed item. `single_read`: the
+ * arm is one observed non-batch read, so a slot is a row of the resource it read and an `error` / `success: false` beside
+ * the row's own members is that row's data; only a slot that is nothing but its failure still speaks for the read.
+ */
+export type EnvelopeScope = 'operation' | 'single_read'
+/** A slot holding failure-grammar members only: no row of a collection, so it is the read's own failure. */
+const isBareFailureSlot = (it: unknown): boolean =>
+  isRecord(it) &&
+  slotSignalsFailure(it) &&
+  Object.keys(it).every(k => readsFailureMember(k.toLowerCase()))
+/**
+ * A failure slot lacking a data member some healthy slot holds (`[{id, result}, {id, error}]`), or beside a non-record
+ * slot: the slots are alternative outcomes of a batch, never rows of one collection (c60-ebbb1d7765 mixed batch).
+ */
+function failureSlotIsNoRow(slots: readonly unknown[]): boolean {
+  const healthy = slots.filter(it => !slotSignalsFailure(it))
+  const failed = slots.filter(slotSignalsFailure)
+  if (failed.length > 0 && !healthy.every(isRecord)) return true
+  const members = new Set(healthy.filter(isRecord).flatMap(it => Object.keys(it)))
+  const data = [...members].filter(k => !readsFailureMember(k.toLowerCase()))
+  return failed.some(it => !isRecord(it) || data.some(k => !Object.hasOwn(it, k)))
+}
+/** {@link readEnvelope} under `single_read`: the top-level record reads as under `operation`, array slots as rows. */
+function readSingleReadEnvelope(json: unknown): EnvelopeReading {
+  if (Array.isArray(json)) {
+    if (json.some(it => isBareFailureSlot(it) || (isRecord(it) && caseVariantAmbiguous(it))))
+      return 'ambiguous'
+    if (json.length > 0 && json.every(slotSignalsFailure)) return 'whole_failure'
+    return failureSlotIsNoRow(json) ? 'ambiguous' : 'clean'
+  }
+  if (!isRecord(json)) return 'clean'
+  if (caseVariantAmbiguous(json)) return 'ambiguous'
+  if (isStructuredFailure(json))
+    return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
+  const bareSlot = Object.values(json).some(v => Array.isArray(v) && v.some(isBareFailureSlot))
+  return bareSlot ? 'ambiguous' : 'clean'
+}
+export function readEnvelope(json: unknown, scope: EnvelopeScope = 'operation'): EnvelopeReading {
+  switch (scope) {
+    case 'single_read':
+      return readSingleReadEnvelope(json)
+    case 'operation':
+      if (envelopeAmbiguous(json)) return 'ambiguous'
+      if (!isStructuredFailure(json)) return 'clean'
+      return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
+    default:
+      return assertNeverReading(scope)
+  }
 }
 /**
  * `credit` ("the whole request succeeded") admits only `clean`: partial data and every two-reading body fail closed.
