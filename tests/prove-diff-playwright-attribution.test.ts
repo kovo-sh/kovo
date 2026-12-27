@@ -114,7 +114,7 @@ function roundOf(deleteIntent = false) {
     seq: 0,
     settlementIntent: deleteIntent ? { kind: 'tenancy', mode: 'delete' } : { kind: 'none' },
     bindings: { adopted: [] },
-    dbRowSnapshots: newRoundExecLedgers().dbRowSnapshots,
+    ...newRoundExecLedgers(),
     fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
