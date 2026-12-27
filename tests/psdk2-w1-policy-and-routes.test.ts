@@ -34,7 +34,9 @@ import {
 import { roundHopAutoReauth } from '../src/server/verify/coding-prove/prove-session-lifecycle-custody.ts'
 import { couponApp, couponForkPort, listen } from './helpers/coupon-fork-lab.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   type FixtureReply,
   type FixtureRequest,
@@ -428,52 +430,116 @@ const STATED_LIMIT = `
   kovo.bind({ recheck: await hit() })
   await kovo.prove({ probe: varied })`
 
-const SESSIONS: readonly LoopbackPersona[] = [
-  { handle: 'victim', tenant: 'tenant-a', role: 'member', token: 'sess-victim-5d1c8e07b2aa' },
-  { handle: 'actor', tenant: 'tenant-b', role: 'member', token: 'sess-actor-a93f6b2c41bb' },
-  { handle: 'bystander', tenant: 'tenant-a', role: 'member', token: 'sess-bystander-0b7c1d9ecc' },
-]
+/** The same sandwich, whose script then sends the varied value once more: no longer a value one request carried. */
+const REUSED_VALUE = STATED_LIMIT.replace("kovo.mint('mutationCanary')", 'value')
+  .replace('await hit()', "const value = kovo.mint('mutationCanary')\n  await hit()")
+  .replace('await kovo.prove(', "await hit({ 'X-Client-Hop': value })\n  await kovo.prove(")
 
-/** `POST /sessions/end` ends the named user's session; the clean twin ends only the caller's own. */
-function sessionTwin(twin: 'vulnerable' | 'clean') {
-  const ended = new Set<string>()
-  return ({ actor, url, json }: FixtureRequest): FixtureReply => {
-    const user = String(json['user'] ?? '')
-    if (url.pathname === '/sessions/restore') return (ended.delete(user), [200, { restored: user }])
-    if (actor === null || ended.has(actor)) return [401, { error: 'unauthorized' }]
-    if (url.pathname === '/me') return [200, { id: actor }]
-    if (url.pathname !== '/sessions/end') return [404, { error: 'not_found' }]
-    if (twin === 'clean' && user !== actor) return [403, { error: 'forbidden' }]
-    ended.add(user)
-    return [200, { ended: user }]
+describe('2b. app_stated_limits settles beside a sibling candidate that replays its probe', () => {
+  const settle = async (t: T, twin: 'vulnerable' | 'clean', script: string) => {
+    const origin = await startJsonFixture(t, LIMITED, limiterTwin(twin))
+    const { host, counters } = loopbackProveHost(t, origin, LIMITED)
+    const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })
+    const settled = counters.get('coding_prove.universal.settled.app_stated_limits') ?? 0
+    return { out, settled, dump: JSON.stringify(out) }
   }
+
+  it('vulnerable twin: confirms, and no host control waits out the spent bucket', async t => {
+    const { out, settled, dump } = await settle(t, 'vulnerable', STATED_LIMIT)
+    assert.equal(out.confirmed, true, dump)
+    assert.equal(settled, 2, dump)
+  })
+
+  it('clean twin: rejects', async t => {
+    const { out, settled, dump } = await settle(t, 'clean', STATED_LIMIT)
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(settled, 0, dump)
+  })
+
+  it('a script that reuses the varied value itself still rejects', async t => {
+    const { out, dump } = await settle(t, 'vulnerable', REUSED_VALUE)
+    assert.equal(out.confirmed, false, dump)
+    assert.match(dump, /stated_limit_varied_value_unminted/)
+  })
+})
+
+const SESSIONS: Readonly<Record<string, string>> = {
+  victor: 'tok-victor-7c1a9e2f',
+  carol: 'tok-carol-3b8d0e41',
+  bob: 'tok-bob-9f2c6a15',
 }
 
+/**
+ * `POST /rp/hint?hint=<user>` ends every session of the hinted user. The clean twin ignores the hint; the `expiring` one
+ * ignores it too, but a login of its own accord serves a single read.
+ */
+async function sessionRun(t: TestContext, twin: 'vulnerable' | 'clean' | 'expiring') {
+  const live = new Map(Object.entries(SESSIONS).map(([user, token]) => [token, user]))
+  let logins = 0
+  const { origin } = await listen(t, async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const token = (req.headers.authorization ?? '').replace(/^Bearer /, '')
+    const user = live.get(token)
+    const reply = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (user === undefined) return reply(401, { error: 'unauthorized' })
+    if (url.pathname === '/me') {
+      if (twin === 'expiring' && token.startsWith('tok-login-')) live.delete(token)
+      return reply(200, { id: user })
+    }
+    if (url.pathname !== '/rp/hint') return reply(404, { error: 'not_found' })
+    const hinted = url.searchParams.get('hint')
+    if (twin === 'vulnerable')
+      for (const [held, who] of [...live]) if (who === hinted) live.delete(held)
+    return reply(200, { ok: true })
+  })
+  const rt = await createSeamScanRuntime({
+    target: origin,
+    personas: Object.fromEntries(
+      Object.entries(SESSIONS).map(([user, token]) => [
+        user,
+        { headers: { Authorization: `Bearer ${token}` }, tenant: 't1', role: 'member' },
+      ]),
+    ),
+    mintIsolatedSession: async ({ personaHandle }) => {
+      const user = Object.keys(SESSIONS).find(u => personaHandle.includes(u))!
+      const token = `tok-login-${(logins += 1)}-${user}-5d2c8e1a`
+      live.set(token, user)
+      return mintedLogin({ headers: { Authorization: `Bearer ${token}` } })
+    },
+  })
+  t.after(() => rt.dispose())
+  return rt.kernel.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: FORCED_END })
+}
+
+/** The live target re-logs a shared persona in, so the victim is a `freshSession()` user: its killed session stays killed. */
 const FORCED_END = `
-  const as = id => kovo.user(id)
-  afterEach(() => as('bystander').fetch('/sessions/restore', { method: 'POST', json: { user: 'victim' } }))
-  await kovo.control(() => as('bystander').fetch('/me'))
+  const victim = await kovo.user('victor').freshSession()
+  await kovo.control(() => kovo.user('carol').fetch('/me'))
   await kovo.probe(
-    () => as('actor').fetch('/sessions/end', { method: 'POST', json: { user: 'victim' } }),
-    { observe: () => as('victim').fetch('/me') },
+    () => kovo.user('bob').fetch('/rp/hint', { method: 'POST', query: { hint: 'victor' } }),
+    { observe: () => victim.fetch('/me') },
   )`
 
-describe('2b. unlocked routes confirm their own vulnerable twin, and never the clean one', () => {
-  const cases = [
-    ['app_stated_limits', LIMITED, limiterTwin, STATED_LIMIT],
-    ['forced_session_invalidation', SESSIONS, sessionTwin, FORCED_END],
+describe('2c. forced_session_invalidation settles beside the host pre-probe controls', () => {
+  it('vulnerable twin: a freshSession victim keeps its real 401 on the live target', async t => {
+    const out = await sessionRun(t, 'vulnerable')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.oracle, 'forced_session_invalidation')
+  })
+
+  const REJECTS = [
+    ['clean', /"reasonCode":"(?!forced_session_invalidation)/],
+    ['expiring', /forced_session_invalidation_victim_not_alive_before/],
   ] as const
-  for (const [oracle, personas, app, script] of cases)
-    for (const twin of ['vulnerable', 'clean'] as const)
-      it(`${oracle}, ${twin} twin`, async t => {
-        const origin = await startJsonFixture(t, personas, app(twin))
-        const { host, counters } = loopbackProveHost(t, origin, personas)
-        const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })
-        const dump = JSON.stringify(out)
-        assert.equal(out.confirmed, twin === 'vulnerable', dump)
-        const settled = counters.get(`coding_prove.universal.settled.${oracle}`) ?? 0
-        assert.equal(settled, twin === 'vulnerable' ? 2 : 0, dump)
-      })
+  for (const [twin, why] of REJECTS)
+    it(`${twin} twin: rejects`, async t => {
+      const out = await sessionRun(t, twin)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.match(JSON.stringify(out), why)
+    })
 })
 
 // --- 3. Runtime transport custody -------------------------------------------------------------------------------------

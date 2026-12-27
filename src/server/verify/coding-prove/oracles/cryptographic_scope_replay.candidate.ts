@@ -2,10 +2,12 @@
  * `cryptographic_scope_replay` universal candidate (kernel v8 family; auto-discovered, `oracle-module-contract.ts`
  * `UniversalRoleSlots`): a bare `kovo-run --prove` round settles it through its declared terminal path when its ONE
  * `kovo.prove({ setup: minted, control: tampered, probe: replay })` call marked
- *   - a `setup` (or the exchange bound `sourceValidIssuance`) whose recorded response issued a signed carrier value its own request never sent,
+ *   - a `setup` (or the exchange bound `sourceValidIssuance`) whose recorded response issued a signed carrier value its
+ *     own request never sent,
  *   - a `probe` presenting exactly that issued value at some request carrier position (query parameter, path segment
  *     or header credential), sent after the setup, and
- *   - a `control` (or the exchange bound `tamperedSignatureControl`) on the same method presenting a DIFFERENT value the setup never issued at that same position.
+ *   - a `control` (or the exchange bound `tamperedSignatureControl`) on the same method presenting a DIFFERENT value the
+ *     setup never issued at that same position.
  * Byte equality of the recorded wire values only (the carrier digests the kernel re-derives): never a name, a
  * wordlist or a verdict. The untouched kernel (`evaluateCryptographicScopeReplay`) then judges the three arms under
  * their kernel role fields (`roleSlots`), e.g. a tampered arm the server accepted rejects

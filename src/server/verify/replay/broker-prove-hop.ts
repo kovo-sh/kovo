@@ -155,15 +155,23 @@ const carriesWireBody = (req: BrokerHttpRequest): boolean =>
 
 /**
  * The fact's request headers: the caller's under the broker's outbound ones. The broker owns a multipart boundary, so
- * no spelling of a caller `content-type` stays beside the one that frames the recorded envelope.
+ * no spelling of a caller `content-type` stays beside the one that frames the recorded envelope. A caller name the wire
+ * carried is recorded once, as sent: `X-Hop` beside the wire's `x-hop` would read as a repeated header. A name the
+ * caller itself repeated keeps every spelling.
  */
 function recordedRequestHeaders(
   req: BrokerHttpRequest,
   outbound: Readonly<Record<string, string>>,
 ): Record<string, string> {
-  const caller = Object.entries(req.headers ?? {}).filter(
-    ([k]) => !req.multipartParts?.length || k.toLowerCase() !== 'content-type',
-  )
+  const sent = new Set(Object.keys(outbound).map(k => k.toLowerCase()))
+  const names = Object.keys(req.headers ?? {}).map(k => k.toLowerCase())
+  const isRecordedAsSent = (name: string) =>
+    sent.has(name) && names.indexOf(name) === names.lastIndexOf(name)
+  const caller = Object.entries(req.headers ?? {}).filter(([k]) => {
+    const name = k.toLowerCase()
+    if (req.multipartParts?.length && name === 'content-type') return false
+    return !isRecordedAsSent(name)
+  })
   return { ...Object.fromEntries(caller), ...outbound }
 }
 

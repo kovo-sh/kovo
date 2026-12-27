@@ -329,6 +329,8 @@ export interface RoundState {
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
   readonly retryAfter: RoundRetryAfterPolicy
+  /** The operations a `raw429` hop of the round measured (`hopRetryAfterPolicyOf`; shared with its sub-rounds). */
+  readonly measuredLimits: Set<string>
   /** The round's own lab DB brackets and owner-create spans (`prove-db-bracket-ledger.ts`; never a sub-round's). */
   readonly dbRowSnapshots: DbBracketLedger
   /**
@@ -379,6 +381,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'dbRowSnapshots'
   | 'fork'
   | 'preProbeObserve'
+  | 'measuredLimits'
   | 'standingSettlement'
   | 'earlierRounds'
 > => ({
@@ -400,6 +403,7 @@ export const newRoundExecLedgers = (): Pick<
   dbRowSnapshots: newDbBracketLedger(),
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
+  measuredLimits: new Set(),
   standingSettlement: null,
   earlierRounds: [],
 })

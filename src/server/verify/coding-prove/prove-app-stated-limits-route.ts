@@ -107,9 +107,13 @@ export function settleAppStatedLimitsRound(
       `Exchange ${foreign.exchangeId} (outside this round) hit ${origin} inside the sandwich; send the arms back to back.`,
     )
   // Host send instant of every exchange (the kernel bounds a throttle sandwich by the app's stated window).
-  const transcript = roundFactExchanges(core, state).map(f => {
+  // A sibling candidate's anonymous replay left after the script ended, so after `recheck`: it repeats the varied value the
+  // kernel accepts from one request only, and can lift nothing. Every request the script sent stays.
+  const sent = state.choreography.transcript
+  const transcript = roundFactExchanges(core, state).flatMap(f => {
+    if (sent.isSettlementSent(f.exchangeId)) return []
     const w = factLog.getExchangeTiming(f.exchangeId)
-    return { ...f, timestampMs: w?.kind === 'windowed' ? w.startedAtMs : null }
+    return [{ ...f, timestampMs: w?.kind === 'windowed' ? w.startedAtMs : null }]
   })
   // The varied arm's host mints: it is the first (and, the kernel checks, only) request carrying each value.
   const probe = state.exchanges.find(e => e.exchangeId === variedAllowedId)!

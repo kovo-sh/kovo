@@ -474,7 +474,7 @@ async function sendAdmittedExchange(
           ...(p.followRedirects ? { followRedirects: true } : {}),
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),
           ...forkDialWireOf(p.dial),
-          ...retryAfterWireOf(hopRetryAfterPolicyOf(state.retryAfter, p.rawReq)),
+          ...retryAfterWireOf(hopRetryAfterPolicyOf(state, p)),
           session: p.sessionKey,
           round: { kind: 'round', session: state.session },
           caller: state.caller,

@@ -9,6 +9,8 @@
  *
  * A round that declares no oracle says so per hop instead: `raw429: true` on a request, or on `kovo.probe` for every
  * request that phase sends ({@link withRaw429Hops}: async context, so a helper function around the send changes nothing).
+ * A host settlement control that replays an operation such a hop measured is raw too ({@link withSettlementPacing}): the
+ * script just spent that operation's bucket, and waiting out its `Retry-After` would only end the settlement phase.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
@@ -37,18 +39,38 @@ export function roundRetryAfterPolicyOf(
     : 'honor'
 }
 
-const raw429Phase = new AsyncLocalStorage<true>()
+/** The running phase that decides pacing: a `raw429` `kovo.probe` phase, or the round's host settlement. */
+const pacingPhase = new AsyncLocalStorage<'raw_429' | 'settlement'>()
 
 /** Run `phase` with every request it sends, awaits included, a `raw_429` hop (`kovo.probe(fn, { raw429: true })`). */
 export const withRaw429Hops = <T>(phase: () => Promise<T>): Promise<T> =>
-  raw429Phase.run(true, phase)
+  pacingPhase.run('raw_429', phase)
 
-/** One hop's Retry-After policy: `raw_429` when the request or its phase asked for it, else the round's own. */
-export const hopRetryAfterPolicyOf = (
-  round: RoundRetryAfterPolicy,
-  req: { readonly raw429?: boolean | undefined },
-): RoundRetryAfterPolicy =>
-  req.raw429 === true || raw429Phase.getStore() === true ? 'raw_429' : round
+/** Run a round's host settlement: a control replaying an operation the round measured is a `raw_429` hop. */
+export const withSettlementPacing = <T>(settle: () => Promise<T>): Promise<T> =>
+  pacingPhase.run('settlement', settle)
+
+/** What {@link hopRetryAfterPolicyOf} reads of the hop. */
+interface PacedHop {
+  readonly method: string
+  readonly resolvedUrl: URL
+  readonly rawReq: { readonly raw429?: boolean | undefined }
+}
+
+/** One hop's Retry-After policy: `raw_429` when its request, its phase or a measured operation asks for it, else the round's. */
+export function hopRetryAfterPolicyOf(
+  round: { readonly retryAfter: RoundRetryAfterPolicy; readonly measuredLimits: Set<string> },
+  { method, resolvedUrl, rawReq }: PacedHop,
+): RoundRetryAfterPolicy {
+  const phase = pacingPhase.getStore()
+  const operation = `${method.toUpperCase()} ${resolvedUrl.origin}${resolvedUrl.pathname}`
+  if (rawReq.raw429 === true || phase === 'raw_429') {
+    round.measuredLimits.add(operation)
+    return 'raw_429'
+  }
+  const isMeasured = phase === 'settlement' && round.measuredLimits.has(operation)
+  return isMeasured ? 'raw_429' : round.retryAfter
+}
 
 /** The send-request fields a hop of a round under `policy` carries to the broker. */
 export function retryAfterWireOf(

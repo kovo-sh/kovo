@@ -41,6 +41,7 @@ import {
 import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
 import { settleChainReceipt } from './prove-chain-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
+import { withSettlementPacing } from './prove-rate-limit-probe.ts'
 import { pinRestoreVerificationSlot } from './prove-origin-state-epoch.ts'
 import {
   armQuietWindowAtRoundOpen,
@@ -326,7 +327,9 @@ async function runIsolatedRound(
         await drainPageCreateLanding(state)
         // A forked round settles on the fork its probe ran in (disposed with the round, below).
         enterSettlementFork(state)
-        const result = await runner.settle(core, state, input, usedPlaintexts)
+        const result = await withSettlementPacing(() =>
+          runner.settle(core, state, input, usedPlaintexts),
+        )
         countForkIsolation(state, core.onCounter)
         return close(result)
       }),
