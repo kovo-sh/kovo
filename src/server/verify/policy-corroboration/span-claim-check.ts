@@ -421,14 +421,7 @@ function probeLinesOf(
     case 'whole':
       return ['', 'PROBE', fitted.json]
     case 'bodies_cut':
-      return [
-        '',
-        `The host shows at most the first ${fitted.chars} characters of each recorded body, so that the PROBE fits this`,
-        'request. A longer body is marked cut: what it leaves out is unknown, not absent.',
-        '',
-        'PROBE',
-        fitted.json,
-      ]
+      return ['', ...fitted.notice, '', 'PROBE', fitted.json]
     default:
       return assertNever(fitted, 'FittedProbe')
   }
