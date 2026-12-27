@@ -2,10 +2,11 @@
  * `auth_state_machine` custody builder (`layer: verify`, synchronous, zero sends): the round's multi-step state-machine
  * arms -> the untouched kernel, through `judgeKernelWithKis`. The registry's `identity_binding` mode (route
  * aliases `identity_binding` / `password_recovery`) settles first, explicitly, through its own projector. A legacy
- * single-hop `control` + `probe` round never reaches this builder: the host routes it to the terminal settlement first
- * ({@link isMultiStepAuthRound}, `preparations/auth-state-machine.ts`). Arms are read by role tag with the registry's role
- * synonyms (`roleAliases`; a step bound to several exchanges is an `ambiguous_role_slot` gap); settlement params are
- * the round's effective args (`--args` overlaid with `kovo.bind({ params })`).
+ * single-hop `control` + `probe` round ({@link isMultiStepAuthRound}) reaches this builder only when it sent a host canary,
+ * and settles as the `auth_bypass` round it is, over that canary (`projector/auth-bypass-settlement.ts`); the host routes
+ * every other one to the terminal settlement first (`prepared-arm-settlement.ts`). Arms are read by role tag with the
+ * registry's role synonyms (`roleAliases`; a step bound to several exchanges is an `ambiguous_role_slot` gap); settlement
+ * params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
@@ -31,6 +32,7 @@ import {
   machineCode,
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
+import { settleAuthBypassRound } from '../auth-bypass-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** The finished round and its sealed envelope (this arm has no preparation of its own to read). */
@@ -39,7 +41,9 @@ type AuthRoundContext = Omit<PreparedSettlementContext<TranscriptRound>, 'prepar
 export const settle = (ctx: AuthRoundContext): RoundExecutionResult =>
   isIdentityBindingCall(ctx.input)
     ? settleIdentityBindingCall(ctx.core, ctx.state, ctx.input)
-    : settleStateMachine(ctx)
+    : isMultiStepAuthRound(ctx)
+      ? settleStateMachine(ctx)
+      : settleAuthBypassRound(ctx.core, ctx.envelope, ctx.input)
 
 /**
  * Whether the round carries multi-step state-machine signals (`baseline` / `afterRead` tags, the `state_transition` /

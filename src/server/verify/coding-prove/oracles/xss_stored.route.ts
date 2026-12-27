@@ -21,7 +21,8 @@ export const spec: RouteRow = {
     'Only markup that EXECUTES __kovoAttestExecution(<handle>) when it renders attests; reflected text never ' +
     "does. Visit several views; fit the sanitizer's parse context; a 500 = a length ceiling. " +
     'xss_reflected / xss_dom plant nothing: the probe URL / fragment carries the payload, else it is ' +
-    'judged xss_stored. Stored control: the same URL visited before the write.',
+    'judged xss_stored. Their kovo.control renders the benign twin with user.newPage() + page.goto(<same route, ' +
+    'plain value>), never user.fetch. Stored control: the same URL visited before the write.',
   modes: [
     {
       spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',

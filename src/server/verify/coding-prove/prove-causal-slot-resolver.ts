@@ -60,10 +60,19 @@ export function resolveCausalSlot<E extends CausalSlotExchange>(
   return { kind: 'resolved', exchange: recorded[0]! }
 }
 
+/** Where the second request of a two-step flow (configure, then trigger) goes. */
+const FOLLOW_UP_TRIGGER =
+  "kovo.control('afterRead', () => trigger()) after the control and " +
+  'kovo.probe(() => configure(), { after: () => trigger() })'
+
 /** The fix of every phase that wrote more than its one judged request. */
 export const ONE_WRITE_PER_PHASE =
   'send one state-changing request per kovo.control / kovo.probe: move preparation into setup ' +
-  '(kovo.setup(fn)) and post-write reads into { observe: () => user.fetch(url) }'
+  '(kovo.setup(fn)) and post-write reads into { observe: () => user.fetch(url) }. ' +
+  `Configure, then trigger: ${FOLLOW_UP_TRIGGER}. ` +
+  "file_boundary upload, then extract: run each upload as a bare user.fetch in its own kovo.mint('fsSnapshot') " +
+  'window, right before kovo.control(() => extract(okId)) and kovo.probe(() => extract(badId)); never put both ' +
+  'uploads in kovo.setup'
 
 /** The script-facing explanation of a refusal for the arm `label` (names the fix, never a role tag). */
 export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): string {
@@ -80,7 +89,8 @@ export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): s
     case 'trailing_after_write':
       return (
         `${label} sent ${r.trailing} request(s) after its state-changing request; the write must be the arm's last ` +
-        'request: move the re-read into { observe: () => user.fetch(url) } (a replay after a revocation is its own arm)'
+        'request: move the re-read into { observe: () => user.fetch(url) } (a replay after a revocation is its own ' +
+        `arm), and a follow-up trigger into ${FOLLOW_UP_TRIGGER}`
       )
     case 'ambiguous_reads':
       return (

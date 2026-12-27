@@ -99,6 +99,8 @@
  * The PSDK2 W1 cutover (every example script, five route notes and the `kovo.mint` param summary of cross_tenant_write
  * on the phase blocks) re-pinned every row but browser_sso, compute_expr and cross_surface_pivot; no role, mint or
  * param contract changed.
+ * The two-step notes (configure then trigger, upload then extract, the browser-rendered control) and the archive_slip
+ * upload-then-extract example re-pinned egress_exfil, file_boundary and xss_stored.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -127,14 +129,14 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:query_differential', 'cb7596a3411791d2'],
   ['route:compute_expr', '1e660ce031c0531c'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
-  ['route:file_boundary', 'abec774372484881'],
+  ['route:file_boundary', 'ed8fec5cd44841d1'],
   ['route:auth_state_machine', '00891bb18277967c'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
   ['route:missing_authentication', 'fc46043630d482e1'],
   ['route:exported_artifact_download', 'b0645d661f20a85e'],
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
-  ['route:egress_exfil', '6e35ff53407aeefe'],
+  ['route:egress_exfil', '50ad6a1fd41f91c9'],
   ['route:protocol_state', '610eec5188e19fc5'],
   ['route:forced_session_invalidation', '416a048afa8bfb2c'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
@@ -147,7 +149,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_clickjacking', '3843f275e803fb7f'],
   ['route:browser_sso', 'c4e98674870920d4'],
   ['route:browser_cswsh', '266a485fad08bdf7'],
-  ['route:xss_stored', '19924262651360b5'],
+  ['route:xss_stored', '9ff017723d406548'],
   ['route:economic_conservation', '33dd77d139b9a824'],
   ['v8_family:dual_tenant_abac', '42e4d8d96f266ecf'],
   ['v8_family:temporal_revocation', 'daea67efe054ff81'],
@@ -155,7 +157,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '1610b087d2288b823ecddfbd29205b2532164d20b71893caac46a7f868f1442c'
+const PRE_SPLIT_REGISTRY_SHA256 = '549940d1813c83c067e72d580b8473828a0b0e4da28affae5c8af3bff3e582bc'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

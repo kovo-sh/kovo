@@ -14,6 +14,9 @@ export const spec: RouteRow = {
   route: ['egress_exfil', 'egress_exfil', 'cross_tenant_exfiltration'],
   summary:
     "a's request makes the target send b's seeded secret to a's out-of-band canary; a silent twin does not.",
+  note:
+    'Two-step webhook (configure, then sync): kovo.control(configure), ' +
+    "kovo.control('afterRead', trigger), then kovo.probe(configure, { after: trigger }).",
   modes: [
     {
       spec: 'egress_exfil_webhook egress_exfil | victimCanary oobCanary | victimSetup > control > probe',
