@@ -60,11 +60,13 @@ import {
   effectWindowMiss,
   entityMiss,
   grantWindowMiss,
+  mergeRunLedger,
   obligation,
   OTHER_PRINCIPAL,
   OWNER_READBACK,
   plantedMiss,
   primitiveMiss,
+  roundWindowIds,
   SAME_PRINCIPAL,
   sealLedger,
   settleCausalAuthzVetoes,
@@ -471,7 +473,8 @@ export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): Aut
   const custody: { readonly kind?: unknown } | undefined = req.canaryCustody
   if (custody?.kind !== 'owner_canary_veto' && custody?.kind !== 'standalone')
     return settlementMiss(req.family, 'canary_custody_unattested')
-  const sealed = sealLedger([...req.runWide.priorRunExchanges, ...req.ledger])
+  const run = mergeRunLedger(req.runWide.priorRunExchanges, req.ledger)
+  const sealed = run === null ? null : sealLedger(run)
   if (sealed === null) return settlementMiss(req.family, 'ledger_unsealed')
   const { p, arms } = sealed
   const [probe, outsider, anon] = [
@@ -513,12 +516,14 @@ export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): Aut
     ...effect.rounds.flatMap(r => [r.baseline, r.write, r.readback].map(a => a.fact.exchangeId)),
   ])
   // R3-05: a host-planted read-anchored round has no creation moment inside the round, so any in-round poisoning
-  // exchange not surely after `anchor` (even a tenant-level share or 3xx invite redemption not naming `pk`) vetoes.
+  // exchange not surely after `anchor` (even a tenant-level share or 3xx invite redemption not naming `pk`) vetoes, an
+  // interleaved sibling hop included (`roundWindowIds`).
+  const inWindow = roundWindowIds([...arms.values()], round)
   const roundPreAnchorPoison =
     isPlantedReadAnchor(p, effect) &&
     [...arms.values()].some(
       arm =>
-        round.has(arm.fact.exchangeId) &&
+        inWindow.has(arm.fact.exchangeId) &&
         !named.has(arm.fact.exchangeId) &&
         poisons(p, arm) &&
         p.view.order(effect.create.ref, arm.ref) !== 'before',

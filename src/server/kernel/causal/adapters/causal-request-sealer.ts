@@ -49,6 +49,7 @@ import {
   type WireJwtForgery,
 } from './auth-lifecycle-causal-adapter.ts'
 import {
+  mergeRunLedger,
   poisons,
   primitiveMiss,
   sealLedger,
@@ -700,7 +701,8 @@ function settleDbRowDiff(req: CrossTenantDbBracketRequest): CausalSealedEvaluati
   const custody: { readonly kind?: unknown } | undefined = req.canaryCustody
   if (custody?.kind !== 'owner_canary_veto' && custody?.kind !== 'standalone')
     return malformed(req.family, 'canary_custody_unattested')
-  const sealed = sealLedger([...req.runWide.priorRunExchanges, ...req.ledger])
+  const run = mergeRunLedger(req.runWide.priorRunExchanges, req.ledger)
+  const sealed = run === null ? null : sealLedger(run)
   if (sealed === null) return malformed(req.family, 'ledger_unsealed')
   const probe = sealed.arms.get(bracket.probeExchangeId)
   const controls = bracket.controlsInPreWindow.map(id => sealed.arms.get(id))
@@ -780,7 +782,7 @@ export function settleCausalProofRequest(req: CausalProofRequest): CausalSealedE
         : malformed(req.family, 'body_address_control_unbridged')
     default: {
       const run = req.family === 'small_domain_transition' ? smallDomainSealedRun(req) : req.ledger
-      const sealed = sealLedger(run)
+      const sealed = run === null ? null : sealLedger(run)
       if (sealed === null) return malformed(req.family, 'ledger_unsealed')
       const arm = (id: ArmId): CustodyArm => {
         const a = sealed.arms.get(id)

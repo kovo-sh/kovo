@@ -483,6 +483,34 @@ function committedControlMiss(p: FactEvidenceProjection, input: AuthzCausalInput
   const miss = refusedControlCommittedMiss(p, input.probe, round, e.fieldPath, controls)
   return miss === null ? null : primitiveMiss('causal_boundary_uncontrolled', 'neg_control', miss)
 }
+/** `raw`'s host timeline as the fact-graph builder, the one reader of raw `seq`, judges and sorts it (no wire plane). */
+const timelineOf = (raw: readonly RawFactExchangeInput[]) =>
+  buildEvidenceFactGraph({
+    exchanges: raw.map(x => ({
+      ...x,
+      ...{ requestHeaders: null, requestBody: null, requestJson: undefined },
+      ...{ responseHeaders: null, responseBody: null, responseJson: undefined },
+      responseBinary: null,
+    })),
+  })
+
+/**
+ * The run's ONE sealable timeline: its prior-run exchanges and the round's own, merged on the shared run-wide `seq` axis
+ * (a sibling's hop may land between two round hops, so neither list need end before the other starts). Every fact is
+ * kept with its host stamps, so an interleaved write still poisons the window it landed in. `null` (the caller's
+ * `ledger_unsealed`): either list is not strictly sequenced on its own, or the two share a `seq` or an `exchangeId`.
+ */
+export function mergeRunLedger(
+  prior: readonly RawFactExchangeInput[],
+  round: readonly RawFactExchangeInput[],
+): readonly RawFactExchangeInput[] | null {
+  if (![prior, round].every(list => timelineOf(list).integrity.ok)) return null
+  const all = [...prior, ...round]
+  const byId = new Map(all.map(x => [x.exchangeId, x] as const))
+  const merged = timelineOf(all).exchanges.flatMap(f => byId.get(f.exchangeId) ?? [])
+  return merged.length === all.length && timelineOf(merged).integrity.ok ? merged : null
+}
+
 /**
  * Seals the raw exchanges on ONE projection (`null`: the seal refuses them, the fact graph fails integrity, or it does not
  * admit every exchange exactly once: a dropped exchange would hide a poisoning write). QA-36471066E n1: the ONE ledger
@@ -505,6 +533,20 @@ export function sealLedger(
     arms.set(fact.exchangeId, arm)
   }
   return raw.every(r => arms.has(r.exchangeId)) ? { p, arms } : null
+}
+
+/**
+ * The sealed run's exchanges from the round's first hop on (`run` in sealed `seq` order): the round's own and every
+ * sibling hop `mergeRunLedger` interleaved with them. A planted row has no creation moment on the run, so its in-round
+ * pre-anchor veto reads this window: a sibling's tenant-wide grant landing there is as unattributable as the round's own.
+ */
+export function roundWindowIds(
+  run: readonly CustodyArm[],
+  round: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const ids = run.map(arm => arm.fact.exchangeId)
+  const first = ids.findIndex(id => round.has(id))
+  return new Set(first < 0 ? ids : ids.slice(first))
 }
 
 export const entityMiss = (reason: string): Fail =>

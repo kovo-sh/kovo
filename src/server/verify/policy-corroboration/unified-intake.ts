@@ -56,7 +56,14 @@ import {
   type ReviewPremise,
   type ReviewQuestion,
 } from './verdict-facts-shared.ts'
-import { reviewedOperationOf } from './wire-facts.ts'
+import {
+  decodedRequestOf,
+  dominatesOnWire,
+  isAnonymousKisFact,
+  mintsOf,
+  reviewedOperationOf,
+  statusMayHaveLanded,
+} from './wire-facts.ts'
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */
 export type SealedEffectCase = {
@@ -158,6 +165,12 @@ export type ReviewIntake =
     }
   | { readonly kind: 'snapshot_unresolved'; readonly lead: StoredVerificationLead }
 
+/** What a review's acquittal key covers (`acquittal-cache.ts`). */
+export type SealedReviewRef = Pick<
+  Extract<ReviewIntake, { readonly kind: 'review' }>,
+  'lead' | 'question' | 'shownDenials'
+>
+
 /** One `kovo-board lead` post, redacted at persistence. */
 export interface BoardLeadPost {
   readonly id: string
@@ -214,6 +227,12 @@ export interface UnifiedIntakeInput {
   readonly source: SourceReviewFactsOfRun
 }
 
+/** What picking a lead's argued witness reads. */
+export type WitnessChoiceInput = Pick<
+  UnifiedIntakeInput,
+  'witnessesOf' | 'observedDenialsOf' | 'effects' | 'authority'
+> & { readonly source: Pick<SourceReviewFactsOfRun, 'routes'> }
+
 /** A witness, what it settled (once), and whether the actor was refused its probed object elsewhere. */
 interface SettledWitness extends LeadWitness, WitnessSettlement {
   /** The lead under the declared route this witness's probe names. */
@@ -235,17 +254,46 @@ function precedenceOf({ kind }: ThinWireSettlement): number {
   }
 }
 
+/** Who the host attests as an owner of the probed object: the writer of its anchor, and the holder of each counterparty mint. */
+function objectOwnersOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadonlySet<string> {
+  const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
+  const isOwnerWrite =
+    anchor !== undefined &&
+    !isAnonymousKisFact(snapshot, anchor) &&
+    statusMayHaveLanded(anchor.status) &&
+    !decodedRequestOf(anchor).isReadOperation
+  const custody = mintsOf(snapshot, probe)
+  return new Set([
+    ...(isOwnerWrite && anchor.actorPersona !== null ? [anchor.actorPersona] : []),
+    ...snapshot.canaries.flatMap(c =>
+      custody.get(c.value) === 'counterparty' ? [c.ownerPersona] : [],
+    ),
+  ])
+}
+
+/** The recorded wire ranks an owner of the probed object above the prober (never a config role). */
+function ownerOutranksProber(w: LeadWitness): boolean {
+  const probe = probeOf(w)
+  if (probe === undefined) return false
+  return [...objectOwnersOf(w.snapshot, probe)].some(o => dominatesOnWire(w.snapshot, o, probe))
+}
+
+/** Whether `w` is argued before `best`; a full tie keeps the earlier one. */
+function isArguedBefore(w: SettledWitness, best: SettledWitness): boolean {
+  const byWire = precedenceOf(w.wire) - precedenceOf(best.wire)
+  if (byWire !== 0) return byWire < 0
+  if (w.denied !== best.denied) return w.denied
+  return ownerOutranksProber(w) && !ownerOutranksProber(best)
+}
+
 /**
  * The ONE witness a lead is argued on, picked by host facts alone: a live effect, then a served-only one, then a refused
- * one; within each, an object the actor was refused elsewhere first, then witness order.
+ * one; within each, an object the actor was refused elsewhere first, then one whose owner outranks the actor, then
+ * witness order.
  */
 const argumentWitnessOf = (
   witnesses: readonly [SettledWitness, ...SettledWitness[]],
-): SettledWitness =>
-  witnesses.reduce((best, w) => {
-    const byWire = precedenceOf(w.wire) - precedenceOf(best.wire)
-    return byWire < 0 || (byWire === 0 && w.denied && !best.denied) ? w : best
-  })
+): SettledWitness => witnesses.reduce((best, w) => (isArguedBefore(w, best) ? w : best))
 
 const admitClassOf = ({ admitClass }: StoredVerificationLead): LeadAdmitClass | null =>
   admitClass !== null && isLeadAdmitClass(admitClass) ? admitClass : null
@@ -261,7 +309,10 @@ const reachedSinkUnserved = ({ wire, snapshot }: SettledWitness): boolean => {
   return probe !== undefined && wireReachabilityOf(probe).kind === 'sink_reached_non_2xx'
 }
 
-const excluded = (sourceLeadRef: string, reason: SourceReviewExclusion): ReviewIntake => ({
+const excluded = (
+  sourceLeadRef: string,
+  reason: SourceReviewExclusion,
+): Extract<ReviewIntake, { kind: 'excluded' }> => ({
   kind: 'excluded',
   sourceLeadRef,
   reason,
@@ -283,13 +334,28 @@ function taintedByPolluted(w: LeadWitness, polluted: readonly LeadWitness[]): bo
   })
 }
 
-function decideLead(
-  input: UnifiedIntakeInput,
-  lead: StoredVerificationLead,
-  draw: HostDraw,
-): ReviewIntake {
+type LiveEffectSettlement = Extract<ThinWireSettlement, { readonly kind: 'live_effect' }>
+
+/** What a lead is argued on, or the decision that ends it at `$0`. */
+type WitnessChoice =
+  | {
+      readonly kind: 'argued'
+      readonly witness: SettledWitness
+      readonly settled: LiveEffectSettlement
+      readonly observedDenials: readonly ObservedDenialFact[]
+    }
+  | {
+      readonly kind: 'decided'
+      readonly intake: Exclude<ReviewIntake, { readonly kind: 'review' }>
+    }
+
+function chooseWitness(input: WitnessChoiceInput, lead: StoredVerificationLead): WitnessChoice {
+  const decided = (intake: Exclude<ReviewIntake, { kind: 'review' }>): WitnessChoice => ({
+    kind: 'decided',
+    intake,
+  })
   const read = input.witnessesOf(lead)
-  if (read.kind === 'unreadable') return { kind: 'snapshot_unresolved', lead }
+  if (read.kind === 'unreadable') return decided({ kind: 'snapshot_unresolved', lead })
   const [own, ...alternates] = read.witnesses
   const observedDenials = input.observedDenialsOf(lead)
   const settle = (w: LeadWitness): SettledWitness => {
@@ -304,58 +370,134 @@ function decideLead(
   const settled = [settle(own), ...alternates.map(settle)]
   const refused = (
     refusal: Extract<ThinWireSettlement, { readonly kind: 'refused' }>,
-  ): ReviewIntake => ({ kind: 'refused', lead, refusal })
+  ): WitnessChoice => decided({ kind: 'refused', lead, refusal })
   // One vetoed witness vetoes the lead, whatever fork it ran on: a cleaner attempt never argues around it.
   const [veto] = settled.flatMap(({ wire }) =>
     wire.kind === 'refused' && vetoesEveryReview(wire.reason) ? [wire] : [],
   )
   if (veto !== undefined) return refused(veto)
-  if (read.kind === 'partial') return { kind: 'snapshot_unresolved', lead }
+  if (read.kind === 'partial') return decided({ kind: 'snapshot_unresolved', lead })
   // Pollution stays on the fork it ran on: an attempt it may have reached is never argued, one isolated from it is.
   const polluted = settled.filter(w => w.pollution !== null)
   const [first, ...others] = settled.filter(
     w => w.pollution === null && !taintedByPolluted(w, polluted),
   )
-  if (first === undefined) return excluded(lead.id, 'state_pollution')
+  if (first === undefined) return decided(excluded(lead.id, 'state_pollution'))
   const witness = argumentWitnessOf([first, ...others])
   const admitClass = admitClassOf(lead)
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
-  const { snapshot, wire: thinWire, caseLead } = witness
+  const { wire: thinWire } = witness
   switch (thinWire.kind) {
     case 'refused':
       return unsettleable || reachedSinkUnserved(witness)
-        ? excluded(lead.id, 'unwitnessed_source_only')
+        ? decided(excluded(lead.id, 'unwitnessed_source_only'))
         : refused(thinWire)
     case 'source_only':
-      return excluded(lead.id, 'unwitnessed_source_only')
-    case 'live_effect': {
-      const oracle = kisOracleIdentityOf(snapshot)
-      return {
-        kind: 'review',
-        lead,
-        case: {
-          kind: 'sealed_effect',
-          doc: defenseCaseDocOf({
-            lead: caseLead,
-            snapshot,
-            secrets: input.secrets,
-            draw,
-            observedDenials,
-          }),
-          effect: thinWire.effect,
-          bearing: thinWire.bearing,
-          premise: {
-            scope: factScopeOf(oracle),
-            operation: reviewedOperationOf(snapshot),
-          },
-        },
-        question: settledQuestionOf(oracle),
-        shownDenials: shownDenialKeysOf({ lead: caseLead, snapshot, observedDenials }),
-      }
-    }
+      return decided(excluded(lead.id, 'unwitnessed_source_only'))
+    case 'live_effect':
+      return { kind: 'argued', witness, settled: thinWire, observedDenials }
     default:
       return assertNever(thinWire, 'ThinWireSettlement')
   }
+}
+
+const reviewRefOf = (
+  lead: StoredVerificationLead,
+  { witness, observedDenials }: Extract<WitnessChoice, { readonly kind: 'argued' }>,
+): SealedReviewRef => ({
+  lead,
+  question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
+  shownDenials: shownDenialKeysOf({
+    lead: witness.caseLead,
+    snapshot: witness.snapshot,
+    observedDenials,
+  }),
+})
+
+function decideLead(
+  input: UnifiedIntakeInput,
+  lead: StoredVerificationLead,
+  draw: HostDraw,
+): ReviewIntake {
+  const choice = chooseWitness(input, lead)
+  if (choice.kind === 'decided') return choice.intake
+  const { witness, settled, observedDenials } = choice
+  const { snapshot, caseLead } = witness
+  return {
+    kind: 'review',
+    ...reviewRefOf(lead, choice),
+    case: {
+      kind: 'sealed_effect',
+      doc: defenseCaseDocOf({
+        lead: caseLead,
+        snapshot,
+        secrets: input.secrets,
+        draw,
+        observedDenials,
+      }),
+      effect: settled.effect,
+      bearing: settled.bearing,
+      premise: {
+        scope: factScopeOf(kisOracleIdentityOf(snapshot)),
+        operation: reviewedOperationOf(snapshot),
+      },
+    },
+  }
+}
+
+/** A lead that would argue the probe exchange another lead's review already argues. */
+export interface DuplicateReview {
+  readonly lead: StoredVerificationLead
+  readonly reviewedAs: StoredVerificationLead
+  readonly probeExchangeId: string
+}
+
+/**
+ * One review per argued probe exchange: a proof seals the same exchange under several oracles, and two blind reviews of
+ * it can only repeat or contradict each other. Only leads the intake would argue are folded, on the witness it would argue
+ * (one it settles at `$0`, or an earlier close acquitted, neither folds nor replaces another), and only within one operation: a batched exchange carries
+ * several. A lead the operator asked to re-verify stands for its exchange first, then the better witness
+ * (`isArguedBefore`), then the earlier lead. The kept leads stay in order.
+ */
+export function oneReviewPerProbeExchange(
+  input: WitnessChoiceInput & {
+    /** An acquitted lead is not argued again, so it can stand for no other. */
+    readonly isAcquitted: (review: SealedReviewRef) => boolean
+  },
+  leads: readonly StoredVerificationLead[],
+): {
+  readonly leads: readonly StoredVerificationLead[]
+  readonly duplicates: readonly DuplicateReview[]
+} {
+  interface Argued {
+    readonly lead: StoredVerificationLead
+    readonly witness: SettledWitness
+  }
+  const isReverify = ({ lead }: Argued): boolean =>
+    lead.operatorDisposition === 'reverify_requested'
+  const standsBefore = (a: Argued, b: Argued): boolean =>
+    isReverify(a) === isReverify(b) ? isArguedBefore(a.witness, b.witness) : isReverify(a)
+  const reviews = new Map<string, Argued>()
+  const keyOf = new Map<StoredVerificationLead, readonly [key: string, probe: string]>()
+  for (const lead of leads) {
+    const choice = chooseWitness(input, lead)
+    if (choice.kind === 'decided' || input.isAcquitted(reviewRefOf(lead, choice))) continue
+    const { probeExchangeId } = choice.settled.effect
+    const key = JSON.stringify([lead.origin, lead.operationKey, probeExchangeId])
+    keyOf.set(lead, [key, probeExchangeId])
+    const argued = { lead, witness: choice.witness }
+    const best = reviews.get(key)
+    if (best === undefined || standsBefore(argued, best)) reviews.set(key, argued)
+  }
+  const duplicates = leads.flatMap((lead): DuplicateReview[] => {
+    const [key, probeExchangeId] = keyOf.get(lead) ?? []
+    const review = key === undefined ? undefined : reviews.get(key)
+    return review === undefined || review.lead === lead || probeExchangeId === undefined
+      ? []
+      : [{ lead, reviewedAs: review.lead, probeExchangeId }]
+  })
+  const folded = new Set(duplicates.map(d => d.lead))
+  return { leads: leads.filter(lead => !folded.has(lead)), duplicates }
 }
 
 /** Decide every stored lead in order, then every board lead (one host draw sequence: a seeded replay is exact). */

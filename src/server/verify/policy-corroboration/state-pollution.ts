@@ -13,6 +13,7 @@
  * exchanges themselves (`windowGrantsOf`), whatever stage rejected the capsule, and then the run's authority flips
  * (`RunAuthority`). The capsule is read, never marked.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
@@ -27,7 +28,8 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
-import { mayHaveReached } from './fork-universe-scope.ts'
+import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
 import {
   claimReferencedIds,
   mayNameSameObject,
@@ -149,11 +151,15 @@ function grantCandidatesOf(snapshot: KernelInputSnapshotV1): KisFact[] {
   return facts.filter(pollutes)
 }
 
-/**
- * What the round's claim rests on: its role-bearing exchanges, the peer denials it credits and the reads that rank its
- * principals. A rank read on a fork whose roles changed holds nothing where the probe ran.
- */
-function restingReadsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
+/** What the round's claim rests on, each read of its own universe's state. */
+interface RestingReads {
+  /** Its role-bearing exchanges, the peer denials it credits, and the ranking reads no attested foreign fork answered. */
+  readonly own: readonly KisFact[]
+  /** The ranking reads of a lab fork the probe is attested off: they hold for the probe until a grant reaches them. */
+  readonly foreignRanks: readonly KisFact[]
+}
+
+function restingReadsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): RestingReads {
   const { claims, facts } = snapshot
   const roles = new Set([
     ...[claims.probe, claims.anchor, claims.before, claims.after, claims.attackerBaseline],
@@ -161,28 +167,50 @@ function restingReadsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
     ...claims.controls,
     ...claims.anonControls,
   ])
-  const probe = facts.find(f => f.exchangeId === claims.probe)
-  const credited = new Set(
-    probe === undefined
-      ? []
-      : [...wirePeerDenialsOf(snapshot, probe), ...rankingReadsOf(snapshot, probe)],
-  )
-  return facts.filter(f => roles.has(f.exchangeId) || credited.has(f))
+  const denials = wirePeerDenialsOf(snapshot, probe)
+  const isOwn = (f: KisFact): boolean => roles.has(f.exchangeId) || denials.includes(f)
+  const ranks = rankingReadsOf(snapshot, probe).filter(f => !isOwn(f))
+  const foreignRanks = ranks.filter(f => ranOnForeignFork(f, [probe]))
+  const nearRanks = ranks.filter(f => !foreignRanks.includes(f))
+  return { own: [...facts.filter(isOwn), ...nearRanks], foreignRanks }
 }
 
-/** The grant candidates that may have reached the round: one on a lab fork its reads are all attested off did not. */
+/** Leaving the `moved` ranking reads out changes what witnesses the probe, or which peer denials it credits. */
+function restsOnRanks(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  moved: readonly KisFact[],
+): boolean {
+  if (moved.length === 0) return false
+  const without = { ...snapshot, facts: snapshot.facts.filter(f => !moved.includes(f)) }
+  const [denials, kept] = [snapshot, without].map(s => wirePeerDenialsOf(s, probe))
+  return (
+    !isDeepStrictEqual(denials, kept) ||
+    counterpartyWitnessOf(snapshot, probe) !== counterpartyWitnessOf(without, probe)
+  )
+}
+
+/**
+ * The grant candidates that may have reached the round: one on a lab fork its reads are all attested off did not. One that
+ * reached only ranking reads of a foreign fork counts when the witness does not hold without those reads.
+ */
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
   candidates: readonly KisFact[],
 ): readonly KisFact[] {
-  if (candidates.length === 0) return candidates
-  const reads = restingReadsOf(snapshot)
-  return candidates.filter(g =>
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  if (candidates.length === 0 || probe === undefined) return candidates
+  const { own, foreignRanks } = restingReadsOf(snapshot, probe)
+  const reachedOwn = (g: KisFact): boolean =>
     mayHaveReached(
       g,
-      reads.filter(r => r !== g),
-    ),
-  )
+      own.filter(r => r !== g),
+    )
+  const movedBy = (g: KisFact): readonly KisFact[] =>
+    foreignRanks.filter(r => r !== g && mayHaveReached(g, [r]))
+  const moved = [...new Set(candidates.flatMap(movedBy))]
+  const ranksCount = restsOnRanks(snapshot, probe, moved)
+  return candidates.filter(g => reachedOwn(g) || (ranksCount && movedBy(g).length > 0))
 }
 
 /**

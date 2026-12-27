@@ -125,7 +125,8 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
     method: 'POST',
     pathAndQuery: '/graphql',
     actorPersona: persona,
-    tenant: 'org-a',
+    // A whole-record 403 masks a field only for a cross-tenant reader.
+    tenant: persona === 'bob' ? 'org-b' : 'org-a',
     role: 'member',
     status,
     requestHeaders: { authorization: `Bearer tok-${persona}`, 'content-type': 'application/json' },
@@ -144,7 +145,7 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
           responseJson: undefined,
         })
       : gql(id, seq, 'bob', Q, 403, { error: 'forbidden' })
-  const run = (html: boolean) => {
+  const run = (html: boolean, sameTenant = false) => {
     const exchanges = [
       gql('mint', 1, 'alice', `mutation { setSalary(id: "emp-42", salary: "${C}") { id } }`, 200, {
         data: { setSalary: { id: OBJ } },
@@ -155,7 +156,7 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
         data: { team: { id: 't-1', members: [{ id: OBJ, __typename: 'Employee', pay: C }] } },
       }),
       mask403('m2', 5, html),
-    ]
+    ].map(x => (sameTenant ? { ...x, tenant: 'org-a' } : x))
     const mint: MintedCanaryInput = {
       value: C,
       tenant: 'org-a',
@@ -176,9 +177,14 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
       claim,
     })
   }
-  test('clean twin: JSON 403 masks bracket the bypass and confirm', () => {
+  test('TP: cross-tenant JSON 403 masks bracket the bypass and confirm', () => {
     const v = run(false)
     assert.equal(v.confirmed, true, v.reason)
+  })
+  test('clean twin: the same JSON 403 masks inside one tenant deny the record, not the field', () => {
+    const v = run(false, true)
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'mask_not_policy')
   })
   test('FP: HTML edge-challenge 403 masks are no field policy (mask_not_policy)', () => {
     const v = run(true)

@@ -315,6 +315,10 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
   const snap = snapshot()
+  // Its own probe exchange: two leads on one exchange are one review.
+  const ownProbe = JSON.parse(
+    JSON.stringify(snap).replaceAll(JSON.stringify(snap.claims.probe), '"hang-probe"'),
+  )
   const withSnapshots = {
     ...session,
     graph: {
@@ -323,7 +327,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
         ...storage,
         listKernelInputSnapshots: () => [
           { id: 'kis-done', snapshotJson: JSON.stringify(snap) },
-          { id: 'kis-hang', snapshotJson: JSON.stringify(snap) },
+          { id: 'kis-hang', snapshotJson: JSON.stringify(ownProbe) },
         ],
         createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
         sealedEffectFacts: { port: () => ({ kind: 'wire_only' }) },

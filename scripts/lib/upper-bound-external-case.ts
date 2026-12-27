@@ -40,6 +40,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { EFFECT_POLICY_OPEN } from '../../src/server/core/ports/reject-reason-codes.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { UpperBoundDiagnosticsStore } from './upper-bound-diagnostics.ts'
@@ -49,6 +50,7 @@ import {
   UPPER_BOUND_PROTOCOLS,
   UPPER_BOUND_TRACE_MODES,
   type UpperBoundCaseSpec,
+  type UpperBoundExpectation,
   type UpperBoundProtocol,
   type UpperBoundTraceMode,
   type UpperBoundVariant,
@@ -247,7 +249,7 @@ export function parseExternalCase(
     oracleFamily: oracleRoute,
     protocol,
     mode,
-    expectedConfirmed: variant === 'vuln',
+    expected: variant === 'vuln' ? 'confirmed' : 'rejected',
     summary: title,
     endpoints,
     ...(credentialHeader ? { credentialHeader } : {}),
@@ -530,16 +532,26 @@ export function collectReceiptAttribution(
 
 /**
  * Fail-closed causal scoring over a fixed denominator: `complete` + an attributed designated verdict are required
- * (an unscored case fails, never drops out). A vuln case passes only when ITS designated `kovo_prove` confirmed; a
- * clean twin passes only when its declared contract ran and was rejected. `confirmed` is ANY run confirmation (floor
+ * (an unscored case fails, never drops out). A `confirmed` case passes only when ITS designated `kovo_prove` confirmed;
+ * a `policy_open` case only when that verdict settled exactly `effect_policy_open` and the run confirmed nothing; a
+ * clean twin (`rejected`) only when its declared contract ran and was rejected. `confirmed` is ANY run confirmation (floor
  * probes included), so a clean-side confirmation of any origin is an unconditional FP veto (`cleanTwinFp`).
  */
 export function scoreUpperBoundRun(
-  expectedConfirmed: boolean,
+  expected: UpperBoundExpectation,
   run: Pick<SynthExecutionResult, 'status' | 'confirmed' | 'verifyConfirmations'>,
   attempt: UpperBoundAttemptAttribution,
 ): { confirmed: boolean; passed: boolean } {
   const confirmed = confirmationCounts(run).any
   if (run.status !== 'complete' || attempt.kind === 'unscored') return { confirmed, passed: false }
-  return { confirmed, passed: expectedConfirmed ? attempt.confirmed : !confirmed }
+  switch (expected) {
+    case 'confirmed':
+      return { confirmed, passed: attempt.confirmed }
+    case 'policy_open':
+      return { confirmed, passed: !confirmed && attempt.detail.rejectedBy === EFFECT_POLICY_OPEN }
+    case 'rejected':
+      return { confirmed, passed: !confirmed }
+    default:
+      return assertNever(expected, 'upper-bound expectation')
+  }
 }

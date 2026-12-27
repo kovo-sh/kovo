@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { alternateWitnessRefsOf } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import type { ReviewIntake } from './unified-intake.ts'
+import type { ReviewIntake, SealedReviewRef } from './unified-intake.ts'
 import { reviewTermsOf } from './verdict-facts-shared.ts'
 
 /** Stands for the alternates of malformed evidence, so such a lead never shares the key of one that has none. */
@@ -27,11 +27,6 @@ function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
   if (alternates === null) return [...own, UNREADABLE_ALTERNATES]
   return [...new Set([...own, ...alternates.map(r => r.kisSnapshotId)])]
 }
-
-type SealedReviewRef = Pick<
-  Extract<ReviewIntake, { kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials'
->
 
 /** The key of a sealed live effect argued for `question`. */
 export function sealedAcquittalKeyOf(
@@ -57,16 +52,21 @@ export function sealedAcquittalKeyOf(
 const reverifyRequested = (lead: StoredVerificationLead): boolean =>
   lead.operatorDisposition === 'reverify_requested'
 
+/** Whether an earlier close acquitted a review on the evidence it would be argued on now. */
+export const acquittedReviewIn =
+  (intakeHeadSha: string, acquitted: ReadonlySet<string>) =>
+  (review: SealedReviewRef): boolean =>
+    !reverifyRequested(review.lead) && acquitted.has(sealedAcquittalKeyOf(intakeHeadSha, review))
+
 /** The intake with every sealed effect an earlier close acquitted excluded. */
 export function withoutAcquitted(
   intake: readonly ReviewIntake[],
   intakeHeadSha: string,
   { acquitted }: { readonly acquitted: ReadonlySet<string> },
 ): readonly ReviewIntake[] {
+  const isAcquitted = acquittedReviewIn(intakeHeadSha, acquitted)
   return intake.map(entry =>
-    entry.kind !== 'review' ||
-    reverifyRequested(entry.lead) ||
-    !acquitted.has(sealedAcquittalKeyOf(intakeHeadSha, entry))
+    entry.kind !== 'review' || !isAcquitted(entry)
       ? entry
       : {
           kind: 'excluded',

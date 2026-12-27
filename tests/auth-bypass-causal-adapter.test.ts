@@ -244,6 +244,26 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
     ])
       confirms('header', control(), served(body))
   })
+  test("FP: a login link beside a sentence the caller sent rejects; TP twin: beside another person's it confirms", () => {
+    const sent = { accept: 'application/json', 'x-forwarded-user': 'quality reviewer' }
+    const greets = (who: string) =>
+      probe({ requestHeaders: sent, responseBody: `{"next":"/login","greeting":"${who}"}` })
+    rejects('auth_bypass_handle_stub', control(), greets('Quality Reviewer'))
+    confirms('header', control(), greets('Dana Reyes'))
+  })
+  test('TP twin: a record beside envelope prose, and a birth date, confirm', () => {
+    for (const body of [
+      '{"tickets":[{"id":"t-1","title":"Refund dispute with bank","status":"open","url":"/t/1"}]}',
+      '{"tickets":[{"id":"t-1","details":{"phone":"+1 555 0100"}}]}',
+      '{"auditEntries":[{"id":"aud-901","actor":"ops@tenant-a.example","action":"key_rotated"}]}',
+      '{"id":"ord-7","owner":"Dana Reyes","message":{"text":"Your order was loaded"}}',
+      '{"username":"octo-cat","message":"Welcome back friend"}',
+      '{"status":"ok","birth":"1990-01-02"}',
+      '{"next":"/orders/2","time":"Thu, 01 Jan 2026 00:00:00 GMT","balance":1250}',
+      '{"next":"/orders/2","data":[{"balance":1250}]}',
+    ])
+      confirms('header', control(), served(body))
+  })
   test("a job acknowledgement echoing the caller's own address rejects; another person's confirms", () => {
     const ack = (who: string) => ({
       requestHeaders: { accept: 'application/json', 'x-forwarded-email': 'QA@app-a.example' },
@@ -306,6 +326,38 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       'instant under another name',
       'auth_bypass_no_private_data',
       '{"status":"ok","since":"2026-01-01T00:00:00Z"}',
+    ],
+    [
+      'refusal nested in an unidentified listed row',
+      'auth_bypass_no_private_data',
+      '{"results":[{"message":{"title":"Sign in required","text":"Please sign in"}}]}',
+    ],
+    ['time of day', 'auth_bypass_no_private_data', '{"status":"ok","clock":"10:20:30"}'],
+    [
+      'refusal nested under message',
+      'auth_bypass_no_private_data',
+      '{"message":{"title":"Sign in required","text":"Please sign in to continue"}}',
+    ],
+    [
+      'refusal nested under detail',
+      'auth_bypass_no_private_data',
+      '{"detail":{"reason":"Session expired, please sign in again","hint":"Use your work account"}}',
+    ],
+    [
+      'login link and a sentence',
+      'auth_bypass_handle_stub',
+      '{"next":"/login","message":"Please sign in"}',
+    ],
+    [
+      'login link and a listed sentence under data',
+      'auth_bypass_handle_stub',
+      '{"next":"/login","data":["Please sign in"]}',
+    ],
+    ['login link and an uptime', 'auth_bypass_handle_stub', '{"next":"/login","uptime":1234}'],
+    [
+      'instant without a zone',
+      'auth_bypass_no_private_data',
+      '{"status":"ok","started":"2026-01-01 00:00:00"}',
     ],
     ['empty page', 'auth_bypass_no_private_data', '{"records":[],"total":0,"page":1,"more":false}'],
     ['two liveness flags', 'auth_bypass_no_private_data', '{"health":"ok","alive":true}'],

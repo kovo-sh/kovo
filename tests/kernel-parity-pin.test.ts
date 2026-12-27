@@ -1316,16 +1316,24 @@ test('inline-key webhook: every confirming pin rejects once its key is not host-
   }
 })
 
-// c60-e3fc4ceaff: setup writes before the mint are cleared by its host clock alone, so without that clock they veto.
-test('inline-key webhook: setup writes clear only against a stamped mint', () => {
+// c60-e3fc4ceaff: a setup write that sent the key is cleared by the mint's host clock alone, so without that clock it
+// vetoes. A readable write that did not send the key needs no clock.
+test('inline-key webhook: key-bearing setup writes clear only against a stamped mint', () => {
   const clocked = replayCases.filter(
     c => isWebhookCase(c) && c.expected.confirmed && c.proofReceipt!.webhookKeyMintedAtOffsetMs !== undefined,
   )
   assert.ok(clocked.length >= 1)
   for (const c of clocked) {
     assert.equal(webhookVerdict(c).confirmed, true, c.id)
-    const { webhookKeyMintedAtOffsetMs: _clock, ...unstamped } = c.proofReceipt!
-    assert.equal(webhookVerdict({ ...c, proofReceipt: unstamped }).signature, 'webhook_forgery/webhook_key_registration_possible', c.id)
+    const { webhookKeyMintedAtOffsetMs: mintedAt, ...unstamped } = c.proofReceipt!
+    assert.equal(webhookVerdict({ ...c, proofReceipt: unstamped }).confirmed, true, c.id)
+    const { key } = inlineWebhookSignature({ requestJson: probeExchange(c).requestJson })!
+    const at = c.exchanges.findIndex(e => e.method !== 'GET' && e.endedAtOffsetMs! < mintedAt!)
+    assert.ok(at >= 0, c.id)
+    const exchanges = c.exchanges.map((e, i) => (i === at ? { ...e, requestJson: { signing_secret: key } } : e))
+    assert.equal(webhookVerdict({ ...c, exchanges }).confirmed, true, c.id)
+    assert.equal(webhookVerdict({ ...c, exchanges, proofReceipt: unstamped }).signature,
+      'webhook_forgery/webhook_key_registration_possible', c.id)
   }
 })
 
