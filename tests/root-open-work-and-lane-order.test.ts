@@ -81,8 +81,7 @@ test('(a) an unchanged count is stated once, a zero included; the coverage file 
   const open = { openLeads: { authz: 1, nonAuthz: 2, untagged: 3 } }
   const lead = 'open_leads=6 (authz=1 non_authz=2 untagged=3)'
   assert.ok(delta(open).includes(` ${lead} idle_worker_slots=2 `))
-  for (let turn = 0; turn < 3; turn += 1)
-    assert.equal(delta(open), left)
+  for (let turn = 0; turn < 3; turn += 1) assert.equal(delta(open), left)
   const busy = { activeChildren: 2, idleSlots: 0 }
   assert.equal(delta(busy), `${left} active_children=2 idle_worker_slots=0 open_leads=none`)
   assert.equal(delta(busy), left, 'zeros do not repeat')

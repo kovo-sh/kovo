@@ -225,13 +225,7 @@ describe('(e) browser coverage leads', () => {
     ledger.foldWireIndex(wireIndexFile)
     assert.deepEqual(
       anomalies.map(a => [a.kind, a.route, a.origin]),
-      [
-        [
-          'unexplored_template',
-          'GET /api/exports/:id',
-          { kind: 'browser', visit: 'v1', line: 1 },
-        ],
-      ],
+      [['unexplored_template', 'GET /api/exports/:id', { kind: 'browser', visit: 'v1', line: 1 }]],
     )
     const { origin } = anomalies[0]!.servedBy
     const anchor = { origin, route: anomalies[0]!.route, oracle: null }

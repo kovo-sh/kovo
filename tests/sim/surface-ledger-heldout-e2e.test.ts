@@ -547,7 +547,7 @@ describe('a confirmation settles leads on its own origin only', () => {
     )
   })
 
-  test("the host posts no wire lead; the coverage keeps the split on the origin it was seen on", () => {
+  test('the host posts no wire lead; the coverage keeps the split on the origin it was seen on', () => {
     const [, prove, leads] = fx.toolResults
     assert.match(prove ?? '', /^CONFIRMED cross_tenant_read/m)
     assert.match(leads ?? '', /no leads$/)
