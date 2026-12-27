@@ -61,5 +61,11 @@ export {
   isConfiguredEqual,
   wirePeerDenialsOf,
 } from './wire-peer-rank.ts'
-export { mintsOf, claimReferencedIds, probeReachOf, priorRunExchangesOf } from './wire-prior-run.ts'
+export {
+  EFFECT_MINT,
+  mintsOf,
+  claimReferencedIds,
+  probeReachOf,
+  priorRunExchangesOf,
+} from './wire-prior-run.ts'
 export type { ProbeReach, PriorRunExchanges } from './wire-prior-run.ts'

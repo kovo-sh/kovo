@@ -3,7 +3,8 @@
  *
  * `state_delta` from HTTP needs one principal's read of one target (`readTargetOf`) before AND after the probe, all three
  * on one state universe (`comparableReadWith`), no other write that may have caused the change between them (one that ran
- * on another lab fork cannot have: `ranOnForeignFork`), and one of:
+ * on another lab fork cannot have: `ranOnForeignFork`; one that surely ended before the probe was sent cannot have
+ * written a host mint only the probe sent: `probeOnlyMintsOf`, the first case below alone), and one of:
  *   - a changed leaf holding a value the probe itself sent (a clock or a counter that moved on its own is no delta);
  *   - the very object the probe acted on (`readsActedObject`) turning from served to `404` / `410`;
  *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
@@ -31,6 +32,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { clockOf } from './counterparty-witness.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
+import { isPlainServedWrite, probeOnlyMintsOf, showsMint } from './probe-only-mints.ts'
 import { surelyBefore } from './state-pollution.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
@@ -298,17 +300,24 @@ function firstDeltaOf(
     const before = bs.reduce(latest, b0)
     const after = as.reduce((a, f) => (precedes(f, a) ? f : a), a0)
     if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
-    if (writes.some(w => !precedes(w, before) && !precedes(after, w))) continue
+    const between = writes.filter(w => !precedes(w, before) && !precedes(after, w))
+    if (!between.every(w => precedes(w, probe) && isPlainServedWrite(w))) continue
+    const isAlone = between.length === 0
+    const mints = isAlone
+      ? []
+      : probeOnlyMintsOf(snapshot, probe).filter(m => !showsMint(before, m))
+    // Beside another write, only a value holding such a mint is surely the probe's.
+    const credited = isAlone ? sent : sent.filter(([, v]) => mints.some(m => textOf(v).includes(m)))
     const was = stateLeavesOf(before)
     if (was === null) continue
     const isActedObject = readsActedObject(before, probe)
     const deltaOf = (): string[] => {
       if (outcomeIsNotFound(foldStatus(after.status)))
-        return isActedObject ? was.map(([path]) => path.join('.')) : []
+        return isAlone && isActedObject ? was.map(([path]) => path.join('.')) : []
       const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
       if (now === null) return []
-      const written = writtenLeavesOf(was, now, sent)
-      if (written.length > 0 || !isActedObject) return written
+      const written = writtenLeavesOf(was, now, credited)
+      if (written.length > 0 || !isAlone || !isActedObject) return written
       // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
       const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
         all.filter(f => f !== near && !writes.some(w => mayFallBetween(w, f, near)))

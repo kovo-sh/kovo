@@ -481,7 +481,7 @@ export function closeRunSession(
     guard('read_run_ownership', () => closeStandingOf(session, storage.run(run.id))) ?? null
   // Tier 2: every worker settled; reconcile the review leads with the sealed facts BEFORE the report is written. A
   // session without standing leaves them to the run's owner.
-  const evidence = readRunEvidence(graph, run.id, session.confirmedOperations)
+  const evidence = readRunEvidence(graph, run.id, session.confirmedOperations, session.routes)
   const leadSet: ReviewLeadSet | null =
     standing === null
       ? null

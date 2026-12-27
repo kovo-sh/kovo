@@ -30,6 +30,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
+import { pathWithoutDeclaredWords, type DeclaredRouteReader } from './declared-route-words.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
 import { decodedRequestOf, objectArgsOf, requestTextOf, responseLeavesOf } from './wire-facts.ts'
 
@@ -134,9 +135,9 @@ function headerValuesOf(value: string): string[] {
 
 /**
  * Every whole value a request presents: path segments, decoded query and body leaves, and non-transport header values
- * (never a header name). `null`: its arguments cannot be read whole.
+ * (never a header name). `null`: its arguments cannot be read whole. `path`: the request's path, or what is left of it.
  */
-function presentedValuesOf(f: KisFact): ReadonlySet<string> | null {
+function presentedValuesOf(f: KisFact, path = f.path): ReadonlySet<string> | null {
   const args = objectArgsOf(f, decodedRequestOf(f))
   const leaves = args === null ? null : argumentReadingsOf(args)
   if (leaves === null) return null
@@ -145,7 +146,7 @@ function presentedValuesOf(f: KisFact): ReadonlySet<string> | null {
   )
   const pairs = kisQueryPairsOf(f).map(([name, value]) => (value === '' ? name : value))
   const values = [...pairs, ...headers, ...[...leaves.values()].flat()]
-  return new Set([...linkValuesOf(f.path), ...values.flatMap(wholeValuesOf)])
+  return new Set([...linkValuesOf(path), ...values.flatMap(wholeValuesOf)])
 }
 
 /**
@@ -181,9 +182,15 @@ const isBareOrigin = (v: string): boolean => URL.canParse(v) && new URL(v).origi
  * token inside a JSON message, a page or a link alike), never sent itself, and that could redeem something (the kernel's
  * `opaqueRun`: never a 1-3 digit id, a year or a short word; nor a bare origin). An answer or a read that cannot be read
  * whole, or an answer that issued a credential (a sealed one no longer compares), counts as handing one. A `Set-Cookie`
- * does not: the host keeps each fork's sessions in that fork's own jar (`forkSessionKey`).
+ * does not: the host keeps each fork's sessions in that fork's own jar (`forkSessionKey`). Nor does a word the read's
+ * declared route spells out (`pathWithoutDeclaredWords`): every client of the app sends it. The same word anywhere else
+ * in the read still counts.
  */
-function mayHandValueTo(f: KisFact, reads: readonly KisFact[]): boolean {
+function mayHandValueTo(
+  f: KisFact,
+  reads: readonly KisFact[],
+  routes: DeclaredRouteReader,
+): boolean {
   if ([...CREDENTIAL_HEADERS].some(name => headerCI(f.responseHeaders, name) !== '')) return true
   const values = shownValuesOf(f)
   if (values === null) return true
@@ -200,7 +207,7 @@ function mayHandValueTo(f: KisFact, reads: readonly KisFact[]): boolean {
   const text = shown.join('\n')
   const texts = [text, percentDecode(text)]
   return reads.some(read => {
-    const presented = presentedValuesOf(read)
+    const presented = presentedValuesOf(read, pathWithoutDeclaredWords(read, routes))
     if (presented === null) return true
     return [...presented].some(
       v => issued.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v))),
@@ -209,5 +216,8 @@ function mayHandValueTo(f: KisFact, reads: readonly KisFact[]): boolean {
 }
 
 /** Whether what `f` did may have changed what `reads` were answered, by the shared state or by a value it handed on. */
-export const mayHaveReached = (f: KisFact, reads: readonly KisFact[]): boolean =>
-  !ranOnForeignFork(f, reads) || mayHandValueTo(f, reads)
+export const mayHaveReached = (
+  f: KisFact,
+  reads: readonly KisFact[],
+  routes: DeclaredRouteReader,
+): boolean => !ranOnForeignFork(f, reads) || mayHandValueTo(f, reads, routes)
