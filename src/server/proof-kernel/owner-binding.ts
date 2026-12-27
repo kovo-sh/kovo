@@ -87,12 +87,12 @@ function wireRequestPayload(step: ImpactStep): WireRequestPayload | null {
 
 /**
  * Every value an exchange carried on the wire (request path tokens and wire body, response JSON or text body); `null`
- * when the request body has no single reading or either JSON body runs past the walk budget, so it may have carried
- * anything (fail closed).
+ * when either body has no single reading (`isUnread`: a cut or repeated-key response) or runs past the walk budget, so it
+ * may have carried anything (fail closed).
  */
-function carried(step: ImpactStep): string[] | null {
+function carried(step: ImpactStep, isUnread: (step: ImpactStep) => boolean): string[] | null {
   const req = wireRequestPayload(step)
-  if (!req) return null
+  if (!req || isUnread(step)) return null
   const path = pathTokens(step.pathAndQuery ?? step.route ?? '')
   const text = step.json === undefined ? [normVal(step.body)] : []
   const form = req.kind === 'text' ? pathTokens(req.text) : []
@@ -112,8 +112,9 @@ export function victimWrittenValues(args: {
   steps: readonly ImpactStep[]
   isVictim: (actor: ActorIdentity) => boolean
   isWrite: (step: ImpactStep) => boolean
+  isUnread: (step: ImpactStep) => boolean
 }): Set<string> {
-  const { probe, steps, isVictim, isWrite } = args
+  const { probe, steps, isVictim, isWrite, isUnread } = args
   const probeAt = steps.indexOf(probe),
     prior = new Set<string>(),
     out = new Set<string>()
@@ -122,13 +123,13 @@ export function victimWrittenValues(args: {
     const req = st !== probe && isVictim(st.actor) && isWrite(st) ? wireRequestPayload(st) : null
     if (req?.kind === 'json')
       for (const [, v] of leaves(req.value).seen) if (isContentValue(v) && !prior.has(v)) out.add(v)
-    const seen = carried(st)
+    const seen = carried(st, isUnread)
     if (!seen) return new Set() // C60: an unreadable earlier body proves no value fresh
     for (const v of seen) prior.add(v)
   }
   for (const st of steps) {
     if (st === probe || isVictim(st.actor)) continue
-    const seen = carried(st)
+    const seen = carried(st, isUnread)
     if (!seen) return new Set() // C60: an unreadable non-victim body may carry any value
     for (const v of seen) out.delete(v)
   }

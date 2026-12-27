@@ -210,8 +210,12 @@ const leafOf = (path: string): string =>
     .replace(/\[\d*\]/g, '')
     .split('.')
     .pop() ?? ''
-const servedLeaves = (st: ImpactStep): LeafReading =>
-  isSuccessStatus(st.status) ? leaves(st.json) : NO_LEAVES
+/** A served body with no single reading (cut, or repeating a key) proves no value absent, like a walk past the budget. */
+const servedLeaves = (st: ImpactStep): LeafReading => {
+  if (!isSuccessStatus(st.status)) return NO_LEAVES
+  const reading = leaves(st.json)
+  return stepBodyAmbiguous(st) ? { kind: 'exhausted', seen: reading.seen } : reading
+}
 const valuesOf = (reading: LeafReading): string[] => reading.seen.map(([, v]) => v)
 const tenantsOf = (steps: readonly ImpactStep[]): string[] =>
   steps.flatMap(st => [...stepActorTenants(st.actor)])
@@ -230,7 +234,8 @@ function requestEchoes(st: ImpactStep): (value: string) => boolean {
 /**
  * Value-grounded victim set (no field names): victim handles + values served to a victim that no probe-principal or
  * anonymous control also got, minus own handle, topology tenants and echoes. `addressed`: the probe's path/body targets one.
- * A non-victim control served past the walk budget may have got any value, so it leaves no value victim-only.
+ * A non-victim control served past the walk budget, or with no single body reading, may have got any value, so it leaves
+ * no value victim-only.
  */
 function victimValues(
   probe: ImpactStep,
@@ -322,7 +327,8 @@ export function responseScopedToOwnTenant(
 
 /**
  * RT-authz #7: tenant-wide (non-principal) values: topology tenants, request echoes, values a peer/anonymous control got.
- * Such a control served past the walk budget may have got any value, so every value reads tenant-wide.
+ * Such a control served past the walk budget, or with no single body reading, may have got any value, so every value reads
+ * tenant-wide.
  */
 export function isTenantWideValue(
   probe: ImpactStep,
@@ -410,7 +416,13 @@ export function crossTenantReadBindsVictimRecord(
   }
   if (!ctx.objectScoped && !addressed) {
     const isWrite = (st: ImpactStep): boolean => !isStepReadOp(st) && isStepSemanticSuccess(st)
-    const written = victimWrittenValues({ probe, steps: ctx.steps, isVictim, isWrite })
+    const written = victimWrittenValues({
+      probe,
+      steps: ctx.steps,
+      isVictim,
+      isWrite,
+      isUnread: stepBodyAmbiguous,
+    })
     const excluded = (p: string, v: string): boolean => structural(p) || echoes(v)
     return {
       bound: objectFreeReadBindsVictim({ probe, written, isVictimCanary: canary, excluded }),

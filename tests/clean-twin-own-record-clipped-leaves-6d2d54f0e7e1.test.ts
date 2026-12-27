@@ -128,6 +128,7 @@ for (const variant of VARIANTS) {
         steps: [step('r0', 'owner_a', 'tenant-a', earlier), write, probe],
         isVictim: a => a.tenant === 'tenant-a',
         isWrite: s => s.method === 'POST',
+        isUnread: () => false,
       }).size
     assert.equal(written({ pad, title: 'Plan-7731' }), 0)
     assert.equal(written({ note: 'x' }), 1)
