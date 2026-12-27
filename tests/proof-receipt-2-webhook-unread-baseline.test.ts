@@ -117,7 +117,10 @@ describe('P0 338977a7a1: an unread pre-probe baseline vetoes the identifier-boun
     assert.equal(bound(entries), false)
     const v = verdict(entries)
     assert.equal(v.confirmed, false, v.reason)
-    assert.match(v.reason, /No identifier-bound readback shows that the accepted delivery took effect/)
+    assert.match(
+      v.reason,
+      /No identifier-bound readback shows that the accepted delivery took effect/,
+    )
   })
 
   it('FP: a malformed JSON-shaped baseline (no host reading) also vetoes', () => {

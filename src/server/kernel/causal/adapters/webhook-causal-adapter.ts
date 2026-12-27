@@ -38,10 +38,7 @@ import {
 import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import * as SC from '../../invariants/impact-step-custody.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import {
-  leafVisitor,
-  walkJsonBounded,
-} from '../../support/bounded-json-walk.ts'
+import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts'
 import { canaryByteForms, canaryByteView } from '../../support/canary-bytes.ts'
 import {
   clockSpanOf,
