@@ -270,7 +270,9 @@ test('both reviewers read one fail-closed rule for config roles', () => {
     'never state one the wire does not show',
     "that never establishes this actor's own role",
     'does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE',
-    'A restriction by tenant, ownership or authentication needs no role',
+    'A restriction by tenant, by a data scope inside one schema (organization, office, branch, department or team), ' +
+      'by ownership or by authentication needs no role',
+    'config_tenant alone never shows which data scope a persona belongs to',
     'the served response shows the actor passed that check, unless the source shows how the check is bypassed',
     'which that branch did not execute, but a sibling query on the same entity enforces, was satisfied',
     "neither grants this actor access nor establishes a contradicting restriction on this actor's surface",
