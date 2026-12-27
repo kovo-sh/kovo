@@ -48,6 +48,7 @@ const HOST_ARM_ROLE_TAG = 'setup'
 const CLIENT_SUPPLIED_IDENTITY_MODE = 'client_supplied_identity'
 
 /** The de-facto reverse-proxy request-target override headers: the value is the path to route, never a credential. */
+// @syntactic-regex: wire-grammar RFC 9112 §3.2 — field names that override the request target (de facto, not in the RFC)
 const URL_REWRITE_HEADERS: ReadonlySet<string> = new Set(['x-original-url', 'x-rewrite-url'])
 
 /** The host's word that a round's causal arms were settled before its verdict; only this module can issue one. */

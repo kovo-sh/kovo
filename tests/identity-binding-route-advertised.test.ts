@@ -138,6 +138,7 @@ function settle(
   const { core, state } = roundOf(c)
   const counters: string[] = []
   const r = settleAuthStateMachine({
+    prepared: { kind: 'transcript' },
     envelope: sealRoundEnvelope(core, state),
     core: { ...core, onCounter: (n: string) => counters.push(n) },
     state,

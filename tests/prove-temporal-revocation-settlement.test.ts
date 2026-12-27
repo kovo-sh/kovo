@@ -297,6 +297,7 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const { core, state } = round(arms)
     state.bindings.params.set('flawedParameter', 'keep')
     const r = settleAuthStateMachine({
+      prepared: { kind: 'transcript' },
       envelope: sealRoundEnvelope(core, state),
       core,
       state,
