@@ -112,7 +112,10 @@ describe('idle --after-branch waiters', () => {
     const pollMs = 2_000
     const waiters = Array.from({ length: 20 }, () => s.start(t, 'agents/a', pollMs))
     await until('20 parked waiters', 60_000, () => waiters.every(w => w.parked()))
-    await sleep(pollMs) // every waiter has re-judged once with the tip it saw off main
+    // Every waiter judges twice, the second time with the tip it saw off main. The ancestry read ends a judgment, so the
+    // quiet window opens after the last one, however late a loaded host lets a waiter poll.
+    const judged = () => s.calls().filter(c => c.line.includes(' merge-base ')).length
+    await until('every waiter has judged twice', 60_000, () => judged() >= 2 * waiters.length)
     writeFileSync(s.gitLog, '')
     await sleep(3 * pollMs)
     const calls = s.calls()
