@@ -118,6 +118,7 @@ type ProbeFields = Partial<DiskAndContainers & ContainerActivity> & {
   readonly hasClaude: boolean
   readonly hasDocker: boolean
   readonly hasKvm: boolean
+  readonly hasPodman: boolean
   readonly heavyProcs: HeavyCensus | null
   readonly benchmarkProcs?: number | null
   readonly pressure?: FastNodePressure
@@ -220,6 +221,7 @@ export async function probeLocal(
     hasCodex: (deps.codexAvailable ?? localCodexAvailable)(env),
     hasDocker: onPath('docker', env) && (deps.dockerWritable ?? dockerSocketWritable)(env),
     hasKvm: (deps.kvmAvailable ?? localKvmAvailable)(env),
+    hasPodman: onPath('podman', env),
     heavyProcs: psText == null ? null : countHeavyProcesses(psText),
     benchmarkProcs: benchPsText == null ? null : countBenchmarkProcesses(benchPsText),
     ...(deps.disk ?? probeLocalDiskAndContainers)({ env }),
@@ -244,15 +246,16 @@ export const REMOTE_PROBE_SCRIPT = [
   'dsock=/var/run/docker.sock; case "$DOCKER_HOST" in unix://*) dsock="${DOCKER_HOST#unix://}";; esac',
   'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
   REMOTE_KVM_PROBE_SH,
+  'pm=0; command -v podman >/dev/null 2>&1 && pm=1',
   `h=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
   `b=$(ps ${PGID_PS_ARGS.join(' ')} 2>/dev/null | awk '${REMOTE_BENCH_PROC_AWK}')`,
   ...REMOTE_DISK_PROBE_SH,
   REMOTE_FAST_PSI_PROBE_SH,
-  // Fields 13-14: retired avg60 PSI (`-1`); 15: reserved `0` (CODEX-LOCAL-ONLY); fast pressure follows bench.
-  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} -1 -1 0 $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
+  // Fields 13-14: retired avg60 PSI (`-1`); 15: podman on PATH; fast pressure follows bench.
+  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} -1 -1 $pm $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
 ].join('; ')
 
-/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk.. [-1 -1 [0 [bench [fast-psi..]]]]]]`. */
+/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk.. [-1 -1 [hasPodman [bench [fast-psi..]]]]]]`. */
 export function parseRemoteProbe(stdout: unknown): ProbeFields | null {
   const line = String(stdout).trim().split('\n').at(-1) ?? ''
   const f = line.trim().split(/\s+/)
@@ -273,9 +276,10 @@ export function parseRemoteProbe(stdout: unknown): ProbeFields | null {
     hasClaude: nums[5] === 1,
     hasDocker: nums[6] === 1,
     hasKvm: f.length > 7 ? nums[7] === 1 : false,
+    hasPodman: nums[15] === 1,
     heavyProcs: f.length > 8 ? parseHeavyField(f[8]) : null,
     ...(f.length > 9 ? parseRemoteDiskFields(nums.slice(9, 13)) : {}),
-    // No `hasCodex`: CODEX-LOCAL-ONLY, a remote node never advertises codex (field 15 is a reserved `0`).
+    // No `hasCodex`: CODEX-LOCAL-ONLY, a remote node never advertises codex.
     ...(f.length > 16 ? { benchmarkProcs: parseBenchmarkField(nums[16]) } : {}), // arena-race / experiment-smoke groups
     ...(f.length > 17 ? parseRemotePressureFields(f.slice(17)) : {}), // pool-psi-probe REMOTE_FAST_PSI_FIELDS
   }

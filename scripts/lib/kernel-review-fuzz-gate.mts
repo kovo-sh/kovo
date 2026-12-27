@@ -38,6 +38,7 @@ export async function runFuzzGateStep(o: {
     argv: [process.execPath, '--test', o.fuzzTest],
     writes: [],
     jobKind: 'merge-train-check',
+    requiredCap: null,
     timeoutMs: o.timeoutMs,
     env: o.env,
     runHere: o.runHere,

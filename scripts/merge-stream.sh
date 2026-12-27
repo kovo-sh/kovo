@@ -1283,9 +1283,11 @@ DOCKER_FIDELITY_PATHS_RE+='|src/server/orchestration/judged-attorney-(sandbox|sh
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
 # The real-engine fork suites are the ones whose header carries this tag with every image they start. A suite
 # never pulls: a host without one of its images gives no verdict instead of a failure. One that boots real guests also
-# carries the KVM tag: its guest cases skip, and so pass, on a host that is not told to require KVM.
+# carries the KVM tag: its guest cases skip, and so pass, on a host that is not told to require KVM. One that drives the
+# host's own rootless Podman carries the Podman tag: a host without it gives no verdict.
 WARM_FORK_SUITE_TAG=' * @landing-docker-images '
 WARM_FORK_KVM_TAG_RE='^ \* @landing-requires-kvm$'
+WARM_FORK_PODMAN_TAG_RE='^ \* @landing-requires-podman$'
 WARM_FORK_DOCKER_PATHS_RE='^(src/server/lab-runner\.ts|src/server/runtime/lab/(vm/.+|sandbox-rule-(vm|image-stage)|lab-fork-(shared-mounts'
 WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|mysql-server|coordinator|snapshot[^/]*))\.ts'
 WARM_FORK_DOCKER_PATHS_RE+='|packages/cli/src/runtime/(qmp|vm-(artifacts|manifests|download|archive))\.mjs'
@@ -1300,7 +1302,7 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # in the merged tree fails closed).
 # A lab fork or VM snapshot diff (WARM_FORK_DOCKER_PATHS_RE, or a tagged suite itself) first runs the tagged suites,
 # whatever the state of the kovo-worker image, on pool nodes when this host lacks what one needs: a Docker daemon, an
-# image, or KVM (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary
+# image, KVM or Podman (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary
 # suite.
 # A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
 # this host's kovo-worker image is missing or stale.
@@ -1354,17 +1356,21 @@ run_docker_fidelity() {
       echo "${DOCKER_FIDELITY_IMAGE} is stale (source_hash ${have:-<none>} != merged worker/ ${want:-<none>})"
   }
   local has_docker=0
-  # docker_suite_gap <images> <kvm 0|1>: what a suite needs and this host lacks, empty when it can run here.
+  # docker_suite_gap <images> <kvm 0|1> <podman 0|1>: what a suite needs and this host lacks, empty when it can run here.
   # `kovo-worker:tree` is an image of this very worker/ tree.
   docker_suite_gap() {
     local image
     (( has_docker == 1 )) || { echo "no Docker daemon"; return 0; }
     (( $2 == 0 )) || [[ -r /dev/kvm && -w /dev/kvm ]] || { echo "no usable /dev/kvm"; return 0; }
+    (( $3 == 0 )) || [[ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" == true ]] ||
+      { echo "no usable rootless Podman"; return 0; }
     for image in $1; do
       if [[ "$image" == kovo-worker:tree ]]; then
         worker_image_gap
       elif ! docker image inspect "$image" >/dev/null 2>&1; then
         echo "no image ${image}"
+      elif (( $3 == 1 )) && ! podman image exists "$image"; then
+        echo "no image ${image} in Podman"
       fi
     done
   }
@@ -1375,18 +1381,24 @@ run_docker_fidelity() {
       echo "merge-stream: $1 missing from the merged tree; failing closed" >&2
       return 1
     fi
-    local rev gap kvm=0 hit_rc
+    local rev gap tag_re needs kvm podman hit_rc
     # The base's tag too: a diff that untags a suite still answers for its guests.
-    for rev in "$base_sha" "$tip_sha"; do
-      hit_rc=0
-      git -C "$dir" grep -q -G -e "$WARM_FORK_KVM_TAG_RE" "$rev" -- "$1" || hit_rc=$?
-      if (( hit_rc > 1 )); then
-        echo "merge-stream: cannot read the tags of $1 at ${rev:0:8}; no verdict (infra fault)" >&2
-        return 75
-      fi
-      (( hit_rc != 0 )) || kvm=1
+    needs=""
+    for tag_re in "$WARM_FORK_KVM_TAG_RE" "$WARM_FORK_PODMAN_TAG_RE"; do
+      local need_it=0
+      for rev in "$base_sha" "$tip_sha"; do
+        hit_rc=0
+        git -C "$dir" grep -q -G -e "$tag_re" "$rev" -- "$1" || hit_rc=$?
+        if (( hit_rc > 1 )); then
+          echo "merge-stream: cannot read the tags of $1 at ${rev:0:8}; no verdict (infra fault)" >&2
+          return 75
+        fi
+        (( hit_rc != 0 )) || need_it=1
+      done
+      needs+="$need_it"
     done
-    gap="$(docker_suite_gap "$2" "$kvm")"
+    kvm="${needs:0:1}" podman="${needs:1:1}"
+    gap="$(docker_suite_gap "$2" "$kvm" "$podman")"
     if [[ -z "$gap" ]]; then
       if (( kvm == 1 )); then
         KOVO_REQUIRE_KVM_TESTS=1 run_pinned_docker_suite "$1"
@@ -1395,7 +1407,8 @@ run_docker_fidelity() {
       fi
     elif [[ -f "${SCRIPT_DIR:-}/lib/merge-docker-suite.mts" ]]; then
       local need=()
-      (( kvm == 0 )) || need=(--require-kvm)
+      (( kvm == 0 )) || need+=(--require-kvm)
+      (( podman == 0 )) || need+=(--require-podman)
       node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" ${need[@]+"${need[@]}"} --test "$1" >&2
     else
       echo "merge-stream: ${gap//$'\n'/, } for $1 here and no merge-docker-suite.mts beside this script;" \

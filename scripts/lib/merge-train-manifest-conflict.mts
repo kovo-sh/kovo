@@ -297,6 +297,7 @@ function runOnRowHost(
       argv: tool.argv,
       writes: host.writes,
       jobKind: host.jobKind,
+      requiredCap: host.requiredCap,
       runLocal: (_attested, cwd) => {
         const r = spawnTool(argv, [], cwd, env) // the raw tool: spawnSync observes its exit directly
         return { status: r.detail ? exitStatus(r.exit) : 0, stdout: '', stderr: r.detail }

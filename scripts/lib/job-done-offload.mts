@@ -76,6 +76,7 @@ function placeJobDoneHeavy(s: JobDoneHeavySpec): OffloadOutcome {
     runOffloadedPostJobCommand({
       label,
       jobKind,
+      requiredCap: null,
       cwd: s.cwd,
       argv: s.argv,
       writes: [],
