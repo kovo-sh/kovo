@@ -29,6 +29,7 @@
  * principal_b's fingerprint, and no actor exchange (probe, baseline or in-window call) carries, in any plane, a token only
  * principal_b or bystander session holds; and every exchange the host recorded inside the principal_b window is the actor's
  * own (a principal_b self-logout, an admin kill or any other principal's call there may be what ended the session).
+ * A second bystander read before principal_b's measures which values of that page move on their own (recall-2221ec0c12).
  *
  * `credential_redemption` (`leaked_secret`): a server-generated secret served to the actor's permitted write is
  * redeemed for a credential that reaches an operation the actor's own session is denied. The redemption is a
@@ -57,10 +58,11 @@ import {
   readArmServes,
   readEnvelope,
   readWriteOutcome,
-  wireResponseContinued,
+  wireResponseContinuedFrom,
   writeOutcomeCredits,
   type EnvelopeScope,
   type ReadArmDecode,
+  type WireLivenessBaseline,
   type WireResponse,
 } from '../support/protocol-state-arms-view.ts'
 import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
@@ -819,6 +821,11 @@ function carriesHeldToken(
 export interface ForcedSessionInvalidationInput {
   /** Bystander (third principal) read, recorded before principal_b's reads: served. */
   readonly controlAliveBefore: LifecycleArm
+  /**
+   * recall-2221ec0c12: replay of `controlAliveBefore` before principal_b's reads, served too: the two show which values of
+   * the bystander's page move on their own. Without it, `controlAfter` must repeat every value.
+   */
+  readonly controlAliveBeforeSecond?: LifecycleArm
   /** principal_b's own read of its private surface: served on its live credential. */
   readonly victimAliveBefore: LifecycleArm
   /** The actor's probe (any method): the only exchange that may end principal_b's session. */
@@ -911,13 +918,16 @@ export function evaluateForcedSessionInvalidation(
   input: ForcedSessionInvalidationInput,
 ): H.ProtocolStateVerdict {
   const fail = H.makeFail<FsiCode>('forced_session_invalidation', FSI_REJECTS)
-  const arms = H.assessArmCustody({
+  const ctrl2 = input?.controlAliveBeforeSecond ?? null
+  const required = {
     controlAliveBefore: input?.controlAliveBefore,
     victimAliveBefore: input?.victimAliveBefore,
     probe: input?.probe,
     victimAfter: input?.victimAfter,
     controlAfter: input?.controlAfter,
-  })
+  }
+  const present = ctrl2 ? { ...required, controlAliveBeforeSecond: ctrl2 } : required
+  const arms = H.assessArmCustody<keyof typeof required>(present)
   if (H.isReject(arms)) return fail(arms)
   const [ctrl, alive, probe] = [input.controlAliveBefore!, input.victimAliveBefore!, input.probe!]
   const [after, ctrlAfter, base] = [input.victimAfter!, input.controlAfter!, input.actorBaseline]
@@ -936,6 +946,15 @@ export function evaluateForcedSessionInvalidation(
   const bystander = H.principal(ctrl)
   if (!bystander || !H.fingerprint(ctrl) || ctrlRead.kind === 'not_a_read')
     return fail('control_unattested')
+  const ctrl2Target = ctrl2 && H.targetOf(ctrl2)
+  const ctrl2Read = ctrl2 && ctrl2Target ? readArmOf(ctrl2, ctrl2Target) : null
+  if (ctrl2) {
+    const sameSession =
+      H.principal(ctrl2) === bystander && H.fingerprint(ctrl2) === H.fingerprint(ctrl)
+    if (!sameSession || !ctrl2Read || ctrl2Read.kind === 'not_a_read')
+      return fail('control_unattested')
+    if (!isSealedReplay(ctrl, ctrl2)) return fail('control_replay_mismatch')
+  }
   if (!isSealedReplay(ctrl, ctrlAfter)) return fail('control_replay_mismatch')
   const actor = H.principal(probe)
   const actorFp = H.fingerprint(probe)
@@ -952,6 +971,12 @@ export function evaluateForcedSessionInvalidation(
     if (!H.spanPrecedes(base, probe)) return fail('ordering')
   }
   const order: readonly (readonly [LifecycleArm, LifecycleArm])[] = [
+    ...(ctrl2
+      ? ([
+          [ctrl, ctrl2],
+          [ctrl2, alive],
+        ] as const)
+      : []),
     [ctrl, alive],
     [alive, probe],
     [probe, after],
@@ -965,6 +990,8 @@ export function evaluateForcedSessionInvalidation(
   }
   const ctrlPlanes = servedReadPlanes(ctrl, ctrlRead)
   if (!ctrlPlanes) return fail('control_not_alive_before', ev)
+  const ctrl2Planes = ctrl2 && ctrl2Read ? servedReadPlanes(ctrl2, ctrl2Read) : null
+  if (ctrl2 && !ctrl2Planes) return fail('control_not_alive_before', ev)
   if (!servedReadPlanes(alive, aliveRead)) return fail('victim_not_alive_before', ev)
   // R3-05 P0-1: only a wire 401 ends a session; a 403 is an authenticated session refused one operation (a member the
   // owner removed from an org), so the victim credential may still be live everywhere else.
@@ -989,7 +1016,7 @@ export function evaluateForcedSessionInvalidation(
   // R3-05: no actor carrier presents a token only principal_b or the bystander session holds (the fingerprint check
   // above only sees header credentials the host fingerprints).
   const sessionOf = (who: string, fp: string) =>
-    [ctrl, alive, after, ctrlAfter, ...input.transcript].filter(
+    [ctrl, ctrl2, alive, after, ctrlAfter, ...input.transcript].filter(
       (x): x is ProtocolReadArm => !!x && (H.principal(x) === who || H.fingerprint(x) === fp),
     )
   const held = carriesHeldToken(carriers, [
@@ -1019,7 +1046,11 @@ export function evaluateForcedSessionInvalidation(
   if (mint) return fail('bystander_not_older', { ...ev, mint: mint.exchangeId })
   // c60-203906f340: a combined read answers 200 and names the ended session in a slot, so the bystander is alive only
   // when the replay serves again what it served before the probe. Last gate: a missing control keeps its own reject code.
-  if (!wireResponseContinued(ctrlPlanes, ctrlAfterPlanes)) return fail('control_session_ended', ev)
+  const baseline: WireLivenessBaseline = ctrl2Planes
+    ? { kind: 'repeated', first: ctrlPlanes, second: ctrl2Planes }
+    : { kind: 'single', before: ctrlPlanes }
+  if (!wireResponseContinuedFrom(baseline, ctrlAfterPlanes))
+    return fail('control_session_ended', ev)
   return H.confirmVerdict(
     'forced_session_invalidation',
     "A non-elevated actor's request ended another principal's live session; an older bystander session survived.",
