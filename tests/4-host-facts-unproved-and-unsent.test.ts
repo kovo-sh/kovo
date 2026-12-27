@@ -123,7 +123,7 @@ describe('unproved_single_persona_2xx', () => {
       root
         .hostFacts()
         .includes(
-          ` unproved_cross_persona_2xx=1 (reads=1 writes=0) ` +
+          ` unproved_cross_persona_2xx=1 (reads=1 writes=0) [GET /both] ` +
             `${KEY}=2 (reads=1 writes=1 untried_by_others=1) [PATCH /orders/:id; GET /reports] `,
         ),
       root.hostFacts(),

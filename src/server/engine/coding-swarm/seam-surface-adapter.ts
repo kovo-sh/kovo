@@ -88,6 +88,7 @@ import {
   unprovedOperationsOf,
   unprovedTallyOf,
   type CrossPersonaRow,
+  type RedirectOnlyRow,
   type RefusedCollectionRow,
   type SinglePersonaRow,
   type UnprovedOperationRow,
@@ -128,6 +129,7 @@ export interface SurfaceCoverage {
   readonly unproved_source_routes: readonly UnprovedOperationRow[]
   readonly unproved_cross_persona_2xx: readonly CrossPersonaRow[]
   readonly unproved_single_persona_2xx: readonly SinglePersonaRow[]
+  readonly unproved_redirect_only: readonly RedirectOnlyRow[]
   readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
   /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
   readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
@@ -568,6 +570,7 @@ export class RunSurfaceAdapter {
       unproved_source_routes: unproved.sourceRoutes,
       unproved_cross_persona_2xx: unproved.crossPersona2xx,
       unproved_single_persona_2xx: unproved.singlePersona2xx,
+      unproved_redirect_only: unproved.redirectOnly,
       unproved_delete_beside_collection_403: unproved.deleteBesideCollection403,
       unsent_mutating_ops: unsentMutating,
       get_only_paths: getOnlyPaths,

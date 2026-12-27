@@ -142,6 +142,17 @@ export function rootRedirectMountPrefix(
 }
 
 /**
+ * Whether a redirect from `template` to `target` (same-origin route templates) only put literal mount segments in front
+ * of it (`/admin/users` -> `/en/admin/users`): the app's own word that both spell one route. No prefix is inferred, so
+ * a route nobody sent is never matched. A parameter in front (`/orgs/:id/users`) names another resource, not a mount.
+ */
+export function isMountRedirect(template: string, target: string): boolean {
+  if (template === '/' || !target.startsWith('/') || !target.endsWith(template)) return false
+  const mount = target.slice(0, -template.length).split('/').filter(Boolean)
+  return mount.length > 0 && !mount.some(isPlaceholderSegment)
+}
+
+/**
  * Observed live base / mount prefixes, from wire facts only: the dominant leading literal run of the distinct live
  * same-origin shapes (`dominantLiveRunOf`), then each attested auth pathname's directory with `>= 2` literal segments
  * before its leaf (`/ctx/api/v1/auth` -> `/ctx/api/v1`), then each root-redirect mount (`rootRedirectMountPrefix`).

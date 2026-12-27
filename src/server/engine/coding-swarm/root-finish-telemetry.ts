@@ -1,7 +1,7 @@
 /**
  * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
  * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
- * no threshold, no share cap and no gate; the footer samples two long lists beside their exact totals. `finish_scan` is held solely by the structural
+ * no threshold, no share cap and no gate; the footer samples the long lists beside their exact totals. `finish_scan` is held solely by the structural
  * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
  * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
  */
@@ -45,6 +45,8 @@ import {
   isTriedByOthers,
   renderOpSample,
   renderRefusedCollectionRows,
+  type CrossPersonaRow,
+  type RedirectOnlyRow,
   type SinglePersonaRow,
   type UnprovedTally,
 } from './unproved-operations.ts'
@@ -263,6 +265,17 @@ function singlePersonaSegment(rows: readonly SinglePersonaRow[]): RootFooterSegm
   return [{ key, text: `${key}=${rows.length} (${split}) ${renderOpSample(rows)}` }]
 }
 
+/** `N (reads=R writes=W) [op; ...; +M more]`, elided at zero. */
+function accessSegment(
+  key: 'unproved_cross_persona_2xx' | 'unproved_redirect_only',
+  rows: readonly (CrossPersonaRow | RedirectOnlyRow)[],
+): RootFooterSegment[] {
+  if (rows.length === 0) return []
+  const writes = rows.filter(r => r.access === 'write').length
+  const split = `reads=${rows.length - writes} writes=${writes}`
+  return [{ key, text: `${key}=${rows.length} (${split}) ${renderOpSample(rows)}` }]
+}
+
 /** `N (sibling_2xx=S) [op; ...; +M more]`, elided at zero. */
 function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFooterSegment[] {
   if (rows.length === 0) return []
@@ -277,16 +290,13 @@ function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFo
  * (`footer.surface.unproved.rows`) the ones still open at a `finish_scan`.
  */
 function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
-  const [reads, writes] = [u.crossPersonaReads, u.crossPersonaWrites]
-  const key = 'unproved_cross_persona_2xx'
   const deletes = renderRefusedCollectionRows(u.rows.deleteBesideCollection403)
   const deleteKey = 'unproved_delete_beside_collection_403'
   return [
     ...counted('unproved_source_routes', u.sourceRoutes),
-    ...(reads + writes === 0
-      ? []
-      : [{ key, text: `${key}=${reads + writes} (reads=${reads} writes=${writes})` } as const]),
+    ...accessSegment('unproved_cross_persona_2xx', u.rows.crossPersona2xx),
     ...singlePersonaSegment(u.rows.singlePersona2xx),
+    ...accessSegment('unproved_redirect_only', u.rows.redirectOnly),
     ...(deletes === '' ? [] : [{ key: deleteKey, text: `${deleteKey}=${deletes}` } as const]),
   ]
 }

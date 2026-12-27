@@ -87,7 +87,7 @@ describe('unproved_* footer segments', () => {
     for (const persona of ['bob', 'carol']) answer('GET', '/keys', persona, 403)
     assert.deepEqual(unproved(), [
       'unproved_source_routes=1',
-      'unproved_cross_persona_2xx=2 (reads=1 writes=1)',
+      'unproved_cross_persona_2xx=2 (reads=1 writes=1) [GET /orders/:id; PATCH /orders/:id]',
       'unproved_delete_beside_collection_403=1 [DELETE /keys/:id]',
     ])
     const coverage = adapter.coverage()
@@ -113,7 +113,9 @@ describe('unproved_* footer segments', () => {
       answer('GET', '/orders', persona, 200)
       answer('GET', '/orders', persona, 200, B)
     }
-    assert.deepEqual(unproved(), ['unproved_cross_persona_2xx=2 (reads=2 writes=0)'])
+    assert.deepEqual(unproved(), [
+      `unproved_cross_persona_2xx=2 (reads=2 writes=0) [GET /orders @${A}; GET /orders @${B}]`,
+    ])
     assert.deepEqual(
       adapter.coverage().unproved_cross_persona_2xx.map(r => [r.origin, r.op, r.personas]),
       [A, B].map(origin => [origin, 'GET /orders', ['alice', 'bob']]),
@@ -137,7 +139,7 @@ describe('unproved_* footer segments', () => {
     const second = renderRootFooterDelta(segments(), first.state)
     assert.deepEqual(unproved(), [
       'unproved_source_routes=1',
-      'unproved_cross_persona_2xx=1 (reads=1 writes=0)',
+      'unproved_cross_persona_2xx=1 (reads=1 writes=0) [GET /orders]',
     ])
     assert.ok(second.text.includes(' unproved_source_routes=1'), second.text)
     assert.ok(!second.text.includes('unproved_cross_persona_2xx'), second.text)

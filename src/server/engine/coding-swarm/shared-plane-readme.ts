@@ -167,7 +167,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
       'operations row per operation and origin, parameters and ids as :id. A source route stays as the source spells ' +
-      'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one. ' +
+      'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
+      '(unproved_source_routes lists the mounted one once the app redirected the source spelling there). ' +
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
@@ -178,6 +179,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
       'unproved_single_persona_2xx: [{op, origin, access, personas, otherPersonas}], ' +
+      'unproved_redirect_only: [{op, origin, access, personas, locations}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], ' +
       'anchoredDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
