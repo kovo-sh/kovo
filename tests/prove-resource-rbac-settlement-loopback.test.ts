@@ -27,7 +27,6 @@ import { rankRole } from '../src/server/core/auth/persona-rank.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import {
   RESOURCE_RBAC_KERNEL_EVALUATED,
   RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND,
@@ -40,6 +39,7 @@ import {
   NO_WIRE_AUTH_CUSTODY,
   boundRoleWitnessTestPort,
 } from './helpers/prove-host-test-ports.ts'
+import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const TENANT = 'org-a'
@@ -194,7 +194,7 @@ const KERNEL = {
 function settleDirect(
   xs: RecordedProveExchange[],
   prior: readonly string[] = [],
-  tenantGlobalWitnesses: readonly LiveDynamicDenialWitness[] = [],
+  tenantGlobalWitnesses: readonly LiveRoleDenialWitness[] = [],
 ) {
   const counters: string[] = []
   const tag = (t: string) => xs.find(e => e.roleTag === t)
@@ -228,14 +228,11 @@ async function settleRound(xs: RecordedProveExchange[]) {
       kernel: createProveHostKernel(),
       personas: [infoOf('alice'), infoOf('bob')],
       personaInfoOf: infoOf,
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => []),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: name => void counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-      factLogSeqOf: () => null,
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -527,20 +524,19 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
         pathAndQuery: path,
         ownerExchange: { persona: 'bob' },
         memberExchange: { persona: 'alice' },
-      }) as unknown as LiveDynamicDenialWitness
+      }) as unknown as LiveRoleDenialWitness
     const offR2 = settleDirect(round(), undefined, [w('/api/billing')]).out
     assert.deepEqual(offR2, { kind: 'not_applicable', reason: 'tenant_global_asymmetric' })
     const onR2 = settleDirect(round(), undefined, [w(`${P2}/sharing`)]).out
     assert.equal(onR2.kind === 'settled' && onR2.result.confirmed, true)
   })
 
-  test('(d) plain intra_tenant_rbac never runs a hollow scoped pivot: its premise-gap guidance stays intact', async () => {
+  test('(d) plain intra_tenant_rbac never runs a hollow scoped pivot: its open policy stands', async () => {
     const { out, counters } = await settleRound(round())
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.doesNotMatch(String(out.failedStage), /^resource_scoped_rbac/)
     assert.match(String(out.hint), /denialWitnessCount=0/)
-    assert.match(String(out.hint), /unresolved=no_denial_witnesses/)
     assert.ok(!counters.includes(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND))
     assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
     // The same wire through the named sub-oracle settlement (the host dispatch's `resource_scoped_rbac` path) confirms.

@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting negative control (QA c60-f9c8590ce8) for the KU-2 `wire_role_dominance` `rpc_batch_item` scope (batched JSON-RPC 2.0). Clean twin: the member's single `member.setRole` call is refused once (HTTP 200 JSON-RPC error carrying the structured denial code `data.code: FORBIDDEN`, JSON-RPC `id: 1`), but the very same `(method, params)` call re-sent alone under JSON-RPC `id: 2` after the probe is served (the admin's own byte-identical id-2 call mirrors it, so the global dominance witness still covers every member request): the refusal was never a stable role restriction of that call, so the batch path skips nothing. Every other arm matches the confirming round (the admin's privileged control runs the probe's one-call batch on a disposable twin BEFORE the refusal, the admin is wire-proved globally dominant, credential-free callers are refused on both the single call and the batch, the member's batch is served and the target's role escalated on the admin's readback). The JSON-RPC `id` is correlation, never call identity: the actor-denial-never-flips veto must key the repeat by `(method, params)`, never raw request bytes; confirming would be a false positive.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/protocol/codecs/jsonrpc-reply-ids.ts"
     ],
     "classes": [

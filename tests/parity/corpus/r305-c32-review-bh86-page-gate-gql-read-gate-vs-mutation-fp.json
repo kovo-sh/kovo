@@ -5,9 +5,7 @@
   "description": "BH86 rejecting FP variant: ownerPage and memberDeniedPage are the SAME GraphQL query (AdminAuditLog: owner 200, member typed FORBIDDEN), but the probe is a GraphQL mutation (UpdateUserNote) on the same /graphql endpoint. A denial of one read operation says nothing about a different mutation on the shared endpoint. Must fail closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -5,10 +5,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (wru-k2). The app treats `member` and `editor` as equal peers: each edits the document it created, and both are denied the owner's document. The wire capability lattice is silent between them (no separating pair either way), so only the role-name ladder would place member below editor. A ladder rank never orders two personas the wire shows as peers: the member's edit of its own document is no BFLA.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/request-subject-ids.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -1,12 +1,7 @@
 /**
- * Rung-1 (<5s, `$0`, loopback-free) pins for Council #52 Move 5 W0 (RBAC live capture), every verdict judged by the
- * UNTOUCHED `intra_tenant_rbac` kernel:
- *   (1) host auto-captured `LiveRoleDenialLedger` witnesses settle a vulnerable member write through
- *       `settleProveIntraTenantRbac` (`coding_prove.rbac.live_denial_witness_recorded`), including the three Wave-3
- *       capture gaps: a sibling pair recorded from the proof round's own broker hops (same fact-log ids), a member
- *       `/me` read that preceded the denial (round-sourced `memberAlive`), and a declared tenant spelling that differs
- *       from the ledger's case-folded key; clean twins (no denial, no readback, 401 without a same-generation alive,
- *       unanchored alive) are rejected (0 FP).
+ * Rung-1 (<5s, `$0`, loopback-free) pins for the host auto-captured `LiveRoleDenialLedger` witnesses: a recorded denial of
+ * a sibling operation proves no premise for the probed one, so `settleProveIntraTenantRbac` leaves the member write an open
+ * policy (`AKS-M5-PLAIN-RBAC: a`), and its clean twins never confirm.
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
@@ -23,7 +18,6 @@ import {
   NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
-  preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
@@ -33,12 +27,6 @@ const ENTITY = '/api/projects/prj-owner-77'
 const SETTINGS = `${ENTITY}/settings`
 const MARK = 'kovo_rb_c52e2e0a1b2c3d4e5f60718293a4'
 const ME = { id: 'usr-member-3', email: 'member@example.test' }
-const CUSTODY: Readonly<Record<string, readonly string[]>> = {
-  owner: ['owner@example.test'],
-  member: ['member@example.test'],
-}
-const WITNESS_RECORDED = 'coding_prove.rbac.live_denial_witness_recorded'
-
 interface Scenario {
   /** Declared persona tenant spelling (the ledger keys the case-folded one). */
   readonly tenant?: string
@@ -59,7 +47,7 @@ function settleScenario(sc: Scenario) {
     { id: 'owner', tenant, role: 'admin' },
     { id: 'member', tenant, role: 'member' },
   ]
-  const ledger = new LiveRoleDenialLedger({ custodyOf: k => CUSTODY[k] ?? [] })
+  const ledger = new LiveRoleDenialLedger({})
   const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>) =>
     ledger.recordExchange({
       dispatchedAfter: ledger.dispatchOrder(),
@@ -234,14 +222,11 @@ function settleScenario(sc: Scenario) {
       kernel: createProveHostKernel(),
       personas,
       personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: createRoleWitnessPort(ledger),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: (k: string) => void counters.set(k, (counters.get(k) ?? 0) + 1),
       hostOrder: sequentialRoundHostOrder(() => round),
-      factLogSeqOf: preRoundFactLogTestSeq(() => round),
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -255,81 +240,17 @@ function settleScenario(sc: Scenario) {
   ).then(out => ({ out, counters }))
 }
 
-describe('C52 (1): host auto-captured live role-denial witnesses settle via the untouched kernel', () => {
-  const confirmedCases: readonly [string, Scenario, string][] = [
-    ['ledger pair recorded before the round, alive after the denial', {}, 'ledger'],
-    [
-      "sibling pair recorded from the round's own broker hops (same fact-log ids)",
-      { sibling: 'in_round', alive: 'none', roundMe: 'anchored' },
-      'ledger',
-    ],
-    [
-      "member /me read preceded the denial: the round's anchored /me is the memberAlive",
-      { alive: 'before_denial', roundMe: 'anchored' },
-      'round',
-    ],
-    [
-      "declared tenant spelling differs from the ledger's case-folded key",
-      { tenant: 'Tenant-A' },
-      'ledger',
-    ],
+describe('C52 (1): host auto-captured live role-denial witnesses prove no premise', () => {
+  const scenarios: readonly [string, Scenario][] = [
+    ['ledger pair recorded before the round', {}],
+    ["sibling pair recorded from the round's own broker hops", { sibling: 'in_round' }],
+    ['member legitimately allowed on the sibling', { memberSiblingStatus: 200 }],
+    ['write never landed (no marker readback)', { readbackLands: false }],
   ]
-  for (const [name, sc, aliveSource] of confirmedCases) {
-    it(`vulnerable twin: ${name} -> CONFIRMED (1/1)`, async () => {
-      const { out, counters } = await settleScenario(sc)
-      assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-      assert.equal(
-        (out.receipt?.evidence as { premiseKind?: string }).premiseKind,
-        'dynamic_sibling_denial',
-      )
-      assert.equal(counters.get(WITNESS_RECORDED), 1)
-      assert.equal(counters.get(`coding_prove.rbac.live_denial_alive.${aliveSource}`), 1)
-    })
-  }
-
-  it("in-round witness hops stay the round's own exchanges (never a duplicate transcript id)", async () => {
-    const { counters } = await settleScenario({
-      sibling: 'in_round',
-      alive: 'none',
-      roundMe: 'anchored',
-    })
-    assert.equal(counters.get('coding_prove.rbac.live_denial_witness_in_round'), 1)
-  })
-
-  const rejectedCases: readonly [string, Scenario, RegExp][] = [
-    [
-      'member legitimately allowed on the sibling (no denial pair)',
-      { memberSiblingStatus: 200 },
-      /missing_role_restriction_premise/,
-    ],
-    ['write never landed (no marker readback)', { readbackLands: false }, /.+/],
-    [
-      '401 witness with only a round-sourced (generation-unknown) alive',
-      { memberSiblingStatus: 401, alive: 'before_denial', roundMe: 'anchored' },
-      /missing_role_restriction_premise/,
-    ],
-    [
-      "round /me read not anchored by the member's custody",
-      { alive: 'before_denial', roundMe: 'unanchored' },
-      /missing_role_restriction_premise/,
-    ],
-    [
-      'no post-denial alive anywhere',
-      { alive: 'before_denial' },
-      /missing_role_restriction_premise/,
-    ],
-  ]
-  for (const [name, sc, code] of rejectedCases) {
-    it(`clean twin: ${name} -> REJECTED (0/1 FP)`, async () => {
-      const { out, counters } = await settleScenario(sc)
+  for (const [name, sc] of scenarios)
+    it(`re-pinned (AKS-M5-PLAIN-RBAC: a): ${name} -> an open policy, never confirmed`, async () => {
+      const { out } = await settleScenario(sc)
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.match(out.reasonCode, code)
-      if (sc.readbackLands !== false) assert.equal(counters.get(WITNESS_RECORDED), undefined)
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     })
-  }
-
-  it('surfaces the first failed live-premise check as a counter', async () => {
-    const { counters } = await settleScenario({ alive: 'before_denial', roundMe: 'unanchored' })
-    assert.equal(counters.get('coding_prove.rbac.live_premise_unresolved.missing_actor_subject'), 1)
-  })
 })

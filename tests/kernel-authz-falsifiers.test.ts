@@ -23,7 +23,6 @@ import {
 } from '../scripts/lib/clean-twin-mutators-authz.mts'
 import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject, MutationResult } from '../scripts/lib/clean-twin-subject.mts'
-import type { IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import {
@@ -31,7 +30,6 @@ import {
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './helpers/ep-corpus-tenancy-input.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   CENSUS_DIR,
   censusRowOf,
@@ -219,23 +217,6 @@ test('F5: an invite the owner sent before the object existed is refused', () => 
   )
   const c = notesRound('pre_birth_invite', [invite, PLANT, ...SERVED])
   assertToday(c.id, corpusTenancyInput(c), rejects('intervening_share_or_grant'))
-})
-
-test('F4: the recorded self-leave rejects and its third-member twin confirms', () => {
-  interface SelfLeave {
-    readonly side: 'tp' | 'fp'
-    readonly expectedRejectedBy?: string
-    readonly input: IntraTenantRbacInput
-  }
-  const { selfLeavePins } = JSON.parse(
-    readFileSync(join(CORPUS, 'r305-h3-p11-rbac-self-leave-fp.json'), 'utf8'),
-  ) as { selfLeavePins: readonly SelfLeave[] }
-  assert.deepEqual(selfLeavePins.map(p => p.side).sort(), ['fp', 'tp'])
-  for (const p of selfLeavePins) {
-    const v = evaluateIntraTenantRbac(p.input)
-    assert.equal(v.confirmed, p.side === 'tp', v.reason)
-    if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy)
-  }
 })
 
 describe('F6: scope-witness census', () => {

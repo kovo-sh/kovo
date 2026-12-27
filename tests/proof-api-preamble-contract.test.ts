@@ -309,13 +309,19 @@ describe('proofs over the documented signature run end to end on a loopback app'
   for (const [recipe, oracle] of [
     ['read', 'cross_tenant_read'],
     ['write', 'cross_tenant_write'],
-    ['rbac', 'intra_tenant_rbac'],
   ] as const)
     test(`${recipe}: confirms as ${oracle} on the vulnerable app`, async () => {
       const { out, dump } = await run('vulnerable', recipe)
       assert.equal(out.confirmed, true, dump)
       assert.equal(out.oracle, oracle, dump)
     })
+
+  test('rbac: a member served an admin operation is an open policy, never a script failure', async () => {
+    const { out, dump } = await run('vulnerable', 'rbac')
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(out.oracle, 'intra_tenant_rbac', dump)
+    assert.equal(out.reasonCode, 'effect_policy_open', dump)
+  })
 
   test('the syntax shape runs as printed and never confirms a user reading its own record', async () => {
     const { out, dump } = await run('vulnerable', 'shape')

@@ -6,17 +6,12 @@
  * former confirming `prim-t4` corpus variants must now all reject (no premise binds a declared rule any more).
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { wireRefusalStanding } from '../src/server/kernel/support/clean-wire-refusal.ts'
+import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'
 type Persona = 'owner_a' | 'member_a' | null
@@ -79,30 +74,4 @@ test('4B: the clean wire refusal admits one refused tRPC procedure, never a batc
   const gqlQuery = { query: 'query AdminUsers { users { id } }', operationName: 'AdminUsers' }
   const gqlErr = { errors: [{ message: 'forbidden' }] }
   assert.equal(refused('/graphql', gqlErr, 'POST', gqlQuery), 'full_issuer')
-})
-
-test('parity corpus prim-t4-post-read-trpc-policy-fp: the retired declared_policy premise never confirms (@kernel)', () => {
-  const url = new URL('./parity/corpus/prim-t4-post-read-trpc-policy-fp.json', import.meta.url)
-  const c = JSON.parse(readFileSync(url, 'utf8')) as {
-    readonly side: string
-    readonly expected: { readonly confirmed: boolean }
-    readonly g2Pins: readonly {
-      readonly id: string
-      readonly side: 'fp' | 'tp'
-      readonly input: IntraTenantRbacInput
-    }[]
-  }
-  assert.deepEqual([c.side, c.expected.confirmed], ['fp', false])
-  const retired = c.g2Pins.filter(
-    p => (p.input.premise as { kind?: string } | undefined)?.kind === 'declared_policy',
-  )
-  assert.ok(
-    retired.some(p => p.side === 'tp'),
-    'the corpus keeps its former confirming declared_policy variants',
-  )
-  for (const p of retired) {
-    const v = evaluateIntraTenantRbac(p.input)
-    assert.equal(v.confirmed, false, `${p.id}: ${v.reason}`)
-    assert.equal(v.rejectedBy, 'unknown_premise_kind', p.id)
-  }
 })

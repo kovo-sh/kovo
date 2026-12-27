@@ -32,7 +32,6 @@ import {
 import {
   assessCapabilityDominance,
   buildCapabilityLattice,
-  evaluateSuperiorTargetMutation,
   type CapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
 
@@ -284,91 +283,5 @@ describe('R3-05 review 4: capability-lattice capitalized/wire-order JSON counter
       ]),
       false,
     )
-  })
-
-  it('evaluateSuperiorTargetMutation rejects restored access across PHP, double-?, bracket/dot, capitalized JSON, and mixed wire-order JSON aliases', () => {
-    const buildRound = (
-      beforePath: string,
-      beforeBody: string | undefined,
-      extra?: { method?: string; path: string; body?: string },
-    ) => {
-      const m = beforeBody !== undefined ? 'POST' : 'GET'
-      const raws: RawFactExchangeInput[] = [
-        {
-          ...ex('r_low', 'GET', '/api/admin/settings', 403, { sent: 1, done: 2 }),
-          exchangeId: 'w1',
-        },
-        {
-          ...ex('r_high', 'GET', '/api/admin/settings', 200, { sent: 3, done: 4 }),
-          exchangeId: 'w2',
-        },
-        {
-          ...ex('r_high', m, beforePath, 200, { sent: 5, done: 6, body: beforeBody }),
-          exchangeId: 'b',
-        },
-        {
-          ...ex('r_low', 'POST', '/api/members/demote', 200, {
-            sent: 7,
-            done: 8,
-            body: '{"target":"r_high"}',
-            responseJson: { ok: true, demoted: 'r_high' },
-          }),
-          exchangeId: 'm',
-        },
-        {
-          ...ex('r_high', m, beforePath, 403, { sent: 9, done: 10, body: beforeBody }),
-          exchangeId: 'r',
-        },
-        ...(extra
-          ? [
-              {
-                ...ex('r_high', extra.method ?? m, extra.path, 200, {
-                  sent: 11,
-                  done: 12,
-                  body: extra.body,
-                }),
-                exchangeId: 'restored',
-              },
-            ]
-          : []),
-      ]
-      return evaluateSuperiorTargetMutation({
-        facts: buildEvidenceFactGraph({ exchanges: raws }).exchanges,
-        actor: 'r_low',
-        target: 'r_high',
-        mutationExchangeId: 'm',
-        beforeExchangeId: 'b',
-        afterExchangeId: 'r',
-      })
-    }
-
-    for (const [beforePath, restorePath] of [
-      ['/api/reports/r1?filter_mode=all', '/api/reports/r1?filter.mode=all'],
-      ['/api/reports/r1?filter_mode=all', '/api/reports/r1?%20filter_mode=all'],
-      ['/api/reports/r1?filter_mode=all', '/api/reports/r1??filter_mode=all'],
-      ['/api/reports/r1?view[0]=all', '/api/reports/r1?view[]=all'],
-      ['/api/reports/r1?view[a]=all', '/api/reports/r1?view.a=all'],
-    ] as const) {
-      const res = buildRound(beforePath, undefined, { path: restorePath })
-      assert.equal(res.ok, false, `${beforePath} vs ${restorePath} must reject`)
-      assert.equal(res.rejectedBy, 'target_access_restored')
-    }
-
-    for (const [beforeBody, restoreBody] of [
-      ['{"Scope":"org"}', '{"scope":"org","Scope":1}'],
-      ['{"a":"s","b":"s"}', '{"a":1,"A":2,"a":"s","b":1,"B":"s"}'],
-    ] as const) {
-      const res = buildRound('/api/reports/r1', beforeBody, {
-        path: '/api/reports/r1',
-        body: restoreBody,
-      })
-      assert.equal(res.ok, false, `${beforeBody} vs ${restoreBody} must reject`)
-      assert.equal(res.rejectedBy, 'target_access_restored')
-    }
-
-    const clean = buildRound('/api/reports/r1?view[0]=all', undefined, {
-      path: '/api/reports/r1?view[1]=all',
-    })
-    assert.equal(clean.ok, true)
   })
 })

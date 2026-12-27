@@ -8,7 +8,7 @@
     "files": [
       "src/server/kernel/support/missing-authentication.ts",
       "src/server/kernel/support/response-skeleton.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/oracle-invariants.ts",
       "src/server/proof-receipt.ts",
       "src/server/verify-claims.ts"

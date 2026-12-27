@@ -6,8 +6,7 @@
   "description": "Gen10-W2 rejecting FP bypass: the member PATCHes a webhook the owner also edits, but before the probe the member was served a drafts listing the owner was denied (a capability-lattice counter cell). The two capability sets are incomparable, so the ladder name order member < owner is never a behavioral role-order witness and the member write is not a privilege bypass (confirmed: false). The GraphQL / tRPC 200 typed-denial legs of the same wave (partial surviving data beside errors never reads as a clean denial) are pinned hermetically in tests/kernel-rbac-lattice-role-order-and-typed-gql-denial.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/resource-scoped-rbac.ts",
       "src/server/kernel/support/lattice-role-order.ts",
       "src/server/kernel/support/typed-envelope-denial.ts",

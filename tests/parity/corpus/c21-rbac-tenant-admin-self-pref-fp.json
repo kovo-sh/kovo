@@ -5,8 +5,7 @@
   "description": "C21 R3-05 rejecting FP (intra_tenant_rbac_bfla): The member updates its own user preferences (self subject); a tenant_resource_admin lattice effect requires shared, non-self tenant resource state. c21Pins carry the oracle-level FP variant (must reject with invalid_whitebox_guard_premise) plus its confirming clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

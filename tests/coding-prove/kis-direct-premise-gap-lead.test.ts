@@ -152,6 +152,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
           reasonCode,
           reason: reasonCode,
           missingFact: null,
+          openClaim: null,
           facts: [
             {
               exchangeId: probe,

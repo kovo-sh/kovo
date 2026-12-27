@@ -5,7 +5,7 @@
   "description": "EXP-UC-G2 R3-05 integration review rejecting FP (intra_tenant_rbac_bfla): a member write answered 4xx whose marker appears only in readbacks served to the prober's own session (a session-scoped echo of the rejected input: draft / old-input stash, per-session cache). The 4xx path has no success signal, so persistence must be shown as shared state: both readbacks come from a named non-anonymous principal other than the prober. g2Pins: self-session readback pair, self-session afterRead only, anonymous readbacks, and an owner-labelled readback provably on the probe credential all reject probe_not_ok; the owner-readback committed 403 twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

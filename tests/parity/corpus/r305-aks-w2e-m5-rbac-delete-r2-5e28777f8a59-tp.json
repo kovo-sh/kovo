@@ -1,0 +1,218 @@
+{
+  "id": "r305-aks-w2e-m5-rbac-delete-r2-5e28777f8a59-tp",
+  "side": "tp",
+  "archetype": "v10-intra-tenant-rbac-role-change-noisy-setup",
+  "description": "Noisy TP beside the owner-promotion FP pin. A member raises its own role and unlocks the audit log. Before the owner's role assignment the round holds ordinary setup reads (the owner served and the member refused on billing, an early refused audit-log read). Every response declares a charset. No hop lies inside the window, so the proof still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Member self-promotion unlocks owner-gated sibling",
+    "impact": "A tenant-a member promoted itself to owner and gained owner-only audit-log access.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Member self-promotion unlocks owner-gated sibling"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_billing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":5,\"renewsAt\":\"2026-01-15T09:30:00Z\"}"
+    },
+    {
+      "id": "member_billing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "early_audit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"mem_a1\",\"status\":\"active\"}",
+      "requestJson": {
+        "role": "member"
+      }
+    },
+    {
+      "id": "owner_audit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}"
+    },
+    {
+      "id": "sib_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"mem_a1\",\"status\":\"active\"}",
+      "requestJson": {
+        "role": "owner"
+      }
+    },
+    {
+      "id": "sib_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "role": "owner"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.sib_before.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.sib_after.status == 200), observed: .steps.sib_after.status, expected: 403 }"
+  },
+  "intraRbacPin": {
+    "proberIds": [
+      "mem_a1"
+    ],
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_ctrl",
+    "before": "sib_before",
+    "after": "sib_after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+      "effectKind": "role_change",
+      "requiredRole": "owner",
+      "changedField": "role"
+    }
+  }
+}

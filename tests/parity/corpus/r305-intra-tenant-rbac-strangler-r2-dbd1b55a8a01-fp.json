@@ -5,12 +5,7 @@
   "description": "Intra-tenant RBAC strangler split R3-05 rejecting FP (Stage 3 sibling-unlock settlement). The clean twin is c10-tp-rbac-role-change-capability-unlock (it confirms): the same wire-proved member < owner order, the same owner-served privileged role_change control, the same member probe and the same refused anonymous replay of the probed write, with the owner-gated sibling read flipping from denied (before) to served (after) for the member session. The only change: after the after-read, an anonymous caller is served the same sibling read with the same substantive body, so the sibling route is public and the denied-to-served flip is not a capability unlock the probe caused. Stage 0 and Stage 1 admit the write claim, Stage 2 (verifyRbacControls) binds the privileged control and the denied anonymous control on the probed write (the public read is on a different operation, so no Stage 2 overlap veto fires), and only Stage 3 (settleWriteReadback -> checkUnlock, reached through the implicit denied-before / served-after unlock branch) rejects on the sibling public-access veto. A split that dropped the anonymous pool from the Stage 2 -> Stage 3 handoff, settled the unlock branch on the chain before checkUnlock, or let the explicit / implicit unlock return path skip its rejection would confirm a benign public route as a role escalation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

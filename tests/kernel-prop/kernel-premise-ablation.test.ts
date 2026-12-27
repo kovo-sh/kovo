@@ -104,10 +104,7 @@ test('gate 2: K3 lattice verdicts are invariant under 20 seeded opaque role-name
   assert.equal(fpConfirmed, 0, 'HARD FAIL: a renamed K3 clean twin confirmed')
 })
 
-/**
- * WRU-K4c: the wired `intra_tenant_rbac` oracle orders roles from wire proof only (the role-name ladder and its lexical
- * TP debt list are retired), so every golden verdict is invariant under role renaming.
- */
+/** The golden role rounds are open policies on the wire RBAC core: no role renaming ever turns one into a confirmation. */
 test('gate 2b: wired intra_tenant_rbac golden transcripts — 0 FP and 0 verdict drift under role renaming', () => {
   const rbac = golden.filter(f => f.oracle === 'intra_tenant_rbac')
   assert.ok(rbac.length >= 10)
@@ -235,7 +232,7 @@ test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, 
       r.status === 401 ||
       r.status === 403 ||
       JSON.stringify(r.responseJson ?? null).includes('"FORBIDDEN"')
-    const inferior = c.query.kind === 'dominates' ? c.query.inferior : c.query.actor
+    const { inferior } = c.query
     const noPremise = c.raws.filter(r => !(isDenial(r) && r.actorPersona === inferior))
     ablations.push({
       family: 'K3',
@@ -243,22 +240,6 @@ test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, 
       ablation: 'a:denial_premise',
       verdict: evalLattice({ ...c, raws: noPremise }),
     })
-    if (c.query.kind === 'mutation') {
-      // (b) target attribution: the before / after capability readback bound to the victim principal.
-      const q = c.query
-      ablations.push({
-        family: 'K3',
-        id: c.id,
-        ablation: 'b:before_readback',
-        verdict: evalLattice({ ...c, raws: c.raws.filter(r => r.exchangeId !== q.before) }),
-      })
-      ablations.push({
-        family: 'K3',
-        id: c.id,
-        ablation: 'b:after_readback',
-        verdict: evalLattice({ ...c, raws: c.raws.filter(r => r.exchangeId !== q.after) }),
-      })
-    }
   }
 
   for (const c of k4Cases()) {
@@ -337,7 +318,7 @@ test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, 
       `${b.id}: baseline must confirm (${b.verdict.rejectedBy})`,
     )
   const families = new Set(ablations.map(a => a.family))
-  for (const fam of ['K1', 'K2a', 'K3', 'K3-wired', 'K4', 'AntiAbuse'])
+  for (const fam of ['K1', 'K2a', 'K3', 'K4', 'AntiAbuse'])
     assert.ok(families.has(fam), `ablation coverage for ${fam}`)
   for (const kind of ['a:', 'b:', 'c:'])
     assert.ok(

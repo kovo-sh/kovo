@@ -11,7 +11,6 @@ import {
   sendHtml,
   sendJson,
 } from '../../helpers/api-authz-archetypes/harness.ts'
-import { hostVerifiedPremiseForTest } from '../../helpers/host-verified-premise.ts'
 
 const personas = [
   { id: 'admin_a', tenant: 'tenant-omicron', role: 'admin', token: 'tok-dual-admin-0e7b4c29d6' },
@@ -65,15 +64,6 @@ export const scenario: ArchetypeScenario = {
   },
   proof: () => ({
     oracle: 'intra_tenant_rbac',
-    rolePremise: {
-      kind: 'schema_role_annotation',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'POST /workspace/retention',
-      requiredRole: 'admin',
-      schemaRef: 'openapi.yaml#/paths/~1api~1v1~1workspace~1retention/put',
-      annotation: 'x-required-role: admin',
-      operationRef: 'POST /workspace/retention',
-    },
     script: `
       const api = '/api/v1/workspace/retention';
       const reset = { retentionDays: '30', retentionNote: '' };
@@ -93,6 +83,10 @@ export const scenario: ArchetypeScenario = {
       kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: api }) });
     `,
   }),
-  vuln: { kind: 'confirm' },
+  vuln: {
+    kind: 'pending',
+    expectedPendingWave: 'c107',
+    gap: 'effect_policy_open: nobody was refused the operation, so only the source says who may run it (Tier 2 review)',
+  },
   sharedWitnesses: [],
 }

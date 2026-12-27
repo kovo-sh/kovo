@@ -5,13 +5,7 @@
   "description": "Intra-tenant RBAC strangler split R3-05 rejecting FP (stage order). The clean twin is v10-intra-tenant-rbac-probe-marker-bind-tp (it confirms): the same wire-proved member < owner separating pair, the same owner-served privileged client write, the same member probe submitting one host marker that lands in the after-read `name` field and the same refused anonymous replay. The only change: between the privileged control and the before-read the tenant-a owner shares the app with the member (a served 201 share grant naming member_a). Stage 0 (admitTranscriptCustody) and Stage 1 (admitRbacClaim) admit the write claim, Stage 2 (verifyRbacControls) binds the privileged control and the denied anonymous control, Stage 3a (verifyWriteMarkerReadback) proves the marker landed durably, and the share sits outside the before -> after readback window, so only the in-window share / grant veto (inWindowGrant, read by Stage 3 after the state proof) rejects. The orchestrator must pipe every admitted and controlled claim through Stage 3 and its window veto: a pipeline that settled after Stage 2, confirmed on the marker readback before the window veto, or dropped the grant from the shim re-export path would confirm a write the actor was legitimately granted.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

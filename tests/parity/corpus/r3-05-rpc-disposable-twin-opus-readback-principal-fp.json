@@ -5,8 +5,7 @@
   "description": "R3-05 F6 independent review (claude-opus-5-5) rejecting FP (intra_tenant_rbac_bfla): a clean tRPC twin-fixture delete where the admin reads the target before the probe but a same-tenant viewer without visibility performs the after readback, so its not-found proves only that persona's view, never the target's custody loss (a soft-200 no-op probe would confirm). rpcTwinReviewPins: no-visibility after-reader, split admin/attacker session, attacker-only readback, GraphQL no-visibility after-reader, plus the confirming same-viewer-session TP.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

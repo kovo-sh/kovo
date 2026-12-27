@@ -135,7 +135,7 @@ const infoOf = (p: string) => personas.find(x => x.id === p) ?? { id: p, tenant:
 
 /** Live ledger: `owner` reads the entity 2xx; `other` gets `otherStatus` there (403 = a denial witness). */
 function ledgerOf(owner: string, other: string, otherStatus: number): LiveRoleDenialLedger {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
+  const ledger = new LiveRoleDenialLedger({})
   const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>): void =>
     void ledger.recordExchange({
       dispatchedAfter: ledger.dispatchOrder(),
@@ -227,14 +227,11 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
       kernel: createProveHostKernel(),
       personas,
       personaInfoOf: infoOf,
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: createRoleWitnessPort(ledger),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: name => void counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-      factLogSeqOf: () => null,
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -249,12 +246,11 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
   return { out, counters }
 }
 
-describe('owner_does_not_outrank_probe typed peer-write pivot', () => {
+describe('typed peer-write pivot of an open role policy', () => {
   it('equal-rank member peers: rejected, the typed pivot names the tenancy write peer-isolation route', async () => {
     const { out, counters } = await settle(ledgerOf('alice', 'bob', 403), round('alice', 'bob'))
     assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
-    assert.match(String(out.hint), /unresolved=owner_does_not_outrank_probe/)
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.deepEqual(out.facts?.kind === 'role_premise_gap' ? out.facts.peerPivot : null, {
       route: 'cross_tenant_write',
       mode: 'write',
@@ -266,7 +262,6 @@ describe('owner_does_not_outrank_probe typed peer-write pivot', () => {
   it('C62 H1: an exact editor pair is a mid-tier peer, so it pivots (still rejected; tenancy demands the witness)', async () => {
     const { out } = await settle(ledgerOf('teacher2', 'teacher', 403), round('teacher2', 'teacher'))
     assert.equal(out.confirmed, false)
-    assert.match(String(out.hint), /unresolved=owner_does_not_outrank_probe/)
     assert.deepEqual(out.facts?.kind === 'role_premise_gap' ? out.facts.peerPivot : null, {
       route: 'cross_tenant_write',
       mode: 'write',
@@ -282,8 +277,7 @@ describe('owner_does_not_outrank_probe typed peer-write pivot', () => {
   it('clean twin: a shared object both peers may use (no denial witness) still rejects; the pivot is advisory', async () => {
     const { out } = await settle(ledgerOf('alice', 'bob', 200), round('alice', 'bob'))
     assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
-    assert.doesNotMatch(String(out.hint), /unresolved=owner_does_not_outrank_probe/)
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 
   it('a DELETE probe pivots to mode delete; cross-tenant and non-peer pairs never pivot', () => {

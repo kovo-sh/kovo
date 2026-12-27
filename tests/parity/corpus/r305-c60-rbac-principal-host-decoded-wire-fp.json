@@ -5,9 +5,7 @@
   "description": "C60-1FILE-RBAC-PRINCIPAL R3-05 review rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity, write-ancestor tier). Clean-twin transcript of r305-c60-rbac-principal-lossy-body-fp (no repeated key), plus one member same-credential id-free read whose wire body is a framed non-JSON stream (text/x-component) while host custody recorded its decoded record (pin hostDecodedJson). That record names the probed entity as the member's own, so the actor self set must carry it and the probe is a self-scoped mutation. Projecting the framed wire as one opaque markup text leaf drops the entity from the self set and the candidate confirms (the C60 migration as first authored); a host-decoded record the raw wire cannot reproduce is unseen (principal shadow null, self set unproven) and the candidate rejects. Unit pins: tests/kernel-c60-rbac-principal-ev.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

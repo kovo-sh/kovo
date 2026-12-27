@@ -5,7 +5,7 @@
   "description": "C60 EvidenceView migration of intra-tenant-rbac-twin (rejecting FP, R3-05, intra_tenant_rbac_bfla). A disposable twin is attested only when its fresh server mint surely completed before every later mention of its id, the consuming privileged DELETE included. Here the twin create on /api/projects is completion-seq earlier than the privileged DELETE but its completion straddles the DELETE send, so the DELETE may have hit an entity the create had not yet minted (the control never proves the admin performs the probed operation). Pre-C60 twinMint compared completion seq only and the twin was attested; the sealed host order (sealFactCustodyView, legacy host-window custody) never places a straddling, mixed-stamp or unsealed arm before another. c60Pins also pin the RPC straddle, a mixed-stamp mint, a pre-mint mention and an in-window fixture mutation (all disposable_twin_unattested) plus the stamped REST / RPC clean twins; run by tests/kernel-c60-rbac-twin-ev.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

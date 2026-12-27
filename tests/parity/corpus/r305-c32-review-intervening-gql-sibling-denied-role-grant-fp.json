@@ -6,8 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/tenancy-window-soundness.ts"
     ],
     "classes": [

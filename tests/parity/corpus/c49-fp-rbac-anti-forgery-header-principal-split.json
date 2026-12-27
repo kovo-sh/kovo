@@ -5,8 +5,7 @@
   "description": "R3-05 review (bl-w3-k2): the \"owner\" control and the \"member\" probe authenticate through ONE shared custody token header, but each persona also replays its own rotating anti-forgery header (Django-style x-csrftoken / csurf-style csrf-token / xsrf-token) with a distinct value. Anti-forgery headers are request-shaping and never principal identity, so the distinct values must not split the aliased personas into two principals. The kernel must reject same_principal_credential_fingerprint.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/request-credentials.ts",
       "src/server/core/http/credential-headers.ts"
     ],

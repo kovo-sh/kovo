@@ -26,7 +26,6 @@ import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-vi
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
-import { preRoundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import {
   OriginDispatchLedger,
   originDispatchLedgerOf,
@@ -124,7 +123,7 @@ function browserRun() {
     count: name => counters.push(name),
     factLog: log,
     persist: () => `page_${(n += 1)}`,
-    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
   })
   // A scoped-browser grant spreads the run grant: the hop carries the same scope object.
   const openHop = (grant: { readonly scopePolicy?: never } = { scopePolicy }): BrowserHopDispatch =>
@@ -221,11 +220,6 @@ describe('no fabricated completion-order mark under observed concurrency', () =>
     assert.deepEqual(ledger.dispatchStampOf(foreign), { kind: 'unstamped' })
     assert.equal(ledger.dispatchedAfterSeq(foreign), UNSTAMPED_DISPATCH_AFTER_SEQ)
     assert.notEqual(ledger.dispatchedAfterSeq(foreign), foreign.seq - 1)
-    // Never ordered on the run axis.
-    assert.deepEqual(
-      preRoundHostOrder({ seq: foreign.seq, sentAfter: ledger.dispatchedAfterSeq(foreign) }),
-      { sentOrder: null, doneOrder: null },
-    )
     const proof = windowOf(log)
     assert.equal(proof.foreignMutationsInWindow, 1)
     assert.equal(originQuiesceReject(proof, 'write'), 'foreign_mutations_in_window')

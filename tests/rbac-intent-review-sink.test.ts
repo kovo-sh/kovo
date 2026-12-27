@@ -66,7 +66,6 @@ async function settle(exchanges: RecordedProveExchange[]) {
       kernel: createKernel(),
       personas: PERSONAS,
       personaInfoOf: p => PERSONAS.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => []),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
@@ -74,8 +73,6 @@ async function settle(exchanges: RecordedProveExchange[]) {
         counters.push(name)
       },
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-      factLogSeqOf: () => null,
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -96,7 +93,7 @@ describe('intra_tenant_rbac premise gap: observed allow sinks as an inconclusive
       mk('x1', 'lead', 1, ok),
       mk('x2', 'reader', 2, ok, { roleTag: 'probe' }),
     ])
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.equal(out.confirmed, false)
     assert.equal(out.receipt, undefined)
     assert.equal(out.intentReview?.kind, 'recorded', JSON.stringify(out.intentReview))

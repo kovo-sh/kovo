@@ -5,9 +5,7 @@
   "description": "Independent R3-05 review of C68-W2-K2 (h3) rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial). The owner sibling write control returns 204 No Content and is bracketed by two byte-for-byte identical owner JSON reads carrying only metadata id plus a caller-self viewer object. Negating a fail-closed readback equality matcher would misclassify an unchanged payload as a durable state delta; fail-closed jsonStatesDiffer rejects it as sibling_owner_not_ok.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/collection-membership.ts"
     ],
     "classes": [

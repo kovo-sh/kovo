@@ -5,7 +5,6 @@
  * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
  */
 import { randomBytes } from 'node:crypto'
-import type { RoleWitnessAttempts } from './choreography/role-witness-attempts.ts'
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
@@ -23,7 +22,7 @@ import type {
   InternalSentinelPort,
   ReadbackReplyBody,
 } from '../../boundary/transport/canary-broker-types.ts'
-import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
+import type { LiveRoleDenialWitness } from '../inline/role-denial-witness.ts'
 import type {
   CheckedOutForkEntropy,
   ForkCheckoutOutcome,
@@ -121,13 +120,13 @@ export type ProveRoleWitnesses = (filter?: {
   readonly origin?: string
   readonly tenant?: string
   readonly memberCredKey?: string
-}) => readonly LiveDynamicDenialWitness[]
+}) => readonly LiveRoleDenialWitness[]
 
 /**
  * DJ-SDR S2: every exchange the ledger recorded on one origin (anonymous and tenantless hops included, host order), the
- * veto transcript a soft-200 differential reads whole. `truncated`: some body on that origin was cut or the transcript
- * ceiling dropped a hop (no soft verdict may rest on it: fail closed). `backfilled` names the Phase-0 hops the round's
- * fact log never sequenced: they still veto, never corroborate.
+ * transcript a whole-origin reading needs. `truncated`: some body on that origin was cut or the transcript ceiling
+ * dropped a hop (no verdict may rest on it: fail closed). `backfilled` names the Phase-0 hops the round's fact log never
+ * sequenced.
  */
 export type SameOriginTranscript =
   | {
@@ -138,21 +137,16 @@ export type SameOriginTranscript =
   | { readonly kind: 'truncated' }
 
 /**
- * The run's live role-denial ledger: `bound` reads host-recorded same-tenant denial witnesses, the ledger's attested
- * custody-anchored alive probe target for `(credKey, origin)` (`null` when none was observed) and the complete
- * same-origin transcript; `unavailable` means an RBAC round settles only on its declared role premise (no silent
- * empty-ledger fallback).
+ * The run's live role-denial ledger: `bound` reads host-recorded same-tenant denial witnesses and the complete
+ * same-origin transcript; `unavailable` means no ledger backs the round (no silent empty-ledger fallback).
  */
 export type ProveRoleWitnessPort =
   | {
       readonly kind: 'bound'
       readonly witnesses: ProveRoleWitnesses
-      readonly aliveProbeTarget: (credKey: string, origin: string) => string | null
       readonly sameOriginExchanges: (origin: string) => SameOriginTranscript
       /** n14 ledger order of a witness exchange the ledger minted (`null` for any other object: unstamped). */
       readonly dispatchOrderOf: (exchange: RecordedRequestExchange) => WitnessDispatchOrder | null
-      /** What the run's witness reads over this ledger already spent (one record per opened port). */
-      readonly attempts: RoleWitnessAttempts
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -164,15 +158,14 @@ export interface ProveForkRoleWitnesses {
 
 /**
  * The role-denial ledger of a proof round's own fork, opened before the round's first hop there. Denials of the live
- * target or of another fork are never credited to such a round; `unavailable`: it settles on its declared premise only.
+ * target or of another fork are never credited to such a round.
  */
 export type ProveForkRoleWitnessPort =
   | { readonly kind: 'bound'; readonly open: (forkId: string) => ProveForkRoleWitnesses }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
- * No live role-denial ledger backs this host: an RBAC round settles only on its declared (persisted) role premise, and
- * without one the kernel's premise gap stays inconclusive (`premise_gap`), never a refutation.
+ * No live role-denial ledger backs this host: only declared roles order its personas.
  */
 export const NO_ROLE_DENIAL_WITNESSES: ProveRoleWitnessPort = {
   kind: 'unavailable',

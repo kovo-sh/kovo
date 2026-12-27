@@ -5,9 +5,7 @@
   "description": "R3-05 independent review rejecting FP pin (intra_tenant_rbac_bfla, exact-byte binary readback). On a clean-twin role-filtered CSV export, the owner control fetched a byte-range slice (Range request -> 206 Partial Content with Content-Range) returning only the 97-byte CSV column header, while the member probe ran a full GET (200 OK) and the role-filtered handler properly returned zero privileged rows (only the same 97-byte CSV column header), with anonymous denied (401). Exact-byte readback must bind origin, decoded operation, and non-credential request plane and reject 206 / Range / Content-Range partial slices (read_only_response_mismatch).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla"

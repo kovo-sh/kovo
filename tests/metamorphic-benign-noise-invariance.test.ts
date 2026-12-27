@@ -1,10 +1,10 @@
 /**
  * Benign-noise metamorphic invariance (Rung 1, `<5s`, `$0`, no internal mocks): five transformations a real app or its
  * proxies apply to every response must change no verdict. Each one runs in both polarities: the vulnerable round still
- * confirms (or settles as a `live_effect`), and the clean twin under the SAME noise still rejects.
+ * confirms (or settles as a `live_effect` or an open role policy), and the clean twin under the SAME noise still rejects.
  *   1. HTML character references on a page fetched before the plant;
  *   2. a session cookie rotated by the create response, before the owner's `beforeRead`;
- *   3. volatile transport headers and non-credential framing headers on readback and RBAC dominance chains;
+ *   3. volatile transport headers and non-credential framing headers on readback chains and RBAC reads;
  *   4. `./` and `/repos/` spellings of a cited source path;
  *   5. ZIP / XLSX exports stamped with the clock of each request.
  * Entry points: the live prove host over 127.0.0.1 apps (broker -> fact log -> settlement -> kernel), `adoptedOwnerBinding`,
@@ -495,7 +495,7 @@ kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url, headers: n
       })
     })
 
-    describe('RBAC role dominance', { concurrency: true }, () => {
+    describe('RBAC open policy', { concurrency: true }, () => {
       const PERSONAS = {
         boss: {
           headers: { 'private-token': 'boss-session-7c1e09' },
@@ -553,55 +553,13 @@ await kovo.prove({ probe: () => kovo.user('dan').fetch(wide, { headers: noisy() 
   control: () => kovo.user('boss').fetch(wide, { headers: noisy() }) })`,
         })
       }
-      it('TP: the member reads a refused report -> confirmed', async t => {
+      it('the member reads a refused report under another query -> an open policy', async t => {
         const out = await proveReport(t, 'vulnerable')
-        assert.equal(out.confirmed, true, JSON.stringify(out))
+        assert.equal(out.confirmed, false, JSON.stringify(out))
+        assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       })
       it('clean twin: the member is refused on every view -> rejected', async t => {
         const out = await proveReport(t, 'clean')
-        assert.equal(out.confirmed, false, JSON.stringify(out))
-      })
-
-      /** The host's own dominance pairing of a refused read, over an app that answers framed requests only. */
-      async function pairedOf(t: TestContext, bossServed: boolean) {
-        const AUDIT = '/api/audit'
-        const stamp = stamper()
-        const seen: string[] = []
-        const app: App = ({ method, url, headers }) => {
-          const who = actorOf(headers)
-          if (who === undefined) return stamp(UNAUTHENTICATED)
-          if (method === 'PUT') return stamp([200, { ok: true }])
-          if (url.pathname !== AUDIT) return stamp(NOT_FOUND)
-          if (headers['x-requested-with'] !== FRAMING['x-requested-with'])
-            return stamp([400, { error: 'xhr_only' }])
-          const reply: Reply =
-            who === 'boss' && bossServed ? [200, { id: 'aud-1', name: 'roadmap' }] : FORBIDDEN
-          seen.push(`${who} ${reply[0]}`)
-          return stamp(reply)
-        }
-        const rt = await runtimeFor(t, app, PERSONAS)
-        const recon = await rt.kernel.runExploreScript({
-          script: `${PRELUDE} await kovo.user('dan').fetch('${AUDIT}', { headers: noisy() })`,
-        })
-        assert.equal(recon.ok, true, JSON.stringify(recon))
-        const out = await rt.kernel.runProofScript({
-          oracle: UNIVERSAL_PROVE_ORACLE,
-          script: `const note = String(kovo.mint('mutationCanary'))
-await kovo.prove({ probe: () => kovo.user('dan').fetch('${AUDIT}/settings', { method: 'PUT', json: { note } }) })`,
-        })
-        const paired = rt.counters()['coding_prove.rbac.dominance_pair.paired'] ?? 0
-        return { out, paired, seen }
-      }
-
-      it('TP: the refused read pairs with the outranking peer across fresh trace ids', async t => {
-        const { paired, seen } = await pairedOf(t, true)
-        assert.ok(seen.includes('boss 200'), seen.join())
-        assert.ok(paired > 0)
-      })
-      it('clean twin: a peer refused under the same headers pairs nothing', async t => {
-        const { out, paired, seen } = await pairedOf(t, false)
-        assert.ok(seen.includes('boss 403'), seen.join())
-        assert.equal(paired, 0)
         assert.equal(out.confirmed, false, JSON.stringify(out))
       })
     })

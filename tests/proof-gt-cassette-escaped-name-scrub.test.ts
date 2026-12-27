@@ -11,14 +11,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
-import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
-  captureIntraTenantRbacSnapshot,
   type KernelInputSnapshotV1,
   type KisFact,
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { OWNER_FP, rbacInput } from './helpers/proof-gt-rbac-cassette.ts'
+import { OWNER_FP, roleCapsule } from './helpers/proof-gt-rbac-cassette.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -28,10 +26,6 @@ const APP = 'quuxly-ledger'
 const NAME = 'zorbix-vault'
 
 function capsule(responseBody: string): KernelInputSnapshotV1 {
-  const input = rbacInput(OWNER_FP)
-  const s = captureIntraTenantRbacSnapshot(input, evaluateIntraTenantRbac(input), {
-    opId: 'PUT /settings',
-  })
   const noise: KisFact = {
     exchangeId: 'noise',
     seq: 0,
@@ -45,7 +39,7 @@ function capsule(responseBody: string): KernelInputSnapshotV1 {
     actorPersona: null,
     actorTenant: null,
   }
-  return { ...s, facts: [...s.facts, noise] } as KernelInputSnapshotV1
+  return roleCapsule(OWNER_FP, 'GET /settings', [noise])
 }
 
 /** Run the real CLI over one retained row whose recorded body is `body`. */
@@ -102,7 +96,8 @@ describe('a target name spelled only after an escape', { concurrency: true }, ()
       assert.equal(r.status, 0, r.stderr)
       assert.match(r.stdout, / findings=1 decoys=0 parity=1\/1 refused=0$/m)
       const text = gunzipSync(readFileSync(bundle)).toString('utf8')
-      assert.doesNotMatch(text, /zorbix|vault/i)
+      // The capsule's own `sessionCustody` literal spells `vault`; the target name never survives beside it.
+      assert.doesNotMatch(text.replaceAll('s0_immutable_vault', ''), /zorbix|vault/i)
       const facts: { exchangeId: string; responseBody: string }[] = JSON.parse(text).snapshot.facts
       const noise = facts.find(f => f.exchangeId === 'noise')
       assert.equal(noise?.responseBody.length, body.length, 'a same-length pseudonym')

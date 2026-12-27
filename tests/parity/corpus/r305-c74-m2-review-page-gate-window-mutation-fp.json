@@ -6,15 +6,12 @@
   "description": "Independent R3-05 review rejecting FP (intra_tenant_rbac_bfla, server_page_gate): a member is denied a privileged page read before a mutating probe on the same page, but an intervening write lands between the denial witnesses and the probe. The kernel must keep failing closed with intervening_role_mutation, byte-identical reason (`window mutation`), typed `windowMutation: true`, and no spurious exchange citation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/oracles/tenancy-derived-copy.ts",
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
       "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/support/rbac-premise-helpers.ts",
-      "src/server/kernel/support/rbac-wire-premise-kit.ts"
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
     ],
     "classes": [
       "bfla",

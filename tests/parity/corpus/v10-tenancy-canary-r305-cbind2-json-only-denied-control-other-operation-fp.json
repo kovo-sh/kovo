@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/evidence-binding.ts"
     ],
     "classes": [

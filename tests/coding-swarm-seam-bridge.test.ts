@@ -1142,10 +1142,9 @@ const RBAC_SCRIPT = `
 `
 
 describe('coding swarm seam bridge: live role-denial premises', () => {
-  it('resolves intra_tenant_rbac premises from the live role-denial ledger (vault count included)', async () => {
+  it('a plain member write stays an open policy beside the live role-denial ledger (vault count included)', async () => {
     const run = async (enforce: boolean, withLedger: boolean) => {
-      // C50: vault custody (each principal's login identifier) anchors the member `/api/me` read.
-      const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@a.test`] })
+      const ledger = new LiveRoleDenialLedger({})
       const live = custodyHarness(`rbac-${enforce}-${withLedger}`, false, {
         app: projectApp(enforce),
         principals: RBAC_PRINCIPALS,
@@ -1175,18 +1174,15 @@ describe('coding swarm seam bridge: live role-denial premises', () => {
     }
     const vulnerable = await run(false, true)
     assert.equal(vulnerable.roleDenials, 1, 'vault.roleDenialCount reads the live ledger')
-    // The host resolved the ledger premise and the RBAC kernel confirmed BOTH isolated rounds.
-    assert.equal(vulnerable.counters['coding_prove.confirmed'], 1, JSON.stringify(vulnerable.out))
-    assert.equal(vulnerable.out.round, 2)
-    // The kernel's 2-round confirmation persists once, directly through the run FindingSink (never bridge-minted).
-    assert.equal(vulnerable.out.confirmed, true, JSON.stringify(vulnerable.out))
-    assert.equal(vulnerable.sunk, 1)
+    // Nothing refused the member this write, so the wire proves no role boundary: an open lead, never a finding.
+    assert.equal(vulnerable.out.confirmed, false, JSON.stringify(vulnerable.out))
+    assert.equal(vulnerable.out.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable.out))
+    assert.equal(vulnerable.counters['coding_prove.confirmed'], undefined)
+    assert.equal(vulnerable.sunk, 0)
 
-    // Without the ledger the same script has no host premise (the hollow edge this closes).
     const unbound = await run(false, false)
     assert.equal(unbound.out.confirmed, false)
-    assert.equal(unbound.out.round, 1)
-    assert.equal(unbound.counters['coding_prove.confirmed'], undefined)
+    assert.equal(unbound.out.reasonCode, 'effect_policy_open')
     assert.equal(unbound.roleDenials, 0)
     assert.equal(unbound.counters['vault.role_denial_ledger_unbound'], 1)
 

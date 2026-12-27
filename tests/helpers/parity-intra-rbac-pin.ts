@@ -2,18 +2,17 @@
  * Self-describing intra-tenant RBAC parity pins (Golden Architecture Law #8, zero-contention registries).
  *
  * `tests/kernel-parity-pin.test.ts` replays intra-tenant RBAC corpus cases with a per-case pin that picks which recorded
- * exchanges feed `evaluateIntraTenantRbac`. Every case embeds that pin as a typed top-level `intraRbacPin` block in its
+ * exchanges make the role round the wire RBAC core judges (`recorded-role-round.ts`). The arm names and the premise the
+ * retired lattice cited stay recorded; no verdict reads them. Every case embeds that pin as a typed top-level `intraRbacPin` block in its
  * own `tests/parity/corpus/<id>.json`; the retired shared `INTRA_RBAC_PINS` table stays deleted
  * (`scripts/check-zero-contention-registries.ts`, `absent_anchor`). The validator below fails closed on any unknown key
- * or wrong value type. A premise written with
- * `"hostVerified": true` is stamped through the production minter (`hostVerifiedPremiseForTest`), never a cast.
+ * or wrong value type.
  */
-import type { IntraTenantRolePremise } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { hostVerifiedPremiseForTest } from './host-verified-premise.ts'
+import type { KisPolicyPremise } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 
 export interface IntraRbacInlinePin {
   probe?: string
-  premise?: IntraTenantRolePremise
+  premise?: KisPolicyPremise
   targetTenant?: string
   privilegedControl?: string
   before?: string
@@ -26,6 +25,8 @@ export interface IntraRbacInlinePin {
   priorRunGrants?: readonly string[]
   hostDecodedJson?: Readonly<Record<string, unknown>>
   controls?: readonly string[]
+  /** Ids the host attests for the prober alone (a role write must name one in its path). */
+  proberIds?: readonly string[]
 }
 
 type Kind = 'string' | 'stringArray' | 'stringRecord' | 'numberRecord' | 'unknownRecord' | 'premise'
@@ -44,6 +45,7 @@ const FIELDS: Readonly<Record<keyof IntraRbacInlinePin, Kind>> = {
   priorRunGrants: 'stringArray',
   hostDecodedJson: 'unknownRecord',
   controls: 'stringArray',
+  proberIds: 'stringArray',
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -84,8 +86,5 @@ export function resolveIntraRbacPin(c: {
     if (kind === undefined) throw new Error(`${c.id}: unknown intraRbacPin key ${key}`)
     checkField(c.id, key, kind, v)
   }
-  const pin = raw as IntraRbacInlinePin
-  return pin.premise
-    ? { ...pin, premise: { ...pin.premise, hostVerified: hostVerifiedPremiseForTest() } }
-    : pin
+  return raw as IntraRbacInlinePin
 }

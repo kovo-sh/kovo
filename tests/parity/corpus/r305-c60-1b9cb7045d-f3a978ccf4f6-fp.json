@@ -6,10 +6,8 @@
   "description": "R3-05 independent review of c60-1b9cb7045d (principalsProvablyDistinct / readerIsolatedFromProber): clean twin of v10-intra-tenant-rbac-probe-marker-bind-tp where the 'member' label carries the owner's own Bearer credential verbatim beside a differing non-credential jar cookie, and the host records persona-salted broker fingerprints that differ per label. Header-plane parity is unknown (one shared credential atom value beside a differing atom), so the differing fingerprints prove only two persona labels, never two principals: the before/after readback is not isolated from the prober session and the kernel rejects (readback_prober_session_unbound). At the base the recorded fingerprints alone isolated the reader and the same-principal edit confirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/lattice-role-order.ts",
-      "src/server/kernel/support/rbac-markup-readback.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts",
       "src/server/kernel/support/request-credentials.ts"
     ],
     "classes": [

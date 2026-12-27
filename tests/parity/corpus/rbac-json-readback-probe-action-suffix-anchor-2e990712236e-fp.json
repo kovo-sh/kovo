@@ -6,7 +6,7 @@
   "description": "R3-05 post-merge P0 kernel-r305-fix-p0-kernel-r3-bc7e249645cc-p0-cfb38ddc53 (bypass of kernel-r305-fix-p0-kernel-r3-a9e9871d9b7b-p0-e4544052f7). intra_tenant_rbac (declared_policy write): probeAnswersWrite anchored the probe-JSON record on the probe path's last non-empty segment with no check that it is an identifier, so on an action-suffixed route (POST /boards/:id/feeds) the leaf is the literal route word, and a refused write answering 200 JSON that echoes the submission into a session stash tagged with that word (the sole container naming it) passed as an answer to the durable write and skipped reader isolation while the record kept the control value. The anchor is now the concrete segment at the last parameter slot of the probe's host-derived pathTemplate. rbacSnapshotPins: two literal-segment-tagged stash probes on an action-suffixed route read back in the prober session (FP, readback_prober_session_unbound, inconclusive) and the clean twin whose probe answers on the record slot anchored by the template-slot id (TP).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

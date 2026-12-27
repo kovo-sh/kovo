@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/support/pdf-tounicode.ts",
       "src/server/kernel/support/response-leaves.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

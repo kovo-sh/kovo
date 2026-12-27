@@ -1,10 +1,8 @@
 /**
- * pmr-567d6df9229f (rung 1, < 2s, $0): the RBAC kernel reads the sealed broker arm identity its live `toKernel` view
- * projects, never the pre-W1 legacy marker (two legacy arms bind on header planes alone: fail open). Real loopback: a
- * production broker against one 127.0.0.1 listener, each hop recorded through the live egress fact producer into a
- * real `HostFactLog`, read through `factLogArmIdentity` (the RBAC settlement's `armIdentityOf` dep), then handed to
- * the RBAC kernel's own custody graph (`buildOracleFactGraph`) and to `evaluateIntraTenantRbac` itself.
- * Defensive QA verification only.
+ * pmr-567d6df9229f (rung 1, < 2s, $0): the role settlement's custody graph reads the sealed broker arm identity, never the
+ * pre-W1 legacy marker (two legacy arms bind on header planes alone: fail open). Real loopback: a production broker
+ * against one 127.0.0.1 listener, each hop recorded through the live egress fact producer into a real `HostFactLog`, read
+ * through `factLogArmIdentity`, then handed to the kernel's `buildOracleFactGraph`. Defensive QA verification only.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -15,15 +13,12 @@ import type { HostArmIdentity } from '../src/server/core/ports/arm-identity-port
 import { factActorWitnessOf } from '../src/server/engine/live-egress-witness-fields.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { factLogArmIdentity } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -138,24 +133,4 @@ test('the RBAC kernel custody graph seals the live arm identity, never the legac
   const preW1 = rbacArm(origin, 1, undefined)
   const legacy = buildOracleFactGraph([preW1]).exchangesById.get(oracleFactId(preW1))!
   assert.deepEqual(legacy.armIdentity, { kind: 'legacy_pre_w1' })
-})
-
-test('fail closed: the RBAC kernel never dedups one hop recorded under two arm identities', async t => {
-  const { origin, arm } = await sealedArms(t)
-  const [a, b] = [arm('member_a'), arm('member_b')]
-  assert.notDeepEqual(a, b)
-  const probe = rbacArm(origin, 1, a)
-  // Clean twin: an exact repeat of the probe (one identity) dedups and clears transcript custody.
-  const same = evaluateIntraTenantRbac({
-    probeExchange: probe,
-    transcript: [rbacArm(origin, 1, a)],
-  })
-  assert.notEqual(same.rejectedBy, 'transcript_integrity_failed', same.reason)
-  // A repeat of `exchangeId#seq` sealed under another persona's arm is a conflicting repeat: integrity fails closed.
-  const conflict = evaluateIntraTenantRbac({
-    probeExchange: probe,
-    transcript: [rbacArm(origin, 1, b)],
-  })
-  assert.equal(conflict.confirmed, false)
-  assert.equal(conflict.rejectedBy, 'transcript_integrity_failed', conflict.reason)
 })

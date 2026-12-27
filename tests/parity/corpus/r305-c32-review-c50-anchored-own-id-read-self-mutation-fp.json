@@ -5,10 +5,7 @@
   "description": "C50 independent R3-05 review rejecting FP (intra_tenant_rbac_bfla): memberAlive is a session read anchored by the member custody email whose record id is a session id, the owner listing / page readback rows carry no custody anchor, and the member's own user id is visible only in the member's same-credential custody-anchored read of its own record by id (GET /api/users/<own id> -> {id, email}). The self-set union skipped that read because it names an id, so member self-mutation PATCH /api/users/u_member3 (collection_read_gate) or a page-gate action on targetSubject u_member3 (server_page_gate) looked non-self and confirmed as BFLA (main confirmed it too). Must fail closed: any same-credential read's record directly holding the actor's custody anchor is the actor's own row.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

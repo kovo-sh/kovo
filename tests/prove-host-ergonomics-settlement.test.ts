@@ -12,7 +12,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { BoundKernel, IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
@@ -177,30 +176,17 @@ describe('RBAC: no source guard binds a premise; kovo.bind guard keys are unknow
     team('p', 'member', 2, 'probe'),
   ]
 
-  async function settle() {
-    let seen: IntraTenantRbacInput | undefined
-    // The real sealed kernel behind a pass-through recorder of the premise the host hands it (zero stubbed verdicts).
-    const real = createProveHostKernel()
-    const kernel: BoundKernel = {
-      ...real,
-      evaluateIntraTenantRbac: i => {
-        seen = i
-        return real.evaluateIntraTenantRbac(i)
-      },
-    }
-    const out = await settleProveIntraTenantRbac(
+  function settle() {
+    return settleProveIntraTenantRbac(
       {
-        kernel,
+        kernel: createProveHostKernel(),
         personas,
         personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-        credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-        factLogSeqOf: () => null,
-        memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
         armIdentityOf: NO_ARM_IDENTITY,
@@ -212,14 +198,12 @@ describe('RBAC: no source guard binds a premise; kovo.bind guard keys are unknow
       undefined,
       [],
     )
-    return { out, premise: seen?.premise ?? null, kernelCalled: seen !== undefined }
   }
 
-  it('no route guard auto-resolves: the real kernel settles the premise-less round (0 FP)', async () => {
+  it('no route guard auto-resolves: a served lower-role probe is an open policy (0 FP)', async () => {
     const none = await settle()
-    assert.equal(none.out.confirmed, false)
-    assert.equal(none.kernelCalled, true)
-    assert.equal(none.premise, null)
+    assert.equal(none.confirmed, false)
+    assert.equal(none.reasonCode, 'effect_policy_open')
   })
 
   it('kovo.bind control alias binds; the deleted guard keys are unknown', () => {

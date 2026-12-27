@@ -6,9 +6,7 @@
   "description": "R3-05 K5 rejecting clean-twin FP (intra_tenant_rbac_bfla, same_handler_read_framing): the member's extended-framing read of report 42 returns the summary rendering whose line amount is redacted. D_cal from the shared calibration pair on report 43 covers only the caller-self viewer block, so the redacted amount is a diff outside D_cal: read_only_response_mismatch (no key-name or redaction-word classifier). 1-change confirming mutation (c32Pins tp): the probe carries the owner's amount.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/support/rbac-premise-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

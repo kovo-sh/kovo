@@ -49,6 +49,7 @@ import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-pro
 import {
   readKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
+  type KernelInputSnapshotV1,
 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { KisExchangeResolver } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
 import { liveKisSink } from '../../../src/server/verify/replay/live-kis-sink.ts'
@@ -96,6 +97,14 @@ const kisSignatureOf = (r: KernelInputSnapshotRow): KisSignature => ({
   outcome: r.outcome,
   reasonCode: r.reasonCode,
 })
+/**
+ * The signatures of the rounds a kernel oracle judged. A host gap is no kernel input and only the full lane seals one
+ * (`seam-role-witness-port.ts`); its reason code is compared as `prove.reasonCode`.
+ */
+const kisSignaturesOf = (rows: readonly KernelInputSnapshotRow[]): KisSignature[] =>
+  rows
+    .filter(r => (JSON.parse(r.snapshotJson) as KernelInputSnapshotV1).custody !== 'host_gap')
+    .map(kisSignatureOf)
 
 /**
  * `evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` must re-derive every persisted live verdict (an unparseable or
@@ -110,6 +119,8 @@ export function assertKisRoundTrip(
     if (!read.ok) throw new Error(`KIS ${row.oracle}: unparseable capsule (${read.reason})`)
     const kis = read.snapshot
     const replay = evaluateSnapshot(sanitizeKernelInputSnapshot(kis))
+    // A host gap holds no kernel input (`KisHostGapSnapshotV1`): it can only be a rejection, and nothing replays it.
+    if (replay === null && kis.custody === 'host_gap' && row.outcome === 'rejected') continue
     if (replay === null) throw new Error(`KIS ${row.oracle}: no offline replay`)
     const live = row.outcome === 'confirmed'
     // Part A interim: an identity-less live arm replays `fact_log_unbound`, so a live confirmation may replay rejected,
@@ -387,7 +398,7 @@ export async function executeTwinCell(
     prove,
     outcome: outcomeOf(cellId, mode, prove),
     ledger: fixture.ledger(),
-    kis: kisStore.rows.map(kisSignatureOf),
+    kis: kisSignaturesOf(kisStore.rows),
     kisRows: kisStore.rows,
     kisExchanges: kisStore.exchanges,
     confirmedPersisted: null,
@@ -442,7 +453,7 @@ export async function runTwinCellViaRunCell(
     prove: sink.outcome,
     outcome: outcomeOf(cellId, mode, sink.outcome),
     ledger: fixture.ledger(),
-    kis: rows.map(kisSignatureOf),
+    kis: kisSignaturesOf(rows),
     kisRows: rows,
     kisExchanges: sha256 => pool.storage.readKisExchange(result.runId, sha256),
     confirmedPersisted: result.terminalMetrics.confirmedPersisted,

@@ -20,7 +20,6 @@ import type {
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { citationOf } from '../src/server/kernel/support/kernel-citations.ts'
 import { citedIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
-import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import type {
   RecordedProveExchange,
@@ -305,28 +304,6 @@ describe('host consumers read only the typed fields (prose alone is inert)', () 
     assert.deepEqual(
       citedIdsOf({ exchangeIds: ['gx-wit'], role: 'grant' }, 'entitlement_witness'),
       [],
-    )
-  })
-
-  it('RBAC notes read the intervening citation and the window-mutation marker', () => {
-    const probe = recorded('gx-probe', 3, 'member_a', 'PATCH', 'probe')
-    const ctl = recorded('priv', 1, 'owner', 'POST', 'privilegedControl')
-    const code = 'intervening_role_mutation'
-    const named = { citations: { exchangeIds: ['zz9'], role: 'intervening' } } as const
-    assert.equal(interveningExchangeNote(code, named, [probe]), ' intervening_exchange=zz9')
-    assert.equal(
-      interveningExchangeNote(code, { windowMutation: true }, [probe]),
-      ' window_mutation=true',
-    )
-    assert.equal(interveningExchangeNote(code, {}, [probe]), '')
-    const viaControl = interveningExchangeNote(
-      code,
-      { citations: { exchangeIds: ['priv#1'], role: 'intervening' } },
-      [ctl],
-    )
-    assert.match(
-      viaControl,
-      /^ intervening_exchange=priv POST \S+ persona=owner role=privilegedControl$/,
     )
   })
 })

@@ -13,7 +13,6 @@ import { type RoundState, subRoundOf, type RoundExecutionResult } from '../prove
 import type { ArmSettlementTable } from '../oracle-module-contract.ts'
 import type { MissingControlArm } from '../../../kernel/primitives/missing-control-unsat.ts'
 import type { PersonaPairing } from '../oracle-spec-persona-preamble.ts'
-import { roleWitnessCloses } from '../prove-rbac-premise-query.ts'
 import type { GuardWitnessRefusal } from '../prove-missing-auth-witness.ts'
 import type { AnonControlRefusal } from '../support/anon-control-custody.ts'
 import type { OwnerReadAnchor } from '../support/prove-armer-helpers.ts'
@@ -132,7 +131,6 @@ export function armRouteSettlements<R>(
 export type DischargerTactic =
   | 'NeedAnonControl'
   | 'NeedThirdTenantControl'
-  | 'NeedRoleDominanceWitness'
   | 'NeedFreshRebracket'
   | 'NeedSecondMetamorphicPair'
   | 'NeedFreshPersistenceRead'
@@ -183,8 +181,6 @@ export type TacticRefusalCode =
   | 'write_probe_never_resent'
   | 'write_pair_never_resent'
   | 'victim_canary_round'
-  | 'role_witness_ledger_unbound'
-  | 'no_new_role_witness'
   | 'owner_tenant_unattested'
   | 'owner_reread_not_served'
   | 'peer_control_already_recorded'
@@ -217,8 +213,6 @@ export interface SettlementBrokers {
   readonly anonControl: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The strict host-ordered fresh bracket around a fresh-minted re-send of the round's served write probe. */
   readonly freshRebracket: () => (goal: HostGoal) => Promise<TacticDischarge>
-  /** A safe-read probe re-sent once a role-denial witness the settlement minted after it landed. */
-  readonly roleDominanceWitness: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The round's safe-read probe replayed as a third-tenant principal on its own credentials. */
   readonly thirdTenantControl: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The round's safe-read control and probe re-sent as one fresh pair that must reproduce the first. */
@@ -254,10 +248,13 @@ const anonymousProbeMode = (plan: AutoArmerPlan): boolean => {
   return route?.spec.modes.some(m => m.mode === mode && m.probePrincipal === 'anonymous') ?? false
 }
 
-/** The principal-dimension control tactic of a route row's pairing (tenant boundary, role boundary, else anonymous). */
-function principalTacticOf(plan: AutoArmerPlan): DischargerTactic {
+/**
+ * The principal-dimension control tactic of a route row's pairing (tenant boundary, else anonymous). `null` on a role
+ * boundary: which same-tenant principal is entitled is the script's to bind, never a host send.
+ */
+function principalTacticOf(plan: AutoArmerPlan): DischargerTactic | null {
   if (pairingOf(plan) === 'cross_tenant') return 'NeedThirdTenantControl'
-  return roleBoundary(plan) ? 'NeedRoleDominanceWitness' : 'NeedAnonControl'
+  return roleBoundary(plan) ? null : 'NeedAnonControl'
 }
 
 /** The kernel specs' names of the arms a host tactic sends; any other arm is the script's to cite. */
@@ -266,31 +263,13 @@ const CONTROL_ARM = 'ctrl'
 const READBACK_ARM = 'readback'
 /** W0C: the kernel missing-control arms (`missingControlUnsat`) a host broker records; any other stays the script's. */
 const THIRD_TENANT_ARM = 'third_tenant' satisfies MissingControlArm
-const ROLE_WITNESS_ARM = 'role_denial_witness' satisfies MissingControlArm
-const MEMBER_ALIVE_ARM = 'member_alive' satisfies MissingControlArm
 const SIBLING_GUARD_ARM = 'sibling_guard' satisfies MissingControlArm
-
-/**
- * A role premise gap the role-dominance broker can serve: the resolver lacks a dominance pair or a same-handler denial
- * (never a liveness or shape miss) and the probe is a served, decoded read operation (a `POST`-carried GraphQL `query` included).
- * A write probe is never re-sent, so its gap opens no goal. The broker re-sends only once the settlement minted a new
- * witness, else the loop ends `no_new_role_witness`.
- */
-const dominanceWitnessOpen = (facts: RoundExecutionResult['facts']): boolean =>
-  facts?.kind === 'role_premise_gap' &&
-  facts.probeServed &&
-  facts.probeIsReadOperation &&
-  roleWitnessCloses(facts.unresolved)
 
 /**
  * The goal state one obligation UNSAT names, read off the route family's pairing, the cause's own fields and the arms
  * the kernel asks to re-witness (`edit.rewitness`, in the unmet leaf's own order).
  */
-function goalOfUnsat(
-  unsat: Unsat,
-  facts: RoundExecutionResult['facts'],
-  plan: AutoArmerPlan,
-): GoalState {
+function goalOfUnsat(unsat: Unsat, plan: AutoArmerPlan): GoalState {
   const open = (tactic: DischargerTactic): GoalState => ({
     kind: 'open_goals',
     goals: [{ tactic, code: unsat.code, rewitness: unsat.edit.rewitness, source: 'unsat' }],
@@ -299,6 +278,10 @@ function goalOfUnsat(
     kind: 'refuted',
     refutation: { kind: 'llm_owned_move', code: unsat.code, nextMove: unsat.nextMove },
   })
+  const principal = (): GoalState => {
+    const tactic = principalTacticOf(plan)
+    return tactic === null ? llm() : open(tactic)
+  }
   const cause = unsat.cause
   switch (cause.kind) {
     case 'control_not_contrasted':
@@ -309,7 +292,7 @@ function goalOfUnsat(
         }
       switch (cause.dimension) {
         case 'principal':
-          return open(principalTacticOf(plan))
+          return principal()
         case 'operation':
           return llm()
         case 'requestPlane':
@@ -336,17 +319,13 @@ function goalOfUnsat(
         case ANON_ARM:
           return open(anonymousProbeMode(plan) ? 'NeedUnauthPrivateWitness' : 'NeedAnonControl')
         case CONTROL_ARM:
-          return open(principalTacticOf(plan))
+          return principal()
         case READBACK_ARM:
           return open('NeedFreshPersistenceRead')
         case THIRD_TENANT_ARM:
           return open('NeedThirdTenantControl')
-        case ROLE_WITNESS_ARM:
-          return dominanceWitnessOpen(facts) ? open('NeedRoleDominanceWitness') : llm()
         case SIBLING_GUARD_ARM:
           return open('NeedSiblingGuardWitness')
-        // Every settlement pass already sends the one alive read the host can; a miss after it is the script's.
-        case MEMBER_ALIVE_ARM:
         default:
           return llm()
       }
@@ -375,8 +354,10 @@ function goalOfPrimitiveMiss(miss: PrimitiveMiss, plan: AutoArmerPlan): GoalStat
     refutation: { kind: 'llm_owned_move', code, nextMove: miss.nextMove },
   }
   switch (miss.nextMove) {
-    case 'witness_dimension_control':
-      return miss.primitive === 'neg_control' ? open(principalTacticOf(plan)) : llm
+    case 'witness_dimension_control': {
+      const tactic = miss.primitive === 'neg_control' ? principalTacticOf(plan) : null
+      return tactic === null ? llm : open(tactic)
+    }
     case 'redraw_host_entropy':
       return miss.primitive === 'typed_state_delta' ? open('NeedFreshRebracket') : llm
     case 'cite_projected_arms':
@@ -389,13 +370,10 @@ function goalOfPrimitiveMiss(miss: PrimitiveMiss, plan: AutoArmerPlan): GoalStat
 
 /** The host producer miss a fresh host-ordered bracket re-witnesses (no pre-probe anonymous control was recorded). */
 const CONTROL_FIRST_ANON_MISSING = 'control_first_anon_missing'
-/** The RBAC settlement's premise-gap reject code (its typed `role_premise_gap` facts name the resolver's miss). */
-const ROLE_PREMISE_GAP_CODE = 'missing_role_restriction_premise'
 
 /**
  * The open goal a reject with no obligation UNSAT names through its typed host facts, else `null`: a canary-less
- * write's `control_first_anon_missing` transition gap re-witnesses a fresh bracket, and an RBAC premise gap whose
- * resolver miss a pre-probe role-denial witness closes ({@link dominanceWitnessOpen}) re-witnesses the role denial.
+ * write's `control_first_anon_missing` transition gap re-witnesses a fresh bracket.
  */
 function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
   const facts = result.facts
@@ -409,15 +387,6 @@ function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
             source: 'facts',
           }
         : null
-    case 'role_premise_gap':
-      return result.reasonCode === ROLE_PREMISE_GAP_CODE && dominanceWitnessOpen(facts)
-        ? {
-            tactic: 'NeedRoleDominanceWitness',
-            code: ROLE_PREMISE_GAP_CODE,
-            rewitness: ['role_denial_witness'],
-            source: 'facts',
-          }
-        : null
     default:
       return null
   }
@@ -426,8 +395,7 @@ function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
 /** The goal state of a settled candidate (pure): the kernel's own typed miss first, then the reject's host facts. */
 export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): GoalState {
   if (result.confirmed) return { kind: 'qed' }
-  if (result.obligationUnsat !== undefined)
-    return goalOfUnsat(result.obligationUnsat, result.facts, plan)
+  if (result.obligationUnsat !== undefined) return goalOfUnsat(result.obligationUnsat, plan)
   const missed =
     result.primitiveMiss === undefined ? null : goalOfPrimitiveMiss(result.primitiveMiss, plan)
   if (missed?.kind === 'open_goals') return missed
@@ -443,7 +411,7 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
 
 /**
  * The production tactic bindings of a plan: `NeedAnonControl` and `NeedFreshRebracket` on an armed anonymous gate, a
- * same-tenant row's `NeedRoleDominanceWitness`, a cross-tenant row's `NeedThirdTenantControl`, an anonymous-probe
+ * cross-tenant row's `NeedThirdTenantControl`, an anonymous-probe
  * mode's `NeedUnauthPrivateWitness`, and `NeedSiblingGuardWitness` /
  * `NeedSecondMetamorphicPair` / `NeedFreshPersistenceRead` on every plan (each broker fails closed on the round's own
  * recorded facts). A declined anonymous gate is `gate_declined`; a principal control the route row's persona pairing
@@ -464,9 +432,6 @@ export function settlementTacticTableOf(
       pairingOf(plan) === 'cross_tenant'
         ? { kind: 'broker', discharge: brokers.thirdTenantControl() }
         : none,
-    NeedRoleDominanceWitness: roleBoundary(plan)
-      ? { kind: 'broker', discharge: brokers.roleDominanceWitness() }
-      : none,
     NeedFreshRebracket: armed ? { kind: 'broker', discharge: brokers.freshRebracket() } : ungated,
     NeedSecondMetamorphicPair: { kind: 'broker', discharge: brokers.secondMetamorphicPair() },
     NeedFreshPersistenceRead: { kind: 'broker', discharge: brokers.freshPersistenceRead() },

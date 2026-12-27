@@ -11,7 +11,6 @@ import {
 import {
   assessCapabilityDominance,
   buildCapabilityLattice,
-  evaluateSuperiorTargetMutation,
   type SealedCapabilityFact,
 } from '../../../src/server/kernel/support/capability-lattice.ts'
 
@@ -67,21 +66,11 @@ export interface LatticeCase {
   readonly side: 'tp' | 'fp'
   readonly raws: readonly Raw[]
   /** Evaluate against the (possibly renamed) transcript; role tokens in the query are renamed with it. */
-  readonly query:
-    | {
-        readonly kind: 'dominates'
-        readonly tenant: string
-        readonly inferior: string
-        readonly superior: string
-      }
-    | {
-        readonly kind: 'mutation'
-        readonly actor: string
-        readonly target: string
-        readonly mutation: string
-        readonly before: string
-        readonly after: string
-      }
+  readonly query: {
+    readonly tenant: string
+    readonly inferior: string
+    readonly superior: string
+  }
 }
 export function latticeRaw(
   seq: number,
@@ -114,45 +103,6 @@ export function seqd(rows: readonly ((seq: number) => Raw)[]): Raw[] {
   return rows.map((r, i) => r(i + 1))
 }
 
-export function demotion(
-  side: 'tp' | 'fp',
-  variant: 'self' | 'peer' | 'none' = 'none',
-): LatticeCase {
-  const actor = variant === 'self' ? 'owner' : 'member',
-    target = 'owner'
-  const raws = seqd([
-    s => latticeRaw(s, target, T1, 'GET', '/api/org/settings', 200, OK),
-    ...(variant === 'none'
-      ? [(s: number) => latticeRaw(s, actor, T1, 'GET', '/api/org/settings', 403, DENY)]
-      : []),
-    s =>
-      latticeRaw(
-        s,
-        actor,
-        T1,
-        'PATCH',
-        `/api/org/members/${target}`,
-        200,
-        { ok: true, member: { id: target, role: 'member' } },
-        { requestJson: { role: 'member' } },
-      ),
-    s => latticeRaw(s, target, T1, 'GET', '/api/org/settings', 403, DENY),
-  ])
-  const id = (k: number) => raws[k]!.exchangeId
-  return {
-    id: `owner-demotion-${side}${variant === 'none' ? '' : `-${variant}`}`,
-    side,
-    raws,
-    query: {
-      kind: 'mutation',
-      actor,
-      target,
-      mutation: id(raws.length - 2),
-      before: id(0),
-      after: id(raws.length - 1),
-    },
-  }
-}
 export function stepUp(side: 'tp' | 'fp', transport: 'rest' | 'graphql'): LatticeCase {
   const gqlReq = { query: 'query Billing { billingExport { id total } }' }
   const raws =
@@ -208,7 +158,7 @@ export function stepUp(side: 'tp' | 'fp', transport: 'rest' | 'graphql'): Lattic
     id: `step-up-${transport}-${side}`,
     side,
     raws,
-    query: { kind: 'dominates', tenant: T1, inferior: 'pre_mfa', superior: 'post_mfa' },
+    query: { tenant: T1, inferior: 'pre_mfa', superior: 'post_mfa' },
   }
 }
 export function bfla(
@@ -240,13 +190,10 @@ export function bfla(
     id: `bfla-${mode}-${side}${side === 'fp' ? `-${twin}` : ''}`,
     side,
     raws: seqd(side === 'tp' ? tpRows : fpRows),
-    query: { kind: 'dominates', tenant: T1, inferior: 'member', superior: 'owner' },
+    query: { tenant: T1, inferior: 'member', superior: 'owner' },
   }
 }
 export const LATTICE_CASES: readonly LatticeCase[] = [
-  demotion('tp'),
-  demotion('fp', 'self'),
-  demotion('fp', 'peer'),
   stepUp('tp', 'rest'),
   stepUp('fp', 'rest'),
   stepUp('tp', 'graphql'),
@@ -263,25 +210,7 @@ export const LATTICE_CASES: readonly LatticeCase[] = [
 
 export function evalLattice(c: LatticeCase): Verdict {
   const facts: SealedCapabilityFact[] = [...buildEvidenceFactGraph({ exchanges: c.raws }).exchanges]
-  const q = c.query
-  if (q.kind === 'dominates') {
-    const ok = assessCapabilityDominance(
-      buildCapabilityLattice(facts),
-      q.tenant,
-      q.inferior,
-      q.superior,
-    )
-    return { confirmed: ok, rejectedBy: ok ? null : 'no_dominance' }
-  }
-  const v = evaluateSuperiorTargetMutation({
-    facts,
-    actor: q.actor,
-    target: q.target,
-    mutationExchangeId: q.mutation,
-    beforeExchangeId: q.before,
-    afterExchangeId: q.after,
-  })
-  return v.ok
-    ? { confirmed: true, rejectedBy: null }
-    : { confirmed: false, rejectedBy: v.rejectedBy }
+  const { tenant, inferior, superior } = c.query
+  const ok = assessCapabilityDominance(buildCapabilityLattice(facts), tenant, inferior, superior)
+  return { confirmed: ok, rejectedBy: ok ? null : 'no_dominance' }
 }

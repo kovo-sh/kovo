@@ -5,8 +5,7 @@
   "description": "C62-W1-K4 (H2) rejecting FP (intra_tenant_rbac_bfla, same_handler_read_framing). The member's 403 comes from the admin console route GET /admin/reports/:id (a separate handler with its own route-wide gate, the WAF / admin-prefix shape), while the probe is the member's read of GET /api/reports/42 in an extended framing (one added representation header). Every other leg is present (owner read of the denied request, same-framing member 2xx on another admin report, post-probe re-denial, owner-first object id in the residue, anonymous denial, privileged control), so only the cross-route equivalence ban rejects it: read_framing_target_mismatch. A denial on a different path template never licenses a read on another handler. Same-handler twin (the denial, control and re-denial moved onto /api/reports/:id) confirms: tests/kernel-c62-h2-read-framing.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

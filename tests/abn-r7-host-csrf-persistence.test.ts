@@ -19,17 +19,15 @@ import {
 import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HydratableEntry } from '../src/server/kernel/ir/transcript-entry.ts'
-import type {
-  IntraTenantRbacInput,
-  IntraTenantRbacVerdict,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import {
-  captureIntraTenantRbacSnapshot,
-  hydrateIntraTenantRbacInput,
+  captureTenancyCanarySnapshot,
+  hydrateTenancyCanaryInput,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { tenancyInput } from './helpers/tenancy-kis-fixture.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const hmac = (c: string) => c.repeat(64) as WireBindingHmac
@@ -180,29 +178,16 @@ describe('ABN R8: the retest seam stamps wire provenance exactly as the live sea
 describe('ABN R7: KIS round trip keeps the broker wire-auth custody plane', () => {
   test('capture -> sanitize -> JSON -> hydrate preserves wireAuthCustody', () => {
     const plane: WireAuthCustodyPlane = { kind: 'projected', custody: CUSTODY }
+    const recorded = tenancyInput()
     const input = {
-      probeExchange: {
-        exchangeId: 'probe',
-        seq: 1,
-        origin: ORIGIN,
-        method: 'PUT',
-        path: '/api/notes/n-1',
-        status: 200,
-        actorPersona: 'alice',
-        actorTenant: 'org-a',
-        actorRole: 'member',
-        requestHeaders: { cookie: 'sid=[REDACTED]' },
-        wireAuthCustody: plane,
-      },
-    } as unknown as IntraTenantRbacInput
-    const verdict = {
-      confirmed: false,
-      rejectedBy: 'missing_control',
-      reason: 'fixture',
-    } as unknown as IntraTenantRbacVerdict
-    const snap = sanitizeKernelInputSnapshot(captureIntraTenantRbacSnapshot(input, verdict))
+      ...recorded,
+      probeExchange: { ...recorded.probeExchange, wireAuthCustody: plane },
+    }
+    const snap = sanitizeKernelInputSnapshot(
+      captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input)),
+    )
     const parsed = parseKernelInputSnapshot(JSON.stringify(snap))
     assert.ok(parsed)
-    assert.deepEqual(hydrateIntraTenantRbacInput(parsed).probeExchange.wireAuthCustody, plane)
+    assert.deepEqual(hydrateTenancyCanaryInput(parsed).probeExchange.wireAuthCustody, plane)
   })
 })

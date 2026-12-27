@@ -5,9 +5,7 @@
   "description": "EXP134-S1A R3-05 independent review rejecting FP (intra_tenant_rbac_bfla): covers three kernel bypasses found and fixed during review: (1) markerReplacedPriorScalar skipping field uniqueness and submitted key-path binding at root / single-key-envelope depth (!viaMulti) and treating a shrinking root as a single-key envelope without checking before-read arity; (2) committed4xxWrite otherReader omitting broker credentialFingerprint parity when wire auth headers are redacted; (3) declaredPolicyRuleFailure letting a REST globstar rule bind multiplexed #opId GraphQL/non-REST operation keys. g2Pins replay every rejecting FP variant plus a confirming on-path distinct-fingerprint twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

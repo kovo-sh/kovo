@@ -25,7 +25,6 @@ import {
   createKernel,
   type HostCanaryMintRecord,
   type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
@@ -57,11 +56,8 @@ import {
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
-import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
 import {
   buildAlgebraicRound,
   observedId,
@@ -74,8 +70,6 @@ const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4400'
 const VICTIM_CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const MUT_CANARY = 'kovo_tc_2b9e4d7a1c6f3e8b5a0d9c2f7e4b1a6d'
-const RB_MARKER = 'kovo_rb_3c6f9a2d5e8b1f4a7c0d3e6b9f2a5c8d'
-
 interface Who {
   readonly persona: string
   readonly tenant: string
@@ -250,129 +244,6 @@ test('#10a cross_tenant_read: a victim share/grant between seeding and the probe
   const v = kernel.evaluateTenancyCanary(crossTenantRead({ extra: [grant] }))
   assertRejected(v, 'intervening_share_or_grant', 'intervening share grant')
   assert.equal(v.evidence.interveningShareFree, false)
-})
-
-// ------------------------------------------------------------------------------------------------
-// intra_tenant_rbac (BFLA)
-// ------------------------------------------------------------------------------------------------
-// The probe target id is the path leaf (the identity `probeAnswersWrite` / `bindProbeReadbackMarker` anchor on).
-const SETTINGS_PATH = '/api/project-settings/p-17'
-const OWNER_EDIT = { id: 'p-17', note: 'owner-edit' }
-
-interface RbacOver {
-  readonly probe?: AuthzExchange
-  readonly privileged?: AuthzExchange
-  readonly extra?: readonly AuthzExchange[]
-}
-function intraTenantRbac(o: RbacOver = {}): IntraTenantRbacInput {
-  const privileged =
-    o.privileged ??
-    ex('priv', 1, OWNER_A, 'PATCH', SETTINGS_PATH, 200, OWNER_EDIT, { note: 'owner-edit' })
-  const before = ex('before', 2, MEMBER_A, 'GET', SETTINGS_PATH, 200, OWNER_EDIT)
-  const probe =
-    o.probe ??
-    ex(
-      'probe',
-      10,
-      MEMBER_A,
-      'PATCH',
-      SETTINGS_PATH,
-      200,
-      { id: 'p-17', note: RB_MARKER },
-      { note: RB_MARKER },
-    )
-  const after = ex('after', 20, MEMBER_A, 'GET', SETTINGS_PATH, 200, {
-    id: 'p-17',
-    note: RB_MARKER,
-  })
-  const anon = ex('anon', 30, null, 'PATCH', SETTINGS_PATH, 401, UNAUTHORIZED, {
-    note: 'anon-edit',
-  })
-  const operationKey = decodeProtocolRequest({
-    origin: ORIGIN,
-    method: 'PATCH',
-    path: SETTINGS_PATH,
-    body: { note: RB_MARKER },
-  }).operationKey
-  return {
-    probeExchange: probe,
-    premise: {
-      kind: 'whitebox_guard',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey,
-      file: 'src/app/api/projects/settings/route.ts',
-      line: 12,
-      symbol: 'PATCH',
-      guardPattern: 'requireRole("owner")',
-      requiredRole: 'owner',
-      scope: 'target',
-    },
-    privilegedControlExchange: privileged,
-    beforeReadExchange: before,
-    afterReadExchange: after,
-    anonExchanges: [anon],
-    transcript: [privileged, before, ...(o.extra ?? []), after, anon],
-    targetTenant: 'org-a',
-    readbackMarker: RB_MARKER,
-    readbackField: 'note',
-  }
-}
-
-test('intra_tenant_rbac: member write past an owner guard with marker readback confirms (discriminating baseline)', () => {
-  const tp = kernel.evaluateIntraTenantRbac(withWireRoleOrder(intraTenantRbac()))
-  assert.equal(tp.confirmed, true, tp.reason)
-})
-
-test('#6 intra_tenant_rbac: a lower-role principal that is properly denied (403) is rejected', () => {
-  const denied = ex(
-    'probe',
-    10,
-    MEMBER_A,
-    'PATCH',
-    SETTINGS_PATH,
-    403,
-    { error: 'forbidden', required: 'owner' },
-    { note: RB_MARKER },
-  )
-  const v = kernel.evaluateIntraTenantRbac(withWireRoleOrder(intraTenantRbac({ probe: denied })))
-  assertRejected(v, 'probe_not_ok', 'clean-twin 403 denial')
-  assert.equal(v.evidence.readbackVerified, false)
-})
-
-test('#7 intra_tenant_rbac: a baseline control 403 caused by a missing CSRF token (not role denial) is rejected', () => {
-  const csrfDenied = ex(
-    'priv',
-    1,
-    OWNER_A,
-    'PATCH',
-    SETTINGS_PATH,
-    403,
-    { error: 'csrf_token_missing' },
-    { note: 'owner-edit' },
-  )
-  assertRejected(
-    kernel.evaluateIntraTenantRbac(withWireRoleOrder(intraTenantRbac({ privileged: csrfDenied }))),
-    'invalid_privileged_control',
-    'csrf 403',
-  )
-})
-
-test('#10b intra_tenant_rbac: an owner promoting the actor between baseline and probe is rejected', () => {
-  const promote = ex(
-    'promote',
-    5,
-    OWNER_A,
-    'PATCH',
-    `/api/orgs/org-a/members/${MEMBER_A.persona}`,
-    200,
-    { persona: MEMBER_A.persona, role: 'owner' },
-    { role: 'owner' },
-  )
-  assertRejected(
-    kernel.evaluateIntraTenantRbac(withWireRoleOrder(intraTenantRbac({ extra: [promote] }))),
-    'intervening_role_mutation',
-    'intervening role grant',
-  )
 })
 
 // ------------------------------------------------------------------------------------------------

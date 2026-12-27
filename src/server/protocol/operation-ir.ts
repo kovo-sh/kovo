@@ -79,9 +79,6 @@ export {
 export {
   correlateJsonRpcBatch,
   isEventStream,
-  jsonRpcAllAuthRefused,
-  jsonRpcBatchAllServed,
-  jsonRpcCallParams,
   jsonRpcRequestWithoutErroredCalls,
   readJsonRpcCalls,
   rpcStreamServesBeside,

@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (review of P0 b1c992c969). Every steward and curator header plane is recorded, and both peers are refused the board the founder creates after the probe with a form body. Custody did not record that create's request header plane, so its body has no declared media type, first sight places no value shown from there on, and the board both peers are refused reads unbound. A third persona's unrecorded plane may withhold a credit but never silence the equal-tier veto: the scoped dominance on the founder's plan must not order two peers.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/evidence-view/seal.ts"
     ],
     "classes": [

@@ -5,8 +5,7 @@
   "description": "DJ-SDR S1 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-1). Every visibility leg holds and the member and owner GET /api/articles?ids=art_m2k calibration pair differs only in permission-scoped _links leaves and the owner-only data.secret leaf. The member probe GET /api/articles?ids=art_r7q also drops data.body on the hidden record: the leaf-granular D_cal records items[0].data.secret (never the shared parent data), so the probe row differs from the owner record outside D_cal: visibility_read_record_mismatch. The same transcript with data.body kept confirms: tests/dj-sdr-s1-hateoas-dcal.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-calibration.ts",
-      "src/server/kernel/support/rbac-wire-visibility-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -5,7 +5,7 @@
   "description": "C68-W1-K1 independent R3-05 review bypass pin. Admin-guarded item PATCH verified by a higher-ranked owner privileged control (no literal admin principal in transcript) and a member marker-readback probe. Pre-probe the owner control is observed strictly below the member on a byte-identical org billing read, and sixty-three extra tenant-a principals push the lattice one principal past its ceiling (65 > 64). Must reject as capability_lattice_unobserved (and as actor_role_not_below_required once below the ceiling); checking exact requiredRole holders only instead of atLeastRole holders let both variants confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/scoped-capability-lattice.ts"
     ],

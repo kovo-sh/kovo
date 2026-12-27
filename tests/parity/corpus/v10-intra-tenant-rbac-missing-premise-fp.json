@@ -5,7 +5,7 @@
   "description": "A tenant-A member reaches a mutation that is denied for an anonymous caller, but no explicit role-restriction premise binds it to the owner role.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

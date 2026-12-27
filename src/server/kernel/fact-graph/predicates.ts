@@ -180,9 +180,6 @@ export const servesSubstantive = (exchange: FactExchange, polarity: OutcomePolar
 /** Credit {@link servesSubstantive}. */
 export const isSubstantiveSuccess = (exchange: FactExchange): boolean =>
   servesSubstantive(exchange, 'credit')
-/** Veto {@link servesSubstantive}. */
-export const isSubstantiveVetoSuccess = (exchange: FactExchange): boolean =>
-  servesSubstantive(exchange, 'veto')
 /**
  * Dual-polarity strict auth denial: 401/403 or typed structured denial without substantive data. A typed denial served
  * beside a `data` / `result` member in any sealed reading or batch member ({@link servedBesideRefusal}) never credits.

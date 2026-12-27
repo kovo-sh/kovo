@@ -26,8 +26,7 @@
  *   premise-less destructive replay could only spend the target of a round that can never confirm.
  *
  * Same-tenant RBAC: the destructive probe's anonymous control (a `DELETE`, or a disposable-twin form `POST` after its
- * `twin_disposal_read`), then, last before the probe, the role-restriction and field-mask witness reads. Those run on
- * the round's authenticated jar through `rbacRunScopedDeps`; no write may lie between them and the probe.
+ * `twin_disposal_read`).
  *
  * Every other arm rides the shared round-local sandwich (`control-arm-builders.ts`): one dispatch per demand per round.
  * A failed send is counted and never blocks the probe: the kernel judges a missing arm fail-closed.
@@ -82,11 +81,6 @@ import {
   type PreProbeAnonMode,
   type PreProbeHop,
 } from './control-arm-builders.ts'
-import {
-  choreography as rbacWitnesses,
-  probeMutationMarkerOf,
-} from './families/rbac-witnesses.choreography.ts'
-import { memberAliveProbeOf, rbacRunScopedDeps } from './families/rbac.choreography.ts'
 import { slugSafeParentCollectionOf } from './path-parent.ts'
 
 /** The spine's arm sends. An anonymous arm rides the round's isolated `control` jar on either lane. */
@@ -274,32 +268,15 @@ async function controlFirstSetOf(
 }
 
 async function runRbacSpine(spine: Spine): Promise<void> {
-  const { core, state, hop, decoded, lanes } = spine
+  const { state, hop, decoded, lanes } = spine
   const isDelete = canonicalMethod(hop.method) === 'DELETE'
   // A destructive RBAC probe: the hop's own HTTP `DELETE` (an opaque Server Action is never host-readable), or a form
   // `POST` whose round holds a disposable-twin privileged control (`prove-rbac-twin-arms.ts`).
-  if (decoded.transport !== 'next-action') {
-    const anon = () => anonArmOf(spine, 'delete_anon_control')
-    const arms = isDelete ? [anon()] : rbacTwinProbeArms(state, hop, decoded, anon)
-    await sendArms(spine, arms, lanes.hop)
-  }
-  if (decoded.transport !== 'rest' || decoded.isReadOperation) return
-  const deps = {
-    ...rbacRunScopedDeps(core, state.fork),
-    memberAlive: memberAliveProbeOf(core, state),
-  }
-  const write = {
-    origin: hop.resolvedUrl.origin,
-    pathAndQuery: `${hop.resolvedUrl.pathname}${hop.resolvedUrl.search}`,
-    actorPersona: hop.persona,
-    requestBody: hop.resolvedBody,
-    marker: probeMutationMarkerOf(state.canaries, hop.resolvedBody),
-    destructive: isDelete,
-    roundPairs: state.choreography.rolePairs,
-  }
-  await rbacWitnesses.beforeProbe(deps, write, state.exchanges)
+  if (decoded.transport === 'next-action') return
+  const anon = () => anonArmOf(spine, 'delete_anon_control')
+  const arms = isDelete ? [anon()] : rbacTwinProbeArms(state, hop, decoded, anon)
+  await sendArms(spine, arms, lanes.hop)
 }
-
 /** An owner object held by a typed custody premise: a `victimCanary` mint, an adopted-value binding or a grant seed. */
 function victimCustodyPremise(core: ProveHostCore, state: RoundState): boolean {
   if (state.canaries.some(c => c.kind === 'victimCanary')) return true

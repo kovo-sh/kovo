@@ -5,7 +5,7 @@
   "description": "An anonymous caller also rotates the API key successfully: the operation is public, so a member succeeding is not a role-restriction bypass (public_operation_veto).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

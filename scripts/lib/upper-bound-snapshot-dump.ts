@@ -16,6 +16,7 @@ import type { KernelInputSnapshotRow } from '../../src/server/store.ts'
 import type { ProveSettlementKind } from '../../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { KIS_CAUSAL_ORACLE } from '../../src/server/verify/replay/kis-causal-capsule.ts'
+import type { KisAuthzCoreCapsule } from '../../src/server/verify/replay/kis-authz-core-shape.ts'
 import type { KisScenarioFamily } from '../../src/server/verify/replay/kis-extended-capsules.ts'
 import {
   inlineKernelInputSnapshot,
@@ -37,6 +38,8 @@ const canonical = (name: string): string => resolveOracleRoute(name)?.canonical 
 /** Every persisted `kernel_input_snapshots.oracle` capsule family (closed: a new family must declare its scope). */
 type PersistedKisOracle =
   | KisKernelFamily
+  | KisAuthzCoreCapsule['family']
+  | 'access_control'
   | 'header_contract'
   | 'matrix_sweep'
   | 'oob_custody'
@@ -63,7 +66,10 @@ const sealedBy = (...settlements: ProveSettlementKind[]): CapsuleScope => ({
 const CAPSULE_SCOPE: Readonly<Record<PersistedKisOracle, CapsuleScope>> = {
   // Tenancy kernel (read / write / handle-squat rounds).
   tenancy_canary: sealedBy('tenancy'),
-  // RBAC kernel (`captureIntraTenantRbacSnapshot` persists `access_control`).
+  // The AuthZ cores (`settleOnAuthzCore`): the primary judges of a tenancy and of a tenant-wide RBAC round.
+  authz_effect: sealedBy('tenancy'),
+  wire_rbac: sealedBy('intra_tenant_rbac'),
+  // The RBAC route's `sealedAs`: a rejected round that left no kernel input (`kis-host-gap-capsule.ts`).
   access_control: sealedBy('intra_tenant_rbac'),
   // Causal authz: tenancy write delta / canary-less write, RBAC transitions, protocol-state race, field-level disclosure,
   // browser execution (P2-2B-3: `browser_exec` settles only as a causal capsule).

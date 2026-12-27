@@ -5,8 +5,7 @@
   "description": "S6-B3 R3-05 review rejecting FP (intra_tenant_rbac_bfla). The calibrated opaque capability premise arm is deleted (no producer). A pin carrying that removed premise kind, over the ordering the deleted arm used to accept (owner Route A calibration served BEFORE the member Route A denial, member alive read after, probe read of Route B), must fail closed at premise admission as an unsupported premise kind rather than falling through to any static or dynamic premise arm or the in-window grant veto exemptions.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

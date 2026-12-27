@@ -5,7 +5,7 @@
   "description": "The owner control is the marker-swap twin but returns HTTP 200 with a GraphQL FORBIDDEN error and null data, so no privileged success was observed. Rejected with `invalid_privileged_control` (R3-05 bypass variant).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

@@ -9,7 +9,7 @@
       "src/server/kernel/support/volatile-state-keys.ts",
       "src/server/kernel/oracles/effect-typing.ts",
       "src/server/kernel/oracles/family-3.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/receipts/composite-terminal-3.ts"
     ],
     "classes": [

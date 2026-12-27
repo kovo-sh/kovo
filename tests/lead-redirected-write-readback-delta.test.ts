@@ -70,7 +70,7 @@ async function sealedRound(t: TestContext, app: App) {
     kernelSnapshots: kis.port,
     redirects: 'recorded',
   })
-  const out = await host.runProofScript({ oracle: 'intra_tenant_rbac', script: SCRIPT })
+  const out = await kis.prove(host, { oracle: 'intra_tenant_rbac', script: SCRIPT })
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.deepEqual(kis.failures, [])
   const rows = kis.rows.map(r => {
@@ -96,7 +96,7 @@ describe('a redirected write is judged by its sealed readback', { concurrency: t
   ] as const) {
     test(`TP: ${name}, the write landed: one advisory lead`, async t => {
       const { selection, wire, reasonCode } = await sealedRound(t, { location, commits: true })
-      assert.equal(reasonCode, 'missing_role_restriction_premise')
+      assert.equal(reasonCode, 'effect_policy_open')
       assert.equal(wire.kind === 'live_effect' && wire.effect.kind, 'state_delta')
       assert.deepEqual(
         selection.leads.map(l => l.operationKey),

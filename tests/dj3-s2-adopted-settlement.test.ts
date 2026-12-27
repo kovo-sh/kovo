@@ -236,11 +236,7 @@ async function settle(t: Twin) {
       t.runLog === false
         ? { kind: 'unbound', reason: 'test' }
         : { kind: 'recorded', factLog: log, recordedIds: new Set() },
-    getRoleDenialWitnesses: boundRoleWitnessTestPort(
-      () => [],
-      () => null,
-      () => null,
-    ),
+    getRoleDenialWitnesses: boundRoleWitnessTestPort(() => []),
     kernel: createKernel(),
     kernelSnapshots: boundKernelSnapshotTestPort({
       onCausalProofEvaluated: req => void captured.push({ ...req }),

@@ -5,10 +5,7 @@
   "description": "C49 guarded 401 sibling witness whose only principal carrier is a custom token header the broker never attested for any exchange. An unattested custom header is not a credential carrier, so the auth-carrier-kind guard has no carrier to compare and the 401 must not become a role-denial witness (fail closed).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

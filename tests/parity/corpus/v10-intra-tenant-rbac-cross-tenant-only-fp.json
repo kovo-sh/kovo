@@ -5,7 +5,7 @@
   "description": "Tenant-B owner is denied on the tenant-A operation, which proves tenancy isolation only; it is never evidence that tenant-A members lack an owner role.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

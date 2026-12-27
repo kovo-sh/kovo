@@ -106,25 +106,6 @@ function hasTable(db: DatabaseSync, table: string): boolean {
   )
 }
 
-/**
- * Broker attestation lookup for legacy fingerprint-less RBAC snapshots: the run's own `broker_exchanges` row for the
- * same host exchange id and run. `null` (no lookup; replay stays fail-closed) when the run predates the column.
- */
-function brokerCredentials(
-  db: DatabaseSync,
-): ((runId: string, exchangeId: string) => string | null) | null {
-  if (!hasTable(db, 'broker_exchanges')) return null
-  const columns = db.prepare("SELECT 1 FROM pragma_table_info('broker_exchanges') WHERE name = ?")
-  if (columns.get('credential_fingerprint') === undefined) return null
-  const lookup = db.prepare(
-    'SELECT credential_fingerprint AS fp FROM broker_exchanges WHERE id = ? AND run_id = ?',
-  )
-  return (runId, exchangeId) => {
-    const fp = lookup.get(exchangeId, runId)?.fp
-    return typeof fp === 'string' ? fp : null
-  }
-}
-
 const PRE_KERNEL_STAGES: Readonly<Record<PreKernelStage, true>> = {
   oracle_unroutable: true,
   seam_fact_log_absent: true,
@@ -258,7 +239,6 @@ function replaySnapshots(
     return
   }
   let seenSnapshot = false
-  const brokerCredentialOf = brokerCredentials(db)
   const exchangesOf = sqliteKisExchangeResolvers(db)
   const snapshots = db.prepare(
     'SELECT id, run_id, oracle, outcome, snapshot_json FROM kernel_input_snapshots',
@@ -281,10 +261,7 @@ function replaySnapshots(
       ++tally.invalidSnapshots
       continue
     }
-    const after = evaluateSnapshot(
-      snapshot,
-      brokerCredentialOf ? f => brokerCredentialOf(runId, f.exchangeId) : undefined,
-    )
+    const after = evaluateSnapshot(snapshot)
     if (after === null) {
       ++tally.unsupportedSnapshots
       continue

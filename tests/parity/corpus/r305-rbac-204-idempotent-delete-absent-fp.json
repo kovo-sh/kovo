@@ -5,10 +5,7 @@
   "description": "K4 rejecting FP (intra-tenant RBAC, isolated null-step slot-delta readback). A member's REST DELETE of an API key (whitebox_guard premise with effectKind api_key_rotation) is answered by a bare 204, and the admin's privileged control is a disposable twin. A twin control is banned for an effect-kind premise unless a verified collection-removal slot delta backs the delete. Here the admin's stable null-step and before reads of the key collection never list the target key, so the 204 is an idempotent delete of a row that was already gone: no slot delta, the twin ban stands, and the kernel must reject as invalid_privileged_control. Clean twin (k4Pin.cleanTwin, one change: the target row is listed in both pre-probe collection reads) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/rbac-priv-control.ts"
     ],
     "classes": [

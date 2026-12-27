@@ -5,9 +5,7 @@
   "description": "C32 re-review #2 rejecting FP (P0, intra_tenant_rbac_bfla): memberAlive returns ID-less {\"unread\":3} while premise forges actorSubject:\"u_forged\", allowing member PATCH /api/users/u_member3 (self-mutation) to look like an existing non-self item in owner's GET /api/users list. Must fail closed because memberAlive must name exactly one matching top-level/nested actor subject ID.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": ["bfla", "authorization"]
   },

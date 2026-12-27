@@ -6,8 +6,7 @@
   "description": "R3-05 post-merge P0 f6fa09336826 (2671625972 + 3060394aa2): the admin read differs from the member read only by privileged-only data records shaped like write descriptors. (1) An audit log shares one schema, so the member-visible read-event record ({action: GET, item}) is a same-key safe-method peer for the admin-only change-event record ({action: DELETE, item}). (2) The response envelope echoes the probe's own request ({method: GET, path}) and an admin-only record ({method: DELETE, path}) sits one segment below it once the query is dropped. No structural rule tells such data from a hypermedia write affordance, so read-BFLA parity requires the exact key set on both sides and the redacted records mismatch (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/read-bfla-affordance.ts"
     ],
     "classes": [

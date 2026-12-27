@@ -10,8 +10,6 @@ const MISSING_CONTROL_ARM = Object.freeze({
   anon_replay: 'anon',
   third_tenant_control: 'third_tenant',
   persistence_readback: 'readback',
-  role_denial_witness: 'role_denial_witness',
-  member_alive: 'member_alive',
   non_public_baseline: 'sibling_guard',
 } as const)
 export type MissingControl = keyof typeof MISSING_CONTROL_ARM

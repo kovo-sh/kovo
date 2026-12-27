@@ -181,7 +181,7 @@ export async function settleUniversalSet(
  * The candidate an unconfirmed set's rejection is attributed to: the first one a send failure left unjudged (the round
  * stays inconclusive: a sibling's kernel reject never retires a claim no kernel judged), else the first whose reject is the kernel's verdict on the
  * round's own claim ({@link isVerdictBearingReject}), else the first in menu order. A cross-tenant round thus reports its
- * `tenancy_canary` kernel reject, never the `missing_role_restriction_premise` of an inapplicable RBAC twin.
+ * `tenancy_canary` kernel reject, never the open policy or premise gap of an inapplicable RBAC twin.
  *
  * When the round's mints name a non-AuthZ claim alone, only its non-AuthZ candidates are read (all of them when it has
  * none): an anonymous template-evaluation probe reports `compute_expr`, never the owner canary `missing_authentication`

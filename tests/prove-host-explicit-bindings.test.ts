@@ -10,20 +10,18 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import type { BoundKernel, IntraTenantRbacInput } from '../src/server/kernel/index.ts'
-import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
+import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
+import { selectPrivilegedControl } from '../src/server/verify/coding-prove/support/rbac-privileged-control.ts'
+import { selectSettlementProbe } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 import {
-  NO_ARM_IDENTITY,
-  NO_SMALL_DOMAIN_K6,
-  NO_WIRE_AUTH_CUSTODY,
   attestedPersonas,
   boundRoleWitnessTestPort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -308,7 +306,7 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
     credentialFingerprint: `fp-${persona}`,
     usedHandles: [],
   })
-  const witness = (owner: string, member: string): LiveDynamicDenialWitness =>
+  const witness = (owner: string, member: string): LiveRoleDenialWitness =>
     ({
       kind: 'operation_denial',
       origin: 'http://o',
@@ -317,98 +315,68 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
       tenant: 'tenant-a',
       ownerExchange: { persona: owner },
       memberExchange: { persona: member },
-      memberAliveExchange: null,
-      memberCustody: [],
       attestedAuthHeaders: [],
-      aliveSameGeneration: false,
-    }) as unknown as LiveDynamicDenialWitness
+    }) as unknown as LiveRoleDenialWitness
 
   /**
-   * Run settlement over `[first, second]` (the second tagged `role: 'probe'` unless `untagged`) with a stub kernel;
-   * returns the selected probe / privileged-control ids.
+   * The probe and privileged control the settlement picks over `[first, second]` (the second tagged `role: 'probe'`
+   * unless `untagged`).
    */
-  async function select(
+  function select(
     roles: Readonly<Record<string, string | null>>,
-    order: readonly [string, string],
-    witnesses: readonly LiveDynamicDenialWitness[] = [],
+    [first, second]: readonly [string, string],
+    witnesses: readonly LiveRoleDenialWitness[] = [],
     untagged = false,
   ) {
-    const personas = Object.entries(roles).map(([id, role]) => ({ id, tenant: 'tenant-a', role }))
-    let seen: IntraTenantRbacInput | null = null
-    const kernel = {
-      evaluateIntraTenantRbac: (i: IntraTenantRbacInput) => {
-        seen = i
-        return {
-          confirmed: false,
-          rejectedBy: 'stub',
-          reason: 'stub',
-          oracleId: 'intra_tenant_rbac',
-        }
-      },
-    } as unknown as BoundKernel
-    const out = await settleProveIntraTenantRbac(
-      {
-        kernel,
-        personas,
-        personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-        credentialFingerprintOf: p => `fp-${p}`,
-        roleWitnesses: boundRoleWitnessTestPort(() => witnesses),
-        ensureAnonControl: async () => undefined,
-        kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
-        onCounter: () => undefined,
-        hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-        factLogSeqOf: () => null,
-        memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
-        smallDomainK6: NO_SMALL_DOMAIN_K6,
-        wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
-        armIdentityOf: NO_ARM_IDENTITY,
-        originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
-      },
-      [
-        mk('x1', order[0], 1, roles[order[0]] ?? null),
-        mk('x2', order[1], 2, roles[order[1]] ?? null, untagged ? undefined : 'probe'),
-      ],
-      { oracle: 'intra_tenant_rbac', script: '' },
-      undefined,
-      undefined,
-      [],
+    const order = settlementPersonaOrder({
+      roleWitnesses: boundRoleWitnessTestPort(() => witnesses),
+      personaInfoOf: p => ({ id: p, tenant: 'tenant-a', role: roles[p] ?? null }),
+    })
+    const round = [
+      mk('x1', first, 1, roles[first] ?? null),
+      mk('x2', second, 2, roles[second] ?? null, untagged ? undefined : 'probe'),
+    ]
+    const selected = selectSettlementProbe(round, e =>
+      order.outranks(first, e.actorPersona, e.actorTenant),
     )
-    const input = seen as IntraTenantRbacInput | null
+    const probe = selected.kind === 'probe' ? selected.probe : null
     return {
-      reasonCode: out.reasonCode,
-      probe: input?.probeExchange.exchangeId ?? null,
-      control: input?.privilegedControlExchange?.exchangeId ?? null,
+      kind: selected.kind,
+      probe: probe?.exchangeId ?? null,
+      control: probe
+        ? (selectPrivilegedControl(round, probe, order.outranks)?.exchangeId ?? null)
+        : null,
     }
   }
 
-  it('declared roles never promote alone: an editor control over a viewer probe needs a denial witness', async () => {
+  it('declared roles never promote alone: an editor control over a viewer probe needs a denial witness', () => {
     const roles = { lead: 'editor', reader: 'viewer' }
-    const none = await select(roles, ['lead', 'reader'])
+    const none = select(roles, ['lead', 'reader'])
     assert.deepEqual([none.probe, none.control], ['x2', null], 'a declaration is veto-only')
-    const got = await select(roles, ['lead', 'reader'], [witness('lead', 'reader')])
+    const got = select(roles, ['lead', 'reader'], [witness('lead', 'reader')])
     assert.deepEqual([got.probe, got.control], ['x2', 'x1'])
   })
 
-  it('a same-tenant denial witness orders personas whose roles are not declared', async () => {
+  it('a same-tenant denial witness orders personas whose roles are not declared', () => {
     const roles = { ops: 'operator', aud: 'auditor' }
-    const none = await select(roles, ['ops', 'aud'])
+    const none = select(roles, ['ops', 'aud'])
     assert.deepEqual(
       [none.probe, none.control],
       ['x2', null],
       'no order => no privileged-control guess',
     )
-    const got = await select(roles, ['ops', 'aud'], [witness('ops', 'aud')])
+    const got = select(roles, ['ops', 'aud'], [witness('ops', 'aud')])
     assert.deepEqual([got.probe, got.control], ['x2', 'x1'])
   })
 
-  it('an untagged round never gets a host-picked probe, even when the role order is known', async () => {
-    const got = await select({ lead: 'editor', reader: 'viewer' }, ['lead', 'reader'], [], true)
-    assert.equal(got.reasonCode, 'missing_member_probe')
-    assert.equal(got.probe, null, 'the kernel is never called with a host-picked probe')
+  it('an untagged round never gets a host-picked probe, even when the role order is known', () => {
+    const got = select({ lead: 'editor', reader: 'viewer' }, ['lead', 'reader'], [], true)
+    assert.equal(got.kind, 'missing_probe_tag')
+    assert.equal(got.probe, null)
   })
 
-  it('a witness contradicting the declared order is vetoed and never inverts it', async () => {
-    const got = await select(
+  it('a witness contradicting the declared order is vetoed and never inverts it', () => {
+    const got = select(
       { boss: 'owner', reader: 'viewer' },
       ['boss', 'reader'],
       [witness('reader', 'boss')],

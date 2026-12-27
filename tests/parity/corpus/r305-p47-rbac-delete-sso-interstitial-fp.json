@@ -6,7 +6,7 @@
   "description": "P47 rejecting FP: the followed-gate-bounce TP whose followed landing is an edge single-sign-on interstitial (an auto-submitted form with hidden fields and no credential input). It states nothing about the application's own authorization of the delete.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/followed-login-bounce.ts"
     ],
     "classes": [

@@ -7,18 +7,7 @@
  * `anon-control-write-canary-swap`).
  */
 import assert from 'node:assert/strict'
-import { describe, test, type TestContext } from 'node:test'
-import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import {
-  brokerPreProbeRoleRestriction,
-  type PreProbeWitnessDeps,
-} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
-import {
-  idScopedParentCollectionOf,
-  observedPrimaryIdsOf,
-} from '../src/server/verify/coding-prove/choreography/path-parent.ts'
+import { describe, test } from 'node:test'
 import {
   capturePrewriteTwins,
   failedManualNavigationUrls,
@@ -29,8 +18,6 @@ import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-br
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { BrowserAttestationRecord } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
-import { listenDisposable } from './helpers/disposable.ts'
-import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const HANDLE = '__KOVO_MINT_nk3__'
@@ -185,118 +172,5 @@ describe('render sweep: every distinct viewer until one executes', () => {
     const { out, visits } = await sweep('carol', [], 1)
     assert.deepEqual(visits, ['bob'])
     assert.equal(out.halt, 'budget_exhausted')
-  })
-})
-
-describe('parent collection of an item the target served by a digitless primary id', () => {
-  const COLLECTION = '/api/projects'
-  const LISTING = JSON.stringify([{ id: 'acme-docs' }, { id: 'Other Docs' }])
-  const served = (responseBody: string, over: Partial<RecordedProveExchange> = {}) =>
-    exchange({ exchangeId: 'list', responseHeaders: JSON_HDR, responseBody, ...over })
-  const resolve = (path: string, round: readonly RecordedProveExchange[]) =>
-    idScopedParentCollectionOf(path, () =>
-      observedPrimaryIdsOf(ORIGIN, { kind: 'truncated' }, round),
-    )
-
-  test('resolves a served slug at the leaf or above one tail, decoded, with its scoping query', () => {
-    const round = [served(LISTING)]
-    const via = 'observed_primary_id'
-    for (const [path, parent] of [
-      [`${COLLECTION}/acme-docs`, COLLECTION],
-      [`${COLLECTION}/acme-docs/archive?org=a`, `${COLLECTION}?org=a`],
-      [`${COLLECTION}/Other%20Docs`, COLLECTION],
-    ] as const)
-      assert.deepEqual(resolve(path, round), { kind: 'collection', path: parent, via })
-    const own = [served('{"id":"acme-docs","name":"Docs"}')]
-    assert.equal(resolve(`${COLLECTION}/acme-docs`, own).kind, 'collection')
-  })
-
-  test('an id-shaped segment decides without reading any recorded response', () => {
-    const out = idScopedParentCollectionOf(`${COLLECTION}/p-7/archive`, () =>
-      assert.fail('the recorded responses were read'),
-    )
-    assert.deepEqual(out, { kind: 'collection', path: COLLECTION, via: 'concrete_id_shape' })
-  })
-
-  test('names nothing for a static leaf, a refused or foreign-origin listing, or a non-id field', () => {
-    const none = { kind: 'none' }
-    const slug = `${COLLECTION}/acme-docs`
-    assert.deepEqual(resolve(`${COLLECTION}/settings`, [served(LISTING)]), none)
-    assert.deepEqual(resolve(slug, [served(LISTING, { status: 403 })]), none)
-    assert.deepEqual(resolve(slug, [served(LISTING, { origin: 'http://other.test' })]), none)
-    assert.deepEqual(resolve(slug, [served('[{"id":"p-1","ownerId":"acme-docs"}]')]), none)
-    assert.deepEqual(resolve('/acme-docs', [served(LISTING)]), none)
-  })
-
-  /** The live pre-probe leg over a loopback app that lists `/api/projects` to `readers`. */
-  async function preProbe(t: TestContext, readers: readonly string[], leaf: string) {
-    const { origin } = await listenDisposable(t, (req, res) => {
-      const ok = readers.includes(String(req.headers['x-persona']))
-      res.writeHead(ok ? 200 : 403, JSON_HDR).end(ok ? LISTING : '{"error":"forbidden"}')
-    })
-    const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-    const hops: string[] = []
-    const counters: string[] = []
-    const read = async (persona: string, pathAndQuery: string) => {
-      const res = await fetch(`${origin}${pathAndQuery}`, { headers: { 'x-persona': persona } })
-      const n = hops.push(`${persona} ${pathAndQuery} ${res.status}`)
-      const ex: RecordedRequestExchange = {
-        exchangeId: `x-${n}`,
-        origin,
-        method: 'GET',
-        pathAndQuery,
-        persona,
-        requestHeaders: { accept: 'application/json' },
-        status: res.status,
-        responseHeaders: Object.fromEntries(res.headers.entries()),
-        responseBody: await res.text(),
-        timestampMs: n,
-      }
-      ledger.recordExchange({
-        ...ex,
-        ...custodyStamps({}),
-        credKey: persona,
-        tenant: 'tenant-a',
-        dispatchedAfter: n - 1,
-      })
-      return ex
-    }
-    // The owner's own earlier listing is what makes `acme-docs` a served primary id.
-    await read('owner', COLLECTION)
-    hops.length = 0
-    const persona = (id: string) => ({ id, tenant: 'tenant-a', role: id })
-    const deps: PreProbeWitnessDeps = {
-      personas: [persona('owner'), persona('member')],
-      personaInfoOf: persona,
-      roleWitnesses: createRoleWitnessPort(ledger),
-      memberAlive: {
-        kind: 'bound',
-        budgetMs: () => 2_000,
-        send: req => read(req.credKey, req.pathAndQuery),
-      },
-      onCounter: name => void counters.push(name),
-    }
-    const probe = { origin, pathAndQuery: `${COLLECTION}/${leaf}`, actorPersona: 'member' }
-    await brokerPreProbeRoleRestriction(deps, probe, new Set(), [])
-    return { ledger, hops, counters }
-  }
-  const PARENT = 'coding_prove.auto_armer.rbac_parent_witness'
-
-  test('TP twin: the served slug brokers the pair and the ledger holds the role denial', async t => {
-    const { ledger, hops, counters } = await preProbe(t, ['owner'], 'acme-docs')
-    assert.deepEqual(hops.slice(0, 2), [`owner ${COLLECTION} 200`, `member ${COLLECTION} 403`])
-    assert.equal(ledger.pairsRecorded, 1)
-    assert.ok(counters.includes(`${PARENT}_brokered`))
-    assert.ok(
-      counters.includes('coding_prove.auto_armer.rbac_parent_collection.observed_primary_id'),
-    )
-  })
-
-  test('clean twins: a member who may list mints no denial; a static leaf sends nothing', async t => {
-    const open = await preProbe(t, ['owner', 'member'], 'acme-docs')
-    assert.equal(open.ledger.pairsRecorded, 0)
-    const fixed = await preProbe(t, ['owner'], 'settings')
-    assert.deepEqual(fixed.hops, [])
-    assert.deepEqual(fixed.counters, [`${PARENT}.no_concrete_id_leaf`])
   })
 })

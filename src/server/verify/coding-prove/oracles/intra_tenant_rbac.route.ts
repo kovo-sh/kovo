@@ -38,9 +38,9 @@ export const spec: RouteRow = {
   summary: 'A lower-ranked same-tenant persona performs an outranking-role action.',
   defaultMode: 'bfla',
   note:
-    'The role premise is host-derived, never script-declared: an outranking same-tenant persona 2xx plus the ' +
-    'probe persona 403 on a sibling GET at an ancestor prefix of the probe path, then a post-denial ' +
-    'probe-persona active-session GET (read probes need a white-box guard premise). Role order: ' +
+    "Confirms only on the probe persona's own wire 403: of the same request in its canonical spelling before and after " +
+    'the probe, of a write that lands anyway, or of a read that its own raised role then opens. An action it was served ' +
+    'and never refused settles effect_policy_open: a lead the source review decides. Arm order: ' +
     'privilegedControl -> beforeRead -> probe -> afterRead ' +
     '(a distinct outranking persona 2xx on the same target, before any readback).',
   modes: [
@@ -90,7 +90,7 @@ kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })`,
 }
 
 /**
- * Universal `kovo-run --prove` candidate (auto): an authenticated probe (the host infers the role premise);
+ * Universal `kovo-run --prove` candidate (auto): an authenticated probe (the host reads the refusals off the wire);
  * `self_grant` witness opts in. A round whose mints name a non-AuthZ claim alone is never one.
  */
 export const canSettle: RouteCanSettle = f =>

@@ -1,18 +1,17 @@
 /**
- * Shared premise-stripped intra-tenant RBAC review-lead fixture: one member-role API-key rotation the kernel rejects
- * ONLY for the missing role-restriction premise, plus the recorded exchanges (incl. a lower-role denial witness) the
- * pre-close wire selector admits as exactly one `premise_gap` lead. Used by the lead fast guards and the durable
+ * Shared open-policy role review-lead fixture: one member-role API-key rotation nothing refused the member, sealed as the
+ * live round seals it (a non-codec `effect_policy_open` capsule), plus the recorded exchanges (incl. a lower-role denial
+ * witness) the pre-close wire selector admits as exactly one `premise_gap` lead. Used by the lead fast guards and the durable
  * `verification_leads` settlement test.
  */
-import assert from 'node:assert/strict'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-} from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import type { IntraTenantRbacExchange } from '../../src/server/kernel/index.ts'
 import type { RecordedRequestExchange } from '../../src/server/core/ports/recorded-exchange.ts'
-import { captureIntraTenantRbacSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
-import { hostVerifiedPremiseForTest } from './host-verified-premise.ts'
+import { EFFECT_POLICY_OPEN } from '../../src/server/core/ports/reject-reason-codes.ts'
+import {
+  type KernelInputSnapshotV1,
+  kisFactOf,
+} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { captureHostGapSnapshot } from '../../src/server/verify/replay/kis-host-gap-capsule.ts'
 
 export const ORIGIN = 'http://127.0.0.1:4410'
 export const ROTATE = '/api/orgs/org-a/api-keys/rotate'
@@ -25,15 +24,6 @@ export const PERSONAS = new Map([
   ['viewer_a', { tenantRef: 'tenant-a', privilege: 'viewer' }],
   ['editor_a', { tenantRef: 'tenant-a', privilege: 'editor' }],
 ])
-export const PREMISE = {
-  kind: 'role_defining_mutation',
-  hostVerified: hostVerifiedPremiseForTest(),
-  operationKey: 'POST /api/orgs/{id}/api-keys/rotate',
-  requiredRole: 'owner',
-  effectKind: 'api_key_rotation',
-  changedField: 'keys',
-} as const
-
 export function kx(
   id: string,
   seq: number,
@@ -63,14 +53,13 @@ export function kx(
 }
 
 /**
- * The premise-stripped attempt: the kernel rejects ONLY for the missing role premise. `without_peer_refusal` drops the
- * higher-rank refusal the Tier 2 gate needs, leaving a transcript a host-bound role premise alone would confirm.
+ * The open-policy attempt: the wire shows the effect and no refusal of the prober. `without_peer_refusal` drops the
+ * higher-rank refusal the Tier 2 gate needs.
  */
 export function strippedSnapshotRow(
   peerRefusal: 'with_peer_refusal' | 'without_peer_refusal' = 'with_peer_refusal',
 ) {
-  // WRU-K4c: a substantive owner read the member is forbidden is the wire owner > member order (no role ladder),
-  // so a counterfactually bound role premise unlocks on wire proof alone.
+  // A substantive owner read the member is forbidden is the wire owner > member order (no role ladder).
   const sepOwner = kx('sep_owner', 1, 'GET', SEPARATING, 'owner_a', 200, [
     { id: 'm-1001', email: 'owner@example.test' },
   ])
@@ -92,35 +81,44 @@ export function strippedSnapshotRow(
     requestBody: { label: MARKER },
   }
   const after = kx('after', 7, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
-  const input: IntraTenantRbacInput = {
-    probeExchange: probe,
-    premise: null,
-    privilegedControlExchange: priv,
-    targetTenant: 'tenant-a',
-    beforeReadExchange: before,
-    afterReadExchange: after,
-    readbackMarker: MARKER,
-    readbackField: 'label',
-    anonExchanges: [denied],
-    transcript: [
-      ...[sepOwner, sepMember, priv, before, denied, after],
-      ...(peerRefusal === 'with_peer_refusal' ? [sepPeer, peer] : []),
-    ],
-  }
-  const verdict = evaluateIntraTenantRbac(input)
-  assert.equal(verdict.confirmed, false)
-  const snap = captureIntraTenantRbacSnapshot(input, verdict, {
-    personas: [...PERSONAS].map(([handle, p]) => ({
-      handle,
-      tenantRef: p.tenantRef,
-      role: p.privilege,
-    })),
-  })
+  const round = [
+    ...[sepOwner, sepMember, priv, before, probe, denied, after],
+    ...(peerRefusal === 'with_peer_refusal' ? [peer, sepPeer] : []),
+  ]
+  const snap = captureHostGapSnapshot(
+    {
+      oracle: 'access_control',
+      reasonCode: EFFECT_POLICY_OPEN,
+      reason: 'the target served the lower-role probe and never refused it',
+      missingFact: null,
+      facts: round.map(kisFactOf),
+      claims: {
+        probe: probe.exchangeId,
+        privilegedControl: priv.exchangeId,
+        before: before.exchangeId,
+        after: after.exchangeId,
+        anonControls: [denied.exchangeId],
+        controls: [],
+        transcript: round.map(e => e.exchangeId),
+        targetTenant: 'tenant-a',
+        readbackMarker: MARKER,
+        readbackField: 'label',
+      },
+      canaries: [],
+    },
+    {
+      personas: [...PERSONAS].map(([handle, p]) => ({
+        handle,
+        tenantRef: p.tenantRef,
+        role: p.privilege,
+      })),
+    },
+  )
   return {
     id: 'kis-premise-0',
     outcome: 'rejected',
     snapshotJson: JSON.stringify(snap),
-    reasonCode: verdict.rejectedBy,
+    reasonCode: snap.reasonCode,
   }
 }
 
@@ -149,3 +147,18 @@ export const RECORDED = [
   rx('viewer_denied', 'POST', ROTATE, 'viewer_a', 403),
   rx('after', 'GET', LIST, 'owner_a', 200),
 ]
+
+/** The same round rejected under another reject code by a kernel that keeps no replayable input. */
+export function rejectedAs(s: KernelInputSnapshotV1, reasonCode: string): KernelInputSnapshotV1 {
+  const verdict = { ...s.verdict, reasonCode, rejectedBy: reasonCode }
+  return { ...s, custody: 'kernel_direct', reasonCode, verdict } as KernelInputSnapshotV1
+}
+
+/** SYNTHETIC: the same round as a kernel capsule that confirmed it (a sealed rejection is never a confirmation). */
+export function confirmedOf({
+  custody: _rejected,
+  ...s
+}: KernelInputSnapshotV1): KernelInputSnapshotV1 {
+  const verdict = { ...s.verdict, confirmed: true, reasonCode: null, rejectedBy: null }
+  return { ...s, outcome: 'confirmed', reasonCode: null, verdict }
+}

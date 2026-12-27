@@ -5,10 +5,8 @@
   "description": "R3-05 independent review rejecting clean twin (cycle2 L3 PR-1): the probe's path co-addresses two wire objects, a team the steward (the superior) minted and a project the founder minted, and the steward's served reads echo both ids. The echo-immune create-mint reading binds two minted path values, so the object is unbound (never a path-only binding that drops the superior-owned scoping object), and the singleton arm rejects the wire-object target `wire_dominance_object_mismatch`. Before this change the singleton arm confirmed (it never checks either minter).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [
       "bfla",

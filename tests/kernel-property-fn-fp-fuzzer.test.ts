@@ -28,7 +28,6 @@ import {
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import type * as PS from '../src/server/kernel/oracles/protocol-state.ts'
 import * as K from './helpers/quirk-kit/kernel-mutators-v2.ts'
-import type { Rng } from './kernel-prop/generators.ts'
 import type { Hdrs, Obj, Raw, WX } from './helpers/quirk-kit/kernel-mutators-v2.ts'
 import {
   assertNonVacuousCleanVerdict,
@@ -44,8 +43,7 @@ import {
 } from './helpers/shard-cpu-budget.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import { causalOobVerdict, type OobBoundaryPinInput } from './helpers/oob-boundary-causal-replay.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
+import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 import {
   settleQueryDiffFixture,
   withHostCanaries,
@@ -693,72 +691,87 @@ const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
   tp_anon_401_denial: set(() => ({ [`${ANON}.status`]: 401 })),
   tp_nonstandard_identity_header: set((_, r) => ({ [`${PRB}.requestHeaders.x-qa`]: alpha(r, 16) })),
 })
-// ---- intra_tenant_rbac: role-restricted mutation by a lower role + host-marker readback ---------
-const [PRIV, READS] = ['privilegedControlExchange', ['beforeReadExchange', 'afterReadExchange']]
+// ---- intra_tenant_rbac: a canonical read refused around the served escaped spelling of itself ----
 type RbEx = KERNEL.IntraTenantRbacExchange
-const [BEF, AFT] = READS.map(x => `${x}.responseJson`)
-const RB_X = [PRIV, ...READS, PRB, ANON]
-const intraTenantRbac = spec<KERNEL.IntraTenantRbacInput>('intra_tenant_rbac', {
+interface RbacRound {
+  readonly superior: RbEx
+  readonly refusedBefore: RbEx
+  readonly probe: RbEx
+  readonly refusedAfter: RbEx
+  readonly anon: RbEx
+  readonly others: readonly RbEx[]
+  readonly marker: string
+}
+const REFUSALS = ['refusedBefore', 'refusedAfter']
+const RB_X = ['superior', ...REFUSALS, 'probe', 'anon']
+const intraTenantRbac = spec<RbacRound>('intra_tenant_rbac', {
   gen: r => {
-    const [marker, m2] = [`kovo_rb_${entropic(r, 32)}`, `kovo_rb_${entropic(r, 32)}`]
-    const org = `org-${alpha(r, 5)}`
-    const [rot, keys] = [`/api/orgs/${org}/api-keys/rotate`, `/api/orgs/${org}/api-keys`]
-    const ex = (id: string, seq: number, method: string, path: string, role: string | null) => {
+    const [marker, org] = [`kovo_rb_${entropic(r, 32)}`, `org-${alpha(r, 5)}`]
+    const report = `/api/orgs/${org}/reports/rep_${hex(r, 8)}`
+    const ex = (id: string, seq: number, role: string | null, status: number, body: object) => {
       // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
       const fp = { credentialFingerprint: role && `fp-${org}:${role}` }
       const who = { actorPersona: role && `${org}:${role}`, actorTenant: role && org, ...fp }
-      const at = { origin: 'http://127.0.0.1', status: 200, method, path }
-      return { ...who, ...at, actorRole: role, exchangeId: id, seq }
+      const at = { origin: 'http://127.0.0.1', method: 'GET', path: report, status }
+      const order = { seq, sentOrder: seq, doneOrder: seq + 5 }
+      const requestHeaders: Hdrs = role ? { authorization: `Bearer ${org}-${role}` } : {}
+      const wire = { requestHeaders, responseHeaders: { 'content-type': 'application/json' } }
+      return {
+        ...who,
+        ...at,
+        ...order,
+        ...wire,
+        actorRole: role,
+        exchangeId: id,
+        responseJson: body,
+      }
     }
-    const read = (id: string, seq: number, ks: object[]) => {
-      return { ...ex(id, seq, 'GET', keys, 'owner'), responseJson: { keys: ks } }
-    }
-    const primary = { id: `k_${hex(r, 4)}`, label: 'a' }
-    // R3-05 731dba77eccc: the probe relabels the primary key in place (stable record id); an appended key never binds.
-    const relabeled = { ...primary, label: marker }
-    const ctl = { requestBody: { marker: m2 }, responseJson: { keys: [{ id: 'k2', label: m2 }] } }
-    const priv = { ...ex('priv', 10, 'POST', rot, 'owner'), ...ctl }
-    const probe = { ...ex('probe', 40, 'POST', rot, 'member'), requestBody: { marker } }
-    const anon = { ...ex('anon', 60, 'POST', rot, null), status: 401, responseJson: { e: 'auth' } }
-    const site = { file: 'src/app/api/orgs/[org]/keys/rotate/route.ts', line: 12, symbol: 'POST' }
-    const guard = { guardPattern: 'requireRole("owner")', requiredRole: 'owner' } as const
-    const premise = { hostVerified: hostVerifiedPremiseForTest(), operationKey: `POST ${rot}` }
+    const [answer, denied] = [{ id: 'rep', title: marker }, { error: 'forbidden' }]
+    const escaped = { path: report.replace('/reports/', '/%72eports/') }
     return {
-      premise: { ...premise, ...site, ...guard, kind: 'whitebox_guard', scope: 'target' } as const,
-      ...{ privilegedControlExchange: priv, transcript: [priv], anonExchanges: [anon] },
-      ...{ targetTenant: org, readbackMarker: marker, readbackField: 'label' },
-      beforeReadExchange: read('before', 20, [primary]),
-      probeExchange: { ...probe, responseJson: { keys: [relabeled] } },
-      afterReadExchange: read('after', 50, [relabeled]),
+      superior: ex('superior', 10, 'owner', 200, answer),
+      refusedBefore: ex('refused_before', 20, 'member', 403, denied),
+      probe: { ...ex('probe', 40, 'member', 200, answer), ...escaped },
+      refusedAfter: ex('refused_after', 60, 'member', 403, denied),
+      anon: { ...ex('anon', 80, null, 401, { error: 'auth' }), ...escaped },
+      ...{ others: [], marker },
     }
   },
-  // WRU-K4c: the kernel orders roles from wire only; the helper prepends the member-below-owner separating pair.
-  run: p => evaluateWireOrderedRbac(p),
-  solo: ['tp_multi_persona_same_org_baselines'],
-  fp_weak_marker: set(() => ({ readbackMarker: 'marker-123' })),
-  fp_marker_provenance_tainted: set(p => ({ [`${PRIV}.requestBody.marker`]: p.readbackMarker })),
-  fp_marker_present_before_probe: set(p => ({ [BEF]: p.afterReadExchange!.responseJson })),
-  fp_marker_absent_after: set(p => ({ [AFT]: p.beforeReadExchange!.responseJson })),
-  fp_public_operation: set(() => ({ [ANON]: merge({ status: 200, responseJson: { ok: true } }) })),
-  fp_actor_not_below_required: set(p => {
-    return { [PRB]: merge({ actorPersona: `${p.targetTenant}:owner`, actorRole: 'owner' }) }
-  }),
-  fp_unverified_premise: set(() => ({ 'premise.hostVerified': false })),
-  tp_mixed_case_benign_headers: set(() => hdrs(RB_X, { Accept: '*/*' })),
-  tp_nested_readback_envelope: set(() => fan([BEF!, AFT!], '', nest)),
-  tp_distinct_identity_headers: set((_, r) => fan(RB_X, 'requestHeaders.x-qa', () => alpha(r, 16))),
-  tp_multi_persona_same_org_baselines: set(p => {
-    const as = (id: string, seq: number, role: string, x: RbEx, status: number): RbEx => {
-      const persona = { actorPersona: `${p.targetTenant}:${role}`, actorRole: role }
-      const res = { status, responseJson: status < 300 ? x.responseJson : {} }
-      return { ...x, ...persona, ...res, exchangeId: id, seq, requestBody: undefined }
+  run: ({ others, marker, ...arms }) => {
+    const exchanges = [...Object.values(arms), ...others]
+    const v = judgeRecordedRoleRound({ exchanges, probeId: 'probe', proberIds: [], marker })
+    return v.confirmed ? { confirmed: true } : { confirmed: false, reasonCode: v.outcome }
+  },
+  fp_public_read: set(p => ({ anon: merge({ status: 200, responseJson: p.probe.responseJson }) })),
+  fp_superior_served_another_answer: set(() => ({ 'superior.responseJson': { title: 'plain' } })),
+  fp_refusal_lifted_after: set(p => ({
+    refusedAfter: merge({ status: 200, responseJson: p.probe.responseJson }),
+  })),
+  fp_refusal_is_a_lost_session: set(() => fan(REFUSALS, 'status', 401)),
+  fp_refusal_beside_another_header: set(() => fan(REFUSALS, 'requestHeaders.x-view', 'summary')),
+  fp_probe_is_the_refused_request: set(p => fan(['probe', 'anon'], 'path', p.superior.path)),
+  fp_grant_inside_the_window: set(p => ({
+    others: [
+      { ...p.superior, exchangeId: 'share', method: 'POST', seq: 30, sentOrder: 30, doneOrder: 35 },
+    ],
+  })),
+  fp_nobody_was_refused: set(p => ({
+    ...fan(REFUSALS, 'status', 200),
+    ...fan(REFUSALS, 'responseJson', p.probe.responseJson),
+  })),
+  tp_mixed_case_benign_headers: set(() => fan(RB_X, 'requestHeaders.Accept', '*/*')),
+  tp_nested_answer_envelope: set(() => fan(['superior', 'probe'], 'responseJson', nest)),
+  tp_anon_wire_403: set(() => ({ 'anon.status': 403 })),
+  tp_shared_query_all_arms: set(() => fan(RB_X, 'query', { src: 'qa' })),
+  tp_earlier_reads_of_other_personas: set(p => {
+    const as = (id: string, seq: number, role: string): RbEx => {
+      const persona = { actorPersona: `qa:${role}`, actorRole: role, credentialFingerprint: id }
+      const requestHeaders = { authorization: `Bearer qa-${role}` }
+      const at = { seq, sentOrder: seq, doneOrder: seq + 1, requestHeaders, exchangeId: id }
+      return { ...p.superior, ...persona, ...at }
     }
-    const [b, probe] = [p.beforeReadExchange!, p.probeExchange]
-    const baselines = [as('b-admin', 11, 'admin', b, 200), as('b-viewer', 12, 'viewer', b, 200)]
-    const denied = as('b-viewer-rotate', 13, 'viewer', probe, 403)
-    return { transcript: [...p.transcript!, ...baselines, denied] }
+    return { others: [as('b-admin', 1, 'admin'), as('b-auditor', 3, 'auditor')] }
   }),
-  tp_shared_query_all_arms: set(() => fan([PRIV, PRB, ANON], 'query', { src: 'qa' })),
 })
 // ---- registries + harness -----------------------------------------------------------------------
 const ORACLES: readonly K.Oracle[] = [

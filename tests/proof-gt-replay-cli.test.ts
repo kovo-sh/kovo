@@ -26,15 +26,14 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { loopbackPool } from './helpers/loopback-pool.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { cassette, MEMBER_FP, OWNER_FP, rbacInput } from './helpers/proof-gt-rbac-cassette.ts'
+import { cassette, MEMBER_FP, OWNER_FP, roleRound } from './helpers/proof-gt-rbac-cassette.ts'
+import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 import {
   decoyGate,
   pairAccounting,
   type PairRow,
 } from '../scripts/lib/proof-gt-pair-accounting.mts'
 import { evaluateProveFlipGate } from '../scripts/lib/prove-flip-gate.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
-import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'proof-gt-replay.mts')
@@ -65,8 +64,8 @@ const readJson = (p: string): Record<string, any> => JSON.parse(readFileSync(p, 
  */
 describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () => {
   test('fixtures: the TP capsule confirms and its clean twin rejects under the live kernel', () => {
-    assert.equal(evaluateIntraTenantRbac(rbacInput(OWNER_FP)).confirmed, true)
-    assert.equal(evaluateIntraTenantRbac(rbacInput(MEMBER_FP)).confirmed, false)
+    assert.equal(judgeRecordedRoleRound(roleRound(OWNER_FP)).confirmed, true)
+    assert.equal(judgeRecordedRoleRound(roleRound(MEMBER_FP)).confirmed, false)
   })
 
   test('gzipped jsonl: TP confirms, decoy rejects, fpP0 0, exit 0, live md written atomically', async t => {

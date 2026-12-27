@@ -257,22 +257,28 @@ test('C60-S5C body custody: wire text wins, a pre-parsed record still decodes, a
   assert.equal(dFolded.transport, 'graphql', 'a body kept only pre-parsed still decodes')
 
   // 2^53 + 1 cannot round-trip: the record is unreadable, so the share / grant scan vetoes the setup.
+  const sent = { title: 'Private', content: 'Secret medical record' }
   const lossy = verify(
-    chain({ ctrlTs: 1500, setupBody: { requestJson: { title: 'Private', ref: 2 ** 53 + 1 } } }),
+    chain({ ctrlTs: 1500, setupBody: { requestJson: { ...sent, ref: 2 ** 53 + 1 } } }),
   )
   assert.equal(lossy.confirmed, false)
   // An exactly representable record keeps the TP.
-  const exact = verify(
+  const exact = verify(chain({ ctrlTs: 1500, setupBody: { requestJson: { ...sent, ref: 7 } } }))
+  assert.equal(exact.confirmed, true, exact.reason)
+  // One word is no content: the same record without the prose its owner sent proves no read.
+  const wordOnly = verify(
     chain({ ctrlTs: 1500, setupBody: { requestJson: { title: 'Private', ref: 7 } } }),
   )
-  assert.equal(exact.confirmed, true, exact.reason)
+  assert.equal(wordOnly.confirmed, false)
+  assert.match(wordOnly.reason, /owner_planted_content_not_served/)
   // A wire body that names the attacker under a repeated key still vetoes (raw text wins over the folded record).
   const repeated = verify(
     chain({
       ctrlTs: 1500,
       setupBody: {
-        requestBody: '{"title":"Private","shareWith":"user_b","shareWith":"nobody"}',
-        requestJson: { title: 'Private', shareWith: 'nobody' },
+        requestBody:
+          '{"title":"Private","content":"Secret medical record","shareWith":"user_b","shareWith":"nobody"}',
+        requestJson: { ...sent, shareWith: 'nobody' },
         requestHeaders: { authorization: 'Bearer tok-user_a', 'content-type': 'application/json' },
       },
     }),
@@ -281,10 +287,17 @@ test('C60-S5C body custody: wire text wins, a pre-parsed record still decodes, a
   // R3-05: a string record is wire text, so a repeated key vetoes it too (the fold would hide the first reading).
   const stringRecord = (text: string) =>
     verify(chain({ ctrlTs: 1500, setupBody: { requestJson: text } }))
-  const dup = stringRecord('{"title":"Private","visibility":"public","visibility":"private"}')
+  const dup = stringRecord(
+    '{"title":"Private","content":"Secret medical record","visibility":"public","visibility":"private"}',
+  )
   assert.equal(dup.confirmed, false)
-  const single = stringRecord('{"title":"Private","visibility":"private"}')
+  const single = stringRecord(
+    '{"title":"Private","content":"Secret medical record","visibility":"private"}',
+  )
   assert.equal(single.confirmed, true, single.reason)
+  const singleWord = stringRecord('{"title":"Private","visibility":"private"}')
+  assert.equal(singleWord.confirmed, false)
+  assert.match(singleWord.reason, /owner_planted_content_not_served/)
 })
 
 test('R3-05 QA-A306F7B55: protocolControlArgsMatch refuses folded JSON, form, multipart, and query keys across transports', () => {

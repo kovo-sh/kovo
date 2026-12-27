@@ -326,23 +326,21 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     today: {
       kind: 'tracked_gap',
       oracle: 'intra_tenant_rbac',
-      reasonCode: 'missing_role_restriction_premise',
-      detail: /unresolved=read_premise_no_same_handler_denial/,
+      reasonCode: 'effect_policy_open',
+      detail: /never refused it: probe=GET \/api\/reports\/:id status=200/,
     },
   },
   {
-    // TRACKED_GAP: the only denial on this wire is the listing's, and the kernel lets a denied listing license a durable
-    // DELETE only, never an update (R3-05 D1: an app may hide a listing yet let a member edit by link). A live member
-    // session does not change that (see the liveness case below), so no host send closes this row.
+    // TRACKED_GAP: nobody was refused this update, and a denied listing proves nothing about it (R3-05 D1: an app may hide
+    // a listing yet let a member edit by link), so no host send closes this row either.
     name: 'intra-tenant RBAC write',
     script: minimal('boss', 'reports', `kovo.user('dan').fetch('/api/reports/' + id, ${WRITE})`),
     probe: { who: 'dan', method: 'PUT', route: '/api/reports/:id' },
     today: {
       kind: 'tracked_gap',
       oracle: 'intra_tenant_rbac',
-      reasonCode: 'missing_role_restriction_premise',
-      detail:
-        /unresolved=missing_member_active_exchange aliveProbe=unavailable:no_alive_probe_target/,
+      reasonCode: 'effect_policy_open',
+      detail: /never refused it: probe=PUT \/api\/reports\/:id status=200/,
     },
   },
   {
@@ -449,13 +447,5 @@ describe('kovo.prove({ setup, probe }) with no manual control', () => {
     const r = await prove(t, 'vulnerable', script)
     assertHostSent(r, ['bob GET /api/tickets/:id 200'])
     assert.ok(!r.wire.some(w => w.who === 'anon' && w.method === 'POST'), dump(r))
-  })
-
-  it("intra-tenant RBAC write: the member's own observed read shows its session alive, and licenses nothing", async t => {
-    const { script } = FAMILIES.find(f => f.name === 'intra-tenant RBAC write')!
-    const r = await prove(t, 'vulnerable', script, `await kovo.user('dan').fetch('/api/notes')`)
-    assertHostSent(r, ['dan GET /api/reports 403', 'dan GET /api/notes 200'])
-    assert.match(r.out.hint ?? '', /aliveProbe=alive:200/, dump(r))
-    assert.equal(r.out.confirmed, false, dump(r))
   })
 })

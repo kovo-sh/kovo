@@ -12,21 +12,17 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { after, describe, it, type TestContext } from 'node:test'
-import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
+import { after, describe, it } from 'node:test'
 import { TARGET_LOG_READ_TIMEOUT_MS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
-import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
-import { brokerPreProbeParentWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import { snapshotPortOn } from '../src/server/verify/coding-prove/prove-db-universe-port.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { slugSafeParentCollectionOf } from '../src/server/verify/coding-prove/choreography/path-parent.ts'
 import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
-import { listenDisposable } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-p37-'))
@@ -95,85 +91,10 @@ describe('(1) SQLite discovery ignores the fork pool scratch copies', () => {
   })
 })
 
-/** Item URL -> its parent collection, the same in both producers. */
-const PARENTS: readonly (readonly [string, string])[] = [
-  ['/api/items/42?user=1', '/api/items?user=1'],
-  ['/api/items/42?org=a&q=x%20y', '/api/items?org=a&q=x%20y'],
-  // A pair whose value is the item's own id names the item, not the collection.
-  ['/api/items/42?id=42&org=a', '/api/items?org=a'],
-  ['/api/items/42?id=%34%32', '/api/items'],
-  ['/api/items/42?', '/api/items'],
-  ['/api/items/42', '/api/items'],
-]
-
-/** The parent-collection pair a write probe on `item` brokers against a listing that requires its scoping query. */
-async function brokeredParent(t: TestContext, item: string, served: (persona: string) => boolean) {
-  const hops: string[] = []
-  const { origin } = await listenDisposable(t, (req, res) => {
-    const persona = String(req.headers['x-persona'])
-    const scoped = new URL(req.url ?? '/', 'http://loopback').searchParams.has('org')
-    const status = !scoped ? 400 : served(persona) ? 200 : 403
-    hops.push(`${persona} ${req.url} ${status}`)
-    res.writeHead(status, { 'content-type': 'application/json' }).end('[{"id":"42"}]')
-  })
-  const out = await brokerPreProbeParentWitness({
-    probe: { origin, pathAndQuery: item, actorPersona: 'member' },
-    ownerCredKeyOf: () => 'owner',
-    observedIdsOf: () => new Set(),
-    roundPairs: new Set(),
-    attempts: newRoleWitnessAttempts(),
-    onCounter: () => {},
-    port: {
-      kind: 'bound',
-      budgetMs: () => 2_000,
-      send: async (req, sendSignal): Promise<RecordedRequestExchange> => {
-        const res = await fetch(`${origin}${req.pathAndQuery}`, {
-          headers: { 'x-persona': req.credKey },
-          signal: sendSignal,
-        })
-        return {
-          exchangeId: `x-${hops.length}`,
-          origin,
-          method: 'GET',
-          pathAndQuery: req.pathAndQuery,
-          persona: req.credKey,
-          requestHeaders: {},
-          status: res.status,
-          responseHeaders: Object.fromEntries(res.headers.entries()),
-          responseBody: await res.text(),
-          timestampMs: hops.length,
-        }
-      },
-    },
-  })
-  return { out, hops }
-}
-
 describe('(2) the parent collection keeps the scoping query', () => {
-  for (const [item, parent] of PARENTS)
-    it(`${item} -> ${parent}`, async t => {
-      assert.equal(slugSafeParentCollectionOf(item), parent)
-      const { hops } = await brokeredParent(t, item, () => true)
-      assert.equal(hops[0]?.split(' ')[1], parent)
-    })
-
   it('no collection above the item is still none', () => {
     for (const path of ['/42?org=a', '/', '/?org=a', '/api/items/42#x'])
       assert.equal(slugSafeParentCollectionOf(path), null, path)
-  })
-
-  it('a listing that requires its scope pairs the owner 2xx with the member denial', async t => {
-    const item = '/api/items/42?org=a'
-    const { out, hops } = await brokeredParent(t, item, p => p === 'owner')
-    assert.ok(out.kind === 'brokered', JSON.stringify(out))
-    assert.equal(out.memberStatus, 403)
-    assert.deepEqual(hops, ['owner /api/items?org=a 200', 'member /api/items?org=a 403'])
-  })
-
-  it('clean twin: a listing open to both mints no denial', async t => {
-    const { out } = await brokeredParent(t, '/api/items/42?org=a', () => true)
-    assert.ok(out.kind === 'brokered', JSON.stringify(out))
-    assert.equal(out.memberStatus, 200)
   })
 })
 

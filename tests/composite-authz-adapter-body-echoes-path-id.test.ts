@@ -1,6 +1,8 @@
 /**
  * `targetsOf` (`src/server/kernel/authz/owner-planted-wire.ts`) on a REST write whose body repeats the id of its own path
  * (`PUT /api/items/<id>` with `{"id":"<id>",…}`), as many generated clients send it. The path still names the one target.
+ * P0 kernel-r305-qa-owner-planted-8a5210b47b40-p0-370c6542d8: an equal value under any other member (`acting_team_id`) is a
+ * second object, and a refusal may be about that one.
  */
 import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
@@ -79,7 +81,7 @@ describe('a REST write whose body repeats the id of its own path', () => {
     assert.deepEqual(targets('/api/notes/41', '{"text":"x"}'), ['41'])
     assert.deepEqual(targets('/api/notes/41', '{"id":41,"text":"x"}'), ['41'])
     assert.deepEqual(targets('/api/notes/41', '{"note":{"id":"41"},"text":"x"}'), ['41'])
-    assert.deepEqual(targets('/api/notes/41/edit', '{"id":41}'), ['41'])
+    assert.deepEqual(targets('/api/notes/41/edit', '{"note":{"id":41}}'), ['41'])
     assert.deepEqual(targets('/api/notes/41', 'id=41&text=x', FORM_TYPE), ['41'])
     assert.deepEqual(targets('/api/notes?id=41', '{"id":41}'), ['41'])
   })
@@ -91,6 +93,64 @@ describe('a REST write whose body repeats the id of its own path', () => {
       assert.deepEqual(targets('/api/folders/41/notes/7', body), [], body)
       assert.deepEqual(targets('/api/folders/41/notes/41', body), [], body)
       assert.deepEqual(targets('/api/notes/41?parent=41', body), [], body)
+    }
+  })
+
+  it('clean twin: the address id under a member that is not its own id leaves no target', () => {
+    for (const body of [
+      '{"acting_team_id":41}',
+      '{"acting_team_id":"41"}',
+      '{"team":{"id":41}}',
+      '{"move":{"note":{"id":41}}}',
+      '{"ids":[41]}',
+      '{"notes":[{"id":41}]}',
+      '{"id":41,"acting_team_id":41}',
+    ])
+      for (const path of ['/api/notes/41', '/api/notes/41/edit', '/api/notes?id=41'])
+        assert.deepEqual(targets(path, body), [], `${path} ${body}`)
+    assert.deepEqual(targets('/api/notes/41', 'acting_team_id=41&text=x', FORM_TYPE), [])
+  })
+
+  it('TP twin: another object of another id beside the target takes nothing away', () => {
+    assert.deepEqual(targets('/api/notes/41', '{"id":41,"acting_team_id":7,"n":141}'), ['41'])
+    assert.deepEqual(targets('/api/notes/41', '{"Id":41}'), ['41'])
+    assert.deepEqual(targets('/api/notes?note_id=41', '{"note_id":41}'), ['41'])
+  })
+
+  it('clean twin: an own id beside a query id of another name, or under a sub-route, leaves no target', () => {
+    assert.deepEqual(targets('/api/notes?acting_team_id=41', '{"id":41}'), [])
+    assert.deepEqual(targets('/api/notes/team?id=41', '{"team":{"id":41}}'), [])
+    assert.deepEqual(targets('/api/notes/41/team', '{"id":41}'), [])
+  })
+
+  it('P0 pin: a control refused only for the acting team of the same number vouches for no note', () => {
+    const pin = corpus.find(
+      c => c.id === 'r305-owner-planted-body-reference-equal-id-ca7536df2e1e-fp',
+    )!
+    assert.equal(replayCase(pin).confirmed, false)
+    /** The pinned chain, the prober's bodies naming `[control, terminal]` under `member`. */
+    const naming = (member: string, ids: readonly [number, number]): CorpusCase => ({
+      ...pin,
+      exchanges: pin.exchanges.map(e => {
+        const { acting_team_id: _team, ...sent } = (e.requestJson ?? {}) as Record<string, unknown>
+        const i = ['hop2_ctl', 'hop2_prb'].indexOf(e.id)
+        return i < 0 ? e : { ...e, requestJson: { ...sent, [member]: ids[i] } }
+      }),
+    })
+    assert.equal(replayCase(naming('acting_team_id', [40, 41])).confirmed, false)
+    const onQuery = (c: CorpusCase): CorpusCase => ({
+      ...c,
+      exchanges: c.exchanges.map(e => ({
+        ...e,
+        pathAndQuery: String(e.pathAndQuery).replace('/notes/', '/notes?id='),
+      })),
+    })
+    assert.equal(replayCase(onQuery(pin)).confirmed, false)
+    assert.equal(replayCase(onQuery(naming('id', [40, 41]))).confirmed, true)
+    // TP twins: one acting team in both requests, or the note's own id: only the note differs.
+    for (const c of [naming('acting_team_id', [7, 7]), naming('id', [40, 41])]) {
+      const r = replayCase(c)
+      assert.equal(r.confirmed, true, r.reason)
     }
   })
 })

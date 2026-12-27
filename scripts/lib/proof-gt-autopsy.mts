@@ -11,7 +11,6 @@
 import type { TenancyCanaryInput } from '../../src/server/kernel/index.ts'
 import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { isDenied, isSuccess } from '../../src/server/kernel/invariants/oracle-invariants-1.ts'
-import type { IntraTenantRolePremise } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import * as prgSeal from '../../src/server/kernel/oracles/tenancy-location-id.ts'
 import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
 import type {
@@ -62,7 +61,7 @@ export type PremiseState =
   | { readonly state: 'null' }
   | {
       readonly state: 'static' | 'wire'
-      readonly kind: IntraTenantRolePremise['kind']
+      readonly kind: RolePremiseKind
     }
 
 /** The RBAC claim's arms that resolve to a recorded fact in `s.facts`. */
@@ -99,8 +98,8 @@ export interface SubbucketAutopsy {
   readonly kernelReason: string | null
 }
 
-/** Exhaustive by type: a new kernel premise kind fails to compile until it is classified. */
-const PREMISE_ORIGIN: Readonly<Record<IntraTenantRolePremise['kind'], 'static' | 'wire'>> = {
+/** The role premises recorded capsules carry (the lattice that judged them is retired, so no new kind appears). */
+const PREMISE_ORIGIN = {
   whitebox_guard: 'static',
   schema_role_annotation: 'static',
   role_defining_mutation: 'wire',
@@ -110,7 +109,10 @@ const PREMISE_ORIGIN: Readonly<Record<IntraTenantRolePremise['kind'], 'static' |
   visibility_item_collection_parity: 'wire',
   wire_role_dominance: 'wire',
   write_field_mask: 'wire',
-}
+} as const satisfies Readonly<Record<string, 'static' | 'wire'>>
+type RolePremiseKind = keyof typeof PREMISE_ORIGIN
+const isRolePremiseKind = (kind: string): kind is RolePremiseKind =>
+  Object.hasOwn(PREMISE_ORIGIN, kind)
 
 function ledgerSpan(s: KernelInputSnapshotV1, kind: BindingObservation['kind']): LedgerSpanState {
   const ledger = s.bindingLedger
@@ -188,8 +190,16 @@ const requestKey = (f: KisFact): string =>
     f.stateUniverse ?? { kind: 'unattested' },
   ])
 
+/** The persisted tags of a same-tenant role round: the retired lattice's, the wire core's, and an open policy's. */
+const ROLE_ORACLES: ReadonlySet<string> = new Set([
+  'access_control',
+  'intra_tenant_rbac',
+  'intra_tenant_rbac_bfla',
+  'wire_rbac',
+])
+
 function rbacAutopsy(s: KernelInputSnapshotV1): RbacAutopsy {
-  if (kernelFamilyOf(s.oracle) !== 'access_control') return { state: 'not_applicable' }
+  if (!ROLE_ORACLES.has(s.oracle)) return { state: 'not_applicable' }
   const byId = new Map(s.facts.map(f => [f.exchangeId, f]))
   const has = (id: string | null | undefined): boolean => typeof id === 'string' && byId.has(id)
   const c = s.claims
@@ -229,7 +239,8 @@ function rbacAutopsy(s: KernelInputSnapshotV1): RbacAutopsy {
 
 function premiseState(s: KernelInputSnapshotV1): PremiseState {
   const p = s.policyPremise
-  return p === null ? { state: 'null' } : { state: PREMISE_ORIGIN[p.kind], kind: p.kind }
+  if (p === null || !isRolePremiseKind(p.kind)) return { state: 'null' }
+  return { state: PREMISE_ORIGIN[p.kind], kind: p.kind }
 }
 
 /** Every subbucket dimension of one replayed capsule. */

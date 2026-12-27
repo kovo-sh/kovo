@@ -30,7 +30,7 @@ function ledgerWith(
     readonly body: unknown
   }[],
 ): LiveRoleDenialLedger {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const ledger = new LiveRoleDenialLedger({})
   let n = 0
   for (const h of hops)
     ledger.recordExchange({

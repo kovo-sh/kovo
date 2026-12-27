@@ -1,8 +1,6 @@
 /**
- * C108-W0 wire-JSON collision readings (pure k2 leaf): case-colliding object keys, the lossless case-folded readings
- * veto polarity walks, and the one lossy-wire-JSON predicate (duplicate / case-colliding keys, a cut, or unsafe
- * numerals). Moved verbatim out of `support/capability-lattice.ts` and `oracles/intra-tenant-rbac-premises.ts` so the
- * legacy RBAC oracles and their replacements share one reading. Imports only the core wire-JSON codec, so it adds no
+ * C108-W0 wire-JSON collision readings (pure k2 leaf): case-colliding object keys, and the lossless case-folded
+ * readings veto polarity walks. Imports only the core wire-JSON codec, so it adds no
  * member to the kernel file SCC.
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
@@ -61,16 +59,4 @@ export function wireJsonCaseFoldedRoots(raw: string): readonly unknown[] {
     else if (lwj.kind === 'duplicate_key') roots.push(lwj.firstWins, lwj.lastWins)
   }
   return roots
-}
-
-/** True when a wire JSON text loses or folds wire information (duplicate/case-colliding keys, cut, or unsafe numerals). */
-export const isLossyWireJson = (text: string, rejectNumerals = true): boolean => {
-  const wj = parseWireJsonText(text)
-  return (
-    wj.kind === 'duplicate_key' ||
-    (wj.kind === 'invalid_or_truncated' &&
-      (wj.reason === 'budget_exceeded' || wj.reason === 'truncated')) ||
-    (wj.kind === 'unique' &&
-      ((rejectNumerals && wj.exactNumerals.size > 0) || wireJsonHasCaseCollision(text)))
-  )
 }

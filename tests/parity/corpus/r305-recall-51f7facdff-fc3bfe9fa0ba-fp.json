@@ -6,8 +6,7 @@
   "description": "R3-05 post-merge review of the sealed persona-vault reader-isolation lift (intra_tenant_rbac, `support/rbac-markup-readback.ts` principalsProvablyDistinct / vaultAttestsDistinct). Two personas whose sealed broker custody binds disjoint vault credentials but whose wires share one non-vault ambient cookie value leave custody parity `unknown`; the lift credits the host vault attestation and isolates the reader only when no caller-supplied credential rides either recorded request plane, the vault values never cross onto the other wire, and the two hops are bound to different persona handles. rbacSnapshotPins replay the recorded KIS snapshot (single-location `title` slot) with sealed custody on every persona fact: the disjoint-vault control confirms (tp; rejected at the parent tree); a caller-supplied cookie header on the reader and prober request planes (a self-set credential that may authenticate instead of the vault's) MUST reject as readback_prober_session_unbound; the reader's vault value re-carried on the prober wire and one vault handle under two labels MUST reject too.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-markup-readback.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

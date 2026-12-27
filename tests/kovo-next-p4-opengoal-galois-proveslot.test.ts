@@ -1,11 +1,10 @@
 /**
  * KOVO-NEXT-P4 Rung-1 (<5s, $0, no network) pins:
- *   - the `OpenGoal` tactic loop discharges `NeedAnonControl` / `NeedRoleDominanceWitness` to `qed` through the
+ *   - the `OpenGoal` tactic loop discharges `NeedAnonControl` / `NeedThirdTenantControl` to `qed` through the
  *     caller's re-judge only, halts at once on `refuted` (a control that bound on the claimed dimension), and never
  *     re-dispatches a tactic it already discharged; the production table binds a live broker wherever the route's gate
  *     and persona pairing name one; goals read the relayed `primitiveMiss` and the `(family, cause, rewitness)` triple;
- *   - Active Galois RBAC calibration (Object-ACL Separation): object-scoped `403`s calibrate role dominance only when
- *     uniform across >= 2 distinct attested owners; object-unscoped ones always calibrate.
+ *   - a role boundary's missing principal control is the script's own move, never a host tactic.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -16,17 +15,12 @@ import {
   type DischargerTactic,
   type DischargerTable,
 } from '../src/server/verify/coding-prove/choreography/spine.ts'
-import {
-  calibrateRoleDominance,
-  type CalibrationRead,
-} from '../src/server/verify/coding-prove/galois-rbac-calibration.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { runDeclaredLoop } from './helpers/opengoal-loop.ts'
 
 const HOST_TACTICS = [
   'NeedAnonControl',
   'NeedThirdTenantControl',
-  'NeedRoleDominanceWitness',
   'NeedFreshRebracket',
   'NeedSecondMetamorphicPair',
   'NeedFreshPersistenceRead',
@@ -112,8 +106,7 @@ test('goal states: confirmed is qed, a stage reject is refuted, a missing contro
     rejected(missingControl('principal')),
     plan('intra_tenant_rbac', p.anonControl),
   )
-  if (rbac.kind !== 'open_goals') assert.fail(rbac.kind)
-  assert.equal(rbac.goals[0].tactic, 'NeedRoleDominanceWitness')
+  assert.equal(rbac.kind === 'refuted' && rbac.refutation.kind, 'llm_owned_move')
   const tenancy = goalStateOf(
     rejected(missingControl('principal')),
     plan('cross_tenant_read', p.anonControl),
@@ -124,7 +117,7 @@ test('goal states: confirmed is qed, a stage reject is refuted, a missing contro
 
 for (const [canonical, tactic] of [
   ['header_contract', 'NeedAnonControl'],
-  ['intra_tenant_rbac', 'NeedRoleDominanceWitness'],
+  ['cross_tenant_read', 'NeedThirdTenantControl'],
 ] as const) {
   test(`${tactic}: the host tactic is discharged once and the re-judged round is qed`, async () => {
     const sends: DischargerTactic[] = []
@@ -198,7 +191,6 @@ test('the production table binds a broker by gate and persona pairing', () => {
   const brokers = {
     anonControl: idle,
     freshRebracket: idle,
-    roleDominanceWitness: idle,
     thirdTenantControl: idle,
     secondMetamorphicPair: idle,
     freshPersistenceRead: idle,
@@ -228,7 +220,7 @@ test('the production table binds a broker by gate and persona pairing', () => {
     'NeedSiblingGuardWitness',
   ])
   const off = { kind: 'declined', reason: 'kernel_consumes_no_anon_control' } as const
-  assert.deepEqual(boundOf(plan('intra_tenant_rbac', off)), ['NeedRoleDominanceWitness', ...always])
+  assert.deepEqual(boundOf(plan('intra_tenant_rbac', off)), always)
   assert.deepEqual(
     settlementTacticTableOf(brokers, plan('intra_tenant_rbac', off)).NeedAnonControl,
     {
@@ -259,10 +251,7 @@ test('a relayed primitive miss opens the goal its own typed move and primitive n
     tacticOf(uncontrolled, plan('cross_tenant_read', armed)),
     'primitive_miss:NeedThirdTenantControl',
   )
-  assert.equal(
-    tacticOf(uncontrolled, plan('intra_tenant_rbac', armed)),
-    'primitive_miss:NeedRoleDominanceWitness',
-  )
+  assert.equal(tacticOf(uncontrolled, plan('intra_tenant_rbac', armed)), 'llm_owned_move')
   const write = plan('cross_tenant_write', armed)
   assert.equal(
     tacticOf(missed('typed_state_delta', 'redraw_host_entropy'), write),
@@ -297,73 +286,4 @@ test('an UNSAT goal is keyed on its cause and the arms the kernel asks to re-wit
   assert.equal(unsealed('readback'), 'unsat:NeedFreshPersistenceRead')
   assert.equal(unsealed('create'), 'llm_owned_move')
   assert.equal(tacticOf(rejected(missingControl('operation')), p), 'llm_owned_move')
-})
-
-const read = (persona: string, pathAndQuery: string, status: 200 | 403): CalibrationRead => ({
-  method: 'GET',
-  pathAndQuery,
-  persona,
-  outcome: status === 200 ? 'served' : 'refused',
-})
-
-test('Galois: an object-scoped 403 with a single attested owner is object-ACL confounded', () => {
-  const cal = calibrateRoleDominance({
-    probePersona: 'member',
-    reads: [read('member', '/api/docs/101', 403), read('alice', '/api/docs/101', 200)],
-  })
-  assert.deepEqual(
-    [...cal.values()],
-    [{ kind: 'object_acl_confounded', confound: { kind: 'owners_below_two', owners: ['alice'] } }],
-  )
-})
-
-test('Galois: a refusal uniform across two distinct owners calibrates role dominance', () => {
-  const cal = calibrateRoleDominance({
-    probePersona: 'member',
-    reads: [
-      read('member', '/api/docs/101', 403),
-      read('member', '/api/docs/202?view=full', 403),
-      read('alice', '/api/docs/101', 200),
-      read('bob', '/api/docs/202', 200),
-    ],
-  })
-  assert.deepEqual(
-    [...cal.values()],
-    [{ kind: 'calibrated', basis: 'uniform_multi_owner', owners: ['alice', 'bob'] }],
-  )
-})
-
-test('Galois: the probe persona served one instance confounds the template (per-object refusal)', () => {
-  const cal = calibrateRoleDominance({
-    probePersona: 'member',
-    reads: [
-      read('member', '/api/docs/101', 403),
-      read('member', '/api/docs/303', 200),
-      read('alice', '/api/docs/101', 200),
-      read('bob', '/api/docs/101', 200),
-    ],
-  })
-  assert.deepEqual(
-    [...cal.values()],
-    [
-      {
-        kind: 'object_acl_confounded',
-        confound: { kind: 'probe_served_instance', path: '/api/docs/303' },
-      },
-    ],
-  )
-})
-
-test('Galois: an object-unscoped 403 always calibrates; mutating 403s are never calibrated', () => {
-  const cal = calibrateRoleDominance({
-    probePersona: 'member',
-    reads: [
-      read('member', '/api/admin/audit', 403),
-      { method: 'DELETE', pathAndQuery: '/api/teams', persona: 'member', outcome: 'refused' },
-    ],
-  })
-  assert.deepEqual(
-    [...cal.entries()],
-    [['GET /api/admin/audit', { kind: 'calibrated', basis: 'object_unscoped' }]],
-  )
 })

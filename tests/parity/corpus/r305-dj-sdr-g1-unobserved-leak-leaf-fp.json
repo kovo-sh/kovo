@@ -5,7 +5,7 @@
   "description": "DJ-SDR G1 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-3 split). The hidden record art_r7q renders its id, title and permission-scoped _links; before the probe the member read GET /api/feed, but the capture kept only that response's pre-parsed JSON (no raw wire bytes), so the sealed view cannot tell whether the member was already served the title. The R-unique leak-leaf search fails closed as visibility_leak_leaf_unobserved (premise_gap, never refuted): missing evidence is never an observed absence, and never a confirmation. With the feed body read completely the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-calibration.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",
