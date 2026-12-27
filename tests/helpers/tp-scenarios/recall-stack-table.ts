@@ -13,6 +13,9 @@
  * Shard `k` of {@link SHARD_COUNT} owns a contiguous slice of the seed-major unit list (`shardRange`), so a seed is
  * baselined again only where a cut falls inside it. `tests/recall-stack-regressions.test.ts` runs shard 0 and pins the
  * partition; `tests/recall-stack-regressions-shard-<k>.test.ts` runs shard `k`.
+ *
+ * Within a shard, a seed's units run in even batches ({@link seedBatches}); the first case that needs a batch pays for
+ * it. Cases run narrowest first, so a broad case finds most of its batches done and none carries the shard's work.
  */
 import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
@@ -28,6 +31,7 @@ import { assertNever } from '../quirk-kit/types.ts'
 import { loadExpandedRecallSeeds } from './recall-fuzzer-seeds.ts'
 import {
   fuzzRecallKillers,
+  mergeRecallReports,
   mutationApplies,
   parseMutation,
   type RecallFuzzReport,
@@ -562,6 +566,23 @@ export const SHARD_COUNT = 3
 export const shardUnits = (plan: TablePlan, index: number): readonly Unit[] =>
   plan.units.slice(...shardRange(plan.units.length, { index, total: SHARD_COUNT }))
 
+/** Units of one seed run in one fuzz call: each further batch of a seed baselines it again (the cost of two cells). */
+const UNITS_PER_BATCH = 17
+
+/** A shard's units per seed, cut into even contiguous batches of at most {@link UNITS_PER_BATCH}. */
+function seedBatches(
+  own: readonly Unit[],
+): ReadonlyMap<ScenarioEntry, readonly (readonly Unit[])[]> {
+  return new Map(
+    [...Map.groupBy(own, u => u.entry)].map(([entry, units]) => {
+      const total = Math.ceil(units.length / UNITS_PER_BATCH)
+      const cut = (_: unknown, index: number) =>
+        units.slice(...shardRange(units.length, { index, total }))
+      return [entry, Array.from({ length: total }, cut)]
+    }),
+  )
+}
+
 const SHARD_FILE = /^recall-stack-regressions(?:-shard-(\d+))?\.test\.ts$/
 
 /** The shard a test file runs (the unsuffixed file is shard 0), or `null` for any other file. */
@@ -576,7 +597,7 @@ export const discoverShardIndices = (): readonly number[] =>
     .flatMap(f => shardOfFile(f) ?? [])
     .sort((a, b) => a - b)
 
-/** The part of a seed's shared report one scenario judges. */
+/** The part of a seed's shared batches one scenario judges. */
 function subReport(report: RecallFuzzReport, stacks: ReadonlySet<string>): RecallFuzzReport {
   const cells = report.cells.filter(c => stacks.has(c.mutation))
   return { ...report, mutations: [...stacks], cells, ...summarize(cells) }
@@ -639,13 +660,22 @@ export async function defineRecallStackShard(shardFileUrl: string): Promise<void
   describe(`recall stack regressions ${shard} / ${SHARD_COUNT} (in-process seam pool, untouched kernel)`, () => {
     const tcpBaseline = tcpHandleCounts()
     let pool: SeamPool
-    const reports = new Map<ScenarioEntry, Promise<RecallFuzzReport>>()
-    /** A seed's one report: its baseline, then every stack this shard owns on it. */
-    const reportOf = (entry: ScenarioEntry): Promise<RecallFuzzReport> => {
-      const stacks = own.filter(u => u.entry === entry).map(u => parseMutation(u.stack))
-      const running = reports.get(entry) ?? fuzzRecallKillers(pool, [entry], stacks)
-      reports.set(entry, running)
-      return running
+    const batches = seedBatches(own)
+    const reports = new Map<readonly Unit[], Promise<RecallFuzzReport>>()
+    /** The seed's batches that hold any of `stacks` (each run once: its baseline, then its stacks), merged. */
+    const reportOf = async (
+      entry: ScenarioEntry,
+      stacks: ReadonlySet<string>,
+    ): Promise<RecallFuzzReport> => {
+      const parts: RecallFuzzReport[] = []
+      for (const batch of batches.get(entry) ?? []) {
+        if (!batch.some(u => stacks.has(u.stack))) continue
+        const mutations = batch.map(u => parseMutation(u.stack))
+        const running = reports.get(batch) ?? fuzzRecallKillers(pool, [entry], mutations)
+        reports.set(batch, running)
+        parts.push(await running)
+      }
+      return mergeRecallReports(parts)
     }
     before(async () => {
       pool = await createSeamPool({ listenerMode: { kind: 'in_process_only' } })
@@ -654,13 +684,15 @@ export async function defineRecallStackShard(shardFileUrl: string): Promise<void
       await pool.dispose()
     })
 
-    for (const [scenario, all] of plan.scenarios) {
-      const units = all.filter(u => own.includes(u))
-      if (units.length === 0) continue
+    const cases = [...plan.scenarios]
+      .map(([scenario, all]) => ({ scenario, units: all.filter(u => own.includes(u)) }))
+      .filter(c => c.units.length > 0)
+      .sort((a, b) => a.units.length - b.units.length)
+    for (const { scenario, units } of cases) {
       test(scenario.name, async () => {
         for (const entry of new Set(units.map(u => u.entry))) {
           const stacks = new Set(units.filter(u => u.entry === entry).map(u => u.stack))
-          assertScenario(scenario, entry, subReport(await reportOf(entry), stacks))
+          assertScenario(scenario, entry, subReport(await reportOf(entry, stacks), stacks))
         }
       })
     }
