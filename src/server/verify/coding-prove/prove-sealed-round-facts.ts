@@ -11,6 +11,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import type { SetupStateChange } from '../../kernel/support/twin-state-binding.ts'
 import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type {
@@ -96,6 +97,8 @@ export interface ProveTwinRun {
   readonly role: ProveTwinRole
   readonly universe: ProveTwinUniverse
   readonly fresh: string
+  /** What the whole setup thunk changed in the twin's own fork's databases (`race` twins on forks only). */
+  readonly setupChange: SetupStateChange
   readonly before: string
   readonly prerequisite: string | null
   readonly arms: readonly string[]

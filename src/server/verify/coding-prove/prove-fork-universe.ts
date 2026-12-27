@@ -73,7 +73,7 @@ import { disposeExploreFork } from './prove-explore-fork-warm.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { ProveForkUniverse } from './prove-host-ports.ts'
+import type { ProveDbSnapshotPort, ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -485,7 +485,7 @@ async function onFork<T>(
   entry: string,
   usage: string,
   role: ForkScopeRole,
-  body: (forkId: string) => Promise<T>,
+  body: (fork: ProveForkUniverse) => Promise<T>,
   checkedOut: ForkCheckout<ProveForkUniverse> | null,
 ): Promise<T> {
   const checkout = checkedOut ?? (await checkoutFork(core, state))
@@ -500,7 +500,7 @@ async function onFork<T>(
   try {
     enterForkSentinels(state.fork.sentinels, fork)
     setScopeDial(state.fork, dial)
-    return await body(fork.forkId)
+    return await body(fork)
   } finally {
     setScopeDial(state.fork, null)
     leaveForkSentinels(state.fork.sentinels)
@@ -598,9 +598,15 @@ const liveTwinUniverse = (witness: PermanentlyUnforkableWitness): ProveTwinUnive
   forkUnavailable: witness.standingReason,
 })
 
+/** Live twins share one database with every other client: no read of it shows one twin's own setup. */
+export const NO_TWIN_DB: ProveDbSnapshotPort = Object.freeze({
+  kind: 'unavailable',
+  reason: 'twins_on_live_target',
+})
+
 /**
  * `kovo.prove({ twins })` custody: the round's one fork scope runs `twin(i, universe)` for each role in order, each on
- * its own fresh fork of `S_0` checked out after the previous twin's fork was disposed (never interleaved). When the
+ * its own fresh fork of `S_0` (with the snapshot port over that fork's own databases) checked out after the previous twin's fork was disposed (never interleaved). When the
  * target is attested as never forkable (the FIRST checkout is `unforkable` and the lab never served one), every twin runs in order on the live target
  * instead (`live_fresh_state`): the caller then owes the proof that each twin's setup minted state no other twin shares.
  * A `failed` checkout proves nothing about the lab ({@link ForkCheckout}), so it, and any later checkout
@@ -611,7 +617,7 @@ export function runTwinForks<T>(
   state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'exchanges' | 'explore'>,
   usage: string,
   roles: readonly TwinForkRole[],
-  twin: (i: number, universe: ProveTwinUniverse) => Promise<T>,
+  twin: (i: number, universe: ProveTwinUniverse, db: ProveDbSnapshotPort) => Promise<T>,
 ): Promise<T[]> {
   return withForkEntry(state, 'kovo.prove', usage, async () => {
     const out: T[] = []
@@ -620,11 +626,12 @@ export function runTwinForks<T>(
       core.onCounter?.(`${FORK_COUNTER}.twins_live_fresh_state`)
       state.fork.universe = { kind: 'twins_live' }
       const live = liveTwinUniverse(first.witness)
-      for (const i of roles.keys()) out.push(await twin(i, live))
+      for (const i of roles.keys()) out.push(await twin(i, live, NO_TWIN_DB))
       return out
     }
     for (const [i, role] of roles.entries()) {
-      const fork = (forkId: string) => twin(i, { kind: 'fork', forkId })
+      const fork = ({ forkId, dbSnapshots }: ProveForkUniverse) =>
+        twin(i, { kind: 'fork', forkId }, dbSnapshots)
       const checkedOut = i === 0 ? first : null
       out.push(await onFork(core, state, 'kovo.prove', usage, role, fork, checkedOut))
     }

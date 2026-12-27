@@ -18,7 +18,7 @@
  * token (`kovo.mint('mutationCanary')` plaintext / `kovo.adopt` value). Every occurrence of the twin's own token in a
  * decoded string value (JSON string, form / query value, path segment — e.g. a URL or `code-<token>` value carrying it)
  * is abstracted, but only at a token boundary (`\b`-like: an alphanumeric token edge never abuts an alphanumeric
- * neighbour), so two twins match only where they differ exactly by their own tokens; `redeemA` vs `redeemB` stays
+ * neighbour) and only in its decoded plain spelling (a path segment is decoded first), so two twins match only where they differ exactly by their own tokens; `redeemA` vs `redeemB` stays
  * distinct. Header values and raw text bodies are never rewritten.
  *
  * Fail closed: a missing record, a stored request body whose digest differs from the recorded `bodySha256`
@@ -36,6 +36,7 @@ import { decodeProtocolRequest, type ProtocolTransport } from '../../protocol/op
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { readSpelledLeaf, spelledJsonReading } from '../../core/json/wire-json.ts'
 import { FRESH_STATE, freshTokenAbstraction } from '../../kernel/support/twin-state-binding.ts'
+import { decodeComponentOrNull } from '../../kernel/wire-leaves.ts'
 import type { VerifyTranscriptRequest, VerifyTranscriptResponse } from '../../verify-claims.ts'
 import { foldWirePairs } from '../wire-key-fold.ts'
 
@@ -167,6 +168,18 @@ export function raceArmRequestIdentity(
   }
 }
 
+/**
+ * One raw path segment with the token abstracted in its decoded value; every other byte is respelled canonically. A
+ * segment without the token, or with a malformed escape, stays verbatim.
+ */
+function abstractSegment(raw: string, abstract: (v: string) => string): string {
+  const decoded = decodeComponentOrNull(raw)
+  if (decoded === null) return raw
+  const next = abstract(decoded)
+  if (next === decoded) return raw
+  return next.split(FRESH_STATE).map(encodeURIComponent).join(FRESH_STATE)
+}
+
 /** Path segments (the twin's own fresh-state token abstracted) and the raw query string of a recorded target. */
 function splitPathAndQuery(
   pathAndQuery: string,
@@ -174,7 +187,9 @@ function splitPathAndQuery(
 ): { readonly path: readonly string[]; readonly rawQuery: string } {
   const q = pathAndQuery.indexOf('?')
   const abstract = freshTokenAbstraction(freshToken)
-  const path = (q >= 0 ? pathAndQuery.slice(0, q) : pathAndQuery).split('/').map(abstract)
+  const path = (q >= 0 ? pathAndQuery.slice(0, q) : pathAndQuery)
+    .split('/')
+    .map(segment => abstractSegment(segment, abstract))
   return { path, rawQuery: q >= 0 ? pathAndQuery.slice(q + 1) : '' }
 }
 
