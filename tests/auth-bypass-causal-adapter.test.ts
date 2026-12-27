@@ -239,8 +239,18 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       '{"user_id":"u-81f2","username":"bob","role":"admin"}',
       '{"id":7,"login":"octo-cat"}',
       '{"healthy":true,"tenants":[{"id":"t-1","plan":"gold","balance":1250}]}',
+      '{"id":7,"balance":1250,"orders":[]}',
+      '{"rows":[{"balance":1250}],"warnings":[]}',
     ])
       confirms('header', control(), served(body))
+  })
+  test("a job acknowledgement echoing the caller's own address rejects; another person's confirms", () => {
+    const ack = (who: string) => ({
+      requestHeaders: { accept: 'application/json', 'x-forwarded-email': 'QA@app-a.example' },
+      responseBody: `{"job_id":"job-81f2c9","download_url":"/exports/81f2c9","requested_by":"${who}"}`,
+    })
+    rejects('auth_bypass_handle_stub', control(), probe(ack('qa@app-a.example')))
+    confirms('header', control(), probe(ack('owner@tenant-a.example')))
   })
   const cases: ReadonlyArray<
     readonly [name: string, code: AuthBypassCausalReject, body: string, type?: string]
@@ -282,6 +292,7 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       'auth_bypass_no_private_data',
       '{"status":"ok","since":"2026-01-01T00:00:00Z"}',
     ],
+    ['empty page', 'auth_bypass_no_private_data', '{"records":[],"total":0,"page":1,"more":false}'],
     ['two liveness flags', 'auth_bypass_no_private_data', '{"health":"ok","alive":true}'],
     [
       'dependency states',

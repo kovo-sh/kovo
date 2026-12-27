@@ -535,13 +535,38 @@ function isClockReading({ key, value }: DataLeaf): boolean {
   return isVolatileStateKey(key)
 }
 
-/** An address names a person: never the state of a job, a link or a token. */
-const isAddress = ({ value }: DataLeaf): boolean =>
-  typeof value === 'string' && value.includes('@') && !value.includes('/')
+/** An address names a person, unless the probe itself sent it: an echo of the caller's own identity discloses no one. */
+const isAddress = ({ value }: DataLeaf, sent: string): boolean =>
+  typeof value === 'string' &&
+  value.includes('@') &&
+  !value.includes('/') &&
+  !sent.includes(value.trim().toLowerCase())
+
+/** Every header, query and body value the probe sent, as one folded text. */
+const sentByProbe = (probe: ArmEntry): string =>
+  [...Object.values(probe.arm.fact.requestHeaders), ...requestValues(probe).values]
+    .join('\n')
+    .toLowerCase()
+    .replaceAll('%40', '@')
 
 /** The leaf names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
 const isIdentifier = ({ key }: DataLeaf): boolean =>
   isRecordIdKey(key) || snakeKey(key).endsWith('_id')
+
+/** The body lists nothing: it holds an empty collection and no filled one. */
+function listsNothing(json: unknown): boolean {
+  let [empty, filled] = [false, false]
+  const onEntry = (_key: string, v: unknown): 'descend' => {
+    if (Array.isArray(v) && v.length === 0) empty = true
+    else if (Array.isArray(v)) filled = true
+    return 'descend'
+  }
+  const walk = walkJsonBounded(
+    json,
+    leafVisitor(() => undefined, { onEntry }),
+  )
+  return walk.kind === 'complete' && empty && !filled
+}
 
 /** Every filled leaf outside the envelope members; a nested error envelope is an error, never data, and is not walked. */
 function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
@@ -571,7 +596,7 @@ function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
 }
 
 /** `acknowledges`: the shared job / handle scan reads the body as an acknowledgement, a link or a token. */
-function documentMiss(json: unknown, acknowledges: boolean): Miss | null {
+function documentMiss(json: unknown, acknowledges: boolean, sent: string): Miss | null {
   const leaves = dataLeaves(json)
   if (leaves.kind === 'exhausted')
     return no(
@@ -584,11 +609,16 @@ function documentMiss(json: unknown, acknowledges: boolean): Miss | null {
       'auth_bypass_no_private_data',
       'the served JSON holds only envelope, clock and status members',
     )
+  // Beside an empty collection and no record id, numbers and flags count or page that collection (`{ items: [], total: 0 }`).
+  if (data.every(l => !isIdentifier(l) && typeof l.value !== 'string') && listsNothing(json))
+    return no('auth_bypass_no_private_data', 'the served JSON is an empty page and its counters')
   // Beside a handle, one bare word is the state of the object it names (`{ job_id, state: "created" }`).
   const described = data.filter(l => !isIdentifier(l))
   const [only] = described
   const stateOnly = only !== undefined && described.length === 1 && isBareWord(only.value)
-  return only === undefined || stateOnly || (acknowledges && !described.some(isAddress))
+  return only === undefined ||
+    stateOnly ||
+    (acknowledges && !described.some(l => isAddress(l, sent)))
     ? no(
         'auth_bypass_handle_stub',
         'the served JSON only acknowledges a job or hands out a handle, never the object it names',
@@ -614,7 +644,7 @@ function substanceMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
     case 'unread':
       return unread
     case 'parsed':
-      return documentMiss(reading.value, isEntryStub(probe))
+      return documentMiss(reading.value, isEntryStub(probe), sentByProbe(probe))
     case 'absent': {
       const wire = parseWireJsonText(text)
       if (carriesBrokerCutMark(probe.step.responseHeaders)) return unread
