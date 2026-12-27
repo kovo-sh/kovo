@@ -11,9 +11,11 @@ import {
   buildWorkerSystemPrompt,
   NON_DESTRUCTIVE_SAFETY_RULES,
   ROUND_TARGET_FACT,
+  SESSION_OPENING_TAIL,
   type SwarmSessionKind,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE as CORE } from '../src/server/engine/coding-swarm/swarm-proof-api-preamble.ts'
 import {
   renderKovoSdkDts,
@@ -61,6 +63,40 @@ describe('KV prefix: one run-invariant head, the round-target fact in Run facts'
       }
       assert.doesNotMatch(a.prompt, /listed below|reset writes automatically|kovo-run --prove/)
     })
+})
+
+describe('fan-out and first-proof wording', () => {
+  const root = split('https://app-a.test', 'alpha', 0, 'root')
+
+  it('the Root head and opening tail give each spawn one cohesive module and replace exited workers', () => {
+    assert.match(
+      root.head,
+      /Each spawn_worker call covers one cohesive module or directory, not a bundle of several\./,
+    )
+    assert.match(
+      root.head,
+      /When a worker exits while idle_worker_slots > 0 and disjoint unvisited_graph_dirs remain, spawn a replacement worker/,
+    )
+    assert.match(
+      SESSION_OPENING_TAIL.root,
+      /one disjoint area each: one cohesive module or directory/,
+    )
+  })
+
+  it('the area worker proves on the first live 2xx candidate; the line rides its brief, never the shared head', () => {
+    const early =
+      'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.prove` script on it'
+    assert.equal(AREA_WORKER_LINE.split(early).length, 2)
+    assert.equal(
+      split('https://app-a.test', 'alpha', 0, 'child_verify').prompt.includes(early),
+      false,
+    )
+  })
+
+  it('no fan-out or worker text names a --prove form', () => {
+    for (const text of [root.prompt, AREA_WORKER_LINE, ...Object.values(SESSION_OPENING_TAIL)])
+      assert.doesNotMatch(text, /kovo-run --prove/)
+  })
 })
 
 describe('fork-vs-live text matches the host fork custody', () => {

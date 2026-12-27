@@ -289,6 +289,11 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
     assert.match(brief, overlap)
+    assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
+    assert.match(
+      brief,
+      /As workers exit, spawn replacements for the disjoint unvisited_graph_dirs left while idle_worker_slots > 0/,
+    )
     // Conditional timing only: the model still decides whether to delegate.
     assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
   }
@@ -456,7 +461,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '7a698eec6b59517455ef35e94092c28dcec47c1c4c7d3870d7649142e4b32121',
+    root: '8e4ec9fe424d527d67159ac42c21906e49857d6b19071e0b6cc1bf03dbea2eec',
     child_verify: '7a55d8306471216cb09c729c9e56e38e0a605596bd771a099808c2472a239b9d',
   }
   const split = (prompt: string) => {

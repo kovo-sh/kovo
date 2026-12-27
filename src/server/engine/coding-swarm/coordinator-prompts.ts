@@ -116,8 +116,9 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
       'to add facts for a running worker, message_worker it.',
-    'Worker briefs: give each worker an area and concrete starting points, taken from the unvisited_graph_dirs and ' +
-      'unsent operations of route-coverage.json.',
+    'Worker briefs: give each worker one cohesive module or directory (not a bundle of several) and concrete starting ' +
+      'points, taken from the unvisited_graph_dirs and unsent operations of route-coverage.json. As workers exit, spawn ' +
+      'replacements for the disjoint unvisited_graph_dirs left while idle_worker_slots > 0.',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')
