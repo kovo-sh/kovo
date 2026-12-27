@@ -82,8 +82,13 @@ const INTERVENING = [
     'in_fork_intervening_safe_read',
   ],
   [
-    'olga sends a code',
-    "await kovo.user('olga').fetch('/api/reports/' + id + '?code=48192')\nawait kovo.user('olga').fetch('/api/reports/' + id)",
+    'the app answers olga 404',
+    "await kovo.user('olga').fetch('/api/reports/rep_none')",
+    'in_fork_intervening_safe_read',
+  ],
+  [
+    'mia is served a route the round never names',
+    "await kovo.user('mia').fetch('/api/settings')",
     'in_fork_intervening_mutation',
   ],
   ['olga writes', "await make('olga', 'another')", 'in_fork_intervening_mutation'],

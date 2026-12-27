@@ -11,6 +11,7 @@
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   foldStatus,
   outcomeIsDeniedOrNotFound,
@@ -136,10 +137,11 @@ interface SafeReadScope {
 function servesContent(view: EvidenceView, ref: Ref): boolean {
   const text = view.rawBodyText(ref, 'response')
   if ('kind' in text || view.read(text).trim() === '') return false
-  const json = view.responseJson(ref)
-  if ('kind' in json) return json.kind === 'unobserved' && json.suffix === 'json_malformed'
+  const json = parseWireJsonText(view.read(text))
+  if (json.kind === 'invalid_or_truncated') return json.reason === 'malformed'
+  if (json.kind === 'duplicate_key') return false
   const walk = walkJsonLeavesBounded(
-    view.read(json),
+    json.value,
     ({ value }) => typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''),
   )
   return walk.kind === 'ok' && walk.value
@@ -169,9 +171,10 @@ function isNonMutatingSafeRead(
     const lines = view.wireHeaders(ref, 'response', name)
     return 'kind' in lines ? null : lines.length
   }
+  const absent = (name: string): boolean => linesOf(name) === 0
   // A fact graph folds an unrecorded header plane to an empty one: only a header it does show proves the others absent.
   if (!linesOf('content-type')) return false
-  if (['set-cookie', 'location', 'refresh'].some(name => linesOf(name) !== 0)) return false
+  if (!absent('set-cookie') || !absent('location') || !absent('refresh')) return false
   const status = foldStatus(view.read(view.status(ref)))
   if (outcomeIsRedirect(status) || view.envelope(ref).kind !== 'complete') return false
   if (outcomeIsDeniedOrNotFound(status)) return true
