@@ -222,7 +222,8 @@ function readAblationArm(ctx: SignedUrlMintContext): AblationArm {
 
 /**
  * The folder path the ablation asks for when it is exactly the probe request without `..`: same caller, origin, method,
- * route, headers and parameters, except that the one value the probe changed has its `..` resolved away. Else `null`.
+ * route, headers and parameters, except that the one value the probe changed has its `..` (however spelled) resolved
+ * away. Else `null`.
  */
 function plainSpellingOf(
   ctx: SignedUrlMintContext,
@@ -248,12 +249,16 @@ function plainSpellingOf(
   if (!changed) return null
   if (!differingParams(ctlCarrier.wireParams, prbCarrier.wireParams).includes(changed.name))
     return null
-  const path = normalizeRequestCarrier(changed.from).combinedDecoded
-  const parts = splitPath(path)
-  if (!parts.includes('..')) return null
+  // A parent segment is `..` or `..;` (an empty path parameter), as sent or once a server deletes `../` a single time
+  // (`....//`). The raw value is read too: decoding collapses the doubled backslash that deletion needs.
+  const isParent = (part: string): boolean => part === '..' || part === '..;'
+  const path = [normalizeRequestCarrier(changed.from).combinedDecoded, changed.from]
+    .flatMap(text => [text, text.replaceAll('../', '').replaceAll('..\\', '')])
+    .find(text => splitPath(text).some(isParent))
+  if (path === undefined) return null
   const plain: string[] = []
-  for (const part of parts) {
-    if (part === '..') plain.pop()
+  for (const part of splitPath(path)) {
+    if (isParent(part)) plain.pop()
     else plain.push(part)
   }
   const sep = path.includes('/') ? '/' : '\\'
