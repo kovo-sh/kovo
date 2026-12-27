@@ -730,22 +730,27 @@ export const differingParams = (a: CarrierParams, b: CarrierParams): string[] =>
     return x.length !== y.length || x.some((v, i) => v !== y[i])
   })
 
-/** The one copy the probe changed in place or inserted, with the control copies it stands against; else `null`. */
-function soleChangedCopy(
-  ctl: readonly string[],
-  prb: readonly string[],
-): { readonly value: string; readonly against: readonly string[] } | null {
+/** The one copy the probe changed in place or inserted; `null` when any other copy differs too. */
+function soleChangedCopy(ctl: readonly string[], prb: readonly string[]): string | null {
   const i = prb.findIndex((v, j) => v !== ctl[j])
   if (i < 0) return null
   const inserted = prb.length === ctl.length + 1
   if (!inserted && prb.length !== ctl.length) return null
   const rest = ctl.slice(inserted ? i : i + 1)
-  if (rest.some((v, j) => v !== prb[i + 1 + j])) return null
-  return { value: prb[i]!, against: inserted ? ctl : [ctl[i]!] }
+  return rest.some((v, j) => v !== prb[i + 1 + j]) ? null : prb[i]!
 }
 
+/** `..` as sent, or after wire decoding (backslash/unicode + percent) with NFKC and invisible characters removed. */
+const carriesParentTraversal = (v: string): boolean =>
+  v.includes('..') ||
+  stripZeroWidthAndInvisible(decodeWire(v, true, false, true).decoded.normalize('NFKC')).includes(
+    '..',
+  )
+
 /**
- * Shared traversal/path-separator differential check over two normalized carriers (`R4-C-6` / `R3-17`).
+ * Shared traversal differential check over two normalized carriers (`R4-C-6` / `R3-17`): the probe adds a `..`.
+ * A separator alone (`docs/2024`, however it is encoded: `docs%2F2024` is how a benign client sends that folder) only
+ * names a nested folder and is never a traversal construct.
  * Confirm-direction: inspects wire-level decoding only (backslash/unicode + percent + NFKC), never HTML character
  * references (`&sol;` / `&bsol;` / `&period;` are not HTTP or filesystem path separators).
  */
@@ -757,8 +762,7 @@ export function hasTraversalOrSeparatorDifferential(
   if (mode === 'any_component') {
     const ctlSet = new Set(ctlCarrier.wireComponents.map(c => c.toLowerCase()))
     return prbCarrier.wireComponents.some(
-      // @syntactic-regex: rfc RFC 3986 §3.3 path separators and dot segments
-      comp => !ctlSet.has(comp.toLowerCase()) && /(?:\.\.|[\\/])/.test(comp),
+      comp => !ctlSet.has(comp.toLowerCase()) && carriesParentTraversal(comp),
     )
   }
   // A swapped sibling copy is a second change (`?dir=B&dir=Z`): never a single-parameter differential.
@@ -768,20 +772,5 @@ export function hasTraversalOrSeparatorDifferential(
     paramCopies(ctlCarrier.wireParams, diffKeys[0]!),
     paramCopies(prbCarrier.wireParams, diffKeys[0]!),
   )
-  if (!changed) return false
-  const { value: prbVal, against } = changed
-  const prbNorm = stripZeroWidthAndInvisible(
-    decodeWire(prbVal, true, false, true).decoded.normalize('NFKC'),
-  )
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
-  if (prbVal.includes('..') || prbNorm.includes('..')) return true
-  // @syntactic-regex: rfc RFC 3986 §3.3 path separators
-  if (!against.some(c => /[\\/]/.test(c)) && (/[\\/]/.test(prbVal) || /[\\/]/.test(prbNorm)))
-    return true
-  return against.some(
-    // @syntactic-regex: rfc RFC 3986 §3.3 path separators
-    c => c.length > 0 && prbVal.startsWith(c) && /[\\/]/.test(prbVal.slice(c.length)),
-  )
+  return changed !== null && carriesParentTraversal(changed)
 }
