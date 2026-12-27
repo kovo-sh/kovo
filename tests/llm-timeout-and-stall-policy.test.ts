@@ -3,8 +3,7 @@
  * KV-warm session. The real turn driver, provider pool and run circuit run on simulated time; only the model is scripted.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import { after, describe, test, type TestContext } from 'node:test'
 import type { FaultPlan } from '../scripts/lib/synth-llm/types.ts'
 import {
@@ -26,7 +25,7 @@ import {
 } from '../src/server/runtime/llm/model-settings.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
@@ -45,7 +44,7 @@ const firstTokenPause = (ms: number): FaultPlan => ({ http: { kind: 'ttfb_stall'
 const midStreamPause = (ms: number): FaultPlan => ({ sse: { kind: 'idle_stall', ms } })
 
 function scratchStore(t: TestContext) {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-stall-policy-'))
+  const dir = storeScratchDir('kovo-stall-policy-')
   const store = openPrimedStore(dir)
   t.after(() => {
     store.close()

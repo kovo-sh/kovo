@@ -17,7 +17,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { holdEnv } from './helpers/env-hold.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 type Persona = 'alice' | 'bob'
@@ -36,7 +36,7 @@ type SessionIds = 'seeded' | 'static_token'
 const jsessionid = (seed: string, n: number): string =>
   createHash('sha256').update(`${seed}:${n}`).digest('hex').slice(0, 32).toUpperCase()
 
-const scratch = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-fork-collision-'))
+const scratch = storeScratchDir('kovo-fork-collision-')
 let env: Disposable
 before(() => {
   env = holdEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })

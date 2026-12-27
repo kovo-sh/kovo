@@ -18,9 +18,17 @@
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
@@ -39,7 +47,7 @@ import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-orac
 import { holdEnv } from './helpers/env-hold.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import {
   REQUIRE_KVM,
@@ -224,7 +232,7 @@ async function bootedLab(
   // The network front of the external services runs as another uid.
   mkdirSync(extSockets)
   chmodSync(extSockets, 0o711) // whatever the umask
-  const storeDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-vmprod-'))
+  const storeDir = storeScratchDir('kovo-vmprod-')
   const storage = openPrimedStore(storeDir)
   const events: string[] = []
   const record = storage.event.bind(storage)
@@ -244,8 +252,7 @@ async function bootedLab(
       storage.close()
       rmSync(storeDir, { recursive: true, force: true })
     }
-    const left = readdirSync(STORE_SCRATCH_ROOT).filter(name => name === basename(storeDir))
-    assert.deepEqual(left, [], 'the store directory is gone')
+    assert.equal(existsSync(storeDir), false, 'the store directory is gone')
   })
   const sentinel = mintLabFsSentinel({ baseDir: dir })
   const handle = await runner.startLabTarget({

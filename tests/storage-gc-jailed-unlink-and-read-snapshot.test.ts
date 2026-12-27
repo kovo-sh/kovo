@@ -31,15 +31,15 @@ import { collectGcLivenessSnapshot } from '../src/server/storage/repos/evidence-
 import { StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
 import { tenantBlobSegment } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 
 const ORIGIN = 'https://gc-jail.example.test'
 const DAY_MS = 24 * 60 * 60_000
 
-/** `/dev/shm` (tmpfs) keeps the 75k-entry ceiling fixture under the 5s budget; falls back to `tmpdir()`. */
-const RAM_TMP = existsSync('/dev/shm') ? '/dev/shm' : tmpdir()
-
-function makeTempStore(t: test.TestContext, root = tmpdir()): { dir: string; store: Store } {
-  const dir = mkdtempSync(join(root, 'kovo-gc-jail-'))
+function makeTempStore(
+  t: test.TestContext,
+  dir = mkdtempSync(join(tmpdir(), 'kovo-gc-jail-')),
+): { dir: string; store: Store } {
   const store = new Store(dir)
   t.after(() => {
     try {
@@ -264,7 +264,7 @@ test('GC liveness: valid reference JSON of the wrong shape faults; the declared 
 })
 
 test('GC walks that hit their registered ceiling report walkTruncated and degrade completeness', t => {
-  const { dir, store } = makeTempStore(t, RAM_TMP)
+  const { dir, store } = makeTempStore(t, storeScratchDir('kovo-gc-jail-')) // RAM keeps the 75k entries under the 5s budget
   const now = Date.now()
   const tmp = join(dir, 'tmp')
   const scratch = join(dir, 'scratch', 'bulk')

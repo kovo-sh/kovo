@@ -5,7 +5,7 @@
  * fault and `i` is always `faults[i - 1]`, so dropping one drawn fault while shrinking never turns another into a
  * different one. The rest shape the whole world: how its forks behave, a worker script that never yields, a crash.
  */
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   ArgFaultKind,
@@ -15,7 +15,7 @@ import type {
 } from '../../scripts/lib/synth-llm/types.ts'
 import { DEFAULT_PROVE_ROUND_TIMEOUT_MS } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import type { SimForkBehavior } from './sim-engine-exec.ts'
 import type { ChoicePick } from './sim-provider.ts'
 import type { SimRuntime } from './sim-runtime.ts'
@@ -272,7 +272,7 @@ async function crashAndRestart(
   options: SimScanOptions & { readonly onTargetRequest: TargetHook },
   atMs: number,
 ): Promise<SimScan> {
-  const root = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-crash-'))
+  const root = storeScratchDir('kovo-sim-crash-')
   try {
     const [live, image] = [join(root, 'live'), join(root, 'image')]
     mkdirSync(live)

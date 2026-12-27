@@ -30,7 +30,7 @@ import {
   createTestCodingSwarmSeam,
   seamFieldsFor,
 } from './helpers/seam-test-factory.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -141,7 +141,7 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
   storeEventCount: (kind: string) => number
   [Symbol.dispose]: () => void
 } {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-replay-gate2-'))
+  const dir = storeScratchDir('kovo-replay-gate2-')
   const storage = openPrimedStore(dir)
   const project = storage.createProject({
     requestId: randomUUID(),

@@ -27,7 +27,7 @@
  * or whose broker sends failed at the transport (recorded on the binding by {@link PoolBroker}) is an
  * `infrastructure_failure` — never a vacuous clean (`0 FP`) pass.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import {
   createServer,
   request as httpRequest,
@@ -58,7 +58,7 @@ import type { Store } from '../../../src/server/store.ts'
 import { holdEnv } from '../env-hold.ts'
 import { seedEnabledModelProfile } from '../seed-model-profile.ts'
 import { openPrimedStore } from '../store-template.ts'
-import { STORE_SCRATCH_ROOT } from '../store-scratch-root.ts'
+import { storeScratchDir } from '../store-scratch-root.ts'
 import { SealedRunBroker } from '../sealed-run-broker.ts'
 import { assertNever } from './types.ts'
 
@@ -389,7 +389,7 @@ async function openSeamPool(
   listenerMode: PoolListenerMode,
   baseline: ReadonlyMap<string, number>,
 ): Promise<SeamPool> {
-  const root = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-seam-pool-'))
+  const root = storeScratchDir('kovo-seam-pool-')
   scope.defer(() => rmSync(root, { recursive: true, force: true }))
   const dataDir = join(root, 'data')
   const stateDir = join(root, 'state')

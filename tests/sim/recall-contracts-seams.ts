@@ -4,8 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import { newRun } from '../../src/domain.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { ContextMessage } from '../../src/server/engine/engine-contracts.ts'
@@ -25,7 +24,7 @@ import { attached, ORIGIN, STATELESS } from '../helpers/attached-stack.ts'
 import { SINK_NONCE } from '../helpers/browser-sink-custody.ts'
 import { boundForkUniverse } from '../helpers/fork-db-ports.ts'
 import { PRG_ORIGIN, PRG_VIEW, prgRound, SECRET_A } from '../helpers/prg-stored-write-round.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
 import { newSharedRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
@@ -36,7 +35,7 @@ type SeamCell = (twin: TwinMode) => Promise<readonly string[]>
 /** A form led by an anti-forgery token, answered `302`: its stored capsule replays to the verdict the live one got. */
 const prgReplay: SeamCell = async twin => {
   using cleanup = new DisposableStack()
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-prg-'))
+  const dir = storeScratchDir('kovo-sim-prg-')
   cleanup.defer(() => rmSync(dir, { recursive: true, force: true }))
   const store = openPrimedStore(dir)
   cleanup.defer(() => store.close())

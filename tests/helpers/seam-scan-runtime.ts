@@ -11,7 +11,7 @@ import type {
   ProveForkUniversePort,
   ProvePlaneCapturePort,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { maxRpsPerOriginCeiling } from '../../src/domain/primitives.ts'
 import {
@@ -34,7 +34,7 @@ import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts
 import { assertNever } from '../../src/shared/run-status.ts'
 import { holdEnv } from './env-hold.ts'
 import { Store } from '../../src/server/store.ts'
-import { STORE_SCRATCH_ROOT } from './store-scratch-root.ts'
+import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
 
 /** Inert `$0` loopback profile: the seam requires one enabled model profile; no test turn ever reaches it. */
@@ -122,7 +122,7 @@ const LOCAL_LAB_ENV = { KOVO_ALLOW_LOCAL_LAB: '1' } as const
 /** Mint one shared host: a primed Store with the inert profile and a CanaryBroker whose listener is already running. */
 export async function createSeamScanSharedHost(): Promise<SeamScanSharedHost> {
   const env = holdEnv(LOCAL_LAB_ENV)
-  const dataDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-seam-scan-shared-'))
+  const dataDir = storeScratchDir('kovo-seam-scan-shared-')
   const storage = openPrimedStore(dataDir)
   const canaryBroker = new CanaryBroker({ storage })
   const dispose = async (): Promise<void> => {
@@ -154,7 +154,7 @@ async function cellHost(
     case 'shared':
       return { ...choice.host, release: () => {} }
     case 'fresh': {
-      const dataDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-seam-scan-'))
+      const dataDir = storeScratchDir('kovo-seam-scan-')
       const storage = openPrimedStore(dataDir)
       const release = (): void => {
         storage.close()

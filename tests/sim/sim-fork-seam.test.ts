@@ -6,7 +6,7 @@
  * went is read back from SQLite: `broker_exchanges.resp_headers` carries the universe that answered.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { PlannedSynthReply, SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
@@ -18,7 +18,7 @@ import { recordOriginBootFacts } from '../../src/server/boundary/transport/origi
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { DEFAULT_PROVE_ROUND_TIMEOUT_MS } from '../../src/server/verify/coding-prove/prove-host.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
@@ -86,7 +86,7 @@ interface Row {
 }
 
 async function scan(t: TestContext, behavior: SimForkBehavior) {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-fork-seam-'))
+  const dir = storeScratchDir('kovo-sim-fork-seam-')
   // An attached origin makes the session look for the lab's containers: this engine has none.
   const bin = join(dir, 'bin')
   mkdirSync(bin)
