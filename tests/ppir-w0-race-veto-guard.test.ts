@@ -66,7 +66,8 @@ async function signupApp(t: TestContext, opts: AppOptions): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
-const REGISTER = `() => kovo.http(a.id, 'POST /register', { json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })`
+const REGISTER = `() => kovo.user(a.id).fetch('/register',
+  { method: 'POST', json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })`
 
 interface ScriptOptions {
   readonly limit: number
@@ -80,11 +81,11 @@ function raceScript({ limit, beforeRead = true, inWindow = '' }: ScriptOptions):
   const arms = Array.from({ length: limit + 1 }, () => REGISTER)
   const run = (writes: string, extra = '') =>
     [
-      `kovo.bind({ freshState: await kovo.http(a.id, 'POST /reset', { json: { nonce: kovo.mint('mutationCanary') } }) })`,
-      beforeRead ? `kovo.bind({ beforeRead: await kovo.http(a.id, '/members') })` : '',
+      `kovo.bind({ freshState: await kovo.user(a.id).fetch('/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }) })`,
+      beforeRead ? `kovo.bind({ beforeRead: await kovo.user(a.id).fetch('/members') })` : '',
       writes,
       extra,
-      `kovo.bind({ afterRead: await kovo.http(a.id, '/members') })`,
+      `kovo.bind({ afterRead: await kovo.user(a.id).fetch('/members') })`,
     ].join('\n')
   return [
     'const [a] = kovo.personas',
@@ -145,7 +146,7 @@ describe('PPIR-W0 A2: an unarmed round keeps its legacy confirmation', () => {
 
 describe('PPIR-W0 A2: a served write inside the burst window', () => {
   it('FP: never confirms, whichever kernel leaf refuses it first', async t => {
-    const inWindow = `await kovo.http(a.id, 'POST /note', { json: { n: 1 } })`
+    const inWindow = `await kovo.user(a.id).fetch('/note', { method: 'POST', json: { n: 1 } })`
     const { out, causal, why } = await proveRace(t, { seats: 1 }, { limit: 1, inWindow })
     assert.equal(out.confirmed, false, why)
     assert.equal(out.reasonCode, 'mixed_op_race_intervening_mutation', why)

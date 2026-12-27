@@ -104,8 +104,8 @@ before(async () => {
   // One run hosts every proof of this file: it reads the schema documents before any proof writes a body.
   await rt.kernel.runExploreScript({
     script: [
-      `await kovo.http('member', '/vuln/openapi.json')`,
-      `await kovo.http('member', '/clean/openapi.json')`,
+      `await kovo.user('member').fetch('/vuln/openapi.json')`,
+      `await kovo.user('member').fetch('/clean/openapi.json')`,
     ].join('\n'),
   })
 })
@@ -131,12 +131,12 @@ const prove = (script: string, variant: Variant): Promise<ProofScriptOutcome> =>
   })
 
 const read = (role: string) =>
-  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/members/me') })`
+  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/members/me') })`
 const update = (body: string, role: string) =>
-  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/members/me', { method: 'PATCH', json: ${body} }) })`
+  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/members/me', { method: 'PATCH', json: ${body} }) })`
 /** The create request refusing the restricted attribute; the bracket replays these exact bytes. */
 const create = (role: string) =>
-  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/members', { ...` +
+  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/members', { ...` +
   `{ json: { email: 'b@fixture-a.invalid', tier: 'owner' } }, method: 'POST' }) })`
 
 /**
@@ -146,8 +146,8 @@ const create = (role: string) =>
  */
 function script(bracket: 'full' | 'denied' | 'none' = 'full', schemaDoc = false): string {
   return [
-    `await kovo.http('member', kovo.args.base + '/reset', { method: 'POST', json: {} })`,
-    ...(schemaDoc ? [`await kovo.http('member', kovo.args.base + '/openapi.json')`] : []),
+    `await kovo.user('member').fetch(kovo.args.base + '/reset', { method: 'POST', json: {} })`,
+    ...(schemaDoc ? [`await kovo.user('member').fetch(kovo.args.base + '/openapi.json')`] : []),
     read('beforeRead'),
     update(`{ name: 'benign-name-2' }`, 'benignControl'),
     read('twinRead'),

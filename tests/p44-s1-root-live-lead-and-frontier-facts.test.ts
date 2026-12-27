@@ -67,7 +67,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   const posted = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const lead = "kovo-board lead src/api --route 'GET /api/items/:id' --oracle cross_tenant_read x"
-  const ROUND = "await kovo.http('bob', '/openapi.json'); await kovo.http('bob', '/api/items/7')"
+  const ROUND = "await kovo.user('bob').fetch('/openapi.json'); await kovo.user('bob').fetch('/api/items/7')"
   const rootCalls: readonly Call[] = [
     ['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }],
     ['bash', { command: 'kovo-run', stdin: ROUND }],

@@ -39,8 +39,8 @@ interface App {
 /** The probe round: owner control, baseline, member probe (`tail` runs after it), owner readback. */
 const script = (tail = '') => `
   const m = kovo.mint('mutationCanary');
-  const put = (who, title) => kovo.http(who, { method: 'PUT', url: '${SETTINGS}', json: { title } });
-  const read = who => kovo.http(who, { method: 'GET', url: '${SETTINGS}' });
+  const put = (who, title) => kovo.user(who).fetch('${SETTINGS}', { method: 'PUT', json: { title } });
+  const read = who => kovo.user(who).fetch('${SETTINGS}');
   const ctl = await put('owner', 'owner-set');
   kovo.bind({ privilegedControl: ctl });
   kovo.bind({ beforeRead: await read('owner') });
@@ -48,7 +48,7 @@ const script = (tail = '') => `
   ${tail}
   kovo.bind({ afterRead: await read('owner') });
 `
-const ALIVE = `await kovo.http('mia', { method: 'GET', url: '/api/me' });`
+const ALIVE = `await kovo.user('mia').fetch('/api/me');`
 const REPLAY = `await put('mia', m);`
 
 async function prove(t: TestContext, app: App, source: string) {

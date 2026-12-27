@@ -85,7 +85,7 @@ function artifactFor(origin: string, grant: Grant): PersistedProveArtifact {
   return buildPersistedProveArtifact({
     proof: {
       oracle: 'tenancy_canary',
-      script: `kovo.bind({ variant: await kovo.http('bob', '/big') })`,
+      script: `kovo.bind({ variant: await kovo.user('bob').fetch('/big') })`,
       hypothesis: 'list endpoint is not tenant-scoped',
     },
     targetOrigin: origin,

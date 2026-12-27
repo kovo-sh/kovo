@@ -69,7 +69,7 @@ async function sandboxPersonas(personas: readonly CodingProvePersonaInfo[]): Pro
     oracle: 'tenancy_canary',
     mode: 'read',
     script: `console.log('views', JSON.stringify(kovo.personas))
-      await kovo.http(kovo.personas[0].id, '/')`,
+      await kovo.user(kovo.personas[0].id).fetch('/')`,
   })
   const json = consoleNotesOf(out)['views']
   assert.ok(json, JSON.stringify(out))

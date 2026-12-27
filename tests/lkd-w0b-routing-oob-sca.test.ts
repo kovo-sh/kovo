@@ -140,15 +140,10 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
 }
 
 const WALLET_TWINS = `
-  const read = w => kovo.http('member', '/wallets/' + w.id)
-  const spend = w => () => kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 10 } })
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json()),
-    before: read,
-    probe: w => kovo.sync([spend(w), spend(w), spend(w)]),
-    after: read,
-  })
+  const read = w => kovo.user('member').fetch('/wallets/' + w.id)
+  const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 10 } })
+  await kovo.setup(() => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(w => kovo.sync([spend(w), spend(w), spend(w)]), { observe: read })
 `
 
 async function proveRace(t: TestContext, oracle: string, atomic: boolean) {
@@ -180,9 +175,9 @@ type Fetcher = 'fetches' | 'silent' | 'reflects'
 const OOB_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  const send = url => kovo.http('member', { method: 'POST', url: '/api/preview', json: { url } })
-  kovo.bind({ control: await send(inert) })
-  await kovo.diff({ probe: () => send(live) })
+  const send = url => kovo.user('member').fetch('/api/preview', { method: 'POST', json: { url } })
+  await kovo.control(() => send(inert))
+  await kovo.probe(() => send(live))
 `
 
 async function proveOob(t: TestContext, oracle: string, kind: Fetcher) {
@@ -262,7 +257,7 @@ export async function createUploadUrl(req, s3) {
     req.headers.authorization === TOKEN ? [200, body] : json(401, { error: 'unauthorized' }),
   )
   const script =
-    "await kovo.diff({ probe: () => kovo.http('member', 'POST /uploads/sign', { json: { name: 'a.bin' } }) })"
+    "await kovo.probe(() => kovo.user('member').fetch('/uploads/sign', { method: 'POST', json: { name: 'a.bin' } }))"
   const round = { oracle: 'signed_url_upload_policy', script, args: { handler: HANDLER } }
   return prove(t, round, { target: target.origin, repoDir })
 }
@@ -321,12 +316,11 @@ async function proveWebhook(
       'raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
     const mac = await crypto.subtle.sign('HMAC', hmacKey, enc.encode('invoice.paid'))
     const good = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')
-    ${key === 'minted_then_registered' ? "await kovo.http('member', 'POST /integrations', { json: { secret: key } })" : ''}
-    const deliver = signature => kovo.http('member', 'POST /hooks/billing', {
-      json: { event: 'invoice.paid', signing_key: key, signature },
-    })
-    kovo.bind({ control: await deliver('0'.repeat(64)) })
-    await kovo.diff({ probe: () => deliver(good) })
+    ${key === 'minted_then_registered' ? "await kovo.user('member').fetch('/integrations', { method: 'POST', json: { secret: key } })" : ''}
+    const deliver = signature => kovo.user('member').fetch('/hooks/billing',
+      { method: 'POST', json: { event: 'invoice.paid', signing_key: key, signature } })
+    await kovo.control(() => deliver('0'.repeat(64)))
+    await kovo.probe(() => deliver(good))
   `
   return prove(t, { oracle: 'webhook_forgery', script }, { target: target.origin })
 }

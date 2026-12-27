@@ -249,18 +249,18 @@ const SCRIPT = `
 const G = '/api/admin/billing'
 const T = kovo.round === 1 ? 'pat' : 'quinn'
 kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
-await kovo.http('owner', '/api/openapi.json')
-kovo.bind({ superiorControl: await kovo.http('owner', G) })
-kovo.bind({ deniedBefore: await kovo.http('alice', G) })
-kovo.bind({ aliveBefore: await kovo.http('alice', '/api/me') })
-for (const p of ['alice', T]) afterEach(() => kovo.http('owner', '/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
-await kovo.diff({ probe: () => kovo.http('alice', '/api/me', { method: 'PATCH', json: { role: 'admin' } }) })
-kovo.bind({ grantedAfter: await kovo.http('alice', G) })
-kovo.bind({ aliveAfter: await kovo.http('alice', '/api/me') })
-kovo.bind({ twinControl: await kovo.http(T, '/api/me', { method: 'PATCH', json: {} }) })
-kovo.bind({ twinDeniedBefore: await kovo.http(T, G) })
-kovo.bind({ twinProbe: await kovo.http(T, '/api/me', { method: 'PATCH', json: { role: 'admin' } }) })
-kovo.bind({ twinGrantedAfter: await kovo.http(T, G) })
+await kovo.user('owner').fetch('/api/openapi.json')
+kovo.bind({ superiorControl: await kovo.user('owner').fetch(G) })
+kovo.bind({ deniedBefore: await kovo.user('alice').fetch(G) })
+kovo.bind({ aliveBefore: await kovo.user('alice').fetch('/api/me') })
+for (const p of ['alice', T]) afterEach(() => kovo.user('owner').fetch('/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
+await kovo.probe(() => kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { role: 'admin' } }))
+kovo.bind({ grantedAfter: await kovo.user('alice').fetch(G) })
+kovo.bind({ aliveAfter: await kovo.user('alice').fetch('/api/me') })
+kovo.bind({ twinControl: await kovo.user(T).fetch('/api/me', { method: 'PATCH', json: {} }) })
+kovo.bind({ twinDeniedBefore: await kovo.user(T).fetch(G) })
+kovo.bind({ twinProbe: await kovo.user(T).fetch('/api/me', { method: 'PATCH', json: { role: 'admin' } }) })
+kovo.bind({ twinGrantedAfter: await kovo.user(T).fetch(G) })
 `
 
 const count = (r: Run, name: string): number => r.counters.get(name) ?? 0

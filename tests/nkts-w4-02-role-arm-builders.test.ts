@@ -41,7 +41,7 @@ after(async () => {
 /** Binds `tags` in order over the real host, one fresh request each. */
 const settle = (oracle: string, mode: string | undefined, tags: readonly string[]) => {
   const script = `for (const slot of ${JSON.stringify(tags)})
-  kovo.bind({ [slot]: await kovo.http('alice', '/api/items') })`
+  kovo.bind({ [slot]: await kovo.user('alice').fetch('/api/items') })`
   return rt.kernel.runProofScript({ oracle, script, ...(mode ? { mode } : {}) })
 }
 
@@ -123,7 +123,7 @@ describe('projector builders refuse an over-filled role slot', () => {
     const mint = mode === 'open_redirect' ? 'redirectCanary' : 'corsCanaryOrigin'
     const script = `kovo.mint('${mint}')
 for (const slot of ${JSON.stringify(tags)})
-  kovo.bind({ [slot]: await kovo.http(slot === 'variant' ? 'alice' : 'anonymous', '/api/items') })`
+  kovo.bind({ [slot]: await kovo.user(slot === 'variant' ? 'alice' : 'anonymous').fetch('/api/items') })`
     return rt.kernel.runProofScript({ oracle: 'header_contract', mode, script })
   }
   for (const [mode, tags] of [

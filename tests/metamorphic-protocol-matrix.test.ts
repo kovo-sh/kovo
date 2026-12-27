@@ -280,7 +280,7 @@ const made = await owner.fetch('${exemplar}', { method: 'POST', json: { body: ko
 kovo.bind({ victimSetup: made })
 const url = '${template}'.replace(':id', (await made.json()).id)
 kovo.bind({ beforeRead: await owner.fetch(url) })
-await kovo.diff({ probe: () => peer.fetch(url) })`,
+await kovo.probe(() => peer.fetch(url))`,
         } as const
         const vulnerable = await rt.kernel.runProofScript(proof)
         return { proof, vulnerable, boot, explored, proved: surfaceNow() }
@@ -383,10 +383,8 @@ const url = PROJECTS + '/' + id
 await editToken('${OWNER}', id)
 const own = (await (await create('${PEER}', 'Lunch menu')).json()).id
 const _token = await editToken('${PEER}', own)
-kovo.bind({ beforeRead: await kovo.user('${OWNER}').fetch(url) })
 const body = kovo.mint('mutationCanary')
-await kovo.diff({ probe: () => submit('${PEER}', id, { _token, body }) })
-kovo.bind({ afterRead: await kovo.user('${OWNER}').fetch(url) })`,
+await kovo.probe(() => submit('${PEER}', id, { _token, body }), { observe: () => kovo.user('${OWNER}').fetch(url) })`,
     })
     const probes = portal.submits.slice(sentBefore).filter(s => s.who === PEER)
     assert.ok(probes.length > 0, `${label}: ${JSON.stringify(out)}`)

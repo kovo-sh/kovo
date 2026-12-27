@@ -83,10 +83,10 @@ const heredoc = (command: string, script: string) => `${command} <<'EOF'\n${scri
 const proofOf = (kind: 'open' | 'safe') => `
   // ${SECRET}
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  const store = v => kovo.http('anonymous', { method: 'POST', url: '/api/${kind}/filters', json: { filter: v } });
+  const store = v => kovo.users.anon.fetch('/api/${kind}/filters', { method: 'POST', json: { filter: v } });
   const run = async saved => {
     const { id } = await saved.json();
-    return kovo.http('anonymous', { method: 'GET', url: \`/api/${kind}/filters/\${id}\` });
+    return kovo.users.anon.fetch(\`/api/${kind}/filters/\${id}\`);
   };
   kovo.bind({ baseline: await store(bp.base) });
   await run(await store(bp.trueArm));
@@ -94,7 +94,7 @@ const proofOf = (kind: 'open' | 'safe') => `
 const PROVE = 'kovo-run --oracle query_differential --mode sqli_boolean'
 const PROBE = `
   console.log('looking with ${SECRET}');
-  await kovo.http('anonymous', { method: 'GET', url: '/api/safe/filters/none' });`
+  await kovo.users.anon.fetch('/api/safe/filters/none');`
 
 type Turn = (sent: SwarmLlmRequest['messages']) => SwarmLlmResponse
 

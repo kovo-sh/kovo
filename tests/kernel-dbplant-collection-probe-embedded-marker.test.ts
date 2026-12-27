@@ -170,8 +170,8 @@ function adoptedHost(origin: string) {
 }
 
 const LIST_SCRIPT = [
-  `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${LIST}' }) })`,
-  `await kovo.diff({ probe: () => kovo.http('member_b', { url: '${LIST}' }) })`,
+  `kovo.bind({ victimSetup: await kovo.user('member_a').fetch('${LIST}') })`,
+  `await kovo.probe(() => kovo.user('member_b').fetch('${LIST}'))`,
 ].join('\n')
 
 const runList = (host: ReturnType<typeof adoptedHost>['host']) =>
@@ -220,7 +220,7 @@ describe('collection probe over a DB-adopted embedded-marker row (untouched kern
     await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
-      script: `await kovo.http('member_b', { url: '/api/search?q=${encodeURIComponent(FILE_PATH)}' })`,
+      script: `await kovo.user('member_b').fetch('/api/search?q=${encodeURIComponent(FILE_PATH)}')`,
     })
     const out = await runList(host)
     assert.equal(out.confirmed, false, JSON.stringify(out))

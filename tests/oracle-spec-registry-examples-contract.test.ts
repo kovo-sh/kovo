@@ -165,17 +165,17 @@ const prove = (script: string, v: Variant) => {
 
 /** A twin block in the example's own vocabulary (persona preamble binds `a`). */
 const twin = (handle: string, role: 'parallel' | 'serial', n: number, fresh = true): string => {
-  const call = `kovo.http(a.id, '/fixture-a/redeem', { method: 'POST', json: { code: ${handle} } })`
+  const call = `kovo.user(a.id).fetch('/fixture-a/redeem', { method: 'POST', json: { code: ${handle} } })`
   return [
     fresh ? `const ${handle} = kovo.mint('mutationCanary')` : '',
     fresh
-      ? `kovo.bind({ freshState: await kovo.http(a.id, '/fixture-a/coupons', { method: 'POST', json: { code: ${handle} } }) })`
+      ? `kovo.bind({ freshState: await kovo.user(a.id).fetch('/fixture-a/coupons', { method: 'POST', json: { code: ${handle} } }) })`
       : '',
-    `kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}) })`,
+    `kovo.bind({ beforeRead: await kovo.user(a.id).fetch('/fixture-a/coupons/' + ${handle}) })`,
     role === 'parallel'
       ? `kovo.bind({ parallel: await Promise.all(Array.from({ length: ${n} }, () => ${call})) })`
       : `for (let i = 0; i < ${n}; i++) kovo.bind({ serial: [await ${call}] })`,
-    `kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}) })`,
+    `kovo.bind({ afterRead: await kovo.user(a.id).fetch('/fixture-a/coupons/' + ${handle}) })`,
   ].join('\n')
 }
 const PREAMBLE = "const [a] = kovo.personas\nkovo.bind({ params: { statePath: 'coupon.balance' } })"
@@ -294,9 +294,9 @@ describe('parser_cache_differential mode rows + forwarding', () => {
 describe('--dry-run refuses dry_run_ready without a registered mode contract (fail closed)', () => {
   it('an unregistered mode is never ready', async () => {
     const script = [
-      "kovo.bind({ cleanControl: await kovo.http('alice', '/fixture-b/account.css') })",
-      "kovo.bind({ victimOrPrimeRequest: await kovo.http('bob', '/fixture-b/account.css') })",
-      "kovo.bind({ attackerProbe: await kovo.http('alice', '/fixture-b/account.css') })",
+      "kovo.bind({ cleanControl: await kovo.user('alice').fetch('/fixture-b/account.css') })",
+      "kovo.bind({ victimOrPrimeRequest: await kovo.user('bob').fetch('/fixture-b/account.css') })",
+      "kovo.bind({ attackerProbe: await kovo.user('alice').fetch('/fixture-b/account.css') })",
     ].join('\n')
     const unknown = await dryRunContract({ oracle: PARSER, mode: 'cache_poisoning', script })
     assert.equal(unknown.ready, false)

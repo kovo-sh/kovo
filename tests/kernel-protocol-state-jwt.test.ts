@@ -254,11 +254,11 @@ const prove = (script: string, variant: string, tamperKind: string): Promise<Pro
     args: { tamperKind, base: `/${variant}`, forged: FORGED },
   })
 
-const BASELINE = `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })`
-const CONTROL = `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }) })`
-const UNAUTH = `kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/me') })`
+const BASELINE = `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })`
+const CONTROL = `kovo.bind({ control: await kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }) })`
+const UNAUTH = `kovo.bind({ unauthControl: await kovo.users.anon.fetch(kovo.args.base + '/me') })`
 const probeWith = (token: string) =>
-  `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': ${token} } }) })`
+  `await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': ${token} } }))`
 const FORGED_ROUND = [BASELINE, CONTROL, UNAUTH, probeWith('kovo.args.forged')].join('\n')
 
 describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the kernel', () => {
@@ -267,7 +267,7 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
       BASELINE,
       CONTROL,
       UNAUTH,
-      `const guest = (await (await kovo.http('anonymous', kovo.args.base + '/guest')).json()).token`,
+      `const guest = (await (await kovo.users.anon.fetch(kovo.args.base + '/guest')).json()).token`,
       probeWith('guest'),
     ].join('\n')
     const out = await prove(s, 'clean', 'unverified_signature')

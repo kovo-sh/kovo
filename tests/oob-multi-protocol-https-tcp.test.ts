@@ -430,8 +430,8 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     const script = `
       const live = kovo.mint('oobCanary', { carrier: '${carrier}' })
       const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-      kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert } }) })
-      await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
+      await kovo.control(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: inert } }))
+      await kovo.probe(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: live } }))
     `
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
     const tiers = factLog

@@ -190,7 +190,7 @@ const routeSpecFile = (
     `  route: ['${canonical}', 'terminal', 'fixture_class'],`,
     "  personas: 'any',",
     "  summary: 'Fixture route.',",
-    "  modes: [{ spec: 'fixture_dialect probe | | probe', ex: 'await kovo.http(a.id, \\'/fixture-a\\')' }],",
+    "  modes: [{ spec: 'fixture_dialect probe | | probe', ex: 'await kovo.user(a.id).fetch(\\'/fixture-a\\')' }],",
     '}',
     '',
   ].join('\n')

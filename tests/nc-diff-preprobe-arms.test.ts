@@ -7,8 +7,8 @@
  * planting persona anchors `victimSetup` and the call returns / records `control: null`; preparation ahead of the
  * probe's attributed request fails closed and never binds `probe`.
  *
- * Loopback (production in-process seam, 127.0.0.1): a control-less `kovo.diff` tenancy `delete` probe (a plain
- * `kovo.http` hop with no `role`) gets its credential-free anonymous control strictly BEFORE the probe in every proof
+ * Loopback (production in-process seam, 127.0.0.1): a control-less `kovo.probe` tenancy `delete` probe (a plain
+ * `user.fetch` hop with no `role`) gets its credential-free anonymous control strictly BEFORE the probe in every proof
  * round, and the owner-only clean twin never confirms (0 FP).
  */
 import assert from 'node:assert/strict'
@@ -148,7 +148,7 @@ describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
   })
 })
 
-/* ── Loopback: host anonymous control before a control-less kovo.diff delete probe ───────────────────────────── */
+/* ── Loopback: host anonymous control before a control-less kovo.probe delete ───────────────────────────── */
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -222,15 +222,13 @@ async function startApp() {
 
 const DIFF_DELETE_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  await kovo.diff({
-    setup: async () =>
-      (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } })).json()).id,
-    observe: id => kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id }),
-    probe: id => kovo.http('org_b', { method: 'DELETE', url: '/api/notes/' + id }),
-  });
+  await kovo.setup(async () =>
+      (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json()).id)
+  await kovo.probe(id => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'DELETE' }),
+    { observe: id => kovo.user('org_a').fetch('/api/notes/' + id) });
 `
 
-describe('kovo.diff over the production seam (loopback): host pre-probe anonymous control', () => {
+describe('kovo.probe over the production seam (loopback): host pre-probe anonymous control', () => {
   // kovo-twin-debt: vacuous:pre-rule-reject-pin
   it('a control-less diff delete probe gets its anonymous control first; the clean twin rejects', async () => {
     const app = await startApp()

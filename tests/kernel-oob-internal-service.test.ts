@@ -272,8 +272,8 @@ const INTERNAL_CARRIER_RE = new RegExp(`^http://127\\.0\\.0\\.1:\\d+/s/(${TOKEN}
 const INTERNAL_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'internal' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
+  await kovo.control(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: inert } }))
+  await kovo.probe(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: live } }))
 `
 
 describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (loopback)", () => {

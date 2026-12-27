@@ -368,17 +368,17 @@ describe('observational_quotient producer: query_differential round telemetry (l
   }
   const SCRIPT = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+    await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+    await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
   `
 
   /** The baseline sent twice before the arms: the producer cites the recorded repeat as `base_2`. */
   const REPEATED_BASE = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) });
-    kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+    await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base));
+    kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+    await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+    await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
   `
 
   async function proveOn(twin: Twin, script = SCRIPT, seen: string[] = []) {

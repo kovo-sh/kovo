@@ -301,10 +301,9 @@ describe('peer baseline hint (prove host, loopback)', () => {
       mode: 'read',
       script: `
         const v = kovo.mint('victimCanary');
-        const created = (await (await kovo.http('user_b', {
-          method: 'POST', url: '/api/notes', json: { body: v },
-        }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-        await kovo.diff({ probe: () => kovo.http('user_a', { method: 'GET', url: '/api/notes/' + created.id }) });
+        const created = (await (await kovo.setup(() =>
+          kovo.user('user_b').fetch('/api/notes', { method: 'POST', json: { body: v } }))).json());
+        await kovo.probe(() => kovo.user('user_a').fetch('/api/notes/' + created.id));
       `,
     })
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))

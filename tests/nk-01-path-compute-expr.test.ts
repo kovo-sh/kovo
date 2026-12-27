@@ -187,8 +187,8 @@ describe('compute_expr settlement: a path-segment challenge through the real pro
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge', { template: ${JSON.stringify(template)} });
-        await kovo.http('anonymous', { method: 'GET', url: '${ORIGIN}/hello/' + encodeURIComponent(m.benign) });
-        await kovo.http('anonymous', { method: 'GET', url: '${ORIGIN}/hello/' + encodeURIComponent(m.expr) });
+        await kovo.users.anon.fetch('${ORIGIN}/hello/' + encodeURIComponent(m.benign));
+        await kovo.users.anon.fetch('${ORIGIN}/hello/' + encodeURIComponent(m.expr));
       `,
     })
     const prefix = 'coding_prove.compute_expr.algebraic_eval.'

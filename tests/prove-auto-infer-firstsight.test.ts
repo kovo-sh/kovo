@@ -623,11 +623,11 @@ describe('loopback twin: a script without a script binding settles through first
   it('vulnerable stays open on the fed inference; the clean twin rejects naming inferred', async () => {
     const app = await startNotesApp()
     const script = `
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
-      await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: 'b' } });
-      kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+      const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } })).json());
+      await kovo.user('org_a').fetch('/api/notes/' + created.id);
+      await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
+      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const vulnerable = await app.prove(script)
     assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
@@ -743,11 +743,11 @@ function brokeredNotesProveHost(origin: string) {
 
 describe('brokered real-kernel twin: no script binding settles through firstSight (0 FP)', () => {
   const script = `
-    const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
-    await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
-    await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: 'b' } });
-    kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
-    await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+    const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } })).json());
+    await kovo.user('org_a').fetch('/api/notes/' + created.id);
+    await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
+    kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+    await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
   `
   it('the vulnerable app stays open on the fed inference; the clean twin rejects naming it', async () => {
     const app = await startNotesApp()

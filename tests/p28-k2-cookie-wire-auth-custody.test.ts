@@ -236,15 +236,14 @@ after(async () => {
 
 /** The registry `differential_mask` example, cookie personas only (no header credential on any hop). */
 const differentialMask = (anonRead: boolean): string => `const [a, b] = kovo.personas
-const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: r })
+const r = await kovo.setup(() => kovo.user(a.id).fetch('/fixture-a/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
 const id = String((await r.json()).id), doc = '/fixture-a/docs/' + id
 kovo.bind({ params: { objectId: id, fieldPath: 'notes' } })
-kovo.bind({ baseline: await kovo.http(a.id, doc) })
+kovo.bind({ baseline: await kovo.user(a.id).fetch(doc) })
 ${anonRead ? 'await kovo.users.anon.fetch(doc)' : ''}
-kovo.bind({ beforeRead: await kovo.http(b.id, doc) })
-kovo.bind({ probe: await kovo.http(b.id, doc + '/activity') })
-kovo.bind({ afterRead: await kovo.http(b.id, doc) })`
+kovo.bind({ beforeRead: await kovo.user(b.id).fetch(doc) })
+kovo.bind({ probe: await kovo.user(b.id).fetch(doc + '/activity') })
+kovo.bind({ afterRead: await kovo.user(b.id).fetch(doc) })`
 
 const prove = (script: string, v: Variant) => {
   variant = v

@@ -339,7 +339,7 @@ for (const engine of ['postgres', 'mysql', 'sqlite'] as const)
       const target = lab.handle.origin
       const rt = await createSeamScanRuntime({ target, personas: PERSONAS, forkUniverse })
       t.after(() => rt.dispose())
-      const script = `return (await kovo.http('member_a', 'POST /fixture-a/items', { json: {} })).status`
+      const script = `return (await kovo.user('member_a').fetch('/fixture-a/items', { method: 'POST', json: {} })).status`
       const explored = await rt.kernel.runExploreScript({ script })
       assert.equal(explored.ok, true, JSON.stringify(explored))
       const [oracle, mode] = ['tenancy_handle_squat', 'sequential_prediction'] as const

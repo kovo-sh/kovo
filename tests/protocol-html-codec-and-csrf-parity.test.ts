@@ -183,14 +183,15 @@ async function runtimeFor(t: TestContext) {
       script: `
         const c = kovo.mint('mutationCanary')
         const url = kovo.args.base + '/profile'
-        const text = (await (await kovo.http('victim', kovo.args.base + '/page/${page}')).text())
+        const text = (await (await kovo.user('victim').fetch(kovo.args.base + '/page/${page}')).text())
         const token = text.slice(text.indexOf(kovo.args.tokenPrefix), text.indexOf(kovo.args.tokenPrefix) + ${CSRF_TOKEN.length})
-        kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, csrf: 'omit' }) })
-        kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
-        kovo.bind({ beforeRead: await kovo.http('victim', url) })
+        await kovo.control(() =>
+          kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, csrf: 'omit' }))
+        kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
         const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
-        await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }) })
-        kovo.bind({ afterRead: await kovo.http('victim', url) })`,
+        await kovo.probe(() =>
+          kovo.user('victim').fetch(url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }),
+          { observe: () => kovo.user('victim').fetch(url) })`,
       args: { base: `/${variant}`, tokenPrefix: 'issued-token-' },
     }) as Promise<ProofScriptOutcome>
 }

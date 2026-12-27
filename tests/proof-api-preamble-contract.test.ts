@@ -163,27 +163,24 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
 const SHAPE =
   /^  await kovo\.setup\(async \(\) =>\n.*\n  await kovo\.probe\(.*\)$/m.exec(CORE)?.[0] ?? ''
 
-/** Author-written proofs over the core's `kovo.prove` signature: the core itself carries no per-class recipe. */
+/** Author-written proofs over the core's phase blocks: the core itself carries no per-class recipe. */
 const RECIPES = {
   read: `
-  await kovo.prove({
-    setup: async () => {
-      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
-      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
-    },
-    probe: id => outsider.fetch('/api/items/' + id),
+  await kovo.setup(async () => {
+    const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
+    return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
   })
+  await kovo.probe(id => outsider.fetch('/api/items/' + id))
 `,
   write: `
-  await kovo.prove({
-    setup: async () => {
-      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
-      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
-    },
-    observe: id => owner.fetch('/api/items/' + id),
-    probe: id =>
-      outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }),
+  await kovo.setup(async () => {
+    const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
+    return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
   })
+  await kovo.probe(
+    id => outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }),
+    { observe: id => owner.fetch('/api/items/' + id) },
+  )
 `,
   rbac: `
   const add = async (note: string) =>
@@ -192,8 +189,8 @@ const RECIPES = {
   const [twin, id] = [await add('twin'), await add('seed')]
   await member.fetch('/api/me')
   const drop = (user: KovoUser, itemId: string) => user.fetch('/api/admin/items/' + itemId, { method: 'DELETE' })
-  await kovo.prove({ control: () => drop(admin, twin), observe: () => admin.fetch('/api/admin/items/' + id),
-    probe: () => drop(member, id) })
+  await kovo.control(() => drop(admin, twin))
+  await kovo.probe(() => drop(member, id), { observe: () => admin.fetch('/api/admin/items/' + id) })
 `,
   shape: `const alice = owner\n${SHAPE}`,
 } as const

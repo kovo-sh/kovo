@@ -37,7 +37,7 @@ test('one engine run delivers the live route count and the file holding the path
   })
   t.after(() => rt.dispose())
   const stdin = ['/openapi.json', '/ctx/api/items', '/ctx/api/items/7', '/ctx/api/users']
-    .map(path => `await kovo.http('bob', '${path}')`)
+    .map(path => `await kovo.user('bob').fetch('${path}')`)
     .join('\n')
   const calls: readonly (readonly [string, object])[] = [
     ['bash', { command: 'kovo-run', stdin }],

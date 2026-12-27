@@ -132,7 +132,7 @@ async function labHostOf(
   return { host, live, count, forks: () => forks, disposed }
 }
 
-const HOP = `await kovo.http('alice', { method: 'GET', url: '/me' })`
+const HOP = `await kovo.user('alice').fetch('/me')`
 const scriptOf = (order: Order, mints: string, arms: string) =>
   order === 'minted_first' ? `${mints}\n${HOP}\n${arms}` : `${HOP}\n${mints}\n${arms}`
 
@@ -153,13 +153,13 @@ async function proveCallback(t: TestContext, twin: Twin, order: Order) {
   }))
   using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
   const post = (url: string) =>
-    `kovo.http('alice', { method: 'POST', url: '/preview', json: { url: ${url} } })`
+    `kovo.user('alice').fetch('/preview', { method: 'POST', json: { url: ${url} } })`
   const script = scriptOf(
     order,
     `const live = kovo.mint('oobCanary')
      const inert = kovo.mint('oobCanary', { carrier: 'inert' })`,
-    `kovo.bind({ control: await ${post('inert')} })
-     await kovo.diff({ probe: () => ${post('live')} })`,
+    `await kovo.control(() => ${post('inert')})
+     await kovo.probe(() => ${post('live')})`,
   )
   return { ...lab, out: await lab.host.runProofScript({ oracle: 'oob_custody', script }) }
 }
@@ -180,7 +180,7 @@ async function proveStatement(
     order,
     `const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })`,
     `for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-       kovo.bind({ [role]: await kovo.http('alice', '/notes', { query: { q: v } }) })`,
+       kovo.bind({ [role]: await kovo.user('alice').fetch('/notes', { query: { q: v } }) })`,
   )
   const input = { oracle: 'query_differential', mode: 'sqli_boolean', script } as const
   return { ...lab, out: await lab.host.runProofScript(input) }

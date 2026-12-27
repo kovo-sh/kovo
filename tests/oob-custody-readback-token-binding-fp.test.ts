@@ -144,11 +144,11 @@ after(async () => {
 const SPLIT_RELAY_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
-  const held = String((await (await kovo.http('alice', { method: 'GET', url: '/peek' })).json()).kovo_readback ?? '')
-  await kovo.http('alice', { method: 'POST', url: '/note', json: { a: held.slice(0, 16), b: held.slice(16) } })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
+  await kovo.control(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }))
+  await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }))
+  const held = String((await (await kovo.user('alice').fetch('/peek')).json()).kovo_readback ?? '')
+  await kovo.user('alice').fetch('/note', { method: 'POST', json: { a: held.slice(0, 16), b: held.slice(16) } })
+  kovo.bind({ afterRead: await kovo.user('alice').fetch('/imported') })
 `
 
 const splitRelayTarget: RequestListener = (req, res) => {

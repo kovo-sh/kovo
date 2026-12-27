@@ -121,7 +121,7 @@ describe('/kovo-sdk/examples proof scripts', () => {
     const annotated = lintProofScriptBeforeRun(
       {
         oracle: 'auth_bypass',
-        script: "const route: string = '/x'\nawait kovo.http('anonymous', route)",
+        script: "const route: string = '/x'\nawait kovo.users.anon.fetch(route)",
       },
       ORACLES,
     )

@@ -82,15 +82,16 @@ async function inviteApp(t: TestContext, cookiePath: string): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
-const REGISTER = `() => kovo.http(a.id, 'POST /register', { json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })`
+const REGISTER = `() => kovo.user(a.id).fetch('/register',
+  { method: 'POST', json: { name: kovo.mint('mutationCanary', { format: 'slug' }) } })`
 /** One role-tagged run on a fresh state: baseline read, the writes, optional extra hops, settled read. */
 const run = (writes: string, extra = '') =>
   [
-    `kovo.bind({ freshState: await kovo.http(a.id, 'POST /reset', { json: { nonce: kovo.mint('mutationCanary') } }) })`,
-    `kovo.bind({ beforeRead: await kovo.http(a.id, '/members') })`,
+    `kovo.bind({ freshState: await kovo.user(a.id).fetch('/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }) })`,
+    `kovo.bind({ beforeRead: await kovo.user(a.id).fetch('/members') })`,
     writes,
     extra,
-    `kovo.bind({ afterRead: await kovo.http(a.id, '/members') })`,
+    `kovo.bind({ afterRead: await kovo.user(a.id).fetch('/members') })`,
   ].join('\n')
 /** A sequential single-winner twin, then the barrier-released burst (with `extra` inside the burst's window). */
 const raceScript = (extra: string) =>
@@ -133,7 +134,7 @@ describe('PPIR-W0 live: CodingProveHost -> loopback -> seal -> evaluateCausalPro
   })
 
   it('FP: a session-rotating GET inside the burst window fails closed (0 FP)', async t => {
-    const { out, counters } = await proveRace(t, `await kovo.http(a.id, '/session')`)
+    const { out, counters } = await proveRace(t, `await kovo.user(a.id).fetch('/session')`)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.ok(
       counters.some(k => k.endsWith('coding_prove.causal_race.vetoed.causal_effect_unwitnessed')),
@@ -145,7 +146,7 @@ describe('PPIR-W0 live: CodingProveHost -> loopback -> seal -> evaluateCausalPro
   it('FP: a root-path session rotation re-cookies the burst readback and fails closed earlier (0 FP)', async t => {
     // c60-96d53360f6 G1: the broker attaches the rotated jar cookie to the burst's settled read, so it is no longer the
     // first run's same-request readback twin and the oracle refuses before any causal race arms.
-    const { out, counters } = await proveRace(t, `await kovo.http(a.id, '/session')`, '/')
+    const { out, counters } = await proveRace(t, `await kovo.user(a.id).fetch('/session')`, '/')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'mixed_op_race_readback_mismatch', JSON.stringify(out))
     assert.deepEqual(counters, [], JSON.stringify(counters))

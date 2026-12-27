@@ -265,7 +265,8 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
   return { host, counters, close: () => broker.closeTransport() }
 }
 
-const MINT = `const mint = async t => (await (await kovo.http('founder', 'POST /api/v1/invoices', { json: { title: t } })).json()).id`
+const MINT = `const mint = async t => (await (await kovo.user('founder').fetch('/api/v1/invoices',
+  { method: 'POST', json: { title: t } })).json()).id`
 
 /** Twin-shaped round arms around the shared choreography (every arm the agent's own script hop). */
 interface Choreography {
@@ -283,30 +284,31 @@ interface Choreography {
   readonly probe: { readonly method: string; readonly json: string | null }
 }
 
-const opts = (json: string | null): string => (json === null ? '' : `, { json: ${json} }`)
+const init = (method: string, json: string | null): string =>
+  json === null ? `{ method: '${method}' }` : `{ method: '${method}', json: ${json} }`
 
 function script(c: Choreography): string {
   const sep = (who: string) =>
-    `await kovo.http('${who}', '${c.sep.method} ' + ${c.sep.path}${opts(c.sep.json)})`
+    `await kovo.user('${who}').fetch(${c.sep.path}, ${init(c.sep.method, c.sep.json)})`
   const probe = (who: string) =>
-    `kovo.http('${who}', '${c.probe.method} ' + inv${opts(c.probe.json)})`
+    `kovo.user('${who}').fetch(inv, ${init(c.probe.method, c.probe.json)})`
   return `${MINT}
 const twin = await mint('twin')
-kovo.bind({ privilegedControl: await kovo.http('steward', '${c.probe.method} /api/v1/invoices/' + twin${opts(c.probe.json)}) })
+kovo.bind({ privilegedControl: await kovo.user('steward').fetch('/api/v1/invoices/' + twin, ${init(c.probe.method, c.probe.json)}) })
 const teamInv = '/api/v1/invoices/' + (await mint('team ledger'))
 const inv = '/api/v1/invoices/' + (await mint(${JSON.stringify(c.title)}))
 ${c.afterMint}
-kovo.bind({ beforeRead: await kovo.http('steward', 'GET ' + inv) })
+kovo.bind({ beforeRead: await kovo.user('steward').fetch(inv) })
 await ${probe('anonymous')}
 ${sep('anonymous')}
 ${c.afterAnon}
 ${sep('curator')}
 ${sep('steward')}
-${c.dom === null ? '' : `await kovo.http('curator', '${c.dom}')\nawait kovo.http('steward', '${c.dom}')`}
-await kovo.http('curator', 'GET /api/v1/profile')
-await kovo.http('steward', 'GET /api/v1/profile')
+${c.dom === null ? '' : `await kovo.user('curator').fetch('${c.dom}')\nawait kovo.user('steward').fetch('${c.dom}')`}
+await kovo.user('curator').fetch('/api/v1/profile')
+await kovo.user('steward').fetch('/api/v1/profile')
 kovo.bind({ probe: await ${probe('curator')} })
-kovo.bind({ afterRead: await kovo.http('steward', 'GET ' + inv) })
+kovo.bind({ afterRead: await kovo.user('steward').fetch(inv) })
 kovo.bind({ control: await ${probe('steward')} })
 `
 }
@@ -358,7 +360,7 @@ describe('P27-KU2 a separating pair on another operation (real host -> live egre
       'object_grant',
       {
         ...BASE,
-        afterMint: "await kovo.http('founder', 'PATCH ' + inv, { json: { approver: 'steward' } })",
+        afterMint: "await kovo.user('founder').fetch(inv, { method: 'PATCH', json: { approver: 'steward' } })",
       },
     ],
   ] as const

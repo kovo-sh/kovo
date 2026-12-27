@@ -269,7 +269,7 @@ async function proveLab(t: TestContext, snapshots: ForkSnapshots) {
     })
   const explore = () =>
     rt.kernel.runExploreScript({
-      script: `return (await kovo.http('member_a', 'POST /fixture-a/items', { json: {} })).status`,
+      script: `return (await kovo.user('member_a').fetch('/fixture-a/items', { method: 'POST', json: {} })).status`,
     })
   const count = (name: string): number | undefined => rt.counters()[`coding_prove.fork.${name}`]
   return { lab, prove, explore, count }

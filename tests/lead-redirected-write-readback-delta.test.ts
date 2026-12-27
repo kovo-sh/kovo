@@ -30,8 +30,8 @@ const CROSS_ORIGIN = 'http://127.0.0.1:9/workspace/settings'
 const PREFIXED = `/en${SETTINGS}`
 
 const SCRIPT = `
-  const put = (who, title) => kovo.http(who, { method: 'PUT', url: '${SETTINGS}', json: { title } });
-  const read = who => kovo.http(who, { method: 'GET', url: '${SETTINGS}' });
+  const put = (who, title) => kovo.user(who).fetch('${SETTINGS}', { method: 'PUT', json: { title } });
+  const read = who => kovo.user(who).fetch('${SETTINGS}');
   await put('anonymous', 'nobody');
   kovo.bind({ privilegedControl: await put('owner', 'owner-set') });
   kovo.bind({ beforeRead: await read('owner') });

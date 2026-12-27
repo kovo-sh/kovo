@@ -38,11 +38,11 @@ describe('OOB_CONFIRMING_PROTOCOLS: one canonical host set', () => {
 const RELAY_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
-  const peek = (await (await kovo.http('alice', { method: 'GET', url: '/peek' })).json())
-  await kovo.http('alice', { method: 'POST', url: '/note', json: { note: String(peek.kovo_readback ?? '') } })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
+  await kovo.control(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }))
+  await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }))
+  const peek = (await (await kovo.user('alice').fetch('/peek')).json())
+  await kovo.user('alice').fetch('/note', { method: 'POST', json: { note: String(peek.kovo_readback ?? '') } })
+  kovo.bind({ afterRead: await kovo.user('alice').fetch('/imported') })
 `
 
 let broker: CanaryBroker

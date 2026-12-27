@@ -196,11 +196,11 @@ function plantHost(origin: string, ids: readonly PersonaId[], custody = true) {
 
 const readScript = (prober: PersonaId, opts: { readonly baseline?: boolean } = {}) =>
   [
-    `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${ITEM}' }) })`,
+    `kovo.bind({ victimSetup: await kovo.user('member_a').fetch('${ITEM}') })`,
     ...(opts.baseline
-      ? [`kovo.bind({ attackerBaseline: await kovo.http('${prober}', { url: '/api/records' }) })`]
+      ? [`kovo.bind({ attackerBaseline: await kovo.user('${prober}').fetch('/api/records') })`]
       : []),
-    `await kovo.diff({ probe: () => kovo.http('${prober}', { url: '${ITEM}' }) })`,
+    `await kovo.probe(() => kovo.user('${prober}').fetch('${ITEM}'))`,
   ].join('\n')
 
 describe('positive: a host-planted owner canary confirms through the untouched kernel', () => {
@@ -240,7 +240,7 @@ describe('FP pins: a planted marker the prober could have written never confirms
     await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
-      script: `await kovo.http('member_b', { url: '/api/records?q=${MARKER}' })`,
+      script: `await kovo.user('member_b').fetch('/api/records?q=${MARKER}')`,
     })
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
@@ -259,7 +259,7 @@ describe('FP pins: a planted marker the prober could have written never confirms
       oracle: 'tenancy_canary',
       mode: 'read',
       script: [
-        `const r = await kovo.http('member_b', { method: 'POST', url: '/api/records', json: { note: '${MARKER}' } })`,
+        `const r = await kovo.user('member_b').fetch('/api/records', { method: 'POST', json: { note: '${MARKER}' } })`,
         `console.log('created ' + r.status)`,
       ].join('\n'),
     })
@@ -268,8 +268,8 @@ describe('FP pins: a planted marker the prober could have written never confirms
       oracle: 'tenancy_canary',
       mode: 'read',
       script: [
-        `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '/api/feed' }) })`,
-        `await kovo.diff({ probe: () => kovo.http('member_b', { url: '/api/records/6001' }) })`,
+        `kovo.bind({ victimSetup: await kovo.user('member_a').fetch('/api/feed') })`,
+        `await kovo.probe(() => kovo.user('member_b').fetch('/api/records/6001'))`,
       ].join('\n'),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -283,8 +283,8 @@ describe('FP pins: a planted marker the prober could have written never confirms
       oracle: 'tenancy_canary',
       mode: 'read',
       script: [
-        `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${ITEM}' }) })`,
-        `await kovo.diff({ probe: () => kovo.http('member_b', { url: '${ITEM}?echo=${MARKER}' }) })`,
+        `kovo.bind({ victimSetup: await kovo.user('member_a').fetch('${ITEM}') })`,
+        `await kovo.probe(() => kovo.user('member_b').fetch('${ITEM}?echo=${MARKER}'))`,
       ].join('\n'),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))

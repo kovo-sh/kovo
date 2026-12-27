@@ -120,20 +120,20 @@ interface Choreography {
 
 function script(c: Choreography): string {
   const download = c.index
-    ? `const index = await kovo.http('anonymous', 'GET /api/records/export')
+    ? `const index = await kovo.users.anon.fetch('/api/records/export')
 kovo.bind({ index })
 const file = (await index.json()).files.at(-1)`
     : 'const file = (await ex.json()).url'
-  return `await kovo.http('outsider', 'POST /api/records/77/export')
+  return `await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 const rec = '${REC}'
-kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: ${c.mint} } }) })
+kovo.bind({ plant: await kovo.user('owner').fetch(rec, { method: 'PUT', json: { notes: ${c.mint} } }) })
 ${c.afterPlant}
-kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ' + rec) })
-const ex = await kovo.http('owner', 'POST ' + rec + '/export')
+kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch(rec) })
+const ex = await kovo.user('owner').fetch(rec + '/export', { method: 'POST' })
 kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ' + rec) })
+kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch(rec) })
 ${download}
-kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + file) })
+kovo.bind({ probe: await kovo.users.anon.fetch(file) })
 `
 }
 
@@ -197,7 +197,7 @@ describe('P27-KU4 live exported_artifact_read producer (real host -> live egress
   })
 
   it('clean twin: an owner write inside [plant, probe] -> the grant window is intruded', async t => {
-    const afterPlant = "await kovo.http('owner', 'PATCH /api/records/43', { json: { title: 'x' } })"
+    const afterPlant = "await kovo.user('owner').fetch('/api/records/43', { method: 'PATCH', json: { title: 'x' } })"
     const { out, counters } = await prove(t, 'vulnerable', { ...BASE, afterPlant })
     assert.equal(out.confirmed, false)
     assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')

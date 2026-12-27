@@ -233,15 +233,15 @@ const runBlock = (
 ): string => {
   const memo = opts.canary === false ? "'m'" : "kovo.mint('mutationCanary')"
   const spec = (op: string) =>
-    `{ persona: a.id, method: 'POST', url: '/fixture-a/wallet/${op}', json: { memo: ${memo} } }`
+    `kovo.user(a.id).fetch('/fixture-a/wallet/${op}', { method: 'POST', json: { memo: ${memo} } })`
   return [
     opts.fresh === false
       ? ''
-      : "kovo.bind({ freshState: await kovo.http(a.id, '/fixture-a/wallet/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }) })",
+      : "kovo.bind({ freshState: await kovo.user(a.id).fetch('/fixture-a/wallet/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }) })",
     role === 'parallel'
-      ? `kovo.bind({ parallel: await kovo.sync([${ops.map(op => `() => kovo.http(${spec(op)})`).join(', ')}]) })`
-      : ops.map(op => `kovo.bind({ serial: [await kovo.http(${spec(op)})] })`).join('\n'),
-    "kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })",
+      ? `kovo.bind({ parallel: await kovo.sync([${ops.map(op => `() => ${spec(op)}`).join(', ')}]) })`
+      : ops.map(op => `kovo.bind({ serial: [await ${spec(op)}] })`).join('\n'),
+    "kovo.bind({ afterRead: await kovo.user(a.id).fetch('/fixture-a/wallet/ledger') })",
   ].join('\n')
 }
 const COUNT_SCRIPT = [

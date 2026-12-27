@@ -245,14 +245,11 @@ const signIn = (subject: string, idp: string) => `
 `
 
 const READ_TAIL = `
-  const who = s.id;
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('principal_b', {
-    method: 'POST', url: '/api/notes', json: { body: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('principal_b').fetch('/api/notes', { method: 'POST', json: { body: canary } }));
   const note = (await created.json());
-  kovo.bind({ control: await kovo.http('principal_b', { method: 'GET', url: '/api/notes/' + note.id }) });
-  await kovo.diff({ probe: () => kovo.http(who, { method: 'GET', url: '/api/notes/' + note.id }) });
+  await kovo.control(() => kovo.user('principal_b').fetch('/api/notes/' + note.id));
+  await kovo.probe(() => s.fetch('/api/notes/' + note.id));
 `
 
 function signInOf(lines: readonly string[]): Record<string, unknown> {
@@ -292,7 +289,7 @@ describe('user.loginAs round bridge', () => {
           { request: { method: 'POST', url: '/api/token' },
             capture: { kind: 'json_leaf', path: ['access_token'], carrier: { kind: 'bearer' } } },
         ] });
-        const me = await kovo.http(s.id, '/me');
+        const me = await s.fetch('/me');
         console.log('ME ' + me.status + ' ' + (await me.text()));`,
     })
     const text = out.consoleLines.join('\n')

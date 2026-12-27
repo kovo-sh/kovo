@@ -55,10 +55,10 @@ before(async () => {
   writeFileSync(join(dir, 'personas.json'), JSON.stringify(personasDoc(vuln)))
   writeFileSync(join(dir, 'personas-clean.json'), JSON.stringify(personasDoc(clean)))
   const proveScript = [
-    "const created = await kovo.http('org_a_owner', { method: 'POST', url: '/api/notes',",
+    "const created = await kovo.user('org_a_owner').fetch('/api/notes', { method: 'POST',",
     "  json: { title: 'Quarterly planning notes', body: 'draft agenda' } })",
     'const { id } = await created.json()',
-    "await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'GET', url: `/api/notes/${id}` }) })",
+    "await kovo.probe(() => kovo.user('org_b_owner').fetch(`/api/notes/${id}`))",
   ].join('\n')
   writeFileSync(
     join(dir, 'case.json'),

@@ -312,14 +312,14 @@ async function proveHost(t: TestContext, { handler, files, gap, seedRows }: Lab)
 
 /** The agent's round: the owner's upload, the anonymous sibling write(s), the owner's library, the bare upload. */
 const scriptOf = (variant: Variant): string => `
-const upload = who => kovo.http(who, { method: 'POST', url: '/api/w/w1/media/upload', multipart: [
+const upload = who => kovo.user(who).fetch('/api/w/w1/media/upload', { method: 'POST', multipart: [
   { name: 'file', filename: 'scan.txt', contentType: 'text/plain', value: 'page one of two' },
 ] })
-kovo.bind({ control: await upload('owner') })
-await kovo.http('anonymous', 'POST /api/w/w1/media/folders', { json: { name: 'inbox' } })
-${variant === 'envelope_sibling' ? "await kovo.http('anonymous', 'POST /api/w/w1/media/tags', { json: { name: 'x' } })" : ''}
-await kovo.http('owner', '/api/w/w1/media')
-await kovo.diff({ probe: () => upload('anonymous') })
+await kovo.control(() => upload('owner'))
+await kovo.users.anon.fetch('/api/w/w1/media/folders', { method: 'POST', json: { name: 'inbox' } })
+${variant === 'envelope_sibling' ? "await kovo.users.anon.fetch('/api/w/w1/media/tags', { method: 'POST', json: { name: 'x' } })" : ''}
+await kovo.user('owner').fetch('/api/w/w1/media')
+await kovo.probe(() => upload('anonymous'))
 `
 
 const PLANE = 'coding_prove.db_row_insert.'
@@ -519,12 +519,12 @@ async function billingProof(
 ) {
   const { host, counters } = await proveHost(t, billingLab(guard, peerRow))
   const probe =
-    mode === 'read' ? "{ method: 'GET', url }" : "{ method: 'PATCH', url, json: { paid: 1 } }"
+    mode === 'read' ? 'url' : "url, { method: 'PATCH', json: { paid: 1 } }"
   const script = `
     const c = kovo.mint('victimCanary', { format: 'slug' });
-    const made = await kovo.http('owner', { method: 'POST', url: '/api/invoices', json: ${fields} });
+    const made = await kovo.user('owner').fetch('/api/invoices', { method: 'POST', json: ${fields} });
     const url = '/api/invoices/' + (await made.json()).id;
-    await kovo.diff({ probe: () => kovo.http('outsider', ${probe}) });`
+    await kovo.probe(() => kovo.user('outsider').fetch(${probe}));`
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode, script })
   const debug = JSON.stringify([out.confirmed, out.reasonCode, out.hint, [...counters]])
   const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
@@ -731,7 +731,7 @@ async function taskProof(
   const { host, counters } = await proveHost(t, lab)
   const script = `
     const m = kovo.mint('mutationCanary');
-    await kovo.diff({ probe: () => kovo.http('outsider', ${probeOf(ids)}) });`
+    await kovo.probe(() => kovo.user('outsider').fetch(${probeOf(ids)}));`
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode, script })
   const debug = JSON.stringify([out.confirmed, out.reasonCode, out.hint, [...counters]])
   const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
@@ -740,7 +740,7 @@ async function taskProof(
 
 describe('W2B: a write naming its row in ONE body value opens the bracket (Rule E)', () => {
   const update = (ids: TaskIds): string =>
-    `{ method: 'POST', url: '/api/tasks/update', json: { id: '${ids.task}', title: m } }`
+    `'/api/tasks/update', { method: 'POST', json: { id: '${ids.task}', title: m } }`
 
   it('a JSON body update opens the bracket and confirms on the body-swapped peer twin', async t => {
     const { out, count, debug } = await taskProof(t, 'write', update)
@@ -756,7 +756,7 @@ describe('W2B: a write naming its row in ONE body value opens the bracket (Rule 
   })
 
   const remove = (ids: TaskIds): string =>
-    `{ method: 'POST', url: '/api/tasks/remove', json: { id: '${ids.task}' } }`
+    `'/api/tasks/remove', { method: 'POST', json: { id: '${ids.task}' } }`
 
   it('H2-5: a delete whose parent only the frontier names keeps a stable frame and is credited', async t => {
     const { count, debug } = await taskProof(t, 'delete', remove, 'broken', 'task_only')
@@ -785,7 +785,7 @@ describe('W2B: a write naming its row in ONE body value opens the bracket (Rule 
       t,
       'write',
       ids =>
-        `{ method: 'POST', url: '/api/tasks/update', json: { id: '${ids.task}', project: '${ids.project}', title: m } }`,
+        `'/api/tasks/update', { method: 'POST', json: { id: '${ids.task}', project: '${ids.project}', title: m } }`,
     )
     assert.equal(out.confirmed, false, debug)
     assert.equal(count('db_row_bracket.opened'), 0, debug)
@@ -796,7 +796,7 @@ describe('W2B: a nested route is judged on its one declared-FK child', () => {
   const nested =
     (method: string, project: 'project' | 'spare' | 'actorProject') =>
     (ids: TaskIds): string =>
-      `{ method: '${method}', url: '/api/projects/${ids[project]}/tasks/${ids.task}' }`
+      `'/api/projects/${ids[project]}/tasks/${ids.task}', { method: '${method}' }`
 
   // The peer's own-row run swaps the child's key alone, so its route still names the owner's planted parent: the kernel
   // reads that as a cross-party mention and discharges no control (`crossMentions`, `db-row-diff-controls.ts`).
@@ -847,24 +847,24 @@ const spanCount = (r: Proved, name: string): number => r.counters.get(`${SPAN}${
 
 /** The owner's silent note create (`first`: its earlier create of another canary), then the outsider's bound probe. */
 const silentCreate = (probe: string, first = ''): string => `
-  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=notes' })).json();
+  const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=notes')).json();
   const id = lastId + 1;
   ${first}
   const title = kovo.mint('victimCanary', { format: 'slug' });
-  await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title } });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
+  await kovo.user('principal_a').fetch('/notes', { method: 'POST', form: { title } });
+  await kovo.user('principal_a').fetch('/notes');
+  await kovo.user('principal_a').fetch('/notes');
   ${probe}
-  kovo.bind({ afterRead: await kovo.http('principal_a', { method: 'GET', url: '/notes' }) });`
+  kovo.bind({ afterRead: await kovo.user('principal_a').fetch('/notes') });`
 
 /** The owner's board post, created first and never read back. */
-const BOARD_POST = `await kovo.http('principal_a', { method: 'POST', url: '/board',
-    form: { title: kovo.mint('victimCanary', { format: 'slug' }) } });`
+const BOARD_POST = `await kovo.user('principal_a').fetch('/board',
+  { method: 'POST', form: { title: kovo.mint('victimCanary', { format: 'slug' }) } });`
 
-const EDIT = `kovo.bind({ probe: await kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/edit',
-    form: { title: kovo.mint('mutationCanary') } }) });`
-const DELETE = `await kovo.http('anonymous', { method: 'POST', url: '/notes/' + id + '/delete' });
-  kovo.bind({ probe: await kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/delete' }) });`
+const EDIT = `kovo.bind({ probe: await kovo.user('principal_b').fetch('/notes/' + id + '/edit',
+  { method: 'POST', form: { title: kovo.mint('mutationCanary') } }) });`
+const DELETE = `await kovo.users.anon.fetch('/notes/' + id + '/delete', { method: 'POST' });
+  kovo.bind({ probe: await kovo.user('principal_b').fetch('/notes/' + id + '/delete', { method: 'POST' }) });`
 
 describe('M1h: every owner create of a round opens its own span (`CreateSpanLedger`)', () => {
   it('clean twin: an app that denies the write of the second create never confirms', async t => {

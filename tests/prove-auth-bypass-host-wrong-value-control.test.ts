@@ -50,8 +50,8 @@ async function loopbackAuthBypass(t: TestContext, gate: Gate, probe: string, mod
     oracle: 'auth_bypass',
     ...(mode === undefined ? {} : { mode }),
     script: `
-      kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/api/v1/integrations' }) });
-      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/v1/integrations${probe} }) });
+      await kovo.control(() => kovo.users.anon.fetch('/api/v1/integrations'));
+      await kovo.probe(() => kovo.users.anon.fetch('/api/v1/integrations${probe}));
     `,
   })
   return { out, seen }
@@ -67,7 +67,7 @@ test('clean twin: a value-gated API-token header is rejected after the host wron
   const { out, seen } = await loopbackAuthBypass(
     t,
     req => req.headers['x-api-token'] === 'tenant-token',
-    `', headers: { 'x-api-token': 'tenant-token' }`,
+    `', { headers: { 'x-api-token': 'tenant-token' } }`,
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.equal(out.reasonCode, 'probe_value_gated_credential_carrier', JSON.stringify(out))
@@ -78,7 +78,7 @@ test('clean twin: an app-defined secret header of any name is rejected the same 
   const { out, seen } = await loopbackAuthBypass(
     t,
     req => req.headers['x-acme-secret'] === 's3cr3t',
-    `', headers: { 'x-acme-secret': 's3cr3t', accept: 'application/json' }`,
+    `', { headers: { 'x-acme-secret': 's3cr3t', accept: 'application/json' } }`,
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.equal(out.reasonCode, 'probe_value_gated_credential_carrier', JSON.stringify(out))
@@ -109,7 +109,7 @@ test('vulnerable twin: an accepted unissuable forged token still confirms after 
   const { out, seen } = await loopbackAuthBypass(
     t,
     req => req.headers.authorization === `Bearer ${UNSIGNED_JWT}`,
-    `', headers: { authorization: 'Bearer ${UNSIGNED_JWT}' }`,
+    `', { headers: { authorization: 'Bearer ${UNSIGNED_JWT}' } }`,
   )
   assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.ok(out.receiptId)
@@ -122,7 +122,7 @@ test('client_supplied_identity mode sends no wrong-value replay', async t => {
   const { out, seen } = await loopbackAuthBypass(
     t,
     req => req.headers['x-forwarded-user'] === 'qa-reviewer',
-    `', headers: { 'x-forwarded-user': 'qa-reviewer' }`,
+    `', { headers: { 'x-forwarded-user': 'qa-reviewer' } }`,
     'client_supplied_identity',
   )
   assert.equal(out.confirmed, true, JSON.stringify(out))

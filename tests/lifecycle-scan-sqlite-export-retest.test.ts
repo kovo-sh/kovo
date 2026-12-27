@@ -66,10 +66,11 @@ const SESSION_HEADER = 'X-Fixture-Session'
 /** alice plants a host-minted canary note; bob (another tenant) is refused it, and a signed-out read serves it. */
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
-  await kovo.http('bob', { method: 'GET', url: '/api/notes/' + created.id });
-  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
+  const created = (await (await kovo.setup(() =>
+    kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } }))).json());
+  await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
+  await kovo.user('bob').fetch('/api/notes/' + created.id);
+  await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
 `
 
 type Twin = 'unpatched' | 'patched'

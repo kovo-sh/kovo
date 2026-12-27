@@ -135,7 +135,7 @@ async function runEngine(script: Script) {
   return { opening, counters, proofScripts, rootText }
 }
 
-const PROVE = "kovo-run --prove cross_tenant_read <<'EOF'\nawait kovo.prove({})\nEOF"
+const PROVE = "kovo-run --prove cross_tenant_read <<'EOF'\nawait kovo.probe(() => {})\nEOF"
 
 describe('area workers through the real engine', () => {
   it('a plain spawn and one on a lead: one KV head, one toolset, raw live counts', async () => {

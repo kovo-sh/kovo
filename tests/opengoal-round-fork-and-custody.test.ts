@@ -121,9 +121,10 @@ async function forkedRead(t: TestContext, enforced: boolean) {
   const out = await host.runProofScript({
     oracle: UNIVERSAL_PROVE_ORACLE,
     script: `await kovo.fork(async () => {
-      const planted = await kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
+      const planted = await kovo.setup(() =>
+        kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }))
       const { id } = await planted.json()
-      await kovo.prove({ setup: planted, probe: () => kovo.user('attacker').fetch('/api/notes/' + id) })
+      await kovo.probe(() => kovo.user('attacker').fetch('/api/notes/' + id))
     })`,
     timeoutMs: 8_000,
   })

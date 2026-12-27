@@ -165,15 +165,15 @@ describe('benign noise changes no verdict', { concurrency: true }, () => {
       t.after(close)
       return await host.runProofScript({
         oracle: 'exported_artifact_download',
-        script: `await kovo.http('outsider', 'POST /api/records/77/export')
+        script: `await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 const notes = kovo.mint('mutationCanary', { format: 'slug' })
-await kovo.http('anonymous', 'GET /')
-kovo.bind({ plant: await kovo.http('owner', 'PUT ${RECORD}', { json: { notes } }) })
-kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ${RECORD}') })
-const ex = await kovo.http('owner', 'POST ${RECORD}/export')
+await kovo.users.anon.fetch('/')
+kovo.bind({ plant: await kovo.user('owner').fetch('${RECORD}', { method: 'PUT', json: { notes } }) })
+kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch('${RECORD}') })
+const ex = await kovo.user('owner').fetch('${RECORD}/export', { method: 'POST' })
 kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ${RECORD}') })
-kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await ex.json()).url) })`,
+kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch('${RECORD}') })
+kovo.bind({ probe: await kovo.users.anon.fetch((await ex.json()).url) })`,
       })
     }
 
@@ -324,12 +324,11 @@ kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await ex.json()).url) 
       const out = await rt.kernel.runProofScript({
         oracle: 'tenancy_canary',
         mode: 'read',
-        script: `const made = await kovo.http('${opts.creator}', {
-  method: 'POST', url: '/api/notes', json: { title: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: made })
+        script: `const made = await kovo.setup(() =>
+          kovo.user('${opts.creator}').fetch('/api/notes', { method: 'POST', json: { title: kovo.mint('victimCanary') } }))
 const url = '/api/notes/' + (await made.json()).id
-kovo.bind({ beforeRead: await kovo.http('${opts.creator}', { method: 'GET', url }) })
-await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
+kovo.bind({ beforeRead: await kovo.user('${opts.creator}').fetch(url) })
+await kovo.probe(() => kovo.user('peer').fetch(url))`,
       })
       return { out, reads }
     }
@@ -476,13 +475,12 @@ const noisy = () => {
           oracle: 'tenancy_canary',
           mode: 'write',
           script: `${PRELUDE}
-const made = await kovo.http('owner', { method: 'POST', url: '/api/docs', headers: noisy(), json: { title: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: made })
+const made = await kovo.setup(() =>
+  kovo.user('owner').fetch('/api/docs', { method: 'POST', headers: noisy(), json: { title: kovo.mint('victimCanary') } }))
 const url = '/api/docs/' + (await made.json()).id
-kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url, headers: noisy() }) })
 const title = kovo.mint('mutationCanary')
-await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url, headers: noisy(), json: { title } }) })
-kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url, headers: noisy() }) })`,
+await kovo.probe(() => kovo.user('peer').fetch(url, { method: 'PUT', headers: noisy(), json: { title } }),
+  { observe: () => kovo.user('owner').fetch(url, { headers: noisy() }) })`,
         })
       }
       it('TP: the write persists -> open policy', async t => {
@@ -549,8 +547,8 @@ await kovo.user('dan').fetch(own, { headers: noisy() })
 await kovo.user('dan').fetch(open, { headers: noisy() })
 await kovo.user('boss').fetch(open, { headers: noisy() })
 const wide = own + '?view=full'
-await kovo.prove({ probe: () => kovo.user('dan').fetch(wide, { headers: noisy() }),
-  control: () => kovo.user('boss').fetch(wide, { headers: noisy() }) })`,
+await kovo.control(() => kovo.user('boss').fetch(wide, { headers: noisy() }))
+await kovo.probe(() => kovo.user('dan').fetch(wide, { headers: noisy() }))`,
         })
       }
       it('the member reads a refused report under another query -> an open policy', async t => {

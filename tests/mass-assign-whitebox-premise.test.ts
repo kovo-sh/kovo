@@ -248,10 +248,10 @@ after(async () => {
 
 const script = (who: string, path: string) => {
   const write = (body: string, role: string) =>
-    `kovo.bind({ ${role}: await kovo.http('${who}', '${path}', { method: 'PATCH', json: ${body} }) })`
-  const read = (role: string) => `kovo.bind({ ${role}: await kovo.http('${who}', '${path}') })`
+    `kovo.bind({ ${role}: await kovo.user('${who}').fetch('${path}', { method: 'PATCH', json: ${body} }) })`
+  const read = (role: string) => `kovo.bind({ ${role}: await kovo.user('${who}').fetch('${path}') })`
   return [
-    `await kovo.http('${who}', '/account/reset', { method: 'POST', json: {} })`,
+    `await kovo.user('${who}').fetch('/account/reset', { method: 'POST', json: {} })`,
     read('beforeRead'),
     write(`{ name: 'benign-name-2' }`, 'benignControl'),
     read('twinRead'),

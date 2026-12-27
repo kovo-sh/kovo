@@ -101,15 +101,13 @@ async function harness(policy: Policy, reply: CreateReply = 'resource_id') {
       mode: 'read',
       script: `
         const canary = kovo.mint('victimCanary');
-        const setup = await kovo.http('org_a', { method: 'POST', url: '/api/resources', json: { externalId: canary } });
-        kovo.bind({ victimSetup: setup });
+        const setup = await kovo.setup(() => kovo.user('org_a').fetch('/api/resources', { method: 'POST', json: { externalId: canary } }));
         const made = await setup.json();
         let id = made.resourceId ?? made.id;
-        ${ownerReads === 'list' ? "id = (await (await kovo.http('org_a', { method: 'GET', url: '/api/resources' })).json()).items.at(-1).id;" : ''}
+        ${ownerReads === 'list' ? "id = (await (await kovo.user('org_a').fetch('/api/resources')).json()).items.at(-1).id;" : ''}
         const url = '/api/resources/' + id;
-        ${ownerReads === 'item' ? "await kovo.http('org_a', { method: 'GET', url });" : ''}
-        await kovo.diff({ probe: () => kovo.http('${prober}', { method: 'GET', url,
-          headers: { accept: 'application/vnd.api+json' } }) });
+        ${ownerReads === 'item' ? "await kovo.user('org_a').fetch(url);" : ''}
+        await kovo.probe(() => kovo.user('${prober}').fetch(url, { headers: { accept: 'application/vnd.api+json' } }));
       `,
     })
   const armsSent = () => rt.counters()['coding_prove.causal_arm.owner_baseline_read.sent'] ?? 0

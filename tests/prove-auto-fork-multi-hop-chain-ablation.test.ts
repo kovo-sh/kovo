@@ -148,25 +148,25 @@ async function proveChain(t: TestContext, twin: Twin, lab: Lab, script: string) 
 /** A random invite code, redeemed by bob for a random token, which alice's action consumes. */
 const REDEEMED_CODE = `
   kovo.chain()
-  const invite = await kovo.http('anonymous', '/invite')
+  const invite = await kovo.users.anon.fetch('/invite')
   kovo.hop(invite)
-  const redeemed = await kovo.http('bob', '/redeem?code=' + kovo.bindFromHop(invite, '/code'))
+  const redeemed = await kovo.user('bob').fetch('/redeem?code=' + kovo.bindFromHop(invite, '/code'))
   kovo.hop(redeemed)
-  kovo.hop(await kovo.http('alice', '/act?token=' + kovo.bindFromHop(redeemed, '/token')))`
+  kovo.hop(await kovo.user('alice').fetch('/act?token=' + kovo.bindFromHop(redeemed, '/token')))`
 
 const CREATED = `
-  const made = await kovo.http('bob', '/orders', { method: 'POST', json: {} })
+  const made = await kovo.user('bob').fetch('/orders', { method: 'POST', json: {} })
   const order = '/orders/' + (await made.json()).id`
 const leakThenAct = (path: string) => `
   kovo.chain()
-  const leak = await kovo.http('anonymous', '/leak')
+  const leak = await kovo.users.anon.fetch('/leak')
   kovo.hop(leak)
-  kovo.hop(await kovo.http('alice', ${path} + '?token=' + kovo.bindFromHop(leak, '/token')))`
+  kovo.hop(await kovo.user('alice').fetch(${path} + '?token=' + kovo.bindFromHop(leak, '/token')))`
 
 const CHAINS = {
   'an earlier hop redeemed a random code': REDEEMED_CODE,
   'a random id was created and read before the chain': `${CREATED}
-  await kovo.http('bob', order)${leakThenAct(`'/act'`)}`,
+  await kovo.user('bob').fetch(order)${leakThenAct(`'/act'`)}`,
   'the consumer is addressed by a random id': CREATED + leakThenAct(`order + '/act'`),
 }
 

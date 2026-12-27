@@ -306,8 +306,8 @@ async function anonymousTimingRound(t: TestContext, statusOfDosed: (nth: number)
     mode: 'mysql_sleep',
     script: `
       const dose = kovo.mint('timingDose', { unitSeconds: 0.05 })
-      await kovo.http('anonymous', '/items?id=1')
-      await kovo.http('anonymous', '/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')'))`,
+      await kovo.users.anon.fetch('/items?id=1')
+      await kovo.users.anon.fetch('/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')'))`,
   })
   assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
   const reader = host.storage.createKisExchangeReader(rt.cell.run.id)

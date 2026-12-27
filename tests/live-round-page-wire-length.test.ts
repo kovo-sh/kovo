@@ -2,7 +2,7 @@
  * Rung-1 (<5s, $0, no Chromium) wire-length fidelity of live page hops in the round ledger. The broker's redacted
  * projection swaps a CSRF token for a longer `[redacted:...]` marker but keeps the wire `Content-Length`, so a page hop
  * committed from it read as a cut capture (`declared_length_mismatch`). A page hop now commits the exact wire view a
- * `kovo.http` hop commits (`pageHopWireView`: only Kovo's own persona secrets scrubbed).
+ * `user.fetch` hop commits (`pageHopWireView`: only Kovo's own persona secrets scrubbed).
  *
  * Real `openIsolatedLivePage` -> WireTap -> `RequestBroker` -> `127.0.0.1` target -> `openPlaywrightRoundRecorder` ->
  * kernel views; only the Chromium process edge is a double (its `goto` issues one document request into the installed

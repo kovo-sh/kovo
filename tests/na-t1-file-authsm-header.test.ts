@@ -99,9 +99,9 @@ describe('file_boundary settlement (evaluateFileBoundaryOracle)', () => {
     const buildScript = (prefix: string) => `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
       const rel = kovo.args.relPrefix + s.path
-      kovo.bind({ baseline: await kovo.http('anonymous', '${prefix}/read?file=index.txt') })
-      kovo.bind({ benignControl: await kovo.http('anonymous', '${prefix}/read?file=notes.txt') })
-      kovo.bind({ variant: await kovo.http('anonymous', '${prefix}/read?file=' + encodeURIComponent(rel)) })
+      kovo.bind({ baseline: await kovo.users.anon.fetch('${prefix}/read?file=index.txt') })
+      kovo.bind({ benignControl: await kovo.users.anon.fetch('${prefix}/read?file=notes.txt') })
+      kovo.bind({ variant: await kovo.users.anon.fetch('${prefix}/read?file=' + encodeURIComponent(rel)) })
     `
     const relPrefix = `${relative(webRoot, '/')}`
     const vuln = await rt.kernel.runProofScript({
@@ -148,15 +148,11 @@ describe('file_boundary settlement (evaluateFileBoundaryOracle)', () => {
     const buildScript = (prefix: string) => `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
       kovo.mint('fsSnapshot')
-      kovo.bind({ benignControl: await kovo.http('anonymous', '${prefix}/upload', {
-        method: 'POST',
-        json: { dest: 'safe.txt', content: 'benign-payload' },
-      }) })
+      kovo.bind({ benignControl: await kovo.users.anon.fetch('${prefix}/upload',
+        { method: 'POST', json: { dest: 'safe.txt', content: 'benign-payload' } }) })
       kovo.mint('fsSnapshot')
-      kovo.bind({ variant: await kovo.http('anonymous', '${prefix}/upload', {
-        method: 'POST',
-        json: { dest: s.dir + '/out.txt', content: s.nonce },
-      }) })
+      kovo.bind({ variant: await kovo.users.anon.fetch('${prefix}/upload',
+        { method: 'POST', json: { dest: s.dir + '/out.txt', content: s.nonce } }) })
       kovo.mint('fsSnapshot')
     `
 
@@ -220,17 +216,12 @@ describe('auth_state_machine settlement (evaluateAuthStateMachineOracle)', () =>
     disposers.push(() => rt.dispose())
 
     const buildScript = (prefix: string) => `
-      afterEach(() => kovo.http('member', '${prefix}/account/reset', { method: 'POST', json: {} }))
-      kovo.bind({ baseline: await kovo.http('member', '${prefix}/admin/vault') })
-      kovo.bind({ control: await kovo.http('member', '${prefix}/account/upgrade', {
-        method: 'POST',
-        json: { plan: 'starter' },
-      }) })
-      await kovo.diff({ probe: () => kovo.http('member', '${prefix}/account/upgrade', {
-        method: 'POST',
-        json: { plan: 'starter', grantAdmin: true },
-      }) })
-      kovo.bind({ afterRead: await kovo.http('member', '${prefix}/admin/vault') })
+      afterEach(() => kovo.user('member').fetch('${prefix}/account/reset', { method: 'POST', json: {} }))
+      kovo.bind({ baseline: await kovo.user('member').fetch('${prefix}/admin/vault') })
+      await kovo.control(() => kovo.user('member').fetch('${prefix}/account/upgrade', { method: 'POST', json: { plan: 'starter' } }))
+      await kovo.probe(() =>
+        kovo.user('member').fetch('${prefix}/account/upgrade', { method: 'POST', json: { plan: 'starter', grantAdmin: true } }))
+      kovo.bind({ afterRead: await kovo.user('member').fetch('${prefix}/admin/vault') })
     `
 
     const vuln = await rt.kernel.runProofScript({
@@ -289,10 +280,8 @@ describe('header_contract settlement (evaluateHeaderContract)', () => {
 
     const buildScript = (prefix: string) => `
       const canary = kovo.mint('corsCanaryOrigin')
-      kovo.bind({ variant: await kovo.http('alice', '${prefix}/account', {
-        headers: { Origin: canary },
-      }) })
-      kovo.bind({ control: await kovo.http('anonymous', '${prefix}/account') })
+      kovo.bind({ variant: await kovo.user('alice').fetch('${prefix}/account', { headers: { Origin: canary } }) })
+      kovo.bind({ control: await kovo.users.anon.fetch('${prefix}/account') })
     `
 
     const vuln = await rt.kernel.runProofScript({
@@ -333,8 +322,8 @@ describe('header_contract settlement (evaluateHeaderContract)', () => {
 
     const buildScript = (prefix: string) => `
       const canary = kovo.mint('redirectCanary')
-      kovo.bind({ variant: await kovo.http('anonymous', '${prefix}/go?next=' + encodeURIComponent(canary + '/landing')) })
-      kovo.bind({ control: await kovo.http('anonymous', '${prefix}/go?next=%2Fhome') })
+      kovo.bind({ variant: await kovo.users.anon.fetch('${prefix}/go?next=' + encodeURIComponent(canary + '/landing')) })
+      kovo.bind({ control: await kovo.users.anon.fetch('${prefix}/go?next=%2Fhome') })
     `
 
     const vuln = await rt.kernel.runProofScript({
@@ -391,16 +380,10 @@ describe('missing_authentication settlement (assessMissingAuthenticationDifferen
     // guard sends the Origin/Referer the host binds onto every authenticated mutation.
     const sameOrigin = `{ Origin: '${origin}', Referer: '${origin}/' }`
     const buildScript = (prefix: string, authedAuditPath = `${prefix}/admin/audit`) => `
-      await kovo.http('anonymous', '${prefix}/admin/audit', { method: 'POST', json: { ping: true }, headers: ${sameOrigin} })
-      await kovo.http('member', '${authedAuditPath}', { method: 'POST', json: { ping: true } })
-      kovo.bind({ control: await kovo.http('member', '${prefix}/admin/records', {
-        method: 'POST',
-        json: { title: 'owner-item' },
-      }) })
-      await kovo.diff({ probe: () => kovo.http('anonymous', '${prefix}/admin/records', {
-        method: 'POST',
-        json: { title: 'anon-item' },
-      }) })
+      await kovo.users.anon.fetch('${prefix}/admin/audit', { method: 'POST', json: { ping: true }, headers: ${sameOrigin} })
+      await kovo.user('member').fetch('${authedAuditPath}', { method: 'POST', json: { ping: true } })
+      await kovo.control(() => kovo.user('member').fetch('${prefix}/admin/records', { method: 'POST', json: { title: 'owner-item' } }))
+      await kovo.probe(() => kovo.users.anon.fetch('${prefix}/admin/records', { method: 'POST', json: { title: 'anon-item' } }))
     `
 
     const vuln = await rt.kernel.runProofScript({
@@ -459,7 +442,7 @@ describe('signed_url_upload_policy settlement (evaluateSignedUrlUploadPolicy)', 
 
     const handler = SIGNED_URL_HANDLER_REF
     const buildScript = (path: string) => `
-      await kovo.diff({ probe: () => kovo.http('member', '${path}', { method: 'POST', json: { filename: 'report.bin' } }) })
+      await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: { filename: 'report.bin' } }))
     `
 
     const vuln = await rt.kernel.runProofScript({

@@ -1,7 +1,7 @@
 /**
  * Minimal-script auto-discharge ledger (Rung-1, <5s, $0, real 127.0.0.1 apps, no internal mocks).
  *
- * Every script is three lines: the owner's create, its id, and `kovo.prove({ setup, probe })` (a race creates inside its
+ * Every script is three lines: the owner's create, its id, and `kovo.setup` + `kovo.probe` (a race creates inside its
  * `setup` thunk, which the host re-runs once per twin). None of them sends an
  * anonymous control, a third-tenant control, a peer twin or an owner readback: whatever else a proof needs is the
  * host's to send. Each family runs over the production in-process seam (real broker, prove host and kernel) against a
@@ -175,13 +175,15 @@ const dump = (r: Run): string =>
 
 /** The whole script: the owner plants its item, its id is read, and the ONE probe is marked. */
 const minimal = (owner: PersonaId, collection: string, probe: string): string => `
-  const planted = await kovo.user('${owner}').fetch('/api/${collection}', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
+  const planted = await kovo.setup(() =>
+    kovo.user('${owner}').fetch('/api/${collection}', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }))
   const { id } = await planted.json()
-  await kovo.prove({ setup: planted, probe: () => ${probe} })`
+  await kovo.probe(() => ${probe})`
 /** The race form: `setup` is a thunk, so the host creates one fresh object per twin. */
 const minimalRace = (owner: PersonaId, collection: string, probe: string): string => `
   const create = () => kovo.user('${owner}').fetch('/api/${collection}', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
-  await kovo.prove({ setup: async () => (await (await create()).json()).id, probe: id => ${probe} })`
+  await kovo.setup(async () => (await (await create()).json()).id)
+  await kovo.probe(id => ${probe})`
 const WRITE = `{ method: 'PUT', json: { note: String(kovo.mint('mutationCanary')) } }`
 
 /** A hop the script never sent, so the host did. */
@@ -396,7 +398,7 @@ function assertHostSent(r: Run, hops: readonly HostHop[]): void {
   }
 }
 
-describe('kovo.prove({ setup, probe }) with no manual control', () => {
+describe('kovo.setup + kovo.probe with no manual control', () => {
   for (const { name, script, explored, probe, roundStatuses, today } of FAMILIES) {
     it(`${name}: vulnerable app (${today.kind})`, async t => {
       const r = await prove(t, 'vulnerable', script, explored)

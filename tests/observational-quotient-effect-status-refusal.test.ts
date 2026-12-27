@@ -66,7 +66,7 @@ describe('a refused false arm is no lookup denial (@kernel)', () => {
 describe('the live prove host over a filtered lookup (loopback)', () => {
   const SCRIPT = `
     const ops = kovo.mint('booleanOperands', { format: 'numeric' })
-    const read = id => kovo.http('anonymous', { method: 'GET', url: '/items?id=' + encodeURIComponent(id) })
+    const read = id => kovo.users.anon.fetch('/items?id=' + encodeURIComponent(id))
     kovo.bind({ baseline: await read('7') })
     kovo.bind({ trueArm: await read('7 AND ' + ops.a + '=' + ops.bEqual) })
     kovo.bind({ falseArm: await read('7 AND ' + ops.a + '=' + ops.bUnequal) })

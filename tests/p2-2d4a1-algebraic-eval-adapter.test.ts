@@ -261,8 +261,8 @@ describe('compute_expr settlement: host twin auto-replay feeds the algebraic_eva
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge');
-        await kovo.http('anonymous', { method: 'GET', url: '${ORIGIN}/q?expr=' + encodeURIComponent(m.benign) });
-        await kovo.http('anonymous', { method: 'GET', url: '${ORIGIN}/q?expr=' + encodeURIComponent(m.expr) });
+        await kovo.users.anon.fetch('${ORIGIN}/q?expr=' + encodeURIComponent(m.benign));
+        await kovo.users.anon.fetch('${ORIGIN}/q?expr=' + encodeURIComponent(m.expr));
       `,
     })
     // The host runs the script once more to reproduce it: every run settles one round.
@@ -348,11 +348,11 @@ describe('stored compute_expr settlement: host twin auto-replay re-renders each 
       mode: 'stored',
       script: `
         const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-        const render = id => kovo.http('anonymous', '${ORIGIN}/render?signature=' + id)
+        const render = id => kovo.users.anon.fetch('${ORIGIN}/render?signature=' + id)
         kovo.bind({ afterRead: await render(0) })
-        const c = await kovo.http('anonymous', '${ORIGIN}/notes', { method: 'POST', json: { body: m.benign } })
+        const c = await kovo.users.anon.fetch('${ORIGIN}/notes', { method: 'POST', json: { body: m.benign } })
         kovo.bind({ afterRead: await render((await c.json()).id) })
-        const r = await kovo.http('anonymous', '${ORIGIN}/notes', { method: 'POST', json: { body: m.expr } })
+        const r = await kovo.users.anon.fetch('${ORIGIN}/notes', { method: 'POST', json: { body: m.expr } })
         kovo.bind({ afterRead: await render((await r.json()).id) })
       `,
     })

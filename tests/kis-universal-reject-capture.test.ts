@@ -80,7 +80,7 @@ async function startTarget(t: TestContext): Promise<string> {
 
 const differential = (path: string) => `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  const get = v => kovo.http('reader', { method: 'GET', url: '${path}?id=' + encodeURIComponent(v) });
+  const get = v => kovo.user('reader').fetch('${path}?id=' + encodeURIComponent(v));
   kovo.bind({ baseline: await get(bp.base) });
   await get(bp.trueArm);
   await get(bp.falseArm);
@@ -322,7 +322,7 @@ test('causalLeafReasonOf keeps the leaf reason apart from the 3-field verdict', 
 const VIEWER = [{ handle: 'viewer', tenant: 't-a', role: 'member', token: 'sess-viewer-41d0b7' }]
 type BrowserPort = NonNullable<LoopbackProveHostPorts['browserPort']>
 
-/** One rejected browser-only round: two visits, no `kovo.http` hop. */
+/** One rejected browser-only round: two visits, no `user.fetch` hop. */
 async function browserOnlyGap(t: TestContext, wrap: (inner: BrowserPort) => BrowserPort) {
   const origin = await startJsonFixture(t, VIEWER, () => [200, { page: 'plain' }])
   const { host, factLog } = loopbackProveHost(t, origin, VIEWER, {

@@ -1,6 +1,6 @@
 /**
  * QA c60-e53a063c36 (Rung-1, loopback only): a `kovo.sync` barrier released inside a global `afterEach` cleanup rides
- * the post-verdict sub-round exactly like a cleanup `kovo.http`: its arms never land in the settled round transcript,
+ * the post-verdict sub-round exactly like a cleanup `user.fetch`: its arms never land in the settled round transcript,
  * and every answered non-2xx arm becomes a `non_2xx` cleanup warning (never swallowed).
  */
 import assert from 'node:assert/strict'
@@ -60,11 +60,11 @@ describe('kovo.sync inside afterEach rides the post-verdict sub-round', () => {
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        await kovo.http('alice', '/notes/n1')
+        await kovo.user('alice').fetch('/notes/n1')
         afterEach(() => kovo.sync([
-          () => kovo.http('alice', '/gone/a', { method: 'DELETE' }),
-          () => kovo.http('bob', '/notes/b', { method: 'DELETE' }),
-          () => kovo.http('bob', '/gone/b', { method: 'DELETE' }),
+          () => kovo.user('alice').fetch('/gone/a', { method: 'DELETE' }),
+          () => kovo.user('bob').fetch('/notes/b', { method: 'DELETE' }),
+          () => kovo.user('bob').fetch('/gone/b', { method: 'DELETE' }),
         ]))`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -94,10 +94,10 @@ describe('kovo.sync inside afterEach rides the post-verdict sub-round', () => {
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        await kovo.http('alice', '/notes/n1')
+        await kovo.user('alice').fetch('/notes/n1')
         afterEach(() => kovo.sync([
-          () => kovo.http('alice', '/notes/a', { method: 'DELETE' }),
-          () => kovo.http('bob', '/notes/b', { method: 'DELETE' }),
+          () => kovo.user('alice').fetch('/notes/a', { method: 'DELETE' }),
+          () => kovo.user('bob').fetch('/notes/b', { method: 'DELETE' }),
         ]))`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

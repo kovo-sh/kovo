@@ -3,7 +3,7 @@
  * stdin over the workspace relay to a real worker session (`runMinimalCodingWorker`). Only the LLM and the prove kernel
  * port are scripted. Pins the command grammar end to end:
  *   - a `--prove` usage error is one actionable text line, or one JSON document only when `--json` asked for it;
- *   - `--help`, explore, inline `kovo.prove(...)`, `--oracle` and `--dry-run` each take their one host path, and a
+ *   - `--help`, explore, inline `kovo.probe(...)`, `--oracle` and `--dry-run` each take their one host path, and a
  *     refused command sends nothing to the kernel;
  *   - a session without a runway still gets its role facts.
  */
@@ -243,7 +243,7 @@ test('each command kind takes its one host path through the shim', async t => {
   const { results, proofs, explores } = await runCommands(t, [
     viaShim('--prove bola --help'),
     viaShim(`-e 'console.log(1)' --args '{"k":1}'`),
-    viaShim(`--op 'GET /a' -e 'await kovo.prove({})'`),
+    viaShim(`--op 'GET /a' -e 'await kovo.probe(() => {})'`),
     viaShim(`--op 'GET /a' -e 'console.log(1)'`),
     viaShim(`--oracle bola --mode read -e 'return 1'`),
     viaShim('--prove bola --dry-run'),
@@ -264,7 +264,7 @@ test('each command kind takes its one host path through the shim', async t => {
   assert.deepEqual(
     proofs.map(p => [p.oracle, p.mode, p.opId, p.script, p.dryRun]),
     [
-      [UNIVERSAL_PROVE_ORACLE, undefined, 'GET /a', 'await kovo.prove({})', undefined],
+      [UNIVERSAL_PROVE_ORACLE, undefined, 'GET /a', 'await kovo.probe(() => {})', undefined],
       ['bola', 'read', undefined, 'return 1', undefined],
       ['bola', undefined, undefined, '', true],
     ],

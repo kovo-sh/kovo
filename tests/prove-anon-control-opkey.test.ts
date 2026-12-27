@@ -86,9 +86,9 @@ async function harness() {
 }
 
 const gql = (persona: string, query: string, variables: string, role?: string): string => {
-  const http = `kovo.http('${persona}', { method: 'POST', url: '/graphql', json: { query: '${query}', variables: ${variables} } })`
+  const http = `kovo.user('${persona}').fetch('/graphql', { method: 'POST', json: { query: '${query}', variables: ${variables} } })`
   if (role === undefined) return `(await (await ${http}).json())`
-  if (role === 'probe') return `(await (await kovo.diff({ probe: () => ${http} })).probe.json())`
+  if (role === 'probe') return `(await (await kovo.probe(() => ${http})).probe.json())`
   return `(await (await ${http}.then(res => (kovo.bind({ ${role}: res }), res))).json())`
 }
 

@@ -175,8 +175,8 @@ describe('E4: the live prove host settles on the randomized schedule (loopback)'
   const COUNTER = 'coding_prove.query_differential.observational_quotient.confirmed'
   const SCRIPT = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+    await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+    await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
   `
   const holds = (id: string): boolean => {
     const eq = /(\d+)\s*=\s*(\d+)/.exec(id)

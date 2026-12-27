@@ -250,9 +250,9 @@ function host() {
 const plantAround = (control: string, probe: string): string => `
   const n = kovo.mint('browserExecNonce')
   const payload = '<script>${BINDING}("' + n + '")</script>'
-  const benign = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json()).id
+  const benign = (await (await kovo.user('alice').fetch('/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json()).id
   ${control}
-  const planted = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json()).id
+  const planted = (await (await kovo.user('alice').fetch('/comments', { method: 'POST', json: { text: payload } })).json()).id
   ${probe}
 `
 

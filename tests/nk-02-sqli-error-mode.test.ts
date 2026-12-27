@@ -72,7 +72,7 @@ after(async () => {
 
 const SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  const read = id => kovo.http('anonymous', { method: 'GET', url: kovo.args.base + '/rows?id=' + encodeURIComponent(id) });
+  const read = id => kovo.users.anon.fetch(kovo.args.base + '/rows?id=' + encodeURIComponent(id));
   kovo.bind({ baseline: await read(bp.base) });
   kovo.bind({ trueArm: await read(bp.trueArm) });
   kovo.bind({ falseArm: await read(bp.falseArm) });

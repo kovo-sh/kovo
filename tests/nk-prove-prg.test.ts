@@ -283,15 +283,15 @@ describe('R5A-08: sibling-guard broker on a PRG anonymous create', () => {
 const noticeScript = (base: string, o: { guard: boolean; tagged: boolean }) => (origin: string) =>
   `
   const same = { Origin: '${origin}', Referer: '${origin}/' };
-  await kovo.http('principal_a', { method: 'GET', url: '${base}/ops/notices' });
-  await kovo.http('principal_a', { method: 'GET', url: '${base}/ops/notices?saved=1' });
-  await kovo.http('principal_a', { method: 'POST', url: '${base}/ops/users', form: { name: 'n' } });
-  ${o.guard ? `await kovo.http('anonymous', { method: 'POST', url: '${base}/ops/users', form: { name: 'n' }, headers: same });` : ''}
-  await kovo.http('principal_a', { method: 'POST', url: '${base}/ops/notices', form: { body: 'own' } });
+  await kovo.user('principal_a').fetch('${base}/ops/notices');
+  await kovo.user('principal_a').fetch('${base}/ops/notices?saved=1');
+  await kovo.user('principal_a').fetch('${base}/ops/users', { method: 'POST', form: { name: 'n' } });
+  ${o.guard ? `await kovo.users.anon.fetch('${base}/ops/users', { method: 'POST', form: { name: 'n' }, headers: same });` : ''}
+  await kovo.user('principal_a').fetch('${base}/ops/notices', { method: 'POST', form: { body: 'own' } });
   const c = kovo.mint('victimCanary');
-  const create = () => kovo.http('anonymous', { method: 'POST', url: '${base}/ops/notices', form: { body: c } });
-  ${o.tagged ? 'await kovo.diff({ probe: create });' : 'await create();'}
-  await kovo.http('principal_a', { method: 'GET', url: '${base}/ops/notices?saved=1' });
+  const create = () => kovo.users.anon.fetch('${base}/ops/notices', { method: 'POST', form: { body: c } });
+  ${o.tagged ? 'await kovo.probe(create);' : 'await create();'}
+  await kovo.user('principal_a').fetch('${base}/ops/notices?saved=1');
 `
 
 describe('R5A-NA-01 / R5A-08 end to end: untagged control on the untouched kernel', () => {
@@ -321,12 +321,12 @@ describe('R5A-NA-04: probe-addressed formatted canary created through a PRG', ()
   const script = (format: string) => () =>
     `
     const v = kovo.mint('victimCanary', { format: '${format}' });
-    kovo.bind({ victimSetup: await kovo.http('principal_a', { method: 'POST', url: '/workspaces', form: { slug: v } }) });
-    await kovo.http('principal_a', { method: 'GET', url: '/workspaces' });
-    await kovo.http('principal_a', { method: 'GET', url: '/workspaces' });
-    kovo.bind({ attackerBaseline: await kovo.http('principal_b', { method: 'GET', url: '/workspaces' }) });
-    await kovo.http('anonymous', { method: 'GET', url: '/workspaces/' + v });
-    await kovo.diff({ probe: () => kovo.http('principal_b', { method: 'GET', url: '/workspaces/' + v }) });
+    await kovo.setup(() => kovo.user('principal_a').fetch('/workspaces', { method: 'POST', form: { slug: v } }));
+    await kovo.user('principal_a').fetch('/workspaces');
+    await kovo.user('principal_a').fetch('/workspaces');
+    kovo.bind({ attackerBaseline: await kovo.user('principal_b').fetch('/workspaces') });
+    await kovo.users.anon.fetch('/workspaces/' + v);
+    await kovo.probe(() => kovo.user('principal_b').fetch('/workspaces/' + v));
   `
   for (const format of ['slug', 'uuid'])
     it(`${format}: vulnerable confirms, clean rejects (0 FP)`, async t => {

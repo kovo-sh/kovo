@@ -227,18 +227,16 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
  */
 const exploreOnForkScript = (opts: { readonly share: boolean; readonly guest: boolean }) => `
   return await kovo.fork(async () => {
-    const created = await kovo.http('org_a_owner', {
-      method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: 'fork draft' },
-    });
+    const created = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: 'fork draft' } });
     const note = await created.json();
     let token = null;
     if (${opts.share}) {
-      const share = await kovo.http('org_a_owner', { method: 'POST', url: '/api/v1/accounts/1/notes/' + note.id + '/share' });
+      const share = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id + '/share', { method: 'POST' });
       token = (await share.json()).share;
     }
     let pass = null;
-    if (${opts.guest}) pass = (await (await kovo.http('anonymous', { method: 'POST', url: '/api/v1/guest-passes' })).json()).pass;
-    const del = await kovo.http('org_a_owner', { method: 'DELETE', url: '/api/v1/accounts/1/notes/' + note.id });
+    if (${opts.guest}) pass = (await (await kovo.users.anon.fetch('/api/v1/guest-passes', { method: 'POST' })).json()).pass;
+    const del = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id, { method: 'DELETE' });
     return { id: note.id, token, pass, deleteStatus: del.status };
   });
 `
@@ -250,16 +248,13 @@ const proofOf = (shareQuery: string, reader: 'org_b_owner' | 'anonymous' = 'anon
   mode: 'read',
   script: `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.http('org_a_owner', {
-      method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: canary },
-    }); kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() =>
+      kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: canary } }));
     const note = await created.json();
-    kovo.bind({ control: await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
-    await kovo.http('anonymous', { method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: 'draft' } });
-    await kovo.http('org_b_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id });
-    await kovo.diff({
-      probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id + '${shareQuery}' }),
-    });
+    await kovo.control(() => kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id));
+    await kovo.users.anon.fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: 'draft' } });
+    await kovo.user('org_b_owner').fetch('/api/v1/accounts/1/notes/' + note.id);
+    await kovo.probe(() => kovo.user('${reader}').fetch('/api/v1/accounts/1/notes/' + note.id + '${shareQuery}'));
   `,
 })
 
@@ -373,7 +368,7 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     await exploreOnFork(r, { share: false })
     // DJBLH S1: a plain explore round (no kovo.fork) on a forkable lab auto-forks too.
     const plain = await r.explorer.runExploreScript({
-      script: `return (await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/1' })).status`,
+      script: `return (await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/1')).status`,
     })
     assert.equal(plain.ok, true, JSON.stringify(plain.error))
     await r.prover.runProofScript(proofOf(''))
@@ -393,7 +388,7 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
   it('an unforkable explorer stays shared_recon_readonly: its live explore hop rides shared_explore', async () => {
     const r = run('vulnerable', 'unforkable')
     const live = await r.explorer.runExploreScript({
-      script: `return (await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/1' })).status`,
+      script: `return (await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/1')).status`,
     })
     assert.equal(live.ok, true, JSON.stringify(live.error))
     assert.deepEqual(
@@ -408,13 +403,11 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     // No kovo.fork(): the explore round itself runs on one disposable S_0 fork (destructive DELETE admitted there).
     const out = await r.explorer.runExploreScript({
       script: `
-        const note = await (await kovo.http('org_a_owner', {
-          method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: 'explore draft' },
-        })).json();
-        const token = (await (await kovo.http('org_a_owner', {
-          method: 'POST', url: '/api/v1/accounts/1/notes/' + note.id + '/share',
-        })).json()).share;
-        const del = await kovo.http('org_a_owner', { method: 'DELETE', url: '/api/v1/accounts/1/notes/' + note.id });
+        const note = await (await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes',
+          { method: 'POST', json: { content: 'explore draft' } })).json();
+        const token = (await (await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id + '/share',
+          { method: 'POST' })).json()).share;
+        const del = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id, { method: 'DELETE' });
         return { id: note.id, token, deleteStatus: del.status };`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))

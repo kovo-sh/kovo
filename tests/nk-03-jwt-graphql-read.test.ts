@@ -61,15 +61,12 @@ after(async () => {
 })
 
 const SCRIPT = `
-const send = (who, headers = {}) => kovo.http(who, kovo.args.path, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json', ...headers },
-  body: JSON.stringify(kovo.args.body),
-})
+const send = (who, headers = {}) => kovo.user(who).fetch(kovo.args.path,
+  { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(kovo.args.body) })
 kovo.bind({ baseline: await send('member') })
-kovo.bind({ control: await send('anonymous', { 'x-auth-token': 'junk' }) })
+await kovo.control(() => send('anonymous', { 'x-auth-token': 'junk' }))
 kovo.bind({ unauthControl: await send('anonymous') })
-await kovo.diff({ probe: () => send('anonymous', { 'x-auth-token': kovo.args.forged }) })
+await kovo.probe(() => send('anonymous', { 'x-auth-token': kovo.args.forged }))
 `
 const prove = (path: string, body: object): Promise<ProofScriptOutcome> =>
   rt!.kernel.runProofScript({

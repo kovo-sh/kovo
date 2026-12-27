@@ -20,9 +20,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import {
   applyProveBindCall,
-  effectiveProveArgs,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { effectiveProveArgs } from '../src/server/verify/coding-prove/prove-round-params.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 

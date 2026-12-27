@@ -68,8 +68,8 @@ describe('E5: host mints and receipt records reach production consumers', () => 
         mode: 'ssti',
         script: `
             const m = kovo.mint('mathChallenge')
-            await kovo.http('anonymous', '${path}?v=' + encodeURIComponent(m.benign))
-            await kovo.http('anonymous', '${path}?v=' + encodeURIComponent(m.expr))
+            await kovo.users.anon.fetch('${path}?v=' + encodeURIComponent(m.benign))
+            await kovo.users.anon.fetch('${path}?v=' + encodeURIComponent(m.expr))
           `,
       })
     const confirmed = await prove('/eval')

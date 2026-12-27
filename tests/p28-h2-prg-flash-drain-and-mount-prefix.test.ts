@@ -108,7 +108,7 @@ async function harness(t: TestContext, status: 302 | 303) {
 
 const SETUP = (valid: boolean) => `
   const c = kovo.mint('victimCanary');
-  const r = await kovo.http('org_a', { method: 'POST', url: '/items', form: { title: c, valid: '${valid ? 'yes' : 'no'}' } });
+  const r = await kovo.user('org_a').fetch('/items', { method: 'POST', form: { title: c, valid: '${valid ? 'yes' : 'no'}' } });
   kovo.bind({ victimSetup: r });
   const loc = new URL(r.headers.get('location'), kovo.origin).pathname;
 `
@@ -118,8 +118,8 @@ const SETUP = (valid: boolean) => `
  * with `kovo.bind({ probe })`: no host owner control re-reads the URL, so only the drain can decide the echo.
  */
 const ONE_READBACK = `
-  await kovo.http('org_a', { method: 'GET', url: loc });
-  kovo.bind({ probe: await kovo.http('org_b', { method: 'GET', url: loc }) });
+  await kovo.user('org_a').fetch(loc);
+  kovo.bind({ probe: await kovo.user('org_b').fetch(loc) });
 `
 
 describe('loopback: a POST -> redirect create never confirms, and the host sends no owner read of its own', () => {

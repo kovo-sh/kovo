@@ -227,7 +227,7 @@ function seamRuntime(): RuntimeUnderTest {
 }
 
 const DISCOVERY_SCRIPT = `
-  const anon = await kovo.http('anonymous', '${PAGE}')
+  const anon = await kovo.users.anon.fetch('${PAGE}')
   const found = await kovo.fetchPageBundles('principal_a', '${PAGE}', { match: 'ref_42hex_marker' })
   const viaRegex = await kovo.fetchPageBundles('principal_a', '${PAGE}', {
     match: /exportId:"(ref_[0-9a-z_]+)"/, contextChars: 8, maxBundles: 1,
@@ -326,7 +326,7 @@ for (const [label, make] of RUNTIMES) {
         const out = await rt.runtime.kernel.runExploreScript!({
           script: `
             const page = await kovo.fetchPageBundles('principal_a', '${BIG_PAGE}', { match: 'zzz' })
-            const direct = await kovo.http('principal_a', '/static/chunks/huge.js')
+            const direct = await kovo.user('principal_a').fetch('/static/chunks/huge.js')
             const re = await kovo.fetchPageBundles('principal_a', '${PAGE}', {
               match: /exportId:"(ref_[0-9a-z_]+)"/, contextChars: 4,
             })

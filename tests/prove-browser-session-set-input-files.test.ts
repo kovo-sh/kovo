@@ -199,7 +199,7 @@ describe('kovo.browser.session setInputFiles step (C107 W1)', () => {
       oracle: 'xss_stored',
       script: `
           const n = kovo.mint('browserExecNonce')
-          const w = await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
+          const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
           if (w.status !== 201) throw new Error('fixture: the writer POST must be stored')
           ${selfUploaded()}`,
     })
@@ -216,7 +216,7 @@ describe('kovo.browser.session setInputFiles step (C107 W1)', () => {
       script: `
         const n = kovo.mint('browserExecNonce')
         await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })
-        const id = (await (await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
+        const id = (await (await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
         await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })`,
     })
     assert.equal(out.confirmed, true, JSON.stringify(out))

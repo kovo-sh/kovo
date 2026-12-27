@@ -46,9 +46,9 @@ const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 const send = (v: string, role: 'control' | 'probe'): string => {
-  const call = `kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: ${v} } })`
+  const call = `kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: ${v} } })`
   return role === 'probe'
-    ? `await kovo.diff({ probe: () => ${call} })`
+    ? `await kovo.probe(() => ${call})`
     : `kovo.bind({ control: await ${call} })`
 }
 const script = (directs: number): string =>

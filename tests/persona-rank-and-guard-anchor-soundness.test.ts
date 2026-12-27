@@ -169,13 +169,12 @@ describe('intra_tenant_rbac never binds a premise without a wire witness (loopba
 
   const script = (path: string, method = 'PATCH') => `
     const m = kovo.mint('mutationCanary');
-    afterEach(async () => { await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }); });
-    await kovo.http('admin_a', { method: 'GET', url: '/api/admin/audit' });
-    await kovo.http('member_a', { method: 'GET', url: '/api/admin/audit' });
-    kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }) });
-    kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '${path}' }) });
-    await kovo.diff({ probe: () => kovo.http('member_a', { method: '${method}', url: '${path}', json: { title: m } }) });
-    kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '${path}' }) });
+    afterEach(async () => { await kovo.user('admin_a').fetch('${path}', { method: 'PATCH', json: { title: 'seed' } }); });
+    await kovo.user('admin_a').fetch('/api/admin/audit');
+    await kovo.user('member_a').fetch('/api/admin/audit');
+    kovo.bind({ privilegedControl: await kovo.user('admin_a').fetch('${path}', { method: 'PATCH', json: { title: 'seed' } }) });
+    await kovo.probe(() => kovo.user('member_a').fetch('${path}', { method: '${method}', json: { title: m } }),
+      { observe: () => kovo.user('admin_a').fetch('${path}') });
   `
 
   it('a named anchor falls through to the missing wire premise on the vulnerable twin (0 FP)', async () => {

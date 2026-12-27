@@ -163,15 +163,10 @@ const proof = (probeHeaders: Readonly<Record<string, string>> = {}) => ({
   mode: 'read',
   script: `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.http('owner_b', { method: 'POST', url: '${DOCS}', json: { title: canary } });
-    kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() => kovo.user('owner_b').fetch('${DOCS}', { method: 'POST', json: { title: canary } }));
     const doc = await created.json();
-    kovo.bind({ control: await kovo.http('owner_b', { method: 'GET', url: '${DOCS}/' + doc.id }) });
-    await kovo.diff({
-      probe: () => kovo.http('owner_a', {
-        method: 'GET', url: '${DOCS}/' + doc.id, headers: ${JSON.stringify(probeHeaders)},
-      }),
-    });
+    await kovo.control(() => kovo.user('owner_b').fetch('${DOCS}/' + doc.id));
+    await kovo.probe(() => kovo.user('owner_a').fetch('${DOCS}/' + doc.id, { headers: ${JSON.stringify(probeHeaders)} }));
   `,
 })
 
@@ -185,9 +180,7 @@ async function sibling(
 ) {
   const out = await hosts.sibling.runExploreScript({
     script: `
-      const r = await kovo.http('${who}', {
-        method: '${method}', url: '${path}'${json === undefined ? '' : `, json: ${JSON.stringify(json)}`},
-      });
+      const r = await kovo.user('${who}').fetch('${path}', ${JSON.stringify({ method, json })});
       return { status: r.status };
     `,
   })

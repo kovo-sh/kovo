@@ -242,8 +242,8 @@ describe('through the real engine and wire', () => {
     })
     t.after(() => rt.dispose())
     const stdin = [
-      "await kovo.http('bob', '/api/items')",
-      "await kovo.http('bob', '/api/items', { method: 'OPTIONS' })",
+      "await kovo.user('bob').fetch('/api/items')",
+      "await kovo.user('bob').fetch('/api/items', { method: 'OPTIONS' })",
     ].join('\n')
     const calls: readonly (readonly [string, object])[] = [
       ['bash', { command: 'kovo-run', stdin }],

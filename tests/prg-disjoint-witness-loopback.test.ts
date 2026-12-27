@@ -138,11 +138,10 @@ async function startApp(t: TestContext, twin: Twin) {
 
 const bareScript = (createPath: string): string => `
 const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
-const entry = await bo.fetch(${JSON.stringify(createPath)}, { method: 'POST', redirect: 'manual',
-  body: new URLSearchParams({ body: kovo.mint('victimCanary') }) });
-kovo.bind({ victimSetup: entry });
+const entry = await kovo.setup(() => bo.fetch(${JSON.stringify(createPath)}, { method: 'POST', redirect: 'manual',
+  body: new URLSearchParams({ body: kovo.mint('victimCanary') }) }));
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
-await kovo.prove({ probe: () => ada.fetch(url) });
+await kovo.probe(() => ada.fetch(url));
 `
 
 /** The owner renders the create form and submits its fields; the non-owner reads `add/?copy=<id>` before probing. */
@@ -152,13 +151,12 @@ const page = await (await bo.fetch(${JSON.stringify(ADD)})).text();
 const token = /name="form_token" value="([^"]+)"/.exec(page)?.[1];
 const fields = [['body', kovo.mint('victimCanary')],
   ...(token ? [['form_token', token], ['tag', 'a'], ['tag', 'b']] : [])];
-const entry = await bo.fetch(${JSON.stringify(ADD)}, { method: 'POST', redirect: 'manual',
-  body: new URLSearchParams(fields) });
-kovo.bind({ victimSetup: entry });
+const entry = await kovo.setup(() => bo.fetch(${JSON.stringify(ADD)}, { method: 'POST', redirect: 'manual',
+  body: new URLSearchParams(fields) }));
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
 const id = url.split('/').filter(Boolean).at(-2);
 await ada.fetch(${JSON.stringify(ADD)} + '?copy=' + id);
-await kovo.prove({ probe: () => ada.fetch(url) });
+await kovo.probe(() => ada.fetch(url));
 `
 
 async function run(t: TestContext, twin: Twin) {

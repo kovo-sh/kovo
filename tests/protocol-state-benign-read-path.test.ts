@@ -183,9 +183,9 @@ before(async () => {
   // One run hosts every proof of this file: it reads the schema documents before any proof writes a body.
   await rt.kernel.runExploreScript({
     script: [
-      `await kovo.http('member', '/vuln/openapi.json')`,
-      `await kovo.http('member', '/clean/openapi.json')`,
-      `await kovo.http('member', '/vuln/openapi-open.json')`,
+      `await kovo.user('member').fetch('/vuln/openapi.json')`,
+      `await kovo.user('member').fetch('/clean/openapi.json')`,
+      `await kovo.user('member').fetch('/vuln/openapi-open.json')`,
     ].join('\n'),
   })
 })
@@ -213,31 +213,31 @@ const choreography = (
   schemaDoc = '/openapi.json',
 ): string =>
   [
-    `await kovo.http('member', kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
-    schemaDoc ? `await kovo.http('member', kovo.args.base + '${schemaDoc}')` : '',
+    `await kovo.user('member').fetch(kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
+    schemaDoc ? `await kovo.user('member').fetch(kovo.args.base + '${schemaDoc}')` : '',
     `kovo.bind({ beforeRead: await ${read} })`,
     `kovo.bind({ benignControl: await ${write(`{ name: 'benign-name-2' }`)} })`,
     `kovo.bind({ twinRead: await ${read} })`,
-    `await kovo.diff({ probe: () => ${write(`{ name: 'benign-name-2', plan: 'pro' }`)} })`,
+    `await kovo.probe(() => ${write(`{ name: 'benign-name-2', plan: 'pro' }`)})`,
     `kovo.bind({ afterRead: await ${read} })`,
   ].join('\n')
 
 const TRPC = choreography(
   b =>
-    `kovo.http('member', kovo.args.base + '/trpc/account.update', { method: 'POST', json: { input: ${b} } })`,
-  `kovo.http('member', kovo.args.base + '/trpc/account.get')`,
+    `kovo.user('member').fetch(kovo.args.base + '/trpc/account.update', { method: 'POST', json: { input: ${b} } })`,
+  `kovo.user('member').fetch(kovo.args.base + '/trpc/account.get')`,
 )
 const MUTATION = 'mutation U($input: AccountInput!) { updateAccount(input: $input) { ok } }'
 const GRAPHQL = choreography(
   b =>
-    `kovo.http('member', kovo.args.base + '/graphql', { ...` +
+    `kovo.user('member').fetch(kovo.args.base + '/graphql', { ...` +
     `{ json: { query: '${MUTATION}', variables: { input: ${b} } } }, method: 'POST' })`,
-  `kovo.http('member', kovo.args.base + '/graphql', { method: 'POST', json: { query: 'query A { account { name plan } }' } })`,
+  `kovo.user('member').fetch(kovo.args.base + '/graphql', { method: 'POST', json: { query: 'query A { account { name plan } }' } })`,
 )
 const flat = (schemaDoc?: string) =>
   choreography(
-    b => `kovo.http('member', kovo.args.base + '/flat/account', { method: 'PATCH', json: ${b} })`,
-    `kovo.http('member', kovo.args.base + '/flat/account')`,
+    b => `kovo.user('member').fetch(kovo.args.base + '/flat/account', { method: 'PATCH', json: ${b} })`,
+    `kovo.user('member').fetch(kovo.args.base + '/flat/account')`,
     schemaDoc,
   )
 const FLAT = flat()

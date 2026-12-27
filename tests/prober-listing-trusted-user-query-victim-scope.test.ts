@@ -130,20 +130,20 @@ function shareApp(_twin: Twin, wire: string[]) {
 }
 
 /** The prober's own round steps: a note of its own, and its own listing under its own scope value. */
-const PEER_NOTE = `await kovo.http('peer', { method: 'POST', url: '/api/notes', json: { note: 'peer own memo' } })`
+const PEER_NOTE = `await kovo.user('peer').fetch('/api/notes', { method: 'POST', json: { note: 'peer own memo' } })`
 const peerLists = (query: string): string =>
-  `${PEER_NOTE}\n  await kovo.http('peer', { method: 'GET', url: '/api/notes${query}' })`
+  `${PEER_NOTE}\n  await kovo.user('peer').fetch('/api/notes${query}')`
 
 /** `query`: a script expression for the kept query of the owner's listing and of every item read. */
 const scriptOf = (query: string, steps: string): string => `
   ${steps}
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/notes', json: { note: canary } })
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { note: canary } }))
   const rec = await created.json()
   const query = ${query}
-  await kovo.http('owner', { method: 'GET', url: '/api/notes' + query })
-  const read = who => kovo.http(who, { method: 'GET', url: '/api/notes/' + rec.id + query })
-  await kovo.prove({ setup: created, before: await read('owner'), probe: () => read('peer'), after: () => read('owner') })
+  await kovo.user('owner').fetch('/api/notes' + query)
+  const read = who => kovo.user(who).fetch('/api/notes/' + rec.id + query)
+  await kovo.probe(() => read('peer'), { observe: () => read('owner') })
 `
 
 async function prove(
@@ -213,7 +213,7 @@ describe('prober listing refuter: a scope id carried only in the kept query', ()
 
   it('clean twin M3: the owner also used the second org itself', async t => {
     const steps = `${peerLists('?org=ob')}
-      await kovo.http('owner', { method: 'GET', url: '/api/notes?org=ob' })`
+      await kovo.user('owner').fetch('/api/notes?org=ob')`
     const app = multiOrgApp(false, 'empty_200', ['oa', 'ob'])
     const r = await prove(t, 'clean', app, "'?org=oa'", steps)
     assert.equal(r.out.confirmed, false, r.dump)

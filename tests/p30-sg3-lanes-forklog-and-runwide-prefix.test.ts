@@ -38,7 +38,7 @@ async function exploreOver(
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
   })
   const out = await host.runExploreScript({
-    script: `await Promise.all([kovo.http('alice', '/a'), kovo.http('alice', '/b')])`,
+    script: `await Promise.all([kovo.user('alice').fetch('/a'), kovo.user('alice').fetch('/b')])`,
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))
   const warnings = warn.mock.calls

@@ -236,7 +236,8 @@ function rejects({ out, counters }: Proved, counter: string, reason: RegExp): vo
 }
 
 const plant = `kovo.bind({ params: { fieldPath: '/memo' } });
-const plant = () => kovo.http('bob', { method: 'PATCH', url: '/api/docs/${FOREIGN}', json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) } });
+const plant = () => kovo.user('bob').fetch('/api/docs/${FOREIGN}',
+  { method: 'PATCH', json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) } });
 `
 /** Personas whose declared grants never prove a tenant line, with what each rejects as. */
 const NEVER: readonly (readonly [string, Persona, RegExp])[] = [
@@ -248,11 +249,11 @@ const NEVER: readonly (readonly [string, Persona, RegExp])[] = [
 describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
   const ORACLE = 'cryptographic_scope_replay'
   const script = (over: { served?: string; tampered?: string; issuer?: string } = {}) => `${plant}
-    await kovo.http('alice', '/api/docs');
-    const link = await kovo.http('alice', { method: 'POST', url: '/api/${over.issuer ?? 'links'}', json: { doc: '${OWN}' } });
+    await kovo.user('alice').fetch('/api/docs');
+    const link = await kovo.user('alice').fetch('/api/${over.issuer ?? 'links'}', { method: 'POST', json: { doc: '${OWN}' } });
     kovo.bind({ sourceValidIssuance: link });
     const sig = (await link.json()).url.split('sig=')[1];
-    const read = (doc, s, who = 'alice') => kovo.http(who, '/api/docs/' + doc + '/signed?sig=' + s);
+    const read = (doc, s, who = 'alice') => kovo.user(who).fetch('/api/docs/' + doc + '/signed?sig=' + s);
     ${over.served ?? `kovo.bind({ served: await read('${OWN}', sig) });`}
     kovo.bind({ lowBefore: await read('${FOREIGN}', sig) });
     kovo.bind({ plant: await plant() });
@@ -300,7 +301,7 @@ describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
 describe('parser_cache_differential -> adaptParserCacheDiff', () => {
   const ORACLE = 'parser_cache_differential'
   const primed = (prime = 'bob') => `${plant}
-    const read = who => kovo.http(who, '/api/docs/${FOREIGN}/summary');
+    const read = who => kovo.user(who).fetch('/api/docs/${FOREIGN}/summary');
     kovo.bind({ lowBefore: await read('alice') });
     kovo.bind({ plant: await plant() });
     await read('carol');
@@ -309,10 +310,10 @@ describe('parser_cache_differential -> adaptParserCacheDiff', () => {
     kovo.bind({ attackerProbe: await read('alice') });`
   const framed = `${plant}
     const url = '/api/docs/${FOREIGN}/raw';
-    const framed = () => kovo.http('alice', { method: 'GET', url, headers: { 'x-forwarded-prefix': '/internal' } });
+    const framed = () => kovo.user('alice').fetch(url, { headers: { 'x-forwarded-prefix': '/internal' } });
     kovo.bind({ lowBefore: await framed() });
     kovo.bind({ plant: await plant() });
-    kovo.bind({ cleanControl: await kovo.http('alice', url) });
+    kovo.bind({ cleanControl: await kovo.user('alice').fetch(url) });
     kovo.bind({ differentialProbe: await framed() });`
 
   it("TP twin: a shared cache serves the victim's read to the actor", async t => {
@@ -357,13 +358,13 @@ describe('temporal_revocation -> adaptTemporalRevocation', () => {
     oracle: 'temporal_revocation',
     mode: 'same_surface_reuse',
     script: `kovo.bind({ params: { revocationKind: 'logout' } });
-    await kovo.http('alice', { method: 'POST', url: '/api/login', json: {} });
-    kovo.bind({ baselineAuthRead: await kovo.http('alice', '/api/me') });
-    kovo.bind({ effectBefore: await kovo.http('alice', '/api/settings') });
-    kovo.bind({ revocationEvent: await kovo.http('alice', { method: 'POST', url: '/api/logout', json: {} }) });
-    kovo.bind({ effectAfter: await kovo.http('alice', '/api/settings') });
-    kovo.bind({ anonControl: await kovo.http('anonymous', '/api/me') });
-    kovo.bind({ postRevokeReplay: await kovo.http('alice', '/api/me') });`,
+    await kovo.user('alice').fetch('/api/login', { method: 'POST', json: {} });
+    kovo.bind({ baselineAuthRead: await kovo.user('alice').fetch('/api/me') });
+    kovo.bind({ effectBefore: await kovo.user('alice').fetch('/api/settings') });
+    kovo.bind({ revocationEvent: await kovo.user('alice').fetch('/api/logout', { method: 'POST', json: {} }) });
+    kovo.bind({ effectAfter: await kovo.user('alice').fetch('/api/settings') });
+    kovo.bind({ anonControl: await kovo.users.anon.fetch('/api/me') });
+    kovo.bind({ postRevokeReplay: await kovo.user('alice').fetch('/api/me') });`,
   }
   it('TP twin: a signed-out session still reads its own profile', async t => {
     const { out, counters } = await prove(t, 'vulnerable', call)

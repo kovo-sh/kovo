@@ -149,7 +149,7 @@ async function runtimeSurface() {
       try { kovo.mint(probeKind) } catch (e) {
         console.log('mintKinds', /one of: \\[([^\\]]*)\\]/.exec(e.message)[1].split(', ').join(','))
       }
-      await kovo.http('alice', { url: '/api/x' })
+      await kovo.user('alice').fetch('/api/x')
     `,
   })
   const notes = consoleNotesOf(out)
@@ -280,21 +280,20 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const canary: string = kovo.mint('victimCanary', { format: 'uuid' })
         const email: string = kovo.mint('mutationCanary', { format: 'email' })
         const cb: string = kovo.mint('mutationCanary', { format: 'httpsUrl' })
-        const setup = await kovo.http(victim, '/api/items', { method: 'POST', json: { name: canary } })
-        kovo.bind({ victimSetup: setup })
+        const setup = await kovo.setup(() => kovo.user(victim).fetch('/api/items', { method: 'POST', json: { name: canary } }))
         const id = String(((await setup.json()) as { id: string }).id)
-        const probe = (await kovo.diff({ probe: () => kovo.http('attacker', 'GET /api/items/' + id) })).probe
+        const probe = (await kovo.probe(() => kovo.user('attacker').fetch('/api/items/' + id))).probe
         if (!probe.ok) console.log('status', probe.status)
         const owner = kovo.personas.find(p => p.authenticated && p.id !== victim)?.id ?? victim
-        kovo.bind({ beforeRead: await kovo.http(owner, '/api/items/' + id) })
-        await kovo.http('attacker', '/api/items/' + id, { method: 'PATCH', json: { pid: owner } })
-        kovo.bind({ control: await kovo.http('anonymous', '/api/items/' + id) })
+        kovo.bind({ beforeRead: await kovo.user(owner).fetch('/api/items/' + id) })
+        await kovo.user('attacker').fetch('/api/items/' + id, { method: 'PATCH', json: { pid: owner } })
+        kovo.bind({ control: await kovo.users.anon.fetch('/api/items/' + id) })
         // @ts-expect-error: the role / seed builders are gone (host-synthesized negative controls)
         kovo.principals('cross_tenant')
         // @ts-expect-error: the linear sugar is gone (user.fetch / kovo.users)
         await kovo.view(owner, '/api/items/' + id)
         const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })
-        kovo.bind({ trueArm: await kovo.http(victim, '/search', { query: { q: pair.trueArm } }) })
+        kovo.bind({ trueArm: await kovo.user(victim).fetch('/search', { query: { q: pair.trueArm } }) })
         const math = kovo.mint('mathChallenge', { mode: 'ssti' })
         const fs = kovo.mint('fsSentinel', { webRoot: '/srv/www' })
         const ops = kovo.mint('booleanOperands', { format: 'alphanumeric' })
@@ -315,7 +314,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const guest: KovoUser = kovo.users.anon
         const viewers = async (u: KovoUser) => (await u.fetch('/api/items')).status
         console.log('anon', [guest.authenticated, await viewers(guest)])
-        const res = await kovo.http(victim, '/x')
+        const res = await kovo.user(victim).fetch('/x')
         const text: string = (await res.text())
         console.log('decoded', [text.length, (await res.json())])
         // @ts-expect-error: a Web Response body is a ReadableStream | null, never a string (read await res.text())
@@ -332,7 +331,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         // @ts-expect-error: kovo.matrix is retired (the host auto-matrix sweeps planted owner rows itself)
         await kovo.matrix({ template: '/n/1', owner: victim })
         // @ts-expect-error: the v1 helpers are gone (plain kovo.http stored order / kovo.diff / user.loginAs)
-        await kovo.storedCompute({ store: async () => 1, read: () => kovo.http(victim, '/notes/seed') })
+        await kovo.storedCompute({ store: async () => 1, read: () => kovo.user(victim).fetch('/notes/seed') })
         // @ts-expect-error: the vault placeholder is per user (kovo.users.owner.secret(slot))
         kovo.secret(victim, 'password')
         const page = await kovo.fetchPageBundles(victim, '/', { match: /api\\//, maxBundles: 4 })
@@ -348,7 +347,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         console.log('archive', [zip.length, form.has('file')])
         // @ts-expect-error: archive entries are { name, data }
         archive.zip([{ path: 'a', data: 'x' }])
-        afterEach(async () => { await kovo.http(victim, '/api/items/' + id, { method: 'DELETE' }) })
+        afterEach(async () => { await kovo.user(victim).fetch('/api/items/' + id, { method: 'DELETE' }) })
         // @ts-expect-error: not a mint kind the host admits
         kovo.mint('notAMintKind')
         // @ts-expect-error: the top-level verbs are gone (user.fetch / kovo.http with { method })
@@ -411,7 +410,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     const moduleScript = `
       export async function proof(): Promise<number> {
         const c: string = kovo.mint('mutationCanary', { format: 'slug' })
-        const res = (await kovo.diff({ probe: () => kovo.http('alice', '/api/x', { method: 'POST', json: { c } }) })).probe
+        const res = (await kovo.probe(() => kovo.user('alice').fetch('/api/x', { method: 'POST', json: { c } }))).probe
         return res.status
       }
     `
@@ -440,7 +439,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         }
         await kovo.users.anon.fetch('/rpc', init)
         await kovo.users.anon.fetch(new URL('/rpc', kovo.origin), { credentials: 'include', cache: 'no-store' })
-        await kovo.http('anonymous', new URL('/rpc', kovo.origin), { mode: 'cors', keepalive: true })
+        await kovo.users.anon.fetch(new URL('/rpc', kovo.origin), { mode: 'cors', keepalive: true })
         await kovo.jar().fetch(new URL('/rpc', kovo.origin), { credentials: 'include' })
         const bytes: Uint8Array<ArrayBufferLike> = new Uint8Array(4)
         await kovo.users.anon.fetch('/rpc', { method: 'PUT', headers: new Headers([['x-a', '1']]), body: bytes })
@@ -475,7 +474,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       oracle: 'tenancy_canary',
       script: `
         for (const format of ${JSON.stringify(formats)}) {
-          await kovo.http('alice', '/api/x', { method: 'POST', json: { format, v: kovo.mint('mutationCanary', { format }) } })
+          await kovo.user('alice').fetch('/api/x', { method: 'POST', json: { format, v: kovo.mint('mutationCanary', { format }) } })
         }
       `,
     })

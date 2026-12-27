@@ -124,8 +124,7 @@ const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
 const create = body => bo.fetch(${JSON.stringify(createPath(twin))}, { method: 'POST', redirect: 'manual',
   body: new URLSearchParams({ body }) });
 const c = kovo.mint('victimCanary');
-const entry = await create(c);
-kovo.bind({ victimSetup: entry });
+const entry = await kovo.setup(() => create(c));
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
 ${
   witness !== 'none'
@@ -134,7 +133,7 @@ const url2 = new URL(second.headers.get('location'), kovo.origin).pathname;
 for (const u of [url2, url2, url, url]) await bo.fetch(u);`
     : ''
 }
-await kovo.prove({ probe: () => ada.fetch(url) });
+await kovo.probe(() => ada.fetch(url));
 `
 
 async function run(

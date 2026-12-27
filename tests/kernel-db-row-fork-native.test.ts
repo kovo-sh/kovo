@@ -215,16 +215,13 @@ async function proveTwice(t: TestContext, check: Check, first: string, second: s
 const RECORD = `/api/records/${PLANTED.pk}`
 /** bob edits his own record; nothing is probed. */
 const OWNER_WRITE = `
-  await kovo.http('bob', { method: 'PATCH', url: '${RECORD}', json: { status: 150 } });`
+  await kovo.user('bob').fetch('${RECORD}', { method: 'PATCH', json: { status: 150 } });`
 const FOREIGN_WRITE = (query = '', headers: Readonly<Record<string, string>> = {}) => `
-  await kovo.diff({
-    probe: () => kovo.http('alice', {
-      method: 'PATCH', url: '${RECORD}${query}', headers: ${JSON.stringify(headers)}, json: { status: 200 },
-    }),
-  });`
+  await kovo.probe(() =>
+    kovo.user('alice').fetch('${RECORD}${query}', { method: 'PATCH', headers: ${JSON.stringify(headers)}, json: { status: 200 } }));`
 /** bob mints alice's stateless share link; the app keeps no record of it. */
 const MINT_SHARE = `
-  await kovo.http('bob', { method: 'POST', url: '${RECORD}/share', json: { with: 'alice' } });`
+  await kovo.user('bob').fetch('${RECORD}/share', { method: 'POST', json: { with: 'alice' } });`
 const SHARE = shareOf(PLANTED.pk, 'alice')
 
 describe('a DB bracket on a fork is judged beside that fork alone', () => {
@@ -274,7 +271,7 @@ describe('a DB bracket on a fork is judged beside that fork alone', () => {
   })
 
   test('TP twin: a write with a script credential confirms beside an owner read on another fork', async t => {
-    const read = `await kovo.http('bob', '${RECORD}');`
+    const read = `await kovo.user('bob').fetch('${RECORD}');`
     const write = FOREIGN_WRITE('', { 'x-access-token': 'an-unrelated-key-7d10c2' })
     const r = await proveTwice(t, 'legacy_skip', read, write)
     assert.equal(r.out.confirmed, true, r.dump)

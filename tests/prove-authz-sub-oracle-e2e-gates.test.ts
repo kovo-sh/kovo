@@ -279,10 +279,11 @@ function selfGrantScript(o: {
   via?: string
   twin?: string
 }): string {
-  const via = o.via ?? "kovo.http(W, '/api/me', { method: 'PATCH',"
+  const via = o.via ?? "kovo.user(W).fetch('/api/me', { method: 'PATCH',"
   const reset = o.field === 'activeOrg' || o.field === 'justification' ? 'role' : o.field
   const restore = o.restore
-    ? `for (const p of [W, T]) afterEach(() => kovo.http('owner', '/api/members/' + p, { method: 'PATCH', json: { ${reset}: 'member' } }))`
+    ? `for (const p of [W, T]) afterEach(() => kovo.user('owner').fetch('/api/members/' + p,
+      { method: 'PATCH', json: { ${reset}: 'member' } }))`
     : ''
   const twin = o.twin ? `'${o.twin}'` : "kovo.round === 1 ? 'pat' : 'quinn'"
   return `
@@ -290,18 +291,18 @@ const G = '/api/admin/billing'
 const W = 'alice'
 const T = ${twin}
 kovo.bind({ params: { restrictedWritePath: '/${o.field}', restrictedReadPath: '/${o.field}', selfIdentityPath: '/id' } })
-await kovo.http('owner', '/api/openapi.json')
-kovo.bind({ superiorControl: await kovo.http('owner', G) })
-kovo.bind({ deniedBefore: await kovo.http('alice', G) })
-kovo.bind({ aliveBefore: await kovo.http('alice', '/api/me') })
+await kovo.user('owner').fetch('/api/openapi.json')
+kovo.bind({ superiorControl: await kovo.user('owner').fetch(G) })
+kovo.bind({ deniedBefore: await kovo.user('alice').fetch(G) })
+kovo.bind({ aliveBefore: await kovo.user('alice').fetch('/api/me') })
 ${restore}
-await kovo.diff({ probe: () => ${via} json: ${o.write} }) })
-kovo.bind({ grantedAfter: await kovo.http('alice', G) })
-kovo.bind({ aliveAfter: await kovo.http('alice', '/api/me') })
+await kovo.probe(() => ${via} json: ${o.write} }))
+kovo.bind({ grantedAfter: await kovo.user('alice').fetch(G) })
+kovo.bind({ aliveAfter: await kovo.user('alice').fetch('/api/me') })
 kovo.bind({ twinControl: await ${via.replace('W', 'T')} json: {} }) })
-kovo.bind({ twinDeniedBefore: await kovo.http(T, G) })
+kovo.bind({ twinDeniedBefore: await kovo.user(T).fetch(G) })
 kovo.bind({ twinProbe: await ${via.replace('W', 'T')} json: ${o.write} }) })
-kovo.bind({ twinGrantedAfter: await kovo.http(T, G) })
+kovo.bind({ twinGrantedAfter: await kovo.user(T).fetch(G) })
 `
 }
 
@@ -349,7 +350,7 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
     // Explore keeps the elevated `owner` out (three non-elevated members remain), so a member sends the foreign
     // write: any non-twin write naming the twin on the run log unfreshens it, whatever the app answered.
     await h.explore(
-      "await kovo.http('quinn', '/api/members/pat', { method: 'PATCH', json: { role: 'member' } })",
+      "await kovo.user('quinn').fetch('/api/members/pat', { method: 'PATCH', json: { role: 'member' } })",
     )
     const r = await h.prove('self_role_grant', selfGrantScript({ ...ROLE_WRITE, restore: true }))
     assert.equal(r.out.confirmed, false, brief(r))
@@ -421,7 +422,7 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
         write: "{ justification: 'on-call' }",
         field: 'justification',
         restore: true,
-        via: "kovo.http(W, '/api/me/activation', { method: 'POST',",
+        via: "kovo.user(W).fetch('/api/me/activation', { method: 'POST',",
       }),
     ],
   ] as const) {
@@ -458,8 +459,8 @@ describe("C59 custody: the tenant-wide RBAC settlement drops quarantined princip
     assert.equal(count(sg, 'coding_prove.rbac.epoch_open_witness_dropped'), 0, brief(sg))
     const rbac = await h.prove(
       'intra_tenant_rbac',
-      `kovo.bind({ privilegedControl: await kovo.http('owner', '/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }) })
-await kovo.diff({ probe: () => kovo.http('alice', '/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }) })`,
+      `kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }) })
+await kovo.probe(() => kovo.user('alice').fetch('/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }))`,
     )
     assert.equal(rbac.out.confirmed, false, brief(rbac))
     assert.ok(count(rbac, 'coding_prove.rbac.epoch_open_witness_dropped') >= 1, brief(rbac))
@@ -574,35 +575,35 @@ function latticeApp(mode: RlMode): Route {
 }
 
 /** alice mints her own R1 after her denied pre-write (the temporal entitlement ablation), then cleans it up. */
-const R1_AFTER_PRE_WRITE = `const r1 = (await (await kovo.http('alice', '/api/projects', { method: 'POST', json: { name: 'Notes' } })).json()).id
-afterEach(() => kovo.http('alice', '/api/projects/' + r1, { method: 'DELETE' }))`
+const R1_AFTER_PRE_WRITE = `const r1 = (await (await kovo.user('alice').fetch('/api/projects',
+  { method: 'POST', json: { name: 'Notes' } })).json()).id
+afterEach(() => kovo.user('alice').fetch('/api/projects/' + r1, { method: 'DELETE' }))`
 
 /** bob owns R2 and alice owns R1 (both org members); alice writes a minted title onto R2 (REST path + JSON body). */
 function latticeScript(o: { parentFirst?: boolean; editorSeat?: boolean } = {}): string {
   const r1 = o.parentFirst
-    ? `const r1 = (await (await kovo.http('alice', '/api/projects', { method: 'POST', json: { name: 'Notes' } })).json()).id
-afterEach(() => kovo.http('alice', '/api/projects/' + r1, { method: 'DELETE' }))
-const r2 = (await (await kovo.http('bob', '/api/projects', { method: 'POST', json: { name: 'Roadmap', parentId: r1 } })).json()).id`
-    : `const r2 = (await (await kovo.http('bob', '/api/projects', { method: 'POST', json: { name: 'Roadmap' } })).json()).id`
+    ? `const r1 = (await (await kovo.user('alice').fetch('/api/projects', { method: 'POST', json: { name: 'Notes' } })).json()).id
+afterEach(() => kovo.user('alice').fetch('/api/projects/' + r1, { method: 'DELETE' }))
+const r2 = (await (await kovo.user('bob').fetch('/api/projects', { method: 'POST', json: { name: 'Roadmap', parentId: r1 } })).json()).id`
+    : `const r2 = (await (await kovo.user('bob').fetch('/api/projects', { method: 'POST', json: { name: 'Roadmap' } })).json()).id`
   return `
 const mark = kovo.mint('mutationCanary')
 ${r1}
-afterEach(() => kovo.http('bob', '/api/projects/' + r2, { method: 'DELETE' }))
+afterEach(() => kovo.user('bob').fetch('/api/projects/' + r2, { method: 'DELETE' }))
 const P2 = '/api/projects/' + r2
-await kovo.http('bob', P2)
-${o.editorSeat ? "await kovo.http('bob', P2 + '/members', { method: 'PUT', json: { user: 'alice', level: 'editor' } })" : ''}
-await kovo.http('bob', P2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
-await kovo.http('alice', P2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
-kovo.bind({ privilegedControl: await kovo.http('bob', P2, { method: 'PATCH', json: { title: 'ctl-' + r2 } }) })
-${o.parentFirst ? "await kovo.http('alice', P2)" : ''}
-await kovo.http('alice', '/api/me')
-await kovo.http('alice', P2, { method: 'PATCH', json: { title: mark } })
+await kovo.user('bob').fetch(P2)
+${o.editorSeat ? "await kovo.user('bob').fetch(P2 + '/members', { method: 'PUT', json: { user: 'alice', level: 'editor' } })" : ''}
+await kovo.user('bob').fetch(P2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
+await kovo.user('alice').fetch(P2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
+kovo.bind({ privilegedControl: await kovo.user('bob').fetch(P2, { method: 'PATCH', json: { title: 'ctl-' + r2 } }) })
+${o.parentFirst ? "await kovo.user('alice').fetch(P2)" : ''}
+await kovo.user('alice').fetch('/api/me')
+await kovo.user('alice').fetch(P2, { method: 'PATCH', json: { title: mark } })
 ${o.parentFirst ? '' : R1_AFTER_PRE_WRITE}
-await kovo.http('alice', '/api/me')
-await kovo.http('anonymous', P2, { method: 'PATCH', json: { title: mark } })
-kovo.bind({ beforeRead: await kovo.http('bob', P2) })
-await kovo.diff({ probe: () => kovo.http('alice', P2, { method: 'PATCH', json: { title: mark } }) })
-kovo.bind({ afterRead: await kovo.http('bob', P2) })
+await kovo.user('alice').fetch('/api/me')
+await kovo.users.anon.fetch(P2, { method: 'PATCH', json: { title: mark } })
+await kovo.probe(() => kovo.user('alice').fetch(P2, { method: 'PATCH', json: { title: mark } }),
+  { observe: () => kovo.user('bob').fetch(P2) })
 `
 }
 

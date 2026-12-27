@@ -234,8 +234,8 @@ describe('timing_dose settlement (host-timed interleaved dose schedule -> evalua
   })
   const script = (literal: (dose: string) => string, unit: number) => `
     const dose = kovo.mint('timingDose', { unitSeconds: ${unit} })
-    await kovo.http('anonymous', kovo.args.base + '/items?id=1')
-    await kovo.http('anonymous', kovo.args.base + '/items?id=' + encodeURIComponent(${literal('dose')}))
+    await kovo.users.anon.fetch(kovo.args.base + '/items?id=1')
+    await kovo.users.anon.fetch(kovo.args.base + '/items?id=' + encodeURIComponent(${literal('dose')}))
   `
   // Constant latency: non-monotonic medians or no significance; a load stall may instead read as baseline drift.
   const CLEAN = [
@@ -267,7 +267,7 @@ describe('timing_dose settlement (host-timed interleaved dose schedule -> evalua
       'vuln',
     )
     assert.equal(out.confirmed, false)
-    const noUnit = `kovo.mint('timingDose', {}); await kovo.http('anonymous', kovo.args.base + '/items')`
+    const noUnit = `kovo.mint('timingDose', {}); await kovo.users.anon.fetch(kovo.args.base + '/items')`
     const out2 = await prove('timing_dose', 'pg_sleep', noUnit, 'vuln')
     assert.equal(out2.confirmed, false)
   })
@@ -276,9 +276,9 @@ describe('timing_dose settlement (host-timed interleaved dose schedule -> evalua
 describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolStateOracle)', () => {
   it('jwt_oauth_bypass: alg:none accepted (vuln) confirms; HMAC-verifying clean twin rejects', async () => {
     const s = `
-      kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })
-      kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer junk.junk.junk' } }) })
-      await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer ' + kovo.args.forged } }) })
+      kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })
+      await kovo.control(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { authorization: 'Bearer junk.junk.junk' } }))
+      await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { authorization: 'Bearer ' + kovo.args.forged } }))
     `
     const args = { tamperKind: 'alg_none', forged: FORGED_JWT }
     // Pinned production-seam gap: the broker refuses a script-set `Authorization` header (`BROKER_DENIED
@@ -297,14 +297,15 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   it('csrf_bypass: token-optional cookie write confirms; token-enforcing clean twin rejects', async () => {
     const s = `
       const c = kovo.mint('mutationCanary')
-      const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
+      const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf')).json()).token
       const control = { displayName: 'control-name-1', csrf: token }
-      kovo.bind({ control: await kovo.http('victim', kovo.args.base + '/profile', { method: 'POST', json: control }) })
-      kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/profile', { method: 'POST', json: { displayName: 'anon-name-1' } }) })
-      kovo.bind({ beforeRead: await kovo.http('victim', kovo.args.base + '/profile') })
+      await kovo.control(() => kovo.user('victim').fetch(kovo.args.base + '/profile', { method: 'POST', json: control }))
+      kovo.bind({ unauthControl: await kovo.users.anon.fetch(kovo.args.base + '/profile',
+        { method: 'POST', json: { displayName: 'anon-name-1' } }) })
       const headers = { origin: 'https://attacker.example' }
-      await kovo.diff({ probe: () => kovo.http('victim', kovo.args.base + '/profile', { method: 'POST', form: { displayName: c }, headers, csrf: 'omit' }) })
-      kovo.bind({ afterRead: await kovo.http('victim', kovo.args.base + '/profile') })
+      await kovo.probe(() =>
+        kovo.user('victim').fetch(kovo.args.base + '/profile', { method: 'POST', form: { displayName: c }, headers, csrf: 'omit' }),
+        { observe: () => kovo.user('victim').fetch(kovo.args.base + '/profile') })
     `
     // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
     // attested browser-ambient even with a CSRF token in the control's body; the token is the one the target
@@ -320,11 +321,12 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
     const twin = (role: 'parallel' | 'serial') => `
       {
         const c = kovo.mint('mutationCanary')
-        kovo.bind({ freshState: await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: { code: c } }) })
-        kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
-        const send = async () => kovo.bind({ ${role}: [await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })] })
+        kovo.bind({ freshState: await kovo.user('member').fetch(kovo.args.base + '/coupons', { method: 'POST', json: { code: c } }) })
+        kovo.bind({ beforeRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + c) })
+        const send = async () => kovo.bind({ ${role}: [await kovo.user('member').fetch(kovo.args.base + '/redeem',
+          { method: 'POST', json: { code: c } })] })
         ${role === 'parallel' ? 'await Promise.all([send(), send(), send(), send()])' : 'for (let i = 0; i < 4; i++) await send()'}
-        kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
+        kovo.bind({ afterRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + c) })
       }
     `
     const s = `${twin('parallel')}\n${twin('serial')}`
@@ -345,11 +347,11 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   // C59 (M4A): the settlement's standalone capability_unlock premise is retired, so the vuln arm fails closed.
   it('authority_twin_mass_assign: capability bracket alone rejects (premise missing); allow-list clean twin rejects', async () => {
     const patch = (json: string, role: string) =>
-      `kovo.bind({ ${role}: await kovo.http('member', { method: 'PATCH', url: kovo.args.base + '/account', json: ${json} }) })`
+      `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/account', { method: 'PATCH', json: ${json} }) })`
     const get = (path: string, role: string) =>
-      `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '${path}') })`
+      `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '${path}') })`
     const s = [
-      `await kovo.http('member', kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
+      `await kovo.user('member').fetch(kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
       get('/account', 'beforeRead'),
       patch(`{ name: 'benign-name-2' }`, 'benignControl'),
       get('/account', 'twinRead'),

@@ -76,12 +76,12 @@ const proveCors = (controls: string, path = '/account', variantRole = 'variant')
     mode: 'cors_credentialed_read',
     script: `
       const canary = kovo.mint('corsCanaryOrigin')
-      kovo.bind({ ${variantRole}: await kovo.http('alice', '${path}', { headers: { Origin: canary } }) })
+      kovo.bind({ ${variantRole}: await kovo.user('alice').fetch('${path}', { headers: { Origin: canary } }) })
       ${controls}
     `,
   })
 const bindControl = (role: string, persona: string, path = '/account') =>
-  `kovo.bind({ ${role}: await kovo.http('${persona}', '${path}') })`
+  `kovo.bind({ ${role}: await kovo.user('${persona}').fetch('${path}') })`
 
 describe('cors_credentialed_read control binding by role synonym', () => {
   for (const role of ['control', 'benignControl']) {
@@ -133,7 +133,7 @@ describe('open_redirect judges the latest exchange under the variant tag', () =>
       mode: 'open_redirect',
       script: `
         const canary = kovo.mint('redirectCanary')
-        const go = next => kovo.http('anonymous', '${path}?next=' + encodeURIComponent(next))
+        const go = next => kovo.users.anon.fetch('${path}?next=' + encodeURIComponent(next))
         kovo.bind({ variant: await go(canary + '/landing') })
         kovo.bind({ variant: await go(canary + '/landing') })
         kovo.bind({ benignControl: await go('/home') })

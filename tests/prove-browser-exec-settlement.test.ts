@@ -28,10 +28,10 @@ import { browserExecTestHost, settleBrowserExecRound } from './helpers/browser-e
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import {
   applyProveBindCall,
-  effectiveProveArgs,
   newProveRoundBindings,
   normalizeConfigureInput,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { effectiveProveArgs } from '../src/server/verify/coding-prove/prove-round-params.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   closeRoundSockets,
