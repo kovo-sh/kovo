@@ -3,7 +3,7 @@
  * materializer: its pre-spawn custody, its QEMU process, its QMP session, and the container engine running inside it.
  *
  * - Custody: the VM is claimed in the run's crash record before its directories or any pid exist. QEMU carries the
- *   `vmToken` on its command line and every `guestfwd` relay the socket directory, so teardown finds each process by name,
+ *   `vmToken` on its command line and every relay process the socket directory, so teardown finds each process by name,
  *   removes the directories only once none is left, and otherwise keeps the claim for recovery.
  * - Engine (Seam Edge `E7`): the guest's `docker.sock` is a `0600` host socket. Whatever runs over it carries its
  *   `guest` {@link EngineEndpoint}, so no host lookup mistakes a guest container for one of the host's.
@@ -68,7 +68,7 @@ export interface VmGuestContract {
 }
 
 /** What a VM is launched with of its host streams. */
-type VmRelayEnds = Pick<VmCloneRelays, 'socketDir' | 'guestForwards' | 'close'>
+type VmRelayEnds = Pick<VmCloneRelays, 'socketDir' | 'guestForwards' | 'endHelpers' | 'close'>
 
 /** Binds the host streams of one VM (`openCloneRelays` over the run's services, or none of them). */
 export type VmRelayOpener = (vm: {
@@ -184,9 +184,17 @@ async function killVm(vm: VmCloneArtifact): Promise<void> {
   }
 }
 
-/** Wait until the VM's processes ended by themselves (after `quit`: QEMU flushes its disk before it exits). */
-export async function awaitVmExit(vm: VmCloneArtifact, signal: AbortSignal): Promise<void> {
-  while (vmPids(vm).length > 0) await delay(VM_EXIT_POLL_MS, undefined, { signal })
+/**
+ * Wait until QEMU ended by itself (after `quit`: it flushes its disk before it exits). Only QEMU carries the token; a peer
+ * relay names the socket directory alone, and runs until its relays close.
+ */
+export async function awaitVmExit(
+  { vmToken }: Pick<VmCloneArtifact, 'vmToken'>,
+  signal: AbortSignal,
+): Promise<void> {
+  const runs = (): boolean =>
+    PROC_VM_PROCESSES.pids().some(pid => PROC_VM_PROCESSES.cmdline(pid).includes(vmToken))
+  while (runs()) await delay(VM_EXIT_POLL_MS, undefined, { signal })
 }
 
 /** Claim one VM and create its directories; `scope` ends every process of it, removes them, then drops the claim. */
@@ -287,7 +295,14 @@ export async function launchVm(
   },
 ): Promise<LaunchedVm> {
   const { host, vm, guest, relays, signal } = input
-  scope.defer(() => killVm(vm))
+  scope.defer(async () => {
+    try {
+      // `killVm` would end them too, but by SIGKILL, which `vm-podman-peer-relay.ts` must not end by.
+      await relays.endHelpers()
+    } finally {
+      await killVm(vm)
+    }
+  })
   const pidfile = join(vm.overlayDir, 'vm.pid')
   const qmpSocket = join(relays.socketDir, 'qmp.sock')
   const start = async () => {

@@ -109,7 +109,7 @@ async function hostPorts(scope: RunScope) {
       openCloneRelays({
         ...{ ...vm, runId: RUN_ID, sinkholeIp: sinkhole.ip },
         ext: { host: extHost, services: extServices },
-        peers: [],
+        peers: [], peerTransport: { kind: 'host_bridge' },
         ...{ env: {}, emit: () => {} },
       }),
   }

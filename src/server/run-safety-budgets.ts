@@ -671,6 +671,16 @@ export const LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS = 250
 // kovo-cap: physical:LAB_VM_HOSTFWD_BIND (a host with no bindable loopback port ends the start instead of spinning)
 export const HOSTFWD_BIND_MAX_ATTEMPTS = 5
 
+/**
+ * Wall-clock bound on entering rootless Podman's network namespace: reading its bridge once per run, and starting a
+ * clone's peer relay in it. Past it the run stays on cold Docker, with the reason.
+ */
+// kovo-cap: physical:LAB_ROOTLESS_NETNS_HELPER (a wedged podman ends the clone attempt instead of hanging the fork)
+export const ROOTLESS_NETNS_HELPER_TIMEOUT_MS = 15_000
+/** How long a clone's peer relay may take to end by itself before its process group is killed. */
+// kovo-cap: physical:LAB_PEER_RELAY_EXIT (a relay that does not end by itself is killed, never waited for)
+export const PEER_RELAY_EXIT_GRACE_MS = 2_000
+
 // ---- Attach-mode boot facts probe (`orchestration/run-attach-boot-facts.ts` `seedAttachBootFacts`) ----
 /**
  * Physical wedge ceiling (ms) on the pre-drive attach boot-facts engine reads (`docker ps` + `docker inspect` of the

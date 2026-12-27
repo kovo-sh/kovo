@@ -131,7 +131,7 @@ setInterval(() => fs.existsSync(release) && process.exit(1), 10)
           ...{ shape: { cpus: 1, memoryMiB: 1 }, agentPort: 7000, appPort: 8080 },
           agentKey: Buffer.alloc(32, 9),
         },
-        relays: { socketDir, guestForwards: [], close: async () => {} },
+        relays: { socketDir, guestForwards: [], endHelpers: async () => {}, close: async () => {} },
         machine: {
           ...{ ...machine, ramFile: join(dir, 'ram'), overlayDisk: join(overlayDir, 'disk') },
           backingDisk: join(dir, 'disk'),
