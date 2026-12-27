@@ -31,7 +31,12 @@ export async function defineLoopbackScenarioPart(fileUrl: string): Promise<void>
             0,
             diag,
           )
-          assert.equal(result.confirmed, mode === 'vulnerable' ? 1 : 0, diag)
+          const confirms = mode === 'vulnerable' && scenario.app.settles === 'confirmed'
+          assert.equal(result.confirmed, confirms ? 1 : 0, diag)
+          if (mode === 'vulnerable' && !confirms)
+            assert.deepEqual(Object.keys(result.topRejected), [
+              `${scenario.app.settles}|${scenario.app.settles}`,
+            ])
           if (mode === 'hardened')
             assert.ok(result.verifyRejections > 0, 'the kernel refused the hardened proof')
         })

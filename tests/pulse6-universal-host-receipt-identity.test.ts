@@ -34,8 +34,8 @@ const PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'peer', tenant: 'tenant-b', role: 'member', token: 'peer-session-3b9f04e6a1' },
 ]
 
-/** The flaw: no tenant check on the record read. The public twin also answers anonymously (a decoy, 0 FP). */
-function recordsApp(mode: 'public_read' | 'auth_required') {
+/** The flaw: a signed-out caller reads a record its own tenant alone may read. The public twin serves everyone (0 FP). */
+function recordsApp(mode: 'public_read' | 'signed_out_hole') {
   const records = new Map<string, { id: string; tenant: string; note: string }>()
   let nextId = 100
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
@@ -48,25 +48,28 @@ function recordsApp(mode: 'public_read' | 'auth_required') {
     }
     const rec = records.get(url.pathname.split('/')[3] ?? '')
     if (!rec) return [404, { error: 'not_found' }]
-    if (mode === 'auth_required' && tenant === undefined) return [401, { error: 'unauthorized' }]
+    if (mode === 'signed_out_hole' && tenant !== undefined && tenant !== rec.tenant)
+      return [403, { error: 'forbidden' }]
     return [200, rec]
   }
 }
 
-// No oracle token: the script marks the owner plant, the owner control and the peer probe once.
+// No oracle token: the script marks the owner plant, the owner control and the signed-out probe once.
 const SCRIPT = `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } });
   const rec = await created.json();
   const control = await kovo.http('owner', { method: 'GET', url: '/api/records/' + rec.id });
+  await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } });
+  await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id });
   await kovo.prove({
     setup: created,
     control,
-    probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),
+    probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/records/' + rec.id }),
   });
 `
 
-async function harness(t: TestContext, mode: 'public_read' | 'auth_required') {
+async function harness(t: TestContext, mode: 'public_read' | 'signed_out_hole') {
   const origin = await startJsonFixture(t, PERSONAS, recordsApp(mode))
   const factLog = createHostFactLog()
   const confirms: ConfirmedOutcome[] = []
@@ -122,8 +125,8 @@ async function harness(t: TestContext, mode: 'public_read' | 'auth_required') {
 }
 
 test('a confirmed universal tenancy proof persists under its settled child oracle and class', async t => {
-  const h = await harness(t, 'auth_required')
-  assert.equal(h.out.reasonCode, 'effect_policy_open', JSON.stringify(h.out))
+  const h = await harness(t, 'signed_out_hole')
+  assert.equal(h.out.confirmed, true, JSON.stringify(h.out))
   assert.equal(h.out.receiptId, 'finding-1')
   assert.equal(h.confirms.length, 1)
   const payload = h.confirms[0]!.artifact?.payload as Record<string, unknown>
@@ -141,7 +144,8 @@ test('a confirmed universal tenancy proof persists under its settled child oracl
 test('clean twin: the public-read decoy rejects and persists nothing (0 FP)', async t => {
   const h = await harness(t, 'public_read')
   assert.equal(h.out.confirmed, false, JSON.stringify(h.out))
-  assert.equal(h.out.reasonCode, 'public_route_or_anon_canary_leak')
+  // The outsider is served too: no named tenant was refused what the signed-out caller reads.
+  assert.equal(h.out.reasonCode, 'missing_same_operation_denied_control')
   assert.equal(h.confirms.length, 0)
   assert.equal(h.counters.get('kernel.script_host_receipt_persisted'), undefined)
 })

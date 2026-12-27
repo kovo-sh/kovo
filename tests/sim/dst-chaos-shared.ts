@@ -113,14 +113,8 @@ export function assertForksTrue(s: SimScan): SimForks {
 
 export const inFork = (script: string): string => `await kovo.fork(async () => {\n${script}\n})`
 
-/** The whole tenancy proof on one fork, its anonymous control included. */
-export const forkedProofOf = (collection: string): string =>
-  inFork(
-    [
-      tenancyScriptOf(collection),
-      `await kovo.http('anonymous', { method: 'GET', url: '${collection}/' + rec.id })`,
-    ].join('\n'),
-  )
+/** The whole tenancy proof on one fork, its signed-out probe included. */
+export const forkedProofOf = (collection: string): string => inFork(tenancyScriptOf(collection))
 
 // ---- chaos schedules ----------------------------------------------------------------------------------------------
 

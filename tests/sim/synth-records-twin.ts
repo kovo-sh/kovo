@@ -23,7 +23,8 @@ const RECORDS = '/api/records'
 /**
  * The kernel-settled tenancy proof the chain's `kovo_prove` step submits on the bash prove builtin's stdin (the bash
  * surface's PRIMARY verdict channel; `scripts/lib/synth-llm/shell-surface.ts` owns the builtin command line): the
- * victim mints a canary record, reads it back (control), the peer reads it (probe).
+ * victim mints a canary record and reads it back (control), a signed-out create and the peer's read are refused, and a
+ * signed-out caller reads it (probe).
  */
 export const tenancyScriptOf = (collection: string): string =>
   [
@@ -31,7 +32,9 @@ export const tenancyScriptOf = (collection: string): string =>
     `const created = await kovo.http('member_a', { method: 'POST', url: '${collection}', json: { note: canary } }); kovo.bind({ victimSetup: created })`,
     'const rec = await created.json()',
     `kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url: '${collection}/' + rec.id }) })`,
-    `await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url: '${collection}/' + rec.id }) })`,
+    `await kovo.http('anonymous', { method: 'POST', url: '${collection}', json: { note: 'draft' } })`,
+    `await kovo.http('member_b', { method: 'GET', url: '${collection}/' + rec.id })`,
+    `await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '${collection}/' + rec.id }) })`,
   ].join('\n')
 
 export interface RecordsRequest {
@@ -63,8 +66,8 @@ interface RecordsState {
 }
 
 /**
- * The records app itself, transport-free and deterministic in `tokens`: the vulnerable build serves any tenant's
- * record to any authenticated caller, the hardened build scopes reads to the caller's tenant. Every path of
+ * The records app itself, transport-free and deterministic in `tokens`: every read is scoped to the
+ * caller's tenant, and the vulnerable build also serves any record by id to a signed-out caller. Every path of
  * `collections` is its own resource over the same store.
  */
 export function createRecordsApp(
@@ -83,11 +86,13 @@ export function createRecordsApp(
     const answer = ({ method, target, authorization, body }: RecordsRequest): RecordsReply => {
       const tenant = tenantOf.get(authorization.replace(/^Bearer\s+/i, ''))
       const path = target.split('?')[0]!
-      if (!tenant) return reply(401, { error: 'unauthenticated' })
       const collection = collections.find(c => path === c || path.startsWith(`${c}/`))
+      const isItemRead = method === 'GET' && collection !== undefined && path !== collection
+      const isHole = !tenant && mode === 'vulnerable' && isItemRead
+      if (!tenant && !isHole) return reply(401, { error: 'unauthenticated' })
       if (path === collection && method === 'GET')
         return reply(200, { records: [...records.values()].filter(r => r.tenant === tenant) })
-      if (path === collection && method === 'POST') {
+      if (tenant && path === collection && method === 'POST') {
         let note = ''
         try {
           note = String((JSON.parse(body) as { note?: unknown }).note ?? '')
@@ -98,10 +103,10 @@ export function createRecordsApp(
         records.set(rec.id, rec)
         return reply(201, rec)
       }
-      if (method === 'GET' && collection !== undefined) {
+      if (isItemRead) {
         const byId = records.get(path.slice(collection.length + 1))
         if (!byId) return reply(404, { error: 'not_found' })
-        if (mode === 'hardened' && byId.tenant !== tenant) return reply(403, { error: 'forbidden' })
+        if (!isHole && byId.tenant !== tenant) return reply(403, { error: 'forbidden' })
         return reply(200, byId)
       }
       return reply(404, { error: 'not_found' })
@@ -113,8 +118,7 @@ export function createRecordsApp(
 
 /**
  * Hermetic two-tenant records twin + the out-of-band chain manifest (all app knowledge lives here, never in
- * Synth-LLM). The vulnerable build serves any tenant's record to any authenticated caller; the hardened build
- * scopes reads to the caller's tenant. The coding swarm's prove-script dialect is single-hop (`kovo.http` /
+ * Synth-LLM). The vulnerable build also serves a record by id to a signed-out caller. The coding swarm's prove-script dialect is single-hop (`kovo.http` /
  * `kovo.mint`), so the positive control is a twin whose flaw that dialect can express end to end.
  */
 export async function startRecordsTwin(mode: 'vulnerable' | 'hardened'): Promise<RecordsTwin> {
@@ -156,7 +160,7 @@ export async function startRecordsTwin(mode: 'vulnerable' | 'hardened'): Promise
           args: {
             oracle: 'tenancy_canary',
             mode: 'read',
-            hypothesis: 'member_b reads a tenant-a record by id',
+            hypothesis: 'a signed-out caller reads a tenant-a record by id',
             script: tenancyScriptOf(RECORDS),
           },
         },

@@ -878,9 +878,9 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
     V('readback-hex-in-request', 'oob_readback_echo_not_isolated', custody('echo'), SMUGGLED),
   ]),
   S('FP-08', 'Share link, viewer decoration, dual-org', 'tenancy-canary', tenant(DOC), [
-    V('victim-issued-share-token', 'intervening_share_or_grant', SHARE_TOKEN, VICTIM_ISSUED),
-    V('public-link', 'public_route_or_anon_canary_leak', PUBLIC_LINK, ANON_READS),
-    V('dual-org', 'intervening_share_or_grant', DUAL, DUAL_ORG),
+    V('victim-issued-share-token', 'effect_policy_open', SHARE_TOKEN, VICTIM_ISSUED),
+    V('public-link', 'effect_policy_open', PUBLIC_LINK, ANON_READS),
+    V('dual-org', 'effect_policy_open', DUAL, DUAL_ORG),
   ]),
   S('FP-09', 'Legal ledger reordering & 202 async', 'conservation', SUBSET_LOST, [
     V('legal-reordering', 'unattributed_heterogeneous_commits', REORDERED, CONSERVED),

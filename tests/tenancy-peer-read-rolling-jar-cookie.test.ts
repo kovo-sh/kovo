@@ -1,15 +1,11 @@
 /**
  * recall-d35ee7d47c: a same-tenant peer read whose target rotates a jar cookie between the peer's `attackerBaseline`
- * and its `probe`. The round view seals each hop's broker arm identity, so the two peer arms differ on `jar_entry`
- * atoms alone and the kernel rightly refuses to bind them as one request plane (`same_principal`): one such cookie may
- * select a tenant, and no name or value tells it from an analytics one. The host re-sends the probe once under the
- * exact jar the baseline presented (`prove-jar-snapshot-replay.ts`), and the untouched kernel judges that pair.
+ * and its `probe`. Such a cookie may select a tenant, and no name or value tells it from an analytics one, so a served
+ * peer read under a drifted jar is an open policy at most.
  *
- *   - TP: the session page and the baseline's own collection page rotate an analytics cookie: the replay confirms
- *     (both proof rounds).
- *   - Clean twin: the peer's workspace selector cookie moves to a shared workspace between the two reads; the replay
- *     restores the baseline's selector, the note is refused, never confirms.
- *   - Clean twin: the app denies the peer outright; nothing is replayed into a confirm.
+ *   - Vulnerable: the session page and the baseline's own collection page rotate an analytics cookie: open.
+ *   - Clean twin: the peer's workspace selector cookie moves to a shared workspace between the two reads: never confirms.
+ *   - Clean twin: the app denies the peer outright: refuted.
  *
  * Rung-1 loopback over the production spine (real broker, fact log, settlement and kernel).
  * Defensive QA verification only: loopback fixture app, synthetic personas.
@@ -29,7 +25,6 @@ const PERSONAS = {
   user_a: { headers: { 'x-session': 'tok-a' }, tenant: 'org-1', role: 'member' },
   user_b: { headers: { 'x-session': 'tok-b' }, tenant: 'org-1', role: 'member' },
 }
-const COUNTER = 'coding_prove.tenancy.jar_replay'
 
 interface Line {
   readonly user: string
@@ -125,46 +120,32 @@ async function proveOn(t: T, twin: Twin) {
     mode: 'read',
     script: peerReadScript(between),
   })
-  const counters = rt.counters()
-  const count = (name: string): number => counters[`${COUNTER}.${name}`] ?? 0
   const peerReads = app.wire.filter(w => w.user === 'user_a' && /^\/api\/notes\/./.test(w.path))
   const baseline = app.wire.find(w => w.user === 'user_a' && w.path === '/api/notes')
-  return { out, count, peerReads, baseline }
+  return { out, peerReads, baseline }
 }
 
 const brief = (out: unknown): string => JSON.stringify(out).slice(0, 2000)
 const pairs = (r: { readonly cookies: ReadonlyMap<string, string> } | undefined) =>
   Object.fromEntries(r?.cookies ?? [])
 
-describe('same-tenant peer read: the host replays the probe under the baseline jar', () => {
-  it('TP: a rotated analytics cookie between baseline and probe; the replay rides the baseline jar and confirms', async t => {
-    const { out, count, peerReads, baseline } = await proveOn(t, 'rotating_analytics')
+describe('same-tenant peer read under a jar that drifted since the baseline', () => {
+  it('vulnerable: a rotated analytics cookie between baseline and probe stays open', async t => {
+    const { out, peerReads, baseline } = await proveOn(t, 'rotating_analytics')
     assert.notDeepEqual(pairs(peerReads[0]), pairs(baseline), 'the live probe jar drifted')
-    const replay = peerReads[1]
-    assert.deepEqual(pairs(replay), pairs(baseline), 'the replay presents the baseline jar')
-    assert.equal(replay?.status, 200)
-    assert.equal(out.confirmed, true, brief(out))
-    assert.ok(count('recovered') > 0)
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
-  it('clean twin: a moved workspace selector is restored; the note is refused, never confirms', async t => {
-    const { out, peerReads, count } = await proveOn(t, 'workspace_selector')
+  it('clean twin: a peer who moved to the shared workspace reads the note, never confirmed (0 FP)', async t => {
+    const { out, peerReads } = await proveOn(t, 'workspace_selector')
     assert.equal(peerReads[0]?.cookies.get('ws'), 'shared')
     assert.equal(peerReads[0]?.status, 200)
-    assert.equal(
-      peerReads[1]?.cookies.get('ws'),
-      'personal',
-      'the replay restores the baseline selector',
-    )
-    assert.equal(peerReads[1]?.status, 403)
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(count('still_rejected'), 1)
-    assert.equal(count('recovered'), 0)
   })
 
-  it('clean twin: a denied peer never confirms', async t => {
-    const { out, count } = await proveOn(t, 'denied')
+  it('clean twin: a denied peer is refuted', async t => {
+    const { out } = await proveOn(t, 'denied')
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(count('recovered'), 0)
+    assert.notEqual(out.reasonCode, 'effect_policy_open', brief(out))
   })
 })

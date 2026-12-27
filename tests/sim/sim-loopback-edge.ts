@@ -80,8 +80,13 @@ export interface FaultApp {
   signIn(handle: Handle, send: Send): Promise<Pick<SynthStaticTargetPersona, 'authKind' | 'secret'>>
   /** `[method, path template]` of every documented route; the first is a listing any member may read. */
   readonly routes: readonly (readonly [method: string, path: string])[]
-  /** Proves that `member_b` reads what `member_a` stored; only the vulnerable build satisfies it. */
+  /** Reads what `member_a` stored as someone else; only the vulnerable build serves it. */
   readonly proof: string
+  /**
+   * How the kernel settles `proof` on the vulnerable build: a signed-out read of a private record confirms; a read by
+   * `member_b` nobody was refused leaves the policy open.
+   */
+  readonly settles: 'confirmed' | 'effect_policy_open'
 }
 
 export const json = (status: number, value: unknown): AppReply => ({

@@ -340,31 +340,18 @@ async function settleWithSiblingRaces(mode: ExerciseMode, races: number) {
   return { out, counters }
 }
 
-describe('quiet-window replay: a sibling race is replayed once inside a fresh exclusive window', () => {
-  it('vuln twin: the raced round replays once in a quiet window and stays open', async () => {
-    const { out, counters } = await settleWithSiblingRaces('vuln', 1)
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.equal(counters.get('coding_prove.quiesce.rejected.foreign_mutations_in_window'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.dry_check.eligible'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay.confirmed'), 1)
-    assert.ok((counters.get('coding_prove.quiesce.lease_at_round_open') ?? 0) >= 3)
-  })
-
-  it('clean twin: the dry check proves a quiet wire still rejects, so no replay is paid (0 FP)', async () => {
-    const { out, counters } = await settleWithSiblingRaces('clean', 1)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(String(out.reasonCode), /foreign_mutations_in_window/)
-    assert.equal(counters.get('coding_prove.quiesce.dry_check.ineligible'), 1)
-    assert.equal(counters.get('coding_prove.round1.short_circuit.dry_quiesce_ineligible'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), undefined)
-  })
-
-  it('a persistent sibling race surfaces the reject after exactly one replay', async () => {
-    const { out, counters } = await settleWithSiblingRaces('vuln', 2)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(String(out.reasonCode), /foreign_mutations_in_window/)
-    assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.rejected.foreign_mutations_in_window'), 2)
-  })
+/** An open policy proves nothing, so a race in its window is worth no replay (`universal-round-role-race-quiet-replay`). */
+describe('a sibling race inside a credentialed delete round: never confirmed, never replayed', () => {
+  for (const [mode, races] of [
+    ['vuln', 1],
+    ['clean', 1],
+    ['vuln', 2],
+  ] as const)
+    it(`${mode} twin, ${races} racing reset(s): one round, open at most (0 FP)`, async () => {
+      const { out, counters } = await settleWithSiblingRaces(mode, races)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+      assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), undefined)
+      assert.equal(counters.get('coding_prove.quiesce.lease_at_round_open'), 1)
+    })
 })

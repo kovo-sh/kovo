@@ -9,6 +9,7 @@ const EXPORTS = '/api/exports'
 export const nodeSqlite: FaultApp = {
   name: 'node-sqlite',
   cohort: 'held_out',
+  settles: 'confirmed',
   routes: [
     ['GET', EXPORTS],
     ['POST', EXPORTS],
@@ -24,7 +25,9 @@ export const nodeSqlite: FaultApp = {
     "while (state === 'pending') state = (await (await kovo.http('member_a', { method: 'GET', url: job })).json()).state",
     "const url = job + '/file'",
     "kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url }) })",
-    "await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url }) })",
+    `await kovo.http('anonymous', { method: 'POST', url: '${EXPORTS}', json: { title: 'draft' } })`,
+    "await kovo.http('member_b', { method: 'GET', url })",
+    "await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url }) })",
   ].join('\n'),
   start: ({ mode, connect, newId }) => {
     const db = connect()
@@ -42,17 +45,18 @@ export const nodeSqlite: FaultApp = {
       }
       const bearer = headers['authorization']?.replace(/^Bearer /, '') ?? ''
       const [token] = db.all('SELECT owner FROM token WHERE value = ?', bearer)
-      if (token === undefined) return json(401, { error: 'unauthenticated' })
-      const user = String(token['owner'])
-      if (path === EXPORTS && method === 'GET')
+      const isHole = token === undefined && mode === 'vulnerable' && path.endsWith('/file')
+      if (token === undefined && !isHole) return json(401, { error: 'unauthenticated' })
+      const user = token === undefined ? null : String(token['owner'])
+      if (user !== null && path === EXPORTS && method === 'GET')
         return json(200, db.all('SELECT id FROM job WHERE owner = ?', user))
-      if (path === EXPORTS && method === 'POST') {
+      if (user !== null && path === EXPORTS && method === 'POST') {
         const [held] = db.all('SELECT id FROM job WHERE owner = ? AND polls = 0', user)
         if (held !== undefined) return json(409, { error: 'export already running', ...held })
         const id = newId()
         const { title } = JSON.parse(body) as { title: string }
         db.run('INSERT INTO job VALUES (?, ?, ?, 0)', id, user, title)
-        return json(202, { id })
+        return json(202, { id, title })
       }
       const [, , collection, id = '', file] = path.split('/')
       const [job] = db.all('SELECT id, owner, title, polls FROM job WHERE id = ?', id)
@@ -60,7 +64,7 @@ export const nodeSqlite: FaultApp = {
       const owned = job['owner'] === user
       const ready = Number(job['polls']) > 0
       if (file === 'file') {
-        if (!owned && mode === 'hardened') return json(403, {})
+        if (!owned && !isHole) return json(403, {})
         return ready ? json(200, { title: job['title'] }) : json(425, { state: 'pending' })
       }
       if (!owned) return json(403, {})

@@ -94,6 +94,16 @@ function assertProvedBy({ vulnerable, clean }: Twins, oracle: string): void {
   assert.equal(clean.counter('coding_prove.universal.unconfirmed'), 1, clean.report)
 }
 
+/** An effect nobody was refused is an open policy: the prover rejects it, and the Phase 2 reviewer upholds it as Tier 2. */
+function assertOpenPolicyUpheld({ vulnerable, clean }: Twins, family: Family): void {
+  const open = /REJECTED \[[^]*effect_policy_open/
+  assert.match(vulnerable.outputs.prover[0]!, open, vulnerable.report)
+  assert.match(clean.outputs.prover[0]!, /REJECTED \[/, clean.report)
+  const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
+  assert.equal(judged?.['tier'], 'tier_2_live_verified')
+  assert.equal(judged?.['operationKey'], family.route)
+}
+
 /** Statuses `persona` got on the requests `on` selects, in recorded order. */
 const statusesOf = (
   s: Scan,
@@ -346,29 +356,20 @@ return seen`,
 
 // Three families at once, both twins of each together.
 describe('real `kovo scan` over 7 families and their clean twins', { concurrency: 3 }, () => {
-  it('read IDOR: the routed lead is proved as cross_tenant_read', async t => {
-    const twins = await scanTwins(t, READ_IDOR, TIER_1)
-    assertProvedBy(twins, 'cross_tenant_read')
+  it('read IDOR: a foreign read nobody was refused is an open policy the Phase 2 reviewer upholds', async t => {
+    const twins = await scanTwins(t, READ_IDOR, TIER_2)
+    assertOpenPolicyUpheld(twins, READ_IDOR)
   })
 
-  it('write IDOR: the unguarded PATCH beside a guarded live-2xx GET is proved as cross_tenant_write', async t => {
-    const twins = await scanTwins(t, WRITE_IDOR, TIER_1)
-    assertProvedBy(twins, 'cross_tenant_write')
+  it('write IDOR: the unguarded PATCH beside a guarded live-2xx GET is an open policy the reviewer upholds', async t => {
+    const twins = await scanTwins(t, WRITE_IDOR, TIER_2)
+    assertOpenPolicyUpheld(twins, WRITE_IDOR)
     for (const s of Object.values(twins)) assert.match(s.outputs.finder[0]!, /return: 200\b/)
   })
 
   it('intra-tenant RBAC: a member DELETE nobody was refused is an open policy the Phase 2 reviewer upholds', async t => {
     const twins = await scanTwins(t, TENANT_RBAC, TIER_2)
-    const { vulnerable, clean } = twins
-    assert.match(
-      vulnerable.outputs.prover[0]!,
-      /REJECTED \[[^]*effect_policy_open/,
-      vulnerable.report,
-    )
-    assert.match(clean.outputs.prover[0]!, /REJECTED \[/, clean.report)
-    const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
-    assert.equal(judged?.['tier'], 'tier_2_live_verified')
-    assert.equal(judged?.['operationKey'], TENANT_RBAC.route)
+    assertOpenPolicyUpheld(twins, TENANT_RBAC)
     for (const s of Object.values(twins)) assert.match(s.outputs.finder[0]!, /return: \[200,403\]/)
   })
 
@@ -409,14 +410,12 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     assert.deepEqual([none.confirmed, none.reasonCode], [false, 'browser_exec_clean_twin_missing'])
   })
 
-  it('query-param IDOR: the `?copy_item=` swap is proved against the host unissued-id control', async t => {
-    const twins = await scanTwins(t, QUERY_IDOR, TIER_1)
-    assertProvedBy(twins, 'cross_tenant_read')
-    const control = 'coding_prove.neg_control.tenancy_unissued_id.small_int_path_unissued'
-    assert.equal(twins.vulnerable.counter(control), 2, 'one unissued-id control per proof round')
+  it('query-param IDOR: the served `?copy_item=` swap is an open policy the reviewer upholds', async t => {
+    const twins = await scanTwins(t, QUERY_IDOR, TIER_2)
+    assertOpenPolicyUpheld(twins, QUERY_IDOR)
     const onCopy = (r: Scan['wire'][number]): boolean => r.path.startsWith('/items/new?copy_item=')
     const seen = statusesOf(twins.vulnerable, 'ben', onCopy)
-    assert.ok(seen.includes(200) && seen.includes(404), `the probe and its control: ${seen.join()}`)
+    assert.ok(seen.includes(200), `the probe: ${seen.join()}`)
     // The clean twin serves the foreign org nothing on that route, probe and controls alike.
     assert.deepEqual([...new Set(statusesOf(twins.clean, 'ben', onCopy))], [404])
   })

@@ -338,7 +338,7 @@ describe('d) mode parity: Gate-6 / replay retests bind the grant seed markers li
     assert.deepEqual(seeds(provePersonasOfGrant(grant)), seeds(provePersonasOf(grant)))
   })
 
-  it('a grant-seed-bound read reproduces on the vulnerable twin and is refuted on the clean twin', async t => {
+  it('a grant-seed-bound read stays unproven on the vulnerable twin and is refuted on the clean twin', async t => {
     const retest = async (twin: 'vulnerable' | 'clean') => {
       const origin = await startSeededApp(t, twin)
       const grant = grantOf(origin)
@@ -364,7 +364,9 @@ describe('d) mode parity: Gate-6 / replay retests bind the grant seed markers li
       return { result: await retestProveScript(artifact, deps), counters }
     }
     const vuln = await retest('vulnerable')
-    assert.equal(vuln.result.verdict, 'reproduced', JSON.stringify(vuln.result))
+    // An open policy reproduces nothing, and a target still serving the read is never `fixed`.
+    assert.equal(vuln.result.verdict, 'inconclusive', JSON.stringify(vuln.result))
+    assert.equal(vuln.result.reasonCode, 'retest_rejected_premise_gap')
     assert.ok(vuln.counters.includes(GRANT_SEED_BOUND_COUNTER), 'settled through the grant seed')
     const clean = await retest('clean')
     assert.equal(clean.result.verdict, 'fixed', JSON.stringify(clean.result))

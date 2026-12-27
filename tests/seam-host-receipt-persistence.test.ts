@@ -74,17 +74,26 @@ function recordRoute({ actor, url }: FixtureRequest): FixtureReply {
   return entitled ? [200, { id, note: MARKERS[k] }] : [403, { error: 'forbidden' }]
 }
 
-/** `POST /graphql`: `createNote(note)` plants a note in the caller's tenant; `note(id)` reads ANY tenant's (the flaw). */
-function graphqlRoute(notes: Map<string, string>, { actor, json }: FixtureRequest): FixtureReply {
-  if (tenantOf(actor) === undefined) return [401, { errors: [{ message: 'unauthorized' }] }]
+interface NoteRow {
+  readonly tenant: string
+  readonly note: string
+}
+
+/** `POST /graphql`: `createNote(note)` plants a note in the caller's tenant; `note(id)` serves its own tenant and, the flaw, a signed-out caller. */
+function graphqlRoute(notes: Map<string, NoteRow>, { actor, json }: FixtureRequest): FixtureReply {
+  const tenant = tenantOf(actor)
   const vars = (json['variables'] ?? {}) as Record<string, string>
+  if (tenant === undefined && vars['id'] === undefined)
+    return [401, { errors: [{ message: 'unauthorized' }] }]
   if (vars['note'] !== undefined) {
     const id = randomUUID()
-    notes.set(id, vars['note'])
-    return [200, { data: { createNote: { id, tenant: tenantOf(actor), note: vars['note'] } } }]
+    notes.set(id, { tenant: `${tenant}`, note: vars['note'] })
+    return [200, { data: { createNote: { id, tenant, note: vars['note'] } } }]
   }
-  const note = notes.get(vars['id'] ?? '')
-  return [200, { data: { note: note === undefined ? null : { id: vars['id'], note } } }]
+  const row = notes.get(vars['id'] ?? '')
+  if (row !== undefined && tenant !== undefined && row.tenant !== tenant)
+    return [403, { errors: [{ message: 'forbidden' }] }]
+  return [200, { data: { note: row === undefined ? null : { id: vars['id'], note: row.note } } }]
 }
 
 /**
@@ -97,7 +106,7 @@ function filesApp(t: TestContext, twin: 'vulnerable' | 'clean') {
   t.after(() => rmSync(webRoot, { recursive: true, force: true }))
   writeFileSync(join(webRoot, 'report.txt'), 'quarterly-report\n')
   writeFileSync(join(webRoot, 'notes.txt'), 'benign-in-root-notes\n')
-  const notes = new Map<string, string>()
+  const notes = new Map<string, NoteRow>()
   const route = (req: FixtureRequest): FixtureReply => {
     const { method, url } = req
     if (method === 'DELETE') return [500, { error: 'cleanup_failed' }]
@@ -355,7 +364,7 @@ test('every final seam verdict emits one structured verify_result event (codes +
   assert.equal(unroutable.reasonCode, 'oracle_not_routable')
 })
 
-// The owner plants a canary note; a foreign-tenant peer reads it by id (the probe).
+// The owner plants a canary note; a foreign-tenant peer is refused it and a signed-out caller reads it by id.
 const GRAPHQL_SCRIPT = `
   const gql = (persona, operationName, query, variables) =>
     kovo.http(persona, { method: 'POST', url: '/graphql', json: { operationName, query, variables } })
@@ -365,7 +374,10 @@ const GRAPHQL_SCRIPT = `
   })
   kovo.bind({ victimSetup: created })
   const { id } = (await created.json()).data.createNote
-  await kovo.diff({ probe: () => gql('bob', 'GetNote', 'query GetNote($id: ID!) { note(id: $id) { id note } }', { id }) })
+  const read = who => gql(who, 'GetNote', 'query GetNote($id: ID!) { note(id: $id) { id note } }', { id })
+  await gql('anonymous', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', { note: 'draft' })
+  await read('bob')
+  await kovo.diff({ probe: () => read('anonymous') })
 `
 
 test('a host-confirmed multiplexed operation carries its host-stamped protocol opId to the sink; REST omits it', async t => {
@@ -375,7 +387,7 @@ test('a host-confirmed multiplexed operation carries its host-stamped protocol o
     mode: 'read',
     script: GRAPHQL_SCRIPT,
   })
-  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+  assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(h.confirms[0]!.opId, 'gql:query:note')
   assert.equal(h.confirms[0]!.path, '/graphql')
 

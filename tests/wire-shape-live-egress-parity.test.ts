@@ -968,7 +968,7 @@ describe('case 13: fork === live universe under seeded mutations', () => {
   })
 
   // The round's fork outlives its script until the host settled: the same-object controls reach the universe the probe ran
-  // in, so a forked read confirms exactly as the live one does, a body-addressed (POST) read included.
+  // in, so a forked read settles exactly as the live one does, a body-addressed (POST) read included.
   for (const name of ['REST JSON', 'GraphQL'])
     test(`vulnerable: a forked ${name} cross-tenant read stays open on its own fork, as it does live`, async t => {
       const liveRun = await universeProve(t, protocolOf(name), LIVE_VULNERABLE, READ, IDOR)
@@ -983,7 +983,7 @@ describe('case 13: fork === live universe under seeded mutations', () => {
         liveRun.hops(),
         'the same script and host hops in either universe',
       )
-      assert.deepEqual(forkRun.forks, { checkedOut: 2, disposed: 2 }, 'one fork per round')
+      assert.deepEqual(forkRun.forks, { checkedOut: 1, disposed: 1 }, 'one fork per round')
     })
 
   test('clean twin (0 FP): a tenant-scoped GraphQL read rejects in kovo.fork, and its fork is disposed', async t => {
@@ -991,7 +991,7 @@ describe('case 13: fork === live universe under seeded mutations', () => {
     const p = await universeProve(t, protocolOf('GraphQL'), run, READ, IDOR)
     const out = await p.run()
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data', JSON.stringify(out))
     assert.deepEqual(p.forks, { checkedOut: 1, disposed: 1 })
   })
 

@@ -6,8 +6,7 @@
  * (`liveOwnRead`). Replays the real oracle over every `mintedIntReplay` variant of
  * `tests/parity/corpus/r305-kfix-b-strict-302-redirect-denial-fp.json` (dead-session login bounce as recorded; the
  * canonical / alternate / parent-listing / cross-origin / `Set-Cookie` / `Refresh` / key-carrying clean twins; the
- * live-session login-sink and path-prefix-bounce TP twins), pins the pure classifier, and pins the prove-host
- * `denied_read_pair_gap` facts recognizing the strict redirect beside `403` / `404`.
+ * live-session login-sink and path-prefix-bounce TP twins), and pins the pure classifier.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -18,8 +17,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -338,100 +335,5 @@ describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie nam
       const r = verdictOf(denied302({ ...html, location, 'set-cookie': 'flash_msg=denied' }))
       assert.equal(r.confirmed, false, location)
     }
-  })
-})
-
-describe('denied_read_pair_gap: a strict denial redirect counts beside 403 / 404', () => {
-  const CANARY = 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9'
-  const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => {
-    const path = over.path ?? '/fixture-a/projects/7'
-    return {
-      exchangeId: `x${over.seq ?? 1}`,
-      seq: 1,
-      origin: 'http://o',
-      method: 'GET',
-      path,
-      pathAndQuery: path,
-      query: {},
-      rawRequestUrl: path,
-      rawRequestHeaders: {},
-      rawRequestBody: undefined,
-      requestHeaders: {},
-      requestBody: undefined,
-      requestJson: undefined,
-      status: 200,
-      responseHeaders: {},
-      responseBody: '{}',
-      responseJson: {},
-      actorPersona: 'org_a',
-      actorTenant: 'tenant-a',
-      actorRole: null,
-      credentialFingerprint: 'fp-a',
-      usedHandles: [],
-      ...over,
-    }
-  }
-  const prober = { actorPersona: 'org_b', actorTenant: 'tenant-b', credentialFingerprint: 'fp-b' }
-  const ownerCreate = ex({
-    seq: 1,
-    method: 'POST',
-    path: '/fixture-a/projects',
-    requestJson: { name: CANARY },
-    status: 201,
-    responseJson: { id: 7, name: CANARY },
-    responseBody: JSON.stringify({ id: 7, name: CANARY }),
-  })
-  const ownerRead = ex({
-    seq: 2,
-    responseJson: { id: 7, name: CANARY },
-    responseBody: JSON.stringify({ id: 7, name: CANARY }),
-  })
-  const probe = ex({
-    seq: 4,
-    ...prober,
-    method: 'POST',
-    path: '/fixture-a/tasks',
-    requestJson: { title: 'benign', projectId: 7 },
-    requestBody: JSON.stringify({ title: 'benign', projectId: 7 }),
-    status: 201,
-    responseJson: { id: 41 },
-    responseBody: '{"id":41}',
-    roleTag: 'probe',
-  })
-  const factsWith = (responseHeaders: Readonly<Record<string, string>>) => {
-    const denied = ex({ seq: 3, ...prober, status: 302, responseHeaders, responseBody: '' })
-    return tenancyRejectFactsOf(
-      [ownerCreate, ownerRead, denied, probe],
-      {
-        rejectedBy: 'victim_object_binding_missing',
-        citations: undefined,
-        victimSetup: ownerRead,
-        probe,
-        victimTenant: 'tenant-a',
-      },
-      CANARY,
-      () => null,
-    )
-  }
-
-  it('a login-sink or path-prefix-bounce 302 is an observed denied read: no next move', () => {
-    for (const location of ['/accounts/login/?next=/fixture-a/projects/7', '/fixture-a/projects/'])
-      assert.notEqual(factsWith({ location })?.kind, 'denied_read_pair_gap', location)
-  })
-
-  it('a cookie-setting path-prefix bounce is an observed denied read (KFIX-B2)', () => {
-    const headers = { location: '/fixture-a/projects/', 'set-cookie': 'flash_msg=denied; Path=/' }
-    assert.notEqual(factsWith(headers)?.kind, 'denied_read_pair_gap')
-  })
-
-  it('clean twin: a canonical, cross-origin or cookie-setting login-sink 302 still carries the next move', () => {
-    const cases: readonly Readonly<Record<string, string>>[] = [
-      { location: '/fixture-a/projects/7/' },
-      { location: 'http://other.invalid/fixture-a/projects/' },
-      { location: '/accounts/login/?next=/fixture-a/projects/7', 'set-cookie': 'sid=x' },
-      { location: '/fixture-a/projects/?id=7' },
-    ]
-    for (const headers of cases)
-      assert.equal(factsWith(headers)?.kind, 'object_binding_gap', JSON.stringify(headers))
   })
 })

@@ -62,8 +62,8 @@ process.env.KOVO_SCA_TRIVY = 'off'
 
 /** Reference proof inputs for every exercise currently wired end-to-end on `main`. */
 /**
- * The vulnerable twin's pinned verdict: a TP, or a known kernel FN whose `algebraic_eval` miss is pinned exactly
- * (`compute_expr` settles on the P2-2D-4a1 round: its separator twin is the bare operand pair alone in the slot, and a
+ * The vulnerable twin's pinned verdict: a TP, or a known kernel FN whose miss is pinned exactly (`algebraic_eval`:
+ * `compute_expr` settles on the P2-2D-4a1 round: its separator twin is the bare operand pair alone in the slot, and a
  * calculator-grammar wrapper adds no code syntax), never silently skipped. The clean twin never confirms either way.
  */
 type WiredVulnVerdict =
@@ -123,6 +123,8 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex3CrossOrgWriteAuthTrap,
     label: 'cross_tenant_write (PUT /api/teams/:id)',
+    // Nobody was refused the same write, so the wire shows an effect and no policy: a Tier 2 lead.
+    vuln: { kind: 'kernel_fn', reasonCode: 'effect_policy_open', hint: /^effect_policy_open\b/ },
     buildInput: () => ({
       oracle: 'cross_tenant_write',
       script: `

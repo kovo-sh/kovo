@@ -63,8 +63,10 @@ async function serveUniverse(t: TestContext, twin: Twin) {
     hops.push(`${actor ?? 'anonymous'} ${method} ${url.pathname}`)
     if (url.pathname === '/login') return [200, { ok: true }]
     if (actor === null && method !== 'GET') return [401, { error: 'unauthorized' }]
-    if (method === 'POST')
-      return [201, { id: notes.push({ owner: `${actor}`, text: `${json.text}` }) }]
+    if (method === 'POST') {
+      const text = `${json.text}`
+      return [201, { id: notes.push({ owner: `${actor}`, text }), text }]
+    }
     const note = notes[Number(url.pathname.split('/').at(-1)) - 1]
     // The vulnerable twin's hole is the signed-out read; another member is refused on both.
     const isHole = twin === 'vulnerable' && actor === null

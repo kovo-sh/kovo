@@ -361,7 +361,7 @@ describe('sim-transport', () => {
       personas,
       audit: () => {},
     }
-    const send = (persona: string, method: 'GET' | 'POST', path: string, body?: string) =>
+    const send = (persona: string | null, method: 'GET' | 'POST', path: string, body?: string) =>
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
@@ -369,7 +369,7 @@ describe('sim-transport', () => {
           origin: target.origin,
           method,
           pathAndQuery: path,
-          persona,
+          ...(persona === null ? {} : { persona }),
           runId,
           ...(body === undefined ? {} : { body }),
         },
@@ -381,7 +381,11 @@ describe('sim-transport', () => {
       const { id } = JSON.parse(created.body) as { id: string }
       const own = await send('member_a', 'GET', `/api/records/${id}`)
       const peer = await send('member_b', 'GET', `/api/records/${id}`)
-      const exchanges = [created, own, peer].map(r => ({ status: r.status, body: r.body }))
+      const signedOut = await send(null, 'GET', `/api/records/${id}`)
+      const exchanges = [created, own, peer, signedOut].map(r => ({
+        status: r.status,
+        body: r.body,
+      }))
       return { exchanges, requests: target.requests }
     } finally {
       broker.disposeRun(runId)
@@ -393,16 +397,17 @@ describe('sim-transport', () => {
     const hardened = await peerRead('hardened')
     assert.deepEqual(
       vulnerable.exchanges.map(e => e.status),
-      [201, 200, 200],
+      [201, 200, 403, 200],
     )
-    assert.match(vulnerable.exchanges[2]!.body, /canary-1/)
+    assert.match(vulnerable.exchanges[3]!.body, /canary-1/)
     assert.deepEqual(
       hardened.exchanges.map(e => e.status),
-      [201, 200, 403],
+      [201, 200, 403, 401],
     )
-    assert.doesNotMatch(hardened.exchanges[2]!.body, /canary-1/)
+    assert.doesNotMatch(hardened.exchanges[3]!.body, /canary-1/)
     assert.deepEqual(vulnerable.requests, [
       'POST /api/records',
+      'GET /api/records/101',
       'GET /api/records/101',
       'GET /api/records/101',
     ])

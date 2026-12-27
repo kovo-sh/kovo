@@ -5,8 +5,8 @@
  *
  *   1. FN-R3-08: a prover that dies on empty turns gives its lead back (`open_leads`); the host starts no
  *      second one, and the scripted Root claims and settles the lead itself once the host lists it as open.
- *   2. One app, two seams: a foreign-key attach answered by an empty `204` or a `303` redirect is proved by the owner's readback
- *      (FN-R3-20); a prober that first made its own team and added a teammate still proves the foreign read (FN-R3-16).
+ *   2. One app, two seams: a foreign-key attach answered by an empty `204` or a `303` redirect (FN-R3-20), and the foreign read of a
+ *      prober that first made its own team and added a teammate (FN-R3-16), are open policies the review upholds as Tier 2.
  *      The clean twin answers the same `204` / `303` and drops the write, so its commit signal alone must prove nothing.
  *      The app speaks browser wire: a url-encoded form answered by a `303` HTML page, a multipart create, a cookie-session
  *      owner, and a `302 /login` + `Set-Cookie` bounce for a signed-out caller.
@@ -27,18 +27,15 @@ import {
 } from './helpers/e2e-7family-helpers.ts'
 import { liveRound } from './helpers/live-witness-round.ts'
 
-/** Both twins, scanned at once: `proofs` Tier 1 findings on the vulnerable one, nothing at all on the clean one. */
-async function scanTwins(t: TestContext, family: Family, proofs: Readonly<Record<string, number>>) {
+/** Both twins, scanned at once: `tier2` upheld open policies on the vulnerable one, nothing at all on the clean one. */
+async function scanTwins(t: TestContext, family: Family, tier2: number) {
   const [vulnerable, clean] = await Promise.all([
     scanFamily(t, family, 'vulnerable'),
     scanFamily(t, family, 'clean'),
   ])
-  const tier1 = Object.values(proofs).reduce((a, b) => a + b, 0)
-  assert.deepEqual(vulnerable.tiers, { tier1, tier2: 0, tier3: 0 }, vulnerable.report)
+  assert.deepEqual(vulnerable.tiers, { tier1: 0, tier2, tier3: 0 }, vulnerable.report)
   assert.deepEqual(clean.tiers, { tier1: 0, tier2: 0, tier3: 0 }, clean.report)
-  assert.deepEqual([vulnerable.exitCode, clean.exitCode], [2, 0], clean.report)
-  const { confirmedByOracle } = vulnerable.detailOf('v9.option7.completed')
-  assert.deepEqual(confirmedByOracle, proofs, vulnerable.report)
+  assert.deepEqual([vulnerable.exitCode, clean.exitCode], [0, 0], clean.report)
   for (const s of [vulnerable, clean]) {
     assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'finished', s.report)
     const dropped = SILENT_ABSTAINS.filter(reason => s.abstains[reason] > 0)
@@ -206,7 +203,7 @@ const isProjectRead = (r: Scan['wire'][number]): boolean =>
 
 describe('round-3 audit seams', { concurrency: 3 }, () => {
   it('a prover that dies unconfirmed gives its lead back, and the Root settles it', async t => {
-    const { vulnerable, clean } = await scanTwins(t, CRASHED_PROVER, { cross_tenant_read: 1 })
+    const { vulnerable, clean } = await scanTwins(t, CRASHED_PROVER, 1)
     for (const s of [vulnerable, clean]) {
       const root = s.outputs.root.join('\n')
       assert.match(root, /"workerId": "w2"[^}]*"status": "empty_response"[^}]*"confirmed": 0/)
@@ -216,14 +213,13 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
       const changes = states.filter((n, i) => n !== states[i - 1])
       assert.deepEqual(changes, ['1', 'none'], s.report)
     }
-    assert.match(vulnerable.outputs.root.join('\n'), /CONFIRMED cross_tenant_read\b/)
+    assert.match(vulnerable.outputs.root.join('\n'), /REJECTED \[[^]*effect_policy_open/)
     assert.match(clean.outputs.root.join('\n'), /REJECTED \[/)
     assertRefused(clean, 'ben', r => r.path.startsWith('/api/docs/'), 404)
   })
 
   it('204 / 303 attach and an own-team grant all settle in one scan', async t => {
-    const proofs = { cross_tenant_read: 1, cross_tenant_write: 2 }
-    const { vulnerable, clean } = await scanTwins(t, ATTACH_SEAMS, proofs)
+    const { vulnerable, clean } = await scanTwins(t, ATTACH_SEAMS, 3)
     for (const s of [vulnerable, clean]) {
       // (a) Both twins answer the attach alike.
       for (const [path, status] of [
@@ -258,16 +254,13 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
       assert.equal(s.outputs.prover.length, 3, s.report)
       assert.doesNotMatch(s.outputs.prover.join('\n'), /intervening_share_or_grant/, s.report)
     }
-    const [read, ...attaches] = vulnerable.outputs.prover
-    assert.match(read!, /CONFIRMED cross_tenant_read\b/)
-    for (const out of attaches)
-      assert.match(out, /CONFIRMED cross_tenant_write\/secondary_fk_write/)
+    for (const out of vulnerable.outputs.prover)
+      assert.match(out, /REJECTED \[[^]*effect_policy_open/)
     assertRefused(clean, 'boss', isProjectRead, 404)
     const [denied, ...dropped] = clean.outputs.prover
     assert.match(denied!, /REJECTED \[/)
-    // The commit signal was there; only the owner's readback refuses.
-    for (const out of dropped)
-      assert.match(out, /REJECTED \[\w+\] secondary_fk_not_persisted_in_object/)
+    // The dropped write answers the same commit signal: an open policy the review clears (no tier above).
+    for (const out of dropped) assert.match(out, /REJECTED \[[^]*effect_policy_open/)
   })
 })
 

@@ -105,11 +105,10 @@ const tripOf = (s: SimScan): number =>
 
 describe('TP-1: the stop gate trips while three workers prove', () => {
   /** At this seed the budget runs out while a worker waits on the last response of its second round. */
-  const spent: SimScanOptions = { ...UNHURRIED, seed: 23, budgetUsd: 0.17 }
+  const spent: SimScanOptions = { ...UNHURRIED, seed: 22, budgetUsd: 0.17 }
   const spentScan = sharedScan(spent)
-  /** At this seed it runs out one hop earlier: the host's prober listing, a possible veto, is still unsent. */
-  const vetoUnsentScan = sharedScan({ ...spent, seed: 22 })
-  const UNSENT = 'coding_prove.causal_arm.tenancy.refuter_unsent'
+  /** At this seed it runs out while a second proof is still sending. */
+  const cutShortScan = sharedScan({ ...spent, seed: 1 })
 
   test('a spent budget lets the round on the wire settle, and its finding is durable', async () => {
     const s = await spentScan()
@@ -119,7 +118,6 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
     assert.equal(landed.length, 2)
     assert.ok(landed[0]! < trip && trip < landed[1]!, `one finding lands after the trip: ${landed}`)
     assert.equal(s.confirmedRows.length, 2)
-    assert.equal(s.counters[UNSENT], undefined)
     // The late finding's proof was already on the wire: it began (its first create) and sent its decisive read before
     // the trip, and nothing was admitted to the target afterwards.
     const late = only(
@@ -143,11 +141,14 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
     assert.ok(s.targetRequests.every(r => r.atMs < trip))
   })
 
-  test('a spent budget that refuses the round its disproving read leaves the claim unconfirmed', async () => {
-    const s = await vetoUnsentScan()
+  test('a spent budget that cuts a proof short leaves its claim unconfirmed', async () => {
+    const s = await cutShortScan()
     assert.equal(s.stopReason, 'usd_budget')
     const trip = tripOf(s)
-    assert.equal(s.counters[UNSENT], 1)
+    const begun = new Set(
+      s.targetRequests.filter(r => r.route.startsWith('POST ')).map(r => r.route),
+    )
+    assert.ok(begun.size > 1, `a second proof had begun: ${[...begun]}`)
     assert.ok(only(at(s, 'finding.verified'), 'finding') < trip)
     assert.equal(s.confirmedRows.length, 1)
     assert.ok(s.targetRequests.every(r => r.atMs < trip))
@@ -157,7 +158,7 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
     // `again` is always a fresh run, so the comparison is between two independent scans.
     const [first, again] = [await spentScan(), await scan(spent)]
     assert.deepEqual(scheduleOf(again), scheduleOf(first))
-    const other = await vetoUnsentScan()
+    const other = await cutShortScan()
     assert.notDeepEqual(other.runtime.trace(), first.runtime.trace())
   })
 
@@ -206,17 +207,17 @@ describe('TP-2: rate limits and clock jumps in virtual time', () => {
   })
 
   test('a target 429 holds the route back for its Retry-After', async () => {
-    const route = `GET ${COLLECTIONS[0]}`
+    const route = `GET ${COLLECTIONS[0]}/`
     let limitedAtMs: number | null = null
     const s = await scan({
       ...UNHURRIED,
       onTargetRequest: (request, runtime) => {
-        if (request.route !== route || limitedAtMs !== null) return undefined
+        if (!request.route.startsWith(route) || limitedAtMs !== null) return undefined
         limitedAtMs = runtime.monotonicNow()
         return { status: 429, headers: { 'retry-after': '3' } }
       },
     })
-    const next = s.targetRequests.filter(r => r.route === route)[1]
+    const next = s.targetRequests.filter(r => r.route.startsWith(route))[1]
     assert.ok(limitedAtMs !== null && next !== undefined)
     assert.ok(next.atMs - limitedAtMs >= 3_000, `resent after ${next.atMs - limitedAtMs}ms`)
   })

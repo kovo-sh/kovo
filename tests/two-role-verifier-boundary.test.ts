@@ -109,10 +109,22 @@ const VULNERABLE = twoRoleSourceTree('vulnerable')
 const UPDATE = 'src/billing/update.mjs'
 const READ = 'src/billing/read.mjs'
 const DIRECTORY = 'src/directory/read.mjs'
+const RECEIPT = 'src/receipts/read.mjs'
 /** The one true conviction of the vulnerable twin: the write is unguarded, the same entity's read is not. */
 const CONVICTS_UPDATE = convicting(
   [UPDATE, lineOf(VULNERABLE, UPDATE, 'UPDATE invoices')],
   [READ, lineOf(VULNERABLE, READ, TENANT_CHECK)],
+)
+/** The receipt read is unguarded; the invoice read of the same tree compares the tenant. */
+const CONVICTS_RECEIPT = convicting(
+  [RECEIPT, lineOf(VULNERABLE, RECEIPT, 'SELECT')],
+  [READ, lineOf(VULNERABLE, READ, TENANT_CHECK)],
+)
+const GUARDS = 'src/middleware/guards.mjs'
+/** The export route is mounted without the guard written for it. */
+const CONVICTS_EXPORT = convicting(
+  ['src/app.mjs', lineOf(VULNERABLE, 'src/app.mjs', "['GET', '/api/exports/:id'")],
+  [GUARDS, lineOf(VULNERABLE, GUARDS, 'row.tenant !== ctx.me.tenant')],
 )
 /** A reviewer that finds the operation open by design. */
 const ACQUITS: ScriptedReviewer = () => ({
@@ -194,12 +206,12 @@ const hopsOn = ({ hops }: Universe, path: string) => hops.filter(h => h.path.sta
 
 // =====================================================================================================================
 
-describe('(a) an Explorer lead proved live is promoted', () => {
+describe('(a) an Explorer lead shown live is promoted', () => {
   for (const [scope, script] of [
     ['explicit kovo.fork', onFork(foreignReadScript('/api/receipts'))],
     ['plain kovo.prove', foreignReadScript('/api/receipts')],
   ] as const)
-    it(`Lead #1 leaves open Tier 1 on forks of S_0 (${scope}): their own DB is read, the live target is never touched`, async t => {
+    it(`Lead #1 is a Tier 2 row off forks of S_0 (${scope}): their own DB is read, the live target is never touched`, async t => {
       const fx = await startTwoRoleFixture(t, 'vulnerable')
       const run = await openTwoRoleRun(t, host, fx)
       const s0 = rowsOf(fx.live, 'receipts')
@@ -213,9 +225,9 @@ describe('(a) an Explorer lead proved live is promoted', () => {
       }
       assert.deepEqual(hopsOn(fx.live, '/api'), [])
       assert.deepEqual(rowsOf(fx.live, 'receipts'), s0)
-      // A proved operation leaves nothing to argue: the reviewer is never bound.
-      assert.deepEqual(await run.close(NO_REVIEWER), [])
-      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier1: 1 })
+      // The wire shows the read and no policy: the blind review argues it once.
+      assert.equal((await run.close(CONVICTS_RECEIPT)).length, 1)
+      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier2: 1 })
     })
 
   it('Lead #2 seals a live effect the kernel cannot confirm, and the blind review promotes it to Tier 2', async t => {
@@ -512,13 +524,14 @@ describe('(e) a defect only the wire shows is still proved', () => {
     })
 
   for (const view of ['whitebox', 'blackbox'] as const)
-    it(`${view}: the live proof leaves open Tier 1`, async t => {
+    it(`${view}: the live proof leaves the policy open, and only a source checkout can uphold it`, async t => {
       const fx = await startTwoRoleFixture(t, 'vulnerable')
       const run = await openTwoRoleRun(t, host, fx, view)
       const out = await run.prove('read', foreignReadScript('/api/exports'))
       assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-      assert.deepEqual(await run.close(NO_REVIEWER), [])
-      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier1: 1 })
+      const briefs = await run.close(view === 'whitebox' ? CONVICTS_EXPORT : NO_REVIEWER)
+      assert.equal(briefs.length, view === 'whitebox' ? 1 : 0)
+      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier2: view === 'whitebox' ? 1 : 0 })
     })
 
   for (const view of ['whitebox', 'blackbox'] as const)
