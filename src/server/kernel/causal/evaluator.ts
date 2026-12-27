@@ -30,7 +30,8 @@
  *       own resource over the wired baseline), custody (order, binding, whole bodies, quiet window) on the obligation
  *       IR, then the 128-bit host-randomized entropy ledger (`evaluateTypedStateDelta`) over documents the evaluator
  *       reads off the sealed wire itself, with positional `EntityBinding` to an entity another principal's served
- *       write created (the server minted the handle: the create request never carried it);
+ *       write created (the server minted the handle: the create request never carried it), the written value holding
+ *       over every later owner read (`typedStateHeld`);
  *     - `count_dose`: the host-randomized `count` dose (`verifyCountDose`) with the probe among the dose members, and
  *       every other member the probe principal's request of the probe's operation on its origin;
  *     - `read_disclosure`: a value another principal owns served to the probe's read (`read_disclosure` effect module:
@@ -56,7 +57,8 @@ import {
   type ProbeAcceptanceMode,
 } from '../support/typed-outcome.ts'
 import { verifyCountDose } from './count-dose.ts'
-import { evaluateTypedStateDelta, type TypedStateDeltaReject } from './delta-witness.ts'
+import { evaluateTypedStateDelta, sameLeaf, type TypedStateDeltaReject } from './delta-witness.ts'
+import { bindCreatedEntity, entityBoundAt, readCodecPath } from './entity-binding.ts'
 import {
   armOrderOf,
   boundaryMiss,
@@ -82,6 +84,7 @@ import {
 } from './neg-control.ts'
 import { codecDocumentOf } from './sealed-owner-read.ts'
 import { boundedCanonicalEqual } from '../support/bounded-json-walk.ts'
+import { transcriptWriteHeld } from '../support/write-held.ts'
 import { verifyConfirmedPremise, type PremiseHandoff } from './premise-chain.ts'
 import {
   isScopeTwinMiss,
@@ -554,6 +557,41 @@ function typedStateStage(
   return primitiveMiss('causal_effect_unwitnessed', 'typed_state_delta', reason)
 }
 
+/**
+ * R3-05 (`c60-c1121130f6`): each round's written value holds over every later owner read of its readback's target, up to
+ * the next accepted write to it (`../support/write-held.ts`). A read after a later cited round's write is that round's.
+ */
+function typedStateHeld(
+  p: FactEvidenceProjection,
+  effect: Extract<CausalEffect, { readonly kind: 'typed_state_delta' }>,
+  controls: readonly CustodyArm[],
+): boolean {
+  const bound = bindCreatedEntity(codecDocumentOf(p, effect.create), effect.entityPath)
+  if (!bound.ok) return false
+  return effect.rounds.every((round, i) => {
+    const written = readCodecPath(codecDocumentOf(p, round.readback), effect.fieldPath)
+    return transcriptWriteHeld({
+      exchanges: p.facts,
+      probe: round.write.fact,
+      before: round.baseline.fact,
+      readback: round.readback.fact,
+      targetId: String(bound.binding.handle.value),
+      controls: controls.map(c => c.fact),
+      stillShown: later => {
+        const arm = p.arm(later)
+        if (arm === null || !written.ok) return false
+        const next = effect.rounds.slice(i + 1)
+        if (next.some(n => p.view.order(n.write.ref, arm.ref) === 'before')) return true
+        const document = codecDocumentOf(p, arm)
+        const leaf = readCodecPath(document, effect.fieldPath)
+        return (
+          entityBoundAt(bound.binding, document).ok && leaf.ok && sameLeaf(leaf.leaf, written.leaf)
+        )
+      },
+    })
+  })
+}
+
 /** C101 M3: a typed or twin-delete miss of `./anon-mutation-entitlement.ts` as the stage's typed UNSAT. */
 function anonFail(code: CausalRejectCode, miss: AnonMutationMiss | null): Fail | null {
   if (miss === null) return null
@@ -702,6 +740,11 @@ function evaluateBounded<D extends BoundaryDimension>(
       ? anonEffectStage(p, probe, spec.effect, entitlement.ledger)
       : effectStage(p, probe, spec.effect, slot))
   if ('rejectCode' in effect) return effect
+  if (
+    spec.effect.kind === 'typed_state_delta' &&
+    !typedStateHeld(p, spec.effect, controlArms(cited))
+  )
+    return primitiveMiss('causal_effect_unwitnessed', 'typed_state_delta', 'readback_unstable')
   const twin =
     entitlement.kind === 'outranked_peer_denied' ? entitlement.actorScopeTwinDenial : null
   const superseded = scopeTwinSupersededMiss(p, probe, twin)
