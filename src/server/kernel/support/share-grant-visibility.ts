@@ -35,6 +35,7 @@ import {
   htmlWireValues,
 } from '../../core/http/html-wire-codec.ts'
 import { decodeHtmlFormDocument } from '../causal/html-form-document.ts'
+import type { HtmlControlReading } from '../causal/entity-binding.ts'
 import { isEnumShaped, nk, pk, stripWhere } from './tenancy-server-default-primitives.ts'
 import { isGrantRouteWord } from './tenancy-third-party-reach.ts'
 import {
@@ -463,6 +464,33 @@ const indexedName = (k: string): boolean =>
 const listValue = (v: string): boolean =>
   [...v].some(c => c === ',' || c === ';' || c.trim() === '')
 /**
+ * R3-05 review: a submitted field the page does not refuse grants nothing by itself. A landed choice, hidden value or
+ * button is re-served exactly as a rejected one is, so "served as sent" is no proof. Only these pass (any other vetoes):
+ *  - a blank text field under a plain name (a blank choice or a bare `publish` button may still open the record);
+ *  - a choice re-served as sent that names the refused recipient's role / permission, never an audience;
+ *  - the form's one submit button, or a hidden value the page rotated (a form token), under a plain name and value.
+ */
+function besideRefused(
+  k: string,
+  v: string,
+  reading: HtmlControlReading | undefined,
+  at: {
+    readonly hidden: boolean
+    readonly soleSubmit: boolean
+    readonly submitValue: string | undefined
+  },
+): boolean {
+  const plain = plainKey(v) && restClean({ [k]: v }, new Set())
+  if (reading === undefined) return plain && v !== '' && at.soleSubmit && at.submitValue === v
+  if (reading.kind !== 'value') return false
+  if (reading.domain.kind === 'unbounded_text')
+    return v.trim() === ''
+      ? plainKey(k)
+      : plain && at.hidden && reading.value.trim() !== '' && reading.value !== v
+  const right = CALLER_RELATION_KEYS.has(nk(k)) && nk(k) !== 'acl' && nk(k) !== 'access'
+  return right && reading.value === v && isEnumShaped(v) && plainKey(v)
+}
+/**
  * P55-1B: a urlencoded REST `POST` answered by a `200` HTML page that re-renders the very form it submitted with a
  * submitted field refused: the server marks that control `aria-invalid="true"` (WAI-ARIA: the entered value fails
  * validation) and serves the refused value back in it. Wire structure only: no message text, class or route word is
@@ -471,11 +499,13 @@ const listValue = (v: string): boolean =>
  *  - a form that posts elsewhere, or does not declare every submitted name;
  *  - a blank, hidden or reset control (a page may mark an untouched field invalid after a success);
  *  - a refused value the page serves anywhere else (a member row or "already a member" text may show a held grant);
- *  - a list value, a repeated name or an indexed / array name (a bulk form may land its valid rows).
+ *  - a list value, a repeated name or an indexed / array name (a bulk form may land its valid rows);
+ *  - a query string (its pairs may land, and no page marks them refused);
+ *  - any other submitted field that may have landed beside the refused one ({@link besideRefused}).
  */
 function isFailedFormRender(f: FactExchange): boolean {
   if (f.transport !== 'rest' || f.method.toUpperCase() !== 'POST') return false
-  if (!isPlainOkStatus(f.status)) return false
+  if (!isPlainOkStatus(f.status) || f.pathAndQuery.includes('?')) return false
   const req = wireHeaderValues(f.requestHeaders),
     res = wireHeaderValues(f.responseHeaders)
   if (req.malformed || res.malformed || f.responseJson !== undefined) return false
@@ -513,7 +543,7 @@ function isFailedFormRender(f: FactExchange): boolean {
       decodeHtmlWireCharRefs(htmlAttributeOf(t, n) ?? ''),
     live = htmlTokens(body.text).filter(t => !t.inTemplate),
     page = decodeHtmlWireCharRefs(body.text).toLowerCase()
-  return plane.entries.some(([k, v]) => {
+  const refused = ([k, v]: readonly [string, string]): boolean => {
     const [control, ...others] = live.filter(t => attr(t, 'name') === k),
       reading = rendered.get(k)
     return (
@@ -527,7 +557,16 @@ function isFailedFormRender(f: FactExchange): boolean {
       reading.value === v &&
       page.split(v.toLowerCase()).length === 2
     )
-  })
+  }
+  const unlanded = ([k, v]: readonly [string, string]): boolean =>
+    besideRefused(k, v, rendered.get(k), {
+      hidden: live
+        .filter(t => attr(t, 'name') === k)
+        .every(t => attr(t, 'type').trim().toLowerCase() === 'hidden'),
+      soleSubmit: form.submitters.length === 1 && form.submitters[0]?.name === k,
+      submitValue: form.submitters[0]?.value,
+    })
+  return plane.entries.some(refused) && plane.entries.every(e => refused(e) || unlanded(e))
 }
 /**
  * BH4-02: succeeded state-changing grant (VETO polarity). QA-4F35-A: a served 2xx beside a refusal member stays a grant:
