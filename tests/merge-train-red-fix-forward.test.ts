@@ -637,6 +637,24 @@ function spawnDrain(f: F, gateCmd: string) {
 // copy taken inside the env turn, and spawnExitSettled resolves its capture dir from `process.env` at spawn, so every
 // spawn starts inside the turn too); the in-process cases above stay serial because they read `process.env` mid-test.
 describe('real merge-queue-daemon.mjs processes', { concurrency: true }, () => {
+  // The diff's own selection may never reach the locked red's tests: only a full gate proves main green again.
+  test('a landing that waives the red lock runs the full gate; one with no lock keeps its own selection', async t => {
+    for (const [locked, full] of [
+      [true, '1'],
+      [false, ''],
+    ] as const) {
+      const { f, done } = await withEnvTurn(async () => {
+        const f = fixture(t)
+        if (locked) f.lock()
+        f.enqueue('agents/fix-a', 'critical')
+        return { f, done: spawnDrain(f, `test "$KOVO_GATE_FULL" = "${full}"`) }
+      })
+      const r = await done.settled
+      assert.equal(f.ticket('agents/fix-a').state, 'landed', JSON.stringify(r))
+      assert.equal(readRedLock(f.lockFile), null)
+    }
+  })
+
   test('the real merge-queue-daemon.mjs --status reports the last RED_FIX_FORWARD attempt', async t => {
     const { f, env } = await withEnvTurn(async () => {
       const f = fixture(t)

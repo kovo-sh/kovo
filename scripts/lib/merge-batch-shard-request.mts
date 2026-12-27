@@ -8,7 +8,8 @@
  *                (`requestSelection`), lane `residual`, so a PASS still owes the post-merge full sweep;
  *   select_base  incremental base-move re-gate (merge-batch-regate.mts): KOVO_GATE_SELECT_BASE_REF=<old base> in the
  *                plan env and in every shard's worker-gate env;
- *   full         KOVO_GATE_FULL=1 (a re-gate over a moved range touching gate tooling), plan and shards alike.
+ *   full         KOVO_GATE_FULL=1 (a re-gate over a moved range touching gate tooling; a landing that
+ *                waives and clears main-red.lock), plan and shards alike.
  */
 import { assertNever } from './merge-infra-verdict.mts'
 import type { GateSelection } from './remote-sharded-gate.mts'
@@ -20,6 +21,7 @@ export type ShardRequest =
   | { readonly kind: 'full' }
 
 export const DEFAULT_SHARD_REQUEST: ShardRequest = { kind: 'default' }
+export const FULL_SHARD_REQUEST: ShardRequest = { kind: 'full' }
 
 const SAFE_REF_RE = /^[0-9A-Za-z][0-9A-Za-z._/-]*$/
 
