@@ -31,9 +31,9 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const SCRIPT = `
 const k = kovo.mint('archiveEntryCanary')
-kovo.bind({ upload: await kovo.user('alice').fetch('/files', { method: 'POST', json: { name: '../../' + k + '.txt' } }) })
-kovo.bind({ benignControl: await kovo.user('bob').fetch('/files.zip', { query: { from: 'bob' } }) })
-kovo.bind({ variant: await kovo.user('bob').fetch('/files.zip', { query: { from: 'alice' } }) })
+await kovo.control('upload', () => kovo.user('alice').fetch('/files', { method: 'POST', json: { name: '../../' + k + '.txt' } }))
+await kovo.control('benignControl', () => kovo.user('bob').fetch('/files.zip', { query: { from: 'bob' } }))
+await kovo.control('variant', () => kovo.user('bob').fetch('/files.zip', { query: { from: 'alice' } }))
 `
 
 /** One stored (method 0) ZIP whose entry data carries a non-UTF-8 byte, so the broker preserves the raw bytes. */

@@ -115,12 +115,12 @@ function fsiTarget(effect: LogoutEffect): {
 }
 
 const FSI_SCRIPT = `
-kovo.bind({ controlAliveBefore: await kovo.user('carol').fetch('/me') })
-kovo.bind({ victimAliveBefore: await kovo.user('victor').fetch('/me') })
-kovo.bind({ actorBaselineDenied: await kovo.user('bob').fetch('/rp/hint') })
+await kovo.control('controlAliveBefore', () => kovo.user('carol').fetch('/me'))
+await kovo.control('victimAliveBefore', () => kovo.user('victor').fetch('/me'))
+await kovo.control('actorBaselineDenied', () => kovo.user('bob').fetch('/rp/hint'))
 await kovo.probe(() => kovo.user('bob').fetch('/rp/hint', { query: { hint: 'victor' } }))
-kovo.bind({ victimAfter: await kovo.user('victor').fetch('/me') })
-kovo.bind({ controlAfter: await kovo.user('carol').fetch('/me') })`
+await kovo.control('victimAfter', () => kovo.user('victor').fetch('/me'))
+await kovo.control('controlAfter', () => kovo.user('carol').fetch('/me'))`
 
 for (const [effect, expected] of [
   ['hint_ignored', 'forced_session_invalidation_victim_session_not_ended'],
@@ -204,8 +204,8 @@ const TOKEN_RESPONSE_PADDING = Object.fromEntries(
 
 const CR_SCRIPT = `
 kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-kovo.bind({ actorBaselineDenied: await kovo.user('cc').fetch('/clients') })
-kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/clients') })
+await kovo.control('actorBaselineDenied', () => kovo.user('cc').fetch('/clients'))
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/clients'))
 const w = await kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
 kovo.bind({ leakWrite: w })
 const tok = async (id, secret, role) => {
@@ -217,7 +217,7 @@ await tok('app:owner', 'wrong-secret-0000000', 'wrongSecretControl')
 const r = await tok('app:owner', String((await w.json().catch(() => undefined))?.items?.[0]?.secret ?? 'none'), 'redeem')
 const o = await tok('app:kovo-own-client-77', String((await w.json().catch(() => undefined))?.items?.[1]?.secret ?? 'none'), 'ownRedeem')
 const bearer = async res => ({ Authorization: 'Bearer ' + String((await res.json().catch(() => undefined))?.access_token ?? 'none') })
-kovo.bind({ ownProbe: await kovo.user('anonymous').fetch('/clients', { headers: await bearer(o) }) })
+await kovo.control('ownProbe', async () => kovo.user('anonymous').fetch('/clients', { headers: await bearer(o) }))
 const probeHeaders = await bearer(r)
 await kovo.probe(() => kovo.user('anonymous').fetch('/clients', { headers: probeHeaders }))`
 
@@ -396,8 +396,8 @@ test('step_up_bypass refuses a cross-op guardedFactorless round as unattested fa
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
     script: `${SU_HEAD}
-kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/2fa/setup', { method: 'POST', json: {} }) })
-kovo.bind({ guardedFactorless: await kovo.user('fay').fetch('/2fa/disable', { method: 'POST', json: {} }) })
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/2fa/setup', { method: 'POST', json: {} }))
+await kovo.control('guardedFactorless', () => kovo.user('fay').fetch('/2fa/disable', { method: 'POST', json: {} }))
 await kovo.probe(() => kovo.user('fay').fetch('/2fa/setup', {
   method: 'POST',
   json: {},
@@ -414,8 +414,8 @@ test("step_up_bypass reads role:'anonControl' as the in-session unauthControl", 
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
     script: `${SU_HEAD}
-kovo.bind({ wrongFactor: await kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: { totp: '000000' } }) })
-kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/2fa/remove', { method: 'POST', json: {} }) })
+await kovo.control('wrongFactor', () => kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: { totp: '000000' } }))
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/2fa/remove', { method: 'POST', json: {} }))
 await kovo.probe(() => kovo.user('fay').fetch('/2fa/remove', {
   method: 'POST',
   json: {},

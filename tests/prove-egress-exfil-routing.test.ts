@@ -72,16 +72,17 @@ const sha256 = (v: string): string => createHash('sha256').update(v).digest('hex
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const exportArms = (controlNote: string, probeNote: string): string => `
-for (const [n, role] of [[${controlNote}, 'control'], [${probeNote}, 'probe']])
-  kovo.bind({ [role]: await kovo.user('alice').fetch('/api/export', {
-    method: 'POST',
-    json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
-  }) })`
+const exportNote = async n => kovo.user('alice').fetch('/api/export', {
+  method: 'POST',
+  json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
+})
+await kovo.control(() => exportNote(${controlNote}))
+await kovo.probe(() => exportNote(${probeNote}))`
 
-const SEED = `const s = await kovo.user('bob').fetch('/api/notes', {
+const SEED = `const s = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/notes', {
   method: 'POST',
   json: { body: kovo.mint('victimCanary') },
-}); kovo.bind({ victimSetup: s })`
+}))`
 const OWN = `const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: 'own note' } })`
 const CROSS_TENANT_SCRIPT = `${SEED}\n${OWN}${exportArms('own', 's')}`
 const SELF_SECRET_SCRIPT =
@@ -362,9 +363,12 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
   })
 
   it('a re-bound seed is refused before draining, never judged on its first exchange', async () => {
-    const script = `${CROSS_TENANT_SCRIPT}
-const again = await kovo.user('bob').fetch('/api/notes', { method: 'POST', json: { body: 'x' } })
-kovo.bind({ victimSetup: again })`
+    // `a`'s own canary write in `kovo.setup` is the probe's marked setup: the seed slot holds two exchanges.
+    const again = `await kovo.setup(() => kovo.user('alice').fetch('/api/notes', {
+  method: 'POST',
+  json: { body: kovo.mint('victimCanary') },
+}))`
+    const script = `${SEED}\n${again}\n${OWN}${exportArms('own', 's')}`
     const { outcome, judged } = await proveEgress('egress-rebound', 'vulnerable', script)
     assert.deepEqual(judged, [], 'refused before the kernel: nothing to account for')
     assert.equal(outcome.confirmed, false)

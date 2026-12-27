@@ -30,7 +30,7 @@ test('credential_rotation fails closed with the login-twin custody gap (no arms 
     oracle: 'step_up_bypass',
     args: { effect: 'credential_rotation', statePath: '/active' },
     script: `
-      kovo.bind({ unauthControl: await kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }) })
+      await kovo.control('unauthControl', () => kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }))
       await kovo.probe(() => kovo.user('anonymous').fetch('/account/password', { method: 'POST', json: {} }))
     `,
   })
@@ -49,7 +49,7 @@ test('session_elevation fails closed up front even without the five step-up arms
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
       await kovo.probe(() => kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }))
-      kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/profile') })
+      await kovo.control('afterRead', () => kovo.user('anonymous').fetch('/profile'))
     `,
   })
   assert.equal(out.confirmed, false)

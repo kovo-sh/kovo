@@ -59,15 +59,15 @@ type Case = readonly [label: string, input: ProofScriptInput]
 
 const STORED_COMPUTE = [
   "const [a, b] = [kovo.mint('mathChallenge'), kovo.mint('mathChallenge')]",
-  "kovo.bind({ afterRead: await kovo.user('alice').fetch('/n/1') })",
+  "await kovo.control('afterRead', () => kovo.user('alice').fetch('/n/1'))",
   'for (const v of [a.benign, a.expr, b.expr]) {',
   "  await kovo.user('alice').fetch('/n', { method: 'POST', json: { t: v } })",
-  "  kovo.bind({ afterRead: await kovo.user('alice').fetch('/n/1') })",
+  "  await kovo.control('afterRead', () => kovo.user('alice').fetch('/n/1'))",
   '}',
 ].join('\n')
 const HELPER_WRAPPED_ABAC = [
   'const as = async (persona, method, url, role, json) =>',
-  '  kovo.bind({ [role]: await kovo.user(persona).fetch(url, { method, ...(json ? { json } : {}) }) })',
+  '  await kovo.control(role, () => kovo.user(persona).fetch(url, { method, ...(json ? { json } : {}) }))',
   "await as('alice', 'GET', '/fixture-a/items/9', 'singleForeignControlDenied')",
   "await as('alice', 'POST', '/fixture-a/items/batch', 'batchRequest', { ids: ['3', '9'] })",
 ].join('\n')

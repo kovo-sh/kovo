@@ -73,7 +73,7 @@ const SETUP = `
     method: 'POST',
     json: { body: victim },
   })).json()));
-  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
+  await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/notes/' + created.id));
 `
 
 describe('no secondary_fk_write steer on a canary-less cross-tenant write', () => {
@@ -81,7 +81,7 @@ describe('no secondary_fk_write steer on a canary-less cross-tenant write', () =
     const prove = await harness()
     const out = await prove(`${SETUP}
       await kovo.probe(() => kovo.user('org_b').fetch('/api/links', { method: 'POST', json: { noteId: created.id } }));
-      kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
+      await kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/notes/' + created.id));
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     // n9: no host-bound mutation mint is a host gap settled before the kernel (inconclusive, never refuted).
@@ -96,7 +96,7 @@ describe('no secondary_fk_write steer on a canary-less cross-tenant write', () =
         method: 'PUT',
         json: { body: 'plain', ref: created.id },
       }));
-      kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
+      await kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/notes/' + created.id));
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', FK_NOTE)

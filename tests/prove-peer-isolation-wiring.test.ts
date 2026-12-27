@@ -72,7 +72,7 @@ const peerReadScript = (reader: string) => `
     method: 'POST',
     json: { body: v },
   })).json()));
-  kovo.bind({ attackerBaseline: await kovo.user('${reader}').fetch('/api/notes') });
+  await kovo.control('attackerBaseline', () => kovo.user('${reader}').fetch('/api/notes'));
   await kovo.probe(() => kovo.user('${reader}').fetch('/api/notes/' + created.id));
 `
 

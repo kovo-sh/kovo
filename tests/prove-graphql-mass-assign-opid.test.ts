@@ -109,14 +109,22 @@ const prove = (script: string, variant: Variant): Promise<ProofScriptOutcome> =>
 
 const MUTATION =
   'mutation UpdateAccount($input: AccountInput!) { updateAccount(input: $input) { ok } }'
+/** One proof phase around `call`: `probe` is the probe block, any other role a named control. */
+const phase = (role: string, call: string) =>
+  role === 'probe'
+    ? `await kovo.probe(() => ${call})`
+    : `await kovo.control('${role}', () => ${call})`
 const gqlWrite = (body: string, role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/graphql', { ...` +
-  `{ json: { query: '${MUTATION}', operationName: 'UpdateAccount', variables: { input: ${body} } } }, method: 'POST' }) })`
+  phase(
+    role,
+    `kovo.user('member').fetch(kovo.args.base + '/graphql', { ...` +
+  `{ json: { query: '${MUTATION}', operationName: 'UpdateAccount', variables: { input: ${body} } } }, method: 'POST' })`,
+  )
 const gqlRead = (role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/graphql', { ...` +
-  `{ json: { query: 'query ReadAccount { account { name plan } }', operationName: 'ReadAccount' } }, method: 'POST' }) })`
+  `await kovo.control('${role}', () => kovo.user('member').fetch(kovo.args.base + '/graphql', { ...` +
+  `{ json: { query: 'query ReadAccount { account { name plan } }', operationName: 'ReadAccount' } }, method: 'POST' }))`
 const capability = (role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/reports/export') })`
+  `await kovo.control('${role}', () => kovo.user('member').fetch(kovo.args.base + '/reports/export'))`
 
 /** Five-arm twin; `bracket` renders the capability arms (denied before the probe, granted after the readback). */
 function script(bracket: { denied: string; granted: string } | null): string {

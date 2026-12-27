@@ -97,11 +97,11 @@ const script = (o: { readonly controlToken: boolean; readonly probeCsrf: string 
   const token = /content="([^"]+)"/.exec(page)[1]
   const ctl = ${o.controlToken ? `{ 'x-csrf-token': token }` : '{}'}
   await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1' } }))
-  kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(url, {
+  await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, {
     method: 'POST',
     json: { displayName: 'anon-name-1' },
     csrf: 'omit',
-  }) })
+  }))
   // A CORS simple cross-site POST: a text/plain body the app parses as JSON (no preflight).
   const headers = { origin: 'https://fixture-e.invalid', 'content-type': 'text/plain' }
   const body = JSON.stringify({ displayName: c })

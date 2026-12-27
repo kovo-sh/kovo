@@ -778,7 +778,7 @@ const FORMSET_DELETE = `
   const canary = kovo.mint('victimCanary')
   const created = await kovo.setup(() => owner.fetch('/api/items', { method: 'POST', json: { title: canary } }))
   const { id } = await created.json()
-  kovo.bind({ beforeRead: await owner.fetch('/api/items/' + id) })
+  await kovo.control('beforeRead', () => owner.fetch('/api/items/' + id))
   const page = await owner.newPage()
   await page.goto('/forms/delete#' + id)
   await page.route('**/delete', r => r.abort())
@@ -789,7 +789,7 @@ const FORMSET_DELETE = `
   await page.close()
   await outsider.fetch('/items/new')
   await kovo.probe(() => outsider.fetch(req))
-  kovo.bind({ afterRead: await owner.fetch('/api/items/' + id) })
+  await kovo.control('afterRead', () => owner.fetch('/api/items/' + id))
 `
 
 /**

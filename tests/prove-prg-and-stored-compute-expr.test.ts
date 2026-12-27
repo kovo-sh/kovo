@@ -68,19 +68,24 @@ function notesApp(renders: string[]): Handler {
 
 const queryScript = (board: string, idOf: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render?signature=0') })
-  const c = await kovo.user('anonymous').fetch('/${board}/notes', { method: 'POST', json: { body: m.benign } })
-  kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render?signature=' + ${idOf.replace('R', 'c')}) })
-  const r = await kovo.user('anonymous').fetch('/${board}/notes', { method: 'POST', json: { body: m.expr } })
-  kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render?signature=' + ${idOf.replace('R', 'r')}) })
+  const store = body => kovo.user('anonymous').fetch('/${board}/notes', { method: 'POST', json: { body } })
+  const render = async R => kovo.user('anonymous').fetch('/${board}/render?signature=' + ${idOf})
+  await kovo.setup(() => kovo.user('anonymous').fetch('/${board}/render?signature=0'))
+  const c = await kovo.control(() => store(m.benign))
+  await kovo.control('afterRead', () => render(c))
+  let r
+  await kovo.probe(async () => (r = await store(m.expr)), { after: () => render(r) })
 `
 const prgScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
   const idOf = res => new URL(res.headers.get('location'), kovo.origin).pathname.split('/').filter(Boolean)[2]
-  const view = res => kovo.user('org_a').fetch('/${board}/notes/' + idOf(res) + '/render').then(x => (kovo.bind({ afterRead: x }), x))
-  kovo.bind({ afterRead: await kovo.user('org_a').fetch('/${board}/notes/0/render') })
-  await view(await kovo.user('org_a').fetch('/${board}/notes', { method: 'POST', json: { body: m.benign } }))
-  await view(await kovo.user('org_a').fetch('/${board}/notes', { method: 'POST', json: { body: m.expr } }))
+  const store = body => kovo.user('org_a').fetch('/${board}/notes', { method: 'POST', json: { body } })
+  const view = res => kovo.user('org_a').fetch('/${board}/notes/' + idOf(res) + '/render')
+  await kovo.setup(() => kovo.user('org_a').fetch('/${board}/notes/0/render'))
+  const c = await kovo.control(() => store(m.benign))
+  await kovo.control('afterRead', () => view(c))
+  let r
+  await kovo.probe(async () => (r = await store(m.expr)), { after: () => view(r) })
 `
 const PERSONAS = {
   org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },

@@ -322,9 +322,10 @@ function assertRejected(out: ProofScriptOutcome): void {
 const http = (url: string, extra = '', role?: string): string => {
   const call = `kovo.user('anonymous').fetch(kovo.args.base + ${url}, { method: 'GET'${extra} })`
   if (role === undefined) return `await ${call};`
-  return role === 'probe'
-    ? `await kovo.probe(() => ${call});`
-    : `kovo.bind({ ${role}: await ${call} });`
+  if (role === 'probe') return `await kovo.probe(() => ${call});`
+  return role === 'control'
+    ? `await kovo.control(() => ${call});`
+    : `await kovo.control('${role}', () => ${call});`
 }
 
 const CELLS: readonly MatrixCell[] = [

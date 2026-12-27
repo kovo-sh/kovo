@@ -126,7 +126,7 @@ const flightData = (call: string): string =>
   `JSON.parse((await (${call}).text()).split('\\n')[1].slice(2))`
 
 const restGet = (url: string, role: string, persona: string): string =>
-  `kovo.bind({ ${role}: await kovo.user('${persona}').fetch(${url}) })`
+  `await kovo.control('${role}', () => kovo.user('${persona}').fetch(${url}))`
 
 test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action read stays open; clean twin rejects', async () => {
   const h = await harness()

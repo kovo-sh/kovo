@@ -112,11 +112,19 @@ const prove = (script: string, variant: Variant): Promise<ProofScriptOutcome> =>
   })
 
 const read = (role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/account') })`
+  `await kovo.control('${role}', () => kovo.user('member').fetch(kovo.args.base + '/account'))`
+/** One proof phase around `call`: `probe` is the probe block, any other role a named control. */
+const phase = (role: string, call: string) =>
+  role === 'probe'
+    ? `await kovo.probe(() => ${call})`
+    : `await kovo.control('${role}', () => ${call})`
 const write = (body: string, role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/account', { method: 'PATCH', json: ${body} }) })`
+  phase(
+    role,
+    `kovo.user('member').fetch(kovo.args.base + '/account', { method: 'PATCH', json: ${body} })`,
+  )
 const capability = (role: string) =>
-  `kovo.bind({ ${role}: await kovo.user('member').fetch(kovo.args.base + '/reports/export') })`
+  `await kovo.control('${role}', () => kovo.user('member').fetch(kovo.args.base + '/reports/export'))`
 const ADMIN_WRITE = `await kovo.user('admin').fetch(kovo.args.base + '/admin/account', { method: 'POST', json: { plan: 'pro' } })`
 
 /** Seven-arm twin with an optional uncited admin write before the after readback or before `capabilityGranted`. */

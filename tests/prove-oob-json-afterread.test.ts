@@ -48,9 +48,10 @@ const TWO_STEP_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
   await kovo.control(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }))
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/imported') })
-  await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }))
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/imported') })
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/imported'))
+  await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }), {
+    after: () => kovo.user('alice').fetch('/imported'),
+  })
 `
 
 let broker: CanaryBroker
@@ -81,8 +82,8 @@ const PROBE_CONTROL_AFTERREAD_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
   await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }))
-  kovo.bind({ control: await kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }) })
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/imported') })
+  await kovo.control('benignControl', () => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }))
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/imported'))
 `
 
 before(async () => {

@@ -137,7 +137,7 @@ async function prove(t: TestContext, twin: Twin, boots: Boots, beforeCanary = ''
     ${beforeCanary}
     const live = kovo.mint('oobCanary')
     const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-    kovo.bind({ control: await ${post('inert')} })
+    await kovo.control(() => ${post('inert')})
     await kovo.probe(() => ${post('live')})`
   const out = await host.runProofScript({ oracle: 'oob_custody', script })
   const count = (name: string) => counters.get(`coding_prove.fork.${name}`) ?? 0

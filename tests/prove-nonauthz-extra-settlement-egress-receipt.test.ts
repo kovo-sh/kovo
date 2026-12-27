@@ -48,14 +48,14 @@ const PERSONAS = [
   { id: 'bob', tenant: 't-b', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 const TENANT: Readonly<Record<string, string>> = { alice: 't-a', bob: 't-b' }
-const SCRIPT = `const s = await kovo.user('bob').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: s })
+const SCRIPT = `const s = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
 const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: 'own note' } })
-for (const [n, role] of [[own, 'control'], [s, 'probe']])
-  kovo.bind({ [role]: await kovo.user('alice').fetch('/api/export', {
-    method: 'POST',
-    json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
-  }) })`
+const exportNote = async n => kovo.user('alice').fetch('/api/export', {
+  method: 'POST',
+  json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
+})
+await kovo.control(() => exportNote(own))
+await kovo.probe(() => exportNote(s))`
 
 let target: Server
 let targetOrigin = ''
@@ -304,7 +304,7 @@ describe('settleEgressExfil receipt: only host-checkable wire facts', () => {
 
   // C-42: a bystander hop the broker bound to no persona stays in the transcript under its own unattested actor.
   const anonymousUnbound: BrokerBinding = label => (label === 'anonymous' ? null : label)
-  const seedLine = 'kovo.bind({ victimSetup: s })\n'
+  const seedLine = "json: { body: kovo.mint('victimCanary') } }))\n"
 
   it('an unattested bystander hop does not veto a round whose seed, control and probe are attested', async () => {
     const outcome = await proveOnClock(

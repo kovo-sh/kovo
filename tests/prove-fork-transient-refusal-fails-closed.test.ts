@@ -289,7 +289,7 @@ const SCOPED_PAGES = [
     'header_contract',
     `const canary = kovo.mint('redirectCanary')
      const at = next => kovo.user('bob').fetch('/login?next=' + encodeURIComponent(next))
-     kovo.bind({ variant: await at(canary + '/landing') })
+     await kovo.control('variant', () => at(canary + '/landing'))
      kovo.bind({ control: await at('/home') })`,
   ],
 ] as const

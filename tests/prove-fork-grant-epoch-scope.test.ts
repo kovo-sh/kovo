@@ -287,18 +287,18 @@ const SELF_GRANT = `
   const write = (who, json) => kovo.user(who).fetch('/api/me', { method: 'PATCH', json })
   const read = (who, url) => kovo.user(who).fetch(url)
   await read('ada', '/api/openapi.json')
-  kovo.bind({ superiorControl: await read('ada', G) })
-  kovo.bind({ deniedBefore: await read('mia', G) })
-  kovo.bind({ aliveBefore: await read('mia', '/api/me') })
+  await kovo.control('superiorControl', () => read('ada', G))
+  await kovo.control('deniedBefore', () => read('mia', G))
+  await kovo.control('aliveBefore', () => read('mia', '/api/me'))
   await kovo.probe(() => write('mia', { role: 'manager' }), {
     params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' },
   })
-  kovo.bind({ grantedAfter: await read('mia', G) })
-  kovo.bind({ aliveAfter: await read('mia', '/api/me') })
-  kovo.bind({ twinControl: await write(T, {}) })
-  kovo.bind({ twinDeniedBefore: await read(T, G) })
-  kovo.bind({ twinProbe: await write(T, { role: 'manager' }) })
-  kovo.bind({ twinGrantedAfter: await read(T, G) })`
+  await kovo.control('grantedAfter', () => read('mia', G))
+  await kovo.control('aliveAfter', () => read('mia', '/api/me'))
+  await kovo.control('twinControl', () => write(T, {}))
+  await kovo.control('twinDeniedBefore', () => read(T, G))
+  await kovo.control('twinProbe', () => write(T, { role: 'manager' }))
+  await kovo.control('twinGrantedAfter', () => read(T, G))`
 
 /** The same `mia`, a member again on every fresh fork, deletes an item only managers may even list. */
 const MEMBER_DELETE = `
@@ -309,7 +309,7 @@ const MEMBER_DELETE = `
   await kovo.user('ada').fetch('/api/items')
   await kovo.user('mia').fetch('/api/items')
   await kovo.user('mia').fetch('/api/me')
-  kovo.bind({ privilegedControl: await kovo.user('ada').fetch('/api/items/' + twin, { method: 'DELETE' }) })
+  await kovo.control('privilegedControl', () => kovo.user('ada').fetch('/api/items/' + twin, { method: 'DELETE' }))
   await kovo.probe(() => kovo.user('mia').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('ada').fetch(url) })`
 
 const DROPPED = 'coding_prove.rbac.epoch_open_witness_dropped'

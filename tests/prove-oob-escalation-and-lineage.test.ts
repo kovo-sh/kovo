@@ -678,7 +678,7 @@ const PAIRED = `
 const STORED_PROBE_ONLY = `
   const live = kovo.mint('oobCanary')
   await kovo.probe(() => kovo.user('alice').fetch('/save', { method: 'POST', json: { url: live } }))
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/run', { method: 'POST', json: {} }) })
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/run', { method: 'POST', json: {} }))
 `
 const PROBE_ONLY = `
   const live = kovo.mint('oobCanary')

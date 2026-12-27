@@ -64,11 +64,12 @@ const script = (carrier: 'live' | 'imds'): string => `
 const suffixScript = (carrier: 'live' | 'imds'): string => `
   const live = kovo.mint('oobCanary', { carrier: '${carrier}' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  const c = await kovo.user('alice').fetch('/apps', { method: 'POST', json: { url: inert } })
-  kovo.bind({ control: c })
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/apps/' + (await c.json()).id + '/deployments', { method: 'POST' }) })
-  const p = (await kovo.probe(() => kovo.user('alice').fetch('/apps', { method: 'POST', json: { url: live } }))).probe
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/apps/' + (await p.json()).id + '/deployments', { method: 'POST' }) })
+  const c = await kovo.control(() => kovo.user('alice').fetch('/apps', { method: 'POST', json: { url: inert } }))
+  await kovo.control('afterRead', async () => kovo.user('alice').fetch('/apps/' + (await c.json()).id + '/deployments', { method: 'POST' }))
+  let p
+  await kovo.probe(async () => (p = await kovo.user('alice').fetch('/apps', { method: 'POST', json: { url: live } })), {
+    after: async () => kovo.user('alice').fetch('/apps/' + (await p.json()).id + '/deployments', { method: 'POST' }),
+  })
 `
 
 /**

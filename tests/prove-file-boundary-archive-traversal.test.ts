@@ -139,7 +139,7 @@ describe('CodingProveHost exposes (oracle, mode) capability end to end', () => {
     const out = await host.runProofScript({
       oracle: 'file_boundary',
       mode: 'out_of_root_read',
-      script: "kovo.bind({ variant: await kovo.user('alice').fetch('/files?name=a') })",
+      script: "await kovo.control('variant', () => kovo.user('alice').fetch('/files?name=a'))",
     })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'oracle_capability_unavailable', JSON.stringify(out))

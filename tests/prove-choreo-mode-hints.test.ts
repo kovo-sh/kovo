@@ -178,7 +178,7 @@ describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
       })).json()));
       await kovo.user('org_a').fetch('/api/notes/' + created.id);
       const mut = kovo.mint('mutationCanary');
-      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: mut } }) });
+      await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: mut } }));
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: 'plain' } }));
       await kovo.user('org_a').fetch('/api/notes/' + created.id);
     `

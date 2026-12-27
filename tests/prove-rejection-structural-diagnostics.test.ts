@@ -104,10 +104,10 @@ const witness = (denied: string) => `
 `
 const MUTATING_PROBE = `
   const mark = kovo.mint('mutationCanary');
-  kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/projects/p_owner_99/settings', {
+  await kovo.control('privilegedControl', () => kovo.user('owner').fetch('/api/projects/p_owner_99/settings', {
     method: 'PUT',
     json: { title: 'owner-set' },
-  }) });
+  }));
   await kovo.probe(() => kovo.user('member').fetch('/api/projects/p_owner_99/settings', {
     method: 'PUT',
     json: { title: mark },
@@ -129,7 +129,7 @@ describe('an open role policy names raw facts only (no recipe prose)', () => {
   it('a read probe below a denied parent sends no further owner or re-denial read of the parent', async () => {
     const { prove } = await rbacHarness()
     const out = await prove(`${witness('member')}
-      kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/projects/p_owner_99/settings') });
+      await kovo.control('privilegedControl', () => kovo.user('owner').fetch('/api/projects/p_owner_99/settings'));
       await kovo.probe(() => kovo.user('member').fetch('/api/projects/p_owner_99/settings'));
     `)
     const trace = out.trace ?? []

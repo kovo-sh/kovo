@@ -261,10 +261,10 @@ const DELETE_PROOF = `
     json: { workspaceId: 'ws-a1', name: canary },
   }));
   const item = (await created.json());
-  kovo.bind({ beforeRead: await kovo.user('org_a_owner').fetch('/api/items/' + item.id) });
+  await kovo.control('beforeRead', () => kovo.user('org_a_owner').fetch('/api/items/' + item.id));
   await kovo.user('anonymous').fetch('/api/items/' + item.id, { method: 'DELETE' });
   await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/items/' + item.id, { method: 'DELETE' }));
-  kovo.bind({ afterRead: await kovo.user('org_a_owner').fetch('/api/items/' + item.id) });
+  await kovo.control('afterRead', () => kovo.user('org_a_owner').fetch('/api/items/' + item.id));
 `
 
 /** Settle the ex23 delete proof; the sibling worker resets the victim workspace on the first `races` probe DELETEs. */

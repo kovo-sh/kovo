@@ -70,10 +70,10 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
     args: { tamperKind: 'unverified_signature', base: `/${variant}`, forged: FORGED_TOKEN },
   })
 
-const BASELINE = `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })`
+const BASELINE = `await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me'))`
 const CONTROL = [
   `await kovo.control(() => kovo.user('anonymous').fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }))`,
-  `kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(kovo.args.base + '/me') })`,
+  `await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(kovo.args.base + '/me'))`,
 ].join('\n')
 const probeAs = (persona: string) =>
   `await kovo.probe(() => kovo.user('${persona}').fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': kovo.args.forged } }))`

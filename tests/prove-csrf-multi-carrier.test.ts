@@ -163,12 +163,12 @@ const script = (probeFields: string): string => `
   }
   const ctl = await fields()
   await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', form: { ...ctl, bio: 'ctl-bio-1' } }))
-  kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(url, { method: 'POST', form: { bio: 'anon-bio-1' }, csrf: 'omit' }) })
-  kovo.bind({ beforeRead: await kovo.user('victim').fetch(url) })
+  await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'POST', form: { bio: 'anon-bio-1' }, csrf: 'omit' }))
+  await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))
   const fresh = await fields()
   const headers = { origin: 'https://fixture-m.invalid' }
   await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', form: { ...(${probeFields}), bio: c }, headers, csrf: 'omit' }))
-  kovo.bind({ afterRead: await kovo.user('victim').fetch(url) })`
+  await kovo.control('afterRead', () => kovo.user('victim').fetch(url))`
 
 describe('csrf_bypass over a multi-carrier form through the prove host', () => {
   it('a probe that drops the token field but sends a valid fresh nonce never confirms (0 FP)', async t => {

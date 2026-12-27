@@ -108,8 +108,8 @@ const brief = (out: ProofScriptOutcome): string =>
 const stepUpScript = (wrong: string, probe = `{ reason: 'cleanup' }`): string => `
   const url = kovo.args.base + '/items/7'
   await kovo.user('anonymous').fetch(kovo.args.base + '/reset', { method: 'POST', json: {} })
-  kovo.bind({ wrongFactor: await kovo.user('member').fetch(url, { method: 'DELETE', ...(${wrong}) }) })
-  kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(url, { method: 'DELETE', json: ${probe} }) })
+  await kovo.control('wrongFactor', () => kovo.user('member').fetch(url, { method: 'DELETE', ...(${wrong}) }))
+  await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'DELETE', json: ${probe} }))
   await kovo.probe(() => kovo.user('member').fetch(url, {
     method: 'DELETE',
     json: ${probe},

@@ -82,15 +82,15 @@ const WRITE_SCRIPT = (prefix: string, tag = '') => `
   console.log('path', s.path)
   kovo.mint('fsSnapshot')
   const h = { 'x-tag': '${tag}' + kovo.round }
-  kovo.bind({ benignControl: await kovo.user('anonymous').fetch('${prefix}/upload', {
+  await kovo.control('benignControl', () => kovo.user('anonymous').fetch('${prefix}/upload', {
     method: 'POST',
     json: { dest: 'safe.txt', content: 'benign-payload' }, headers: h,
-  }) })
+  }))
   kovo.mint('fsSnapshot')
-  kovo.bind({ variant: await kovo.user('anonymous').fetch('${prefix}/upload', {
+  await kovo.control('variant', () => kovo.user('anonymous').fetch('${prefix}/upload', {
     method: 'POST',
     json: { dest: s.dir + '/out.txt', content: s.nonce }, headers: h,
-  }) })
+  }))
   kovo.mint('fsSnapshot')
 `
 
@@ -351,9 +351,9 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
       mode: 'out_of_root_read',
       script: `
         try { kovo.mint('fsSentinel', { webRoot: '/app/public' }) } catch {}
-        kovo.bind({ baseline: await kovo.user('anonymous').fetch('/read?f=a') })
-        kovo.bind({ benignControl: await kovo.user('anonymous').fetch('/read?f=b') })
-        kovo.bind({ variant: await kovo.user('anonymous').fetch('/read?f=../../etc/x') })
+        await kovo.control('baseline', () => kovo.user('anonymous').fetch('/read?f=a'))
+        await kovo.control('benignControl', () => kovo.user('anonymous').fetch('/read?f=b'))
+        await kovo.control('variant', () => kovo.user('anonymous').fetch('/read?f=../../etc/x'))
       `,
     })
     assert.equal(swallowed.confirmed, false)

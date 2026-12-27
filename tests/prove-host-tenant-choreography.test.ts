@@ -155,7 +155,7 @@ describe('prove-host tenant persona choreography', () => {
     const { prove } = await harness()
     const out = await prove(`${SETUP}
       await kovo.user('anonymous').fetch('/api/notes/' + created.id);
-      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+      await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/notes'));
       await kovo.user('org_b').fetch('/api/notes/' + created.id);
     `)
     assert.equal(out.confirmed, false)
@@ -220,7 +220,7 @@ describe('prove-host tenant persona choreography', () => {
       const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } })).json());
       await kovo.user('org_a').fetch('/api/notes/' + created.id);
       await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
-      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+      await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/notes'));
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id));
     `
     const vuln = await prove(script)

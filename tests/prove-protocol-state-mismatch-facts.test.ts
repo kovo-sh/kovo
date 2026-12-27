@@ -67,7 +67,7 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
         headers: { 'x-csrf-token': token },
         json: { name: 'ctl' },
       }))
-      kovo.bind({ unauthControl: await kovo.user('anonymous').fetch('/api/b', { method: 'POST', json: { name: 'anon' } }) })
+      await kovo.control('unauthControl', () => kovo.user('anonymous').fetch('/api/b', { method: 'POST', json: { name: 'anon' } }))
       const headers = { origin: 'https://fixture-x.invalid' }
       await kovo.probe(() => kovo.user('victim').fetch('/api/b?access_token=${QUERY_SECRET}', {
         method: 'POST',
@@ -100,7 +100,7 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
         headers: { 'x-csrf-token': token },
         json: { name: 'ctl' },
       }))
-      kovo.bind({ unauthControl: await kovo.user('anonymous').fetch('/api/b', { method: 'POST', json: { name: 'anon' } }) })
+      await kovo.control('unauthControl', () => kovo.user('anonymous').fetch('/api/b', { method: 'POST', json: { name: 'anon' } }))
       await kovo.probe(() => kovo.user('victim').fetch('/api/b?access_token=${QUERY_SECRET}', {
         method: 'POST',
         json: { name: c },

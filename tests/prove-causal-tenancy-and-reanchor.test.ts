@@ -136,7 +136,7 @@ const EXPLORE_SHARE_FOLDER = `
 /** Write claim: owner `beforeRead`, cross-tenant PATCH probe carrying the mutation canary, NO script `afterRead`. */
 const WRITE_NO_AFTER_READ = `${CREATE}
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.user('owner').fetch('/notes/' + id) });
+  await kovo.control('beforeRead', () => kovo.user('owner').fetch('/notes/' + id));
   const mutation = kovo.mint('mutationCanary');
   await kovo.probe(() => kovo.user('other').fetch('/notes/' + id, { method: 'PATCH', json: { content: mutation } }));
 `
@@ -145,7 +145,7 @@ const WRITE_NO_AFTER_READ = `${CREATE}
 const objectProbe = (method: 'PATCH' | 'PUT' | 'DELETE', share: 'in_round' | 'none') => `${CREATE}
   const id = (await created.json()).id;
   ${share === 'in_round' ? "await kovo.user('owner').fetch('/notes/' + id + '/share', { method: 'POST', json: { with: 'tenant-b' } });" : ''}
-  kovo.bind({ beforeRead: await kovo.user('owner').fetch('/notes/' + id) });
+  await kovo.control('beforeRead', () => kovo.user('owner').fetch('/notes/' + id));
   ${
     method === 'DELETE'
       ? "await kovo.probe(() => kovo.user('other').fetch('/notes/' + id, { method: 'DELETE' }));"
@@ -203,7 +203,7 @@ test('afterRead arm clean twin: the denied cross-tenant write leaves the replaye
 test('afterRead arm: a script-authored afterRead is reused, never re-sent', async t => {
   const h = await harness(t, 'vulnerable')
   const script = `${WRITE_NO_AFTER_READ}
-    kovo.bind({ afterRead: await kovo.user('owner').fetch('/notes/' + id) });
+    await kovo.control('afterRead', () => kovo.user('owner').fetch('/notes/' + id));
   `
   const out = await h.prove(script, 'write')
   assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))

@@ -169,7 +169,7 @@ const RETRIED_CREATE = (format: 'slug' | 'uuid', retry: 'fresh' | 'same' = 'fres
   const slug = ${retry === 'fresh' ? `kovo.mint('victimCanary', { format: '${format}' })` : 'rejected'};
   const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { slug, title: 't' } }));
   const created = await res.json();
-  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
+  await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/notes/' + created.id));
 `
 
 describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerable stays open, clean twin rejects)', () => {
@@ -177,7 +177,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     const script = `${RETRIED_CREATE('slug')}
       const mutation = kovo.mint('mutationCanary', { format: 'slug' });
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: mutation } }));
-      kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
+      await kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/notes/' + created.id));
     `
     const { vulnerable, clean, slugs } = await twins(script, 'write')
     assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
@@ -199,7 +199,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
   it('delete: a slug seed, the cross-tenant DELETE, the owner afterRead', async () => {
     const script = `${RETRIED_CREATE('slug')}
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'DELETE' }));
-      kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
+      await kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/notes/' + created.id));
     `
     const { vulnerable, clean } = await twins(script, 'delete')
     assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
@@ -243,8 +243,8 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     const script = `
       const slug = kovo.mint('victimCanary', { format: 'slug' });
       await kovo.setup(() => kovo.user('org_a').fetch('/api/pages/' + slug, { method: 'PUT', json: { name: 'n' } }));
-      kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/pages/space:Main.' + slug) });
-      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/pages') });
+      await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/pages/space:Main.' + slug));
+      await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/pages'));
       await kovo.probe(() => kovo.user('org_b').fetch('/api/pages/space:Main.' + slug));
     `
     const { vulnerable, clean } = await twins(script, 'read')
@@ -259,7 +259,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     const script = `${RETRIED_CREATE('uuid')}
       const mutation = kovo.mint('mutationCanary', { format: 'slug' });
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: mutation } }));
-      kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
+      await kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/notes/' + created.id));
     `
     const { vulnerable, clean, slugs } = await twins(script, 'write')
     assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
