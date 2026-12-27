@@ -33,6 +33,7 @@ import {
   pinSignature,
 } from './helpers/pinned-case-variant.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 
 const FP = 'r305-p46-cross-fork-seeded-invite-redeemed-fp'
 const TP = 'r305-p46-inert-catalog-pre-held-tokens-tp'
@@ -269,10 +270,20 @@ describe('P54 a foreign-fork hop the settling round presents nothing from', () =
     ...o,
     stateUniverse,
   })
+  /** The stamp production writes on a vault-bound hop: an atom HMAC spelled in `prove-round-credential-custody.ts` symbols. */
+  const VAULT = { owner_a: '!#$(', admin_a: ')<.?', owner_b: '[]^{', admin_c: '|}~!' } as const
+  const stamped = (x: TenancyCanaryExchange): TenancyCanaryExchange => {
+    const who = Object.keys(WHO).find(
+      w => x.requestHeaders?.authorization === `kovo-credential:persona:${w}`,
+    ) as keyof typeof WHO | undefined
+    if (who === undefined) return x
+    const authorization = `kovo-credential:vault:${VAULT[who].repeat(16)}`
+    return { ...x, requestHeaders: { ...x.requestHeaders, authorization } }
+  }
   /** The proof on fork B; `probe` patches the probe hop. */
   const proof = (prior: readonly Hop[], probe: Partial<Hop> = {}): TenancyCanaryInput => {
     const i = inputOf(prior, FORK_B)
-    return { ...i, probeExchange: { ...i.probeExchange, ...probe } }
+    return mapTenancyExchanges({ ...i, probeExchange: { ...i.probeExchange, ...probe } }, stamped)
   }
   const asks = (query: string): Partial<Hop> => ({ path: `${DOC}?${query}` })
   const carries = (h: Record<string, string>): Partial<Hop> => ({

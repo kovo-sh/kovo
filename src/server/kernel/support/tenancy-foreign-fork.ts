@@ -151,8 +151,7 @@ function presentedRuns(t: string): string[] {
 }
 
 /** A credential the host's vault put on the wire: no script typed it, and `handsNoCredential` covers who issued it. */
-const vaultStamp = (v: string): boolean =>
-  v.startsWith('kovo-credential:vault:') || v.startsWith('kovo-credential:persona:')
+const vaultStamp = (v: string): boolean => v.startsWith('kovo-credential:vault:')
 
 /** Every request plane of `h` that could carry a value on (`null`: one the host cannot read). */
 function presentedTexts({ f, path, body }: PresentingHop): string[] | null {
