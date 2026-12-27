@@ -188,6 +188,7 @@ test(
       served: published(t, 'lab.fork.vm_clone_served'),
       measured: published(t, 'lab.fork.standby_sized.vm_private_measured'),
     }
+    const target = { healthTimeoutMs: 180_000 }
     const captureStartedAt = performance.now()
     const captured = await captureTemplate({
       ...{ ports, s0Epoch: 'epoch-1', images: [DB_IMAGE], bringUpS0, signal },
@@ -195,7 +196,7 @@ test(
         ...{ shape: { cpus: 2, memoryMiB: 1536 }, ...VM_GUEST_PORTS },
         agentKey,
       },
-      target: { healthTimeoutMs: 180_000 },
+      target,
     })
     assert.ok(captured.kind === 'captured', JSON.stringify(captured))
     scope.defer(captured.dispose)
@@ -211,7 +212,7 @@ test(
     const binding = { s0Epoch: 'epoch-1', frozenDbDigest: identity.frozenDbDigest }
     const wake = async (forkId: string) => {
       const startedAt = performance.now()
-      const restored = await restoreClone({ ports, template, binding, forkId, signal })
+      const restored = await restoreClone({ ports, template, binding, forkId, target, signal })
       assert.ok(restored.kind === 'restored', JSON.stringify(restored))
       scope.defer(restored.clone.dispose)
       assert.equal(restored.clone.phase, 'restored_paused')
@@ -251,7 +252,9 @@ test(
     assert.equal(seen.measured.length, 2)
 
     const stale = { s0Epoch: 'epoch-2', frozenDbDigest: identity.frozenDbDigest }
-    const refused = await restoreClone({ ports, template, binding: stale, forkId: 'f3', signal })
+    const refused = await restoreClone({
+      ...{ ports, template, target, signal, binding: stale, forkId: 'f3' },
+    })
     assert.ok(refused.kind === 'cold_docker_only')
     assert.match(refused.detail, /mismatch on s0Epoch/)
 

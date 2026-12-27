@@ -4,7 +4,8 @@
  *   (1) the lab's mail catcher beside `app-a`, attested by the operator's sensors descriptor: its container only forwards
  *       to AF_UNIX sockets of this host, so with nothing behind them a clone loses nothing;
  *   (2) a QMP connection lost around a clone's `cont`. The real materializer runs against a scripted QEMU: a process of
- *       its own that serves QMP and the guest agent.
+ *       its own that serves QMP and the guest agent;
+ *   (3) on the same QEMU, a clone that never comes up: it is ended within the target's health budget, not waited for.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -15,12 +16,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { LAB_EXT_DIR, LAB_EXT_PIPES } from '../packages/cli/src/lab-ext.mjs'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { eligibleOn } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import { LabForkRssLedger } from '../src/server/runtime/lab/lab-fork-memory.ts'
+import { RunForkTemplate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
+import type { ForkTarget } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import {
   openCorrelatedQmpSession,
   qmpConnectionLost,
@@ -31,6 +36,7 @@ import {
   restoreClone,
 } from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { openSealedVm } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
+import type { VmGuestEngine } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { topologyDigestOf } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import {
   createCaptureRam,
@@ -259,6 +265,14 @@ type Cont =
   | 'die'
   | 'drop_and_shut_down'
 
+/** How the scripted machine behaves besides its `cont`s; `mute` takes connections and never writes. */
+interface Machine {
+  readonly guest: 'answers' | 'slow' | 'mute' | 'mute_after_clock'
+  readonly load: 'done' | 'slow' | 'stuck'
+  readonly healthTimeoutMs: number
+}
+const HEALTHY: Machine = { guest: 'answers', load: 'done', healthTimeoutMs: 20_000 }
+
 /** `node fake.cjs <plan> <QEMU argv>`: starts itself again detached, as `-daemonize`, and exits once that one serves. */
 const FAKE_QEMU = `
 const fs = require('fs'), net = require('net'), { spawn } = require('child_process')
@@ -274,7 +288,7 @@ if (!process.env.FAKE_SERVES) {
   child.once('message', () => process.exit(0))
   child.once('exit', () => process.exit(1))
 } else {
-  let state = 'inmigrate', conts = 0
+  let state = 'inmigrate', conts = 0, loaded = plan.load === 'done'
   const log = line => fs.appendFileSync(plan.log, line + '\\n')
   const lines = (socket, onLine) => {
     let buffer = ''
@@ -294,7 +308,12 @@ if (!process.env.FAKE_SERVES) {
     lines(socket, ({ execute, id }) => {
       const reply = value => socket.write(JSON.stringify({ ...value, id }) + '\\n')
       if (execute === 'migrate-incoming') state = 'paused'
-      if (execute === 'query-migrate') return reply({ return: { status: 'completed' } })
+      if (execute === 'migrate-incoming' && plan.load === 'slow') setTimeout(() => {
+        loaded = true
+        const timestamp = { seconds: 1, microseconds: 0 }
+        socket.write(JSON.stringify({ event: 'MIGRATION', data: { status: 'completed' }, timestamp }) + '\\n')
+      }, 300)
+      if (execute === 'query-migrate') return reply({ return: { status: loaded ? 'completed' : 'active' } })
       if (execute === 'query-status') return reply({ return: { status: state } })
       if (execute !== 'cont') return reply({ return: {} })
       const how = plan.conts[conts++]
@@ -311,16 +330,19 @@ if (!process.env.FAKE_SERVES) {
     })
   })
   const agent = net.createServer(socket => {
+    if (plan.guest === 'mute') return void log('dialed')
     const challenge = randomBytes(16).toString('hex')
     socket.write(JSON.stringify({ v: 1, challenge }) + '\\n')
     lines(socket, ({ body }) => {
       const { op, nonce, realtimeNs } = JSON.parse(body)
       log(op + ' ' + state)
+      if (plan.guest === 'mute_after_clock' && op !== 'clock_step') return
       const generationId = after('-incoming') && argv.find(a => a.startsWith('vmgenid,guid=')).slice(13)
       const answer = JSON.stringify({ ok: true, ...(op === 'clock_step' ? { realtimeNs } : { generationId }) })
       const parts = ['kovo-vm-guest/1', 'reply', challenge, nonce, answer]
       const mac = createHmac('sha256', Buffer.from(plan.key, 'hex')).update(JSON.stringify(parts)).digest('hex')
-      socket.write(JSON.stringify({ body: answer, mac }) + '\\n')
+      const send = () => socket.write(JSON.stringify({ body: answer, mac }) + '\\n')
+      setTimeout(send, plan.guest === 'slow' ? 300 : 0)
     })
   })
   const [agentPort] = after('-netdev').split(',').filter(o => o.startsWith('hostfwd='))
@@ -333,70 +355,79 @@ if (!process.env.FAKE_SERVES) {
 }
 `
 
-describe('a QMP connection lost around the cont of a clone', () => {
-  /** One paused clone of a sealed template on the scripted QEMU, and what is left of it on the host. */
-  async function paused(t: TestContext, ...conts: Cont[]) {
-    const [base, tools] = [scratch(t, '/var/tmp'), scratch(t, '/var/tmp')]
-    const dir = scratch(t, '/var/tmp')
-    const signal = AbortSignal.timeout(20_000)
-    const key = Buffer.alloc(32, 9)
-    const guest = {
-      ...{ shape: { cpus: 1, memoryMiB: 1 }, agentPort: 7000, appPort: 8080, agentKey: key },
-    }
-    await prepareTemplateDir(dir, process.env, signal)
-    await createCaptureRam(dir, guest.shape.memoryMiB)
-    writeFileSync(templateFiles(dir).disk, 'disk')
-    writeFileSync(templateFiles(dir).vmstate, 'vmstate')
-    const binding = { s0Epoch: 'epoch-1', frozenDbDigest: 'digest-1' }
-    const topologyDigest = topologyDigestOf(guest.shape)
-    const ids = { templateId: 't1', templateGenId: randomUUID() }
-    const template = await sealTemplate(dir, { ...ids, ...binding, topologyDigest }, guest, signal)
-
-    const [fake, plan, log] = ['fake.cjs', 'plan.json', 'log'].map(f => join(tools, f)) as [
-      ...[string, string, string],
-    ]
-    writeFileSync(fake, FAKE_QEMU)
-    writeFileSync(plan, JSON.stringify({ conts, log, key: key.toString('hex') }))
-    const held = new Set<unknown>()
-    const loader = '/opt/lib/ld-musl-x86_64.so.1'
-    const restored = await restoreClone({
-      ...{ template, binding, signal, forkId: 'f1' },
-      ports: {
-        ...{ runId: 'run-cont', scratchBaseDir: base, socketBaseDir: base, env: {} },
-        host: {
-          ...VM_HOST,
-          qemu: { argv: [process.execPath, fake, plan], env: {} },
-          qemuImg: { argv: [process.execPath, '-e', ''], env: {} },
-          socat: { argv: [loader, '--library-path', '/opt/lib', '/opt/bin/socat'], env: {} },
-        },
-        custody: {
-          claimArtifact: (_run, vm) => void held.add(vm),
-          releaseArtifact: (_run, vm) => void held.delete(vm),
-        },
-        openRelays: vm => openSealedVm({ socketBaseDir: vm.socketBaseDir }),
-      },
-    })
-    assert.ok(restored.kind === 'restored', JSON.stringify(restored))
-    const { clone } = restored
-    t.after(() => clone.dispose())
-    const { vmToken } = clone.process
-    const running = (): string[] =>
-      readdirSync('/proc').filter(pid => {
-        try {
-          return Number(pid) > 0 && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(vmToken)
-        } catch {
-          return false
-        }
-      })
-    assert.equal(running().length, 1)
-    const nothingLeft = (): void => {
-      assert.deepEqual(running(), [], 'no process')
-      assert.deepEqual(readdirSync(base), [], 'no overlay, no socket')
-      assert.equal(held.size, 0, 'no claim')
-    }
-    return { clone, signal, nothingLeft, log: () => readFileSync(log, 'utf8').trim().split('\n') }
+/** A sealed template on the scripted QEMU, and what a clone of it leaves on the host. */
+async function scripted(t: TestContext, machine: Machine, conts: readonly Cont[] = ['ok']) {
+  const [base, tools] = [scratch(t, '/var/tmp'), scratch(t, '/var/tmp')]
+  const dir = scratch(t, '/var/tmp')
+  const signal = AbortSignal.timeout(20_000)
+  const key = Buffer.alloc(32, 9)
+  const guest = {
+    ...{ shape: { cpus: 1, memoryMiB: 1 }, agentPort: 7000, appPort: 8080, agentKey: key },
   }
+  await prepareTemplateDir(dir, process.env, signal)
+  await createCaptureRam(dir, guest.shape.memoryMiB)
+  writeFileSync(templateFiles(dir).disk, 'disk')
+  writeFileSync(templateFiles(dir).vmstate, 'vmstate')
+  const binding = { s0Epoch: 'epoch-1', frozenDbDigest: 'digest-1' }
+  const topologyDigest = topologyDigestOf(guest.shape)
+  const ids = { templateId: 't1', templateGenId: randomUUID() }
+  const template = await sealTemplate(dir, { ...ids, ...binding, topologyDigest }, guest, signal)
 
+  const [fake, plan, log] = ['fake.cjs', 'plan.json', 'log'].map(f => join(tools, f)) as [
+    ...[string, string, string],
+  ]
+  writeFileSync(fake, FAKE_QEMU)
+  writeFileSync(plan, JSON.stringify({ ...machine, conts, log, key: key.toString('hex') }))
+  const held = new Set<unknown>()
+  const loader = '/opt/lib/ld-musl-x86_64.so.1'
+  const input = {
+    ...{ template, binding, signal, forkId: 'f1' },
+    target: { healthTimeoutMs: machine.healthTimeoutMs },
+    ports: {
+      ...{ runId: 'run-cont', scratchBaseDir: base, socketBaseDir: base, env: {} },
+      host: {
+        ...VM_HOST,
+        qemu: { argv: [process.execPath, fake, plan], env: {} },
+        qemuImg: { argv: [process.execPath, '-e', ''], env: {} },
+        socat: { argv: [loader, '--library-path', '/opt/lib', '/opt/bin/socat'], env: {} },
+      },
+      custody: {
+        claimArtifact: (_run: string, vm: unknown) => void held.add(vm),
+        releaseArtifact: (_run: string, vm: unknown) => void held.delete(vm),
+      },
+      openRelays: (vm: { readonly socketBaseDir: string }) =>
+        openSealedVm({ socketBaseDir: vm.socketBaseDir }),
+    },
+  }
+  const running = (): string[] =>
+    readdirSync('/proc').filter(pid => {
+      try {
+        return Number(pid) > 0 && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(base)
+      } catch {
+        return false
+      }
+    })
+  const nothingLeft = (): void => {
+    assert.deepEqual(running(), [], 'no process')
+    assert.deepEqual(readdirSync(base), [], 'no overlay, no socket')
+    assert.equal(held.size, 0, 'no claim')
+  }
+  const lines = (): string[] => readFileSync(log, 'utf8').trim().split('\n')
+  return { input, signal, running, nothingLeft, log: lines }
+}
+
+/** One paused clone of it. */
+async function paused(t: TestContext, machine: Machine, ...conts: Cont[]) {
+  const qemu = await scripted(t, machine, conts)
+  const restored = await restoreClone(qemu.input)
+  assert.ok(restored.kind === 'restored', JSON.stringify(restored))
+  const { clone } = restored
+  t.after(() => clone.dispose())
+  assert.equal(qemu.running().length, 1)
+  return { ...qemu, clone }
+}
+
+describe('a QMP connection lost around the cont of a clone', () => {
   const GATED = ['clock_step running', 'vmgenid_read running']
   const recoveries: readonly (readonly [string, Cont[], string, string[]])[] = [
     [
@@ -415,7 +446,7 @@ describe('a QMP connection lost around the cont of a clone', () => {
   for (const [what, conts, found, wire] of recoveries)
     it(`${what}, and the clone passes its gates once`, async t => {
       const recovered = published(t, 'lab.fork.vm_clone_cont_recovered')
-      const { clone, signal, nothingLeft, log } = await paused(t, ...conts)
+      const { clone, signal, nothingLeft, log } = await paused(t, HEALTHY, ...conts)
       const serving = await openCloneIngress(await clone.gate(signal), signal)
       assert.equal(serving.phase, 'serving')
       assert.deepEqual(log(), [...wire, ...GATED])
@@ -426,7 +457,7 @@ describe('a QMP connection lost around the cont of a clone', () => {
     })
 
   it('needs no second connection when cont is answered', async t => {
-    const { clone, signal, log } = await paused(t, 'ok')
+    const { clone, signal, log } = await paused(t, HEALTHY, 'ok')
     assert.equal((await clone.gate(signal)).phase, 'gated')
     assert.deepEqual(log(), ['connect', 'cont ok', ...GATED])
   })
@@ -442,11 +473,92 @@ describe('a QMP connection lost around the cont of a clone', () => {
   ]
   for (const [what, conts, message, connections] of ends)
     it(`${what} ends the clone and leaves nothing of it`, async t => {
-      const { clone, signal, nothingLeft, log } = await paused(t, ...conts)
+      const { clone, signal, nothingLeft, log } = await paused(t, HEALTHY, ...conts)
       await assert.rejects(clone.gate(signal), { message })
       nothingLeft()
       const seen = log()
       assert.equal(seen.filter(line => line === 'connect').length, connections)
       assert.ok(!seen.some(line => line.startsWith('clock_step')), 'the guest is never dialed')
     })
+})
+
+describe('a clone that never comes up', { concurrency: true }, () => {
+  const WEDGED = { ...HEALTHY, healthTimeoutMs: 1_500 }
+
+  for (const guest of ['mute', 'mute_after_clock'] as const)
+    it(`a guest gone ${guest} ends the clone within the health budget`, async t => {
+      const { clone, signal, nothingLeft } = await paused(t, { ...WEDGED, guest }, 'ok')
+      await assert.rejects(clone.gate(signal), /^Error: the guest agent never answered: /)
+      assert.equal(signal.aborted, false)
+      nothingLeft()
+    })
+
+  it('a snapshot that never finishes loading falls back to cold Docker', async t => {
+    const { input, signal, nothingLeft } = await scripted(t, { ...WEDGED, load: 'stuck' })
+    const restored = await restoreClone(input)
+    assert.ok(restored.kind === 'cold_docker_only', JSON.stringify(restored))
+    assert.match(restored.detail, /^VM clone restore: restore: QMP wait aborted: .*timeout/)
+    assert.equal(signal.aborted, false)
+    nothingLeft()
+  })
+
+  it('a slow but healthy one is served', async t => {
+    const slow: Machine = { guest: 'slow', load: 'slow', healthTimeoutMs: 10_000 }
+    const { clone, signal } = await paused(t, slow, 'ok')
+    assert.equal((await openCloneIngress(await clone.gate(signal), signal)).phase, 'serving')
+  })
+
+  it("a caller's abort keeps its own reason", async t => {
+    const { clone, nothingLeft, log } = await paused(t, { ...HEALTHY, guest: 'mute' }, 'ok')
+    const caller = new AbortController()
+    const stopped = new Error('run stopped')
+    const gated = assert.rejects(clone.gate(caller.signal), err => err === stopped)
+    while (!log().includes('dialed')) await delay(10)
+    caller.abort(stopped)
+    await gated
+    nothingLeft()
+  })
+
+  it('turns its run cold, which wakes no other clone', async t => {
+    const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
+    const machine: Machine = { ...WEDGED, guest: 'mute' }
+    const { input, signal, nothingLeft, log } = await scripted(t, machine)
+    const { ports, template, binding } = input
+    const key = { id: 'app-a' }
+    const run = new RunForkTemplate({
+      ...{ runId: ports.runId, custody: ports.custody, s0EpochOf: () => binding.s0Epoch },
+      rss: new LabForkRssLedger(() => {}),
+      engine: {
+        restore: restoreClone,
+        // The template is sealed already: of the capture only the started stack is needed, not its digest.
+        capture: async ({ bringUpS0, signal: capturing }) => {
+          await bringUpS0({} as VmGuestEngine, capturing, new Map()).catch(() => undefined)
+          return { kind: 'captured', template, dispose: async () => {} }
+        },
+      },
+      eligibility: {
+        ...{ kind: 'eligible', key },
+        plan: {
+          ...{ kind: 'kvm_snapshot', relayed: { kind: 'none' }, ...ports },
+          pod: {
+            ...{ guest: template.guest, images: [] },
+            start: async () => ({
+              containers: ['guest-app'],
+              connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],
+            }),
+          },
+        },
+      },
+    })
+    const target = {
+      ...{ originBase: { bind: '127.0.0.1' }, healthTimeoutMs: machine.healthTimeoutMs },
+    } as ForkTarget
+    for (let at = 0; at < 2; at += 1)
+      assert.equal((await run.clone(target, signal)).kind, 'cold_docker_only')
+    assert.equal(cold.length, 1)
+    assert.match(String(cold[0]?.detail), /^VM clone gate: the guest agent never answered: /)
+    assert.equal(log().filter(line => line === 'dialed').length, 1)
+    nothingLeft()
+    await run.close()
+  })
 })
