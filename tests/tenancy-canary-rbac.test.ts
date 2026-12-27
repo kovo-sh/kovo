@@ -382,7 +382,8 @@ test('v10 tenancy-canary R3-05 B1-B5: object-bound controls and provenance rejec
     ['split-window', { path: '/api/items/1042?a=7f3a9c1e5b8d' }],
   ]
   for (const [label, over] of table) {
-    const verdict = judgeRecordedTenancy(base({ probeExchange: tex({ exchangeId: 'prb', seq: 2, method: 'GET', path: '/api/items/1042', ...ownerB,
+    const verdict = judgeRecordedTenancy(base({ probeExchange: tex({ exchangeId: 'prb', seq: 2, method: 'GET',
+      path: '/api/items/1042', ...ownerB,
       responseJson: { id: 1042, secret: READ_CANARY }, ...over }) }))
     assert.equal(verdict.rejectedBy, 'effect_policy_open', `B3 ${label}`)
   }
