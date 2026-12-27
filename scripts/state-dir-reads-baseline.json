@@ -11,6 +11,7 @@
     "scripts/lib/opus-review-queue.mts": 1,
     "scripts/lib/oss-corpus-manifest.mjs": 1,
     "scripts/lib/pool-registry.mts": 1,
+    "scripts/lib/run-batch-args.mts": 2,
     "scripts/lib/script-beacon.mts": 1,
     "scripts/lib/warm-farm-topology.mjs": 1,
     "scripts/parallel-pulse.sh": 1,
@@ -18,7 +19,6 @@
     "scripts/pool-scheduler.mjs": 2,
     "scripts/recall-feeder.mjs": 1,
     "scripts/recall-merge-sweeper.mjs": 1,
-    "scripts/run-batch.mjs": 2,
     "src/server/core/config/kovo-paths.ts": 1,
     "src/server/core/config/schema.ts": 1
   }
