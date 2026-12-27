@@ -138,7 +138,7 @@ const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   formFields: H.formFields,
 })
 const sealArms = (arms: readonly H.Arm[]): ArmsView | null => sealArmsView(arms, ARMS_POLICY)
-const WINDOW_DEPS = { H, seal: sealArms, payloadOf: readbackPayloadOf, canaryReadbackDelta }
+const WINDOW_DEPS = { H, sealArms, readbackPayloadOf, armOperation, canaryReadbackDelta }
 
 // ===== 1. CSRF contract violation with principal_b-state readback custody =====
 

@@ -13,6 +13,7 @@ import {
   type ArmsView,
   type SealedResponse,
 } from './protocol-state-arms-view.ts'
+import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
 import { nonCredHeadersMatch, type HeaderPlane } from './request-credentials.ts'
 import { hasOwnId } from './tenancy-record-id-keys.ts'
 import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
@@ -36,9 +37,11 @@ export interface WriteWindowDeps<X extends ProtocolStateSealExchange> {
     readonly readPath: (root: unknown, p: Path) => { found: boolean; value: unknown }
     readonly leafSegmentPathsEqual: (root: unknown, needle: string) => readonly Path[]
   }
-  readonly seal: (arms: readonly (X | null | undefined)[]) => ArmsView<X> | null
+  readonly sealArms: (arms: readonly (X | null | undefined)[]) => ArmsView<X> | null
   /** The decoded data payload a readback exposes. */
-  readonly payloadOf: (x: X) => unknown
+  readonly readbackPayloadOf: (x: X) => unknown
+  /** The `operation` requirement of two arms, each decoded from its sealed raw request. */
+  readonly armOperation: (claim: X, citation: X) => EvidenceBindingRequirement
   /** The canary's paths in the after body, else a reject code. */
   readonly canaryReadbackDelta: (
     before: SealedResponse,
@@ -126,7 +129,8 @@ function sameBodyApartFrom(a: unknown, b: unknown, sentAt: readonly Path[]): boo
 /**
  * `x` is an accepted write that provably names the credited object (credit polarity; doubt never excuses a changed value),
  * under selector headers the readback or the probe sent:
- *   - at the probe's address and method, setting the credited field and otherwise repeating the probe's body;
+ *   - at the probe's address, method and decoded operation, setting the credited field and otherwise repeating the
+ *     probe's body;
  *   - at a REST readback's own address, when no list holds the value there (a list's address names every row);
  *   - at the item address directly below a REST list readback, naming the own id of the row that holds the value.
  * A `POST` may add a sibling instead, so it counts only where the credited leaf already existed, outside any list.
@@ -136,12 +140,12 @@ function writesCreditedObject<X extends ProtocolStateSealExchange>(
   c: CreditedEffect<X>,
   av: ArmsView<X>,
 ): boolean {
-  const { H, payloadOf } = c.deps
+  const { H, readbackPayloadOf, armOperation } = c.deps
   const [before, probe, after] = c.arms
   const [t, sent, read] = [x, probe, after].map(a => H.targetOf(a))
   if (!t || !sent || !read || !H.isMutating(t) || t.origin !== read.origin) return false
   if (![after, probe].some(a => sameSelectors(a, x)) || !sealedWriteAccepted(x, av)) return false
-  const [was, now] = [payloadOf(before), payloadOf(after)]
+  const [was, now] = [readbackPayloadOf(before), readbackPayloadOf(after)]
   const rows = c.shownAt.map(at => rowAround(now, at))
   const single = rows.length > 0 && rows.every(r => r === null)
   const replaces = single && c.shownAt.every(at => H.readPath(was, at).found)
@@ -149,6 +153,7 @@ function writesCreditedObject<X extends ProtocolStateSealExchange>(
   if (
     t.method === sent.method &&
     sameAddress(x, probe) &&
+    bindEvidence([armOperation(probe, x)]).bound &&
     sameBodyApartFrom(av.requestPayload(x), av.requestPayload(probe), c.sentAt)
   )
     return true
@@ -171,19 +176,19 @@ function writesCreditedObject<X extends ProtocolStateSealExchange>(
 
 /** The CSRF effect: `canary`, read over the `before` body as the delta that credits the after-readback reads it. */
 export function canaryEffect<X extends ProtocolStateSealExchange>(
-  { H, seal, payloadOf, canaryReadbackDelta }: WriteWindowDeps<X>,
+  { H, sealArms, readbackPayloadOf, canaryReadbackDelta }: WriteWindowDeps<X>,
   canary: string,
   sent: unknown,
   before: SealedResponse,
   after: X,
 ): CreditedValue<X> {
   return {
-    shownAt: H.leafSegmentPathsEqual(payloadOf(after), canary),
+    shownAt: H.leafSegmentPathsEqual(readbackPayloadOf(after), canary),
     sentAt: H.leafSegmentPathsEqual(sent, canary),
     stillShown: later => {
-      const [t, res] = [H.targetOf(later), seal([later])?.response(later)]
+      const [t, res] = [H.targetOf(later), sealArms([later])?.response(later)]
       if (!t || res?.kind !== 'observed') return false
-      const body = readArmBody(decodeReadArm(later, H.isGet(t), payloadOf), res.value)
+      const body = readArmBody(decodeReadArm(later, H.isGet(t), readbackPayloadOf), res.value)
       return typeof canaryReadbackDelta(before, body, canary) !== 'string'
     },
   }
@@ -193,7 +198,7 @@ export function canaryEffect<X extends ProtocolStateSealExchange>(
 export function creditedWriteClaim<X extends ProtocolStateSealExchange>(
   c: CreditedEffect<X>,
 ): ProtocolStateWriteHeldClaim<X> {
-  const { H, seal } = c.deps
+  const { H, sealArms } = c.deps
   const byId = new Map<string, X>()
   for (const x of c.round) {
     const id = H.cleanStr(x?.exchangeId)
@@ -201,7 +206,7 @@ export function creditedWriteClaim<X extends ProtocolStateSealExchange>(
   }
   const [before, probe, readback] = c.arms
   const transcript = [...byId.values()]
-  const av = seal(transcript)
+  const av = sealArms(transcript)
   return {
     probe,
     before,
