@@ -193,15 +193,16 @@ describe('scope-native reviewer contract', () => {
   // changed after that measurement: their live FP is not re-measured yet. Nor is that of `system` (and `source` again) since
   // `WIRE_READING_GUIDE` gained its unexecuted-scope and privileged-only-surface sentences. Since p55-2 no wire text is a
   // measured one: the platform-global rule is stated once, and both readers are told of the new denial scopes and the
-  // actor identity reads. Only `tool` is still the text 0% FP was measured on.
+  // actor identity reads. Since p57-1 `system`, `source` and `sourceClaim` also state the data-scope boundary inside one
+  // schema, not measured live either. Only `tool` is still the text 0% FP was measured on.
   test('the access_control texts are pinned byte for byte', () => {
     const { system, source, sourceClaim, tool, span, spanSource, spanClaim } =
       textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, source, sourceClaim, tool, span, spanSource, spanClaim].map(sha), [
-      '9d30614e28e5c2ae40ec002fbee281c73bffdffa3bcb08780ae2fa662e806851',
-      'd2642e1fca107ab2a6a0045cd676b5b66d6dc50ccf93706f8f1412f0202eb1ff',
-      '10319cb08ffbde3e5ceab190496e2fad48a2a49a61e437f7e47560f1a16af15a',
+      '597d93a5ac070b724ab91ec36f78223857972dc69b787c069747f19bb14eed4d',
+      '799f26b2f5a34a1237a269130c8b3d12f221e2426039d03f76463fd9d10daf9e',
+      'c0d14ab5dc979d768a327236551ef8cb5f71cddece11ec708622502b870b8b2f',
       'b2a2c6627197f21f381ca36f86f4fe07d9427ff9f66047c178ffd4a6662e1b75',
       '3b6b8da89ec9dbf7d22ab31fa7607a2818013fbe320fc5e3ace11813ef3d4b1a',
       '262839bebda5ff251f5ce7018670e7a5644d2ee43dfbaeef9261897caf456114',

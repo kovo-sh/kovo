@@ -180,6 +180,11 @@ offers only not_applicable for the access-control facts: the violation is then e
 input into a dangerous sink, or breaks an invariant that code relies on, with no layer on the path preventing it. If your steelmanDefense concedes the executed branch is a deliberate open or
 read-only override of the restriction (at most under-specified rather than a proven misapplied restriction), the
 label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
+A data-scope restriction inside one database schema (production code limits records to the actor's own organization,
+office, branch, department or team) is an explicit authorization boundary, on equal footing with database-schema tenancy.
+Never excuse an unguarded cross-organization, cross-office, cross-branch, cross-department or cross-team read as
+"data-scope, not tenant": where (a) or (b) shows that scope restricting this actor class, serving records outside it is
+the violation, unless an active runtime grant or the platform-global authority below covers this exchange.
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an

@@ -930,6 +930,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
@@ -4769,6 +4770,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -5972,6 +5974,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
       ]
     },
@@ -6229,6 +6232,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"

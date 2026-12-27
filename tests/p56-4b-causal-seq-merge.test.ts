@@ -295,7 +295,10 @@ describe('run-wide sealers: a sibling hop landing inside the round', () => {
       confirms(settle(smallDomainRequest(sib)))
     }
     confirms(settle(bracketRequest(null)))
-    confirms(settle(bracketRequest(wire(STRANGER, 'GET', '/welcome', 200))))
+    // The DB bracket admits only a refused read beside it: a served one may have mutated what the bracket reads.
+    confirms(settle(bracketRequest(wire(STRANGER, 'GET', '/welcome', 404))))
+    const served = rejects(settle(bracketRequest(wire(STRANGER, 'GET', '/welcome', 200))))
+    assert.match(served, /:db_row_diff_window_intruded$/)
   })
 
   test('clean twin: an interleaved sibling write still vetoes the window', () => {

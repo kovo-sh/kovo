@@ -222,6 +222,16 @@ export interface PollutionFact {
   readonly events: readonly string[]
 }
 
+/** What polluted a lead's witnesses, for the run timeline: each distinct code with the raw events behind it. */
+export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =>
+  [
+    ...new Set(
+      pollution.map(({ code, events }) =>
+        events.length === 0 ? code : `${code}: ${events.join('; ')}`,
+      ),
+    ),
+  ].join(' | ')
+
 const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
 
 /** The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. */

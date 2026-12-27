@@ -91,6 +91,7 @@ import { priorExchangeBodiesOf, type PriorExchangeBody } from './prior-exchange-
 import { packetOf, sha256Of } from './review-packet.ts'
 import { reviewPlanOf } from './review-plan.ts'
 import {
+  exclusionDetailOf,
   selectUnifiedReviewCandidates,
   type LeadWitness,
   type LeadWitnesses,
@@ -381,7 +382,9 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
         decided.push(refusedOutcome(entry.lead, entry.refusal))
         break
       case 'excluded':
-        decided.push({ kind: 'source_excluded', reason: entry.reason })
+        decided.push({
+          ...{ kind: 'source_excluded', reason: entry.reason, detail: exclusionDetailOf(entry) },
+        })
         break
       case 'review': {
         const { lead, case: sealedCase, question, shownDenials } = entry

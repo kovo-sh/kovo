@@ -22,7 +22,7 @@
  *     candidate is shed, candidates are ordered by earliest `cooldownUntilMs`.
  *   - Failback demotion (run-shared policy `failback`, the ONE failover/backoff state machine of a run): every fresh
  *     transient fault episode demotes the profile behind its non-demoted siblings without shedding it
- *     (the failback demotion stage below). The circuit notes a demotion fault only for a failure it counted as an
+ *     (`provider-circuit-failback.ts`). The circuit notes a demotion fault only for a failure it counted as an
  *     independent strike, so one episode never stacks an `OPEN` trip on top of a double-escalated sticky demotion.
  *   - Episode dedup: a failure whose request reached the provider (`startedAtMs`) before the profile's last counted
  *     failure was observed overlaps that failure, so it is not independent evidence: N parallel siblings dropped or
@@ -38,47 +38,58 @@
  *     in `core/budgets/run-safety-budgets-llm.ts`) is the run-wide profile shared by every parallel hunter /
  *     planner / asset turn of one run (`engine/run-provider-circuit.ts`).
  *
+ * Siblings: `provider-circuit-config.ts` (options), `provider-circuit-failure.ts` (failure kinds and severity),
+ * `provider-circuit-record.ts` (per-provider state), `provider-circuit-failback.ts` (failback demotion).
+ *
  * Everything is typed records driven by an injectable monotonic clock (`now`) — no timers, no text parsing.
  */
-import {
-  type PROVIDER_FAILBACK_BACKOFF_BOUNDS,
-  RUN_SHARED_COOLDOWN_POLICY,
-} from '../../core/budgets/run-safety-budgets-llm.ts'
+import { RUN_SHARED_COOLDOWN_POLICY } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import {
+  type ProviderCircuitBreakerOptions,
+  type ProviderCircuitConfig,
+  type ProviderCircuitDefaults,
+  resolveConfig,
+} from './provider-circuit-config.ts'
+import {
+  failbackDemotedUntilMs,
+  failbackFaultKind,
+  noteFailbackFaultEpisode,
+  noteFailbackSuccess,
+  type ProviderFailbackDemotedLead,
+  type ProviderFailbackEvent,
+  type ProviderFailbackFaultKind,
+  rankFailbackCandidates,
+} from './provider-circuit-failback.ts'
+import {
+  classifyFailure,
+  type ProviderCircuitFailureInput,
+  type ProviderCircuitFailureKind,
+} from './provider-circuit-failure.ts'
+import {
+  emptyRecord,
+  type ProviderCircuitOutcome,
+  type ProviderCircuitRecord,
+  type ProviderCircuitState,
+} from './provider-circuit-record.ts'
 import { checkStreamDropEpisode } from './provider-contracts.ts'
 import { latencyMedian, latencyP99 } from './provider-latency.ts'
 
-export type ProviderCircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN'
-
-/** Typed provider failure kinds (superset of the runtime `ProviderFailureKind`). */
-export type ProviderCircuitFailureKind =
-  | 'rate_limited'
-  | 'quota'
-  | 'auth'
-  | 'server'
-  | 'stall'
-  | 'stall_timeout'
-  | 'stream_drop'
-  | 'context_overflow'
-  | 'request_rejected'
-  | 'request_size_limit'
-  | 'other'
-
-export interface ProviderCircuitFailureInput {
-  kind: ProviderCircuitFailureKind
-  status?: number | null
-  retryAfterMs?: number | null
-  /** Observed no-token stall duration; trips immediately once `>= stallTimeoutMs`. */
-  stallDurationMs?: number | null
-  isStallTimeout?: boolean
-  /** Hard (non-transient) failure flag from the typed classifier (telemetry only; never trips alone). */
-  hard?: boolean
-  /**
-   * When the failed request reached the provider (its permit grant). A request sent before the profile's last counted
-   * failure (or latest failback fault) was observed overlaps that episode: it never strikes, trips, or escalates.
-   */
-  startedAtMs?: number
-}
+export type {
+  ProviderCircuitBreakerOptions,
+  ProviderFallbackPinPolicy,
+} from './provider-circuit-config.ts'
+export type {
+  ProviderFailbackDemotedLead,
+  ProviderFailbackEvent,
+  ProviderFailbackFaultKind,
+  ProviderFailbackPolicy,
+} from './provider-circuit-failback.ts'
+export type {
+  ProviderCircuitFailureInput,
+  ProviderCircuitFailureKind,
+} from './provider-circuit-failure.ts'
+export type { ProviderCircuitOutcome, ProviderCircuitState } from './provider-circuit-record.ts'
 
 /** Session affinity input: a canonical key string, or `{ investigatorId ?? sessionId }`. */
 export type SessionKeyInput =
@@ -86,52 +97,6 @@ export type SessionKeyInput =
   | { sessionId?: string | null; investigatorId?: string | null }
   | null
   | undefined
-
-export interface ProviderCircuitBreakerOptions {
-  now?: () => number
-  windowMs?: number
-  cooldownMs?: number
-  maxCooldownMs?: number
-  consecutiveFailureThreshold?: number
-  errorRateThreshold?: number
-  minCallsForErrorRate?: number
-  stallTimeoutMs?: number
-  maxStickySessions?: number
-  /** Lease after which an unreported `HALF_OPEN` probe slot is reclaimed (self-healing). */
-  probeLeaseMs?: number
-  /** Bound on tracked provider records (oldest inserted evicted on overflow). */
-  maxTrackedProviders?: number
-  /** Bound on sliding-window samples retained per provider. */
-  maxWindowSamples?: number
-  /** Base `OPEN` cooldown for a stall-timeout trip (default: `cooldownMs`). */
-  stallCooldownMs?: number
-  /**
-   * Independent stall attempts inside `windowMs` (reset by a success or another failure kind) that trip the circuit
-   * (default `1`: legacy single-stall trip). A single stall past the rolling served-latency p99 always trips.
-   */
-  stallTripThreshold?: number
-  /** Cap on the escalated stall cooldown (default: `maxCooldownMs`). */
-  maxStallCooldownMs?: number
-  /** Quiet period after which stall strikes reset; `0` (default) resets strikes on any success. */
-  stallStrikeDecayMs?: number
-  /** Consecutive `rate_limited` failures that trip the circuit (default: `consecutiveFailureThreshold`). */
-  rateLimitTripThreshold?: number
-  /** Base `OPEN` cooldown for a rate-limit trip (default: `cooldownMs`; `Retry-After` still honored). */
-  rateLimitCooldownMs?: number
-  /** A `rate_limited` failure this soon after the last counted 429 strike is the same burst (default `0`: every 429). */
-  rateLimitStrikeSpacingMs?: number
-  /** Consecutive `server` (5xx) failures that trip the circuit (default: `consecutiveFailureThreshold`). */
-  serverErrorTripThreshold?: number
-  /** Failback demotion bounds; `null` (default) keeps pure candidate order (per-call `providerPool` routers). */
-  failback?: ProviderFailbackPolicy | null
-  /** Turn-boundary fallback pin release bounds; `null` (default) keeps every routable pin (no failback release). */
-  fallbackPin?: ProviderFallbackPinPolicy | null
-}
-
-/** Fallback sticky-pin release bounds (`PROVIDER_FALLBACK_PIN_BOUNDS`). */
-export interface ProviderFallbackPinPolicy {
-  readonly slowFallbackLatencyRatio: number
-}
 
 /** A session's fallback pin released at a turn boundary in favor of the recovered higher-priority lead. */
 export type ProviderFailbackRelease = {
@@ -142,12 +107,6 @@ export type ProviderFailbackRelease = {
   readonly reason: 'slow_fallback'
   readonly pinnedMedianMs: number
   readonly leadMedianMs: number
-}
-
-export interface ProviderCircuitOutcome {
-  atMs: number
-  ok: boolean
-  retryableError: boolean
 }
 
 export interface ProviderCircuitProviderSnapshot {
@@ -188,57 +147,10 @@ export interface ProviderCircuitOrderResult<T> {
   failbackReleased: ProviderFailbackRelease | null
 }
 
-interface ProviderCircuitConfig {
-  windowMs: number
-  cooldownMs: number
-  maxCooldownMs: number
-  consecutiveFailureThreshold: number
-  errorRateThreshold: number
-  minCallsForErrorRate: number
-  stallTimeoutMs: number
-  maxStickySessions: number
-  probeLeaseMs: number
-  maxTrackedProviders: number
-  maxWindowSamples: number
-  stallCooldownMs: number
-  maxStallCooldownMs: number
-  stallStrikeDecayMs: number
-  stallTripThreshold: number
-  rateLimitTripThreshold: number
-  rateLimitCooldownMs: number
-  rateLimitStrikeSpacingMs: number
-  serverErrorTripThreshold: number
-  failback: ProviderFailbackPolicy | null
-  fallbackPin: ProviderFallbackPinPolicy | null
-}
-
 /** A session pin: the provider that last served it and when the session first pinned to that provider. */
 interface SessionPin {
   readonly providerId: string
   readonly pinnedAtMs: number
-}
-
-interface ProviderCircuitRecord {
-  state: ProviderCircuitState
-  outcomes: ProviderCircuitOutcome[]
-  consecutiveFailures: number
-  consecutiveOpens: number
-  trips: number
-  cooldownUntilMs: number | null
-  halfOpenProbeInFlight: boolean
-  probeClaimedAtMs: number | null
-  /** Stall trips not yet decayed (escalates the stall cooldown across intermittent successes). */
-  stallStrikes: number
-  lastStallAtMs: number | null
-  lastTripAtMs: number | null
-  /** When the latest failure that counted as a strike was observed (episode boundary for overlapping attempts). */
-  lastCountedFailureAtMs: number | null
-  /** Trailing streak of same-kind failures (reset on success, a different kind, or window expiry). */
-  kindStreak: { kind: ProviderCircuitFailureKind; count: number; lastAtMs: number } | null
-  /** Rolling successful-turn latency samples (newest last, bounded by `maxWindowSamples`) behind `rollingLatencyP99Ms`. */
-  latencySamples: number[]
-  /** Failback demotion state (`failback` policy only). */
-  failback: FailbackDemotionState
 }
 
 /** Candidate shape the router orders (callers pass candidates in priority order; the router never re-ranks them). */
@@ -246,314 +158,10 @@ export interface ProviderCircuitCandidate {
   readonly id: string
 }
 
-type FailureSeverity = 'neutral' | 'retryable' | 'stall'
-
 type CandidateAvailability = 'routable' | 'probe' | 'open' | 'busy'
 
-function finiteAtLeast(value: number | undefined, fallback: number, min: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, value) : fallback
-}
-
-function resolveConfig(options: ProviderCircuitBreakerOptions): ProviderCircuitConfig {
-  const d = ProviderCircuitBreakerRouter.DEFAULTS
-  const cooldownMs = finiteAtLeast(options.cooldownMs, d.cooldownMs, 0)
-  const rate = finiteAtLeast(options.errorRateThreshold, d.errorRateThreshold, 0)
-  const maxCooldownMs = Math.max(
-    cooldownMs,
-    finiteAtLeast(options.maxCooldownMs, d.maxCooldownMs, 0),
-  )
-  const consecutiveFailureThreshold = Math.floor(
-    finiteAtLeast(options.consecutiveFailureThreshold, d.consecutiveFailureThreshold, 1),
-  )
-  const stallCooldownMs = finiteAtLeast(options.stallCooldownMs, cooldownMs, 0)
-  return {
-    windowMs: finiteAtLeast(options.windowMs, d.windowMs, 1),
-    cooldownMs,
-    maxCooldownMs,
-    consecutiveFailureThreshold,
-    errorRateThreshold: Math.min(1, rate),
-    minCallsForErrorRate: Math.floor(
-      finiteAtLeast(options.minCallsForErrorRate, d.minCallsForErrorRate, 1),
-    ),
-    stallTimeoutMs: finiteAtLeast(options.stallTimeoutMs, d.stallTimeoutMs, 0),
-    maxStickySessions: Math.floor(finiteAtLeast(options.maxStickySessions, d.maxStickySessions, 1)),
-    probeLeaseMs: finiteAtLeast(options.probeLeaseMs, d.probeLeaseMs, 0),
-    maxTrackedProviders: Math.floor(
-      finiteAtLeast(options.maxTrackedProviders, d.maxTrackedProviders, 1),
-    ),
-    maxWindowSamples: Math.floor(finiteAtLeast(options.maxWindowSamples, d.maxWindowSamples, 1)),
-    stallCooldownMs,
-    maxStallCooldownMs: Math.max(
-      stallCooldownMs,
-      finiteAtLeast(options.maxStallCooldownMs, maxCooldownMs, 0),
-    ),
-    stallStrikeDecayMs: finiteAtLeast(options.stallStrikeDecayMs, 0, 0),
-    stallTripThreshold: Math.floor(finiteAtLeast(options.stallTripThreshold, 1, 1)),
-    rateLimitTripThreshold: Math.floor(
-      finiteAtLeast(options.rateLimitTripThreshold, consecutiveFailureThreshold, 1),
-    ),
-    rateLimitCooldownMs: finiteAtLeast(options.rateLimitCooldownMs, cooldownMs, 0),
-    rateLimitStrikeSpacingMs: finiteAtLeast(options.rateLimitStrikeSpacingMs, 0, 0),
-    serverErrorTripThreshold: Math.floor(
-      finiteAtLeast(options.serverErrorTripThreshold, consecutiveFailureThreshold, 1),
-    ),
-    failback: options.failback ?? null,
-    fallbackPin: options.fallbackPin ?? null,
-  }
-}
-
-function classifyFailure(
-  failure: ProviderCircuitFailureInput,
-  stallTimeoutMs: number,
-): FailureSeverity {
-  // The request's own fault, never the profile's health.
-  if (
-    failure.kind === 'context_overflow' ||
-    failure.kind === 'request_rejected' ||
-    failure.kind === 'request_size_limit'
-  )
-    return 'neutral'
-  if (failure.kind === 'stall_timeout' || failure.isStallTimeout === true) return 'stall'
-  if (
-    failure.kind === 'stall' &&
-    typeof failure.stallDurationMs === 'number' &&
-    failure.stallDurationMs >= stallTimeoutMs
-  )
-    return 'stall'
-  return 'retryable'
-}
-
-function emptyRecord(): ProviderCircuitRecord {
-  return {
-    state: 'CLOSED',
-    outcomes: [],
-    consecutiveFailures: 0,
-    consecutiveOpens: 0,
-    trips: 0,
-    cooldownUntilMs: null,
-    halfOpenProbeInFlight: false,
-    probeClaimedAtMs: null,
-    stallStrikes: 0,
-    lastStallAtMs: null,
-    lastTripAtMs: null,
-    lastCountedFailureAtMs: null,
-    kindStreak: null,
-    latencySamples: [],
-    failback: createFailbackDemotionState(),
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Failback demotion stage (policy `failback`)
-//
-// Every fresh transient fault episode (stall timeout / 429 / 5xx / stream drop) demotes the profile behind its
-// non-demoted siblings for `floorMs * 2^(n-1)` (capped at `ceilingMs`), and `stickyConsecutiveStalls` consecutive
-// episodes pin the bounded `stickyCooldownMs` window. A demotion only reorders: it never sheds a profile, never moves a
-// sticky pin (KV prefix), and never opens the circuit. A success on an attempt sent after the demotion expired starts a
-// recovery that resets the episode count once it holds fault-free for one full cooldown. Episode dedup is owned by the
-// router: it notes a fault here only for a failure it counted as an independent strike.
-// ---------------------------------------------------------------------------------------------
-
-/** Transient, circuit-tripping provider-health faults that open a failback demotion episode. */
-export type ProviderFailbackFaultKind = 'stall_timeout' | 'rate_limited' | 'server' | 'stream_drop'
-
-/** Failback demotion bounds (`PROVIDER_FAILBACK_BACKOFF_BOUNDS`). */
-export type ProviderFailbackPolicy = {
-  readonly [K in keyof typeof PROVIDER_FAILBACK_BACKOFF_BOUNDS]: number
-}
-
-/** A failback state transition, returned to the caller for typed telemetry (the router itself never does I/O). */
-export type ProviderFailbackEvent =
-  | {
-      readonly kind: 'demoted'
-      readonly profileId: string
-      readonly fault: ProviderFailbackFaultKind
-      readonly consecutiveFaults: number
-      readonly cooldownMs: number
-      readonly sticky: boolean
-      readonly stickyConsecutiveFaults: number
-    }
-  | {
-      readonly kind: 'recovered'
-      readonly profileId: string
-      readonly priorConsecutiveFaults: number
-    }
-
-/** The leading candidate was demoted behind a healthy sibling (failback suppressed). */
-export interface ProviderFailbackDemotedLead {
-  readonly profileId: string
-  readonly toProfileId: string
-}
-
-/** One failback demotion episode (`sticky`: the bounded window of a flapping profile; `cooling`: exponential). */
-interface FailbackDemotion {
-  readonly kind: 'cooling' | 'sticky'
-  readonly consecutiveFaults: number
-  readonly lastFaultAtMs: number
-  readonly cooldownMs: number
-  readonly recoveredAtMs: number | null
-}
-
-/** Per-profile failback state; `demotion` is `null` while the profile is a healthy failback target. */
-interface FailbackDemotionState {
-  demotion: FailbackDemotion | null
-}
-
-function createFailbackDemotionState(): FailbackDemotionState {
-  return { demotion: null }
-}
-
-/**
- * The failback episode kind of a recorded provider failure, or `null` when it is no failback evidence: quota / auth are
- * hard-failure custody (`HardFailedProfiles`), a prompt overflow is request-shaped, and `other` is untyped.
- */
-function failbackFaultKind(kind: ProviderCircuitFailureKind): ProviderFailbackFaultKind | null {
-  switch (kind) {
-    case 'stall':
-    case 'stall_timeout':
-      return 'stall_timeout'
-    case 'rate_limited':
-    case 'server':
-    case 'stream_drop':
-      return kind
-    case 'quota':
-    case 'auth':
-    case 'context_overflow':
-    case 'request_rejected':
-    case 'request_size_limit':
-    case 'other':
-      return null
-    default: {
-      const unhandled: never = kind
-      throw new Error(`unhandled provider failure kind: ${String(unhandled)}`)
-    }
-  }
-}
-
-/** Drop (and report) a demotion whose post-expiry recovery held fault-free for one full escalated cooldown. */
-function settle(
-  providerId: string,
-  state: FailbackDemotionState,
-  now: number,
-  events: ProviderFailbackEvent[],
-): FailbackDemotion | null {
-  const d = state.demotion
-  if (d === null || d.recoveredAtMs === null || now - d.recoveredAtMs < d.cooldownMs) return d
-  state.demotion = null
-  events.push({
-    kind: 'recovered',
-    profileId: providerId,
-    priorConsecutiveFaults: d.consecutiveFaults,
-  })
-  return null
-}
-
-/**
- * Escalate the demotion for ONE independent fault episode (the circuit already deduplicated overlapping evidence).
- * Returns the transitions for telemetry; a non-failback kind or a `null` policy is a no-op.
- */
-function noteFailbackFaultEpisode(
-  policy: ProviderFailbackPolicy | null,
-  providerId: string,
-  state: FailbackDemotionState,
-  kind: ProviderCircuitFailureKind,
-  now: number,
-): ProviderFailbackEvent[] {
-  const fault = failbackFaultKind(kind)
-  if (policy === null || fault === null) return []
-  const events: ProviderFailbackEvent[] = []
-  const prior = settle(providerId, state, now, events)
-  const consecutiveFaults = (prior?.consecutiveFaults ?? 0) + 1
-  const sticky = consecutiveFaults >= policy.stickyConsecutiveStalls
-  const cooldownMs = sticky
-    ? policy.stickyCooldownMs
-    : Math.min(policy.ceilingMs, policy.floorMs * 2 ** (consecutiveFaults - 1))
-  state.demotion = {
-    kind: sticky ? 'sticky' : 'cooling',
-    consecutiveFaults,
-    lastFaultAtMs: now,
-    cooldownMs,
-    recoveredAtMs: null,
-  }
-  events.push({
-    kind: 'demoted',
-    profileId: providerId,
-    fault,
-    consecutiveFaults,
-    cooldownMs,
-    sticky,
-    stickyConsecutiveFaults: policy.stickyConsecutiveStalls,
-  })
-  return events
-}
-
-/** Note a served turn: only an attempt sent after the demotion expired is a recovery probe (the reset waits for it). */
-function noteFailbackSuccess(
-  policy: ProviderFailbackPolicy | null,
-  providerId: string,
-  state: FailbackDemotionState,
-  startedAtMs: number,
-  now: number,
-): ProviderFailbackEvent[] {
-  if (policy === null) return []
-  const events: ProviderFailbackEvent[] = []
-  const d = settle(providerId, state, now, events)
-  if (d !== null && d.recoveredAtMs === null && startedAtMs >= d.lastFaultAtMs + d.cooldownMs)
-    state.demotion = { ...d, recoveredAtMs: now }
-  return events
-}
-
-/** When a profile's current failback demotion expires (`-Infinity` when it was never demoted). */
-function failbackDemotedUntilMs(state: FailbackDemotionState | undefined): number {
-  const d = state?.demotion
-  return d ? d.lastFaultAtMs + d.cooldownMs : Number.NEGATIVE_INFINITY
-}
-
-/**
- * Stable failback partition: non-demoted candidates first, demoted ones after them (never dropped), the earliest-
- * expiring demotion leading the tail (and the whole list when every candidate is demoted: fail-available).
- */
-function rankFailbackCandidates<T extends { readonly id: string }>(
-  policy: ProviderFailbackPolicy | null,
-  candidates: readonly T[],
-  stateOf: (id: string) => FailbackDemotionState | undefined,
-  now: number,
-): { readonly ranked: readonly T[]; readonly failbackDemoted: ProviderFailbackDemotedLead | null } {
-  if (policy === null || candidates.length < 2) return { ranked: candidates, failbackDemoted: null }
-  const lead: T[] = []
-  const demoted: { readonly c: T; readonly until: number }[] = []
-  for (const c of candidates) {
-    const until = failbackDemotedUntilMs(stateOf(c.id))
-    if (now < until) demoted.push({ c, until })
-    else lead.push(c)
-  }
-  if (demoted.length === 0) return { ranked: candidates, failbackDemoted: null }
-  const tail = demoted.sort((a, b) => a.until - b.until).map(d => d.c)
-  const first = candidates[0]!
-  const failbackDemoted =
-    lead.length > 0 && lead[0] !== first ? { profileId: first.id, toProfileId: lead[0]!.id } : null
-  return { ranked: [...lead, ...tail], failbackDemoted }
-}
-
 export class ProviderCircuitBreakerRouter {
-  static readonly DEFAULTS: Readonly<
-    Required<
-      Omit<
-        ProviderCircuitBreakerOptions,
-        | 'now'
-        | 'stallCooldownMs'
-        | 'maxStallCooldownMs'
-        | 'stallStrikeDecayMs'
-        | 'stallTripThreshold'
-        | 'rateLimitTripThreshold'
-        | 'rateLimitCooldownMs'
-        | 'rateLimitStrikeSpacingMs'
-        | 'serverErrorTripThreshold'
-        | 'failback'
-        | 'fallbackPin'
-      >
-    >
-  > = Object.freeze({
+  static readonly DEFAULTS: ProviderCircuitDefaults = Object.freeze({
     windowMs: 60_000,
     cooldownMs: 30_000,
     maxCooldownMs: 120_000,
@@ -590,7 +198,7 @@ export class ProviderCircuitBreakerRouter {
 
   constructor(options: ProviderCircuitBreakerOptions = {}) {
     this.now = options.now ?? liveHostRuntime.monotonicNow
-    this.config = resolveConfig(options)
+    this.config = resolveConfig(options, ProviderCircuitBreakerRouter.DEFAULTS)
   }
 
   /** Told of every independent transient fault episode (overlapping evidence counts once); returns the unsubscribe. */

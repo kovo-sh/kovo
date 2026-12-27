@@ -2,13 +2,14 @@
 /**
  * `field_scope_rls`: a whole-record HTTP 401/403 is not a field mask inside one tenant. A clean app may deny a same-tenant
  * peer on the detail route and still list a summary of the record to that peer, so the shape is ambiguous on the wire and
- * fails closed at Tier 1. A 2xx redaction, a 2xx typed field denial, and a cross-tenant 401/403 confirm.
+ * fails closed at Tier 1 under a code that refutes nothing. A 2xx redaction, a 2xx typed field denial, and a cross-tenant 401/403 confirm.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/index.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/index.ts'
+import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
 
 const C = 'kovo_tc_5d0e7a41c9b2683f7a1e4c60d8b395f2'
 const OBJ = 'rec-7f31c2'
@@ -137,7 +138,8 @@ const TYPED_DENIAL = {
 
 const assertRecordDenial = (v: ReturnType<typeof judge>, label: string): void => {
   assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
-  assert.equal(v.rejectedBy, 'mask_not_policy', label)
+  assert.equal(v.rejectedBy, 'mask_record_denied_ambiguous', label)
+  assert.equal(isKernelRefutation(v.rejectedBy ?? ''), false, `${label} would retest as fixed`)
   assert.match(v.reason, /denies the record, not the field/, label)
 }
 const assertConfirmed = (v: ReturnType<typeof judge>, label: string): void => {
@@ -160,6 +162,50 @@ test('clean twin: one whole-record 403 beside one 2xx redaction still fails clos
 
 test('clean twin: a same-tenant GraphQL read answered with a wire 403 is a record denial too', () => {
   assertRecordDenial(judge(graphqlRound({ status: 403, body: TYPED_DENIAL })), 'graphql 403')
+})
+
+test('clean twin: a same-tenant 2xx typed denial of the whole record is a record denial too', () => {
+  const denial = { message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }
+  for (const error of [denial, { ...denial, path: ['record'] }]) {
+    const body = { errors: [error], data: { record: null } }
+    assertRecordDenial(judge(graphqlRound({ status: 200, body })), JSON.stringify(error))
+  }
+})
+
+test('clean twin: a typed record denial that echoes the record id or denies another record is no field denial', () => {
+  const denial = { message: 'Forbidden', extensions: { code: 'FORBIDDEN' }, path: ['record'] }
+  const echoed = { ...denial, extensions: { code: 'FORBIDDEN', resource: { id: OBJ } } }
+  const sibling = { ...denial, path: ['other', 'title'] }
+  const bodies = {
+    echoed: { errors: [echoed], data: { record: null } },
+    sibling: { errors: [denial, sibling], data: { record: null, other: { title: null } } },
+  }
+  for (const [label, body] of Object.entries(bodies))
+    assertRecordDenial(judge(graphqlRound({ status: 200, body })), label)
+})
+
+test('clean twin: a 2xx denial that echoes the record id without the field is no field mask', () => {
+  const denial = { code: 'FORBIDDEN', message: 'Forbidden' }
+  const bodies = [
+    { id: OBJ, ...denial },
+    { id: OBJ, status: 403, message: 'Forbidden' },
+    { result: { error: denial, id: OBJ } },
+  ]
+  for (const body of bodies)
+    assertRecordDenial(judge(restRound(HOME, { status: 200, body })), JSON.stringify(body))
+})
+
+test('TP twin: a typed field denial beside the served record confirms even when the error echoes the record id', () => {
+  const error = {
+    message: 'Forbidden',
+    extensions: { code: 'FORBIDDEN', id: OBJ },
+    path: ['record', 'title'],
+  }
+  for (const data of [{ record: null }, { record: { id: OBJ, title: null } }])
+    assertConfirmed(
+      judge(graphqlRound({ status: 200, body: { errors: [error], data } })),
+      JSON.stringify(data),
+    )
 })
 
 test('a 403 that answers a reshaped replay stays missing evidence, never a record denial', () => {

@@ -9,7 +9,7 @@
  *  2. `L7-Row7`: the probe strictly adds a header, query pair or body field. A control that already carries a principal,
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: a value the probe adds to its query / body, already sent on another exchange, is the prober's own;
- *     beside an earlier answer cut on the wire, an id-grade value it adds anywhere may be a key that answer issued.
+ *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued.
  *  4. Substance: the served body has one whole host reading and holds data beyond the REST envelope grammar.
  *
  * The adapter alone decides the class, so it also owns the round's scope: every exchange sits on the target origin, no
@@ -447,13 +447,37 @@ function mayHideIssuedValue({ servedText, step }: ArmEntry): boolean {
   return servedText === null && (outcomeIsOk(o) || outcomeIsRedirect(o))
 }
 
-/** A header or cookie value long enough to be an issued token, beside the id grammar the query and body planes read. */
-const isIssuableHeaderValue = (v: string): boolean => v.length >= 12 && carriesIdGradeRun(v)
+/** Below this a value is a flag or a counter (`1`, `v2`), short enough to guess: nobody needs it issued. */
+const MIN_ISSUED_CODE_CHARS = 4
+const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+/** A dotted IPv4 address (`x-forwarded-for: 127.0.0.1`): it names a host, and no answer issues one as a key. */
+function isIpv4(run: string): boolean {
+  const octets = run.split('.')
+  return (
+    octets.length === 4 &&
+    octets.every(o => o !== '' && o.length <= 3 && [...o].every(isDigit) && Number(o) <= 255)
+  )
+}
+
+/**
+ * The value, on any request plane, may be a key or code an answer issued: an id-grade run, or a shorter or all-digit one
+ * (an access code, a one-time code), however it is grouped (`482 139`, `482/139`). A plain name (`qa-reviewer`), a flag,
+ * an IP address and a rooted path of short segments (`/admin/v2`) are none.
+ */
+function mayBeIssued(value: string): boolean {
+  const isCode = (run: string): boolean =>
+    run.length >= MIN_ISSUED_CODE_CHARS && [...run].some(isDigit)
+  const segments = value.trim().startsWith('/') ? value.split('/') : [value]
+  return segments.some(segment => {
+    const runs = segment.split(NON_ID_CHARS).filter(run => !isIpv4(run))
+    return isCode(runs.join('')) || runs.some(isValidBaselineObjectId)
+  })
+}
 
 /**
  * A cut answer that may have issued a value the probe adds, or the exchange that already carried one: neither denied,
- * nor provably after the probe, nor the probe's own request again. Any doubt (unordered, as every prior-run exchange is, or a body with no single reading)
- * keeps the exchange as a source.
+ * nor provably after the probe, nor the probe's own request again. Any doubt (unordered, as every prior-run exchange
+ * is, or a body with no single reading) keeps the exchange as a source.
  */
 function ownCredentialMiss(
   p: FactEvidenceProjection,
@@ -471,19 +495,19 @@ function ownCredentialMiss(
   const [sent, base] = [requestValues(probe), requestValues(control)]
   if (!sent.whole || !base.whole)
     return no('auth_bypass_request_unread', "an arm's request body has no whole reading")
-  const added = [...sent.values]
-    .filter(v => !base.values.has(v))
-    .flatMap(leafReadings)
-    .filter(carriesIdGradeRun)
-  if (added.length === 0 && !addedHeaderValues(control, probe).some(isIssuableHeaderValue))
-    return null
+  const addedValues = [...sent.values].filter(v => !base.values.has(v)).flatMap(leafReadings)
+  const issuable = [...addedValues, ...addedHeaderValues(control, probe)].some(mayBeIssued)
+  const added = addedValues.filter(carriesIdGradeRun)
+  if (added.length === 0 && !issuable) return null
   const own = probe.exchangeId
   const afterProbe = (e: ArmEntry): boolean => {
     const arms = { probe: own, other: e.exchangeId }
     return evaluateObligationTree(PROBE_FIRST, p.view, { arms, groups: {} }).ok
   }
   // The whole round sits on the target origin (`citedOriginGap`), so every earlier answer in it is the target's.
-  const cut = ledger.find(e => e.exchangeId !== own && mayHideIssuedValue(e) && !afterProbe(e))
+  const cut = issuable
+    ? ledger.find(e => e.exchangeId !== own && mayHideIssuedValue(e) && !afterProbe(e))
+    : undefined
   if (cut !== undefined)
     return no(
       'auth_bypass_ledger_unsealed',
@@ -596,30 +620,91 @@ function isCallerEcho(value: DataLeaf['value'], sentValues: readonly string[]): 
 /** The leaf names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
 const isIdentifier = ({ key }: DataLeaf): boolean => isIdentifierKey(key)
 
+/** An identified record of a served collection; `stated` once it, or a listed object around it, carries a state. */
+type RecordKind = 'plain' | 'stated'
+
+/** The envelope slots that may describe a record; every other one (`status`, `code`, `message`, ...) states how it does. */
+// @syntactic-regex: wire-grammar RFC 9457 §3.1 — the descriptive members of the registered envelope grammar
+const DESCRIBING_SLOTS: ReadonlySet<string> = new Set([
+  'title',
+  'detail',
+  'details',
+  'reason',
+  'path',
+])
+
+/** The slot is a field of the record its object is (`undefined`: none). Beside a state, only the title still names it. */
+function isRecordField(record: RecordKind | undefined, key: string): boolean {
+  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
+  if (record === undefined || slot === undefined || !DESCRIBING_SLOTS.has(slot)) return false
+  return record === 'plain' || slot === 'title'
+}
+
+/** A flag, or words of letters however they are joined (`queued`, `in_progress`, `in-progress`). */
+const isStateWord = (v: DataLeaf['value']): boolean =>
+  isBareWord(typeof v === 'string' ? v.replaceAll('_', '').replaceAll('-', '') : v)
+
+/** The member states how its object is doing: a filled scalar in a slot that describes nothing, or one state word. */
+function isStateScalar([key, value]: readonly [string, unknown]): boolean {
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+    return false
+  if (String(value).trim() === '' || isIdentifierKey(key)) return false
+  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
+  return (slot !== undefined && !DESCRIBING_SLOTS.has(slot)) || isStateWord(value)
+}
+
+/** A filled object or list in a slot that describes nothing states it at any depth (`status: { phase: { name } }`). */
+function isStateObject([key, value]: readonly [string, unknown]): boolean {
+  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
+  if (slot === undefined || slot === 'data' || DESCRIBING_SLOTS.has(slot)) return false
+  return typeof value === 'object' && value !== null && Object.keys(value).length > 0
+}
+
+/** {@link isStateScalar}, on the object itself or one object down (`run: { state: "queued" }`), or a state object. */
+const isStateMember = (entry: readonly [string, unknown]): boolean =>
+  isStateScalar(entry) ||
+  isStateObject(entry) ||
+  (typeof entry[1] === 'object' &&
+    entry[1] !== null &&
+    !Array.isArray(entry[1]) &&
+    Object.entries(entry[1]).some(isStateScalar))
+
+/** The object names itself by an identifier more specific than one bare word (`id: "postgres"` names a dependency). */
+const identifiesItself = (o: object): boolean =>
+  Object.entries(o).some(
+    ([key, value]) =>
+      isIdentifierKey(key) &&
+      (typeof value === 'number' ||
+        (typeof value === 'string' && value.trim() !== '' && !isBareWord(value))),
+  )
+
 interface DataReading {
   readonly leaves: readonly DataLeaf[]
-  /** The records of a served collection that name themselves by an identifier: an envelope slot name there is a field. */
-  readonly records: ReadonlySet<unknown>
+  /** Every record met: an envelope slot name may be a field there ({@link isRecordField}). */
+  readonly records: ReadonlyMap<unknown, RecordKind>
 }
 
 /**
- * Every filled leaf that is data the caller did not send. An envelope slot name (`status`, `title`, `path`, ...) is a
- * field only on a record of a served collection that names itself by an identifier, and there only when it holds text of
- * more than one word (a state, type, code or link describes no one) or nested members. On the root object, or one
- * wrapped object (`{ data: { id, message } }`), it may only acknowledge a job; beside no identifier it is a note, such as
- * a health check's, so nothing nested under it is walked. Volatile metadata, clocks and nested error envelopes (never
- * walked) are no data at any depth.
+ * Every filled leaf that is data the caller did not send. An envelope slot name is a field only where
+ * {@link isRecordField} says so, and there only when it holds text of more than one word (a word or a link describes no
+ * one) or nested members. Any other slot text acknowledges a job or notes a check, in a list as on the root or one
+ * wrapped object (`{ data: { id, message } }`), so nothing nested under it is walked. Volatile metadata, clocks and
+ * nested error envelopes (never walked) are no data at any depth.
  */
 function dataLeaves(json: unknown, sentValues: readonly string[]): BoundedJsonResult<DataReading> {
   const out: DataLeaf[] = []
-  const records = new Set<unknown>()
+  const records = new Map<unknown, RecordKind>()
   // The objects around the current leaf, and the members that hold one object directly rather than through a list.
-  const open: { readonly listed: boolean; readonly record: boolean }[] = []
+  const open: {
+    readonly listed: boolean
+    readonly stated: boolean
+    readonly record: RecordKind | undefined
+  }[] = []
   const wrapped = new Set<unknown>([json])
-  const inRecord = (): boolean => open.at(-1)?.record === true
+  const isField = (key: string): boolean => isRecordField(open.at(-1)?.record, key)
   const isEnvelopeSlot = ({ key, value }: DataLeaf): boolean =>
     ENVELOPE_SLOT_FOLD.has(key.toLowerCase()) &&
-    !(inRecord() && typeof value === 'string' && !isToken(value))
+    !(isField(key) && typeof value === 'string' && !isToken(value))
   const walk = walkJsonBounded(
     json,
     leafVisitor(
@@ -633,16 +718,19 @@ function dataLeaves(json: unknown, sentValues: readonly string[]): BoundedJsonRe
         skipObject: o => {
           if (o !== json && classifyErrorEnvelope(o) !== null) return true
           const listed = open.at(-1)?.listed === true || !wrapped.has(o)
-          const record = listed && Object.keys(o).some(isIdentifierKey)
-          if (record) records.add(o)
-          open.push({ listed, record })
+          const stated =
+            listed && (open.at(-1)?.stated === true || Object.entries(o).some(isStateMember))
+          const kind = stated ? 'stated' : 'plain'
+          const record = listed && identifiesItself(o) ? kind : undefined
+          if (record !== undefined) records.set(o, record)
+          open.push({ listed, stated, record })
           return false
         },
         onObjectEnd: () => void open.pop(),
         onEntry: (key, v) => {
           if (v === null || typeof v !== 'object') return 'descend'
           if (!Array.isArray(v)) wrapped.add(v)
-          const prose = isEnvelopeProse(key, v) && !inRecord()
+          const prose = isEnvelopeProse(key, v) && !isField(key)
           return prose || classifyErrorEnvelope({ [key]: v }) !== null ? 'skip' : 'descend'
         },
       },
@@ -669,19 +757,19 @@ function acknowledgesOnly(
   sentValues: readonly string[],
 ): boolean {
   if (isEntryStub(probe)) return true
-  const isSetAside = (key: string, value: unknown, inRecord: boolean): boolean => {
+  const isSetAside = (key: string, value: unknown, isField: boolean): boolean => {
     if (typeof value === 'number') return isClockReading({ key, value })
-    if (typeof value !== 'string' || isToken(value)) return !inRecord && isEnvelopeProse(key, value)
-    const isSlot = !inRecord && ENVELOPE_SLOT_FOLD.has(key.toLowerCase())
+    if (typeof value !== 'string' || isToken(value)) return !isField && isEnvelopeProse(key, value)
+    const isSlot = !isField && ENVELOPE_SLOT_FOLD.has(key.toLowerCase())
     if (isSlot || isVolatileMetadataLeaf(key)) return true
     return isClockReading({ key, value }) || isCallerEcho(value, sentValues)
   }
   const { json: _served, ...step } = probe.step
   const body = JSON.stringify(json, function (this: unknown, key: string, v: unknown) {
-    const inRecord = records.has(this)
-    if (isSetAside(key, v, inRecord)) return undefined
+    const isField = isRecordField(records.get(this), key)
+    if (isSetAside(key, v, isField)) return undefined
     return Array.isArray(v)
-      ? v.filter(x => typeof x === 'object' || !isSetAside(key, x, inRecord))
+      ? v.filter(x => typeof x === 'object' || !isSetAside(key, x, isField))
       : v
   })
   return isEntryStub({ ...probe, step: { ...step, body } })
