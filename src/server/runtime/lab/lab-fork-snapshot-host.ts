@@ -4,9 +4,10 @@
  * hashes every file it would run or boot, and starts nothing.
  *
  * A host that has all of it clones every target but those {@link lossOf} names, which stay on cold Docker with the reason.
- * A run's filesystem sentinel, sinkhole and external services do not hold it back: no host-bound sensor counts as reaching
- * a clone, so a round that relies on one takes an independent boot (`prove-sensor-clone-reach.ts`). Each clone gets its own
- * host streams of those the run has ({@link relayedOf}); no container of the guest is routed to them.
+ * A run's filesystem sentinel and sinkhole do not hold it back: no host-bound sensor counts as reaching a clone, so a
+ * round that relies on one takes an independent boot (`prove-sensor-clone-reach.ts`). Each clone gets its own host streams
+ * of what the run has ({@link relayedOf}), but no container of the guest is routed to them: a service the app itself dials
+ * over the lab network (`kovo-ext`, a bound `kovo-egress`) would be gone in a clone ({@link peerLost}).
  */
 import { channel } from 'node:diagnostics_channel'
 import * as fs from 'node:fs/promises'
@@ -17,7 +18,10 @@ import {
   snapshotBundleGaps,
   vmArch,
 } from '../../../../packages/cli/src/runtime/vm-artifacts.mjs'
+import { readCanaryRelayConfig } from '../../core/config/index.ts'
+import type { ConfigEnv } from '../../core/config/index.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
+import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import { snapshotPodOf } from './lab-fork-snapshot-pod.ts'
 import { VM_SNAPSHOT_ENGINE } from './lab-fork-snapshot.ts'
 import type {
@@ -92,9 +96,24 @@ function resolverLossOf(
   }
 }
 
+/** Whether the app of a cold fork reaches a service through `peer` that no container of a guest can. */
+function peerLost({ attestedBy }: PgForkBridgePeer, env: ConfigEnv): boolean {
+  switch (attestedBy) {
+    case 'run_ext_sidecar':
+    case 'sensors_descriptor':
+      return true
+    case 'run_egress_sink':
+      // Without a canary relay no sink is bound behind it: its listener drops every connection.
+      return readCanaryRelayConfig(env).relaySocketPath !== null
+    default:
+      attestedBy satisfies never
+      return true
+  }
+}
+
 /** What a cold fork of the candidate has that keeps it from being cloned, or `null`. */
 async function lossOf(
-  { target, admit }: SnapshotCandidate,
+  { target, admit, env }: SnapshotCandidate,
   sinkholeIp: LabBridgeIpv4 | null,
 ): Promise<string | null> {
   const resolverLoss = resolverLossOf(target.resolver, sinkholeIp)
@@ -103,8 +122,7 @@ async function lossOf(
     return `origin: a guest's app answers on 127.0.0.1, not ${target.originBase.bind}`
   const admission = await admit()
   if (admission.kind === 'unavailable') return `${admission.reason}: ${admission.detail}`
-  // The run's own relays have a stream per clone; any other peer is a container no guest reaches.
-  const peer = admission.peers.find(({ attestedBy }) => attestedBy !== 'run_relay_role')
+  const peer = admission.peers.find(admitted => peerLost(admitted, env))
   return peer === undefined ? null : `bridged_peer: ${peer.name} is not reachable from a guest`
 }
 

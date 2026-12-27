@@ -465,11 +465,15 @@ describe('the eligibility of a run on this host', () => {
     const { target } = candidate
     const originBase = { scheme: 'http', host: '[::1]', bind: '::1' } as const
     const detail = 'gone'
+    const relayedCanaries = { KOVO_CANARY_RELAY_SOCKET: join(tmpdir(), 'canary.sock') }
     const losses: readonly (readonly [RegExp, Partial<SnapshotCandidate>])[] = [
       [/^sinkhole/, { target: { ...target, resolver: fork_sinkhole } }],
       [/^resolver/, { target: { ...target, resolver: { kind: 'undeclared' } as never } }],
       [/^origin/, { target: { ...target, originBase } }],
-      [/^bridged_peer: app-a-relay/, admitting('run_relay_role', 'sensors_descriptor')],
+      [/^bridged_peer: app-a-relay/, admitting('run_egress_sink', 'sensors_descriptor')],
+      // The app may dial the mail catcher or the sign-in provider in any request, long after its health check.
+      [/^bridged_peer: app-a-relay/, admitting('run_egress_sink', 'run_ext_sidecar')],
+      [/^bridged_peer: app-a-relay/, { ...admitting('run_egress_sink'), env: relayedCanaries }],
       [
         /^fork_mounts_unattested: gone/,
         { admit: async () => ({ kind: 'unavailable', reason: 'fork_mounts_unattested', detail }) },
@@ -481,7 +485,7 @@ describe('the eligibility of a run on this host', () => {
     }
   })
 
-  it('clones a run with a sentinel, its own relays, a sinkhole or external services', async t => {
+  it('clones a run with a sentinel, an unbound egress sink, a sinkhole or services no peer serves', async t => {
     const candidate = await candidateOf(t)
     const mount = mintLabFsSentinel({ baseDir: candidate.io.supervisor.stateDir })
     t.after(() => removeLabFsSentinel(mount))
@@ -494,7 +498,7 @@ describe('the eligibility of a run on this host', () => {
       const out = await eligibleOn(host, { ...candidate, ...change }, relays)
       return out.kind === 'eligible' ? out.plan.relayed : assert.fail(out.detail)
     }
-    for (const change of [{ sentinelSpec: mount }, admitting('run_relay_role')])
+    for (const change of [{ sentinelSpec: mount }, { ...admitting('run_egress_sink'), env: {} }])
       assert.deepEqual(await relayedOf(change, NO_RUN_RELAYS), { kind: 'none' })
     const armed = { target: { ...candidate.target, resolver: fork_sinkhole } }
     for (const [change, ip, ext] of [
