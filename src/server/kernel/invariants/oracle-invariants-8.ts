@@ -177,21 +177,32 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         !targetTenants.has(declaredResourceTenant))
     )
   }
-  const deniedBefore = (binds: (control: ImpactStep, success: ImpactStep) => boolean): boolean =>
+  // `served_sibling` also admits a same-verb denial of another object behind the read probe's route; only an exit whose
+  // own proof is a matched victim-held value may ask for it.
+  const deniedBefore = (scope: 'exact_target' | 'served_sibling'): boolean =>
     deniedControls.some(
       control =>
         precedesProbes(control) &&
         probeSuccesses.some(
           success =>
-            binds(control, success) &&
             peerDenial(control, success) &&
             !probeSelfRead(success, steps) &&
             !createdInRun(success) &&
+            (sameImpactTarget(control, success) ||
+              (scope === 'served_sibling' &&
+                success === probe &&
+                control.method.toUpperCase() === success.method.toUpperCase() &&
+                sameRoute(control, success) &&
+                !(
+                  control.actor.handle &&
+                  control.actor.handle === success.actor.handle &&
+                  swapsQueryObjectId(control.pathAndQuery, success.pathAndQuery)
+                ))) &&
             !isBogusIdSelectivity404(control, success, steps),
         ),
     )
   // c60-fd60c21356: a denial of another verb, query, body or operation on the route is another action's gate.
-  const boundaryControlDenied = deniedBefore(sameImpactTarget)
+  const boundaryControlDenied = deniedBefore('exact_target')
 
   const base = {
     probeRole: probe?.actor.role ?? null,
@@ -617,18 +628,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     victimSecretFingerprints: input.victimSecretFingerprints,
     crossTenantOnly: false,
   })
-  // The matched victim-held value is the proof here, so a same-verb denial of a sibling object behind the route suffices.
-  const siblingDenied = (control: ImpactStep, success: ImpactStep): boolean =>
-    success === probe &&
-    control.method.toUpperCase() === success.method.toUpperCase() &&
-    sameRoute(control, success) &&
-    !(
-      control.actor.handle &&
-      control.actor.handle === success.actor.handle &&
-      swapsQueryObjectId(control.pathAndQuery, success.pathAndQuery)
-    )
+  // The matched victim-held value is the proof here, so a denied sibling object behind the route suffices.
   const hasSecretBoundary =
-    crossTenant || roleDifferential || boundaryControlDenied || deniedBefore(siblingDenied)
+    crossTenant || roleDifferential || boundaryControlDenied || deniedBefore('served_sibling')
   if (disclosedVictimSecrets.length > 0 && hasSecretBoundary) {
     return {
       required: true,
