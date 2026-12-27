@@ -740,19 +740,37 @@ function soleChangedCopy(ctl: readonly string[], prb: readonly string[]): string
   return rest.some((v, j) => v !== prb[i + 1 + j]) ? null : prb[i]!
 }
 
-/** `..` as sent, or after wire decoding (backslash/unicode + percent) with NFKC and invisible characters removed. */
-const carriesParentTraversal = (v: string): boolean =>
-  v.includes('..') ||
-  stripZeroWidthAndInvisible(decodeWire(v, true, false, true).decoded.normalize('NFKC')).includes(
-    '..',
-  )
+/**
+ * NFKC one code point at a time, keeping only one-to-one folds: `．．` is two dots a client typed, while a punctuation
+ * character whose compatibility form is a run of dots (an ellipsis or a leader) is a single character of an ordinary name.
+ */
+const foldOneToOne = (v: string): string =>
+  Array.from(v, ch => {
+    const folded = ch.normalize('NFKC')
+    return folded.length === 1 ? folded : ch
+  }).join('')
+
+/** A whole `..` path segment, up to a separator or a path-parameter / truncation delimiter; `v1..v2` is a flat name. */
+const namesParentSegment = (path: string): boolean =>
+  // @syntactic-regex: rfc RFC 3986 §3.3 path separators and dot segments
+  /(?:^|[\\/])\.\.(?=$|[\\/;?#%\s\p{Cc}])/u.test(path)
 
 /**
- * Shared traversal differential check over two normalized carriers (`R4-C-6` / `R3-17`): the probe adds a `..`.
+ * A parent-directory segment as sent, or after wire decoding (backslash/unicode + percent) with one-to-one folds and
+ * invisible characters removed. `....//` and `..././` also count: each is a `../` once a server deletes `../` a single time.
+ */
+const carriesParentTraversal = (v: string): boolean =>
+  [v, stripZeroWidthAndInvisible(foldOneToOne(decodeWire(v, true, false, true).decoded))]
+    .map(reading => reading.trim())
+    .flatMap(path => [path, path.replaceAll('../', '').replaceAll('..\\', '')])
+    .some(namesParentSegment)
+
+/**
+ * Shared traversal differential check over two normalized carriers (`R4-C-6` / `R3-17`): the probe adds a `..` segment.
  * A separator alone (`docs/2024`, however it is encoded: `docs%2F2024` is how a benign client sends that folder) only
  * names a nested folder and is never a traversal construct.
- * Confirm-direction: inspects wire-level decoding only (backslash/unicode + percent + NFKC), never HTML character
- * references (`&sol;` / `&bsol;` / `&period;` are not HTTP or filesystem path separators).
+ * Confirm-direction: inspects wire-level decoding only (backslash/unicode + percent + one-to-one NFKC), never HTML
+ * character references (`&sol;` / `&bsol;` / `&period;` are not HTTP or filesystem path separators).
  */
 export function hasTraversalOrSeparatorDifferential(
   ctlCarrier: NormalizedRequestCarrier,
