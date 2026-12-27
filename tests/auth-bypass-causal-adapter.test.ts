@@ -244,6 +244,15 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
     ])
       confirms('header', control(), served(body))
   })
+  test('TP twin: a record beside envelope prose, and a birth date, confirm', () => {
+    for (const body of [
+      '{"auditEntries":[{"id":"aud-901","actor":"ops@tenant-a.example","action":"key_rotated"}]}',
+      '{"id":"ord-7","owner":"Dana Reyes","message":{"text":"Your order was loaded"}}',
+      '{"username":"octo-cat","message":"Welcome back friend"}',
+      '{"status":"ok","birth":"1990-01-02"}',
+    ])
+      confirms('header', control(), served(body))
+  })
   test("a job acknowledgement echoing the caller's own address rejects; another person's confirms", () => {
     const ack = (who: string) => ({
       requestHeaders: { accept: 'application/json', 'x-forwarded-email': 'QA@app-a.example' },
@@ -306,6 +315,22 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       'instant under another name',
       'auth_bypass_no_private_data',
       '{"status":"ok","since":"2026-01-01T00:00:00Z"}',
+    ],
+    ['time of day', 'auth_bypass_no_private_data', '{"status":"ok","clock":"10:20:30"}'],
+    [
+      'refusal nested under message',
+      'auth_bypass_no_private_data',
+      '{"message":{"title":"Sign in required","text":"Please sign in to continue"}}',
+    ],
+    [
+      'refusal nested under detail',
+      'auth_bypass_no_private_data',
+      '{"detail":{"reason":"Session expired, please sign in again","hint":"Use your work account"}}',
+    ],
+    [
+      'login link and a sentence',
+      'auth_bypass_handle_stub',
+      '{"next":"/login","message":"Please sign in"}',
     ],
     ['empty page', 'auth_bypass_no_private_data', '{"records":[],"total":0,"page":1,"more":false}'],
     ['two liveness flags', 'auth_bypass_no_private_data', '{"health":"ok","alive":true}'],

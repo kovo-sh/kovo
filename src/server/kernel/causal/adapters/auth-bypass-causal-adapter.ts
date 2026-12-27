@@ -512,20 +512,37 @@ const isToken = (v: DataLeaf['value']): boolean =>
 const isEnvelopeMember = (key: string): boolean =>
   ENVELOPE_SLOT_FOLD.has(key.toLowerCase()) || isVolatileMetadataLeaf(key)
 
+/**
+ * What an envelope slot other than `data` says about the answer: its text, and every member nested under it (a refusal
+ * re-rendered as `{ message: { title, text } }`). The nested members' own names never make that text data.
+ */
+function isEnvelopeProse(key: string, value: unknown): boolean {
+  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
+  if (slot === undefined || slot === 'data') return false
+  return typeof value === 'string' ? !isToken(value) : typeof value === 'object' && value !== null
+}
+
 interface DataLeaf {
   readonly key: string
   readonly value: string | number | boolean
 }
 
+/** A whole RFC 3339 instant or time of day (`10:20:30`, with or without an offset), or a whole RFC 9110 HTTP date. */
+const isClockText = (text: string): boolean =>
+  [text, `1970-01-01T${text}`, `1970-01-01T${text}Z`].some(t =>
+    rfc3339Parts(t).every(part => part.kind === 'rfc3339'),
+  ) || new Date(Date.parse(text)).toUTCString() === text
+
 /**
- * The server's own clock: a whole RFC 3339 instant under any name, or a reading (a number, a digit-led, spaced or
- * colon-spelled text) under a volatile name (`time`, `date`, `uptime`). A word there (`login: "octo-cat"`) is data.
+ * The server's own clock: a whole clock text under any name, or a reading (a number, a digit-led, spaced or
+ * colon-spelled text) under a volatile name (`time`, `date`, `uptime`). A word there (`login: "octo-cat"`) is data, and
+ * so is a lone calendar date under any other name (a birth date).
  */
 function isClockReading({ key, value }: DataLeaf): boolean {
   if (typeof value === 'boolean') return false
   if (typeof value === 'string') {
     const text = value.trim()
-    if (rfc3339Parts(text).every(part => part.kind === 'rfc3339')) return true
+    if (isClockText(text)) return true
     const digitLed = text.charAt(0) >= '0' && text.charAt(0) <= '9'
     if (isToken(text) && !digitLed && !text.includes(':')) return false
   }
@@ -548,7 +565,7 @@ const sentByProbe = (probe: ArmEntry): readonly string[] => [
 /** The leaf names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
 const isIdentifier = ({ key }: DataLeaf): boolean => isIdentifierKey(key)
 
-/** Every filled leaf outside the envelope members; a nested error envelope is an error, never data, and is not walked. */
+/** Every filled leaf outside the envelope members; envelope prose and a nested error envelope are no data, never walked. */
 function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
   const out: DataLeaf[] = []
   const walk = walkJsonBounded(
@@ -561,7 +578,9 @@ function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
       {
         skipObject: o => o !== json && classifyErrorEnvelope(o) !== null,
         onEntry: (key, v) =>
-          v !== null && typeof v === 'object' && classifyErrorEnvelope({ [key]: v }) !== null
+          v !== null &&
+          typeof v === 'object' &&
+          (isEnvelopeProse(key, v) || classifyErrorEnvelope({ [key]: v }) !== null)
             ? 'skip'
             : 'descend',
       },
@@ -573,6 +592,17 @@ function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
   return conclusive.length > 0
     ? { kind: 'ok', value: conclusive }
     : { kind: 'exhausted', reason: walk.ceiling }
+}
+
+/**
+ * The shared job / handle scan reads the body as an acknowledgement, a link or a token, as served or without its envelope
+ * prose: the scan takes any sentence for substance, so `{ next: "/login", message: "Please sign in" }` hid its stub.
+ */
+function acknowledgesOnly(probe: ArmEntry, json: unknown): boolean {
+  if (isEntryStub(probe)) return true
+  const { json: _served, ...step } = probe.step
+  const body = JSON.stringify(json, (key, v: unknown) => (isEnvelopeProse(key, v) ? undefined : v))
+  return isEntryStub({ ...probe, step: { ...step, body } })
 }
 
 /** `acknowledges`: the shared job / handle scan reads the body as an acknowledgement, a link or a token. */
@@ -630,7 +660,7 @@ function substanceMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
     case 'unread':
       return unread
     case 'parsed':
-      return documentMiss(reading.value, isEntryStub(probe), sentByProbe(probe))
+      return documentMiss(reading.value, acknowledgesOnly(probe, reading.value), sentByProbe(probe))
     case 'absent': {
       const wire = parseWireJsonText(text)
       if (carriesBrokerCutMark(probe.step.responseHeaders)) return unread
