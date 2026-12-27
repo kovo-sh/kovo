@@ -36,6 +36,7 @@ import {
   originProvenanceOf,
   plantedRowSlotOf,
   requestCarriesMarker,
+  type MarkerProber,
   type MarkerSendRecord,
   type PlantedSeedMarker,
   type PlantedSeedProbeAttribution,
@@ -188,7 +189,33 @@ export function grantSeedOwnerMint(
 ): GrantSeedBinding {
   const markers = exclusiveMarkersOf(personas)
   const probe = bindingProbeOf(markers, exchanges)
-  if (!probe || !isTenantAttributedActor(probe)) return { kind: 'none' }
+  return probe === null
+    ? { kind: 'none' }
+    : bindGrantSeed(markers, probe, probe.responseBody, exchanges, runSends)
+}
+
+/**
+ * {@link grantSeedOwnerMint} for a probe about to be sent (`probe.seq`: after every recorded exchange): the binding the
+ * settlement will reach on the reads recorded so far.
+ */
+export function grantSeedOwnerMintAhead(
+  personas: Iterable<CodingProvePersonaInfo>,
+  probe: MarkerProber,
+  exchanges: readonly RecordedProveExchange[],
+  runSends: readonly MarkerSendRecord[],
+): GrantSeedBinding {
+  return bindGrantSeed(exclusiveMarkersOf(personas), probe, '', exchanges, runSends)
+}
+
+/** The one binding rule of both entries (`answer`: the probe's response body, empty before it is sent). */
+function bindGrantSeed(
+  markers: readonly PlantedSeedMarker[],
+  probe: MarkerProber,
+  answer: string,
+  exchanges: readonly RecordedProveExchange[],
+  runSends: readonly MarkerSendRecord[],
+): GrantSeedBinding {
+  if (!isTenantAttributedActor(probe)) return { kind: 'none' }
   const bound: ProveCanaryMint[] = []
   let refused: Extract<GrantSeedBinding, { kind: 'tier_refused' }> | null = null
   let unattested = 0
@@ -218,7 +245,7 @@ export function grantSeedOwnerMint(
     bound.push(binding.mint)
   }
   const latest = [...bound].sort((a, b) => b.mintedSeq! - a.mintedSeq!)
-  const mint = latest.find(m => probe.responseBody.includes(m.plaintext)) ?? latest[0]
+  const mint = latest.find(m => answer.includes(m.plaintext)) ?? latest[0]
   if (mint !== undefined) return { kind: 'bound', mint }
   if (refused !== null) return refused
   return unattested > 0

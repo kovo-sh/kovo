@@ -55,12 +55,8 @@ import {
   type CounterSink,
   type PreProbeHop,
 } from './choreography/control-arm-builders.ts'
-import { ownerReadAnchorOf } from './support/prove-armer-helpers.ts'
-import {
-  carriesMutationCanary,
-  derivePersonaTenancy,
-} from './support/prove-exchange-custody-leaves.ts'
-import { isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
+import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
+import { isWireRefusedWrite } from './support/wire-reading.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   actorUnresolved,
@@ -92,6 +88,7 @@ import {
   writeSlotOf,
   type BracketAddress,
 } from './prove-db-bracket-peer.ts'
+import { httpCanaryPlaneSettles } from './prove-db-peer-deferral.ts'
 import {
   hopAddressesOf,
   preSeededTargetOf,
@@ -375,18 +372,6 @@ function supersededScopeOf(
 }
 
 /**
- * Whether the HTTP canary plane, not the DB row diff, settles this probe: it carries the round's own mutation canary and
- * the owner holds a served baseline read to compare a readback with. A peer replay sent first would land that very
- * canary, so the probe would change nothing. A served owner canary alone never defers the peer: without a mutation
- * canary (a flag write, a delete) the DB row diff is the plane that confirms, and the kernel requires its outsider.
- */
-function httpCanaryPlaneSettles(state: RoundState, hop: PreProbeHop): boolean {
-  if (!carriesMutationCanary(state.canaries, hop.usedHandles)) return false
-  const anchor = ownerReadAnchorOf(state.exchanges, hop.persona)
-  return anchor.kind === 'held' && isWireOk(anchor.baseline)
-}
-
-/**
  * Bracket a probe hop's pre-probe window: `s0PreControl`, the round's own pre-probe arms (`arms`), the probe's
  * anonymous replay and its third-tenant peer replay (G1: the authenticated non-entitled outsider the kernel requires;
  * each adopted when an arm already sent that demand; no peer when `httpCanaryPlaneSettles`), then `s1PreProbe`.
@@ -517,7 +502,7 @@ export async function bracketDbRowPreWindow(
   )
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
-  const deferred = httpCanaryPlaneSettles(state, hop)
+  const deferred = httpCanaryPlaneSettles(core, state, hop, { target: address.target, located })
   const peerArm =
     peer === null || deferred
       ? null
