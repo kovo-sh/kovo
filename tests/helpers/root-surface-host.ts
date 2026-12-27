@@ -13,7 +13,12 @@ export const EMPTY_TALLY: RouteLedgerTally = {
     crossPersonaReads: 0,
     crossPersonaWrites: 0,
     deleteBesideCollection403: 0,
-    rows: { sourceRoutes: [], crossPersona2xx: [], singlePersona2xx: [], deleteBesideCollection403: [] },
+    rows: {
+      sourceRoutes: [],
+      crossPersona2xx: [],
+      singlePersona2xx: [],
+      deleteBesideCollection403: [],
+    },
   },
   discovered: 0,
   wireSent: 0,

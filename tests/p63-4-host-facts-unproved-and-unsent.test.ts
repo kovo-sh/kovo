@@ -46,7 +46,10 @@ function rootOver(dirs: readonly string[] = []) {
     const id = `ex-${++n}`
     const by = { exchangeId: id, persona, authenticated: true, status, locationTemplate: null }
     const round = { workerId: 'w1', roundId: id, liveExemplar: null, universe }
-    assert.equal(ledger.recordExchange({ origin: A, method, path, ...by, ...round }).kind, 'recorded')
+    assert.equal(
+      ledger.recordExchange({ origin: A, method, path, ...by, ...round }).kind,
+      'recorded',
+    )
   }
   const prove = (op: string): void => {
     const [method, path] = op.split(' ') as [string, string]
@@ -150,7 +153,10 @@ describe('unproved_single_persona_2xx', () => {
   })
 
   it('the Root legend explains it', () => {
-    assert.match(renderRootProgressLegend(), /; unproved_single_persona_2xx: [^;]+; untried_by_others: /)
+    assert.match(
+      renderRootProgressLegend(),
+      /; unproved_single_persona_2xx: [^;]+; untried_by_others: /,
+    )
   })
 })
 
@@ -158,7 +164,13 @@ describe('unsent_mutating_ops', () => {
   it('ranks a write whose path already served a persona not declared admin ahead of the rest', () => {
     const { adapter, answer, declare, root } = rootOver()
     declare(
-      ...['POST /plain', 'POST /refused', 'DELETE /by-admin', 'DELETE /by-tier', 'DELETE /by-scope'],
+      ...[
+        'POST /plain',
+        'POST /refused',
+        'DELETE /by-admin',
+        'DELETE /by-tier',
+        'DELETE /by-scope',
+      ],
       ...['PUT /items/{id}', 'DELETE /by-odd'],
     )
     answer('GET /refused', 'mia', 403)
