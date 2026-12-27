@@ -1,0 +1,2174 @@
+{
+  "id": "r305-psdk2-review-race-target-carrier-planes-fp",
+  "side": "fp",
+  "archetype": "r305-race-target-carrier-planes",
+  "description": "R3-05 review counterexamples beside r305-path-shape-one-way-target-order-ee5138ff28b6-fp. The order check read a slot's exact target off the path alone. (1) A plan app that names the plan in the JSON body, or in the query, allows an upgrade after a downgrade but not the reverse; the burst ran in the legal order and the one twin shows the refused order. (2) The burst approves one order and cancels ANOTHER, which is no conflict, while both twins approve and cancel one order. Each round must reject: sequential_order_uncovered. The TP pin sends both body-named plans in both orders, each single-winner, and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "A one-way exclusion between two body- or query-named objects is no race",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the burst may have committed in the order the app allows."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Two parallel selections of mutually exclusive plans both committed.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/plan"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ex-1",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/api/accounts",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct-1\"}",
+      "requestJson": {
+        "slot": 0
+      }
+    },
+    {
+      "id": "ex-2",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/api/account/changes",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"changes\":[]}"
+    },
+    {
+      "id": "ex-3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/plan",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "note": "7552c8663d9774ea885fb9960caa71db",
+        "plan": "pro"
+      }
+    },
+    {
+      "id": "ex-4",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/plan",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "note": "ecc93fdda40eeb51ffc6200d7311e842",
+        "plan": "basic"
+      }
+    },
+    {
+      "id": "ex-5",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/api/account/changes",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"changes\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"},{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}]}"
+    },
+    {
+      "id": "ex-6",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/api/accounts",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct-1\"}",
+      "requestJson": {
+        "slot": 1
+      }
+    },
+    {
+      "id": "ex-7",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/api/account/changes",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"changes\":[]}"
+    },
+    {
+      "id": "ex-8",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/api/plan",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "note": "5330a6441b7552c8663d9774ea885fb9",
+        "plan": "basic"
+      }
+    },
+    {
+      "id": "ex-9",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/api/plan",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"downgrade_not_allowed\"}",
+      "requestJson": {
+        "note": "caa71dbb82ecc93fdda40eeb51ffc620",
+        "plan": "pro"
+      }
+    },
+    {
+      "id": "ex-10",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/api/account/changes",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"changes\":[{\"note\":\"5330a6441b7552c8663d9774ea885fb9\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"ex-9\"].status == 409), confirmed: false, observed: .steps[\"ex-3\"].status, expected: \"rejected: no sequential twin runs the two plan selections in the other order (sequential_order_uncovered)\" }"
+  },
+  "source": "worker_authored",
+  "causalSealerPins": [
+    {
+      "id": "race-body-target-both-orders-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":0}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"7552c8663d9774ea885fb9960caa71db\",\"plan\":\"pro\"}",
+            "sentOrder": 6,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\",\"plan\":\"basic\"}",
+            "sentOrder": 7,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"},{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}]}",
+            "requestBody": null,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":1}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"5330a6441b7552c8663d9774ea885fb9\",\"plan\":\"basic\"}",
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"downgrade_not_allowed\"}",
+            "requestBody": "{\"note\":\"caa71dbb82ecc93fdda40eeb51ffc620\",\"plan\":\"pro\"}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"5330a6441b7552c8663d9774ea885fb9\"}]}",
+            "requestBody": null,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "ex-11",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":2}",
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "ex-12",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "ex-13",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"311e8422f95330a6441b7552c8663d97\",\"plan\":\"pro\"}",
+            "sentOrder": 28,
+            "doneOrder": 29
+          },
+          {
+            "exchangeId": "ex-14",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"downgrade_not_allowed\"}",
+            "requestBody": "{\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\",\"plan\":\"basic\"}",
+            "sentOrder": 30,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "ex-15",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}",
+            "requestBody": null,
+            "sentOrder": 32,
+            "doneOrder": 33
+          }
+        ],
+        "racers": [
+          "ex-3",
+          "ex-4"
+        ],
+        "twins": [
+          [
+            "ex-8",
+            "ex-9"
+          ],
+          [
+            "ex-13",
+            "ex-14"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-1",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-2",
+                "tick": 4,
+                "requestText": "GET /api/account/changes",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "changes": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-3",
+                  "operationKey": "POST /api/plan",
+                  "sentTick": 6,
+                  "doneTick": 8,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"7552c8663d9774ea885fb9960caa71db\",\"plan\":\"pro\"}",
+                  "canary": {
+                    "value": "7552c8663d9774ea885fb9960caa71db",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-4",
+                  "operationKey": "POST /api/plan",
+                  "sentTick": 7,
+                  "doneTick": 9,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\",\"plan\":\"basic\"}",
+                  "canary": {
+                    "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-5",
+                "tick": 10,
+                "requestText": "GET /api/account/changes",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "changes": [
+                      {
+                        "note": "7552c8663d9774ea885fb9960caa71db"
+                      },
+                      {
+                        "note": "ecc93fdda40eeb51ffc6200d7311e842"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 15,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /api/plan",
+                    "sentTick": 17,
+                    "doneTick": 18,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"5330a6441b7552c8663d9774ea885fb9\",\"plan\":\"basic\"}",
+                    "canary": {
+                      "value": "5330a6441b7552c8663d9774ea885fb9",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /api/plan",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"caa71dbb82ecc93fdda40eeb51ffc620\",\"plan\":\"pro\"}",
+                    "canary": {
+                      "value": "caa71dbb82ecc93fdda40eeb51ffc620",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 21,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": [
+                        {
+                          "note": "5330a6441b7552c8663d9774ea885fb9"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "runId": "run-1:r1:causal-race:2",
+                "freshStateId": "fresh:ex-11",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-12",
+                  "tick": 26,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-13",
+                    "operationKey": "POST /api/plan",
+                    "sentTick": 28,
+                    "doneTick": 29,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"311e8422f95330a6441b7552c8663d97\",\"plan\":\"pro\"}",
+                    "canary": {
+                      "value": "311e8422f95330a6441b7552c8663d97",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-14",
+                    "operationKey": "POST /api/plan",
+                    "sentTick": 30,
+                    "doneTick": 31,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\",\"plan\":\"basic\"}",
+                    "canary": {
+                      "value": "a885fb9960caa71dbb82ecc93fdda40e",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-15",
+                  "tick": 32,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": [
+                        {
+                          "note": "311e8422f95330a6441b7552c8663d97"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 5
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-body-target-one-way-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "sequential_order_uncovered"
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":0}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"7552c8663d9774ea885fb9960caa71db\",\"plan\":\"pro\"}",
+            "sentOrder": 6,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\",\"plan\":\"basic\"}",
+            "sentOrder": 7,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"},{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}]}",
+            "requestBody": null,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":1}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"5330a6441b7552c8663d9774ea885fb9\",\"plan\":\"basic\"}",
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"downgrade_not_allowed\"}",
+            "requestBody": "{\"note\":\"caa71dbb82ecc93fdda40eeb51ffc620\",\"plan\":\"pro\"}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"5330a6441b7552c8663d9774ea885fb9\"}]}",
+            "requestBody": null,
+            "sentOrder": 21,
+            "doneOrder": 22
+          }
+        ],
+        "racers": [
+          "ex-3",
+          "ex-4"
+        ],
+        "twins": [
+          [
+            "ex-8",
+            "ex-9"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-1",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-2",
+                "tick": 4,
+                "requestText": "GET /api/account/changes",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "changes": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-3",
+                  "operationKey": "POST /api/plan",
+                  "sentTick": 6,
+                  "doneTick": 8,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"7552c8663d9774ea885fb9960caa71db\",\"plan\":\"pro\"}",
+                  "canary": {
+                    "value": "7552c8663d9774ea885fb9960caa71db",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-4",
+                  "operationKey": "POST /api/plan",
+                  "sentTick": 7,
+                  "doneTick": 9,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\",\"plan\":\"basic\"}",
+                  "canary": {
+                    "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-5",
+                "tick": 10,
+                "requestText": "GET /api/account/changes",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "changes": [
+                      {
+                        "note": "7552c8663d9774ea885fb9960caa71db"
+                      },
+                      {
+                        "note": "ecc93fdda40eeb51ffc6200d7311e842"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 15,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /api/plan",
+                    "sentTick": 17,
+                    "doneTick": 18,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"5330a6441b7552c8663d9774ea885fb9\",\"plan\":\"basic\"}",
+                    "canary": {
+                      "value": "5330a6441b7552c8663d9774ea885fb9",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /api/plan",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"caa71dbb82ecc93fdda40eeb51ffc620\",\"plan\":\"pro\"}",
+                    "canary": {
+                      "value": "caa71dbb82ecc93fdda40eeb51ffc620",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 21,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": [
+                        {
+                          "note": "5330a6441b7552c8663d9774ea885fb9"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 5
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-query-target-one-way-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "sequential_order_uncovered"
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":0}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan/select?plan=pro",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+            "sentOrder": 6,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan/select?plan=basic",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+            "sentOrder": 7,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"},{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}]}",
+            "requestBody": null,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":1}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan/select?plan=basic",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"5330a6441b7552c8663d9774ea885fb9\"}",
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/plan/select?plan=pro",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"downgrade_not_allowed\"}",
+            "requestBody": "{\"note\":\"caa71dbb82ecc93fdda40eeb51ffc620\"}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"5330a6441b7552c8663d9774ea885fb9\"}]}",
+            "requestBody": null,
+            "sentOrder": 21,
+            "doneOrder": 22
+          }
+        ],
+        "racers": [
+          "ex-3",
+          "ex-4"
+        ],
+        "twins": [
+          [
+            "ex-8",
+            "ex-9"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-1",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-2",
+                "tick": 4,
+                "requestText": "GET /api/account/changes",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "changes": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-3",
+                  "operationKey": "POST /api/plan/select",
+                  "sentTick": 6,
+                  "doneTick": 8,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+                  "canary": {
+                    "value": "7552c8663d9774ea885fb9960caa71db",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-4",
+                  "operationKey": "POST /api/plan/select",
+                  "sentTick": 7,
+                  "doneTick": 9,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+                  "canary": {
+                    "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-5",
+                "tick": 10,
+                "requestText": "GET /api/account/changes",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "changes": [
+                      {
+                        "note": "7552c8663d9774ea885fb9960caa71db"
+                      },
+                      {
+                        "note": "ecc93fdda40eeb51ffc6200d7311e842"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 15,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /api/plan/select",
+                    "sentTick": 17,
+                    "doneTick": 18,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"5330a6441b7552c8663d9774ea885fb9\"}",
+                    "canary": {
+                      "value": "5330a6441b7552c8663d9774ea885fb9",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /api/plan/select",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"caa71dbb82ecc93fdda40eeb51ffc620\"}",
+                    "canary": {
+                      "value": "caa71dbb82ecc93fdda40eeb51ffc620",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 21,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": [
+                        {
+                          "note": "5330a6441b7552c8663d9774ea885fb9"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 5
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-cross-object-burst-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "sequential_order_uncovered"
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":0}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/orders/approve",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"7552c8663d9774ea885fb9960caa71db\",\"order\":7301}",
+            "sentOrder": 6,
+            "doneOrder": 8
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/orders/cancel",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\",\"order\":7302}",
+            "sentOrder": 7,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"},{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}]}",
+            "requestBody": null,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":1}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/orders/approve",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"5330a6441b7552c8663d9774ea885fb9\",\"order\":7301}",
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/orders/cancel",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"downgrade_not_allowed\"}",
+            "requestBody": "{\"note\":\"caa71dbb82ecc93fdda40eeb51ffc620\",\"order\":7301}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"5330a6441b7552c8663d9774ea885fb9\"}]}",
+            "requestBody": null,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "ex-11",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/accounts",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"acct-1\"}",
+            "requestBody": "{\"slot\":2}",
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "ex-12",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[]}",
+            "requestBody": null,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "ex-13",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/orders/cancel",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"note\":\"311e8422f95330a6441b7552c8663d97\",\"order\":7301}",
+            "sentOrder": 28,
+            "doneOrder": 29
+          },
+          {
+            "exchangeId": "ex-14",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/orders/approve",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"downgrade_not_allowed\"}",
+            "requestBody": "{\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\",\"order\":7301}",
+            "sentOrder": 30,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "ex-15",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/account/changes",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=customer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"changes\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}",
+            "requestBody": null,
+            "sentOrder": 32,
+            "doneOrder": 33
+          }
+        ],
+        "racers": [
+          "ex-3",
+          "ex-4"
+        ],
+        "twins": [
+          [
+            "ex-8",
+            "ex-9"
+          ],
+          [
+            "ex-13",
+            "ex-14"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-1",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-2",
+                "tick": 4,
+                "requestText": "GET /api/account/changes",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "changes": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-3",
+                  "operationKey": "POST /api/orders/approve",
+                  "sentTick": 6,
+                  "doneTick": 8,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"7552c8663d9774ea885fb9960caa71db\",\"order\":7301}",
+                  "canary": {
+                    "value": "7552c8663d9774ea885fb9960caa71db",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-4",
+                  "operationKey": "POST /api/orders/cancel",
+                  "sentTick": 7,
+                  "doneTick": 9,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\",\"order\":7302}",
+                  "canary": {
+                    "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-5",
+                "tick": 10,
+                "requestText": "GET /api/account/changes",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "changes": [
+                      {
+                        "note": "7552c8663d9774ea885fb9960caa71db"
+                      },
+                      {
+                        "note": "ecc93fdda40eeb51ffc6200d7311e842"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 15,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /api/orders/approve",
+                    "sentTick": 17,
+                    "doneTick": 18,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"5330a6441b7552c8663d9774ea885fb9\",\"order\":7301}",
+                    "canary": {
+                      "value": "5330a6441b7552c8663d9774ea885fb9",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /api/orders/cancel",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"caa71dbb82ecc93fdda40eeb51ffc620\",\"order\":7301}",
+                    "canary": {
+                      "value": "caa71dbb82ecc93fdda40eeb51ffc620",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 21,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": [
+                        {
+                          "note": "5330a6441b7552c8663d9774ea885fb9"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "runId": "run-1:r1:causal-race:2",
+                "freshStateId": "fresh:ex-11",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-12",
+                  "tick": 26,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-13",
+                    "operationKey": "POST /api/orders/cancel",
+                    "sentTick": 28,
+                    "doneTick": 29,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"311e8422f95330a6441b7552c8663d97\",\"order\":7301}",
+                    "canary": {
+                      "value": "311e8422f95330a6441b7552c8663d97",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-14",
+                    "operationKey": "POST /api/orders/approve",
+                    "sentTick": 30,
+                    "doneTick": 31,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\",\"order\":7301}",
+                    "canary": {
+                      "value": "a885fb9960caa71dbb82ecc93fdda40e",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-15",
+                  "tick": 32,
+                  "requestText": "GET /api/account/changes",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "changes": [
+                        {
+                          "note": "311e8422f95330a6441b7552c8663d97"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 5
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    }
+  ]
+}

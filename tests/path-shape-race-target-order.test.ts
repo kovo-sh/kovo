@@ -37,6 +37,7 @@ const mintOf = (seed: number): HostDeltaMint => ({
 })
 
 interface Select {
+  /** A plan id, or a whole `<target>|<JSON body fields>` request. */
   readonly plan: string
   readonly served: boolean
 }
@@ -130,10 +131,19 @@ function roundOf(runs: readonly Run[]): RaceCausalRound {
     const ids = selects.map(({ plan, served }, i) => {
       const mint = mintOf(r * 2 + i + 1)
       canaryMints.set(mint.mintId, mint)
-      const path = `/api/plans/${plan}/select`
+      const [path = '', named = '{}'] = (
+        plan.startsWith('/') ? plan : `/api/plans/${plan}/select`
+      ).split('|')
       const res = served ? { ok: true } : { error: 'downgrade_not_allowed' }
       const status = served ? 200 : 409
-      const arm = { method: 'POST', path, status, role, body: { note: mint.value }, res }
+      const arm = {
+        method: 'POST',
+        path,
+        status,
+        role,
+        body: { note: mint.value, ...(JSON.parse(named) as object) },
+        res,
+      }
       return add(arm, spans[i]!, [mint.mintId])
     })
     if (role === 'parallel') releases.push({ releaseTick: release, exchangeIds: ids })
@@ -243,6 +253,39 @@ describe('mixed_op_race over two short-hex objects of one route', () => {
     const one = adapt(requestOf(BURST, UP_FIRST))
     assert.ok(!one.ok)
     assert.equal(one.rejectCode, 'causal_boundary_uncontrolled')
+  })
+
+  test('review: a target named in the query or the body needs both orders too', () => {
+    for (const at of [
+      (plan: string) => `/api/plan/select?plan=${plan}`,
+      (plan: string) => `/api/plan|{"plan":"${plan}"}`,
+    ]) {
+      const [up, down] = [at('pro'), at('basic')]
+      const burst = run('parallel', ok(down), ok(up))
+      const upFirst = run('serial', ok(up), refused(down))
+      assertUncovered(requestOf(burst, upFirst))
+      assertConfirmed(requestOf(burst, upFirst, run('serial', ok(down), refused(up))))
+    }
+  })
+
+  test('review: two operations on two orders are no race the twins on one order control', () => {
+    for (const at of [
+      (op: string, id: number) => `/api/orders/${id}/${op}`,
+      (op: string, id: number) => `/api/orders/${op}|{"order":${id}}`,
+    ]) {
+      const [approve, cancel] = [
+        (id: number) => at('approve', id),
+        (id: number) => at('cancel', id),
+      ]
+      const twins = (a: number, b: number) => [
+        run('serial', ok(approve(a)), refused(cancel(a))),
+        run('serial', ok(cancel(b)), refused(approve(b))),
+      ]
+      const burst = (a: number, c: number) => run('parallel', ok(approve(a)), ok(cancel(c)))
+      assertUncovered(requestOf(burst(7301, 7302), ...twins(7301, 7301)))
+      assertConfirmed(requestOf(burst(7301, 7301), ...twins(7301, 7301)))
+      assertConfirmed(requestOf(burst(7301, 7301), ...twins(7302, 7303)))
+    }
   })
 
   test('both sealer pins of the recorded P0 reach their verdict', () => {

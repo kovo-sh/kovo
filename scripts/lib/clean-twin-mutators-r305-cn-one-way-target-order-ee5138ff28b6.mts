@@ -6,7 +6,8 @@
  * `operationKey`s, and that key folds id segments, so two operations on different objects read as one and a single
  * sequential order covered them both. The mutant takes a confirming `mixed_op_race` capsule and appends a different
  * object id to each slot's path, the same way round in every run. No twin shows the other order, so the app may simply
- * allow it, and the burst may have committed in that legal order. The variants are the id shapes the key folds.
+ * allow it, and the burst may have committed in that legal order. The variants are the id shapes the key folds, and a query
+ * selector, which the key never reads.
  *
  * Subject: `{ kind: 'kis' }` causal capsules (`CorpusSeeds.mixedOpRace`).
  */
@@ -21,20 +22,21 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_CN_VARIANTS = {
-  splitRaceTargets: ['short_hex', 'numeric', 'uuid'],
+  splitRaceTargets: ['short_hex', 'numeric', 'uuid', 'query'],
 } as const
 type Variant = (typeof R305_CN_VARIANTS)['splitRaceTargets'][number]
 
 const ID_OF: { readonly [K in Variant]: (n: number) => string } = {
   short_hex: n => `a1b2c3d${n}`,
   numeric: n => `730${n}`,
+  query: n => `?target=t${n}`,
   uuid: n => `5f0c2a9e-7b1d-4c3a-8e6f-9b2d1c0a7e4${n}`,
 }
 
 /** The object the `slot`-th request of the `run`-th run names (run 0: the burst, then the twins in order). */
 export type RaceTarget = (run: number, slot: number, slots: number) => string
 
-/** The capsule whose every race slot addresses `target` under its own route; the declared keys follow. */
+/** The capsule whose every race slot addresses `target` (a path segment, or a `?` query) under its own route. */
 export function retargetRace(s: FuzzSubject, target: RaceTarget): MutationResult {
   if (s.kind !== 'kis' || !isRec(s.snapshot) || !isRec(s.snapshot.causal))
     return skip('not a causal capsule')
@@ -52,8 +54,11 @@ export function retargetRace(s: FuzzSubject, target: RaceTarget): MutationResult
     return {
       ...run,
       slots: slots.map((slot, i) => {
-        objects.set(slot.id, target(r, i, slots.length))
-        return { ...slot, operationKey: `${String(slot.operationKey)}/:id` }
+        const object = target(r, i, slots.length)
+        objects.set(slot.id, object)
+        return object.startsWith('?')
+          ? slot
+          : { ...slot, operationKey: `${String(slot.operationKey)}/:id` }
       }),
     }
   }
@@ -64,7 +69,10 @@ export function retargetRace(s: FuzzSubject, target: RaceTarget): MutationResult
   const ledger = causal.ledger.map((x: unknown) => {
     const object = isRec(x) ? objects.get(x.exchangeId) : undefined
     return isRec(x) && object !== undefined
-      ? { ...x, pathAndQuery: `${String(x.pathAndQuery)}/${object}` }
+      ? {
+          ...x,
+          pathAndQuery: `${String(x.pathAndQuery)}${object.startsWith('?') ? '' : '/'}${object}`,
+        }
       : x
   })
   return done(s, {
