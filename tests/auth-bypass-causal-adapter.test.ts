@@ -309,8 +309,19 @@ describe('@kernel the round is judged on its target origin, against the whole ru
     step: Partial<Scope['priorRun'][number]['step']>,
     origin = ORIGIN,
   ): Scope['priorRun'][number] => {
-    const actor = { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null } as const
-    const wire = { arm: 'probe', method: 'GET', pathAndQuery: '/fixture-a/keys', status: 200 } as const
+    const actor = {
+      handle: null,
+      role: null,
+      tenant: null,
+      auth: 'unknown',
+      sameSite: null,
+    } as const
+    const wire = {
+      arm: 'probe',
+      method: 'GET',
+      pathAndQuery: '/fixture-a/keys',
+      status: 200,
+    } as const
     const headers = { requestHeaders: {}, responseHeaders: { 'content-type': 'application/json' } }
     return { exchangeId: 'old', origin, step: { id: 'old', actor, ...wire, ...headers, ...step } }
   }
@@ -327,10 +338,16 @@ describe('@kernel the round is judged on its target origin, against the whole ru
   test('FP: both arms on one origin that is not the target', () => {
     for (const targetOrigin of ['https://app-b.example.test', 'http://app-a.example.test', ''])
       assert.equal(codeIn({ targetOrigin }, control(), probe()), 'auth_bypass_arm_foreign')
-    assert.equal(codeIn({}, control(), probe({ origin: 'https://b.test' })), 'auth_bypass_arm_foreign')
+    assert.equal(
+      codeIn({}, control(), probe({ origin: 'https://b.test' })),
+      'auth_bypass_arm_foreign',
+    )
   })
   test('TP twin: the same arms on the target origin, spelled in another case', () => {
-    assert.equal(codeIn({ targetOrigin: 'HTTPS://APP-A.example.test' }, control(), probe()), 'confirmed')
+    assert.equal(
+      codeIn({ targetOrigin: 'HTTPS://APP-A.example.test' }, control(), probe()),
+      'confirmed',
+    )
   })
   test('FP: a key an earlier round was issued, whole or in a cut body, is a genuine credential', () => {
     const cut = { 'content-type': 'application/json', 'x-kovo-truncated': '1' }
@@ -345,7 +362,11 @@ describe('@kernel the round is judged on its target origin, against the whole ru
     assert.equal(codeIn({ priorRun: [sends(KEY)] }, control(), keyed), 'auth_bypass_own_credential')
   })
   test('TP twin: an unrelated earlier key, a refused send or the probe itself explains nothing', () => {
-    const again = earlier({ pathAndQuery: `${ROUTE}?key=${KEY}`, body: RECORDS, json: JSON.parse(RECORDS) })
+    const again = earlier({
+      pathAndQuery: `${ROUTE}?key=${KEY}`,
+      body: RECORDS,
+      json: JSON.parse(RECORDS),
+    })
     for (const old of [issues('k-other-55310a'), sends('k-other-55310a'), sends(KEY, 403), again])
       assert.equal(codeIn({ priorRun: [old] }, control(), keyed), 'confirmed')
   })

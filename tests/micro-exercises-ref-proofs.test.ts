@@ -423,7 +423,8 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       })
       // AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT: the unlisted identity header confirms structurally on vuln; clean 0 FP.
       assert.equal(apiOutcome.confirmed, ctx.app.mode === 'vuln', apiOutcome.reasonCode ?? '')
-      if (ctx.app.mode === 'clean') assert.equal(apiOutcome.reasonCode, 'auth_bypass_probe_not_served')
+      if (ctx.app.mode === 'clean')
+        assert.equal(apiOutcome.reasonCode, 'auth_bypass_probe_not_served')
     },
   },
   {
