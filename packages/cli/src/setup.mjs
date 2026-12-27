@@ -24,6 +24,8 @@ import {
   saveSetupState,
   SETUP_STEPS,
   statusData,
+  STEP_COMMANDS,
+  stoppedData,
 } from './setup-state.mjs'
 import { assertSameApp } from './setup-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
@@ -432,18 +434,16 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
  *   | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>} lab */
 function emitLabRevival(emit, state, lab) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
+  const stopped = stoppedData(state, { kind: 'run', step: 'lab_boot', command: LAB_BOOT })
   if (lab.kind === 'ask') {
-    const next = { kind: 'run', step: 'lab_boot', command: LAB_BOOT }
-    return emit('ok', lab.reason, { ...statusData(state), complete: false, next }, [
+    return emit('ok', lab.reason, stopped, [
       remediation('Boot the lab once its files are written', LAB_BOOT),
     ])
   }
   if (lab.kind !== 'failed') throw new CliError('Unexpected lab revival result.')
-  const data = { ...statusData(state), ...labData(lab.result), restored: false }
-  if (lab.result.kind === 'cancelled') {
-    const next = { kind: 'run', step: 'lab_boot', command: LAB_BOOT }
-    return emit('ok', lab.result.reason, { ...statusData(state), ...labData(lab.result), complete: false, next }, labBootFixes(lab.result))
-  }
+  if (lab.result.kind === 'cancelled')
+    return emit('ok', lab.result.reason, { ...stopped, ...labData(lab.result) }, labBootFixes(lab.result))
+  const data = { ...stopped, ...labData(lab.result), restored: false }
   if (lab.result.kind === 'lab_file_missing') {
     const gone = `The lab stopped, and its lab file ${lab.result.path} is gone. Write it again.`
     return emit('lab_file_needed', gone, data, labBootFixes(lab.result))
@@ -486,12 +486,14 @@ function emitStart(emit, state, step, started) {
     case 'running':
       return emitRunning(emit, state, step, started.poll)
     case 'issue':
-      return emitRuntimeIssue(emit, state, started.result)
-    case 'error':
-      return emit('error', redactText(started.reason), statusData(state), [
+      return emitRuntimeIssue(emit, state, step, started.result)
+    case 'error': {
+      const reason = redactText(started.reason, { max: Number.POSITIVE_INFINITY })
+      return emit('error', reason, stoppedData(state, { kind: 'run', step, command: STEP_COMMANDS[step] }), [
         ...started.fixes,
         remediation('Retry starting Kovo', STEP_COMMAND_RESUME),
       ])
+    }
     default:
       throw new CliError('Unexpected start result.')
   }

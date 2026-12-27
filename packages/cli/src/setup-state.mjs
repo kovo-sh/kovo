@@ -426,6 +426,19 @@ export function nextStep(state) {
 }
 
 /**
+ * @typedef {{ kind: 'run', step: SetupStep, command: string }
+ *   | { kind: 'needs_human', step: SetupStep, reason: string, action: string, command: string }
+ *   | { kind: 'running', step: SetupStep, command: string }} StoppedNext what moves a stopped setup on (never `complete`)
+ */
+
+/**
+ * `data` of an envelope that reports Kovo or the lab not running. Every step may have passed once, so `statusData`
+ * alone could still say `complete`: this never does, and `next` says what to do.
+ * @param {SetupState} state @param {StoppedNext} next
+ */
+export const stoppedData = (state, next) => ({ ...statusData(state), complete: false, next })
+
+/**
  * `data` for `kovo status --json`: per-step status, what is done, and a discriminated `next` with the exact command.
  * @param {SetupState} state
  */
