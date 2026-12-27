@@ -5,7 +5,8 @@
  *      `--route` / `--oracle` lead renders its canonical anchor, and `openLeads` rows carry the lead text;
  *   2. `RunSurfaceAdapter` folds `authentication_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
  *      `redirect_canary` and browser `unexplored_template` anomalies;
- *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones are handed off once with their round, and `proveDispositionOf` verdicts retire them run-wide.
+ *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones are handed off once with their round, and
+ *      `proveDispositionOf` verdicts retire them run-wide.
  */
 import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'

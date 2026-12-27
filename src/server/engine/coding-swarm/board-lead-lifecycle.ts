@@ -10,8 +10,8 @@
  * Every transition is one synchronous step on the host, so two workers never both win a claim. An acquittal retires
  * only the lead its holder claimed: a sibling naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says never retires a lead alone: a source basis needs a live line of the checkout
  * (`LEXICAL_SPAN_LIVENESS`); a wire basis needs host-recorded exchanges the holder's own
- * explore round sent to the route after the claim, at least one of them answered with a decision (a `5xx`, `408` or `429` decides nothing: `LeadWireAnswer`), and never a round whose proof the kernel judged and left
- * open (`observeProof`): that verdict refuted nothing.
+ * explore round sent to the route after the claim, at least one of them answered with a decision (a `5xx`,
+ * `408` or `429` decides nothing: `LeadWireAnswer`), and never a round whose proof the kernel judged and left open (`observeProof`): that verdict refuted nothing.
  *
  * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. The lead's durable post stays,
  * and the post-run blind review still checks it unless the wire refuted it.
