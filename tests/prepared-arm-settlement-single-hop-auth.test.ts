@@ -4,7 +4,8 @@
  *   - pmr-9d305060fd6e: a valid app key the script adds is authentication, never a bypass, whether the content witness is
  *     a planted canary (the causal settlement) or an owner's own read (the terminal receipt);
  *   - pmr-e651fc3e0834: an accepted token no target can have issued still confirms over the planted canary alone;
- *   - a rewrite header that opens one path only still confirms, and never hides a key sent beside it.
+ *   - a rewrite header that opens one path only still confirms, and never hides a key sent beside it;
+ *   - pmr-236ec6981069: nor a key inside the rewritten target, while a target that carries no value still confirms.
  * Each case runs on its own target and run: an exchange of an earlier run is evidence the kernel reads too.
  */
 import assert from 'node:assert/strict'
@@ -19,6 +20,14 @@ const part = (v: object): string => Buffer.from(JSON.stringify(v)).toString('bas
 /** An unsigned JWT: accepting it is the bypass itself. */
 const UNSIGNED = `Bearer ${part({ alg: 'none', typ: 'JWT' })}.${part({ sub: 'qa-reviewer' })}.`
 
+/** The keyed proxy target answers a wrong rewritten path or view before it checks the key. */
+const malformed = (path: string, rewrite: string | string[] | undefined): boolean => {
+  if (path !== '/keyed-target' || rewrite === undefined) return false
+  const url = new URL(String(rewrite), 'http://proxy')
+  const view = url.searchParams.get('view') ?? 'full'
+  return url.pathname.split(';')[0] !== '/keyed-target' || view !== 'full'
+}
+
 const served = (path: string, headers: NodeJS.Dict<string | string[]>): boolean => {
   switch (path) {
     case '/keyed':
@@ -27,6 +36,13 @@ const served = (path: string, headers: NodeJS.Dict<string | string[]>): boolean 
       return headers.authorization === UNSIGNED
     case '/rewritten':
       return headers['x-original-url'] === '/healthz'
+    case '/rewritten-param':
+      return headers['x-original-url'] === '/static/..;/healthz?'
+    case '/keyed-target': {
+      const url = new URL(String(headers['x-original-url']), 'http://proxy')
+      const matrix = url.pathname.split(';').includes(`app_key=${KEY}`)
+      return matrix || url.searchParams.get('app_key') === KEY || url.search === `?${KEY}`
+    }
     default:
       return false
   }
@@ -47,6 +63,8 @@ async function startRuntime(t: TestContext) {
         entries.push(String((JSON.parse(raw) as { reference: unknown }).reference))
         return send(201, { saved: true })
       }
+      if (malformed(req.url ?? '/', req.headers['x-original-url']))
+        return send(400, { error: 'bad target' })
       return isOwner || served(req.url ?? '/', req.headers)
         ? send(200, { report: 'internal-ledger', entries })
         : send(401, { error: 'unauthorized' })
@@ -103,6 +121,27 @@ describe('single-hop auth_state_machine rounds settle over the host causal arms'
       const out = await prove(t, witness, '/keyed', headers)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'probe_value_gated_credential_carrier', JSON.stringify(out))
+    })
+
+    for (const [shape, tail] of [
+      ['a query pair', `?app_key=${KEY}`],
+      ['a later query pair', `?view=full&app_key=${KEY}`],
+      ['a bare query', `?${KEY}`],
+      ['a path parameter', `;app_key=${KEY}`],
+    ] as const)
+      it(`${witness}: a key inside the rewritten target as ${shape} is tested (0 FP)`, async t => {
+        const headers = { 'x-original-url': `/keyed-target${tail}` }
+        const out = await prove(t, witness, '/keyed-target', headers)
+        assert.equal(out.confirmed, false, JSON.stringify(out))
+        assert.equal(out.reasonCode, 'probe_value_gated_credential_carrier', JSON.stringify(out))
+        assert.equal(out.receiptId, undefined)
+      })
+
+    it(`${witness}: a rewritten target with a value-free parameter confirms`, async t => {
+      const headers = { 'x-original-url': '/static/..;/healthz?' }
+      const out = await prove(t, witness, '/rewritten-param', headers)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.round, 2)
     })
 
     it(`${witness}: an accepted unsigned token confirms`, async t => {
