@@ -33,6 +33,10 @@
  *               it as a non-gating `drift` warning.
  *   G git     — `git --version` must be >= GIT_MIN_VERSION (2.48.0: relative worktree paths; an older git rejects
  *               `extensions.relativeWorktrees` and bounces worktree repair / the merge gate). Failure: GIT_BELOW_FLOOR.
+ *   I snapshot host (advisory) — `checkSnapshotHost` (`packages/cli/src/runtime/vm-artifacts.mjs`): /dev/kvm access and
+ *               the SHA-256 of the pinned QEMU, musl socat launcher and guest image. Reports `mode: kvm_snapshot` or a
+ *               `drift` with `mode: cold_docker_only` + typed reason; never gates (such a node still runs cold Docker).
+ *               A check that cannot read the artifacts: SNAPSHOT_HOST_UNVERIFIED.
  *
  * Usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser]
  *          [--playwright-exec <path>] [--shared-check-dir <dir>]
@@ -66,6 +70,8 @@ import { homedir } from 'node:os'
 import type { AddressInfo } from 'node:net'
 import type { Browser } from 'playwright-core'
 import { dirname, join, relative, resolve } from 'node:path'
+import * as fsPromises from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -123,6 +129,7 @@ type FailCode =
   | 'GIT_BELOW_FLOOR'
   | 'NODE_RUNTIME_MISMATCH'
   | 'NODE_RUNTIME_PIN_MISSING'
+  | 'SNAPSHOT_HOST_UNVERIFIED'
 type Check =
   | ({ readonly status: 'pass' } & Readonly<Record<string, unknown>>)
   | ({ readonly status: 'fail'; readonly code: FailCode; readonly detail: string } & Readonly<
@@ -141,6 +148,7 @@ type CheckName =
   | 'git'
   | 'workerDeps'
   | 'rootDeps'
+  | 'snapshotHost'
 interface Ctx extends Options {
   readonly tmpRoot: string
   readonly image: string
@@ -555,6 +563,46 @@ async function checkRootDeps(): Promise<Check> {
   }
 }
 
+/** The `packages/cli` surface used here (plain JS outside this project's `tsc` scope). */
+type SnapshotHostReadiness =
+  | { readonly kind: 'kvm_snapshot' }
+  | {
+      readonly kind: 'cold_docker_only'
+      readonly reason: string
+      readonly gaps: ReadonlyArray<{ readonly reason: string; readonly detail: string }>
+    }
+interface VmArtifactsModule {
+  checkSnapshotHost(
+    ctx: { readonly fs: typeof fsPromises },
+    opts: { readonly kovoHome: string },
+  ): Promise<SnapshotHostReadiness>
+}
+
+/** Advisory: can this node fork KVM snapshots from the pinned artifacts, or only start cold Docker containers? */
+async function checkSnapshotHostReadiness(): Promise<Check> {
+  const rel = join('packages', 'cli', 'src', 'runtime', 'vm-artifacts.mjs')
+  const path = join(CHECKOUT_ROOT, rel)
+  if (!existsSync(path)) return skipped(`${rel} absent in this checkout`)
+  const vm = (await import(pathToFileURL(path).href)) as VmArtifactsModule
+  const r = await vm.checkSnapshotHost({ fs: fsPromises }, { kovoHome: join(homedir(), '.kovo') })
+  switch (r.kind) {
+    case 'kvm_snapshot':
+      return pass({ mode: r.kind })
+    case 'cold_docker_only':
+      return {
+        status: 'drift',
+        mode: r.kind,
+        reason: r.reason,
+        detail:
+          `${r.kind}: ${r.gaps.map(g => `${g.reason} (${g.detail})`).join(', ')}; ` +
+          'remediation: bash scripts/pool-join.sh --unpack-snapshot-host (bundle), kvm group membership (/dev/kvm)',
+        gaps: r.gaps,
+      }
+    default:
+      return r satisfies never
+  }
+}
+
 /** A check that throws fails closed under its own code (never an uncaught crash, never a silent pass). */
 const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   shared: 'SHARED_MOUNT_UNREADABLE',
@@ -565,6 +613,7 @@ const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   git: 'GIT_BELOW_FLOOR',
   workerDeps: 'WORKER_DEPS_MISSING',
   rootDeps: 'ROOT_DEPS_UNVERIFIED',
+  snapshotHost: 'SNAPSHOT_HOST_UNVERIFIED',
 }
 async function guarded(name: CheckName, fn: () => Check | Promise<Check>): Promise<Check> {
   try {
@@ -632,6 +681,7 @@ async function main(argv: readonly string[]): Promise<number> {
   checks.git = await guarded('git', checkGit)
   checks.workerDeps = await guarded('workerDeps', checkWorkerDeps)
   checks.rootDeps = await guarded('rootDeps', checkRootDeps)
+  checks.snapshotHost = await guarded('snapshotHost', checkSnapshotHostReadiness)
   const codes = Object.values(checks).flatMap(c => (c.status === 'fail' ? [c.code] : []))
   const ok = codes.length === 0
   const report = {
