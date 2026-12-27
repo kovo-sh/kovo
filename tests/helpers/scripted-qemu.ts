@@ -1,0 +1,229 @@
+/**
+ * A scripted QEMU for the real clone materializer (`$0`, no Docker, no KVM): a process of its own that daemonizes, serves
+ * QMP and the guest agent, and can refuse its first starts the way QEMU does.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { TestContext } from 'node:test'
+import { restoreClone } from '../../src/server/runtime/lab/vm/vm-clone-materializer.ts'
+import { openSealedVm } from '../../src/server/runtime/lab/vm/vm-clone-relays.ts'
+import { topologyDigestOf } from '../../src/server/runtime/lab/vm/vm-machine-spec.ts'
+import {
+  createCaptureRam,
+  prepareTemplateDir,
+  sealTemplate,
+  templateFiles,
+} from '../../src/server/runtime/lab/vm/vm-template-store.ts'
+
+const launcher = { argv: [], env: {} }
+export const VM_HOST = {
+  kind: 'kvm_snapshot' as const,
+  ...{ qemu: launcher, qemuImg: launcher, socat: launcher },
+  ...{ firmwareDir: '/fw', guestImage: { path: '/guest.qcow2', sha256: 'a'.repeat(64) } },
+}
+
+export function scratch(t: TestContext, base = tmpdir()): string {
+  const dir = mkdtempSync(join(base, 'kml-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+/** What the scripted QEMU does with the n-th `cont`. */
+export type Cont =
+  | 'ok'
+  | 'drop_untaken'
+  | 'drop_taken'
+  | 'garbage'
+  | 'refuse'
+  | 'die'
+  | 'drop_and_shut_down'
+
+/** How the scripted machine behaves besides its `cont`s; `mute` takes connections and never writes. */
+export interface Machine {
+  readonly guest: 'answers' | 'slow' | 'mute' | 'mute_after_clock'
+  readonly load: 'done' | 'slow' | 'stuck'
+  readonly healthTimeoutMs: number
+  /** Why the n-th start ends with 1 instead of serving; `<port>` stands for its first `hostfwd` port. */
+  readonly refusals: readonly string[]
+}
+export const HEALTHY: Machine = {
+  guest: 'answers',
+  load: 'done',
+  healthTimeoutMs: 20_000,
+  refusals: [],
+}
+
+/** `node fake.cjs <plan> <QEMU argv>`: starts itself again detached, as `-daemonize`, and exits once that one serves. */
+const FAKE_QEMU = `
+const fs = require('fs'), net = require('net'), { spawn } = require('child_process')
+const { createHmac, randomBytes } = require('crypto')
+const [planFile, ...argv] = process.argv.slice(2)
+const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'))
+const after = flag => argv[argv.indexOf(flag) + 1]
+const pidfile = after('-pidfile')
+if (!process.env.FAKE_SERVES) {
+  const netdev = after('-netdev')
+  const starts = plan.log + '.starts'
+  const nth = fs.existsSync(starts) ? fs.readFileSync(starts, 'utf8').trim().split('\\n').length : 0
+  fs.appendFileSync(starts, JSON.stringify({ netdev, stalePidfile: fs.existsSync(pidfile) }) + '\\n')
+  if (nth < plan.refusals.length) {
+    const port = /hostfwd=tcp:127\\.0\\.0\\.1:(\\d+)/.exec(netdev)[1]
+    fs.writeFileSync(pidfile, '1')
+    fs.writeSync(2, 'qemu-system-x86_64: -netdev ' + netdev + ': ' + plan.refusals[nth].replace('<port>', port) + '\\n')
+    process.exit(1)
+  }
+  const child = spawn(process.execPath, process.argv.slice(1), {
+    detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: { FAKE_SERVES: '1' },
+  })
+  child.once('message', () => process.exit(0))
+  child.once('exit', () => process.exit(1))
+} else {
+  let state = 'inmigrate', conts = 0, loaded = plan.load === 'done'
+  const log = line => fs.appendFileSync(plan.log, line + '\\n')
+  const lines = (socket, onLine) => {
+    let buffer = ''
+    socket.on('error', () => socket.destroy())
+    socket.on('data', chunk => {
+      buffer += chunk
+      for (let nl; (nl = buffer.indexOf('\\n')) >= 0; ) {
+        const line = buffer.slice(0, nl)
+        buffer = buffer.slice(nl + 1)
+        onLine(JSON.parse(line))
+      }
+    })
+  }
+  const qmp = net.createServer(socket => {
+    log('connect')
+    socket.write('{"QMP":{}}\\n')
+    lines(socket, ({ execute, id }) => {
+      const reply = value => socket.write(JSON.stringify({ ...value, id }) + '\\n')
+      if (execute === 'migrate-incoming') state = 'paused'
+      if (execute === 'migrate-incoming' && plan.load === 'slow') setTimeout(() => {
+        loaded = true
+        const timestamp = { seconds: 1, microseconds: 0 }
+        socket.write(JSON.stringify({ event: 'MIGRATION', data: { status: 'completed' }, timestamp }) + '\\n')
+      }, 300)
+      if (execute === 'query-migrate') return reply({ return: { status: loaded ? 'completed' : 'active' } })
+      if (execute === 'query-status') return reply({ return: { status: state } })
+      if (execute !== 'cont') return reply({ return: {} })
+      const how = plan.conts[conts++]
+      log('cont ' + how)
+      switch (how) {
+        case 'ok': state = 'running'; return reply({ return: {} })
+        case 'drop_taken': state = 'running'; return socket.destroy()
+        case 'drop_untaken': return socket.destroy()
+        case 'drop_and_shut_down': state = 'shutdown'; return socket.destroy()
+        case 'garbage': state = 'running'; return socket.write('{"return":\\n')
+        case 'refuse': return reply({ error: { class: 'GenericError', desc: 'no' } })
+        case 'die': return process.exit(1)
+      }
+    })
+  })
+  const agent = net.createServer(socket => {
+    if (plan.guest === 'mute') return void log('dialed')
+    const challenge = randomBytes(16).toString('hex')
+    socket.write(JSON.stringify({ v: 1, challenge }) + '\\n')
+    lines(socket, ({ body }) => {
+      const { op, nonce, realtimeNs } = JSON.parse(body)
+      log(op + ' ' + state)
+      if (plan.guest === 'mute_after_clock' && op !== 'clock_step') return
+      const generationId = after('-incoming') && argv.find(a => a.startsWith('vmgenid,guid=')).slice(13)
+      const answer = JSON.stringify({ ok: true, ...(op === 'clock_step' ? { realtimeNs } : { generationId }) })
+      const parts = ['kovo-vm-guest/1', 'reply', challenge, nonce, answer]
+      const mac = createHmac('sha256', Buffer.from(plan.key, 'hex')).update(JSON.stringify(parts)).digest('hex')
+      const send = () => socket.write(JSON.stringify({ body: answer, mac }) + '\\n')
+      setTimeout(send, plan.guest === 'slow' ? 300 : 0)
+    })
+  })
+  const [agentPort] = after('-netdev').split(',').filter(o => o.startsWith('hostfwd='))
+  qmp.listen(after('-qmp').slice('unix:'.length).split(',')[0], () =>
+    agent.listen(Number(agentPort.split(':')[2].split('-')[0]), '127.0.0.1', () => {
+      fs.writeFileSync(pidfile, String(process.pid))
+      process.send('serving')
+      process.disconnect()
+    }))
+}
+`
+
+/** A sealed template on the scripted QEMU, and what a clone of it leaves on the host. */
+export async function scripted(t: TestContext, machine: Machine, conts: readonly Cont[] = ['ok']) {
+  const [base, tools] = [scratch(t, '/var/tmp'), scratch(t, '/var/tmp')]
+  const dir = scratch(t, '/var/tmp')
+  const signal = AbortSignal.timeout(20_000)
+  const key = Buffer.alloc(32, 9)
+  const guest = {
+    ...{ shape: { cpus: 1, memoryMiB: 1 }, agentPort: 7000, appPort: 8080, agentKey: key },
+  }
+  await prepareTemplateDir(dir, process.env, signal)
+  await createCaptureRam(dir, guest.shape.memoryMiB)
+  writeFileSync(templateFiles(dir).disk, 'disk')
+  writeFileSync(templateFiles(dir).vmstate, 'vmstate')
+  const binding = { s0Epoch: 'epoch-1', frozenDbDigest: 'digest-1' }
+  const topologyDigest = topologyDigestOf(guest.shape)
+  const ids = { templateId: 't1', templateGenId: randomUUID() }
+  const template = await sealTemplate(dir, { ...ids, ...binding, topologyDigest }, guest, signal)
+
+  const [fake, plan, log] = ['fake.cjs', 'plan.json', 'log'].map(f => join(tools, f)) as [
+    ...[string, string, string],
+  ]
+  writeFileSync(fake, FAKE_QEMU)
+  writeFileSync(plan, JSON.stringify({ ...machine, conts, log, key: key.toString('hex') }))
+  const held = new Set<unknown>()
+  const loader = '/opt/lib/ld-musl-x86_64.so.1'
+  const input = {
+    ...{ template, binding, signal, forkId: 'f1' },
+    target: { healthTimeoutMs: machine.healthTimeoutMs },
+    ports: {
+      ...{ runId: 'run-cont', scratchBaseDir: base, socketBaseDir: base, env: {} },
+      host: {
+        ...VM_HOST,
+        qemu: { argv: [process.execPath, fake, plan], env: {} },
+        qemuImg: { argv: [process.execPath, '-e', ''], env: {} },
+        socat: { argv: [loader, '--library-path', '/opt/lib', '/opt/bin/socat'], env: {} },
+      },
+      custody: {
+        claimArtifact: (_run: string, vm: unknown) => void held.add(vm),
+        releaseArtifact: (_run: string, vm: unknown) => void held.delete(vm),
+      },
+      openRelays: (vm: { readonly socketBaseDir: string }) =>
+        openSealedVm({ socketBaseDir: vm.socketBaseDir }),
+    },
+  }
+  const running = (): string[] =>
+    readdirSync('/proc').filter(pid => {
+      try {
+        return Number(pid) > 0 && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(base)
+      } catch {
+        return false
+      }
+    })
+  const nothingLeft = (): void => {
+    assert.deepEqual(running(), [], 'no process')
+    assert.deepEqual(readdirSync(base), [], 'no overlay, no socket')
+    assert.equal(held.size, 0, 'no claim')
+  }
+  const lines = (): string[] => readFileSync(log, 'utf8').trim().split('\n')
+  /** The `-netdev` of every start, and whether a pidfile lay in its way. */
+  const starts = (): { netdev: string; stalePidfile: boolean }[] =>
+    existsSync(`${log}.starts`)
+      ? readFileSync(`${log}.starts`, 'utf8')
+          .trim()
+          .split('\n')
+          .map(line => JSON.parse(line))
+      : []
+  return { input, signal, running, nothingLeft, starts, log: lines }
+}
+
+/** One paused clone of it. */
+export async function paused(t: TestContext, machine: Machine, ...conts: Cont[]) {
+  const qemu = await scripted(t, machine, conts)
+  const restored = await restoreClone(qemu.input)
+  assert.ok(restored.kind === 'restored', JSON.stringify(restored))
+  const { clone } = restored
+  t.after(() => clone.dispose())
+  assert.equal(qemu.running().length, 1)
+  return { ...qemu, clone }
+}

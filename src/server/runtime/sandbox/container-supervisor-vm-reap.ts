@@ -1,6 +1,6 @@
 /**
- * Snapshot-VM processes of a lab run: reading them from the host's `/proc`, signalling only a verified carrier of a
- * clone's token, and removing a VM's dirs once a scan proves its processes gone. Who drives a pass, and how it waits,
+ * Snapshot-VM processes of a lab run: reading them from the host's `/proc`, signalling only a verified carrier of one of
+ * a clone's names ({@link vmNameIn}), and removing a VM's dirs once a scan proves its processes gone. Who drives a pass, and how it waits,
  * is up to `ContainerSupervisorReaper`.
  */
 import { channel } from 'node:diagnostics_channel'
@@ -67,6 +67,15 @@ export type VmCustody = {
 export type VmReap = VmCustody & { readonly dirsRemoved: number }
 
 /**
+ * The name of `vm` that `cmdline` carries, if any: QEMU carries its token, a `guestfwd` relay (its own process group)
+ * only the socket directory.
+ */
+export const vmNameIn = (
+  cmdline: string,
+  vm: Pick<LabVmCloneRecord, 'vmToken' | 'socketDir'>,
+): string | undefined => [vm.vmToken, vm.socketDir].find(name => cmdline.includes(name))
+
+/**
  * SIGKILL the process group of `pid` if, read twice, it is still the same process of this pid namespace and still carries
  * `token`. Returns the signalled group, `null` for a pid that exited or was recycled (spared; the next scan decides), and
  * throws when a live carrier of the token may not be signalled.
@@ -110,15 +119,17 @@ export function* reapVms(
     console.warn(`[container-supervisor] lab run ${runId}: ${what} retained: ${why}`)
   const groups = new Map<string, Set<number>>()
   /** Whether any process of the clone is left, after signalling all that are; throws when it cannot be reaped. */
-  const isLive = ({ vmToken, pidNs }: LabVmCloneRecord): boolean => {
+  const isLive = (clone: LabVmCloneRecord): boolean => {
+    const { vmToken, pidNs } = clone
     if (pidNs !== ownPidNs) throw new Error(`claimed in pid namespace ${pidNs}`)
     const signalled = groups.get(vmToken) ?? new Set<number>()
     groups.set(vmToken, signalled)
     let live = false
     for (const pid of table.pids()) {
-      if (table.cmdline(pid).includes(vmToken)) {
+      const name = vmNameIn(table.cmdline(pid), clone)
+      if (name !== undefined) {
         live = true
-        const pgid = killVmGroup(table, pid, vmToken, pidNs)
+        const pgid = killVmGroup(table, pid, name, pidNs)
         if (pgid !== null) signalled.add(pgid)
       } else if (signalled.size > 0) {
         const member = table.identity(pid)

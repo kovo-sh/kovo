@@ -58,7 +58,12 @@ export {
   trackForwarderSockets,
 } from './container-supervisor-forwarders.ts'
 export type { ForwarderCloseOutcome } from './container-supervisor-forwarders.ts'
-export { PROC_VM_PROCESSES, VM_EXIT_POLL_MS, killVmGroup } from './container-supervisor-vm-reap.ts'
+export {
+  PROC_VM_PROCESSES,
+  VM_EXIT_POLL_MS,
+  killVmGroup,
+  vmNameIn,
+} from './container-supervisor-vm-reap.ts'
 export { labContainerRmArgs } from './sandbox-exit-hooks.ts'
 
 /**
