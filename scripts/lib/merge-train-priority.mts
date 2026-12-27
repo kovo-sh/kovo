@@ -742,7 +742,8 @@ export function keptOperatorReason(
  * `requested` is the already-resolved lane (explicit, kept, or `normal`). Critical = fix-forwards that repair main:
  *   (a) `critical` requested while `main-red.lock` is present in the gate state dir (a main-red fix-forward);
  *   (b) `critical` requested with an explicit operator `criticalReason` (queue CLI `--critical-reason`); a
- *       lane-less re-enqueue (`kept` = the current ticket) keeps a stored operator reason;
+ *       lane-less re-enqueue (`kept` = the current ticket) keeps a stored operator reason. A stated reason wins over
+ *       (a): a `merge-infra` fix queued while main is red never lands as the red's fix;
  *   (c) `critical` requested by a non-kernel branch whose whole diff is merge-train tooling (`ticket.trainTooling`,
  *       computed by the enqueuer from the real diff via `isTrainToolingDiff`, never from the branch name).
  * Otherwise a head whose commits claim an OPEN, non-deferred post-merge P0 (`ticket.claimedP0s`: `Fixes-post-merge:`
@@ -766,10 +767,10 @@ export function admitTicketLane(
   const via: CriticalAdmission | null =
     requested !== 'critical'
       ? null
-      : existsSync(join(resolveKovoStatePath('gate', env), 'main-red.lock'))
-        ? { kind: 'main_red' }
-        : criticalReason
-          ? { kind: 'operator', reason: criticalReason }
+      : criticalReason
+        ? { kind: 'operator', reason: criticalReason }
+        : existsSync(join(resolveKovoStatePath('gate', env), 'main-red.lock'))
+          ? { kind: 'main_red' }
           : ticket.trainTooling === true
             ? { kind: 'train_tooling' }
             : null

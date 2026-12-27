@@ -8,7 +8,7 @@
  * A typecheck / static-only FAIL ejects its culprits round by round instead (lib/merge-batch-static-attribution.mts).
  *
  * Invariants (shared with scripts/merge-stream.sh):
- *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
+ *   - `main-red.lock` blocks everything unless --clear-red-lock (removed after a PASS landing on which all it names passes);
  *   - a gate whose failing tests also fail on the base SHA is MAIN_RED (attempt-free; writes main-red.lock);
  *   - every branch clears the independent kernel review lane (R3-05) or is partitioned out as
  *     BLOCKED_KERNEL_REVIEW — it never poisons the rest of the batch;
@@ -58,7 +58,8 @@ import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, gateResultOu
 import { publishLiveness, unpublishableTickets } from './lib/merge-batch-live-tickets.mts'
 import { settlePreflightViolation } from './lib/merge-batch-preflight-review.mts'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { clearOwnedRedLock, clearRedLockById, readRedLock } from './lib/main-red-lock-ownership.mts'
+import { readRedLock } from './lib/main-red-lock-ownership.mts'
+import { clearProvenRedLock } from './lib/main-red-lock-proof.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { join, resolve } from 'node:path'
@@ -102,7 +103,7 @@ import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPost
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { gateRunMs, planRegate } from './lib/merge-batch-regate.mts'
-import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
+import { DEFAULT_SHARD_REQUEST, FULL_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
@@ -452,7 +453,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     const gated = timing.timeAsync(rec, 'gate', () => gate({
       baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}), branches: names, onStarted,
       priorityLane: 'landing', // GATE-CPU-PRIORITY: the head / bisect / solo gate of the batch being landed
-      shardRequest: regate ? regate.request : DEFAULT_SHARD_REQUEST }))
+      // A PASS that clears the red lock must prove main green: the diff's own selection may never reach the red tests.
+      shardRequest: waiverNow() ? FULL_SHARD_REQUEST : regate ? regate.request : DEFAULT_SHARD_REQUEST }))
     // The tip's post-gate checks start once the gate child runs (off the critical path; land() awaits them) — never
     // before it, so their blocking spawns cannot delay the gate. A gate that never signals start: after it settles; a
     // reused speculative verdict brings the checks started beside ITS gate (land() re-checks base, tip and refs).
@@ -718,11 +720,11 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
 
   // --- Post-landing housekeeping ------------------------------------------------------------------
   if (landings > 0 && !opts.dryRun) {
-    if (opts.clearRedLockIf) clearRedLockById(lockFile, opts.clearRedLockIf) // only the validated lock id
-    else if (waivedRedLock) // BH20-02: only the exact waived lock
-      clearOwnedRedLock(lockFile, (cur) => cur.ino === waivedRedLock.ino && cur.text === waivedRedLock.content)
     hooks = publisher.finish(revParse(repo, opts.base), opts, deps) // catch-up push / pool sync / warm-farm hooks
     postMerge = startLandedReview({ opts, repo, startBase, candidates, results, opusCleared, postMergeReview })
+    const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase: deps.rerunChecksOnBase || rerunChecksOnBase, say }
+    await clearProvenRedLock(proof, revParse(repo, opts.base), (cur) => (opts.clearRedLockIf // only the validated lock id, or
+      ? cur.token === opts.clearRedLockIf : cur.ino === waivedRedLock?.ino && cur.text === waivedRedLock.content)) // exact snapshot
   }
   // FLAKY ledger rows, fix-landing markers and the rule-b action per flaky test (fix worker / structural ticket line).
   const landedNames = order.filter((n) => results.get(n)?.status === 'MERGED')

@@ -135,6 +135,7 @@ test('attemptRedRevert: a git exit 128 that repeats past the backoff keeps retry
     runMergeBatch: async () => {
       throw new Error('never lands')
     },
+    clearProvenLock: async () => assert.fail('no rowless landing here'),
     landingWait: {
       budgetMs: 0,
       pollMs: 1,

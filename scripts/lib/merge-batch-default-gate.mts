@@ -5,7 +5,8 @@
  * first-shard placement, and the FAST_IMPACT_P0 admission. Verdict reuse lives per unit inside the gate (the gate unit
  * cache, gate-unit-cache.mts), never here.
  * With `local` parked in the compute-pool registry (`localGateState()`), no gate ever runs on this host: `auto` and
- * `off` behave like `force` (an unplaceable / unreachable remote is a typed GATE_UNAVAILABLE retry).
+ * `off` behave like `force` (an unplaceable / unreachable remote is a typed GATE_UNAVAILABLE retry). A custom gate
+ * command runs only on this host, so there it is refused without a pick: a bounded setup fault, never NO_HEADLESS_NODE.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
@@ -22,6 +23,7 @@ import { markScopedGatePass, recordGateUnitSkips } from './post-merge-full-sweep
 import {
   type ChildExit,
   INFRA_FAULT_EXIT,
+  NO_HEADLESS_NODE,
   gateVerdict,
   WORKER_GATE_EXITS,
   spawnSyncExit,
@@ -96,6 +98,8 @@ interface PlacementWaitOpts {
   readonly sleep?: ((ms: number) => Promise<void>) | undefined
   readonly now?: (() => number) | undefined
   readonly tag: string
+  /** Where the caller goes when nothing places; `none` waits out every reason. */
+  readonly fallback: 'local' | 'none'
 }
 const placement = (await import(new URL('./merge-gate-placement.mjs', import.meta.url).href)) as {
   parsePickDecision(stdout: unknown): PickDecision
@@ -587,9 +591,16 @@ export function makeDefaultGate(
     const logPath = join(logDir, mergeLogFileName(slug(label), Date.now()))
     // Every gate owns its log from the start (a placement wait included); GATE_PLACEMENT headers prepend above it.
     appendFileSync(logPath, `${formatGateStartLine(label, pinned, hint)}\n`)
-    const mode = customCmd ? 'off' : opts.remoteGate
     // `force`, or `local` parked: an unplaced / unreachable remote is GATE_UNAVAILABLE, never a local gate.
     const localOff = localGateState() === 'disabled'
+    if (customCmd && localOff) {
+      const fault = 'local node disabled; a custom gate command only runs locally'
+      say(`merge-batch: ${fault}; no gate for ${label}`)
+      const refused = { ok: false, unavailable: true, host: 'local', rc: INFRA_FAULT_EXIT } as const
+      return { ...refused, logPath, fault }
+    }
+    const asked = localOff && opts.remoteGate === 'off' ? 'force' : opts.remoteGate
+    const mode = customCmd ? 'off' : asked
     const remoteOnly = mode === 'force' || localOff
     const unplacedFault = localOff
       ? { fault: 'local node disabled; no headless node placeable' }
@@ -600,7 +611,12 @@ export function makeDefaultGate(
       const pickOnce = () => pickPoolHost(pin)
       const pick = once
         ? await pickOnce()
-        : await pickWithBoundedWait(pickOnce, { sleep: io.sleep, now: io.now, tag: 'merge-batch' })
+        : await pickWithBoundedWait(pickOnce, {
+            sleep: io.sleep,
+            now: io.now,
+            tag: 'merge-batch',
+            fallback: remoteOnly ? 'none' : 'local',
+          })
       if (pick.leaseId) leases.add(pick.leaseId)
       return pick
     }
@@ -669,8 +685,7 @@ export function makeDefaultGate(
         header(pick.node || pick.host, pick.host, placedVia || pick.reason || 'placed', pick)
         return remoteFirstShard(pick)
       }
-      if (remoteOnly)
-        return { kind: 'unavailable', host: 'no-headless-node', rc: REMOTE_UNREACHABLE }
+      if (remoteOnly) return { kind: 'unavailable', host: NO_HEADLESS_NODE, rc: REMOTE_UNREACHABLE }
       const { unlease, reason } = await leaseLocal(pick, false)
       header('local', 'local', reason, pick)
       const release = () => {
@@ -728,11 +743,10 @@ export function makeDefaultGate(
     // The placement leases cover the whole gate (remote, sibling retry, or local fallback) and are always released.
     try {
       if (!host && remoteOnly) {
-        if (mode === 'off') say(`merge-batch: local node disabled; no local gate for ${label}`)
         return {
           ok: false,
           unavailable: true,
-          host: 'no-headless-node',
+          host: NO_HEADLESS_NODE,
           rc: REMOTE_UNREACHABLE,
           logPath,
           ...unplacedFault,

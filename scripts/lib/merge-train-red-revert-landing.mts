@@ -12,13 +12,14 @@
  *     the local `<base>` always (with --push merge-batch moves it only after origin accepted the landing), plus
  *     origin's `<base>` (fetched into `refs/remotes/origin/<base>` under `LANDING_GIT_TIMEOUT_MS`) when the gate
  *     publishes there. Contained -> landed (the validated lock id is cleared as merge-batch's post-landing step would
- *     have); every ref read and none contains it -> not landed; otherwise `landing_unknown` (fail closed as unknown,
- *     never as "failed"; the revert ref is kept for the operator).
+ *     have: only once what it names passes there, main-red-lock-proof.mts); every ref read and none contains it -> not
+ *     landed; otherwise `landing_unknown` (fail closed as unknown, never as "failed"; the revert ref is kept for the
+ *     operator).
  */
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
-import { clearRedLockById, readRedLock } from './main-red-lock-ownership.mts'
+import { readRedLock } from './main-red-lock-ownership.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
 import { spawnGroup } from './merge-queue-consumer.mts'
 import { type GitRun, trainGit } from './merge-infra-git.mts'
@@ -39,6 +40,9 @@ export interface LandingRow {
   readonly sha: string
   readonly note: string
 }
+
+/** Whether the lock `lockToken` was cleared: only once everything it names passes on the landed `sha`. */
+export type ClearProvenLock = (lockToken: string, sha: string) => Promise<boolean>
 
 export type RevertLanding =
   | { readonly kind: 'landed'; readonly landedSha: string }
@@ -202,6 +206,8 @@ export async function landRevertBranch(io: {
   readonly sha: string
   /** Land `branch` pinned to its built head `sha` (runWaivingMergeBatch). */
   readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<LandingRow>
+  /** Clear the lock `lockToken` once all it names passes on the landed `sha` (main-red-lock-proof.mts). */
+  readonly clearProvenLock: ClearProvenLock
   readonly landingWait: TransientWait
   readonly log: (line: string) => void
 }): Promise<RevertLanding> {
@@ -244,8 +250,8 @@ export async function landRevertBranch(io: {
   )
   switch (seen.kind) {
     case 'landed':
-      // The gate passed before it published: clear the validated lock id as merge-batch's post-landing step would.
-      if (clearRedLockById(io.lockFile, lockToken))
+      // The gate passed before it published, but not necessarily what the lock names: prove that, then clear.
+      if (await io.clearProvenLock(lockToken, seen.landedSha))
         io.log(`RED_REVERT_LOCK_CLEARED branch=${branch}`)
       return { kind: 'landed', landedSha: seen.landedSha }
     case 'absent':

@@ -11,10 +11,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { buildP0Brief } from '../scripts/lib/post-merge-p0-brief.mts'
 import {
   P0_KERNEL_LANE_LEASE,
   p0CorpusPinPattern,
   p0FindingLease,
+  p0MutatorFamilyPattern,
+  p0MutatorTestPattern,
   p0PinSignaturePattern,
 } from '../scripts/lib/post-merge-review-p0.mts'
 
@@ -49,11 +52,54 @@ test('a kernel P0 lease admits its own corpus case and same-named FP signature p
   assert.ok(!plan.lease.some(g => g.includes('kernel-parity-pin-fp-signatures')))
 })
 
+test('a kernel P0 lease admits its own clean-twin mutator family and test, which pre-enqueue requires', () => {
+  const plan = p0FindingLease([{ id: LEAD, file: KERNEL_FILE }], f => f === KERNEL_FILE, NO_DIR)
+  assert.equal(plan.kind, 'leased')
+  if (plan.kind !== 'leased') return
+  const family = p0MutatorFamilyPattern(LEAD).replace('*', 'bz-example-shape')
+  assert.ok(fileInLease(family, plan.lease), family)
+  assert.ok(fileInLease(p0MutatorTestPattern(LEAD).replace('*', 'example-shape'), plan.lease))
+  assert.ok(
+    !fileInLease('scripts/lib/clean-twin-mutators-r305-bs-uniform-body-write.mts', plan.lease),
+  )
+  assert.ok(
+    !fileInLease('scripts/lib/clean-twin-mutator.mts', plan.lease),
+    'never the fuzzer itself',
+  )
+  // The worker is told, with the names its lease holds; a non-kernel brief says nothing of it.
+  const finding = {
+    id: LEAD,
+    file: KERNEL_FILE,
+    line: 1,
+    ruleId: 'R3-05',
+    branch: null,
+    edge: null,
+    proof: 'x',
+    blame: 'x',
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+  }
+  const landing = { kind: 'range', base: 'a'.repeat(40), head: 'b'.repeat(40) } as const
+  const brief = (kernel: boolean) =>
+    buildP0Brief(finding, {
+      kernel,
+      chain: null,
+      members: [],
+      stall: null,
+      landing,
+      deliverable: '',
+    }).text
+  for (const pattern of [p0MutatorFamilyPattern(LEAD), p0MutatorTestPattern(LEAD)]) {
+    assert.ok(brief(true).includes(`\`${pattern}\``), pattern)
+    assert.ok(!brief(false).includes(pattern))
+  }
+})
+
 test('a non-kernel P0 lease stays free of parity pin patterns', () => {
   const plan = p0FindingLease([{ id: LEAD, file: 'scripts/lib/example.mts' }], () => false, NO_DIR)
   assert.equal(plan.kind, 'leased')
   if (plan.kind !== 'leased') return
-  assert.ok(!plan.lease.some(g => g.startsWith('tests/parity/')))
+  assert.ok(!plan.lease.some(g => g.startsWith('tests/parity/') || g.includes('clean-twin')))
 })
 
 test('files the widened retry was granted stay leased on a later attempt', t => {
