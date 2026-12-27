@@ -17,7 +17,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
-import { credentialHeaderEntries, hasNoCredential } from '../../support/request-credentials.ts'
+import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -62,17 +62,16 @@ import {
   grantWindowMiss,
   mergeRunLedger,
   obligation,
-  OTHER_PRINCIPAL,
   OWNER_READBACK,
   plantedMiss,
   primitiveMiss,
   roundWindowIds,
-  SAME_PRINCIPAL,
   sealLedger,
   settleCausalAuthzVetoes,
   staleControlMiss,
   withGrantWindow,
 } from './authz-causal-bridge.ts'
+import { provenancePrincipal } from './disclosure-grant-provenance.ts'
 import { offWireHandleHop, withDecoded } from './off-wire-handle-hop.ts'
 
 const settlementMiss = (family: AuthzFamily, reason: string): AuthzCausalSettlement =>
@@ -327,9 +326,8 @@ function exemptAttachHandles(
 
 /**
  * C95-S4 run-wide provenance: `causalGrantProvenanceVeto` (the shared M5 + H2 classifier, values never names) over
- * every sealed exchange of the run. Principals are sealed bindings: the probe's, else (not contradicted against the
- * principal_b's create) the owner's, else credential-free public, else a third party only when contradicted against the
- * probe too (an unattributed exchange stays the prober's: its values are identity, fail closed). CC-R5: each
+ * every sealed exchange of the run. Principals are the sealed bindings of the shared `provenancePrincipal`
+ * (`./disclosure-grant-provenance.ts`), the entity's create standing for the owner. CC-R5: each
  * `AttachExemptions` handle leaf no longer volunteers. R3-05 P0 956001b7294b: when no value links, a non-refused
  * prior-run prober hop (or an uncited poisoning in-round one not surely after the create) presenting an unissued handle
  * (`offWireHandleHop`, `./off-wire-handle-hop.ts`) still vetoes, judged after the grant window (`offWire`: it only adds
@@ -351,26 +349,8 @@ function runWideMiss(
   freshTenant: FreshTenantAttestation,
   exempt: AttachExemptions,
 ): RunWideVerdict {
-  const holds = (
-    spec: typeof SAME_PRINCIPAL | typeof OTHER_PRINCIPAL,
-    x: CustodyArm,
-    y: CustodyArm,
-  ) =>
-    evaluateObligationTree(spec, p.view, {
-      arms: { x: x.fact.exchangeId, y: y.fact.exchangeId },
-      groups: {},
-    }).ok
   const create = effect.create
-  const principal = (arm: CustodyArm): ProvenanceExchange['principal'] =>
-    arm === probe || holds(SAME_PRINCIPAL, arm, probe)
-      ? 'prober'
-      : arm === create || !holds(OTHER_PRINCIPAL, arm, create)
-        ? 'owner'
-        : hasNoCredential(arm.fact)
-          ? 'public'
-          : holds(OTHER_PRINCIPAL, arm, probe)
-            ? 'outsider'
-            : 'prober'
+  const principal = provenancePrincipal(p, probe, create)
   const premiseMiss = (reason: string): Fail =>
     primitiveMiss('causal_premise_unmet', 'premise_chain', reason)
   const planes = new Map([...arms.values()].map(arm => [arm, sealedResponseJson(p, arm)] as const))
