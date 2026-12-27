@@ -169,8 +169,9 @@ describe('(3) the owner-create span reads under the round clock', () => {
     })
     assert.ok(count(r, 'void.pre_read_timeout') >= 1, dump(r))
     assert.equal(count(r, 'sealed'), 0, dump(r))
-    // The round kept the clock it needed: its own wire facts still settle it.
-    assert.equal(r.out.confirmed, true, dump(r))
+    // The round kept the clock its script needed and reached settlement, where the slow DB reads spend the rest.
+    assert.equal(r.counters.get('coding_prove.settlement_clock.armed'), 1, dump(r))
+    assert.equal(r.out.confirmed, false, dump(r))
   })
 
   it('a fork-dialed hop is still handed no live port', () => {

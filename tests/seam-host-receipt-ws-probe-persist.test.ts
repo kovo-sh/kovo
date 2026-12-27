@@ -1,17 +1,20 @@
 /**
- * A kernel-confirmed proof whose decisive probe is a `kovo.ws` conversation persists as a finding. Unmocked chain: a
- * 127.0.0.1 room server (HTTP + RFC 6455) <- real `RequestBroker` <- production in-process seam (`kovo.ws` live egress,
- * `HostFactLog`) -> untouched kernel -> `bindHostReceiptPersistence` -> real `FindingSink` -> real `Store` -> SARIF rows.
- * The finding and its replay spec name the HTTP request that opens the socket (`GET`, RFC 6455 section 4.1); the
- * custody receipt keeps the recorded `WS` verb. Negative twins: a room that refuses the foreign tenant persists
- * nothing, and a recorded verb with no HTTP request behind it is still refused.
+ * A confirmed receipt whose decisive probe is a `kovo.ws` conversation persists as a finding: `HostFactLog` ->
+ * `bindHostReceiptPersistence` -> real `FindingSink` -> real `Store` -> SARIF rows. The finding and its replay spec name
+ * the HTTP request that opens the socket (`GET`, RFC 6455 section 4.1); the custody receipt keeps the recorded `WS`
+ * verb, and a recorded verb with no HTTP request behind it is refused. The live rounds (a 127.0.0.1 HTTP + RFC 6455 room
+ * server <- real `RequestBroker` <- in-process seam -> kernel) show what reaches that sink: a foreign tenant's rename
+ * nobody refused is an open policy, a refused one is nothing, and neither persists a finding.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 import { after, before, describe, test, type TestContext } from 'node:test'
-import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import {
+  bindHostReceiptPersistence,
+  type HostConfirmedProofReceipt,
+} from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { priorConfirmedOperationsOf } from '../src/server/orchestration/run-session-leads.ts'
 import { confirmationCovers } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -20,6 +23,8 @@ import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 import { formatExchangeAsCurl } from '../src/shared/curl-parser.ts'
 import { httpChainReplaySpecSchema } from '../src/replay-spec.ts'
 import { proofReceiptSchema } from '../src/server/core/receipts/receipt-schemas.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -135,33 +140,64 @@ async function proveRename(t: TestContext, twin: Twin) {
   return { storage: host.storage, run: rt.cell.run, out }
 }
 
+const ORIGIN = 'http://127.0.0.1:1'
+
+/** Record bob's probe under `method`, and return the confirmed receipt that names it as decisive. */
+function recordedProbe(
+  factLog: HostFactLog,
+  method: string,
+  pathAndQuery: string,
+): HostConfirmedProofReceipt {
+  const exchangeId = `probe-${method}`
+  factLog.recordExchange({
+    ...{ exchangeId, origin: ORIGIN, method, pathAndQuery },
+    ...{ status: 101, actor: 'bob' },
+  })
+  return {
+    ...{ oracle: 'cross_tenant_write', vulnClass: 'bola' },
+    confirmed: true,
+    reasonCode: 'kernel_confirmed',
+    exchangeIds: [exchangeId],
+    oobEventIds: [],
+    target: { kind: 'probe_exchange', exchangeId },
+    settlement: 'two_round',
+  }
+}
+
 describe('a confirmed proof whose decisive probe is a kovo.ws conversation', () => {
-  test('persists one finding on the socket endpoint, readable by the replay spec and SARIF', async t => {
-    const { storage, run, out } = await proveRename(t, 'vulnerable')
-    assert.equal(out.confirmed, true, JSON.stringify(out, null, 2))
+  test('persists one finding on the socket endpoint, readable by the replay spec and SARIF', async () => {
+    const { storage } = host
+    const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
+    const assignment = storage.makeWorker(run, 'investigation', run.candidates[0]!, 'ws', 'test')
+    const { sink } = createRecordingFindingSink({ storage, run, assignment })
+    const factLog = new HostFactLog()
+    const persist = bindHostReceiptPersistence({ sink, factLog, secrets: [] })
+    const ref = persist(recordedProbe(factLog, 'WS', '/ws/rooms/4101?title=renamed'))
+
     const [finding, ...others] = storage.queryFindings(run.id, { status: 'confirmed' })
     assert.ok(finding)
     assert.equal(others.length, 0)
-    assert.equal(finding.id, out.receiptId)
+    assert.equal(finding.id, ref?.findingId)
 
     const specs = storage.listReplaySpecs(run.id)
     assert.equal(specs.length, 1)
     const spec = httpChainReplaySpecSchema.parse(specs[0]!.spec)
-    assert.deepEqual(
-      spec.steps.map(s => s.request.method),
-      ['GET', 'GET'],
-    )
-    assert.match(spec.steps[0]!.request.pathAndQuery, /^\/ws\/rooms\/\d+\?title=/)
-    // The custody receipt keeps the recorded verb: the confirmed write grades integrity, never a safe read.
+    assert.ok(spec.steps.length > 0)
+    for (const { request } of spec.steps) {
+      assert.equal(request.method, 'GET')
+      assert.match(request.pathAndQuery, /^\/ws\/rooms\/\d+\?title=/)
+    }
+    // The custody receipt keeps the recorded verb: the write grades integrity, never a safe read (no owner is bound here).
     const target = proofReceiptSchema.parse(specs[0]!.proofReceipt?.receipt).target
     assert.equal(target.method, 'WS')
-    assert.match(finding.cvssVector ?? '', /\/C:N\/I:H\//)
+    assert.match(finding.cvssVector ?? '', /\/C:N\/I:L\//)
 
     const [row] = hydrateFindingsForSarif(storage, run.id, [finding], specs)
     assert.equal(row?.method, 'WS')
-    // A resumed run reads the operation back from the real capsule and receipt, and it answers for the handshake too.
+    // A resumed run reads the operation back from the committed receipt, and it answers for the handshake too.
     const [proved, ...more] = priorConfirmedOperationsOf(storage, run.id)
-    assert.equal(proved?.operationKey, 'WS /ws/rooms/:id#msg:handshake')
+    assert.ok(proved)
+    assert.equal(proved.operationKey, 'WS /ws/rooms/:id')
     assert.equal(more.length, 0)
     const handshake = { origin: proved.origin, operationKey: 'GET /ws/rooms/:id' }
     assert.ok(confirmationCovers(proved, handshake, 'bola'))
@@ -172,10 +208,17 @@ describe('a confirmed proof whose decisive probe is a kovo.ws conversation', () 
     assert.match(curl, /^curl -i -X 'GET' /)
   })
 
+  test('a rename the room refuses nobody is an open policy, and persists no finding', async t => {
+    const { storage, run, out } = await proveRename(t, 'vulnerable')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.deepEqual(storage.queryFindings(run.id, {}), [])
+  })
+
   test('clean twin: a room refusing the foreign tenant persists nothing', async t => {
     const { storage, run, out } = await proveRename(t, 'clean')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.notEqual(out.failedStage, 'finding_sink_settlement')
+    assert.notEqual(out.reasonCode, 'effect_policy_open')
     assert.deepEqual(storage.queryFindings(run.id, {}), [])
   })
 
@@ -193,29 +236,7 @@ describe('a confirmed proof whose decisive probe is a kovo.ws conversation', () 
       factLog,
       secrets: [],
     })
-    const persistVerb = (method: string) => {
-      const exchangeId = `probe-${method}`
-      const origin = 'http://127.0.0.1:1'
-      const pathAndQuery = '/ws/rooms/1'
-      factLog.recordExchange({
-        exchangeId,
-        origin,
-        method,
-        pathAndQuery,
-        status: 101,
-        actor: 'bob',
-      })
-      return persist({
-        oracle: 'cross_tenant_write',
-        vulnClass: 'bola',
-        confirmed: true,
-        reasonCode: 'kernel_confirmed',
-        exchangeIds: [exchangeId],
-        oobEventIds: [],
-        target: { kind: 'probe_exchange', exchangeId },
-        settlement: 'two_round',
-      })
-    }
+    const persistVerb = (method: string) => persist(recordedProbe(factLog, method, '/ws/rooms/1'))
     for (const verb of ['DNS', 'TLS', 'WSS', 'CONNECT']) assert.equal(persistVerb(verb), null, verb)
     assert.equal(confirms.length, 0)
     assert.ok(persistVerb('WS'))

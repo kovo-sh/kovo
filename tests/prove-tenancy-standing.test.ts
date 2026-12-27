@@ -83,6 +83,17 @@ describe('a served foreign effect is an open policy', () => {
     assert.equal(code(write), 'missing_after_readback')
     assert.equal(code({ ...write, mutationCanary: null }), 'missing_mutation_canary')
   })
+  it('a write over a socket the target opened; a refused handshake is a refused probe', () => {
+    const over = (status: number) =>
+      code({
+        mode: 'write',
+        probe: probe({ method: 'WS', status }),
+        mutationCanary: MUTATION,
+        afterRead: ex('aft', holds(MUTATION)),
+      })
+    assert.equal(over(101), 'effect_policy_open')
+    assert.equal(over(403), 'probe_not_ok_or_empty_data')
+  })
   it('a delete after which the owner no longer reads the object', () => {
     const del = {
       mode: 'delete' as const,

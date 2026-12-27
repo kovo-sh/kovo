@@ -1,19 +1,13 @@
 /**
- * DJ-RCP S1 Wave-0 spec: the kernel bracketing seal of a rolling session cookie (`object-binding-lineage-seal.ts`)
- * through the production chain: `tenancy-secondary-fk-admission.ts` (projects the sealed `jarLineage` onto the
- * object-binding ledger) -> `mintedIntProof` (`object-binding-scope.ts`) -> `deniedReadPair` / `unissuedIntRefusal`
- * (`object-binding-minted-int-legs.ts`) -> `creditPlane` / `sealedLineage`.
+ * DJ-RCP S1: a small-int foreign-key attach by a prober whose session cookie the app rewrites on every response, so no
+ * two of its hops share a credential fingerprint. Replayed on the judges that replaced the tenancy kernel
+ * (`helpers/recorded-tenancy-round.ts`), which read no session lineage: the TP is an open policy for Tier 2, and no CE
+ * twin (a one-change edit of that TP) or `tests/parity/corpus/r305-dj-rcp-{s1,fix1}-*.json` clean variant ever confirms,
+ * with a sealed `jarLineage` on the prober's hops or without one.
  *
- * The fixture is a synthetic `app-a` small-int FK attach: member_a (tenant-a) rides a session cookie the app rewrites
- * on every response, so no two of its hops share a credential fingerprint. Without a sealed lineage its refused read
- * (403) and refused unissued-id control (422) never pair with the probe (the legacy exact plane); with an attested,
- * gap-free lineage they do. Every CE twin below is a one-change edit of that TP that must reject at the minted-int
- * legs (`baseline_id_invalid` / `small_int_fk`), and the bearer plane proves lineage never changes an exact-plane
- * verdict. Branch 2 (a refusal after a read-only probe) and the per-gap seal reads run on the real sealed view
- * (`sealedRun`). Auto-discovers every `tests/parity/corpus/r305-dj-rcp-{s1,fix1}-*.json` pin and replays its
- * `lineageReplay` variants with a sealed lineage on the prober's hops. DJ-RCP FIX1: a Branch 1 probe is sealed
- * send-side only (`probeSendGap`), so a rolling-cookie write probe whose own `Set-Cookie` moves its settle counters
- * still brackets, while a jar start during it, a redirect hop or a send with a jar request in flight never does.
+ * The fixture is a synthetic `app-a`: member_a (tenant-a) attaches member_b's record, its refused read (403) and refused
+ * unissued-id control (422) beside the probe. Branch 2 (a refusal after a read-only probe) and the per-gap seal reads
+ * run on the real sealed view (`sealedRun`).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -366,8 +360,8 @@ const OWNER_WRITE: Row = {
   body: { id: 43, name: 'Infra', organization_id: 'tenant-b' },
 }
 
-describe('DJ-RCP S1 rolling-cookie plane through the secondary-FK admission producer (TP + paired clean twins)', () => {
-  it('TP: a gap-free sealed jar lineage pairs the rolled-cookie 403 / 422 refusals with the probe and confirms', () => {
+describe('DJ-RCP S1 rolling-cookie plane on a secondary-FK attach (TP + paired clean twins)', () => {
+  it('TP: a gap-free sealed jar lineage pairs the rolled-cookie 403 / 422 refusals with the probe and stay an open policy (Tier 2)', () => {
     confirms(ROLLING, 'rolling + lineage')
   })
 
@@ -753,7 +747,7 @@ describe('DJ-RCP S1 R3-05 lineage-seal bypass pins (corpus + sealed-lineage repl
   })
 
   for (const c of PINS) {
-    it(`${c.id}: every fp variant rejects under a sealed lineage, the 1-change tp twin confirms`, () => {
+    it(`${c.id}: every fp variant rejects under a sealed lineage, the 1-change tp twin stays open`, () => {
       assert.equal(c.expected.confirmed, false)
       const pins = c.lineageReplay.pins
       assert.ok(

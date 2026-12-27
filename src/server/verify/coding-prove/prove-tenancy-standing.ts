@@ -55,9 +55,14 @@ export interface TenancyStandingRound {
 
 const shows = (e: RecordedProveExchange, value: string): boolean => e.responseBody.includes(value)
 
-/** The target answered the probe as done: a `2xx`, or a form write's Post/Redirect/Get. */
+/** A `kovo.ws` conversation the target opened: its handshake answered `101` (RFC 6455 section 4.2.2), its frames the rest. */
+const isOpenedSocket = (e: RecordedProveExchange): boolean => e.method === 'WS' && e.status === 101
+
+const isServed = (e: RecordedProveExchange): boolean => isHttp2xx(e.status) || isOpenedSocket(e)
+
+/** The target answered the probe as done: a `2xx`, an opened socket, or a form write's Post/Redirect/Get. */
 const isAccepted = (e: RecordedProveExchange): boolean =>
-  isHttp2xx(e.status) || (!decodedRequestOf(e).isReadOperation && exchangeIsPostRedirectGet(e))
+  isServed(e) || (!decodedRequestOf(e).isReadOperation && exchangeIsPostRedirectGet(e))
 
 /** The code a round's own wire facts stand on (`effect_policy_open`: the effect shows, the policy does not). */
 export function standingTenancyCode(round: TenancyStandingRound): TenancyStandingCode {
@@ -83,7 +88,7 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
         ? 'canary_absent_from_probe_data'
         : 'canary_absence_unobservable'
     const isPublic = exchanges.some(
-      e => e !== probe && isAnonExchange(e) && isHttp2xx(e.status) && shows(e, victimCanary),
+      e => e !== probe && isAnonExchange(e) && isServed(e) && shows(e, victimCanary),
     )
     return isPublic ? 'public_route_or_anon_canary_leak' : EFFECT_POLICY_OPEN
   }

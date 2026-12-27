@@ -1,12 +1,10 @@
 /**
- * KFIX-B (R3-05): small-int FK leg (b) `deniedReadPair` (`support/object-binding-minted-int-legs.ts`) admits a `3xx`
- * prober denial only as a strict non-canonical denial redirect (`strictDenialRedirect`: one same-origin `Location`, no
- * `Refresh` / `Set-Cookie`, a login sink or a path-prefix bounce dropping the key's slot that never shows the key),
- * whose body and every prober 2xx at its `Location` lack the key, and only beside a live-session own-record read
- * (`liveOwnRead`). Replays the real oracle over every `mintedIntReplay` variant of
- * `tests/parity/corpus/r305-kfix-b-strict-302-redirect-denial-fp.json` (dead-session login bounce as recorded; the
- * canonical / alternate / parent-listing / cross-origin / `Set-Cookie` / `Refresh` / key-carrying clean twins; the
- * live-session login-sink and path-prefix-bounce TP twins), and pins the pure classifier.
+ * KFIX-B (R3-05): a small-int foreign-key write whose prober refusal is a `3xx`. Replays every `mintedIntReplay`
+ * variant of `tests/parity/corpus/r305-kfix-b-strict-302-redirect-denial-fp.json` (the dead-session login bounce as
+ * recorded; the canonical / alternate / parent-listing / cross-origin / `Set-Cookie` / `Refresh` / key-carrying clean
+ * twins; the live-session login-sink and path-prefix-bounce TP twins) on the judges that replaced the tenancy kernel
+ * (`helpers/recorded-tenancy-round.ts`): no clean twin ever confirms, and a TP twin is an open policy for Tier 2
+ * (`AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -160,7 +158,7 @@ const denied302 = (headers: Readonly<Record<string, string>>, body = ''): Varian
 })
 const verdictOf = (v: Variant) => judgeRecordedTenancy(inputOf(v))
 
-describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin + 1-change twins)', () => {
+describe('KFIX-B strict non-canonical 302 denial (corpus pin + 1-change twins)', () => {
   it('every corpus variant: recorded rejects, each fp rejects, each tp twin confirms (now an open policy, Tier 2)', () => {
     assert.equal(CASE.expected.confirmed, false)
     const pins = CASE.mintedIntReplay.pins

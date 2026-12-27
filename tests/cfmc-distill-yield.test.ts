@@ -210,12 +210,14 @@ const scenario = (over: Partial<TpScenario> & { readonly wire: WireLevels }): Tp
   status: { kind: 'active' },
   ...over,
 })
+/** A probe nobody was refused shows an effect and no policy. */
+const OPEN_POLICY = { kind: 'tdd_target', bucket: 'effect_policy_open' } as const
 const premiseGap = {
   family: 'intra_rbac',
   defect: 'missing-role-gate',
   roles: 'member-admin',
   twins: ['role-gate'],
-  status: { kind: 'tdd_target', bucket: 'effect_policy_open' },
+  status: OPEN_POLICY,
 } as const satisfies Partial<TpScenario>
 
 const entryOf = (s: TpScenario) => {
@@ -231,21 +233,29 @@ describe('distill: newly runnable cells', () => {
   after(() => pool?.dispose())
 
   const PASSING: Readonly<Record<string, TpScenario>> = {
-    'undeclared create style': scenario({ wire: { idEcho: 'body', idLocation: 'canonical' } }),
-    'body-carried handle': scenario({ wire: { createStyle: 'json', idEcho: 'body' } }),
+    'undeclared create style': scenario({
+      wire: { idEcho: 'body', idLocation: 'canonical' },
+      status: OPEN_POLICY,
+    }),
+    'body-carried handle': scenario({
+      wire: { createStyle: 'json', idEcho: 'body' },
+      status: OPEN_POLICY,
+    }),
     'two-tenant delete': scenario({
       defect: 'cross-tenant-delete',
       wire: { createStyle: 'json', idEcho: 'body', idLocation: 'canonical' },
+      status: OPEN_POLICY,
     }),
     'form write, create echoing no id': scenario({
       defect: 'write',
       substrate: 'form-post',
       wire: { idEcho: 'none', idLocation: 'nested-tenant' },
+      status: OPEN_POLICY,
     }),
-    'form query handle the kernel cannot bind': scenario({
+    'form query handle': scenario({
       substrate: 'form-post',
       wire: { createStyle: 'form-urlencoded', idEcho: 'location-header', idLocation: 'query' },
-      status: { kind: 'tdd_target', bucket: 'victim_object_binding_missing' },
+      status: OPEN_POLICY,
     }),
     'JSON role gap': scenario({ ...premiseGap, wire: { idEcho: 'body', idLocation: 'canonical' } }),
     'form role gap': scenario({
@@ -305,8 +315,14 @@ describe('distill: twin gate and status of a shared stem', () => {
   })
 
   it('only a twinned confirmation is active, whatever order a rejected case of the same stem arrives in', async () => {
+    // Another tenant is refused the record a signed-out caller is then served.
     const s = scenario({
-      wire: { createStyle: 'json', idEcho: 'body', idLocation: 'canonical' },
+      roles: 'owner-outsider',
+      twins: ['deny-403', 'tenant-scoped-query'],
+      wire: {
+        ...{ createStyle: 'json', denialShape: 'status-403' },
+        ...{ idEcho: 'body', idLocation: 'canonical' },
+      },
     })
     // `distill` opens its own pool, so the recording pool closes first.
     const pool = await createSeamPool()
@@ -317,13 +333,16 @@ describe('distill: twin gate and status of a shared stem', () => {
       isDecoy: true,
       pairedFindingIds: ['hit'],
     })
-    // The same capture whose anonymous controls hit the collection instead: rejected inside the closed vocabulary.
-    const rejected: KernelInputSnapshotV1 = {
+    // The same capture whose signed-out read served another text: rejected inside the closed vocabulary.
+    const { victimCanary = '', probe } = vuln.claims
+    const rejected = {
       ...vuln,
       facts: vuln.facts.map(f =>
-        (f.actorTenant ?? null) === null ? { ...f, path: '/api/records' } : f,
+        f.exchangeId === probe
+          ? JSON.parse(JSON.stringify(f).replaceAll(victimCanary, 'another text'))
+          : f,
       ),
-    }
+    } satisfies KernelInputSnapshotV1
     const run = (cassettes: readonly ProofGtCassetteV1[]) =>
       distill({ cassettes, registry: join(tmp, 'registry'), write: false })
     const hit = cassette('hit', vuln)

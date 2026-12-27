@@ -1,11 +1,8 @@
 /**
- * Rung-1 guard (<5s, `$0`, 127.0.0.1 loopback only) for two universal coding-prove gaps:
- *   1. PRG flash drain: a server-rendered create answers `POST -> 302 / 303`, and every owner echo still sits in the
- *      kernel's `flashSlot`. In `read` mode the host replays ONE bare owner `GET` of that URL: persisted state echoes
- *      again and anchors; a failed create's one-shot flash vanishes on the re-read and the round stays unbound (strict
- *      0 FP on both twins). `write` / `delete` rounds never send the drain: their only host owner reads are post-probe readbacks.
- *   2. `denied_read_pair_gap`: a numeric segment the round's recorded paths share as a static mount prefix of unrelated
- *      routes (`/1/projects` beside `/1/users/me`) is never picked as the `smallIntId`; a genuine leaf id still is.
+ * Guard (127.0.0.1 loopback only) for a server-rendered create: it answers `POST -> 302 / 303`, and a failed create
+ * flashes its input into the next form render once, so an owner echo right after it proves no stored object. No such
+ * round confirms on either twin in any mode, the host sends no flash drain or owner read of its own, and the
+ * missing-owner diagnostic names a readback-proven create as an accepted send.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
