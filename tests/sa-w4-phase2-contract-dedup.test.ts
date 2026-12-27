@@ -5,7 +5,8 @@
  *   2. board posts on one operation are one case per contract and actors, carrying every claim: a cross-tenant claim, a
  *      same-tenant role claim and an untagged one are three cases, whichever comes first;
  *   3. a board lead takes its origin from the routes persisted DURING the run, not only the session-open ones.
- *   4. a board lead spelled without the origin's proved mount prefix names the operation the wire recorded under it.
+ *   4. a board lead spelled without the origin's proved mount prefix names the operation the wire recorded under it, once the
+ *      origin answered `404` for the bare spelling.
  * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
  * scripted.
  */
@@ -42,6 +43,7 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
+  coversOperation,
   selectUnifiedReviewCandidates,
   type BoardLeadPost,
   type SourceReviewFactsOfRun,
@@ -535,6 +537,7 @@ const APP = g4OriginOf('workspace-express')
 function surfaceOf(
   specMounts: readonly string[],
   over: {
+    /** A `path` is a `GET` unless it names its method (`DELETE /docs/7`). */
     readonly answered?: readonly (readonly [path: string, status: number, location?: string])[]
     readonly sourceRoutes?: readonly string[]
     readonly browserFrames?: readonly string[]
@@ -542,7 +545,10 @@ function surfaceOf(
   origin = APP,
 ): RunSurfaceLedger {
   const ledger = new RunSurfaceLedger()
-  const at = (path: string) => ({ origin, method: 'GET', path })
+  const at = (spelled: string) => {
+    const [path = '', method = 'GET'] = spelled.split(' ').toReversed()
+    return { origin, method, path }
+  }
   for (const path of specMounts) ledger.recordMount({ kind: 'served_spec', origin, path })
   for (const path of over.sourceRoutes ?? [])
     ledger.recordDiscovery({ ...at(path), source: 'source_attested' })
@@ -573,7 +579,9 @@ const MOUNTED = surfaceOf(['/app-ctx/'], {
 test('TP twin: P54-5b: a board lead spelled without the mount prefix is settled by the mount-prefixed live effect', async t => {
   const board = [post('bare', 'bola', 'GET /api/docs/{id}')]
   const mounts = mountsIn(MOUNTED)
-  assert.deepEqual(mounts, [{ origin: APP, prefix: '/app-ctx' }])
+  assert.deepEqual(mounts, [
+    { origin: APP, prefix: '/app-ctx', unserved: new Set(['GET /api/docs/:id']) },
+  ])
   const run = (label: string, source: Partial<SourceReviewFactsOfRun>) =>
     deployedRun(t, label, 'bola', board, { prefix: '/app-ctx', source, postedAs: 'own_route' })
   const open = await run(OPEN, { mounts })
@@ -607,7 +615,13 @@ test('P54-5b: a resumed close drops the bare lead on the cached acquittal or the
   })
   assert.deepEqual((await run({ mounts: [], acquitted })).argued, ['bare'])
 
-  const mounted = mountsIn(surfaceOf(['/app-ctx'], {}, ORIGIN))
+  // Every bare spelling below answered `404`, so only the method, the path or the origin keeps two operations apart.
+  const answered = [
+    ['/api/docs/7', 404],
+    ['DELETE /api/docs/7', 404],
+    ['/docs/7', 404],
+  ] as const
+  const mounted = mountsIn(surfaceOf(['/app-ctx'], { answered }, ORIGIN))
   const corroborated = [
     { origin: ORIGIN, operationKey: 'GET /app-ctx/api/docs/:id', vulnClass: 'bola' },
   ]
@@ -627,7 +641,7 @@ test('P54-5b: a resumed close drops the bare lead on the cached acquittal or the
     ['bola', 'claim bare'],
   ])
   // A mount proved on another origin joins nothing here.
-  const elsewhere = mountsIn(surfaceOf(['/app-ctx'], {}, 'http://127.0.0.1:4412'))
+  const elsewhere = mountsIn(surfaceOf(['/app-ctx'], { answered }, 'http://127.0.0.1:4412'))
   assert.equal(elsewhere.length, 1)
   assert.deepEqual(boardIntake([bare], { corroborated, mounts: elsewhere }), [
     ['bola', 'claim bare'],
@@ -671,7 +685,13 @@ test('P54-5b clean twin: a namespace, a version or an ambiguous prefix never joi
     assert.deepEqual(argued.toSorted(), ['bare', 'sealed'], name)
   }
   // Under a proved mount only the prefix may differ: a namespace or a version is still another operation.
-  const source = { mounts: mountsIn(MOUNTED) }
+  const answered = [
+    ['/admin/api/docs/7', 404],
+    ['/v2/api/docs/7', 404],
+    ['/app-ctx/docs/7', 404],
+  ] as const
+  const source = { mounts: mountsIn(surfaceOf(['/app-ctx'], { answered })) }
+  assert.equal(source.mounts.length, 1)
   for (const route of [
     'GET /admin/api/docs/{id}',
     'GET /v2/api/docs/{id}',
@@ -682,6 +702,59 @@ test('P54-5b clean twin: a namespace, a version or an ambiguous prefix never joi
     const { argued } = await deployedRun(t, OPEN, 'bola', board, deployed)
     assert.deepEqual(argued.toSorted(), ['other', 'sealed'], route)
   }
+})
+
+test('pmr-2bd5f48c2f0b: a root route never asked for is not the mounted operation of the same tail', async t => {
+  const unproved: readonly (readonly [name: string, RunSurfaceLedger])[] = [
+    [
+      'registered from source, unsent',
+      surfaceOf(['/app-ctx'], { sourceRoutes: ['/api/docs/{id}'] }),
+    ],
+    ['nothing recorded of it', surfaceOf(['/app-ctx'])],
+    [
+      'only another method is absent',
+      surfaceOf(['/app-ctx'], { answered: [['POST /api/docs/7', 404]] }),
+    ],
+    ['only another path is absent', surfaceOf(['/app-ctx'], { answered: [['/api/notes/7', 404]] })],
+  ]
+  const board = [post('bare', 'bola', 'GET /api/docs/{id}')]
+  const run = (label: string, source: Partial<SourceReviewFactsOfRun>) =>
+    deployedRun(t, label, 'bola', board, { prefix: '/app-ctx', source, postedAs: 'own_route' })
+  const { acquitted } = await run(OPEN, { mounts: mountsIn(MOUNTED) })
+  for (const [name, surface] of unproved) {
+    const mounts = mountsIn(surface)
+    for (const label of [OPEN, VIOLATED])
+      assert.deepEqual((await run(label, { mounts })).argued.toSorted(), ['bare', 'sealed'], name)
+    // Nor does a resumed close drop it on the mounted operation's cached acquittal.
+    const resumed = await run(OPEN, { mounts, acquitted: new Set(acquitted) })
+    assert.deepEqual(resumed.argued, ['bare'], name)
+  }
+  // A `404` for one dispatched action says nothing of the script entry's others, which a lead key does not tell apart.
+  const dispatched = mountsIn(
+    surfaceOf(['/app-ctx'], { answered: [['POST /index.php?action=export', 404]] }),
+  )
+  assert.deepEqual(dispatched[0]?.unserved, new Set())
+  // Another run's `404` proves nothing of this deployment.
+  const { operations, mounts } = MOUNTED.snapshot()
+  const earlier = operations.map(o => ({
+    ...o,
+    answers: o.answers.map(a => ({ ...a, phase: 'prior_run' as const })),
+  }))
+  const [inherited] = deployedMountsOf({ operations: earlier, mounts })
+  assert.deepEqual(inherited?.unserved, new Set())
+  // An unsent neighbour does not undo what the run proved of the bare route itself.
+  const neighbour = surfaceOf(['/app-ctx'], {
+    answered: [['/api/docs/7', 404]],
+    sourceRoutes: ['/api/docs/{id}', '/api/docs/export'],
+  })
+  const mounted = mountsIn(neighbour)
+  assert.deepEqual((await run(OPEN, { mounts: mounted })).argued, ['sealed'])
+  // The absent `/api/docs/:id` does not cover that neighbour, a handler of its own.
+  const deployed = { origin: APP, operationKey: 'GET /app-ctx/api/docs/:id' }
+  const covered = (operationKey: string) =>
+    coversOperation(deployed, { origin: APP, operationKey }, mounted)
+  assert.equal(covered('GET /api/docs/:id'), true)
+  assert.equal(covered('GET /api/docs/export'), false)
 })
 
 test('P54-5b: the run close reads its mounts from the saved surface checkpoint', async t => {

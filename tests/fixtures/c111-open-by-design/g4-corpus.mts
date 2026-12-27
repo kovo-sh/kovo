@@ -419,7 +419,10 @@ export async function stageAppRepo(
   // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
   // `--template=`: no sample hooks, nothing in a staged repo runs or reads them.
   const stage = 'git "$@" init -q --template= && git "$@" add . && git "$@" commit -qm intake'
-  execFileSync('sh', ['-c', stage, 'sh', '-C', dir, ...GIT_ID], { stdio: 'ignore' })
+  // One app stages to one commit sha whatever the clock reads: an acquittal key carries it from one close to the next.
+  const at = '2026-01-01T00:00:00Z'
+  const env = { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at }
+  execFileSync('sh', ['-c', stage, 'sh', '-C', dir, ...GIT_ID], { stdio: 'ignore', env })
   const pin = await pinRepoIntake(
     dir,
     scratch,
