@@ -96,6 +96,8 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 const ABLATION_DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 409, 412, 422])
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
+/** `202 Accepted` queues an effect without committing it (named like `causal/principal-echo.ts`). */
+const HTTP_ACCEPTED = 202
 const SEG_EXT_RE = /\.(?:json|xml|txt|html|yaml|yml|csv)$/
 const isFiniteTs = (ts: unknown): ts is number =>
   typeof ts === 'number' && Number.isFinite(ts) && ts >= 0
@@ -1519,6 +1521,10 @@ function requestSends(e: HydratableEntry, kv: string): boolean {
  * before the terminal without a pair the terminal wrote, it now serves that pair, and that value is nowhere in the
  * request (c60-e4f5019ac5: a control-arm write echoes its own mutation). No other write may overlap the
  * baseline -> readback window, and every later repeat of the request serves the same state (one that moves is no read).
+ * pmr-5e58d6124afa: a value-free toggle meets all of that by flipping the object itself, so the request must first be
+ * seen to leave the state alone: two host-ordered baselines, every baseline serving one state. A repeat after the
+ * readback is no such proof (a `POST` that advances to a final state repeats it), nor is a `202 Accepted` anywhere among
+ * them: it queues an effect that may land after both baselines, so an unchanged answer never shows a read.
  */
 function isPostBodyRead(
   rb: HydratableEntry,
@@ -1541,10 +1547,13 @@ function isPostBodyRead(
   )
   const baselines = repeats.filter(e => before(e, termEx)),
     state = observedStateFp(rb)
-  if (baselines.length === 0 || state === null) return false
+  const prior = baselines[0] ? observedStateFp(baselines[0]) : null
+  if (prior === null || state === null) return false
+  if (!baselines.some(a => baselines.some(b => before(a, b)))) return false
+  if ([rb, ...repeats].some(e => e.step.status === HTTP_ACCEPTED)) return false
   const stable = repeats.every(e =>
     baselines.includes(e)
-      ? succeeded(e) && observedStateFp(e) !== null
+      ? succeeded(e) && observedStateFp(e) === prior
       : before(termEx, e) && observedStateFp(e) === state,
   )
   const others = new Map([...entriesById].filter(([, e]) => !repeats.includes(e)))
