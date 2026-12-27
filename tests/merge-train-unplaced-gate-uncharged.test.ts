@@ -186,7 +186,11 @@ describe('merge-train settlement of a gate without a verdict', { concurrency: tr
       JSON.stringify({ nodes: [{ name: 'local', disabled: true }, NODE] }),
     )
     const script = `
+      const { wallClock } = await import(${url('lib/post-job-placement.mts')})
       const { trainKernelReview } = await import(${url('lib/merge-train-kernel-review.mts')})
+      // One sleep spends the whole wait: only the pick itself, a real child, runs in real time.
+      let slept = 0
+      Object.assign(wallClock, { now: () => slept, sleep: () => void (slept += 60000) })
       for (const baseRef of ['HEAD', 'no-such-rev'])
         console.log(JSON.stringify(trainKernelReview({ worktree: ${JSON.stringify(ROOT)}, baseRef, special: [] })))`
     const env: NodeJS.ProcessEnv = {
@@ -196,7 +200,7 @@ describe('merge-train settlement of a gate without a verdict', { concurrency: tr
       KOVO_TMPDIR: state,
       KOVO_POOL_LEASES_PATH: join(state, 'leases.json'),
       KOVO_POOL_PROBE_FIXTURE: probeFixture({ [NODE]: null }),
-      KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS: '2000', // bounds each pick and the whole capacity wait
+      KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS: '60000', // bounds each pick and the whole capacity wait
     }
     for (const k of ['NODE_TEST_CONTEXT', 'KOVO_COMPUTE_POOL', 'KOVO_POOL_OFF']) delete env[k]
     const argv = ['--input-type=module', '-e', script]
