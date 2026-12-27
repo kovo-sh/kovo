@@ -586,10 +586,43 @@ function headerPlaneOf(q: CustodyArm, swap: ReArmedCarrier | null): FactExchange
 }
 
 /**
+ * Where one request's principal credential is attested. `header`: a recorded credential header. `sealed`: only the
+ * broker's wire-auth custody holds one (a persona-vault credential never rides the recorded header plane).
+ * `credential_free`: neither, on a sealed custody. `unattested`: no credential header and no custody sealed, so an
+ * unprojected vault credential is not excluded.
+ */
+type CredentialPlaneStanding = 'header' | 'sealed' | 'credential_free' | 'unattested'
+
+export function credentialStandingOf(f: FactExchange): CredentialPlaneStanding {
+  if (credentialHeaderEntries(f).length > 0) return 'header'
+  const c = f.wireAuthCustody
+  if (c === null) return 'unattested'
+  return c.wireCredentialAtoms.length > 0 || c.hostPersonaBinding.kind === 'persona'
+    ? 'sealed'
+    : 'credential_free'
+}
+
+/** The gap in the principal contrast of two arms whose sealed `principal` bind is unobserved (`null`: one is anonymous). */
+function anonContrastGap(
+  control: FactExchange,
+  probe: FactExchange,
+  slot: RequestSlotCarrier | null,
+): 'principal_unchanged' | 'unsealed' | null {
+  const standings = [credentialStandingOf(control), credentialStandingOf(probe)]
+  const credentialed = standings.filter(s => s === 'header' || s === 'sealed').length
+  if (credentialed === 2) return 'unsealed'
+  if (slot !== null) return null
+  if (credentialed === 0) return 'principal_unchanged'
+  // A null seal beside a credential only the broker attests may itself be an unprojected vault hop, never anonymity.
+  return standings.includes('sealed') && standings.includes('unattested') ? 'unsealed' : null
+}
+
+/**
  * C84-W1 (M3, seam E3): whether `control` is a bound denial premise for `probe` (both minted by `p`). A denied control
  * is a premise for an authorization finding only when the denial is the application's own answer to the same request
  * the probe made, with nothing but the principal changed. Returns `no_premise` with the first failing check:
- *   - `unsealed`: either arm is foreign, cloned or the same exchange, or does not fold;
+ *   - `unsealed`: either arm is foreign, cloned or the same exchange, or does not fold; or the `principal` bind is
+ *     unobserved and no anonymous arm is attested beside a credentialed one (`anonContrastGap`);
  *   - `header_plane_drift`: bidirectional non-credential request-header parity fails (`nonCredHeadersMatch`: a control
  *     that drops or adds an anti-forgery, origin, mode or role-selector header);
  *   - `request_drift` (R3-05): sealed origin, object, operation, exact wire-order query pairs or raw request body differ;
@@ -632,10 +665,8 @@ export function assessBoundDenialControl(
   if (!('kind' in principalBind)) return noPremise('principal_unchanged')
   if (principalBind.fact.kind !== 'contradicted') {
     if (principalBind.fact.suffix !== 'principal_unobserved') return noPremise('unsealed')
-    const controlAnon = credentialHeaderEntries(control.fact).length === 0
-    const probeAnon = credentialHeaderEntries(probe.fact).length === 0
-    if (controlAnon && probeAnon && slot === null) return noPremise('principal_unchanged')
-    if (!controlAnon && !probeAnon) return noPremise('unsealed')
+    const gap = anonContrastGap(control.fact, probe.fact, slot)
+    if (gap !== null) return noPremise(gap)
   }
   const side = (a: CustodyArm) => ({ fact: a.fact, body: requestBodyOf(p, a) ?? null })
   if (sharesAttestedForgeryToken(side(control), side(probe)))
