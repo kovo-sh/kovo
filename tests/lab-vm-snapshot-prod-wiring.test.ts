@@ -1,7 +1,7 @@
 /**
  * Which boot serves which round of a lab that `LabRunner.startLabTarget` booted, on a host that clones: the filesystem
  * sentinel is armed, the run's sinkhole answers its bridge, and external services are bound. Nothing of the wiring is
- * injected: the runner probes `~/.kovo` itself.
+ * injected: the runner probes `~/.kovo` itself, in a home whose `.kovo` was provisioned from this tree.
  *
  *   - Explore rounds and Round 1 wake clones of one captured template, each with its own host streams of the sinkhole and
  *     the external services;
@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { test } from 'node:test'
+import { after, before, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { startSeedLabExt } from '../src/server/app/cli/seed-lab-ext.ts'
@@ -33,7 +33,6 @@ import {
 } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
-import { probeCloningHost } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -42,9 +41,27 @@ import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
-import { REQUIRE_KVM, published } from './helpers/vm-host-artifacts.ts'
+import {
+  REQUIRE_KVM,
+  VM_HOME,
+  provisionedCloningHost,
+  published,
+} from './helpers/vm-host-artifacts.ts'
 
 const exec = promisify(execFile)
+const HOME = homedir()
+const SCRATCH = join(HOME, '.cache', 'kovo', 'tmp')
+if (REQUIRE_KVM) {
+  const held = new DisposableStack()
+  // The runner looks its home up once per process, so every test of this file shares one.
+  before(async t => {
+    await provisionedCloningHost(t.signal)
+    // Only `~/.kovo` moves: Docker's settings and Kovo's scratch directory stay the host's.
+    const { DOCKER_CONFIG = join(HOME, '.docker'), KOVO_TMPDIR = SCRATCH } = process.env
+    held.use(holdEnv({ HOME: VM_HOME, DOCKER_CONFIG, KOVO_TMPDIR }))
+  })
+  after(() => held.dispose())
+}
 const PERSONAS = {
   member_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
   owner_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
@@ -192,9 +209,8 @@ async function bootedLab(
   ext: 'bound' | 'bound_with_sidecar',
 ) {
   const runId = `vmprod-${engine}-${process.pid}-${Date.now().toString(36)}`
-  const root = join(homedir(), '.cache', 'kovo', 'tmp')
-  mkdirSync(root, { recursive: true })
-  const dir = mkdtempSync(join(root, 'vmprod-'))
+  mkdirSync(SCRATCH, { recursive: true })
+  const dir = mkdtempSync(join(SCRATCH, 'vmprod-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const [stateDir, repoDir, extSockets] = ['state', 'repo', 'ext'].map(name => join(dir, name))
   if (stateDir === undefined || repoDir === undefined || extSockets === undefined)
@@ -276,8 +292,6 @@ for (const engine of ['postgres', 'mysql', 'sqlite'] as const)
     `${engine}: a booted lab with a sentinel, a sinkhole and external services is cloned where a clone may serve`,
     { skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set' },
     async t => {
-      const host = await probeCloningHost(join(homedir(), '.kovo'))
-      assert.equal(host.kind, 'cloning_host', JSON.stringify(host))
       const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
       const captured = published(t, 'lab.fork.vm_template_captured')
       const served = published(t, 'lab.fork.vm_clone_served')
@@ -363,8 +377,6 @@ test(
   'a booted lab whose app dials the external services beside it keeps them in every fork',
   { skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set' },
   async t => {
-    const host = await probeCloningHost(join(homedir(), '.kovo'))
-    assert.equal(host.kind, 'cloning_host', JSON.stringify(host))
     const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
     const lab = await bootedLab(t, 'postgres', 'bound_with_sidecar')
     const signal = AbortSignal.any([t.signal, AbortSignal.timeout(60_000)])

@@ -1,7 +1,8 @@
 /**
  * Where the real-VM suites find what a snapshot host needs. With `KOVO_REQUIRE_KVM_TESTS=1` the pinned QEMU/socat
- * bundle and the guest image are provisioned into `~/.cache/kovo/vm-loopback` (no container is run, nothing needs
- * root), and a host that cannot clone FAILS the suite.
+ * bundle and the guest image are provisioned into {@link VM_CACHE} (no container is run, nothing needs
+ * root), and a host that cannot clone FAILS the suite. The host's own `~/.kovo` is never written: the tree under test
+ * may not have landed, and its pins or recipe would replace what live runs on this host read.
  */
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
@@ -9,14 +10,20 @@ import * as fs from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
+import { withFileLock } from '../../scripts/lib/file-lock.mts'
 import { probeCloningHost } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { RunRelayLookup } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import { LabRunExtServices } from '../../src/server/runtime/lab/lab-run-ext-services.ts'
 import { provisionVmGuestImage } from '../../src/server/runtime/lab/vm/vm-guest-image.ts'
 
 export const REQUIRE_KVM = process.env.KOVO_REQUIRE_KVM_TESTS === '1'
-/** Laid out like `~/.kovo`. */
-export const VM_CACHE = join(homedir(), '.cache', 'kovo', 'vm-loopback')
+/**
+ * Where a suite that lets the code under test find its own `~/.kovo` runs (`HOME`). A directory of its own, not links
+ * into one: the bundle's launcher names absolute paths.
+ */
+export const VM_HOME = join(homedir(), '.cache', 'kovo', 'vm-loopback')
+/** The `~/.kovo` of {@link VM_HOME}. */
+export const VM_CACHE = join(VM_HOME, '.kovo')
 
 /** The relays of a run with neither a sinkhole nor external services, whose guests route to no live peer. */
 export const NO_RUN_RELAYS: RunRelayLookup = {
@@ -25,8 +32,21 @@ export const NO_RUN_RELAYS: RunRelayLookup = {
   extServices: new LabRunExtServices(),
 }
 
+/** Suites run side by side on one host: one provisions, the others wait and find it intact. A dead holder's lock is reclaimed. */
+const PROVISION_LOCK = {
+  staleMs: Infinity,
+  timeoutMs: Infinity,
+  retryMs: 200,
+  label: 'vm-loopback',
+  busyCode: 'VM_LOOPBACK_BUSY',
+}
+
 /** Provision {@link VM_CACHE} (a no-op once it is intact) and answer the host it makes. */
-export async function provisionedCloningHost(signal: AbortSignal) {
+export function provisionedCloningHost(signal: AbortSignal) {
+  return withFileLock(join(VM_CACHE, 'provision'), () => provision(signal), PROVISION_LOCK)
+}
+
+async function provision(signal: AbortSignal) {
   const artifacts = new URL('../../packages/cli/src/runtime/vm-artifacts.mjs', import.meta.url).href
   const { ensureSnapshotHost } = (await import(artifacts)) as {
     ensureSnapshotHost(
