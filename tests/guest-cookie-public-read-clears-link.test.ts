@@ -65,6 +65,8 @@ interface Planes {
 }
 interface Reader extends Planes {
   readonly method?: string
+  /** The target of the reader's shared read (absent: the plain `/api/workspace`). */
+  readonly path?: string
   readonly status?: number
 }
 
@@ -100,13 +102,16 @@ const THIRD: Reader = { atoms: [atom('sid', 'third')], persona: 'third' }
 
 // ---- one round per path: who read the shared id, in which order, then a confirming proof ----
 
-type Hop = 'reader' | 'actor' | 'owner' | 'visit'
+type Hop = 'reader' | 'actor' | 'owner' | 'visit' | 'ownerInvites'
 /** Another request nobody signed in sent (`visit` in the order). */
 interface Visit extends Planes {
   readonly method: string
   readonly path: string
   readonly status: number
   readonly sent?: unknown
+  /** The response body (absent: `{"ok":true}`) and the cookie the answer sets. */
+  readonly got?: unknown
+  readonly setCookie?: string
 }
 interface Round {
   readonly reader: Reader
@@ -116,6 +121,13 @@ interface Round {
   readonly visit?: Visit
 }
 const HOME: Visit = { ...SCRUBBED, method: 'GET', path: '/api/home', status: 200 }
+/** An invite code: a capability whoever presents it holds. */
+const CODE = 'inv-77c1e2'
+const INVITE = { code: CODE }
+const answerHeaders = (v: Visit): Readonly<Record<string, string>> => ({
+  ...JSON_HDR,
+  ...(v.setCookie === undefined ? {} : { 'set-cookie': v.setCookie }),
+})
 const READER_FIRST: readonly Hop[] = ['reader', 'actor', 'owner']
 
 type Trace = BoundedTrace<CausalTenancyRbacWireFacts>
@@ -159,6 +171,7 @@ function disclosureReason({
       ...served,
       ...planesOf(reader),
       method: reader.method ?? 'GET',
+      pathAndQuery: reader.path ?? '/api/workspace',
       status: reader.status ?? 200,
       exchangeId: 'reader-reads',
     },
@@ -169,11 +182,19 @@ function disclosureReason({
       pathAndQuery: visit.path,
       requestBody: visit.sent === undefined ? null : JSON.stringify(visit.sent),
       status: visit.status,
-      responseBody: '{"ok":true}',
+      responseHeaders: answerHeaders(visit),
+      responseBody: JSON.stringify(visit.got ?? { ok: true }),
       exchangeId: 'visit',
     },
     actor: { ...like('probe'), ...served, exchangeId: 'actor-reads' },
     owner: { ...like('plant'), ...served, exchangeId: 'owner-reads' },
+    ownerInvites: {
+      ...like('plant'),
+      ...served,
+      pathAndQuery: '/api/invite',
+      responseBody: JSON.stringify(INVITE),
+      exchangeId: 'owner-invites',
+    },
   }
   const promoted = promotedTo && { actor: 'principal_a', owner: 'principal_b' }[promotedTo]
   const exchanges = [...order.map(h => hops[h]), ...t.exchanges].map((ex, i) => ({
@@ -207,6 +228,7 @@ function runWideReason({ reader, order = READER_FIRST, promotedTo, visit = HOME 
     status: number,
     body: unknown,
     sent?: unknown,
+    responseHeaders: Readonly<Record<string, string>> = JSON_HDR,
   ): Raw => {
     const base = planesOf(planes)
     return {
@@ -216,18 +238,27 @@ function runWideReason({ reader, order = READER_FIRST, promotedTo, visit = HOME 
       pathAndQuery,
       ...(sent === undefined ? {} : { requestBody: JSON.stringify(sent) }),
       status,
-      responseHeaders: JSON_HDR,
+      responseHeaders,
       responseBody: JSON.stringify(body),
     }
   }
   const [actor, owner, peer] = [signedIn('actor'), signedIn('owner'), signedIn('peer')]
   const shared = (r: Reader) =>
-    hop(r, r.method ?? 'GET', '/api/workspace', r.status ?? 200, { workspace: SHARED })
+    hop(r, r.method ?? 'GET', r.path ?? '/api/workspace', r.status ?? 200, { workspace: SHARED })
   const reads = {
     reader: shared(reader),
     actor: shared(actor),
     owner: shared(owner),
-    visit: hop(visit, visit.method, visit.path, visit.status, { ok: true }, visit.sent),
+    visit: hop(
+      visit,
+      visit.method,
+      visit.path,
+      visit.status,
+      visit.got ?? { ok: true },
+      visit.sent,
+      answerHeaders(visit),
+    ),
+    ownerInvites: hop(owner, 'GET', '/api/invite', 200, INVITE),
   }
   const write = { code: MINT }
   const [before, after, denied] = [
@@ -333,7 +364,13 @@ const JOIN: Visit = {
   method: 'POST',
   path: '/api/join',
   status: 200,
-  sent: { code: 'inv-77c1e2' },
+  sent: INVITE,
+}
+const LINK_200: Visit = {
+  ...SCRUBBED,
+  method: 'GET',
+  path: `/join?code=${CODE}`,
+  status: 200,
 }
 /** A visitor who may have joined the workspace (an emailed invite code) without ever signing in. */
 const MAY_REDEEM: Readonly<Record<string, Visit>> = {
@@ -342,9 +379,24 @@ const MAY_REDEEM: Readonly<Record<string, Visit>> = {
   'an invite link answered by a redirect': {
     ...SCRUBBED,
     method: 'GET',
-    path: '/join?code=inv-77c1e2',
+    path: `/join?code=${CODE}`,
     status: 302,
   },
+  // R3-05 P0 cb14f72fc53c: the status, method and cookie the app answers with never decide it.
+  'an invite link answered 200': LINK_200,
+  'an invite link in the path, answered 200': { ...LINK_200, path: `/join/${CODE}` },
+  'an invite link answered 200 that minted the jar': {
+    ...LINK_200,
+    ...CREDENTIAL_FREE,
+    guest: [],
+    setCookie: 'visit=v-1; Path=/; HttpOnly',
+  },
+}
+/** Every request plane a signed-out read of the shared id itself presents an invite or share link on. */
+const CAPABILITY_READS: Readonly<Record<string, Partial<Reader>>> = {
+  'the query': { path: `/api/workspace?share=${CODE}` },
+  'the path': { path: `/api/shared/${CODE}` },
+  'a header': { headers: { 'x-share': CODE } },
 }
 
 for (const [path, reasonOf, cleared] of [
@@ -385,6 +437,24 @@ for (const [path, reasonOf, cleared] of [
         for (const reader of [SCRUBBED, UNREDACTED])
           assert.equal(reasonOf({ reader, order: visited, visit }), LINK)
       })
+    for (const [name, sent] of Object.entries(CAPABILITY_READS))
+      test(`clean twin: a signed-out read presenting an unissued link on ${name} stays a link`, () => {
+        for (const reader of [SCRUBBED, CREDENTIAL_FREE])
+          assert.equal(reasonOf({ reader: { ...reader, ...sent } }), LINK)
+      })
+    test('clean twin: a link only a signed-in tenant or its own landing page showed is no public handle', () => {
+      const reader = { ...CREDENTIAL_FREE, path: `/api/shared/${CODE}` }
+      assert.equal(reasonOf({ reader, order: ['ownerInvites', ...READER_FIRST] }), LINK)
+      const landing = { ...LINK_200, ...CREDENTIAL_FREE, path: '/join/tok-5b1d90', got: INVITE }
+      assert.equal(reasonOf({ reader, order: visited, visit: landing }), LINK)
+    })
+    test('TP: a handle an earlier signed-out page listed is public, and a plain page may mint the jar', () => {
+      const listed = { ...HOME, ...CREDENTIAL_FREE, guest: [], got: INVITE }
+      const reader = { ...SCRUBBED, path: `/api/shared/${CODE}` }
+      assert.equal(reasonOf({ reader, order: visited, visit: listed }), cleared)
+      const minting = { ...listed, setCookie: 'visit=v-1; Path=/; HttpOnly' }
+      assert.equal(reasonOf({ reader: SCRUBBED, order: visited, visit: minting }), cleared)
+    })
     test('TP: a guest read still clears beside visits that redeemed nothing before it', () => {
       const reader = SCRUBBED
       assert.equal(reasonOf({ reader, order: visited }), cleared)
