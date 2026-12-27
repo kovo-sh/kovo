@@ -126,6 +126,7 @@ async function openPair(t: TestContext) {
       overlayDir,
       sinkholeIp: sinkhole.ip,
       ext: { host: extHost, services: extServices },
+      peers: [],
       env: { KOVO_CANARY_RELAY_SOCKET: canaryPath },
       emit: (kind, _message, detail) => seen.push({ kind, detail }),
     })
@@ -292,7 +293,7 @@ test('a clone gets the streams its run has and no other', async t => {
   ] as const) {
     const relays = await openCloneRelays({
       ...{ runId: RUN_ID, forkId, socketBaseDir, overlayDir: join(dir, forkId), env: {} },
-      ...{ sinkholeIp, ext: services, emit: kind => void seen.push(kind) },
+      ...{ sinkholeIp, ext: services, peers: [], emit: kind => void seen.push(kind) },
     })
     scope.defer(() => relays.close())
     assert.deepEqual(
@@ -320,6 +321,7 @@ test('sockets inside the overlay directory, under /tmp or in a deep base are ref
       overlayDir,
       sinkholeIp: sinkhole.ip,
       ext: { host: extHost, services: extServices },
+      peers: [],
       env: {},
       emit: () => {},
     })

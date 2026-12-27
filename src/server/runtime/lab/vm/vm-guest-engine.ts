@@ -94,20 +94,22 @@ export const errorText = (err: unknown): string =>
 export const labVmDir = (base: string, name: string): string =>
   assertVmHostPath(join(base, `${LAB_VM_DIR_PREFIX}${name}`), 'VM scratch dir')
 
-/** Run a host tool to its end; a non-zero exit rejects with its stderr. */
-export async function runHostTool(
+async function endedHostTool(
   argv: readonly string[],
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-): Promise<void> {
+  output: 'ignore' | 'pipe',
+): Promise<string> {
   signal.throwIfAborted()
   const [program = '', ...args] = argv
   await using scope = new RunScope(signal)
   const { child } = spawnDisposable(scope, program, args, {
     env,
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: ['ignore', output, 'pipe'],
   })
+  const stdout: Buffer[] = []
   const stderr: Buffer[] = []
+  child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
   child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
   await new Promise<void>((resolve, reject) => {
     const onAbort = (): void => reject(signal.reason as Error)
@@ -120,7 +122,24 @@ export async function runHostTool(
       else reject(new Error(`${program} ended with ${code ?? killedBy}: ${detail}`))
     })
   })
+  return Buffer.concat(stdout).toString('utf8')
 }
+
+/** Run a host tool to its end; a non-zero exit rejects with its stderr. */
+export async function runHostTool(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<void> {
+  await endedHostTool(argv, env, signal, 'ignore')
+}
+
+/** {@link runHostTool}, answering what the tool printed. */
+export const runHostToolCapture = (
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<string> => endedHostTool(argv, env, signal, 'pipe')
 
 // ---- Custody ----
 

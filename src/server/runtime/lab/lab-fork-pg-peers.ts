@@ -172,7 +172,7 @@ async function inspectMembers(
  * The member's endpoint on `networkName`: keyed by network name (Docker, Podman) or, when the caller holds the network's
  * id, the one endpoint whose `NetworkID` is it. None, or several, is `missing` (the member's live names are unknown).
  */
-function networkEndpoint(
+export function networkEndpoint(
   doc: Record<string, unknown>,
   networkName: string,
 ):
