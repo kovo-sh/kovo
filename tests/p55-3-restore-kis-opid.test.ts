@@ -62,7 +62,11 @@ describe('live capsules are stored under the operation they probed', () => {
     })
 
   test('an open policy tells the prover the effect is already sealed for Tier 2', async () => {
-    const { out, rows, why } = await storedOf({ ...cross, script: crossScript(false), guard: 'none' })
+    const { out, rows, why } = await storedOf({
+      ...cross,
+      script: crossScript(false),
+      guard: 'none',
+    })
     assert.equal(out.reasonCode, 'effect_policy_open', why)
     assert.match(out.hint ?? '', /live effect is already sealed for Tier 2 review/)
     assert.ok(rows.some(r => authzCoreOf(r.snapshot) !== undefined))
