@@ -25,6 +25,7 @@ import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { promisify } from 'node:util'
+import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { recordRunForkLaunches } from '../src/server/orchestration/run-fork-launch-log.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
@@ -40,6 +41,7 @@ import {
   ContainerSupervisor,
   readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { HEALTHY, runOver, scripted } from './helpers/scripted-qemu.ts'
 import {
@@ -189,12 +191,17 @@ it(
     )
     const [image, net] = [`kovo-vm-recover-app:${runId}`, `${runId}-net`]
     const dir = mkdtempSync(join(VM_CACHE, 'app-'))
-    t.after(async () => {
-      await docker('rm', '--force', runId).catch(() => '')
-      await docker('network', 'rm', net).catch(() => '')
-      await docker('image', 'rm', '--force', image).catch(() => '')
-      rmSync(dir, { recursive: true, force: true })
-    })
+    const netLabel = `dev.kovo.test=${runId}`
+    // Last in, first out: the forks end before the app and its network.
+    const teardown = new RunScope()
+    t.after(() => teardown.dispose())
+    teardown.defer(() => rmSync(dir, { recursive: true, force: true }))
+    teardown.defer(() =>
+      removeEngineLeftovers('docker', {
+        labels: [composeProjectLabel(runId), netLabel],
+        images: [image],
+      }),
+    )
     const [context, evidence] = [join(dir, 'context'), join(dir, 'evidence')]
     for (const path of [context, evidence]) mkdirSync(path)
     writeFileSync(join(context, 'app.py'), APP)
@@ -202,11 +209,11 @@ it(
     const from = `FROM python:3.12-alpine\n${own}\nCOPY --chmod=644 app.py /\n`
     writeFileSync(join(context, 'Dockerfile'), from)
     await docker('build', '--quiet', '--network=none', '--tag', image, context)
-    await docker('network', 'create', '--label', `dev.kovo.test=${runId}`, net)
+    await docker('network', 'create', '--label', netLabel, net)
     await docker(
       ...['run', '--detach', '--name', runId, '--network', net, '--pull=never'],
       ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
-      ...['--label', `com.docker.compose.project=${runId}`],
+      ...['--label', composeProjectLabel(runId)],
       ...['--label', 'com.docker.compose.service=web'],
       ...['--label', 'com.docker.compose.oneoff=False'],
       ...['--memory', '256m', '--publish', '127.0.0.1::3000'],
@@ -256,7 +263,7 @@ it(
       supervisor: new ContainerSupervisor({ docker: engine, stateDir, ownerPid: process.pid }),
       snapshots,
     })
-    t.after(() => router.disposeAll())
+    teardown.defer(() => router.disposeAll())
     const port = router.portFor(runId, origin)
     const open = async () => {
       const out = await port.fork(t.signal, FRESH_STATE)

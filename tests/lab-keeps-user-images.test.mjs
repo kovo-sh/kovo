@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const load = file => import(pathToFileURL(join(SRC, file)).href)
@@ -252,12 +253,12 @@ test(
   async t => {
     // A registry name that never resolves: a pull could only fail.
     const ref = `kovo-test.invalid/throwaway:${randomUUID()}`
+    t.after(() => removeEngineLeftovers('docker', { labels: [], images: [ref] }))
     const home = temp(t)
     const rootfs = temp(t)
     writeFileSync(join(rootfs, 'hello'), 'hello\n')
     const tar = join(temp(t), 'rootfs.tar')
     execFileSync('tar', ['-cf', tar, '-C', rootfs, 'hello'])
-    t.after(() => realDocker(['image', 'rm', ref]))
     const made = realDocker(['import', tar, ref])
     assert.equal(made.code, 0, made.stderr)
     const idOf = () => realDocker(['image', 'inspect', '--format', '{{.Id}}', ref]).stdout.trim()
