@@ -2,7 +2,7 @@
  * The page of the runs list being shown, kept up to date without moving a row somebody may be reading: only the top of the
  * first page takes in new runs by itself. Anywhere else the list is asked for as it was, with the number of runs since.
  */
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { type RunsList, runsQuery, type RunsSearch } from '../shared.ts'
 import { loadJson } from './use-json.ts'
 
@@ -37,6 +37,9 @@ export function seenOnceAsked(search: RunsSearch, seen: SeenList): SeenList {
   if (isSame(search, seen.search)) return seen
   return { search, scrollTop: 0, asOf: heldAsOf(search, seen) }
 }
+
+/** To be told of every address of the list as it is asked for: one that is left again at once is never drawn. */
+export const noteAsked = (search: RunsSearch): void => noteSeen(seenOnceAsked(search, lastSeen))
 
 /** Notes how far `listed` is scrolled, unless the address has moved on to another list. */
 export const noteScroll = (listed: RunsSearch, scrollTop: number): void => {
@@ -80,7 +83,6 @@ export type ShownRuns =
 export function useRunsList(search: RunsSearch) {
   const [state, setState] = useState<ShownRuns>({ kind: 'loading' })
   const [jumps, setJumps] = useState(0)
-  useLayoutEffect(() => noteSeen(seenOnceAsked(search, lastSeen)), [search])
   useEffect(
     () =>
       loadJson<RunsList>({

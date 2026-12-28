@@ -293,6 +293,30 @@ test('a whole row opens its run, and coming back finds the list as it was', asyn
     await page.goBack()
     await page.waitForURL(`${base}/?app=app-a`)
     await checkList(0, 'Back to a list with other filters than the last one')
+
+    // Nor when the address leaves the other list before it was ever drawn.
+    await openScrolled(300)
+    await page.locator(LIST).click()
+    await checkList(300, 'All runs once more')
+    const drawn = await page.evaluate(async () => {
+      const clear = [...document.querySelectorAll('button')].find(
+        button => button.textContent === 'Clear filters',
+      )!
+      const run = document.querySelector<HTMLAnchorElement>('tbody a')!
+      clear.click()
+      // Only microtasks: the address changes in one, and React draws in a later task.
+      for (let i = 0; i < 100 && location.search !== ''; i += 1) await Promise.resolve()
+      const { search } = location
+      const isCleared = !clear.isConnected
+      run.click()
+      return { search, isCleared }
+    })
+    assert.deepEqual(drawn, { search: '', isCleared: false })
+    await page.waitForURL(`${base}/runs/*`)
+    await page.locator(LIST).click()
+    await page.getByText('Runs 1–50 of 65', { exact: true }).waitFor()
+    assert.equal(page.url(), `${base}/`)
+    assert.equal(await scrollTop(page), 0)
     await page.context().close()
   })
 
