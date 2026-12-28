@@ -17,10 +17,7 @@ import {
   createLabProxyDir,
   resolveLabContainerUser,
 } from '../../lab-proxy.ts'
-import {
-  closeForwarderBounded,
-  trackForwarderSockets,
-} from '../sandbox/container-supervisor-reaper.ts'
+import { closeForwarderBounded } from '../sandbox/container-supervisor-reaper.ts'
 import { cachedWorkerPortabilityPlan } from '../sandbox/worker-backend-portability.ts'
 import { endpointOn, relayImageOf, stopForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ForkIo, ForkLedger, LabForkRelayImage } from './lab-fork-cloned-server.ts'
@@ -106,8 +103,8 @@ export async function exposeFork(
     proxyDir,
     forkId,
     originBase.bind,
+    AbortSignal.any([signal, lifetime.signal]),
   )
-  trackForwarderSockets(server)
   lifetime.onBeforeTeardown(async () => void (await closeForwarderBounded(server)))
   ingressAttached.publish({ runId, forkId, ingress: binding.kind, proxyContainer })
   return { origin: forkOriginAt(originBase, hostPort) }

@@ -173,12 +173,12 @@ test('the real proxy fork.sock routes a FORK preamble only to its host-written f
     readFileSync(join(dir, 'fork-kovo_fork_aa11.target'), 'utf8'),
     `127.0.0.1:${upstreamPort}\n`,
   )
-  const routed = await createForkLoopbackForwarder(dir, 'kovo_fork_aa11', '127.0.0.1')
+  const routed = await createForkLoopbackForwarder(dir, 'kovo_fork_aa11', '127.0.0.1', t.signal)
   t.after(() => new Promise<void>(resolve => routed.server.close(() => resolve())))
   assert.match(await exchange(routed.port, 'GET /health HTTP/1.0\r\n\r\n'), /fork-ok$/)
   assert.deepEqual(received, ['GET /health HTTP/1.0\r\n\r\n'])
 
-  const unknown = await createForkLoopbackForwarder(dir, 'kovo_fork_bb22', '127.0.0.1')
+  const unknown = await createForkLoopbackForwarder(dir, 'kovo_fork_bb22', '127.0.0.1', t.signal)
   t.after(() => new Promise<void>(resolve => unknown.server.close(() => resolve())))
   assert.equal(await exchange(unknown.port, 'GET /health HTTP/1.0\r\n\r\n'), '')
   assert.equal(received.length, 1, 'an id without a target file reaches no upstream')

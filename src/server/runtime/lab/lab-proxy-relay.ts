@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { lstatSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { connect as connectTcp, createServer as createTcpServer } from 'node:net'
-import type { AddressInfo, Server as TcpServer, Socket } from 'node:net'
+import type { Server as TcpServer, Socket } from 'node:net'
 import { basename, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS } from '../../run-safety-budgets.ts'
 import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
+import {
+  forwarderCensus,
+  trackForwarderSocket,
+  trackForwarderSockets,
+} from '../sandbox/container-supervisor-forwarders.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { resolveMysqlFamilyBin } from './db-engine/mysql-mariadb.ts'
@@ -18,6 +25,7 @@ import {
   SAFE_SERVICE_NAME,
 } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { bindFaultText, jitteredBackoffMs, loopbackBindFaultOf } from './loopback-bind-fault.ts'
 
 // ===========================================================================
 // Loopback -> proxy-container relay handshake (socket, target file, host forwarder)
@@ -130,8 +138,9 @@ export async function waitForLabProxySocket(
  */
 export function createLoopbackSocketForwarder(
   socketPath: string,
-): Promise<{ server: TcpServer; port: number }> {
-  return bindLoopbackForwarder(socketPath, { kind: 'live' }, '127.0.0.1')
+  signal: AbortSignal,
+): Promise<BoundForwarder> {
+  return bindLoopbackForwarder(socketPath, { kind: 'live' }, '127.0.0.1', signal)
 }
 
 /**
@@ -155,9 +164,11 @@ export function createForkLoopbackForwarder(
   proxyDir: string,
   forkId: string,
   bind: LoopbackBind,
-): Promise<{ server: TcpServer; port: number }> {
+  signal: AbortSignal,
+): Promise<BoundForwarder> {
   labForkTargetFile(forkId)
-  return bindLoopbackForwarder(join(proxyDir, LAB_FORK_SOCKET_FILE), { kind: 'fork', forkId }, bind)
+  const route = { kind: 'fork', forkId } as const
+  return bindLoopbackForwarder(join(proxyDir, LAB_FORK_SOCKET_FILE), route, bind, signal)
 }
 
 /** Atomically point fork `forkId` at `<host>:<port>` (`0o644`, rename-into-place; same host/port rules as the live target). */
@@ -193,28 +204,77 @@ function relayHalfOpen(a: Socket, b: Socket): void {
 
 type LoopbackRoute = { readonly kind: 'live' } | { readonly kind: 'fork'; readonly forkId: string }
 
-function bindLoopbackForwarder(
+/** A listening forwarder; its owner ends it, and every socket it holds, with `closeForwarderBounded`. */
+interface BoundForwarder {
+  readonly server: TcpServer
+  readonly port: number
+}
+
+/**
+ * Bind one forwarder on a free port of `bind`. A bind refused as `EADDRINUSE` is tried again after a jittered backoff;
+ * the last refusal rejects with its raw fields. `signal` ends the bind and its waits, never a forwarder already handed
+ * over. Whatever rejects leaves no listener behind.
+ */
+async function bindLoopbackForwarder(
   socketPath: string,
   route: LoopbackRoute,
   bind: LoopbackBind,
-): Promise<{ server: TcpServer; port: number }> {
-  return new Promise((resolvePromise, reject) => {
-    const server = createTcpServer({ allowHalfOpen: true }, clientSocket => {
-      const upstream = connectTcp({ path: socketPath, allowHalfOpen: true })
-      if (route.kind === 'fork') upstream.write(`FORK ${route.forkId}\n`)
-      relayHalfOpen(clientSocket, upstream)
-    })
-    server.once('error', reject)
-    server.listen(0, bind, () => {
-      const addr = server.address() as AddressInfo | null
-      if (!addr || typeof addr.port !== 'number') {
-        server.close()
-        reject(new Error('Failed to allocate loopback ephemeral port for lab target.'))
-        return
-      }
-      resolvePromise({ server, port: addr.port })
-    })
+  signal: AbortSignal,
+): Promise<BoundForwarder> {
+  for (let binds = 1; ; binds += 1) {
+    try {
+      return await listenForwarder(socketPath, route, bind, signal)
+    } catch (error) {
+      const fault = loopbackBindFaultOf(error)
+      if (signal.aborted || fault === null) throw error
+      const held = forwarderCensus()
+      const text =
+        `lab loopback forwarder: bind ${binds} refused (${bindFaultText(fault)} ` +
+        `tracked_listeners=${held.listeners} tracked_sockets=${held.sockets})`
+      const backoffMs = LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS[binds - 1]
+      if (backoffMs === undefined) throw new Error(text, { cause: error })
+      console.warn(`[lab] ${text}; binding again`)
+      await delay(jitteredBackoffMs(backoffMs), undefined, { signal })
+    }
+  }
+}
+
+async function listenForwarder(
+  socketPath: string,
+  route: LoopbackRoute,
+  bind: LoopbackBind,
+  signal: AbortSignal,
+): Promise<BoundForwarder> {
+  signal.throwIfAborted()
+  const server = createTcpServer({ allowHalfOpen: true }, clientSocket => {
+    const upstream = connectTcp({ path: socketPath, allowHalfOpen: true })
+    trackForwarderSocket(server, upstream)
+    if (route.kind === 'fork') upstream.write(`FORK ${route.forkId}\n`)
+    relayHalfOpen(clientSocket, upstream)
   })
+  trackForwarderSockets(server)
+  let state: 'binding' | 'bound' | 'abandoned' = 'binding'
+  // A failed bind rejects below; a listener that is up reports its accept errors here and keeps serving.
+  server.on('error', error => {
+    if (state === 'bound') console.warn(`[lab] loopback forwarder: ${error.message}`)
+  })
+  // An abort can land between `listen` and its bind: a listener that comes up after it is closed at once.
+  server.on('listening', () => {
+    if (state === 'abandoned') server.close()
+  })
+  try {
+    server.listen(0, bind)
+    await once(server, 'listening', { signal })
+    const address = server.address()
+    if (address === null || typeof address === 'string')
+      throw new Error('Failed to allocate loopback ephemeral port for lab target.')
+    state = 'bound'
+    return { server, port: address.port }
+  } catch (error) {
+    state = 'abandoned'
+    server.close()
+    throw error
+  }
 }
 
 // ===========================================================================

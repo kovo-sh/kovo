@@ -36,7 +36,7 @@ import {
   resolveLabBootEnv, resolveLabServiceResourceLimits,
 } from './runtime/lab/lab-runner-boot.ts'
 import { cachedWorkerPortabilityPlan } from './runtime/sandbox/worker-backend-portability.ts'
-import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
+import { closeForwarderBounded } from './runtime/sandbox/container-supervisor-reaper.ts'
 import {
   LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, labServiceMemoryRequest,
 } from './runtime/lab/lab-runner-base.ts'
@@ -574,9 +574,8 @@ export class LabRunner extends LabRunnerBase {
       this.supervisor.claimArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' })
       proxyContainerName = `kovo-lab-proxy-${shortRand}`
       // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
-      const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE))
+      const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE), signal)
       forwarder = proxy.server
-      trackForwarderSockets(proxy.server)
       const origin = `http://127.0.0.1:${proxy.port}`
       const baseUrls: Record<string, string> = Object.assign(Object.create(null), { [primaryService.name]: origin, primary: origin })
 

@@ -19,8 +19,15 @@ import {
   unreachable,
 } from '../../core/contracts/index.ts'
 import { redact } from '../../redact.ts'
+import { FORK_CHECKOUT_BIND_RETRY_BACKOFF_MS } from '../../run-safety-budgets.ts'
 import { checkPeersAttested } from '../../runtime/lab/lab-fork-contracts.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
+import {
+  bindFaultText,
+  jitteredBackoffMs,
+  loopbackBindFaultOf,
+} from '../../runtime/lab/loopback-bind-fault.ts'
+import type { LoopbackBindFault } from '../../runtime/lab/loopback-bind-fault.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type {
   ForkCheckoutPurpose,
@@ -31,7 +38,7 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 
-/** Live counter prefix (`.checked_out` / `.unavailable` / `.checkout_retried`). */
+/** Live counter prefix (`.checked_out` / `.unavailable` / `.checkout_retried` / `.checkout_bind_refused`). */
 export const FORK_COUNTER = 'coding_prove.fork'
 
 const DIAL_ISOLATED = defineContract('verify.prove_fork.dial_isolated', 'soundness')
@@ -344,6 +351,12 @@ function refusalRetries(core: ForkCheckoutCore, refusal: LabRefusal): boolean {
 type CheckoutAttempt =
   | { readonly kind: 'settled'; readonly checkout: ForkCheckout }
   | { readonly kind: 'transient'; readonly checkout: Extract<ForkCheckout, { kind: 'failed' }> }
+  /** The launch found no free loopback port on this host: a fault of the host's load, which a wait may clear. */
+  | {
+      readonly kind: 'bind_refused'
+      readonly failure: Extract<CheckoutFailure, { kind: 'launch_failed' }>
+      readonly fault: LoopbackBindFault
+    }
 
 const settledAs = (checkout: ForkCheckout): CheckoutAttempt => ({ kind: 'settled', checkout })
 
@@ -396,8 +409,34 @@ async function attemptCheckout(
   } catch (err) {
     if (err instanceof ContractViolationError) throw err
     const failure = checkoutFailureOf(err, signal)
-    const checkout = { kind: 'failed', failure } as const
-    return failure.kind === 'aborted' ? settledAs(checkout) : { kind: 'transient', checkout }
+    if (failure.kind === 'aborted') return settledAs({ kind: 'failed', failure })
+    const fault = loopbackBindFaultOf(err)
+    return fault === null
+      ? { kind: 'transient', checkout: { kind: 'failed', failure } }
+      : { kind: 'bind_refused', failure: { kind: 'launch_failed', detail: failure.detail }, fault }
+  }
+}
+
+/**
+ * Wait before the checkout after a refused bind: `null` once another may be issued, else the checkout that stands: the
+ * refusal itself with its raw fields when no backoff is left, or `aborted` as soon as `signal` ends the wait.
+ */
+async function waitOutBindRefusal(
+  { failure, fault }: Extract<CheckoutAttempt, { readonly kind: 'bind_refused' }>,
+  attempts: number,
+  { runtime }: RoundState['clock'],
+  signal: AbortSignal,
+): Promise<Extract<ForkCheckout, { readonly kind: 'failed' }> | null> {
+  const backoffMs = FORK_CHECKOUT_BIND_RETRY_BACKOFF_MS[attempts - 1]
+  if (backoffMs === undefined) {
+    const detail = `${failure.detail} (${bindFaultText(fault)} checkout_attempts=${attempts})`
+    return { kind: 'failed', failure: { kind: 'launch_failed', detail } }
+  }
+  try {
+    await runtime.sleep(jitteredBackoffMs(backoffMs), signal)
+    return null
+  } catch (error) {
+    return { kind: 'failed', failure: checkoutFailureOf(error, signal) }
   }
 }
 
@@ -406,7 +445,8 @@ async function attemptCheckout(
  * paused while it boots ({@link heldForForkWait}); the round's own deadline bounds everything after. A fork whose dial is
  * the live target itself isolates nothing: it breaks a `soundness` contract, so the checkout throws and the round with it.
  * A transient failure is re-issued once under the same signal; the second answer stands (the recorded port persists each
- * attempt's own cause). An unattested topology the run already read is not re-issued ({@link refusalRetries}). The round
+ * attempt's own cause). A launch this host had no free loopback port for is re-issued after a backoff instead
+ * ({@link waitOutBindRefusal}). An unattested topology the run already read is not re-issued ({@link refusalRetries}). The round
  * itself says what fork it needs ({@link forkNeedOf}): no caller passes it, so none can forget that Round 2, its retries
  * and its replays decide on an independent boot.
  */
@@ -420,10 +460,25 @@ export async function checkoutFork(
   const purpose = state.explore ? 'explore' : 'prove'
   const need = forkNeedOf(state)
   const checkout = await heldForForkWait(core, state, async () => {
-    const first = await attemptCheckout(core, signal, purpose, need)
-    if (first.kind === 'settled') return first.checkout
-    core.onCounter?.(`${FORK_COUNTER}.checkout_retried`)
-    return (await attemptCheckout(core, signal, purpose, need)).checkout
+    for (let attempts = 1; ; attempts += 1) {
+      const attempt = await attemptCheckout(core, signal, purpose, need)
+      switch (attempt.kind) {
+        case 'settled':
+          return attempt.checkout
+        case 'transient':
+          if (attempts > 1) return attempt.checkout
+          break
+        case 'bind_refused': {
+          core.onCounter?.(`${FORK_COUNTER}.checkout_bind_refused`)
+          const waited = await waitOutBindRefusal(attempt, attempts, state.clock, signal)
+          if (waited !== null) return waited
+          break
+        }
+        default:
+          return assertNever(attempt, 'CheckoutAttempt')
+      }
+      core.onCounter?.(`${FORK_COUNTER}.checkout_retried`)
+    }
   })
   if (checkout.kind === 'forked') {
     const { entropy } = checkout.fork
