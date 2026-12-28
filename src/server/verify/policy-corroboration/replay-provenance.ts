@@ -12,8 +12,7 @@ import { ranOnForeignFork } from './fork-universe-scope.ts'
 import { surelyBefore } from './state-pollution.ts'
 import { claimReferencedIds, decodedRequestOf } from './wire-facts.ts'
 
-/** The request key a stored answer is kept under. */
-// @syntactic-regex: wire-grammar IETF draft-ietf-httpapi-idempotency-key-header — field name and its `X-` spelling
+/** The request key a stored answer is kept under (IETF draft-ietf-httpapi-idempotency-key-header, and its `X-` spelling). */
 const KEY_HEADERS = ['idempotency-key', 'x-idempotency-key'] as const
 /** The answer's own statement that it is a stored one. */
 // @syntactic-regex: wire-grammar de-facto HTTP replay / cache status field names
@@ -25,9 +24,11 @@ const REPLAY_HEADERS = [
   'x-served-from-cache',
   'x-cache',
 ] as const
-/** What a replay or cache status field starts with when it says yes (`true`, `HIT`, `Hit from edge`). */
-// @syntactic-regex: wire-grammar boolean and cache-status tokens of the fields above
-const AFFIRMATIVE: ReadonlySet<string> = new Set(['true', '1', 'yes', 'hit'])
+/** One status says yes: a replay flag's `true`, or a cache's `hit`, whatever follows it (`Hit from edge`). */
+const saysStored = (status: string): boolean => {
+  const [word] = status.trim().toLowerCase().split(' ')
+  return word === 'true' || word === 'hit'
+}
 
 export type RecordedHeader = readonly [name: string, value: string]
 
@@ -46,12 +47,7 @@ const keysOf = (f: KisFact): readonly string[] =>
 
 /** The answer says it is a stored one; a chain of caches states one status each (`MISS, HIT`). */
 const declaresReplay = (f: KisFact): boolean =>
-  REPLAY_HEADERS.some(name =>
-    headerCI(f.responseHeaders, name)
-      .toLowerCase()
-      .split(',')
-      .some(status => AFFIRMATIVE.has(status.trim().split(' ')[0] ?? '')),
-  )
+  REPLAY_HEADERS.some(name => headerCI(f.responseHeaders, name).split(',').some(saysStored))
 
 /** `a` and `b` were answered with the same recorded, non-empty body. */
 function hasSameBody(a: KisFact, b: KisFact): boolean {

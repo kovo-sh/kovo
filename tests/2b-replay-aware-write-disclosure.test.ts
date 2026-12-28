@@ -105,7 +105,7 @@ describe("a replay of another principal's stored answer is no write disclosure",
     const stated: readonly Headers[] = [
       { 'x-served-from-cache': 'true' },
       { 'Idempotency-Replayed': 'true' },
-      { 'x-idempotency-replayed': '1' },
+      { 'x-idempotency-replayed': 'TRUE' },
       { 'Idempotent-Replayed': 'true' },
       { 'X-Cache': 'HIT' },
       { 'x-cache': 'MISS, Hit from edge' },
