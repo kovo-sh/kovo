@@ -169,6 +169,19 @@ describe('a control refused as another request never confirms', () => {
       { ids: [FOREIGN], notify: [FOREIGN] },
       { ids: both, notify: both },
     ),
+    // Index-paired lists: the one operation is the own record's, and the foreign record is read by default.
+    'parallel list with one operation': bodies(
+      { ids: [FOREIGN], ops: ['delete'] },
+      { ids: both, ops: ['delete'] },
+    ),
+    'comma-joined ids beside a list': bodies(
+      { ids: FOREIGN, ops: ['delete'] },
+      { ids: both.join(), ops: ['delete'] },
+    ),
+    'nested parallel list, scalar control id': bodies(
+      { batch: { ops: ['delete'], ids: FOREIGN } },
+      { batch: { ops: ['delete'], ids: both } },
+    ),
     'number against string id': bodies({ limit: 1, ids: [FOREIGN] }, { limit: '1', ids: both }),
     'item-level action': bodies(
       [{ op: 'delete', id: FOREIGN }],
@@ -262,6 +275,15 @@ describe('the same request narrowed to the foreign id still confirms', () => {
       { items: both.map(id => ({ id, view: 'full' })) },
     ),
     'byte-identical batch': [read(), read()],
+    'byte-identical parallel lists': bodies(
+      { ids: both, ops: ['read', 'read'] },
+      { ids: both, ops: ['read', 'read'] },
+    ),
+    'an empty sibling list': bodies({ ids: [FOREIGN], tags: [] }, { ids: both, tags: [] }),
+    'a list of another record': bodies(
+      { ids: [FOREIGN], view: { fields: ['title'] } },
+      { ids: both, view: { fields: ['title'] } },
+    ),
     'GraphQL variables': bodies(gql(READ_DOC, [FOREIGN]), gql(READ_DOC, both)),
     'JSON-RPC params': bodies(rpc('records.read', [FOREIGN]), rpc('records.read', both)),
     'tRPC body': [trpc('records.list', [FOREIGN]), trpc('records.list', both)],

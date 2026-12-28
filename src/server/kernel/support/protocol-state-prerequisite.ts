@@ -11,7 +11,6 @@
  * `k3` readings arrive through {@link PrerequisiteDeps}, so this module imports no peer oracle code.
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
 import {
@@ -34,7 +33,12 @@ import {
   timed,
 } from './protocol-state-fresh-state.ts'
 import { nonCredHeadersMatch } from './request-credentials.ts'
-import { queryValues } from './resource-identity.ts'
+import {
+  idempotencyHeaders,
+  idempotencyScalars,
+  keysIn,
+  requestIdempotencyKeys,
+} from './request-idempotency-keys.ts'
 import { hasOwnId } from './tenancy-record-id-keys.ts'
 import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import { foldStatus } from './typed-outcome.ts'
@@ -628,48 +632,17 @@ export interface CreditedEffect<X extends ProtocolStateSealExchange> extends Cre
   readonly deps: WriteWindowDeps<X>
 }
 
-/** A header or body member whose name speaks of idempotency (`Idempotency-Key`, `idempotency_key`), name folded. */
-const namesIdempotency = (name: string): boolean => name.toLowerCase().includes('idempoten')
-/** The headers of one plane that speak of idempotency (`Idempotency-Key`, `Idempotent-Replayed`). */
-const idempotencyHeaders = (plane: ProtocolStateSealExchange['requestHeaders']): string[] =>
-  Object.entries(plane ?? {}).flatMap(([name, value]) => (namesIdempotency(name) ? [value] : []))
-/** The key(s) one header value carries, by a loose reading: list members, bare or quoted, letter case apart. */
-const keysIn = (value: string): string[] =>
-  value.split(',').map(k => k.replaceAll('"', '').trim().toLowerCase())
-
-/**
- * Every scalar a decoded body holds at or below a member that speaks of idempotency, at any depth (`idempotency_key: k`,
- * `idempotency: { key: k }`). `null`: the walk was cut, so an unseen member may hold one.
- */
-function idempotencyScalars(body: unknown): string[] | null {
-  const found: string[] = []
-  let whole = true
-  const collect = leafVisitor(value => void found.push(String(value)))
-  const members = leafVisitor(() => undefined, {
-    onEntry: (name, value) => {
-      if (!namesIdempotency(name)) return 'descend'
-      if (walkJsonBounded(value, collect).kind !== 'complete') whole = false
-      return 'skip'
-    },
-  })
-  return walkJsonBounded(body, members).kind === 'complete' && whole ? found : null
-}
-
-/**
- * Every idempotency key the request of `x` carries: in a header, a query parameter or a body member (an API may take the
- * key as `idempotency_key`). `null`: an unrecorded header plane, or a query or body with no single whole reading, may
- * hide one.
- */
+/** Every idempotency key the request of `x` carries ({@link requestIdempotencyKeys}); `null`: an unread plane may hide one. */
 function requestKeysOf<X extends ProtocolStateSealExchange>(
   x: X,
   av: ArmsView<X>,
 ): ReadonlySet<string> | null {
-  const [body, query] = [av.requestPayload(x), queryValues(x.pathAndQuery)]
-  if (!x.requestHeaders || body === UNOBSERVED || query === null) return null
-  const sent = idempotencyScalars(body)
-  if (sent === null) return null
-  const asked = [...query].flatMap(([name, values]) => (namesIdempotency(name) ? values : []))
-  return new Set([...idempotencyHeaders(x.requestHeaders), ...asked, ...sent].flatMap(keysIn))
+  const value = av.requestPayload(x)
+  return requestIdempotencyKeys({
+    headers: x.requestHeaders,
+    target: x.pathAndQuery,
+    body: value === UNOBSERVED ? { kind: 'unread' } : { kind: 'read', value },
+  })
 }
 
 /**
