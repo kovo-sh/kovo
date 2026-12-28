@@ -1,0 +1,283 @@
+/**
+ * `kovo persona test` shows whom the app itself says each account is (the CLI, the server's check and a loopback app; only the
+ * transport between CLI and server is a stand-in):
+ *   - one short line per account in the app's own words, next to the labels it was added with, so swapped roles show;
+ *   - a warning when accounts with different labels get the same answer about themselves, apart from what names each of them;
+ *   - a page that does not show who is signed in is said to, with the way to name one that does;
+ *   - no secret, and nothing a signed-out visitor gets too, is in the answer.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { appSays } from '../src/server/boundary/auth/what-the-app-says.ts'
+import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
+import { createProjectPersona, listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { Store } from '../src/server/store.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { repeatedFacts } from './helpers/envelope-repeats.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const load = (file: string) =>
+  import(pathToFileURL(join(import.meta.dirname, '..', 'packages', 'cli', 'src', file)).href)
+const { runCli } = await load('cli.mjs')
+const wire = await load('wire.mjs')
+
+type Privilege = 'member' | 'admin' | 'owner'
+/** How an account is added, and what the app answers it. */
+interface Account {
+  readonly tenant: string
+  readonly privilege: Privilege
+  readonly answer: object | string
+}
+
+const tokenOf = (handle: string) => `tok_${handle}_9fK2mQ7xLp4RzW8s`
+const reply = (body: object | string) =>
+  typeof body === 'string'
+    ? ({ type: 'text/html', text: body } as const)
+    : ({ type: 'application/json', text: JSON.stringify(body) } as const)
+
+/** `kovo persona test` of `accounts`, each a token account, on `path`. */
+async function personaTest(
+  t: TestContext,
+  accounts: Record<string, Account>,
+  options: { readonly json?: boolean; readonly signedOut?: object | string } = {},
+) {
+  const { json = true, signedOut } = options
+  const { origin } = await listenDisposable(t, (req, res) => {
+    const known = Object.keys(accounts).find(
+      handle => req.headers.authorization === `Bearer ${tokenOf(handle)}`,
+    )
+    const body = known === undefined ? signedOut : accounts[known]!.answer
+    const { type, text } = reply(body ?? { error: 'sign in' })
+    res.writeHead(body === undefined ? 401 : 200, { 'content-type': type }).end(text)
+  })
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-app-says-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    ...{ requestId: randomUUID(), name: 'App A', seeds: [origin], environment: 'local-lab' },
+  })
+  for (const [handle, { tenant, privilege }] of Object.entries(accounts))
+    createProjectPersona(storage, {
+      ...{ requestId: randomUUID(), projectId, handle, roleLabel: privilege, privilege },
+      ...{ secret: tokenOf(handle), authKind: 'bearer', originAllowlist: [origin] },
+      ...{ canaryMarkers: [], tenantRef: tenant },
+    })
+  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const names = new Map(Object.keys(wire.SERVER_FNS).map(name => [wire.serverFnId(name), name]))
+  const { origin: url } = await listenDisposable(t, async (req, res) => {
+    let text = ''
+    for await (const chunk of req) text += chunk
+    const name = names.get(new URL(req.url!, 'http://x').pathname.split('/').at(-1)!)
+    const result =
+      name === 'testPersonaAuthAction'
+        ? await testPersonaAuth(storage, broker, wire.decodePayload(JSON.parse(text)).data)
+        : { personas: listProjectPersonas(storage, projectId) }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(wire.encodePayload({ result }).t))
+  })
+  let stdout = ''
+  const at = ['--project', projectId, '--url', url, '--token', 'a'.repeat(64), '--dir', dir]
+  const named = ['--verify-path', '/api/me', ...(json ? ['--json'] : [])]
+  await runCli(['persona', 'test', ...Object.keys(accounts), ...at, ...named], {
+    ...{ env: {}, homedir: dir, cwd: dir, sleep: async () => {} },
+    ...{ stdout: (chunk: string) => (stdout += chunk), stderr: () => {} },
+  })
+  for (const handle of Object.keys(accounts)) assert.ok(!stdout.includes(tokenOf(handle)), stdout)
+  if (!json) return { stdout, message: stdout, lines: [], fixes: [], status: '' }
+  const { status, data, remediation } = JSON.parse(stdout)
+  assert.deepEqual(repeatedFacts(JSON.parse(stdout)), [], stdout)
+  const lines: (string | undefined)[] =
+    data.checks?.map((c: { appSays?: string }) => c.appSays) ?? []
+  return { stdout, message: data.message as string, lines, fixes: remediation, status }
+}
+
+const user = (id: number, name: string, role: string, org = 'Org A') => ({
+  ...{ id, email: `${name}@app-a.test`, name, role, org: { name: org } },
+})
+const SAME = /get the same answer about themselves/
+
+test('swapped roles in the test data show next to the labels the accounts were added with', async t => {
+  const { lines, message, status } = await personaTest(t, {
+    ada: { tenant: 'org-a', privilege: 'admin', answer: user(1, 'ada', 'MEMBER') },
+    bob: { tenant: 'org-a', privilege: 'member', answer: user(2, 'bob', 'ADMIN') },
+  })
+  assert.equal(status, 'ok')
+  assert.match(lines[0]!, /^ada \(added as org-a, admin\): .*role: MEMBER/)
+  assert.match(lines[1]!, /^bob \(added as org-a, member\): .*role: ADMIN/)
+  for (const line of lines) assert.ok(line!.length < 200 && !line!.includes('\n'), String(line))
+  assert.match(message, /Compare what the app says of each account with how you added it/)
+  assert.doesNotMatch(message, SAME)
+})
+
+test('one account alone gets its line too', async t => {
+  const { message, fixes } = await personaTest(t, {
+    ada: { tenant: 'org-a', privilege: 'owner', answer: user(1, 'ada', 'viewer') },
+  })
+  assert.match(message, /The app says of ada \(added as org-a, owner\): .*role: viewer/)
+  assert.deepEqual(fixes, [])
+})
+
+test('accounts with different roles and the same answer but for their names are warned about', async t => {
+  const { message, fixes, status } = await personaTest(t, {
+    ada: { tenant: 'org-a', privilege: 'admin', answer: user(1, 'ada', 'member') },
+    bob: { tenant: 'org-a', privilege: 'member', answer: user(2, 'bob', 'member') },
+  })
+  assert.equal(status, 'ok', 'both do sign in')
+  assert.match(
+    message,
+    /ada \(added as org-a, admin\) and bob \(added as org-a, member\) get the same answer.*\/api\/me, apart from .*\(id, email, name\)/,
+  )
+  assert.match(fixes[0].command, /persona test ada bob .*--verify-path '\/<path>'/)
+})
+
+test('so are accounts of different tenants that the app puts in one', async t => {
+  const { message } = await personaTest(t, {
+    ada: { tenant: 'org-a', privilege: 'member', answer: user(1, 'ada', 'member') },
+    bob: { tenant: 'org-b', privilege: 'member', answer: user(2, 'bob', 'member') },
+  })
+  assert.match(message, SAME)
+  const apart = await personaTest(t, {
+    ada: { tenant: 'org-a', privilege: 'member', answer: user(1, 'ada', 'member') },
+    bob: { tenant: 'org-b', privilege: 'member', answer: user(2, 'bob', 'member', 'Org B') },
+  })
+  assert.doesNotMatch(apart.message, SAME)
+})
+
+test('a display name that is nothing like the handle is no difference once three accounts show it', async t => {
+  const as = (id: number, handle: string, name: string, role: string, org?: string) => ({
+    ...{ ...user(id, handle, role, org), name },
+  })
+  const { message } = await personaTest(t, {
+    ada: { tenant: 'org-a', privilege: 'admin', answer: as(1, 'ada', 'Grace Hopper', 'member') },
+    bob: { tenant: 'org-a', privilege: 'member', answer: as(2, 'bob', 'Alan Turing', 'member') },
+    cy: { tenant: 'org-b', privilege: 'member', answer: as(3, 'cy', 'Edsger D', 'member', 'B') },
+  })
+  assert.match(message, /ada \(.*\) and bob \([^)]*\) get the same answer/)
+})
+
+test('two accounts that are the same user are told so', async t => {
+  const answer = { email: 'root@app-a.test', user: { login: 'root' }, role: 'admin' }
+  // Without an id the page cannot be compared by it: only the whole answer tells.
+  const plain = await personaTest(t, {
+    root: { tenant: 'org-a', privilege: 'admin', answer },
+    bob: { tenant: 'org-b', privilege: 'member', answer },
+  })
+  assert.match(
+    plain.message,
+    /root \(added as org-a, admin\) and bob \(added as org-b, member\) get the same answer about themselves from GET \S+\/api\/me\. /,
+  )
+  // With one, the duplicate advice says it, once.
+  const byId = await personaTest(t, {
+    ada: { tenant: 'org-a', privilege: 'admin', answer: { id: 7, ...answer } },
+    bob: { tenant: 'org-b', privilege: 'member', answer: { id: 7, ...answer } },
+  })
+  assert.match(byId.message, /Same account as another persona: ada, bob/)
+  assert.doesNotMatch(byId.message, SAME)
+})
+
+test('an account named like its role is not taken for its own name', async t => {
+  const { message } = await personaTest(t, {
+    admin: { tenant: 'org-a', privilege: 'admin', answer: user(1, 'admin', 'admin') },
+    member: { tenant: 'org-a', privilege: 'member', answer: user(2, 'member', 'member') },
+  })
+  assert.doesNotMatch(message, SAME)
+})
+
+test('a page that says nothing about the user is said to, with how to name one that does', async t => {
+  for (const answer of [
+    { ok: true },
+    '<title>App A</title><h1>Welcome back</h1><p>3 open tasks</p>',
+  ]) {
+    const { lines, message, fixes } = await personaTest(t, {
+      ada: { tenant: 'org-a', privilege: 'admin', answer },
+      bob: { tenant: 'org-b', privilege: 'member', answer },
+    })
+    assert.deepEqual(lines, [undefined, undefined])
+    assert.match(
+      message,
+      /\/api\/me does not show who is signed in, so check yourself that ada and bob have/,
+    )
+    assert.doesNotMatch(message, SAME)
+    assert.match(fixes[0].message, /Name a path that shows who is signed in/)
+  }
+})
+
+test('a page tells what stands next to the name, without scripts and what everybody sees', async t => {
+  const page = (name: string, role: string) =>
+    `<title>App A</title><script>var secret = 'x'</script><nav>Home</nav>
+     <div class="user"><b>${name.toUpperCase()} Lovelace</b><i>${role} &amp; reviewer</i><a>Sign out</a></div>`
+  const { stdout } = await personaTest(
+    t,
+    { ada: { tenant: 'org-a', privilege: 'admin', answer: page('ada', 'Editor') } },
+    { json: false, signedOut: '<title>App A</title><nav>Home</nav><a>Sign in</a>' },
+  )
+  assert.match(
+    stdout,
+    /The app says of ada \(added as org-a, admin\): "ADA Lovelace", "Editor & reviewer", "Sign out"/,
+  )
+  assert.doesNotMatch(stdout, /var secret|"Home"|"App A"/)
+})
+
+test('a value that may be a secret is never shown, and dates say nothing', async t => {
+  const hidden = 'Zk4nQ8vT2xR6bM1cYw7p'
+  const answer = { ...user(1, 'ada', 'admin'), calendar: hidden, joined: '2026-12-28T10:00:00Z' }
+  const { stdout } = await personaTest(
+    t,
+    {
+      ada: { tenant: 'org-a', privilege: 'admin', answer: { ...answer, echo: tokenOf('ada') } },
+      bob: { tenant: 'org-a', privilege: 'member', answer: user(2, 'bob', 'member') },
+    },
+    { json: false },
+  )
+  assert.ok(!stdout.includes(hidden) && !stdout.includes('2026-12-28T10'), stdout)
+  assert.match(stdout, /\nada \(added as org-a, admin\): .*role: admin/)
+})
+
+test('the sign-in name shows as the handle, and only what stays the same and nobody else gets counts', () => {
+  const persona = {
+    ...{ id: 'p-1', handle: 'billing-1', roleLabel: 'member', authKind: 'login', headerName: null },
+    ...{ originAllowlist: [], canaryMarkers: [], secret: 'pass' },
+    loginConfig: { adapter: 'browser_session', email: 'Ada.Lovelace@app-a.test' },
+  } as unknown as ResolvedPersona
+  const answer = (body: object, redirectPath: string | null = null) => ({
+    ...{
+      status: 200,
+      redirectPath,
+      body: { kind: 'complete', text: JSON.stringify(body) } as const,
+    },
+    throttled: null,
+  })
+  const me = (request: number) => ({
+    // The broker has taken the sign-in name out where the app writes it as Kovo typed it.
+    ...{ email: '[persona:billing-1:secret]', login: 'ada.lovelace@app-a.test', request },
+    ...{ name: 'Ada Lovelace', role: 'owner', region: 'eu', token: '[redacted]' },
+  })
+  const facts = appSays(
+    {
+      account: [answer(me(1), '/org-a/home?s=1'), answer(me(2), '/org-a/home?s=1')],
+      nobody: [answer({ region: 'eu' })],
+    },
+    persona,
+    'application/json',
+  )
+  assert.deepEqual(
+    facts.map(({ name, text, own }) => [name, text, own]),
+    [
+      ['address', '/org-a/home', false],
+      ['email', 'billing-1', true],
+      ['login', 'billing-1', true],
+      ['name', 'Ada Lovelace', true],
+      ['role', 'owner', false],
+    ],
+  )
+})

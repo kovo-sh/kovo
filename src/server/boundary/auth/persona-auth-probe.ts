@@ -48,6 +48,7 @@ import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { SignInObservation } from './sign-in-seen.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
 import { madeUpAccountOf } from './made-up-account.ts'
+import { appSays, type AppSays } from './what-the-app-says.ts'
 import {
   checkAnswer,
   compareMadeUp,
@@ -100,6 +101,8 @@ interface PersonaAuthTestResult {
   signedOut: Exclude<SignedOutDifferential['kind'], 'unreadable'> | null
   /** How the answer to a made-up credential compares; null when it was not asked for or could not be read. */
   madeUp: Exclude<MadeUpDifferential['kind'], 'unreadable'> | null
+  /** What the check page of a good check says of whoever is signed in; null for every other check. */
+  appSays: AppSays | null
   /** The page of the last good check, when it still answers a session the named page refused for its role; else null. */
   stillGoodAt: string | null
 }
@@ -148,7 +151,7 @@ type FreshSignIn =
 
 /** What a check that never opened its page says of a session and the signed-out answers. */
 const NOTHING_CHECKED = {
-  ...{ session: null, signedOut: null, madeUp: null, stillGoodAt: null },
+  ...{ session: null, signedOut: null, madeUp: null, appSays: null, stillGoodAt: null },
 } as const
 
 /**
@@ -275,7 +278,8 @@ async function probePersonaAuth(
 
   // Playwright / browser-form logins need more than 20 s for launch, hydration, and redirect: 60 s for each sign-in of a
   // pair (`sign-in-pair.ts`), and the 30 s time step a one-time code may have to wait for between them.
-  const timeoutMs = persona.authKind === 'login' ? 150_000 : 20_000
+  // A page that says who is signed in only in its body takes up to 15 answers (`compareMadeUp`).
+  const timeoutMs = persona.authKind === 'login' ? 150_000 : 40_000
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
   const ksBound = ks.bindSignal(controller.signal, tenantId)
@@ -359,8 +363,17 @@ async function signInAgain(
   const tenantId = project.tenantId ?? null
   const ks = broker.getKillSwitch()
   const verdict = (
-    result: Omit<PersonaAuthTestResult, keyof typeof NOTHING_CHECKED>,
-  ): FreshSignIn => ({ kind: 'verdict', result: { ...result, ...NOTHING_CHECKED } })
+    outcome: PersonaAuthTestOutcome,
+    authHint: string,
+    signIn: SignInObservation | null,
+    retryAfterSec: number | null = null,
+  ): FreshSignIn => ({
+    kind: 'verdict',
+    result: {
+      ...{ ok: false, outcome, origin, path: request.path, method: request.method, status: null },
+      ...{ durationMs: 0, authHint, signIn, retryAfterSec, ...NOTHING_CHECKED },
+    },
+  })
   try {
     ks.assertAllowed(tenantId)
     const custodyBefore = authManager.custodyTelemetry()
@@ -378,67 +391,20 @@ async function signInAgain(
     const safeSecrets = personaSecrets(resolved)
     const scrub = (message: string) => redact(message, safeSecrets)
     // An origin-policy refusal is a typed verdict (the secret never left the host), not a sign-in failure.
-    if (err instanceof PersonaAuthError && err.code === 'ORIGIN_REFUSED') {
-      return verdict({
-        ok: false,
-        outcome: 'refused',
-        origin,
-        path: request.path,
-        method: request.method,
-        status: null,
-        durationMs: 0,
-        authHint: scrub(err.message),
-        signIn: null,
-        retryAfterSec: null,
-      })
-    }
+    if (err instanceof PersonaAuthError && err.code === 'ORIGIN_REFUSED')
+      return verdict('refused', scrub(err.message), null)
     // A throttled sign-in never judged the credentials: its verdict is the wait the server asked for.
-    if (err instanceof PersonaRateLimitedError) {
-      return verdict({
-        ok: false,
-        outcome: 'rate_limited',
-        origin,
-        path: request.path,
-        method: request.method,
-        status: null,
-        durationMs: 0,
-        authHint: scrub(err.message),
-        signIn: err.observation,
-        retryAfterSec: err.retryAfterSec,
-      })
-    }
+    if (err instanceof PersonaRateLimitedError)
+      return verdict('rate_limited', scrub(err.message), err.observation, err.retryAfterSec)
     // The sign-in adapter's own structural refusal of the credentials (the form stayed on sign-in, no session was
     // minted, or the login API answered 401/403) is a typed `rejected` verdict, not an untyped sign-in failure.
-    if (err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS') {
-      return verdict({
-        ok: false,
-        outcome: 'rejected',
-        origin,
-        path: request.path,
-        method: request.method,
-        status: null,
-        durationMs: 0,
-        authHint: scrub(err.message),
-        signIn: err.observation,
-        retryAfterSec: null,
-      })
-    }
+    if (err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS')
+      return verdict('rejected', scrub(err.message), err.observation)
     // A browser sign-in that failed on a step reports what it saw there: a one-time-code or CAPTCHA step it may
     // not answer is the app blocking the sign-in, anything else a failed sign-in.
     if (err instanceof PersonaAuthError && err.observation !== null) {
       const blocked = err.code === 'MFA_REQUIRED' || err.code === 'CAPTCHA_DETECTED'
-      return verdict({
-        ok: false,
-        outcome: blocked ? 'blocked' : 'failed',
-        origin,
-        path: request.path,
-        method: request.method,
-        status: null,
-        durationMs: 0,
-        authHint: scrub(err.message),
-        signIn: err.observation,
-        retryAfterSec: null,
-      })
+      return verdict(blocked ? 'blocked' : 'failed', scrub(err.message), err.observation)
     }
     // Liveness refusals keep their typed code/verdict and carry an actionable, secret-free message.
     throw personaSignInFailureError(err, scrub)
@@ -710,6 +676,7 @@ async function checkSession(
   // `signed-in` status header is untrusted and never skips the differential.
   let signedOut: PersonaAuthTestResult['signedOut'] = null
   let madeUp: PersonaAuthTestResult['madeUp'] = null
+  let says: AppSays | null = null
   if (ok) {
     const settle = (compared: SignedOutDifferential | MadeUpDifferential) => {
       ok = compared.kind === 'differs'
@@ -734,10 +701,12 @@ async function checkSession(
         }),
       )
       if (compared.kind === 'differs') {
-        const nobody = await compareMadeUp(answered, compared.signedOut, {
+        const nobody = await compareMadeUp(compared.seen, {
           ...{ signedIn, madeUp: () => askMadeUp(scope, authRedirectPath) },
         })
         madeUp = settle(nobody)
+        if (nobody.kind === 'differs')
+          says = appSays({ ...compared.seen, account: nobody.account }, persona, res.mediaType)
         const page = `${origin}${effectivePath}`
         hints.push(...[describeMadeUp(nobody, method, page)].filter(hint => hint !== null))
       }
@@ -798,6 +767,7 @@ async function checkSession(
     session: session.kind === 'stored' ? null : session.kind,
     signedOut,
     madeUp,
+    appSays: says,
     stillGoodAt: null,
   }
 }

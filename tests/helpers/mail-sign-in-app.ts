@@ -36,6 +36,7 @@ export async function mailSignInApp(
   t: TestContext,
   secret: SignInMail['secret'],
   send: Mailer = normal => [normal],
+  loginPage: string = EMAIL_PAGE,
 ) {
   const catcher = new StubCatcher()
   /** Every token or code the app gave out, and the ones somebody used, in order. */
@@ -73,7 +74,7 @@ export async function mailSignInApp(
     }
     switch (`${req.method} ${url.pathname}`) {
       case 'GET /login':
-        return page(EMAIL_PAGE)
+        return page(loginPage)
       case 'POST /request': {
         const to = new URLSearchParams(body).get('email') ?? ''
         for (const mail of send(mailFor(issue(), to), origin)) catcher.deliver(mail)

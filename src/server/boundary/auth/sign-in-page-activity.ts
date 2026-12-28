@@ -122,6 +122,13 @@ export class SignInPageActivity {
     return this.#submitted
   }
 
+  #carriesTyped(request: RoutedSignInRequest): boolean {
+    const typed = this.#typed
+    if (typed === null) return false
+    const sent = [request.url(), request.postDataBuffer?.()?.toString() ?? '']
+    return [typed, encodeURIComponent(typed)].some(value => sent.some(text => text.includes(value)))
+  }
+
   #started(request: RoutedSignInRequest): void {
     this.#sent = true
     const at = navigatedPage(request)
@@ -131,8 +138,7 @@ export class SignInPageActivity {
       this.#submitted = true
       this.#loading = request
     }
-    if (this.#typed !== null && request.postDataBuffer?.()?.includes(this.#typed))
-      this.#submitted = true
+    if (this.#carriesTyped(request)) this.#submitted = true
     // An event stream stays open for as long as its page does.
     if (request.resourceType?.() !== 'eventsource') this.#inFlight.add(request)
     this.#changed()

@@ -177,6 +177,8 @@ export type SignInCause =
   /** The app took the address or name and showed neither a password nor a code field. */
   | ({ readonly kind: 'no_secret_step' } & MissedScripts)
   | { readonly kind: 'mail_not_used' }
+  /** No form that asks for a mail was sent, so the app's mail has nothing to say. */
+  | ({ readonly kind: 'mail_not_requested' } & MissedScripts)
   /** None of the above: the message says all there is. */
   | { readonly kind: 'unexplained' }
 

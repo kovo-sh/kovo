@@ -61,6 +61,8 @@ async function read(mail: LabMail, hint: string | null) {
   return awaitMailedSecret({
     mail: signIn,
     email: TO,
+    account: 'ada',
+    notRequested: () => null,
     sinceId: 0,
     isLabOrigin: origin => origin === ORIGIN,
     timeoutMs: 0,

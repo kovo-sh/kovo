@@ -38,8 +38,8 @@ export const NO_LAB_MAIL =
   'sign in anywhere else.'
 
 /** The app took the link or code of the newest message and still asks who is there. */
-export const refusedMailMessage = (email: string, secret: MailedSecret['kind']): string =>
-  `Kovo ${secret === 'link' ? 'opened the link' : 'typed the code'} of the newest message the app sent to ${email}, but the ` +
+export const refusedMailMessage = (account: string, secret: MailedSecret['kind']): string =>
+  `Kovo ${secret === 'link' ? 'opened the link' : 'typed the code'} of the newest message the app sent to ${account}, but the ` +
   'app did not sign the account in: its log says why, or the message holds another one, which the `hint` of this account ' +
   'in `signIn.mail` of .kovo/lab.json names.'
 
@@ -163,13 +163,17 @@ const normalized = (address: string): string => address.trim().toLowerCase()
 export async function awaitMailedSecret(input: {
   readonly mail: SignInMail
   readonly email: string
+  /** What the account is called: its address is hidden wherever Kovo shows a message. */
+  readonly account: string
+  /** Why the app was never asked for a message, or null. */
+  readonly notRequested: () => PersonaAuthError | null
   readonly sinceId: number
   readonly isLabOrigin: (origin: string) => boolean
   readonly timeoutMs: number
   readonly timers: SignInTimers
   readonly assertLive: () => void
 }): Promise<MailedSecret> {
-  const { mail, email, timers, timeoutMs } = input
+  const { mail, email, account, timers, timeoutMs } = input
   const { mailPollMs } = SIGN_IN_STEP_BUDGET
   for (let waitedMs = 0; ; waitedMs += mailPollMs) {
     input.assertLive()
@@ -182,13 +186,15 @@ export async function awaitMailedSecret(input: {
       refusal ??= read.reason
     }
     if (waitedMs >= timeoutMs) {
+      const unasked = came.length === 0 ? input.notRequested() : null
+      if (unasked !== null) throw unasked
       const elsewhere = came.length === 0 ? '' : ` (it did send ${came.length} to another address)`
       throw new PersonaAuthError(
         'AUTH_FAILED',
         refusal === null
-          ? `The app sent no message to ${email} after Kovo asked its sign-in page for one${elsewhere}. A message from ` +
+          ? `The app sent no message to ${account} after Kovo asked its sign-in page for one${elsewhere}. A message from ` +
               'before that never counts.'
-          : `Kovo cannot sign in with the newest message the app sent to ${email}: ${refusal}.`,
+          : `Kovo cannot sign in with the newest message the app sent to ${account}: ${refusal}.`,
       )
     }
     await new Promise<void>(resolve => void timers.schedule(mailPollMs, resolve, 'ref'))
