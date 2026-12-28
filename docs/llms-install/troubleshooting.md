@@ -188,6 +188,22 @@ Kovo starts it as a background process. Scans work the same way, but after a res
 `kovo` command. `~/.kovo/logs/setup.log` has the reason, in the line with `engine=background`. The `engine-process` row of
 `kovo doctor` describes the engine that is in use, also when that is another Docker on this computer.
 
+## Logging out of Linux
+
+On Linux the Kovo VM keeps running when the user logs out, so a long scan goes on. For that, Kovo turns on "lingering" for
+the user (`loginctl enable-linger`), and the VM runs as `kovo-vm.scope` under the user's own systemd. `kovo uninstall`
+turns lingering off again, but only if Kovo turned it on.
+
+When `data.runtimeNotice` says that Kovo stops if the user logs out, this computer refused that or has no systemd for the
+user. Everything else works: relay the sentence, and tell the user to stay logged in while a scan runs (locking the
+screen is fine). `~/.kovo/logs/setup.log` has the reason, in the line with `vm=background`. With `linger=denied`, an
+administrator can run `loginctl enable-linger <user>` once; the next `kovo setup --json` then moves the running VM, without a
+restart.
+
+Some computers allow the use of `/dev/kvm` only to the person who is logged in at the screen. A VM that runs keeps it
+after a logout. Starting the VM without such a login (over SSH, for example) is then about 12 times slower and can fail;
+the message says so.
+
 ## After a restart
 
 After a restart, Kovo's sandbox engine, server and the app's lab are stopped even though earlier steps are done.

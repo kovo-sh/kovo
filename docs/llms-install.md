@@ -147,8 +147,8 @@ case not listed here.
   line yourself, and never ask for the admin or root password. Wait until the user says it is done, then run
   `kovo setup --json`. If the text also offers the `kvm` group route, the user picks one; details: "The one-time sandbox script (Linux)" in
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
-- **Reused sandbox.** If `data.runtimeNotice` is set (an earlier macOS install left its VM in `~/.colima`), tell the
-  user that sentence.
+- **Sandbox notice.** If `data.runtimeNotice` is set (an earlier macOS install left its VM in `~/.colima`, or Kovo stops
+  when the user logs out of Linux), tell the user that sentence.
 
 **What the user will see:** at most one admin dialog (Windows only), one browser sign-in page, and maybe a restart
 prompt. On Linux without KVM access, maybe one admin command to run. Nothing else asks them for input.

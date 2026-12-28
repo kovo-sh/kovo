@@ -80,9 +80,9 @@ export const labBootEntry = ({ service, port }, ctx) =>
  *   `hostPorts`: the lab's published ports forwarded from host 127.0.0.1 (Kovo VM; none on a native engine). `source`: only a
  *   boot that ran to its end has one
  * @typedef {Exclude<import('./setup-recovery.mjs').InstallResult, { kind: 'ready' }>
- *   | { kind: 'ready', engine: string, restarted: boolean } | JobError} RuntimeJobResult the install result without the ready
+ *   | { kind: 'ready', engine: string, restarted: boolean, notice?: string } | JobError} RuntimeJobResult the install result without the ready
  *   runtime's argv functions (the job record is JSON). `restarted`: the engine started again under Kovo and its lab, which
- *   still have to come back
+ *   still have to come back. `notice`: a sentence about the sandbox that the user has to know
  * @typedef {StartResult | LabJobResult | RuntimeJobResult} JobResult every result a job stores. Each reader below switches over
  *   its job's part of it and ends in `assertNever`, so a kind only the writer knows does not compile (`tsconfig.json`)
  * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine,
@@ -287,7 +287,10 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       }
       const host = { ...ctx, onRuntimeNotice, sandboxUse: () => deps.sandboxUse(ctx, home) }
       const result = await deps.runtime(host, false).install()
-      return result.kind === 'ready' ? { kind: 'ready', engine: result.engine, restarted } : result
+      if (result.kind !== 'ready') return result
+      // The Kovo VM says when it ends with the login.
+      const notice = 'session' in result && result.session.kind === 'ends_at_logout' ? { notice: result.session.notice } : {}
+      return { kind: 'ready', engine: result.engine, restarted, ...notice }
     }
     case 'start': {
       onProgress({ label: 'starting the sandbox engine', step: 1, total: 3 })

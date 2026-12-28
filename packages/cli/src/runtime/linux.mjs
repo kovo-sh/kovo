@@ -12,7 +12,8 @@ import {
   BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, installBuildx, managedDocker, PINS,
 } from './linux-clients.mjs'
 import {
-  engineEnv, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid, restartEngine, startEngine, waitForEngine,
+  endLinger, engineEnv, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid, restartEngine, startEngine,
+  waitForEngine,
 } from './linux-engine.mjs'
 import {
   exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
@@ -30,7 +31,7 @@ import {
 export {
   BUILDX_VERSION, clientsInstalled, COMPOSE_VERSION, DOCKER_VERSION, installClients, kovoClientsReady, PINS,
 } from './linux-clients.mjs'
-export { engineProcess, systemdUnit } from './linux-engine.mjs'
+export { endLinger, engineProcess, systemdUnit } from './linux-engine.mjs'
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
 export { apparmorProfile } from './linux-root-fixes.mjs'
 
@@ -652,7 +653,6 @@ async function removeWithoutRootlesskit(ctx, path) {
 export async function cleanup(ctx, { purge }) {
   const p = linuxPaths(ctx.homedir)
   const removed = []
-  const lingerUser = (await readOrNull(ctx, p.lingerMarker))?.trim()
   try {
     await endEngine(ctx, removed)
     await removeEngineData(ctx)
@@ -667,12 +667,7 @@ export async function cleanup(ctx, { purge }) {
     await ctx.fs.rm(p.root, { recursive: true, force: true })
     removed.push(p.root)
   }
-  if (lingerUser) {
-    const off = await run(ctx, 'loginctl', ['disable-linger', lingerUser])
-    if (off.code === 0) removed.push(`linger for ${lingerUser}`)
-    else ctx.log(`linux runtime: loginctl disable-linger failed: ${off.stderr.trim()}`)
-    await ctx.fs.rm(p.lingerMarker, { recursive: true, force: true })
-  }
+  removed.push(...(await endLinger(ctx)))
   const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none', packages: [] }
   const kvmGroup = purge ? await kvmGroupChange(ctx) : { kind: /** @type {const} */ ('none') }
   // Without purge a later purge still has to name what the admin changed.

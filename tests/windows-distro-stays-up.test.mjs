@@ -32,6 +32,9 @@ const ENGINE_RUNS = 'pid=$(cat "$ROOT/run/docker.pid" 2>/dev/null) && kill -0 "$
 
 const PROGRAMS = {
   apk: 'exit 0',
+  // Never this computer's own firewall (`lab-cannot-reach-host-vm.test.mjs` tests the rules).
+  ...{ iptables: 'exit 0', ip6tables: 'exit 0' },
+  ...{ 'iptables-restore': 'cat >/dev/null', 'ip6tables-restore': 'cat >/dev/null' },
   sleep: 'command -p sleep 0.05',
   pgrep: ENGINE_RUNS,
   // Containers do not come back by themselves: the fake engine has no restart policies.

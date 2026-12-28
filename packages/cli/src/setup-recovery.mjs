@@ -191,7 +191,7 @@ export async function connectModel(ctx, home, flags, deps) {
  *   | ReturnType<typeof import('./runtime/linux-vm-runtime.mjs').createVmRuntime>['install']>>} InstallResult every sandbox's
  * @typedef {Exclude<InstallResult, { kind: 'ready' }> | { kind: 'missing', plan: string }} RuntimeIssue why the sandbox does
  *   not run; `missing`: starting it found it not installed
- * @typedef {{ kind: 'ready', engine: string, reuse?: import('./runtime/macos.mjs').Reuse }} RuntimeReady
+ * @typedef {{ kind: 'ready', engine: string, reuse?: import('./runtime/macos.mjs').Reuse, notice?: string }} RuntimeReady
  */
 
 /**
@@ -222,11 +222,11 @@ export function emitRuntimeIssue(emit, state, step, result) {
  */
 export function runtimeOutcome(result) {
   switch (result.kind) {
-    case 'ready':
-      // A runtime that reused a sandbox from an earlier install says so (`details.notice`), never silently.
-      return completed(
-        'reuse' in result && result.reuse?.kind === 'reused' ? { engine: result.engine, notice: result.reuse.notice } : { engine: result.engine },
-      )
+    case 'ready': {
+      // A runtime that reused a sandbox from an earlier install, or ends at logout, says so (`details.notice`), never silently.
+      const notice = result.reuse?.kind === 'reused' ? result.reuse.notice : result.notice
+      return completed(notice === undefined ? { engine: result.engine } : { engine: result.engine, notice })
+    }
     case 'blocked':
       // With a root script the reason lists its changes and their undo: never cut short.
       if ('script' in result) {

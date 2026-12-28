@@ -2,10 +2,12 @@
 // pidfile), wait for it, and read its log. Effects go through the injected `ctx`.
 import { dirname, join } from 'node:path'
 import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
+import { labWallScript, walledDockerd } from './lab-wall.mjs'
 import { managedDocker } from './linux-clients.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import {
-  commandPath, exists, isKovoEngine, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run, runtimeDir, SERVICE_NAME, systemPath,
+  commandPath, exists, isKovoEngine, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run, runtimeDir, SERVICE_NAME, shQuote,
+  systemPath,
 } from './linux-host.mjs'
 import { firewallTool } from './linux-root-fixes.mjs'
 import { cgroupDriverArgs, waitForUserManager } from './linux-session.mjs'
@@ -83,12 +85,15 @@ export function systemdUnit(paths, dockerdArgs, env, extraDirs) {
   ].join('\n')
 }
 
+/** @typedef {'engine' | 'vm'} Kept what systemd is to keep running without a login: Kovo's rootless Docker, or its VM */
+
 /**
- * Say once in `~/.kovo/logs/setup.log` why Kovo's engine is no systemd user service (setup re-runs repeat the refusal).
- * @param {RuntimeCtx} ctx @param {'linger=denied' | 'user_manager=unreachable' | 'service=failed'} what @param {string} reason
+ * Say once in `~/.kovo/logs/setup.log` why systemd does not keep it running (setup re-runs repeat the refusal).
+ * @param {RuntimeCtx} ctx @param {Kept} kept
+ * @param {'linger=denied' | 'user_manager=unreachable' | 'service=failed' | 'scope=failed'} what @param {string} reason
  */
-async function logBackground(ctx, what, reason) {
-  const line = `step=runtime ${what} engine=background reason=${JSON.stringify(reason)}`
+export async function logBackground(ctx, kept, what, reason) {
+  const line = `step=runtime ${what} ${kept}=background reason=${JSON.stringify(reason)}`
   ctx.log(`linux runtime: ${line}`)
   const home = join(ctx.homedir, '.kovo')
   if ((await readOrNull(ctx, setupLogFile(home)))?.includes(`${line}\n`)) return
@@ -134,15 +139,16 @@ export async function engineStop(ctx) {
 
 /**
  * Lingering first, whether or not this session reaches a user manager: it gives a `su` / `sudo -u` / cron session the
- * user slice + `/run/user/<uid>` that rootless dockerd's systemd cgroup driver needs, and keeps dockerd past logout.
- * @returns {Promise<boolean>} lingering
+ * user slice + `/run/user/<uid>` that rootless dockerd's systemd cgroup driver needs, and keeps dockerd and the Kovo VM past
+ * logout.
+ * @param {RuntimeCtx} ctx @param {{ user: string, uid: string }} ident @param {Kept} kept @returns {Promise<boolean>} lingering
  */
-async function ensureLinger(ctx, ident) {
+async function ensureLinger(ctx, ident, kept) {
   const linger = await run(ctx, 'loginctl', ['show-user', ident.user, '--property=Linger', '--value'])
   if (linger.code === 0 && linger.stdout.trim() === 'yes') return true
   const enable = await run(ctx, 'loginctl', ['enable-linger', ident.user])
   if (enable.code !== 0) {
-    await logBackground(ctx, 'linger=denied', enable.stderr.trim() || `loginctl exited ${enable.code}`)
+    await logBackground(ctx, kept, 'linger=denied', enable.stderr.trim() || `loginctl exited ${enable.code}`)
     return false
   }
   // Uninstall disables lingering again only when Kovo turned it on.
@@ -153,12 +159,29 @@ async function ensureLinger(ctx, ident) {
   return true
 }
 
-/** systemd --user only when the user lingers (else dockerd would die at logout) AND this session reaches it. */
-async function useSystemd(ctx, ident) {
-  if (!(await ensureLinger(ctx, ident))) return false
+/**
+ * Turn lingering off again, only when Kovo turned it on (uninstall).
+ * @param {RuntimeCtx} ctx @returns {Promise<string[]>} what this undid
+ */
+export async function endLinger(ctx) {
+  const { lingerMarker } = linuxPaths(ctx.homedir)
+  const user = (await readOrNull(ctx, lingerMarker))?.trim()
+  if (!user) return []
+  const off = await run(ctx, 'loginctl', ['disable-linger', user])
+  if (off.code !== 0) ctx.log(`linux runtime: loginctl disable-linger failed: ${off.stderr.trim()}`)
+  await ctx.fs.rm(lingerMarker, { recursive: true, force: true })
+  return off.code === 0 ? [`linger for ${user}`] : []
+}
+
+/**
+ * systemd --user only when the user lingers (else it would end what it runs at logout) AND this session reaches it.
+ * @param {RuntimeCtx} ctx @param {{ user: string, uid: string }} ident @param {Kept} kept
+ */
+export async function useSystemd(ctx, ident, kept) {
+  if (!(await ensureLinger(ctx, ident, kept))) return false
   const manager = await run(ctx, 'systemctl', ['--user', 'show-environment'])
   if (manager.code === 0) return true
-  await logBackground(ctx, 'user_manager=unreachable', manager.stderr.trim() || `systemctl exited ${manager.code}`)
+  await logBackground(ctx, kept, 'user_manager=unreachable', manager.stderr.trim() || `systemctl exited ${manager.code}`)
   return false
 }
 
@@ -172,11 +195,12 @@ async function writeUnit(ctx, launch) {
 /** systemctl only says that the service failed; its journal has the engine's own error. */
 async function logServiceFailed(ctx, start) {
   const said = start.stderr.trim() || `systemctl exited ${start.code}`
-  await logBackground(ctx, 'service=failed', `${said}\n${await engineLogTail(ctx, 'systemd')}`.trim())
+  await logBackground(ctx, 'engine', 'service=failed', `${said}\n${await engineLogTail(ctx, 'systemd')}`.trim())
 }
 
 /**
- * dockerd args (either way it is started) + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}). The data
+ * dockerd args (either way it is started) + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}, and
+ * {@link writeWalledDockerd}). The data
  * folder is made first: dockerd follows the symlinks of its data root only when the folder is there, and with a symlink in
  * that path no container starts.
  */
@@ -187,7 +211,19 @@ async function dockerdLaunch(ctx, ident) {
   const args = ['--data-root', realPath(dataRoot), ...dns.args]
   if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
   args.push(...(await cgroupDriverArgs(ctx, ident.uid, await runtimeDir(ctx, ident.uid))))
-  return { args, env: dns.env }
+  return { args, env: { ...dns.env, DOCKERD: await writeWalledDockerd(ctx) } }
+}
+
+/** The program dockerd-rootless.sh starts instead of dockerd (`$DOCKERD`), at every start of the engine. @returns {Promise<string>} */
+async function writeWalledDockerd(ctx) {
+  const { bin } = linuxPaths(ctx.homedir)
+  const [wall, start] = [join(bin, 'kovo-lab-wall'), join(bin, 'kovo-dockerd')]
+  await ctx.fs.mkdir(bin, { recursive: true })
+  for (const [path, text] of [[wall, labWallScript('machine')], [start, walledDockerd(shQuote(wall), shQuote(join(bin, 'dockerd')))]]) {
+    await ctx.fs.writeFile(path, text, { mode: 0o755 })
+    await ctx.fs.chmod(path, 0o755)
+  }
+  return start
 }
 
 /**
@@ -207,7 +243,7 @@ export async function hasLinkedDataRoot(ctx, engine) {
 export async function startEngine(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
   // Lingering first: it can bring up the user manager the cgroup driver depends on.
-  const systemd = await useSystemd(ctx, ident)
+  const systemd = await useSystemd(ctx, ident, 'engine')
   const launch = await dockerdLaunch(ctx, ident)
   if (systemd) {
     await ctx.fs.mkdir(join(ctx.homedir, '.config', 'systemd', 'user'), { recursive: true })
