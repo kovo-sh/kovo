@@ -100,6 +100,13 @@ export async function runtimeDir(ctx, uid) {
   return (await exists(ctx, systemDir)) ? systemDir : linuxPaths(ctx.homedir).xdgFallback
 }
 
+/** The distro's own `ID`, then the `ID_LIKE` families it names, closest first; empty without an os-release file. */
+export async function distroIds(ctx) {
+  const text = (await readOrNull(ctx, '/etc/os-release')) ?? (await readOrNull(ctx, '/usr/lib/os-release')) ?? ''
+  const value = key => new RegExp(`^${key}=(["']?)(.*)\\1\\s*$`, 'm').exec(text)?.[2] ?? ''
+  return `${value('ID')} ${value('ID_LIKE')}`.split(/\s+/).filter(Boolean)
+}
+
 export async function linuxArch(ctx) {
   const res = await run(ctx, 'uname', ['-m'])
   return ARCH_ALIASES[res.stdout.trim()] ?? null
