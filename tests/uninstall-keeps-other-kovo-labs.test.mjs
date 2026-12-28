@@ -1,6 +1,6 @@
 // A plain `kovo uninstall` in a Docker that only another Kovo uses leaves that Kovo's labs alone, and the only Kovo still
-// removes its own labs and keeps its data volume. When both use it, only the labs this one has a record of go. The real CLI over a temp home and an in-memory Docker that, like the
-// real one, removes whatever it is told to.
+// removes its own labs and keeps its data volume. When both use it, only the labs this one has a record of go. The real
+// CLI over a temp home and an in-memory Docker that, like the real one, removes whatever it is told to.
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -275,7 +275,9 @@ for (const [how, other] of Object.entries(BESIDE)) {
     assert.deepEqual(namesOf(engine.state, LAB), [])
     assert.deepEqual(namesOf(engine.state, OTHER_LAB), theirs)
     assert.ok(engine.state.container.some(c => c.name === other.name))
-    const note = `Another Kovo, from ${OTHER}, uses this Docker too, so the labs that this Kovo has no record of were left alone: ${OTHER_LAB}.`
+    const note =
+      `Another Kovo, from ${OTHER}, uses this Docker too, so the labs that this Kovo has no record of ` +
+      `were left alone: ${OTHER_LAB}.`
     assert.ok(answer.data.message.includes(note), answer.data.message)
     const { result } = answer.data.steps.find(s => s.step === 'stop_labs')
     assert.deepEqual(result, { kind: 'done', detail: `Removed 1 lab(s). ${note}` })

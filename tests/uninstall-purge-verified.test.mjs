@@ -173,7 +173,8 @@ function fakeDocker({
           ),
       )
     if (group === 'container' && verb === 'stop') {
-      for (const c of state.containers) if (args.slice(2).some(ref => same(c, ref))) c.running = false
+      for (const c of state.containers)
+        if (args.slice(2).some(ref => same(c, ref))) c.running = false
       return ok()
     }
     if (group === 'container' && verb === 'rm')
@@ -744,7 +745,10 @@ test("two Kovos in one Docker: a purge removes the recorded lab, and leaves and 
       ),
       answer.data.message,
     )
-    assert.match(answer.data.message, /Lab images that may be the other Kovo's stay[^.]*blog-89abcdef-job/)
+    assert.match(
+      answer.data.message,
+      /Lab images that may be the other Kovo's stay[^.]*blog-89abcdef-job/,
+    )
     assert.ok(!answer.remediation?.some(r => r.command.includes(OTHER_LAB)))
   }
 })
