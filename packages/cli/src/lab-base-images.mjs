@@ -39,7 +39,8 @@ import { printedCommand } from './user-command.mjs'
  *   `registries`: the registries they come from
  * @typedef {{ kind: 'staged', dir: string, override: string | null }
  *   | { kind: 'failed', fixBy: 'compose_file' | 'this_computer' | 'kovo', reason: string, logTail: string[] }} BaseImageStage
- *   `fixBy`: `compose_file` when a pull failed (`kovo`: of Kovo's own image), `this_computer` when an image that is there cannot be used; `override`: the `compose build` override
+ *   `fixBy`: `compose_file` when a pull failed (`kovo`: of Kovo's own image), `this_computer` when an image
+ *   that is there cannot be used; `override`: the `compose build` override
  *   (JSON, fed on stdin) naming each layout; null when nothing was pulled. `dir`: the layouts, removed after the builds
  * @typedef {{ kind: 'present', platform: string | null } | { kind: 'missing' } | { kind: 'unreadable', reason: string, logTail: string[] }}
  *   EngineImage what the engine has under a reference; `platform`: `os/arch[/variant]`, null when the image names none
