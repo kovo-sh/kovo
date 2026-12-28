@@ -114,7 +114,7 @@ function capsuleDir(t: TestContext): string {
 
 test('each rule is credited with exactly the coincidental links it removes', async t => {
   for (const id of ['decimal', 'foreign_key', 'serial_key', 'real_membership'])
-    assert.equal(reasonOf(settle(CASES[id])), 'db_row_diff_row_owner_unattested', id)
+    assert.equal(reasonOf(settle(CASES[id])), 'db_row_diff_actor_linked', id)
   const root = capsuleDir(t)
   const [json, glob, text, corpus] = await Promise.all([
     cli(t, ['--db-link-census', '--capsules', root, '--json']),
@@ -160,13 +160,15 @@ test('each rule is credited with exactly the coincidental links it removes', asy
   for (const r of [json, text])
     for (const captured of [CANARY, `= ${ACTOR.persona}`]) assert.ok(!r.stdout.includes(captured))
   assert.equal(of('unlinked').state, 'not_linked')
-  assert.equal(census.totals.linked, 5)
-  assert.equal(census.totals.linkedSchemaIncomplete, 1)
-  for (const r of census.rules) assert.equal(r.flips + r.stillLinked, 5, r.rule)
+  // Every census also counts the parity corpus's own brackets: the rest are the cases above.
+  const pinned = JSON.parse(corpus.stdout) as Census
+  const beyond = (k: string): number => Number(census.totals[k]) - Number(pinned.totals[k])
+  assert.equal(beyond('linked'), 5)
+  assert.equal(beyond('linkedSchemaIncomplete'), 1)
+  for (const r of census.rules) assert.equal(r.flips + r.stillLinked, census.totals.linked, r.rule)
 
   assert.deepEqual((JSON.parse(glob.stdout) as Census).brackets, census.brackets)
   assert.ok(text.stdout.includes('  outbound records.id = 3 -> users[3]'), text.stdout)
-  const pinned = JSON.parse(corpus.stdout) as Census
   assert.ok(pinned.brackets.length > 0, 'the parity corpus records DB brackets')
 })
 

@@ -207,7 +207,7 @@ function deltaOf(pre: HostDbRowSnapshotFact, post: HostDbRowSnapshotFact) {
   return capture.rows.map(r => `${r.mutation} ${r.table}:${r.pk}`)
 }
 
-const MOVED = 'db_row_diff_grant_frontier_moved'
+const MOVED = { kind: 'moved' }
 
 describe('a deleted target keeps its surviving frontier (H2-5), and the delta covers it (H2-8)', () => {
   it('delete alone: the parent and the sibling survive, the frame is stable, one row is deleted', async () => {
@@ -217,10 +217,10 @@ describe('a deleted target keeps its surviving frontier (H2-5), and the delta co
     for (const key of ['projects:7', 'tasks:2', 'comments:50'])
       assert.ok(linkKeys(post).includes(key), key)
     assert.deepEqual(rowsOf(post, 'links'), rowsOf(pre, 'links'))
-    assert.equal(frameOf(pre, post), null)
+    assert.deepEqual(frameOf(pre, post), { kind: 'stable' })
     assert.deepEqual(deltaOf(pre, post), ['deleted tasks:1'])
     // The same read without the earlier observation walks nothing around the gone row.
-    assert.equal(frameOf(pre, unhinted), MOVED)
+    assert.deepEqual(frameOf(pre, unhinted), MOVED)
   })
 
   it('delete plus an inserted child comment: both rows are in the delta, and the comment moves the frame', async () => {
@@ -231,14 +231,14 @@ describe('a deleted target keeps its surviving frontier (H2-5), and the delta co
     assert.ok(linkKeys(post).includes('comments:51'))
     assert.deepEqual(deltaOf(pre, post), ['inserted comments:51', 'deleted tasks:1'])
     assert.deepEqual(changedTablesOf(pre, post), ['comments', 'tasks'])
-    assert.equal(frameOf(pre, post), MOVED)
+    assert.deepEqual(frameOf(pre, post), MOVED)
   })
 
   it('clean twin: a parent changed with the delete moves the frame', async () => {
     const { pre, post } = await aroundWrite(
       "DELETE FROM tasks WHERE id = 1; UPDATE projects SET title = 'x' WHERE id = 7;",
     )
-    assert.equal(frameOf(pre, post), MOVED)
+    assert.deepEqual(frameOf(pre, post), MOVED)
     assert.deepEqual(deltaOf(pre, post), ['updated projects:7', 'deleted tasks:1'])
   })
 
@@ -247,7 +247,7 @@ describe('a deleted target keeps its surviving frontier (H2-5), and the delta co
       'DELETE FROM tasks WHERE id = 1; DELETE FROM projects WHERE id = 7;',
     )
     assert.ok(!linkKeys(post).includes('projects:7'))
-    assert.equal(frameOf(pre, post), MOVED)
+    assert.deepEqual(frameOf(pre, post), MOVED)
     // Its other children may still stand unread, so none is reported deleted.
     assert.deepEqual(deltaOf(pre, post), { kind: 'refused', reason: 'frontier_moved' })
   })
@@ -257,7 +257,7 @@ describe('a deleted target keeps its surviving frontier (H2-5), and the delta co
       'DELETE FROM tasks WHERE id = 1;',
       "INSERT INTO comments VALUES (49, 7, 1, 'on the task');",
     )
-    assert.equal(frameOf(pre, post), MOVED)
+    assert.deepEqual(frameOf(pre, post), MOVED)
     assert.deepEqual(deltaOf(pre, post), ['deleted comments:49', 'deleted tasks:1'])
   })
 

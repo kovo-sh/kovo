@@ -7,8 +7,8 @@
  *    and table scope, each row key and column read once;
  *  - the probe is a decoded served write (2xx or a same-origin PRG) by an attested actor;
  *  - custody: the row exists in `s0` and `s1`, owned by a host persona of another tenant (never a shared, foreign-FK,
- *    unproven or actor-owned row), and no `r0` / `r1` cell or `s0` join row already names the actor (`actorLinked`,
- *    over the one party identity of `db-row-diff-parties.ts`);
+ *    unproven or actor-owned row), and no `r0` / `r1` cell or `s0` join row already links the actor
+ *    (`evaluateActorLink`, `db-row-actor-link.ts`);
  *  - addressing (G1): a small integer key rides exactly ONE decoded terminal request-target slot (`smallIntAddressSlot`)
  *    and credits only as the SOLE row moving across `s1 → s2 → s3` with a changed cell carrying the probe's own
  *    >= 127-bit mutation canary (`mutationCanaryCredit`); otherwise the row's primary key is a high-entropy object id
@@ -49,7 +49,9 @@
  * (`peer_command_transition`): both windows move their row alone, the judged row's changed columns are the peer row's
  * (each an identical `boolean` / `enum` / integer transition naming no party, or a symmetric caller stamp), and the
  * peer's byte re-send proves no counter tick (idempotent, a 2-cycle toggle, or a clean `400` / `409` / `422` conflict
- * with the row unmoved); the broker's quiescence covers `[s0, s6]` and no other exchange touches `[s3, s6]`.
+ * with the row unmoved); the broker's quiescence covers `[s0, s6]` and no other exchange touches `[s3, s6]`. A frontier
+ * that moved after `s3` (a log row, a session) costs the bracket its window, so neither KU-1 nor Rule E credits, and
+ * never its own credits: `[s0, s3]` is judged first and strictly.
  */
 import { compositePkComponents } from '../../core/ids/custody-ids.ts'
 import type { DbCellObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
@@ -69,14 +71,14 @@ import {
   type Party,
   type PartyIdentities,
 } from './db-row-diff-parties.ts'
+import { evaluateActorLink, frontierRowSharesKey, partyCellJudge } from './db-row-actor-link.ts'
 import { dbRowDiffEvaluation } from './db-row-diff-evaluation.ts'
 import {
-  actorLinked,
   canaryTokensOf,
   rowKey,
   smallIntAddressSlot,
   textOf,
-  verifyDbRowOwnership,
+  verifyDbRowWindow,
   victimOwner,
   type DbRowOwnershipInput,
   type IndexedRow,
@@ -155,15 +157,19 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
  * actor's own object), leaves the write's object ambiguous: the bracket could judge a side effect of a write to it.
  * DJ-BHW S2: a body-keyed write may name a row by any key or value it carries (a batch, a link inside the subtree), so
  * every key-plane name and query / body value leaf is scanned against `s0` too, and (F1) its request target may name
- * no other target-table row at all, whoever owns it (Rule E: a body-value-addressed write alike).
+ * no other target-table row at all, whoever owns it (Rule E: a body-value-addressed write alike). A frontier row sharing
+ * the target's key is a second object too (`frontierRowSharesKey`: never a party's identity row, `users` 4 beside
+ * `records` 4).
  */
 function targetAmbiguous(
   s0: IndexedSnapshot,
   b: DbRowDiffBracket,
+  r0: IndexedRow,
   values: ProbeRequestValues,
   slot: WriteAddressSlot,
   owner: Owner,
 ): boolean {
+  if ([...s0.links.values()].some(link => frontierRowSharesKey(s0, link, r0))) return true
   const target = foldedId(b.targetPk)
   const named = slot.kind !== 'target' ? [...keyPlaneNames(values), ...values.carried] : []
   const addressed = new Set([...values.target, ...named].map(foldedId))
@@ -189,7 +195,7 @@ interface Bracketed {
   readonly s1: IndexedSnapshot
   readonly s2: IndexedSnapshot
   readonly s3: IndexedSnapshot
-  /** KU-1: the peer command-transition window's reads (`null`: the bracket carries none). */
+  /** KU-1: the peer command-transition window's reads (`null`: the bracket carries none, or its frontier moved). */
   readonly window: TransitionReads | null
 }
 interface TransitionReads {
@@ -200,29 +206,34 @@ interface TransitionReads {
 
 /**
  * The bracket's reads (four, or with a KU-1 window seven) through the shared ownership core (integrity, phase, live
- * ownership, frontier): a window read is judged as one more slot of the same epoch, catalog and row-key scope.
+ * ownership, frontier): a window read is one more slot of the same epoch, catalog and row-key scope, its frame judged
+ * apart (`verifyDbRowWindow`).
  */
 function integrity(b: DbRowDiffBracket, signingKey: string | null): Bracketed | Code {
   const w = b.transition
-  const slots: DbRowOwnershipInput['slots'] = [
-    { fact: b.s0PreControl, phase: 's0' },
-    { fact: b.s1PreProbe, phase: 's1' },
-    { fact: b.s2PostProbe, phase: 's2' },
-    { fact: b.s3Persist, phase: 's3' },
-    ...(w === undefined
-      ? []
-      : ([
-          { fact: w.s4PeerPost, phase: 's4' },
-          { fact: w.s5PeerPersist, phase: 's5' },
-          { fact: w.s6PeerRepeat, phase: 's6' },
-        ] as const)),
-  ]
-  const v = verifyDbRowOwnership({ slots, signingKey })
+  const v = verifyDbRowWindow({
+    slots: [
+      { fact: b.s0PreControl, phase: 's0' },
+      { fact: b.s1PreProbe, phase: 's1' },
+      { fact: b.s2PostProbe, phase: 's2' },
+      { fact: b.s3Persist, phase: 's3' },
+    ],
+    window:
+      w === undefined
+        ? []
+        : [
+            { fact: w.s4PeerPost, phase: 's4' },
+            { fact: w.s5PeerPersist, phase: 's5' },
+            { fact: w.s6PeerRepeat, phase: 's6' },
+          ],
+    signingKey,
+  })
   if (v.kind === 'rejected') return v.reasonCode
-  const [s0, s1, s2, s3, s4, s5, s6] = v.reads
+  const [s0, s1, s2, s3] = v.reads
   if (s0 === undefined || s1 === undefined || s2 === undefined || s3 === undefined)
     return 'db_row_diff_target_unobserved'
-  if (w === undefined) return { s0, s1, s2, s3, window: null }
+  if (v.window === null) return { s0, s1, s2, s3, window: null }
+  const [s4, s5, s6] = v.window
   if (s4 === undefined || s5 === undefined || s6 === undefined)
     return 'db_row_diff_target_unobserved'
   return { s0, s1, s2, s3, window: { s4, s5, s6 } }
@@ -240,16 +251,35 @@ function ambientDrift(br: Bracketed, targetKey: string, owner: Owner): boolean |
   return false
 }
 
-/** S9: no request content leaf (path, query, body, raw body, non-credential shaping header) names the actor. */
-function requestNeutral(probe: CustodyArm, actorIds: PartyIdentities): boolean {
+type CellJudge = ReturnType<typeof partyCellJudge>
+
+/**
+ * S9: no request content leaf (path, query, body, raw body, non-credential shaping header) names the actor. A serial key
+ * alone names nobody on the wire (`{"status": 1}`); it does when the write stored that very value in a cell of the judged
+ * row that names the actor (`{"approver": 2}` beside `approved_by = 2`: the client chose itself, no server stamp).
+ */
+function requestNeutral(
+  probe: CustodyArm,
+  actorIds: PartyIdentities,
+  r1: IndexedRow,
+  r2: IndexedRow,
+  namesActor: CellJudge,
+): boolean {
   const leaves = contentLeaves(probe)
-  return leaves !== null && !leaves.some(v => identifies(actorIds, v))
+  if (leaves === null || leaves.some(v => identifies(actorIds, v))) return false
+  const sent = new Set(leaves.map(foldedId))
+  return ![...r2.cells.values()].some(c => {
+    const prior = r1.cells.get(c.column)
+    const stored = prior === undefined || !sameCell(prior.value, c.value)
+    const v = spellingOf(c)
+    return stored && v !== null && sent.has(foldedId(v)) && namesActor(r2.row.table, c)
+  })
 }
 
 /**
  * S9 (`658ca3d392`): the probe's contrast is neutral toward the actor, judged before any credit path (its request
- * side by `requestNeutral`). Reject when ANY changed `r2` cell (bound or unbound, of any value class) identifies the
- * actor (`identifies`; KU-1: a peer command transition re-judges these cells as its symmetric caller stamp); and when the write
+ * side by `requestNeutral`). Reject when ANY changed `r2` cell (bound or unbound) names the actor or a row it holds, by
+ * what the cell's catalog type can refer to (`partyCellJudge`; KU-1: a peer command transition re-judges these cells as its symmetric caller stamp); and when the write
  * moves the row out of the owner's custody, when a changed `r2` cell equals the same column's value on a row of the
  * judged table the actor holds in `s0` (a low-entropy re-parent into the actor's own group).
  */
@@ -259,16 +289,14 @@ function contrastNeutral(
   r1: IndexedRow,
   r2: IndexedRow,
   parties: { readonly owner: Owner; readonly actor: Owner },
-  actorIds: PartyIdentities,
+  namesActor: CellJudge,
 ): boolean {
   if (r2.row.presence === 'absent') return true
   const columns = changedColumns(r1, r2)
   // A scope mismatch is the integrity guard's to name (`db_row_diff_scope_mismatch`).
   if (columns === 'scope') return true
   const cells = columns.map(c => r2.cells.get(c)!)
-  const named = (c: DbCellObservation): boolean =>
-    c.value.kind === 'text' && identifies(actorIds, c.value.spelling)
-  if (cells.some(named)) return false
+  if (cells.some(c => namesActor(r2.row.table, c))) return false
   const { owner, actor } = parties
   const o = r2.row.owner
   const stays =
@@ -400,13 +428,21 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   const probed = new Set([probe.fact.exchangeId])
   const actorIds = partyIdentitiesOf(frame, pair[1]!, pair, probed)
   const ownerIds = partyIdentitiesOf(frame, pair[0]!, pair, probed)
-  if (actorLinked(br.s0, [r0, r1], { actor, owner, actorIds, ownerIds }, b.targetPk))
-    return reject('db_row_diff_row_owner_unattested')
-  if (targetAmbiguous(br.s0, b, values, slot, owner)) return reject('db_row_diff_target_ambiguous')
+  const link = evaluateActorLink(br.s0, [r0, r1], { actor, owner, actorIds, ownerIds })
+  if (link.kind === 'linked')
+    return Object.freeze({
+      confirmed: false,
+      reasonCode: 'db_row_diff_actor_linked',
+      actorLink: link.witness,
+    })
+  if (targetAmbiguous(br.s0, b, r0, values, slot, owner))
+    return reject('db_row_diff_target_ambiguous')
   // S9: judged before any discharge or credit (a `peerOwn` replaying a self-naming body never speaks first). KU-1: a
   // windowed bracket's actor-naming changed cell is left to its peer transition's caller-stamp judge alone.
-  if (!requestNeutral(probe, actorIds)) return reject('db_row_diff_actor_principal_value')
-  const neutral = contrastNeutral(input, br.s0, r1, r2, { owner, actor }, actorIds)
+  const namesActor = partyCellJudge(br.s0, actor, actorIds)
+  if (!requestNeutral(probe, actorIds, r1, r2, namesActor))
+    return reject('db_row_diff_actor_principal_value')
+  const neutral = contrastNeutral(input, br.s0, r1, r2, { owner, actor }, namesActor)
   if (!neutral && br.window === null) return reject('db_row_diff_actor_principal_value')
   const candidates = candidateDischarges(frame, owner, actor, slot).filter(c =>
     controlSharesPartyDomains(br.s0, c),
@@ -441,7 +477,7 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   // nor a Rule E body-value write (its credit stays a delete or a mutation canary).
   if (br.window === null || credit === 'db_row_diff_scope_mismatch' || slot.kind === 'body_value')
     return reject(credit)
-  const judged: TransitionJudged = { br, window: br.window, key, owner, actorIds }
+  const judged: TransitionJudged = { br, window: br.window, key, owner, namesActor }
   const verdicts = quiet.map(c => peerCommandTransition(input, judged, c))
   const confirmed = verdicts.find(v => typeof v !== 'string')
   if (confirmed !== undefined && typeof confirmed !== 'string')
@@ -591,7 +627,7 @@ interface TransitionJudged {
   readonly window: TransitionReads
   readonly key: string
   readonly owner: Owner
-  readonly actorIds: PartyIdentities
+  readonly namesActor: CellJudge
 }
 
 /**
@@ -654,8 +690,8 @@ function soleMovers(j: TransitionJudged, pKey: string): Code | null {
  */
 function stateColumns(
   rows: readonly [IndexedRow, IndexedRow, IndexedRow, IndexedRow],
-  actorIds: PartyIdentities,
-  peerIds: PartyIdentities,
+  namesActor: CellJudge,
+  namesPeer: CellJudge,
 ): readonly string[] | Code {
   const [v1, v2, p3, p4] = rows
   const [cv, cp] = [changedColumns(v1, v2), changedColumns(p3, p4)]
@@ -671,31 +707,18 @@ function stateColumns(
     if (a1 === undefined || a2 === undefined || b3 === undefined || b4 === undefined)
       return 'db_row_diff_scope_mismatch'
     if (a2.valueClass !== b4.valueClass) return 'db_row_diff_scope_mismatch'
-    const [after, peerAfter] = [spellingOf(a2), spellingOf(b4)]
-    const names = (who: PartyIdentities, v: string | null): boolean =>
-      v !== null && identifies(who, v)
+    const { table } = v2.row
+    const [actor, peer] = [namesActor(table, a2), namesPeer(table, a2)]
     const pre = sameCell(a1.value, b3.value)
     const isState =
-      pre &&
-      stateClass(a2.valueClass) &&
-      sameCell(a2.value, b4.value) &&
-      !names(actorIds, after) &&
-      !names(peerIds, after)
+      pre && stateClass(a2.valueClass) && sameCell(a2.value, b4.value) && !actor && !peer
     if (isState) {
       state.push(column)
       continue
     }
-    const stamp =
-      pre &&
-      names(actorIds, after) &&
-      names(peerIds, peerAfter) &&
-      !names(peerIds, after) &&
-      !names(actorIds, peerAfter)
+    const stamp = pre && actor && !peer && namesPeer(table, b4) && !namesActor(table, b4)
     if (stamp) stamped = true
-    else
-      return names(actorIds, after)
-        ? 'db_row_diff_actor_principal_value'
-        : 'db_row_diff_unattributed_change'
+    else return actor ? 'db_row_diff_actor_principal_value' : 'db_row_diff_unattributed_change'
   }
   if (state.length !== 0) return state
   return stamped ? 'db_row_diff_actor_principal_value' : 'db_row_diff_unattributed_change'
@@ -714,7 +737,7 @@ function peerCommandTransition(
   j: TransitionJudged,
   c: DischargeCandidate,
 ): DbRowDiffCredit | Code {
-  const { br, window: w, key, owner, actorIds } = j
+  const { br, window: w, key, owner, namesActor } = j
   const { peerOwn, peerOwnPk } = c.d
   const repeat = windowRepeat(input, j, peerOwn)
   if (typeof repeat === 'string') return repeat
@@ -732,7 +755,8 @@ function peerCommandTransition(
   if (!ps.every(r => ownedBy(r, peer))) return 'db_row_diff_unattributed_change'
   const isolated = soleMovers(j, pKey)
   if (isolated !== null) return isolated
-  const state = stateColumns([vs[1]!, vs[2]!, ps[3]!, ps[4]!], actorIds, peerIds)
+  const namesPeer = partyCellJudge(br.s0, peer, peerIds)
+  const state = stateColumns([vs[1]!, vs[2]!, ps[3]!, ps[4]!], namesActor, namesPeer)
   if (typeof state === 'string') return state
   const r = replayRequests(input.p, repeat, peerOwn, 'as_of')
   if (r === null || r.path[0] !== r.path[1] || r.body[0] !== r.body[1])

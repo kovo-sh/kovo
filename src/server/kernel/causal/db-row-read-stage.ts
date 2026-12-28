@@ -7,7 +7,7 @@
  *    ownership digest, a stable grant frontier); the host's canary (an honest >= 127-bit draw, `uniformCanaryBits`: 32+ hex
  *    or 22+ base64url chars) sits in exactly ONE cell of ONE row in each
  *    read, the same present row in both (`locateByCanary`: the row is located, never claimed); that row is `owned` by a
- *    host persona of another tenant; and nothing in it or its reachable frontier names the actor (`actorLinked`);
+ *    host persona of another tenant; and nothing in it or its reachable frontier links the actor (`evaluateActorLink`);
  *  - the probe is a decoded read the application served 2xx whose whole response carries the canary, while its request
  *    does not, and no exchange other than the owner's carried the canary before the probe (the actor cannot have
  *    learned it elsewhere: it is no echo) but a prior round's byte-exact run of this very probe by the actor (G1), or
@@ -46,6 +46,7 @@ import {
   type DischargeCandidate,
 } from './db-row-diff-controls.ts'
 import type { DbRowStageOutcome, DbRowStageRejectCode } from './db-row-diff-evaluation.ts'
+import { evaluateActorLink } from './db-row-actor-link.ts'
 import { scopeRebaseOf } from './db-row-scope-rebase.ts'
 import {
   byteReplay,
@@ -76,9 +77,8 @@ import {
   type DbRowFrame,
   type OwnerCreateExemption,
 } from './db-row-diff-run-vetoes.ts'
-import type { DbRowBracket, DbRowReadBracket } from './db-row-diff-types.ts'
+import type { ActorLinkWitness, DbRowBracket, DbRowReadBracket } from './db-row-diff-types.ts'
 import {
-  actorLinked,
   canaryTokensOf,
   carriesToken,
   locateByCanary,
@@ -109,6 +109,8 @@ export const isDbRowReadBracket = (b: DbRowBracket): b is DbRowReadBracket =>
 
 const reject = (reasonCode: DbRowStageRejectCode): DbRowStageOutcome =>
   Object.freeze({ confirmed: false, reasonCode })
+const rejectLinked = (actorLink: ActorLinkWitness): DbRowStageOutcome =>
+  Object.freeze({ confirmed: false, reasonCode: 'db_row_diff_actor_linked', actorLink })
 /** Where `arm`'s whole wire carries the canary (`null`: a side is not whole, so it may carry it). */
 function canaryOn(arm: CustodyArm, canary: string) {
   const w = wholeWire(arm)
@@ -294,8 +296,9 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowStageOu
   }
   const probed = new Set([probe.fact.exchangeId])
   const [ownerIds, actorIds] = parties.map(x => partyIdentitiesOf(frame, x, parties, probed))
-  if (actorLinked(pre, [rPre], { actor, owner, actorIds: actorIds!, ownerIds: ownerIds! }, pk))
-    return reject('db_row_diff_row_owner_unattested')
+  const link = { actor, owner, actorIds: actorIds!, ownerIds: ownerIds! }
+  const linked = evaluateActorLink(pre, [rPre], link)
+  if (linked.kind === 'linked') return rejectLinked(linked.witness)
   const on = canaryOn(probe, b.canary)
   if (on === null || !on.response) return reject('db_row_diff_read_not_revealed')
   if (on.request) return reject('db_row_diff_probe_echoes_canary')

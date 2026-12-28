@@ -3,7 +3,9 @@
  * how many each schema-typing rule would unlink. Offline and read-only; it gives no verdict.
  *
  * The census restates `actorLinked` (`db-row-ownership.ts`) with switchable typing rules. With every rule off it must
- * agree with the kernel's own `actorLinked` on each bracket, else the run fails: a drifted restatement counts nothing.
+ * agree with the kernel's own `actorLinked` on each bracket recorded without a signed link catalog, else the run fails: a
+ * drifted restatement counts nothing. The kernel types a bracket that signs one itself, so there `linked` is what the
+ * untyped walk would say and `kernelLinked` what the kernel does.
  *  - `scalar`: a boolean, temporal or fractional-numeric cell names no row and no party;
  *  - `selfPk`: a row's own single-column engine-filled key never makes it point at a reached row (`inbound`), or names
  *    nothing at all (`everywhere`: `inbound` alone leaves the same pair of equal keys matching as a reached row's cell, an
@@ -29,6 +31,7 @@ import {
   mergeRunLedger,
   sealLedger,
 } from '../../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
+import { mayNameKey } from '../../src/server/kernel/causal/db-row-actor-link.ts'
 import {
   foldedId,
   holds,
@@ -41,7 +44,6 @@ import {
 import type { DbRowBracket } from '../../src/server/kernel/causal/db-row-diff-types.ts'
 import {
   actorLinked,
-  carriesToken,
   locateByCanary,
   rowKey,
   verifyDbRowOwnership,
@@ -208,7 +210,7 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
     return ref === undefined || schema.keyDomainOf(ref) === schema.keyDomainOf(table)
   }
   const carries = (c: TypedCell, key: RowId): boolean =>
-    speaksFor(c, key.table) && carriesToken(c.value, key.pk)
+    speaksFor(c, key.table) && mayNameKey(c.value, key.pk)
   const pointers = (r: IndexedRow): TypedCell[] =>
     read(r).filter(c => rules.selfPk === 'off' || !enginePk(c))
 
@@ -273,7 +275,6 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
     return (ta === undefined || speaksFor(b, ta)) && (tb === undefined || speaksFor(a, tb))
   }
   const bracketKeys = [...s0.rows.values()].flatMap(r => (holds(r.row, who.actor) ? [r.row] : []))
-  const highIds = { ...actorIds, lowEntropyKeys: new Set<string>() }
   const actorHits = (r: IndexedRow): OpenCollision[] => {
     // The actor's own row is a link as a whole: no typing rule on its cells changes that.
     if (holds(r.row, who.actor))
@@ -282,7 +283,7 @@ function linkCollisions(k: LinkCase, rules: LinkRules): OpenCollision[] {
     for (const c of read(r)) {
       const at = nameCell(c)
       const folded = foldedId(c.value)
-      if (identifies(highIds, c.value)) hits.push({ via: 'actor_identity', at, names: 'actor' })
+      if (identifies(actorIds, c.value)) hits.push({ via: 'actor_identity', at, names: 'actor' })
       if (domainHit(c.value)) hits.push({ via: 'actor_mail_domain', at, names: 'actor' })
       for (const key of bracketKeys)
         if (folded !== '' && foldedId(norm(key.pk)) === folded && speaksFor(c, key.table))
@@ -405,11 +406,13 @@ function censusBracket(source: string, req: DbLinkRequest) {
   const k = linkCaseOf(req)
   if (typeof k === 'string') return { ...shared, state: 'refused_before_link', by: k } as const
   const linked = linkCollisions(k, NO_RULES).length > 0
-  if (linked !== actorLinked(k.s0, k.pre, k.who, k.target.pk))
+  const kernelLinked = actorLinked(k.s0, k.pre, k.who, k.target.pk)
+  if (k.s0.fact.linkCatalog === undefined && linked !== kernelLinked)
     throw new Error(`the census disagrees with the kernel's actorLinked on ${source}`)
   return {
     ...shared,
     state: linked ? 'linked' : 'not_linked',
+    kernelLinked,
     target: nameRow(k.target),
     unattestedTables: [...k.schema.unattested],
     flipsUnder: linked
@@ -500,6 +503,7 @@ export function dbLinkCensus(paths: readonly string[]) {
       dbRowRead: count(b => b.kind === 'db_row_read'),
       unreadable: unreadable.length,
       kernelOwnerUnattested: count(b => b.kernelReject === 'db_row_diff_row_owner_unattested'),
+      kernelActorLinked: count(b => b.kernelReject === 'db_row_diff_actor_linked'),
       refusedBeforeLink,
       notLinked: count(b => b.state === 'not_linked'),
       linked,
@@ -521,6 +525,7 @@ export function renderCensus(c: ReturnType<typeof dbLinkCensus>): string {
     `DB brackets: ${t.brackets} (${t.dbRowDiff} db_row_diff, ${t.dbRowRead} db_row_read) in ${c.files} files; ` +
       `${t.unreadable} unreadable`,
     `Kernel rejects db_row_diff_row_owner_unattested: ${t.kernelOwnerUnattested}`,
+    `Kernel rejects db_row_diff_actor_linked: ${t.kernelActorLinked}`,
     `actorLinked: ${t.linked} linked (${t.linkedSchemaIncomplete} with tables whose FKs are unsigned), ${t.notLinked} not linked`,
     ...Object.entries(t.refusedBeforeLink)
       .sort(([a], [b]) => a.localeCompare(b))

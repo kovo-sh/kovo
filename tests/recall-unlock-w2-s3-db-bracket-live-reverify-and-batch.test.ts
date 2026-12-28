@@ -268,7 +268,11 @@ describe('W2-3 (b): every mid-bracket ownership-plane move still trips frameStab
       const capture = () => captureDbRowSnapshot(plant, TARGETS, CTX, signal(), graph)
       const s0 = await capture()
       const s1 = await capture()
-      assert.equal(frameStable([frameOf(s0), frameOf(s1)]), null, 'an unmoved bracket is stable')
+      assert.deepEqual(
+        frameStable([frameOf(s0), frameOf(s1)]),
+        { kind: 'stable' },
+        'an unmoved bracket is stable',
+      )
       write(file, c.sql)
       const s2 = await capture()
       const fresh = await resolveLiveRowOwnership(plant, PERSONAS, signal())
@@ -276,7 +280,8 @@ describe('W2-3 (b): every mid-bracket ownership-plane move still trips frameStab
       assert.equal(s2.ownershipDigest, fresh.ownershipDigest)
       if (c.digestMoves) assert.notEqual(s2.ownershipDigest, s0.ownershipDigest)
       const s2Frame = s2.capture.kind === 'complete' ? frameOf(s2) : null
-      if (s2Frame !== null) assert.notEqual(frameStable([frameOf(s0), frameOf(s1), s2Frame]), null)
+      if (s2Frame !== null)
+        assert.equal(frameStable([frameOf(s0), frameOf(s1), s2Frame]).kind, 'moved')
       assert.equal(calls.introspect, 1, 'only the reference re-resolution introspected')
     })
   }

@@ -296,6 +296,14 @@ export interface DbRowDiffStageInput {
 export type DbRowDiffStageOutcome =
   | { readonly confirmed: true; readonly credit: DbRowDiffCredit }
   | { readonly confirmed: false; readonly reasonCode: DbRowDiffRejectCode }
+  | DbRowActorLinkedReject
+
+/** The one reject a stage emits with its evidence: the cells that link the judged row to the actor. */
+export interface DbRowActorLinkedReject {
+  readonly confirmed: false
+  readonly reasonCode: 'db_row_diff_actor_linked'
+  readonly actorLink: ActorLinkWitness
+}
 
 /**
  * KU-3: the host's DB row-insert bracket around one credential-free create (`db-row-insert-stage.ts`). Seven host-signed

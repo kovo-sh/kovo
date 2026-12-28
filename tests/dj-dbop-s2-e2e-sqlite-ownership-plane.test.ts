@@ -10,7 +10,7 @@
  *   - TP-2: bob creates a note through a PRG form post (303, no readback, no binding) carrying a 136-bit slug canary;
  *     the host locates the fresh row DB-wide and brackets alice's read (`sPre` / `sPost` / peer own-row run); round 1
  *     confirms (G1: bob's one fresh canary-carrying create is no grant); round 2 re-runs the create (a new note) and is
- *     refused (`row_owner_unattested`: the identity harvest counts round 1's disclosed canary as the actor's own id);
+ *     refused (`actor_linked`: the identity harvest counts round 1's disclosed canary as the actor's own id);
  *   - TP-3: bob creates a doc over HTTP carrying his canary (high-entropy key); alice's blind write opens the write
  *     bracket whose live scope holds the located fresh row and round 1 confirms on the DB write plane; round 2 is still
  *     refused (open gap: the lab attests no custody for round 1's doc on the frontier, `priorCreateKeys` needs it);
@@ -525,7 +525,11 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     )
     assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
     assert.equal(r.out.confirmed, true, dump(r))
-    for (const v of ['db_row_diff_victim_wire_write', 'db_row_diff_row_owner_unattested'])
+    for (const v of [
+      'db_row_diff_victim_wire_write',
+      'db_row_diff_row_owner_unattested',
+      'db_row_diff_actor_linked',
+    ])
       assert.equal(r.counters.get(`coding_prove.db_row_read.vetoed.${v}`), undefined, dump(r))
   })
 
@@ -699,13 +703,13 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     const script = `await ${get('principal_a', '/api/feed')};\n ${PLANTED_READ}`
     const r = await prove(t, { mode: 'read', twin: 'public_flag', script, sql })
     // The actor's own feed read already names the row: the kernel refuses its custody before any discharge.
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_actor_linked')
   })
 
   it('CE-1c / CE-7: a pre-run share row grants the actor the note (grant frontier names the actor)', async t => {
     const sql = 'INSERT INTO share_links (note_id, grantee_id) VALUES (1, 101);'
     const r = await prove(t, { mode: 'read', twin: 'share_guard', script: PLANTED_READ, sql })
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_actor_linked')
   })
 
   it('CE-2 / CE-8: an actor holding an account in each tenant has no single live identity: never armed', async t => {
@@ -797,7 +801,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     const sql =
       "INSERT INTO projects (id, owner_id, partner) VALUES (9, 102, 'ops@tenant-a.test'); UPDATE notes SET project_id = 9 WHERE id = 1;"
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, sql })
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_actor_linked')
   })
 
   it('CE-12: a copy of the fresh canary in an activity feed row leaves the location ambiguous', async t => {
@@ -811,7 +815,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     const script = FRESH_READ.replace(PRE_PROBE, share)
     const r = await prove(t, { mode: 'read', twin: 'share_guard', script })
     // The share row on the note's grant frontier names the actor's live identity row: no custody premise.
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_actor_linked')
   })
 
   it('small-int write: a request naming the key twice (`/api/notes/1?ref=1`) never opens the write bracket', async t => {

@@ -134,7 +134,7 @@ describe('G3a family 1: a fresh-create read re-run in round 2 (TP-2 shape)', () 
     const disclosed = readProbe('1', slug(C3), '/api/records/1')
     assert.equal(
       rejectOf(settle(scenario({ disclosed, frontierCanary: C3 }))),
-      'db_row_diff_row_owner_unattested',
+      'db_row_diff_actor_linked',
     )
   })
 

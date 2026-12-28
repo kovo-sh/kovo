@@ -97,6 +97,7 @@
     "src/server/kernel/causal/count-dose.ts",
     "src/server/kernel/causal/credential-custody.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
+    "src/server/kernel/causal/db-row-actor-link.ts",
     "src/server/kernel/causal/db-row-create-binding.ts",
     "src/server/kernel/causal/db-row-diff-controls.ts",
     "src/server/kernel/causal/db-row-diff-evaluation.ts",
@@ -2148,6 +2149,17 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/causal/neg-control.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/db-row-actor-link.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/db-row-ownership.ts::re-export"
       ]
     },
     {

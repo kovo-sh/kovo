@@ -63,7 +63,6 @@ function hostPartyIdentities(
   const mailboxes = new Set([...names].flatMap(extractMailboxes))
   return {
     ids: [...names].filter(v => isValidBaselineObjectId(v)).map(foldedId),
-    lowEntropyKeys: new Set(),
     names,
     mailboxes,
     ownMailboxes: mailboxes,

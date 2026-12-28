@@ -173,7 +173,7 @@ describe('M3: the multi-hop frontier and the host-walked planted-row lineage', (
 
   test('CT-M3-SHARED-INTERMEDIATE: the actor’s own row under the judged row’s project links the actor', () => {
     const r = settle({ frontier: FRONTIER, extra: sibling(PROJECT_PK) })
-    assert.equal(rejectOf(r), 'db_row_diff_row_owner_unattested')
+    assert.equal(rejectOf(r), 'db_row_diff_actor_linked')
   })
 
   test('paired TP: the actor’s own row under its own project leaves the owner’s row unlinked', () => {
@@ -270,10 +270,7 @@ describe('M5 Round-2 UUID read: only the host sets round 1’s read of its own f
   })
 
   test('fail closed: planted rows with no wire create leave the disclosed draw an id issued to the actor', () => {
-    assert.equal(
-      rejectOf(settle(scenario({ wireCreates: false }))),
-      'db_row_diff_row_owner_unattested',
-    )
+    assert.equal(rejectOf(settle(scenario({ wireCreates: false }))), 'db_row_diff_actor_linked')
   })
 })
 

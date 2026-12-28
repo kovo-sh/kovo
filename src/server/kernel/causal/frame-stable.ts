@@ -18,7 +18,7 @@ import {
   type DbRowObservation,
   type HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
-import type { DbRowDiffRejectCode } from './db-row-diff-types.ts'
+import type { FrameVerdict } from './db-row-diff-types.ts'
 
 /** One read row indexed by column (`db-row-ownership.ts` `IndexedRow`). */
 export interface FrameRow {
@@ -49,25 +49,33 @@ export function frontierRowStable(a: FrameRow, b: FrameRow): boolean {
   })
 }
 
-/** `FrameStable(F(o))` over the bracket's reads (module doc): `null` when stable, else the first miss. */
-export function frameStable(reads: readonly FrameRead[]): DbRowDiffRejectCode | null {
+/** The `detail` of a `moved` frame whose reads name no one live ownership digest. */
+export const OWNERSHIP_DIGEST_MOVED = 'ownership_digest'
+
+const MOVED: FrameVerdict = Object.freeze({ kind: 'moved' })
+
+/**
+ * `FrameStable(F(o))` over any slice of a bracket's reads (module doc). A read that never walked the frontier is
+ * `unread`, never `moved`: it says nothing about the app's state, so no reader may take it for a grant that moved.
+ */
+export function frameStable(reads: readonly FrameRead[]): FrameVerdict {
   const [first, ...rest] = reads
-  if (first === undefined) return 'db_row_diff_target_unobserved'
+  if (first === undefined) return { kind: 'unread' }
   const digest = first.fact.ownershipDigest
   if (
     !reads.every(
       r => isOwnershipDigest(r.fact.ownershipDigest) && r.fact.ownershipDigest === digest,
     )
   )
-    return 'db_row_diff_ownership_digest_mismatch'
+    return { kind: 'moved', detail: OWNERSHIP_DIGEST_MOVED }
   if (!reads.every(r => r.fact.capture.kind === 'complete' && r.fact.capture.links !== undefined))
-    return 'db_row_diff_grant_frontier_moved'
+    return { kind: 'unread' }
   for (const s of rest) {
-    if (s.links.size !== first.links.size) return 'db_row_diff_grant_frontier_moved'
+    if (s.links.size !== first.links.size) return MOVED
     for (const [key, r] of first.links) {
       const o = s.links.get(key)
-      if (o === undefined || !frontierRowStable(r, o)) return 'db_row_diff_grant_frontier_moved'
+      if (o === undefined || !frontierRowStable(r, o)) return MOVED
     }
   }
-  return null
+  return { kind: 'stable' }
 }
