@@ -218,7 +218,10 @@ describe('a shared key the batch may have bound before the control refuses', () 
   test('the batch came first', () => rejects(judgeSteps([batch, ctrl])))
   test('the batch came first and neither arm echoes', () =>
     rejects(
-      judgeSteps([stepOf('batch', { ...BATCH, answer: {} }), stepOf('ctrl', { ...CTRL, answer: {} })]),
+      judgeSteps([
+        stepOf('batch', { ...BATCH, answer: {} }),
+        stepOf('ctrl', { ...CTRL, answer: {} }),
+      ]),
     ))
   test('the scan: only a control the host places first is live', () => {
     assert.equal(scan(entryOf(ctrl, 1), entryOf(batch, 2)), undefined)
@@ -238,7 +241,5 @@ describe('a shared key the batch may have bound before the control refuses', () 
   test('the batch came first under its own key: still live', () =>
     confirms(judgeSteps([stepOf('batch', { ...BATCH, ...FRESH }), ctrl])))
   test('an earlier third exchange carried the shared key', () =>
-    rejects(
-      judgeSteps([stepOf('earlier', { ...CTRL, action: 'delete' }), ctrl, batch]),
-    ))
+    rejects(judgeSteps([stepOf('earlier', { ...CTRL, action: 'delete' }), ctrl, batch])))
 })
