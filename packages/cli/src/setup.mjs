@@ -30,7 +30,9 @@ import { pickNamedApp } from './named-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
-import { chooseLinuxRuntime, ENGINE_RESTARTED, limitsBeforeLab, runtimeFlag, scanWorkerOutcome, withNote } from './setup-runtime.mjs'
+import {
+  chooseLinuxRuntime, ENGINE_RESTARTED, limitsBeforeLab, runtimeFlag, scanWorkerOutcome, stopSandboxBeforeReset, withNote,
+} from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { recoverSandbox } from './setup-sandbox-gone.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
@@ -209,7 +211,11 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const interactive = surface === 'terminal'
   const deadline = ctx.now() + JOB_WAIT_MS
   const dataOf = now => statusData(now, labReturn(home, now, ctx.now()))
+  /** What a reset did with the sandbox it forgets. */
+  let left = null
   if (flags.reset) {
+    left = await stopSandboxBeforeReset(ctx, flags, deps, home)
+    if (left !== null) ctx.err(`[kovo] ${left}`)
     reset(home, ctx.now())
     rmSync(pendingKeyFile(home), { force: true })
     deps.stopSignInListener(home)
@@ -241,7 +247,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   state = chosen.state
   // Read at each answer: what the sandbox says can make the note untrue.
   let { note } = chosen
-  let emit = (...answer) => withNote(recordEmit, note)(...answer)
+  let emit = (...answer) => withNote(withNote(recordEmit, left), note)(...answer)
   /** What a lab boot this call finished learned about its build hosts, for the final message. */
   let learned = ''
   /** What the check of a scan worker has to say although setup is ready. */

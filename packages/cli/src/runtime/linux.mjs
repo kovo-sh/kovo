@@ -154,9 +154,6 @@ const PODMAN_NOTE =
   'Podman is installed but Kovo cannot use it yet (it rejects Kovo\'s seccomp profile); Kovo installs rootless Docker side by side.'
 
 /**
- * @typedef {{ changes: { change: string, undo: string }[], adminLine: AdminLine }} RootScript what the root script changes, and
- *   who runs its line
- * @typedef {import('./linux-root-runner.mjs').AdminLine} AdminLine
  * @typedef {Ready
  *   | { kind: 'needs_compose' | 'needs_buildx', engine: Ready['engine'], endpoint: string | null, client: string }
  *   | { kind: 'stopped' }
@@ -208,8 +205,33 @@ async function probe(ctx) {
   return { kind: 'absent', podman }
 }
 
-/** Does a Docker answer that Kovo's stack can run in? Only looks: nothing is started or prepared. @param {RuntimeCtx} ctx */
-export const engineAnswers = async ctx => (await probe(ctx)).kind === 'ready'
+/**
+ * The Docker that answers now, for a stop of the Kovo in it. Only looks: nothing is started or prepared.
+ * @param {RuntimeCtx} ctx
+ * @returns {Promise<{ kind: 'none' } | { kind: 'answers', engine: Ready } | { kind: 'no_compose', engine: Ready }
+ *   | { kind: 'unknown', reason: string }>} `no_compose`: `engine` can run docker commands, and no compose ones; `unknown`: Kovo
+ *   could not look
+ */
+export async function engineThatAnswers(ctx) {
+  const found = await probe(ctx)
+  switch (found.kind) {
+    case 'ready':
+      return { kind: 'answers', engine: found }
+    case 'needs_buildx':
+    case 'needs_compose': {
+      const engine = ready(found.engine, found.endpoint, clientArgv(linuxPaths(ctx.homedir), found.client))
+      // Only a build needs buildx.
+      return { kind: found.kind === 'needs_buildx' ? 'answers' : 'no_compose', engine }
+    }
+    case 'stopped':
+    case 'absent':
+      return { kind: 'none' }
+    case 'blocked':
+      return { kind: 'unknown', reason: found.reason }
+    default:
+      return assertNever(found)
+  }
+}
 
 /** Are the programs the engine starts with there, and does the docker that asks it run? The install record alone can outlive them. */
 async function programsThere(ctx, p) {

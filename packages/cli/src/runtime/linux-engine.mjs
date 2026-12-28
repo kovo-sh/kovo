@@ -505,12 +505,18 @@ export async function stopService(ctx, how) {
   }
 }
 
-/** Stop whatever Kovo started its engine as; its service stays set up. */
-async function haltEngine(ctx) {
+/**
+ * Stop whatever Kovo started its engine as, and wait until it has ended; its service stays set up. Throws when it still runs.
+ * @param {RuntimeCtx} ctx @param {'stop' | 'disable'} how {@link stopService}
+ */
+export async function haltEngine(ctx, how) {
   const p = linuxPaths(ctx.homedir)
   if (await exists(ctx, p.unit)) {
-    const stop = await stopService(ctx, 'stop')
-    if (stop.kind === 'failed') throw new Error(`the service ${SERVICE_NAME} did not stop: ${stop.reason}`)
+    const stop = await stopService(ctx, how)
+    if (stop.kind === 'failed')
+      throw new Error(`the service ${SERVICE_NAME} ${stop.running ? 'is still running' : 'did not stop'}: ${stop.reason}`)
+    if (how === 'disable' && (await exists(ctx, p.unitLink)))
+      throw new Error(`the service ${SERVICE_NAME} has stopped, but systemd would start it again with this computer`)
   }
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   if (pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))
@@ -524,14 +530,14 @@ async function haltEngine(ctx) {
  *   engine answers in its place
  */
 export async function tryEngineOn(ctx, ident, dataRoot) {
-  await haltEngine(ctx)
+  await haltEngine(ctx, 'stop')
   try {
     const { mode, xdg } = await spawnBackground(ctx, ident, await dockerdLaunch(ctx, ident, dataRoot))
     const endpoint = `unix://${join(xdg, 'docker.sock')}`
     if (await waitForEngine(ctx, endpoint, mode)) return (await startedOneAnswers(ctx, endpoint, dataRoot)) ? 'answers' : 'silent'
     return (await engineEnded(ctx, mode)) ? 'ended' : 'silent'
   } finally {
-    await haltEngine(ctx)
+    await haltEngine(ctx, 'stop')
   }
 }
 

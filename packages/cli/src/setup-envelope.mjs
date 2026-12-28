@@ -8,7 +8,7 @@ import { slimSetupData } from './setup-slim.mjs'
 const SLIM_COMMANDS = Object.freeze(['setup', 'status'])
 
 /** Error hints that are themselves the exact command to run. */
-const COMMAND_HINTS = Object.freeze(['kovo setup --reset --json', 'kovo setup --json'])
+const COMMAND_HINTS = Object.freeze(['kovo setup --reset --json', 'kovo setup --json', 'kovo setup --runtime native --json'])
 
 /** The same one-line wire envelope is used by the package and the server CLI. */
 function emitOnboarding(

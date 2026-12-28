@@ -444,6 +444,24 @@ export function linuxEngine(state) {
   return state.runtime?.engine ?? 'native'
 }
 
+/**
+ * The Linux sandbox the state file names, for a reset that is about to delete that file.
+ * @param {string} kovoHome @param {number} nowMs
+ * @returns {{ kind: 'none' } | { kind: 'recorded', engine: 'vm' | 'native', installed: boolean } | { kind: 'unreadable' }}
+ *   `installed`: its install has finished
+ */
+export function recordedSandbox(kovoHome, nowMs) {
+  let state
+  try {
+    state = loadSetupState(kovoHome, nowMs)
+  } catch (error) {
+    if (error instanceof CliError) return { kind: 'unreadable' }
+    throw error
+  }
+  const installed = isPassed(state.steps.runtime)
+  return state.runtime === undefined && !installed ? { kind: 'none' } : { kind: 'recorded', engine: linuxEngine(state), installed }
+}
+
 /** The Linux engine recorded in `<kovoHome>/setup-state.json` (native Docker when there is no file yet). */
 export function selectedLinuxEngine(kovoHome) {
   // The clock only stamps a fresh in-memory state, which is never saved here.

@@ -3,7 +3,8 @@
 // advice and an app on a Windows drive also fit that computer.
 // Commands, /proc and Windows are fakes over temp homes: no WSL, Docker, systemd, browser or network.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import fs, {
   existsSync,
   mkdirSync,
@@ -24,12 +25,18 @@ import { repoTar } from '../packages/cli/src/lab-repo-copy.mjs'
 import { appDriveNote, runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { probeKvm } from '../packages/cli/src/runtime/linux-kvm.mjs'
 import { linuxPaths, SERVICE_NAME } from '../packages/cli/src/runtime/linux.mjs'
-import { insideWsl2, isWsl2, keepWslUp } from '../packages/cli/src/runtime/wsl-guest.mjs'
+import {
+  insideWsl2,
+  isWsl2,
+  keeperState,
+  keepWslUp,
+} from '../packages/cli/src/runtime/wsl-guest.mjs'
 import { setupDeps } from '../packages/cli/src/setup-deps.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { stackPaths } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -285,21 +292,52 @@ test('the keeper also starts from a systemd service or a background job, which h
   assert.equal(job.keeperCalls()[0].env.WSL_INTEROP, INTEROP)
 })
 
-test('the real keeper script leaves one process that Kovo finds, after the call that started it has ended', async t => {
+/** The real process list of this computer: `computer` makes its /proc a fake. */
+const realFs = { ...fsp }
+
+/** Start the real keeper script; `find` asks `ps` for the keeper among the processes that run `tail`, and for nothing else. */
+async function realKeeper(t) {
   const pc = computer(t)
   await keepWslUp({ ...pc.ctx, exec: pc.ctx.runner, fs: fsp, log: () => {} })
   execFileSync('sh', [pc.p.wslKeeper], { timeout: 10_000 })
-  // `ps`, because /proc is a fake here.
-  const find = () =>
-    execFileSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8' })
+  const find = () => {
+    const ps = spawnSync('ps', ['-C', 'tail', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' })
+    // It exits 1 without a word when nothing runs `tail`.
+    assert.ok(
+      ps.status === 0 || (ps.status === 1 && ps.stderr === ''),
+      String(ps.error ?? ps.stderr),
+    )
+    return ps.stdout
       .split('\n')
       .map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
       .filter(found => found?.[3] === `tail -f ${pc.p.wslKeeper}`)
+  }
   t.after(() => find().forEach(([, pid]) => process.kill(Number(pid))))
   for (let i = 0; i < 100 && find().length === 0; i++) await delay(20)
-  const found = find()
+  return { pc, find }
+}
+
+test('the real keeper script leaves one process that Kovo finds, after the call that started it has ended', async t => {
+  const found = (await realKeeper(t)).find()
   assert.equal(found.length, 1)
   assert.notEqual(Number(found[0][2]), process.pid)
+})
+
+test('Kovo finds its keeper in a process list of several megabytes', async t => {
+  const long = 'x'.repeat(120_000)
+  for (let i = 0; i < 30; i++) {
+    const args = ['-c', 'sleep 60; :', 'sh', long]
+    await once(startForTest(t, 'sh', args, { cwd: tmpdir(), env: process.env }).child, 'spawn')
+  }
+  const list = execFileSync('ps', ['-eo', 'args='], { encoding: 'utf8', maxBuffer: Infinity })
+  assert.ok(list.length > 3_000_000, `${list.length}`)
+  const { pc, find } = await realKeeper(t)
+  const found = find()
+  assert.equal(found.length, 1)
+  const readFile = async (path, ...rest) =>
+    path === '/proc/self/mountinfo' ? UBUNTU : realFs.readFile(path, ...rest)
+  const kovos = await keeperState({ homedir: pc.homedir, env: {}, fs: { ...realFs, readFile } })
+  assert.deepEqual(kovos, { kind: 'runs', pids: [found[0][1]] })
 })
 
 test('only a real WSL 2 distro has a keeper: not a container in it, WSL 1 or a kernel with that name', async t => {

@@ -71,10 +71,17 @@ const PLACES = {
         signals.push([cmd, ...args].join(' '))
         return { code: 0, stdout: '', stderr: '' }
       }
-      await stopNativeDaemon({ homedir, env: {}, runner, err: () => {} })
-      assert.equal(existsSync(pidfile), false)
-      assert.deepEqual(signals, signals.length === 0 ? [] : [`kill -TERM ${pid}`])
-      return signals.length === 1
+      // Kovo waits only for a process that it still finds after the signal.
+      const waits = new Error('Kovo waits')
+      const sleep = async () => Promise.reject(waits)
+      const stopped = stopNativeDaemon({ homedir, env: {}, runner, sleep, err: () => {} })
+      const waited = await stopped.then(
+        () => false,
+        error => assert.match(error.message, /Kovo waits/) ?? true,
+      )
+      assert.equal(existsSync(pidfile), waited)
+      assert.deepEqual(signals, waited ? [`kill -TERM ${pid}`] : [])
+      return waited
     },
   },
   "setup looks for what is left of Kovo's Docker": {
@@ -178,6 +185,68 @@ for (const [name, { loop, look }] of Object.entries(PLACES))
       assert.equal(child.exitCode, null)
     })
   })
+
+/**
+ * Kovo's engine as a real background process, and the stop of it. `onSignal` is what a signal does to it, `onWait` what happens
+ * while Kovo waits for the nth time. @returns the signals Kovo sent, and how the stop ended
+ */
+async function stopEngine(t, { onSignal = () => {}, onWait = () => {} }) {
+  const homedir = tempHome(t)
+  const { dockerdRootless, pidfile } = linuxPaths(homedir)
+  put(dockerdRootless, '#!/bin/sh\nwhile :; do sleep 60; done\n')
+  const child = run(t, homedir, [dockerdRootless, []])
+  // Not `close`: what the engine started can hold its output open longer.
+  const ended = new Promise(done => child.on('exit', done))
+  const end = () => {
+    child.kill('SIGKILL')
+    return ended
+  }
+  t.after(end)
+  named(pidfile, child.pid)
+  const signals = []
+  const runner = async (cmd, [signal, pid]) => {
+    assert.deepEqual([cmd, pid], ['kill', String(child.pid)])
+    signals.push(signal)
+    await onSignal(signal, end)
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  let waits = 0
+  const sleep = async () => onWait(++waits, end)
+  const said = await stopNativeDaemon({ homedir, env: {}, runner, sleep, err: () => {} }).then(
+    () => 'stopped',
+    error => error.message,
+  )
+  return {
+    signals,
+    waits,
+    said,
+    runs: child.exitCode === null && child.signalCode === null,
+    pidfile,
+  }
+}
+
+describe('setup stops a background engine and looks whether it has ended', onLinux, () => {
+  test('one that needs a moment for its containers gets it, and is not killed', async t => {
+    const stop = await stopEngine(t, { onWait: (nth, end) => (nth === 5 ? end() : undefined) })
+    assert.deepEqual([stop.said, stop.signals, stop.waits], ['stopped', ['-TERM'], 5])
+    assert.equal(stop.runs, false)
+    assert.equal(existsSync(stop.pidfile), false)
+  })
+
+  test('one that ignores the signal is killed, like everywhere else in Kovo', async t => {
+    const onSignal = (signal, end) => (signal === '-KILL' ? end() : undefined)
+    const stop = await stopEngine(t, { onSignal })
+    assert.deepEqual([stop.said, stop.signals, stop.runs], ['stopped', ['-TERM', '-KILL'], false])
+    assert.equal(existsSync(stop.pidfile), false)
+  })
+
+  test('one that outlives that too is not called stopped, and Kovo still knows its process', async t => {
+    const stop = await stopEngine(t, {})
+    assert.match(stop.said, /Kovo could not stop its Docker: .*still running/)
+    assert.deepEqual([stop.signals, stop.runs], [['-TERM', '-KILL'], true])
+    assert.equal(existsSync(stop.pidfile), true)
+  })
+})
 
 test('no other place in the CLI reads a command line by itself', () => {
   const report = runInvariants([invariant], createRepoContext(resolve(import.meta.dirname, '..')))
