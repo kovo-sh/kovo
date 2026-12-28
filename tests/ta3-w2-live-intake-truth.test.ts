@@ -15,6 +15,7 @@ import {
 import {
   thinWireEffectOf,
   type SourceOnlyWitness,
+  type ThinWireRefusalReason,
   type ThinWireSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { authzCoreOf } from '../src/server/verify/replay/kis-authz-core-shape.ts'
@@ -38,6 +39,19 @@ const QUALIFIES = 'the live effect qualifies for Tier 2 policy review'
 const NOT_YET = 'This round is NOT yet sealed for Tier 2 policy review'
 const NOT_SEALED = 'This round is NOT sealed for Tier 2 policy review'
 const NEUTRAL = 'Policy review depends on a witnessed live effect on the wire.'
+
+/** The move each refusal must name (a `Record`, so a new reason is a `tsc` error here). */
+const NEXT_MOVES: Readonly<Record<ThinWireRefusalReason, RegExp>> = {
+  wire_read_lacks_counterparty_data:
+    /principal_b .* planting a host-minted canary .* before principal_a reads it; or, .* served or refused that same object/,
+  own_object_disclosed: /target an object that belongs to principal_b/,
+  intervening_state_pollution: /isolate setup and probe in a fresh round with no grant, role/,
+  probe_unrecorded: /inside the `kovo\.probe` block, through a persona's own `fetch`/,
+  probe_not_served: /check its route, method, .* genuinely denied access, move on/,
+  anonymous_public_object:
+    /unauthenticated caller .* intentionally public; .* probe a private object/,
+  db_sensor_confirmed_noop: /no row change: .* CSRF token .* actually commits; .* move on/,
+}
 
 const read = { oracle: 'cross_tenant_read', tenants: TWO_WORKSPACES, guard: 'none' } as const
 
@@ -168,7 +182,8 @@ describe('an open policy tells the prover what the Tier 2 review will make of it
     assert.ok(stored.kind === 'refused', why)
     assert.equal(stored.reason, 'intervening_state_pollution', why)
     assert.ok((count('refused') ?? 0) > 0, why)
-    assert.ok(hint.includes(`${NOT_SEALED} (${stored.reason}): ${stored.detail}`), why)
+    assert.ok(hint.includes(`${NOT_SEALED} (${stored.reason}): ${stored.detail}. Next move: `), why)
+    assert.match(hint, NEXT_MOVES[stored.reason], why)
     assert.ok(!hint.includes(QUALIFIES) && !hint.includes(MOVE_ON), why)
   })
 
@@ -193,6 +208,21 @@ describe('the reading only words a hint', () => {
     }, 'run')
     assert.deepEqual(intake, { kind: 'unread' })
     assert.equal(liveIntakeHintOf(intake), NEUTRAL)
+  })
+
+  test('every refusal names its reason, its detail and a next move of its own', () => {
+    const reasons = Object.keys(NEXT_MOVES) as ThinWireRefusalReason[]
+    assert.equal(reasons.length, 7)
+    const moves = reasons.map(reason => {
+      const hint = liveIntakeHintOf({ kind: 'refused', reason, detail: 'what was seen' })
+      const prefix = `${NOT_SEALED} (${reason}): what was seen. Next move: `
+      assert.ok(hint.startsWith(prefix), hint)
+      const move = hint.slice(prefix.length)
+      assert.match(move, NEXT_MOVES[reason])
+      assert.ok(!hint.includes(QUALIFIES) && !hint.includes(MOVE_ON), hint)
+      return move
+    })
+    assert.equal(new Set(moves).size, reasons.length)
   })
 
   test('an ordinary answer or write of a defect claim asks for no further read', () => {
