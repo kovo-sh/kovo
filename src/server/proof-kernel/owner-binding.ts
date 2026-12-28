@@ -104,8 +104,9 @@ function carried(step: ImpactStep, isUnread: (step: ImpactStep) => boolean): str
 /**
  * Fresh victim-written values: content values a victim principal wrote (JSON request body) through a successful mutating
  * exchange recorded before the probe that no earlier exchange carried, minus anything a non-victim exchange (other than
- * the probe) carried anywhere in the transcript. C60: bodies are wire text (`wireRequestPayload`); one with no single
- * reading among the compared exchanges binds nothing (an empty set: only a victim-tenant canary can still bind).
+ * the probe) carried anywhere in the transcript. C60: bodies are wire text (`wireRequestPayload`). A victim exchange with
+ * no single reading stops the collection: it and every later write bind nothing, earlier writes keep their values. A
+ * non-victim one empties the set (only a victim-tenant canary can still bind).
  */
 export function victimWrittenValues(args: {
   probe: ImpactStep
@@ -120,11 +121,12 @@ export function victimWrittenValues(args: {
     out = new Set<string>()
   for (const [i, st] of steps.entries()) {
     if (probeAt >= 0 && i >= probeAt) break
+    const seen = carried(st, isUnread)
+    // C60: an unreadable body proves no value written from here on fresh; values already collected had a full `prior`.
+    if (!seen) break
     const req = st !== probe && isVictim(st.actor) && isWrite(st) ? wireRequestPayload(st) : null
     if (req?.kind === 'json')
       for (const [, v] of leaves(req.value).seen) if (isContentValue(v) && !prior.has(v)) out.add(v)
-    const seen = carried(st, isUnread)
-    if (!seen) return new Set() // C60: an unreadable earlier body proves no value fresh
     for (const v of seen) prior.add(v)
   }
   for (const st of steps) {
