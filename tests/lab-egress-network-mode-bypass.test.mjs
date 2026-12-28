@@ -144,7 +144,12 @@ function engineWith(f, egressOptions) {
     },
     docker: inner.docker,
   }
-  return { engine: withEgressFakes(base, egressOptions), overrides, verbs }
+  /** The gate starts first, alone: that `up` creates the networks, so it is the one a teardown follows. */
+  const gateUp = stdin => {
+    verbs.push({ verb: 'up', stdin })
+    return ok()
+  }
+  return { engine: withEgressFakes(base, { ...egressOptions, gateUp }), overrides, verbs }
 }
 
 for (const mode of ['default', 'container:kovo', 'host', 'service:missing']) {

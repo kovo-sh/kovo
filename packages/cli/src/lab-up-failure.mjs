@@ -11,6 +11,7 @@ import {
   sandboxHost,
   stoppedBeforeBoot,
 } from './lab-boot-diagnostics.mjs'
+import { TRUST_SERVICE } from './lab-egress.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { boundedLogTail, lastLine, LAB_BOOT_LOG_TAIL_LINES, output } from './lab-network.mjs'
@@ -43,13 +44,14 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  * @param {{ now: () => number }} ctx
  * @param {({ attempt: 'boot' } | { attempt: 'restart', engine: import('./lab-network.mjs').LabEngine, project: string }) & {
  *   lab: import('./lab-egress.mjs').LabCompose, override: string, deadline: number,
- *   model: import('./lab-oneshot.mjs').OneShotModel }} start `model`: with the services Kovo's `override` adds, when any
- *   service is a one-shot
+ *   model: import('./lab-oneshot.mjs').OneShotModel, recreate: boolean }} start `model`: with the services Kovo's `override`
+ *   adds, when any service is a one-shot; `recreate`: the lab's networks were made anew, so every container is too (its
+ *   volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone
  * @returns {Promise<{ kind: 'up', refilled: boolean } | { kind: 'failed', up: RunResult }>} `up`: the compose call that
  *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied
  */
 export async function bringLabUp(ctx, start) {
-  const { attempt, lab, override, deadline, model } = start
+  const { attempt, lab, override, deadline, model, recreate } = start
   const oneShots = oneShotServices(model)
   const labelled = labelledOneShots(model)
   const stdin = { input: Buffer.from(override) }
@@ -57,7 +59,10 @@ export async function bringLabUp(ctx, start) {
   const declared = Object.keys(model.services ?? {})
   let first = attempt === 'boot' ? [...LAB_UP_ARGS, '--remove-orphans'] : [...LAB_UP_ARGS]
   let refilled = false
-  if (start.attempt === 'restart' && declared.some(name => oneShots.has(name))) {
+  if (recreate) {
+    first.push('--force-recreate')
+    refilled = attempt === 'restart' && declared.some(name => name !== TRUST_SERVICE && oneShots.has(name))
+  } else if (start.attempt === 'restart' && declared.some(name => oneShots.has(name))) {
     const ps = await lab(PS_ARGS)
     // Without the states Kovo cannot tell a finished seed: never run one again on a guess.
     if (ps.code !== 0) return { kind: 'failed', up: ps }

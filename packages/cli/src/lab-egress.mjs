@@ -14,7 +14,8 @@
 //            such as BusyBox `wget` ignore NO_PROXY and would send a healthcheck of 127.0.0.1 to the gate. The gate's
 //            proxy entrance serves Kovo's own browsers and the image builds. Ports the lab publishes move to the gate,
 //            which relays them to the service, because Docker maps no port for a container that is only on internal
-//            networks.
+//            networks. The computer has no address on a lab network, and Kovo proves that before the app starts
+//            (`lab-host-wall.mjs`).
 //   build    images build with a buildx builder (docker-container driver, `lab-build.mjs`) on a sealed build network,
 //            where a build gate (same script) is the only way out: its name lookups and its proxy settings go through
 //            that gate, which allows package registries, `buildHosts` and listed hosts only. A lab with no `buildHosts`
@@ -44,7 +45,7 @@ import { certDirNames } from './lab-ca-dir.mjs'
 import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
 import { isPublicDnsShape, labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
-import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
+import { closeToHost, lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 import { isHostName } from './lab-repo-config.mjs'
 
 /**
@@ -74,7 +75,6 @@ import { isHostName } from './lab-repo-config.mjs'
  * @typedef {{ kind: 'started', id: string, proxy: string, allow: string[], buildArgs: string[] }
  *   | { kind: 'failed', reason: string }} BuildGate `proxy`: the gate's proxy URL on the build network; `allow`: the hosts
  *   it lets out by name
- * @typedef {{ kind: 'sealed' } | { kind: 'open', reason: string }} NetworkSeal
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {(args: string[], options?: object) => Promise<RunResult>} LabCompose compose bound to the lab project
  */
@@ -395,8 +395,6 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   const relays = []
   /** @type {object[]} */
   const ports = []
-  /** @type {Set<string>} every `dns` list (JSON) a service got */
-  const dnsLists = new Set()
   for (const name of Object.keys(services(model)).sort()) {
     const svc = services(model)[name] ?? {}
     const own = (out[name] ??= {})
@@ -408,9 +406,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.
     const joined = Object.keys(svc.networks ?? {}).filter(key => Object.hasOwn(nets, key)).sort()
     if (svc.network_mode === undefined && joined.length > 0) {
-      const servers = JSON.stringify(joined.map(key => nets[key].gate))
-      dnsLists.add(servers)
-      own.dns = dnsOverride(servers)
+      own.dns = dnsOverride(JSON.stringify(joined.map(key => nets[key].gate)))
     }
     if (list(svc.ports).length === 0) continue
     own.ports = RESET
@@ -459,11 +455,32 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   const trust = transparent.kind === 'on' ? trustDelivery(transparent, out) : { volumes: {} }
   const volumes = { ...parsed.volumes, ...trust.volumes }
   const doc = { ...parsed, services: out, networks, ...trust, ...(Object.keys(volumes).length === 0 ? {} : { volumes }) }
-  const text = JSON.stringify(doc).replaceAll(JSON.stringify(RESET), '!reset []')
-  // Each `dns` placeholder becomes `!override [...]`: the gate replaces any `dns` the lab file set.
-  let yaml = text
-  for (const servers of dnsLists) yaml = yaml.replaceAll(JSON.stringify(dnsOverride(servers)), `!override ${servers}`)
+  closeToHost(doc)
+  return overrideYaml(doc)
+}
+
+/** JSON plus `!reset` and `!override`: each `dns` list replaces any `dns` the lab file set. @param {any} doc */
+function overrideYaml(doc) {
+  let yaml = JSON.stringify(doc).replaceAll(JSON.stringify(RESET), '!reset []')
+  for (const { dns } of Object.values(doc.services))
+    if (typeof dns === 'string') yaml = yaml.replaceAll(JSON.stringify(dns), `!override ${dns.slice(OVERRIDE.length)}`)
   return yaml
+}
+
+/** A JSON string, or one of the two tags outside any string. */
+const OVERRIDE_TOKENS = /"(?:[^"\\]|\\.)*"|!reset \[\]|!override (\[[^\]]*\])/g
+
+/**
+ * An override as an earlier boot recorded it ({@link egressOverride}), with what closes a lab to the computer today.
+ * @param {string} recorded @returns {string}
+ */
+export function currentOverride(recorded) {
+  const json = recorded.replace(OVERRIDE_TOKENS, (token, servers) =>
+    token.startsWith('"') ? token : JSON.stringify(servers === undefined ? RESET : dnsOverride(servers)),
+  )
+  const doc = JSON.parse(json)
+  closeToHost(doc)
+  return overrideYaml(doc)
 }
 
 /**
@@ -522,28 +539,8 @@ function trustDelivery(transparent, out) {
   }
 }
 
-/**
- * Fail closed when a lab network still has a route out after `compose up` (e.g. it was created by a boot before the
- * gate, and compose kept it): the gate would not be the only way out.
- * @param {LabEngine} engine @param {any} model @returns {Promise<NetworkSeal>}
- */
-export async function checkLabNetworksSealed(engine, model) {
-  const names = Object.values(model?.networks ?? {})
-    .map(n => n?.name)
-    .filter(n => typeof n === 'string')
-    .sort()
-  if (names.length === 0) return { kind: 'sealed' }
-  const res = await engine.docker(['network', 'inspect', '--format', '{{.Name}} {{.Internal}}', ...names])
-  const retry = 'Run `kovo lab down --json`, then `kovo lab boot --json`, so Kovo recreates them without a route out.'
-  if (res.code !== 0)
-    return { kind: 'open', reason: `Kovo could not check that the lab networks have no route out: ${lastLine(res)}. ${retry}` }
-  const internal = new Map(res.stdout.split('\n').filter(Boolean).map(l => [l.split(' ')[0], l.split(' ')[1] === 'true']))
-  const open = names.filter(n => internal.get(n) !== true)
-  if (open.length === 0) return { kind: 'sealed' }
-  return { kind: 'open', reason: `The lab network(s) ${open.join(', ')} still have a direct route out of the lab. ${retry}` }
-}
-
-const buildGateName = project => `${project}-${EGRESS_SERVICE}-build`
+/** The build gate's container name, which is also its name on the build network. */
+export const buildGateName = project => `${project}-${EGRESS_SERVICE}-build`
 /** Label on Kovo's build gate container: the lab project it serves (`lab-build.mjs` removes it with the lab). */
 export const BUILD_LABEL = 'sh.kovo.lab-build'
 

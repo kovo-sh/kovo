@@ -271,7 +271,8 @@ function labelledSeedEngine(f, { seedRows, upFails }) {
   base.engine.compose = async args => {
     let rest = args.slice(args.lastIndexOf('-f') + 2)
     while (rest[0] === '--env-file') rest = rest.slice(2)
-    if (rest[0] === 'up') {
+    // The gate alone starts no service of the lab file.
+    if (rest[0] === 'up' && rest.at(-1) !== 'kovo-egress') {
       base.ups.push(rest)
       return upFails && base.ups.length === 1
         ? { code: 1, stdout: '', stderr: 'container app-a-seed-1 exited (0)\n' }

@@ -82,6 +82,10 @@ export interface EgressFakeOptions {
   runtimeLog?: string
   /** `network inspect` answer per lab network name (default: internal). */
   internal?: (network: string) => boolean
+  /** The answer to the `compose up` that starts the gate alone (default: started). */
+  gateUp?: (override: string) => Res
+  /** Addresses of the machine that answer from a container on a lab network (default: none). */
+  hostAnswers?: (network: string) => string[]
   /** Every docker / compose call the wrapper answered itself. */
   calls?: string[][]
   /** `docker network inspect --format {{json .}}` rows (default: none, so every subnet is free). */
@@ -100,6 +104,48 @@ export interface EgressFakeOptions {
   pull?: (ref: string) => Res
   /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
   buildkitdConfigs?: { path: string; text: string; mode: number }[]
+}
+
+const HOST_CHECK_ID = 'hostcheck0001'
+
+/**
+ * The engine's side of `lab-host-wall.mjs`: no network of an older Kovo to move, what `network inspect` says about the lab's
+ * networks, the listener on the machine's addresses and the container that tries them. Null for any other call.
+ */
+function hostWallAnswer(args: string[], options: EgressFakeOptions): Res | null {
+  const [verb, sub] = args
+  if (verb === 'network' && sub === 'ls' && args.at(-1) === '{{.Name}}') return ok()
+  if (verb === 'network' && sub === 'inspect' && args[3]?.startsWith('{"name":')) {
+    const internal = options.internal ?? (() => true)
+    const inhibited = { 'com.docker.network.bridge.inhibit_ipv4': 'true' }
+    const row = (name: string) => ({
+      name,
+      internal: internal(name),
+      ipv6: false,
+      options: inhibited,
+    })
+    return ok(
+      args
+        .slice(4)
+        .map(name => `${JSON.stringify(row(name))}\n`)
+        .join(''),
+    )
+  }
+  if (verb === 'rm' && (args[2] === HOST_CHECK_ID || args[2]?.endsWith('-kovo-host-check')))
+    return ok()
+  if (verb === 'logs' && sub === HOST_CHECK_ID)
+    return ok('{"port":40404,"addresses":["192.0.2.10","fe80::1"]}\n')
+  if (verb === 'inspect' && args[4]?.startsWith('{{.HostConfig.NetworkMode}}'))
+    return ok(
+      args
+        .slice(5)
+        .map(() => 'lab_default 1\n')
+        .join(''),
+    )
+  if (verb !== 'run') return null
+  if (args.some(arg => arg.endsWith('-kovo-host-check'))) return ok(`${HOST_CHECK_ID}\n`)
+  if (!args.at(-1)?.startsWith('{"gate":')) return null
+  return ok(`${JSON.stringify({ gate: true, open: options.hostAnswers?.(args[3]) ?? [] })}\n`)
 }
 
 export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {}): Engine {
@@ -182,20 +228,16 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(ok(`${BUILD_GATE_ID}\n`))
       if (cmd === `logs ${BUILD_GATE_ID}`) return mine(ok(listening + (options.buildLog ?? '')))
       if (cmd === `inspect --format {{.State.Running}} ${BUILD_GATE_ID}`) return mine(ok('true\n'))
-      if (args[0] === 'network' && args[1] === 'inspect' && args[3] === '{{.Name}} {{.Internal}}') {
-        const internal = options.internal ?? (() => true)
-        return mine(
-          ok(
-            args
-              .slice(4)
-              .map(n => `${n} ${internal(n)}\n`)
-              .join(''),
-          ),
-        )
-      }
+      const check = hostWallAnswer(args, options)
+      if (check !== null) return mine(check)
       return engine.docker(args, opts)
     },
     compose: async (args, opts) => {
+      // The gate alone, before anything of the lab file: no service a wrapped fake knows starts.
+      if (args.includes('up') && args.at(-1) === 'kovo-egress') {
+        calls.push(args)
+        return options.gateUp?.(opts?.input?.toString() ?? '') ?? ok()
+      }
       if (args.at(-1) === 'kovo-egress' && args.includes('logs')) {
         calls.push(args)
         // Like real compose: the gate service exists only in the `compose up` override, so its logs read only with that

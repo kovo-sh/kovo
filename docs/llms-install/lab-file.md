@@ -122,6 +122,7 @@ Kovo checks the file before it starts anything, and refuses:
 
 - `privileged`, `cap_add`, `devices`, and `network_mode`, `pid` or `ipc` set to `host`;
 - any mount of the Docker socket (`docker.sock`);
+- `sysctls` that turn IPv6 on (`net.ipv6.conf.….disable_ipv6: 0`): lab networks have no IPv6;
 - bind mounts, build contexts and env files outside the repo;
 - `external` volumes or networks (the lab gets its own);
 - network settings that Kovo makes itself: a `driver` other than `bridge`, any `driver_opts` (such as a bridge name or
@@ -151,6 +152,13 @@ boots skip that. Do not edit the lab file while a boot is still running. Only on
 `kovo setup` and `kovo lab boot` share it, so running either one again only checks on the boot that is already
 running. When files in `.kovo/` changed after setup started (or after the lab last booted), `kovo setup` does not boot
 the lab on its own: finish writing them, then run `kovo lab boot --json`.
+
+The lab cannot reach this computer: not its services, not other containers' published ports, on any Docker engine. Kovo
+checks that from inside the lab before the app starts, and stops the boot (`data.fixBy` `kovo`) if this computer answers.
+So `host.docker.internal` or this computer's address never works in the lab file: run what the app needs as a lab
+service. Lab containers also have no raw sockets (`NET_RAW`), so `ping` may fail in them: use another healthcheck. A lab
+that an older Kovo booted gets this at its next start, which makes its containers anew and runs its seed again (volumes
+stay).
 
 `kovo lab down --json` stops the lab and removes its containers, network and volumes. It also stops a boot that is still
 running: the next call then returns `ok` with `data.job.kind` `cancelled` (nothing failed), and the one after boots again.
