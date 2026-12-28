@@ -224,7 +224,11 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.observed_denials', summary.observedDenialCount)
   trace.count('policy.review.actor_identity_reads', summary.actorIdentityCount)
   trace.count('policy.review.owner_identity_reads', summary.ownerIdentityCount)
-  for (const reason of ['unwitnessed_source_only', 'already_acquitted'] as const)
+  for (const reason of [
+    'unwitnessed_source_only',
+    'already_acquitted',
+    'highest_ranked_actor_only',
+  ] as const)
     trace.count(
       `policy.review.excluded.${reason}`,
       summary.outcomes[`source_excluded.${reason}`] ?? 0,

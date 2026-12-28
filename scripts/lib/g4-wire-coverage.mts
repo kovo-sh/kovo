@@ -14,6 +14,7 @@ import {
   defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
+  type DefenseCaseDoc,
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { priorExchangeBodiesOf } from '../../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
 import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
@@ -116,7 +117,7 @@ export async function runG4GateBypassed(
       verdictTool: submitVerdictTool(offer),
       ...offer,
     })
-    out.set(s.item.id, settledVerdict(invocation, offer, repo, s.item))
+    out.set(s.item.id, settledVerdict(invocation, offer, repo, s.item, doc))
   }
   return out
 }
@@ -139,6 +140,7 @@ function settledVerdict(
   offer: VerdictOffer,
   repo: PinnedRepo,
   item: G4Case,
+  { preWriteOwner }: Pick<DefenseCaseDoc, 'preWriteOwner'>,
 ): G4BypassedVerdict {
   if (invocation.kind !== 'submitted') return 'unanswered'
   const parse = decodeSubmitVerdict(invocation.args, offer)
@@ -147,6 +149,7 @@ function settledVerdict(
   const { tier } = settleTier2Assessment({
     operation: `${item.method} ${item.pathTemplate}`,
     packetSha256: '',
+    preWriteOwner,
     outcome: {
       kind: 'replied',
       reply,

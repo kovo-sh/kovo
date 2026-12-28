@@ -5,6 +5,7 @@
 export { defenseAttorneySystemPromptOf, UNTRUSTED_DATA_RULE } from './review-standard.ts'
 export { defenseCaseDocOf, routedCaseLeadOf } from './case-doc.ts'
 export type {
+  CaseActorOrder,
   CaseExchangeRow,
   CaseIdentityRead,
   CaseOwnerIdentityRead,

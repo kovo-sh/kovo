@@ -268,8 +268,8 @@ export function proveDispositionOf(
       const [only, ...others] = refusedActors
       return { kind: 'actor', persona: others.length === 0 ? (only ?? null) : null }
     }
-    const actorRank = [outcome.reasonCode, outcome.failedStage].includes(ACTOR_RANK_CODE)
-    return kind === 'not_applicable' && actorRank
+    const actorOrder = [outcome.reasonCode, outcome.failedStage].includes(ACTOR_RANK_CODE)
+    return kind === 'not_applicable' && actorOrder
       ? { kind: 'actor', persona: probingActorOf(outcome) }
       : { kind: 'operation' }
   })()

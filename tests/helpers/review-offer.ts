@@ -41,6 +41,7 @@ export const BARE_PROBE: SpanClaimProbe = {
   status: 200,
   party: { persona: 'P1', tenant: 'T1' },
   fork: 'live_target',
+  provedFork: 'live_target',
   request: { kind: 'none' },
   response: { kind: 'none' },
   timeline: [],
@@ -48,6 +49,8 @@ export const BARE_PROBE: SpanClaimProbe = {
   probedObjectNotFound: [],
   actorIdentity: [],
   ownerIdentity: [],
+  preWriteOwner: 'none',
+  actorOrder: { above: [], below: [] },
 }
 
 /** A settled live effect (a whole served read). */

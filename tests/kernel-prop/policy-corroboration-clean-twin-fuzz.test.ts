@@ -699,6 +699,7 @@ function runChain(
     premise,
     intakeCommitSha: '0'.repeat(40),
     thinWire: gate,
+    preWriteOwner: doc.preWriteOwner,
   })
   return { gate, probedObjectRefused, doc, parse, settled }
 }

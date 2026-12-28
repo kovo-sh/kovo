@@ -63,6 +63,7 @@ export function typeLocks(advisory: AdvisorySpec, custody: InternalLeadCustody):
 
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
+    preWriteOwner: 'none',
     operation,
     packetSha256: 'a'.repeat(64),
     premise: {

@@ -36,6 +36,13 @@ const ROLE_RULES: readonly PromptSection[] = [
 When (a), (b) or (c) depends on an application role, rank or tier the wire does not establish for this actor, the label
 MUST be INSUFFICIENT_EVIDENCE, however plainly the source restricts that role. The application's own answer to this actor
 on a read of its own identity (e.g. a profile or session read that states its role) establishes that role on the wire.
+The case file also states, when recorded, what the host itself settled about this actor:
+- "actor is pre-write owner" / "actor is not pre-write owner": whether the record a write changed was this actor's own before
+  the write. A scope that hides other principals' records restricts nothing for the owner of this one, so such a write is a
+  violation only when a restriction of the same action denies the owner too (e.g. a delete or a change of its own rank that
+  its role may not make), or when the write moves the record where this actor may not.
+- "actor order on the wire": who the application itself served what it refused another. When every other persona is listed below this
+  actor and was refused the operation that served it, a check that refuses them worked: it does not restrict this actor.
 `),
   sourceClaimReview(`\
 A claim with no recorded exchange has no actor whose role an exchange could show: judge the principal class the source
@@ -160,7 +167,9 @@ ACQUITTAL EVIDENCE. INTENTIONALLY_OPEN_OR_UNSPECIFIED rests on evidence as a vio
 SUBMIT. Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
 BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself): the
-first as role unguarded_path, the second as role restriction. When done, call submit_verdict exactly once, citing the
+first as role unguarded_path, the second as role restriction. Its violationCase also states why that restriction denies THIS
+actor: which role, rank, ownership or data scope the restricting code admits, and what shows that this actor lacks it. When
+the code admits this actor, there is no violation. When done, call submit_verdict exactly once, citing the
 production lines (paths relative to /repos) your label relies on.`),
 ]
 

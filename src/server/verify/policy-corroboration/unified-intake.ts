@@ -8,6 +8,7 @@
  * sink claim whose probe reached its handler and was answered without a `2xx` (`wireReachabilityOf`), and every
  * `kovo-board lead` post. A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
  * that change may have reached: a lead with no other witness is excluded as `state_pollution`.
+ * A same-tenant write that only the highest-ranked recorded persona made shows no role gap (`highest_ranked_actor_only`).
  * A publicly served object and a sensor-confirmed no-op are refused for every review, and a lead with an unreadable
  * witness is never argued.
  *
@@ -28,6 +29,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import { conflictingDenialsOf } from './case-denial-lines.ts'
 import {
@@ -41,6 +43,7 @@ import {
   type ObservedDenialFact,
   type ShownSiblings,
 } from './case-file.ts'
+import { personaProbeOf } from './sibling-facts.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
@@ -84,6 +87,8 @@ export type SourceReviewExclusion =
   | 'unwitnessed_source_only'
   /** The run changed a grant, a role or the state under test on every universe the lead was witnessed on. */
   | 'state_pollution'
+  /** The write shows only that the highest-ranked recorded persona may run it: no lower-ranked one was served it. */
+  | 'highest_ranked_actor_only'
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
   | 'already_acquitted'
 
@@ -280,6 +285,7 @@ export function exclusionDetailOf(entry: ExcludedIntake): string | null {
     case 'state_pollution':
       return pollutionDetailOf(entry.pollution)
     case 'unwitnessed_source_only':
+    case 'highest_ranked_actor_only':
     case 'already_acquitted':
       return null
     default:
@@ -300,6 +306,24 @@ function taintedByPolluted(w: LeadWitness, polluted: readonly LeadWitness[]): bo
     const source = probeOf(p)
     return probe === undefined || source === undefined || !ranOnForeignFork(source, [probe])
   })
+}
+
+/**
+ * A same-tenant role claim on a live write that only the highest-ranked recorded persona made (`isHighestRankedOnly`). A
+ * cross-tenant claim is about another tenant's records, which no rank grants, so it is always argued.
+ */
+function provesNoRoleGap(
+  { snapshot, wire, denied }: SettledWitness,
+  denials: readonly ObservedDenialFact[],
+): boolean {
+  const probe = personaProbeOf(snapshot)
+  if (wire.kind !== 'live_effect' || denied || probe === null) return false
+  const question = settledQuestionOf(kisOracleIdentityOf(snapshot))
+  return (
+    question.kind === 'access_control' &&
+    question.actor === 'same_tenant' &&
+    isHighestRankedOnly(snapshot, probe, denials, objectOwnersOf(snapshot, probe))
+  )
 }
 
 type LiveEffectSettlement = Extract<ThinWireSettlement, { readonly kind: 'live_effect' }>
@@ -378,7 +402,15 @@ function chooseWitness(
     if (cause === undefined) throw new Error('A lead lost every witness to no recorded pollution.')
     return decided(excluded(lead.id, { reason: 'state_pollution', pollution: [cause, ...more] }))
   }
-  const witness = argumentWitnessOf([first, ...others])
+  const clean = [first, ...others]
+  // Another witness of the lead may still show a lower-ranked persona served, so only the attempts that show none drop out.
+  const [open, ...rest] = clean.filter(w => !provesNoRoleGap(w, observedDenials))
+  const isRankSettled =
+    clean.some(w => w.wire.kind === 'live_effect') &&
+    ![open, ...rest].some(w => w?.wire.kind === 'live_effect')
+  if (open === undefined || isRankSettled)
+    return decided(excluded(lead.id, { reason: 'highest_ranked_actor_only' }))
+  const witness = argumentWitnessOf([open, ...rest])
   const admitClass = admitClassOf(lead)
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
   const { wire: thinWire } = witness

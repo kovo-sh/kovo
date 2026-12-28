@@ -258,7 +258,7 @@ describe('3. a write case names the owner the record had before the write', () =
       ...{ round: [BEFORE, WRITE], template },
     })
     assert.deepEqual(doc.preWriteOwner, {
-      ...{ exchangeId: 'x1', references: [{ name: 'user', value: '1' }] },
+      ...{ exchangeId: 'x1', references: [{ name: 'user', value: '1' }], actor: 'unstated' },
     })
     assert.match(
       text,

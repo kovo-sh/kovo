@@ -64,6 +64,7 @@ interface SpanClaimStepRow {
   readonly status: number
   readonly party: CaseParty
   readonly fork: CaseForkLabel
+  readonly database: SpanClaimDatabase
 }
 
 /**
@@ -73,6 +74,17 @@ interface SpanClaimStepRow {
 export type SpanClaimTimelineStep =
   | (SpanClaimStepRow & { readonly request: CaseBody; readonly response: CaseBody })
   | (SpanClaimStepRow & { readonly same_as_top_level_probe: true })
+
+/**
+ * Which database a step ran on, relative to the probe's own: `proved` the same one, `isolated` a separate copy whose rows
+ * say nothing about the proved one, `unattested` when the host recorded no universe for either.
+ */
+export type SpanClaimDatabase = 'proved' | 'isolated' | 'unattested'
+
+const databaseOf = (fork: CaseForkLabel, proved: CaseForkLabel): SpanClaimDatabase => {
+  if (fork === 'unattested' || proved === 'unattested') return 'unattested'
+  return fork === proved ? 'proved' : 'isolated'
+}
 
 /**
  * The probe's recorded exchange (case-file tokens), the case's two parties as the case file named them, every
@@ -89,6 +101,8 @@ export interface SpanClaimProbe {
   readonly status: number
   readonly party: CaseParty | 'none'
   readonly fork: CaseForkLabel
+  /** The fork the probe ran on: the one database the claims are proved on. */
+  readonly provedFork: CaseForkLabel
   readonly request: CaseBody
   readonly response: CaseBody
   readonly timeline: readonly SpanClaimTimelineStep[]
@@ -96,6 +110,9 @@ export interface SpanClaimProbe {
   readonly probedObjectNotFound: readonly CaseObservedDenial[]
   readonly actorIdentity: readonly CaseIdentityRead[]
   readonly ownerIdentity: readonly CaseOwnerIdentityRead[]
+  /** Whose record a write changed and who the wire ranks beside the actor, exactly as the case file states them. */
+  readonly preWriteOwner: DefenseCaseDoc['preWriteOwner']
+  readonly actorOrder: DefenseCaseDoc['actorOrder']
 }
 
 /** The review the claims come from: one on a sealed live effect, which always carries its probe. */
@@ -118,7 +135,7 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
   /**
-   * The cited lines or the probe refute a claim: any report that lists a contradiction, whatever verdict stands beside it.
+   * The cited lines or the probe refute a claim: any report that names a contradiction.
    * The reviewer may correct it once, then all is checked again; the check itself is never asked again.
    */
   | { readonly kind: 'contradicted'; readonly detail: string }
@@ -157,7 +174,8 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     if (r === undefined) return []
     const { step, exchangeId, method, path, status } = t
     const { slot, party, fork, request, response } = r
-    const named = { step, exchangeId, slot, method, path, status, party, fork }
+    const database = databaseOf(fork, row.fork)
+    const named = { step, exchangeId, slot, method, path, status, party, fork, database }
     return [
       r === row ? { ...named, same_as_top_level_probe: true } : { ...named, request, response },
     ]
@@ -171,6 +189,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     status: row.status,
     party: row.party,
     fork: row.fork,
+    provedFork: row.fork,
     request: row.request,
     response: row.response,
     timeline,
@@ -178,46 +197,68 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     probedObjectNotFound: doc.observedDenials.filter(d => d.outcome === 'not_found'),
     actorIdentity: doc.actorIdentity,
     ownerIdentity: doc.ownerIdentity,
+    preWriteOwner: doc.preWriteOwner,
+    actorOrder: doc.actorOrder,
   }
 }
 
 export const SPAN_CLAIM_TOOL_NAME = 'report_span_check'
-const VERDICTS = ['consistent', 'contradicted', 'not_established'] as const
-const CLAIM_ENTRY = {
-  type: 'object',
-  properties: { claim: { type: 'string' }, evidence: { type: 'string' } },
-  required: ['claim', 'evidence'],
-  additionalProperties: false,
-} as const
 
-/** Provider-neutral tool schema (the `{ name, description, parameters }` shape the attorney's tools use). */
+/** `items` of a list that is never empty: a variant that lists nothing is another variant. */
+const listOf = (description: string, fields: Readonly<Record<string, string>>) => ({
+  type: 'array',
+  minItems: 1,
+  description,
+  items: {
+    type: 'object',
+    properties: Object.fromEntries(
+      Object.entries(fields).map(([name, means]) => [name, { type: 'string', description: means }]),
+    ),
+    required: Object.keys(fields),
+    additionalProperties: false,
+  },
+})
+
+/** One variant of the report: its `verdict` tag and the one list that verdict carries, if any. */
+const variantOf = (
+  verdict: SpanClaimVerdict,
+  carries: Readonly<Record<string, ReturnType<typeof listOf>>>,
+) => ({
+  type: 'object',
+  properties: { verdict: { type: 'string', enum: [verdict] }, ...carries },
+  required: ['verdict', ...Object.keys(carries)],
+  additionalProperties: false,
+})
+
+type SpanClaimVerdict = 'consistent' | 'contradicted' | 'not_established'
+
+/**
+ * Provider-neutral tool schema (the `{ name, description, parameters }` shape the attorney's tools use). The arguments are
+ * one union tagged by `verdict`: only `contradicted` can list contradictions, and it lists at least one.
+ */
 export const SPAN_CLAIM_TOOL = Object.freeze({
   name: SPAN_CLAIM_TOOL_NAME,
   description:
-    'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. List contradictions first (each ' +
-    'one quotes the claim and, as evidence, the exact bytes or probe field it contradicts; [] when none), then the ' +
-    'verdict. A non-empty contradictions list counts as contradicted, whatever the verdict.',
+    'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. The verdict decides what the ' +
+    'report carries: consistent carries nothing else, contradicted its contradictions, not_established the claims left open.',
   parameters: {
     type: 'object',
-    properties: {
-      contradictions: {
-        type: 'array',
-        description:
-          'MUST be [] when verdict is "consistent": never a confirming note, an explanation or a caveat. Populate it ONLY ' +
-          'when verdict is "contradicted", with the factual contradictions.',
-        items: CLAIM_ENTRY,
-      },
-      unestablished: {
-        type: 'array',
-        description:
-          'ONLY when verdict is "not_established": each claim the evidence neither shows nor refutes and, as evidence, what ' +
-          'is missing. Leave it out otherwise.',
-        items: CLAIM_ENTRY,
-      },
-      verdict: { type: 'string', enum: [...VERDICTS] },
-    },
-    required: ['contradictions', 'verdict'],
-    additionalProperties: false,
+    anyOf: [
+      variantOf('consistent', {}),
+      variantOf('contradicted', {
+        contradictions: listOf('Every factual contradiction, one entry each.', {
+          claim: 'The claim, quoted.',
+          opposingQuote: 'The exact bytes of the cited line or the PROBE that refute it.',
+          line: 'Where that quote stands: path:line of a cited line, or the exchangeId or field of the PROBE.',
+        }),
+      }),
+      variantOf('not_established', {
+        unestablished: listOf('Every claim the evidence neither shows nor refutes, one entry each.', {
+          claim: 'The claim, quoted.',
+          evidence: 'What is missing.',
+        }),
+      }),
+    ],
   },
 })
 
@@ -229,13 +270,25 @@ const PROBE_GUIDE = `\
   (probedObjectDenials) and 404 responses (probedObjectNotFound: deleted, absent or hidden, no authorization denial) on
   other routes, and what the application answered the probe's own party on reads that name no object (actorIdentity), and what it answered
   on such reads another party whose own account record states an id the probed record held (ownerIdentity: references are
-  the probed record's fields that state it). actor
+  the probed record's fields that state it). preWriteOwner (none for a read, or when nothing certain was recorded) holds the
+  ids the probed record stated before the probe's write, and the host's own reading of them as actor: is_owner (the record
+  named the probe's own party), is_owner_moving_record (the same, and the write sets another reference), may_be_owner (an id
+  equals that party's own, but may be the id of another kind of record), is_not_owner (it named another party) or unstated.
+  actorOrder lists the parties the recorded wire ranks above and below the probe's own: on a read that names no object, the
+  higher one was served what refused the lower one. It is an order, not a role name. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
   means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
   lab fork (fork_<n>: its own copy, whose later state no other fork and not the live target shares) or unattested (not
-  recorded). Exchanges on different forks are separate sequences: never report one as contradicting the order, the owner
-  or the state another shows. Within one fork the timeline is one sequence. The
+  recorded). FORK ISOLATION: provedFork is the fork the probe ran on, and the claims about what the probe did are proved on
+  that database alone. Every other fork is an isolated database universe: a create, update, delete or read there never
+  happened on provedFork (a lab fork starts as a copy of the live target, and shares nothing that changes on either later).
+  Each timeline step says so as database: proved (the probe's own database), isolated (another one) or
+  unattested. Two forks can hold a record of the same id in different states, and both are true. Exchanges on different forks
+  are separate sequences: never report one as contradicting the order, the owner or the state another shows, and NEVER cite
+  an exchange of an isolated database as contradicting what the probe or another provedFork exchange shows (a record created
+  again on fork_1 does not refute its deletion on fork_9). A claim that itself names an exchange is still checked against
+  that exchange's own recorded status and body. Within one fork the timeline is one sequence. The
   scope of a refusal or 404 says what its request named: same_object the probed object, parent_object a parent or
   reference of it, owner_query a listing filtered by an id the probed record held, collection_or_role no object. A
   redirected outcome is a 302 to location, away from an object the identical request served another persona. A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
@@ -250,8 +303,9 @@ const PROBE_GUIDE = `\
 
 /** How to fill the report: the last words of either prompt. */
 const REPORT_RULE = `\
-contradictions MUST be [] whenever verdict is consistent: never put a confirming note, an explanation or a non-blocking
-caveat there. Its entries are reserved for verdict contradicted, one per factual contradiction. Report not_established,
+The verdict decides what the report carries. consistent carries nothing else: no confirming note, explanation or caveat.
+contradicted carries contradictions, one entry per factual contradiction: the claim, opposingQuote (the exact bytes that
+refute it, never bytes that confirm it) and line (where they stand). Report not_established,
 never contradicted, when nothing refutes any claim but the CLAIMS state as fact, about a line they cite or an exchange
 they name, something it neither shows nor refutes: list each such claim in unestablished. A claim about code outside the
 cited lines is not one, unless a rule above requires the cited spans to establish it, and any contradiction makes the
@@ -318,7 +372,10 @@ unguarded_path lines change (this route is then a narrower dedicated one), or an
 delete or decision guard cited against a create, including a create inside a container); `),
   everyReview(`when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check`),
-  wireReview(`; or when it calls a peer's refusal the refusal of the probe's own party`),
+  wireReview(`; when it calls a peer's refusal the refusal of the probe's own party; when violationCase says the probe's
+write changed another party's record while preWriteOwner.actor is is_owner or is_owner_moving_record`),
+  everyReview(`; or when violationCase says a cited restriction denies this actor's role, and the cited lines of that
+restriction admit that role`),
   everyReview(`.
 Every restriction violationCase relies on to call the executed branch restricted or inconsistent MUST be established in
 executable lines of at least one cited restriction span. A filter or guard on a different entity, or for an inapplicable
@@ -456,19 +513,30 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** Listed claims as `claim -> evidence` lines, or `null` when any entry is malformed. */
-function claimLinesOf(raw: unknown): readonly string[] | null {
+/** A list's entries as text, or `null` when it is no list or an entry has other fields than `fields`, each a string. */
+function entryLinesOf<K extends string>(
+  raw: unknown,
+  fields: readonly K[],
+  lineOf: (entry: Readonly<Record<K, string>>) => string,
+): readonly string[] | null {
   if (!Array.isArray(raw)) return null
-  const lines: string[] = []
-  for (const entry of raw as readonly unknown[]) {
-    if (!isRecord(entry)) return null
-    const { claim, evidence, ...unexpected } = entry
-    if (typeof claim !== 'string' || typeof evidence !== 'string') return null
-    if (Object.keys(unexpected).length > 0) return null
-    lines.push(`${claim.trim()} -> ${evidence.trim()}`)
-  }
-  return lines
+  const isEntry = (entry: unknown): entry is Record<K, string> =>
+    isRecord(entry) &&
+    Object.keys(entry).length === fields.length &&
+    fields.every(field => typeof entry[field] === 'string')
+  const entries: readonly unknown[] = raw
+  return entries.every(isEntry) ? entries.map(lineOf) : null
 }
+
+const contradictionLinesOf = (raw: unknown): readonly string[] | null =>
+  entryLinesOf(
+    raw,
+    ['claim', 'opposingQuote', 'line'],
+    e => `${e.claim.trim()} -> ${e.line.trim()}: ${e.opposingQuote.trim()}`,
+  )
+
+const unestablishedLinesOf = (raw: unknown): readonly string[] | null =>
+  entryLinesOf(raw, ['claim', 'evidence'], e => `${e.claim.trim()} -> ${e.evidence.trim()}`)
 
 type ParsedReport =
   | { readonly kind: 'object'; readonly raw: Record<string, unknown> }
@@ -485,42 +553,33 @@ function parseReport(rawArguments: string): ParsedReport {
   }
 }
 
-/** Whether a `contradictions` value names anything: a list, or one bare entry, whatever the shape of its entries. */
+/** Whether a value names anything: a list, or one bare entry, whatever the shape of its entries. */
 const listsEntries = (raw: unknown): boolean =>
   (Array.isArray(raw) || isRecord(raw)) && Object.keys(raw).length > 0
 
+const isEmptyList = (raw: unknown): boolean => Array.isArray(raw) && raw.length === 0
+
 /**
- * Fail-closed decode of one `report_span_check` call's raw arguments. A contradiction is read before anything that is wrong
- * with the call: `decode_failed` is asked again, and no second draw may replace a contradiction the check already named.
+ * Fail-closed decode of one `report_span_check` call's raw arguments: one variant of the union, by its `verdict` tag. The
+ * schema cannot state another shape, but a model may still send one. `decode_failed` is asked again, so a call off the
+ * union that names a contradiction stays `contradicted`: no second draw may replace what the check already named. An empty
+ * list of another variant names nothing and is ignored.
  */
 export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
   const undecoded = (detail: string): SpanClaimFinding => ({ kind: 'decode_failed', detail })
   const parsed = parseReport(rawArguments)
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
-  const { contradictions, unestablished = [], verdict, ...unexpected } = parsed.raw
-  const refuted = claimLinesOf(contradictions)
-  const chosen = VERDICTS.find(v => v === verdict)
-  if (listsEntries(contradictions))
-    return { kind: 'contradicted', detail: refuted?.join('; ') ?? JSON.stringify(contradictions) }
-  if (chosen === 'contradicted') return { kind: 'contradicted', detail: '(no detail)' }
+  const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
+  if (verdict === 'contradicted' || listsEntries(contradictions)) {
+    const detail = contradictionLinesOf(contradictions)?.join('; ')
+    return { kind: 'contradicted', detail: (detail ?? JSON.stringify(contradictions)) || '(no detail)' }
+  }
   const [extra] = Object.keys(unexpected)
   if (extra !== undefined) return undecoded(`unexpected key ${extra}`)
-  const open = claimLinesOf(unestablished)
-  if (refuted === null || open === null)
-    return undecoded(
-      `${refuted === null ? 'contradictions' : 'unestablished'} not a list of { claim, evidence }`,
-    )
-  switch (chosen) {
-    case undefined:
-      return undecoded(`verdict ${String(verdict)}`)
-    case 'not_established':
-      return { kind: 'not_established', detail: open.join('; ') || '(no detail)' }
-    case 'consistent':
-      // A listed claim is a report that the evidence does not establish it, whatever the verdict beside it says.
-      return open.length === 0
-        ? { kind: 'consistent' }
-        : { kind: 'not_established', detail: open.join('; ') }
-    default:
-      return assertNever(chosen, 'SpanClaimVerdict')
-  }
+  if (!isEmptyList(contradictions)) return undecoded('contradictions is not a list')
+  const open = unestablishedLinesOf(unestablished)
+  if (open === null) return undecoded('unestablished not a list of { claim, evidence }')
+  if (verdict === 'not_established' || (verdict === 'consistent' && open.length > 0))
+    return { kind: 'not_established', detail: open.join('; ') || '(no detail)' }
+  return verdict === 'consistent' ? { kind: 'consistent' } : undecoded(`verdict ${String(verdict)}`)
 }

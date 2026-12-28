@@ -9,12 +9,14 @@
  *     resolved at the run's pinned intake commit onto executable source, a verified `restriction` span for an
  *     access-control class, and a `consistent` span-claim check;
  *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
- *     (`served_only`) never mints one, whatever the reviewer concluded.
+ *     (`served_only`) never mints one, whatever the reviewer concluded;
+ *   - the conviction is no read restriction held against the owner of the written record (`actorOwnsRestrictedRecord`).
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
 import { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { CasePreWriteOwner } from './case-doc.ts'
 import {
   settleAdjudicatedConviction,
   type AdjudicatedOutcome,
@@ -67,6 +69,8 @@ export type AbstainReason =
   | ConvictionGapReason
   /** The probe left no live effect: the intake never argues it. */
   | 'effect_served_only'
+  /** The written record was the actor's own, and the conviction rests on whose records the actor may read. */
+  | 'actor_owns_record'
   | ThinWireRefusalReason
 
 export interface AbstainAssessment {
@@ -90,6 +94,8 @@ export interface SettleInput {
   readonly intakeCommitSha: string
   /** The `$0` thin wire over the witness snapshot: only a `live_effect` can settle `judged`. */
   readonly thinWire: ThinWireSettlement
+  /** Whose record a write probe changed, as the reviewed case file stated it. */
+  readonly preWriteOwner: CasePreWriteOwner | 'none'
 }
 
 type Gap = { readonly reason: AbstainReason; readonly detail: string }
@@ -109,6 +115,22 @@ export function thinWireGapOf(
     default:
       return assertNever(thinWire, 'ThinWireSettlement')
   }
+}
+
+/**
+ * A write to a record that was the actor's own, convicted on a read restriction: a scope that hides other principals'
+ * records withholds nothing from their owner. A conviction on a restriction of the same action stands (an owner may still
+ * lack the role to delete a record or to raise its own), and so does one on a write that moves the record elsewhere.
+ */
+function actorOwnsRestrictedRecord(
+  { preWriteOwner }: Pick<SettleInput, 'preWriteOwner'>,
+  { restrictionBasis }: Pick<SourceReviewFacts, 'restrictionBasis'>,
+): boolean {
+  return (
+    preWriteOwner !== 'none' &&
+    preWriteOwner.actor === 'is_owner' &&
+    restrictionBasis === 'same_entity_read_restricted'
+  )
 }
 
 /** The deterministic host gate (pure): `judged` only on the full conjunction in the module comment. */
@@ -148,6 +170,8 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     return abstain(gap.reason, gap.detail)
   }
   if (conviction.kind === 'gap') return abstain(conviction.reason, conviction.detail)
+  if (actorOwnsRestrictedRecord(input, reply))
+    return abstain('actor_owns_record', 'the record named the actor itself before the write')
   // The single mint of the Tier 2 brand, reached only after the full conjunction above held (the literal is typed
   // first, so a missing or misspelled fact is a `tsc` error rather than hidden by the brand assertion).
   const judged: JudgedAssessmentFacts & Pick<JudgedAssessment, 'tier' | 'ciExitPolicy'> = {

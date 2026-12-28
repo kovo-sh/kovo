@@ -179,7 +179,10 @@ test('a rejected attempt is named for the team, and no model message carries it'
 test('a verdict the fact check drops keeps the exact reason, without a planted credential', async t => {
   const model = await modelServer(t, [
     submits({ ...CONVICTING, violationCase: `No check. Seen with ${SECRET}.` }),
-    reports([{ claim: 'no guard', evidence: `line 2 guards it for ${SECRET}` }], `See ${SECRET}`),
+    reports(
+      [{ claim: 'no guard', opposingQuote: `line 2 guards it for ${SECRET}`, line: 'keys.js:2' }],
+      `See ${SECRET}`,
+    ),
   ])
   const s = await closeScan(t, {
     personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
@@ -192,7 +195,7 @@ test('a verdict the fact check drops keeps the exact reason, without a planted c
   assert.equal(row.advisoryFlaw, null)
   const { outcome } = recordedFactCheck(page)
   assert.ok(outcome.kind === 'contradicted')
-  assert.match(outcome.detail, /^no guard -> line 2 guards it for /)
+  assert.match(outcome.detail, /^no guard -> keys\.js:2: line 2 guards it for /)
   assert.equal(outcome.detail, row.result.detail)
   assert.ok(page.verdict && 'violationCase' in page.verdict)
   assert.match(page.verdict.violationCase, /^No check\. Seen with /)

@@ -29,6 +29,12 @@ import {
   ownerIdentityFactsOf,
   type OwnerIdentityFact,
 } from './actor-identity-reads.ts'
+import {
+  actorOwnerRelationOf,
+  actorWireRankOf,
+  type ActorOwnerRelation,
+  type ActorWireRank,
+} from './actor-standing.ts'
 import type { ReviewerPersona } from './blindness.ts'
 import {
   denialOutcomeOf,
@@ -145,7 +151,14 @@ export interface ShownSiblings {
   /** What the application answered the other personas the probed record's references name about themselves. */
   readonly ownerIdentity: readonly OwnerIdentityFact[]
   /** Whose record a write probe changed, as recorded before it; `null`: a read, or nothing certain was recorded. */
-  readonly preWrite: PreWriteRecord | null
+  readonly preWrite: OwnedPreWriteRecord | null
+  /** The recorded personas the application ranks above and below the actor. */
+  readonly rank: ActorWireRank
+}
+
+/** The record a write changed, and whether it was the write's own actor's. */
+export interface OwnedPreWriteRecord extends PreWriteRecord {
+  readonly actor: ActorOwnerRelation
 }
 
 /** What a case's sibling facts are selected from. */
@@ -162,7 +175,7 @@ const probedObjectOfLead = (lead: CaseLead | RoutedCaseLead, probe: KisFact): Re
   requestObjectOf(templateOf(lead), kisLosslessPathOf(probe), probe.query)
 
 /** The capsule's probe when a persona sent it (an anonymous broker row is not an identity). */
-function personaProbeOf(
+export function personaProbeOf(
   snapshot: KernelInputSnapshotV1,
 ): (KisFact & { actorPersona: string }) | null {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
@@ -342,17 +355,29 @@ function selectDenials(
 export function shownSiblingsOf(context: SiblingContext): ShownSiblings {
   const { lead, snapshot, observedDenials } = context
   const probe = personaProbeOf(snapshot)
-  if (probe === null) return { denials: [], identityReads: [], ownerIdentity: [], preWrite: null }
+  if (probe === null)
+    return {
+      ...{ denials: [], identityReads: [], ownerIdentity: [], preWrite: null },
+      rank: { above: [], below: [] },
+    }
   const reads = observedDenials.flatMap(d => (d.kind === 'identity_read' ? [d.read] : []))
   const principalIds = recordedPrincipalIdsOf(snapshot, reads)
   const everyId = new Set([...principalIds.values()].flatMap(ids => [...ids]))
-  const before = preWriteRecordOf(snapshot, probe, probedObjectOfLead(lead, probe), everyId)
+  const probed = probedObjectOfLead(lead, probe)
+  const before = preWriteRecordOf(snapshot, probe, probed, everyId)
   const references = before?.references ?? []
   return {
     denials: selectDenials(context, probe, before),
     identityReads: actorIdentityReadsOf(snapshot, probe, reads),
     ownerIdentity: ownerIdentityFactsOf(snapshot, probe, references, principalIds, reads),
-    preWrite: decodedRequestOf(probe).isReadOperation ? null : before,
+    preWrite:
+      before === null || decodedRequestOf(probe).isReadOperation
+        ? null
+        : {
+            ...before,
+            actor: actorOwnerRelationOf(snapshot, probe, before, probed, principalIds),
+          },
+    rank: actorWireRankOf(snapshot, probe, observedDenials),
   }
 }
 
@@ -373,8 +398,10 @@ export function shownDenialKeysOf(
   context: SiblingContext,
   shown: ShownSiblings = shownSiblingsOf(context),
 ): readonly string[] {
-  const { denials, identityReads, ownerIdentity } = shown
+  const { denials, identityReads, ownerIdentity, rank } = shown
   return [
+    // Who ranks above the actor shows in its own refusals, which are keyed below.
+    ...rank.below.map(handle => `rank below ${handle}`),
     ...denials.map(({ key }) => key),
     ...identityReads.map(identityKeyOf),
     ...ownerIdentity.flatMap(({ references, reads }) => {
