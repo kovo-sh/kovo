@@ -1,7 +1,7 @@
 /**
  * Raw facts that save an agent a round (Rung 1, hermetic, `$0`, <5s):
  *   1. every open operation says how far personas got on it, and answers of two state universes never count as one;
- *   2. the unowned queue names one row per REST handler, while the run ledger keeps each query variant's own record;
+ *   2. the unowned queue names each query variant in its own row, so one declared later is always announced;
  *   3. a write whose canary the owner never reads back stays rejected and spells out the mint-free recipe, and that recipe,
  *      followed step by step on a real app, confirms on the vulnerable build and never on its clean twins.
  */
@@ -99,11 +99,11 @@ describe('personaCoverage', () => {
   })
 })
 
-describe('the unowned queue names one row per REST handler', () => {
+describe('the unowned queue keeps one row per operation', () => {
   const APPROVE = 'POST /orders/:id?command=approve'
   const CANCEL = 'POST /orders/:id?command=cancel'
 
-  it('merges the bare path and its variants in first-seen place; the ledger keeps them apart', () => {
+  it('states the bare path and each variant as the ledger holds them, in first-seen order', () => {
     const s = surface()
     s.source(APPROVE, 'GET /other', CANCEL, 'POST /orders/{id}')
     s.answer('POST /orders/7?command=approve', 'mia', 200)
@@ -113,30 +113,41 @@ describe('the unowned queue names one row per REST handler', () => {
     s.judge(CANCEL, 'max', 'header_contract')
     s.judge(CANCEL, 'max', 'intra_tenant_rbac')
     const rows = s.queue()
-    assert.deepEqual(names(rows), ['POST /orders/:id', 'GET /other'])
-    const { answeringPersonas, personaCoverage, proveAttempts, outstandingProofFamilies } = rows[0]!
-    assert.deepEqual(answeringPersonas, { mia: [200, 403], max: [302] })
-    assert.equal(personaCoverage, 'single_persona_2xx')
-    assert.equal(proveAttempts, 3)
-    assert.deepEqual(outstandingProofFamilies, ['authz', 'input_execution', 'header_contract'])
-    const byOp = new Map(s.open().map(r => [`${r.method} ${r.pathTemplate}`, r]))
+    assert.deepEqual(rows, s.open())
+    const byOp = new Map(rows.map(r => [`${r.method} ${r.pathTemplate}`, r]))
     assert.deepEqual([...byOp.keys()].sort(), ['GET /other', 'POST /orders/:id', APPROVE, CANCEL])
+    assert.deepEqual(byOp.get(APPROVE)?.answeringPersonas, { mia: [200] })
     assert.equal(byOp.get(APPROVE)?.proveAttempts, 1)
+    assert.deepEqual(byOp.get(CANCEL)?.answeringPersonas, { mia: [403], max: [302] })
+    assert.equal(byOp.get(CANCEL)?.personaCoverage, 'redirect_only')
+    assert.equal(byOp.get(CANCEL)?.proveAttempts, 2)
     assert.deepEqual(byOp.get(CANCEL)?.outstandingProofFamilies, ['input_execution'])
   })
 
-  it('merges two variants with no bare row; the last one open reads under its own spelling', () => {
+  for (const stated of ['POST /orders/:id', APPROVE])
+    it(`announces a never-sent variant declared after ${stated} was stated`, () => {
+      const s = surface()
+      s.source(stated)
+      s.answer(stated.replace(':id', '7'), 'mia', 200)
+      assert.deepEqual(names(s.deliver().rows), [stated])
+      s.source(CANCEL)
+      const d = s.deliver()
+      assert.deepEqual(names(d.rows), [CANCEL])
+      assert.deepEqual([d.total, d.unchanged, d.removed], [2, 1, []])
+      assert.deepEqual(d.rows[0]?.answeringPersonas, {}, 'no request reached it')
+    })
+
+  it('a variant judged in every family leaves under its own spelling, and its sibling stands', () => {
     const s = surface()
     s.source(APPROVE, CANCEL)
-    assert.deepEqual(names(s.deliver().rows), ['POST /orders/:id'])
+    assert.deepEqual(names(s.deliver().rows), [APPROVE, CANCEL])
     for (const oracle of ['intra_tenant_rbac', 'header_contract', 'xss_stored'])
       s.judge(APPROVE, 'mia', oracle)
-    const d = s.deliver()
-    assert.deepEqual(names(d.rows), [CANCEL])
-    assert.deepEqual(d.removed, [`POST /orders/:id @${ORIGIN}`])
+    const removed = [`${APPROVE} @${ORIGIN}`]
+    assert.deepEqual(s.deliver(), { total: 1, unchanged: 1, removed, rows: [] })
   })
 
-  it('a claimed lead takes the merged row out', () => {
+  it('a claimed lead on the bare path takes its variants out', () => {
     const s = surface()
     s.source(APPROVE, CANCEL, 'GET /other')
     const anchor = { origin: null, route: operationKey('POST /orders/:id'), oracle: null }
