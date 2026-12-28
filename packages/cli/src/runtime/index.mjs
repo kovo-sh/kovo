@@ -10,6 +10,7 @@ import { exists } from './linux-host.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import * as windows from './windows.mjs'
+import { endKeeper, keeperNews, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
 export { systemDocker } from './linux.mjs'
 
@@ -77,8 +78,50 @@ export function runtimeFor(ctx, interactive) {
 function linuxRuntime(engine, host) {
   const vm = createVmRuntime(VM_PORTS)
   const selected = engine === 'vm' ? bind(vm, host) : bind(linux, host)
-  return { ...selected, cleanup: opts => cleanupLinux(vm, host, opts) }
+  return {
+    ...selected,
+    ensureRunning: () => keptUp(host, selected.ensureRunning),
+    install: () => keptUp(host, selected.install),
+    cleanup: opts => cleanupLinux(vm, host, opts),
+  }
 }
+
+/**
+ * Start the engine with, inside WSL 2, the keeper that keeps this distro running (`wsl-guest.mjs`). The keeper goes first: a
+ * first start takes minutes. When the engine does not start, a keeper that was there before stays, because a scan may run.
+ * @template {{ kind: string }} R @param {object} host @param {() => Promise<R>} start @returns {Promise<R>}
+ */
+async function keptUp(host, start) {
+  const kept = await keepWslUp(host)
+  let ready = false
+  try {
+    const result = await start()
+    ready = result.kind === 'ready'
+    return result
+  } finally {
+    if (!ready && kept.kind === 'started') await endKeeper(host)
+  }
+}
+
+const linuxHost = ctx => ({ ...hostFor(ctx, false), homedir: ctx.homedir })
+
+/** The user starts Kovo: inside WSL 2 an engine that runs may keep the distro up again after `kovo down`. */
+export const allowWslUp = async ctx => (ctx.platform === 'linux' ? turnKeeperOn(linuxHost(ctx)) : undefined)
+
+/** Keep the WSL 2 distro Kovo runs in up, also for an engine Kovo did not start. */
+export const keepThisWslUp = async ctx => (ctx.platform === 'linux' ? keepWslUp(linuxHost(ctx)) : undefined)
+
+/** {@link keepThisWslUp} for setup, with the news for the user, once. @returns {Promise<string | null>} */
+export const wslNews = async ctx => (ctx.platform === 'linux' ? keeperNews(linuxHost(ctx)) : null)
+
+/** The user stops Kovo (`kovo down`, uninstall): WSL may stop the distro. */
+export const letThisWslStop = async ctx => (ctx.platform === 'linux' ? turnKeeperOff(linuxHost(ctx)) : undefined)
+
+/** Kovo's engine stops, and another one may start: no keeper until then. */
+export const endWslKeeper = async ctx => (ctx.platform === 'linux' ? endKeeper(linuxHost(ctx)) : undefined)
+
+/** What to tell the user about an app on a Windows drive; null for every other folder. */
+export const appDriveNote = async (ctx, folder) => (ctx.platform === 'linux' ? windowsDriveNote(linuxHost(ctx), folder) : null)
 
 async function cleanupLinux(vm, host, opts) {
   const removedVm = await vm.remove(host)
@@ -91,6 +134,7 @@ async function cleanupLinux(vm, host, opts) {
   }
   const native = await linux.cleanup(host, opts)
   if (native.kind === 'blocked') return native
+  await endKeeper(host)
   return { ...native, removed: [...removedVm.removed, ...native.removed] }
 }
 
@@ -113,6 +157,7 @@ export async function retireLinuxSandbox(ctx) {
   const engine = await linux.retireEngine({ ...hostFor(ctx, false), homedir: ctx.homedir })
   if (engine.kind === 'failed') return { kind: 'failed', reason: `Kovo could not stop its Docker: ${engine.reason}` }
   const vm = await retireLinuxVm(ctx)
+  if (vm.kind !== 'failed') await endWslKeeper(ctx)
   return vm.kind === 'failed' ? { kind: 'failed', reason: `Kovo could not stop its VM: ${vm.reason}` } : { kind: 'stopped' }
 }
 

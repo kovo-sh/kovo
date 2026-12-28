@@ -63,6 +63,10 @@ export function linuxPaths(home, env) {
     /** The user Kovo asked an admin to add to the kvm group. */
     kvmGroupAsked: join(run, 'kvm-group-asked'),
     lingerMarker: join(run, 'linger-enabled-by-kovo'),
+    /** Inside WSL 2 (`wsl-guest.mjs`): the keeper's script, the mark of `kovo down`, and what setup last said about it. */
+    wslKeeper: join(run, 'wsl-keeper.sh'),
+    wslKeeperOff: join(run, 'wsl-keeper.off'),
+    wslKeeperTold: join(run, 'wsl-keeper.told'),
     uninstallRootScript: join(home, '.kovo-uninstall-root.sh'),
     dockerdLog: join(kovo, 'logs', 'dockerd.log'),
     unit: join(home, '.config', 'systemd', 'user', SERVICE_NAME),

@@ -17,6 +17,7 @@ import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
+import { allowWslUp, keepThisWslUp, letThisWslStop } from './runtime/index.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, errorFixes,
@@ -142,6 +143,8 @@ export async function startStack(ctx, flags) {
 
   const version = await runCompose(ctx, config, ['version', '--short'], { cwd: ctx.cwd })
   if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
+  await allowWslUp(ctx)
+  await keepThisWslUp(ctx)
   await assertDockerPreflights(ctx, config)
 
   // Refuse a server image that is not the pin before anything starts or the stack files name it: a refused image is
@@ -267,6 +270,7 @@ export async function cmdDown(ctx, flags) {
   const holders = flags.volumes === true ? await dataVolumeHolders(ctx, config) : []
   const res = await compose(ctx, config, args, { stdio: flags.json ? 'pipe' : 'inherit' })
   if (res.code !== 0) throw dockerFailure('`docker compose down`', res)
+  await letThisWslStop(ctx)
   if (holders.length > 0) {
     throw new CliError(
       `The stack was stopped, but Kovo's data is still in the volume ${dataVolumeName(config.project)}: ${holders.join(', ')} uses it.`,

@@ -285,6 +285,13 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     ctx.err(`[kovo] ${text}`)
     emit = withNote(emit, text)
   }
+  /** Say `text` now and in this call's final message, when there is something to say. @param {string | null} text */
+  const tell = text => {
+    if (text !== null) say(text)
+  }
+  await deps.allowWslUp(local)
+  // Also when the engine answers and nothing starts it: inside WSL its keeper can be gone.
+  if (isPassed(state.steps.runtime)) tell(await deps.wslNews(local))
   let recovered = false
   /** A start that found no sandbox, once per call: what setup does about it. Any other end of a start passes through. */
   const recover = async started => {
@@ -376,6 +383,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         if (job.kind === 'running') return emitRunning(emit, state, step, job.poll)
         outcome = runtimeOutcome(job.result)
         if (outcome.kind === 'done' && typeof outcome.details.notice === 'string') ctx.err(`[kovo] ${outcome.details.notice}`)
+        if (outcome.kind === 'done') tell(await deps.wslNews(local))
         if (outcome.kind === 'restart_required') {
           const bootId = await deps.bootId(ctx)
           state = {
@@ -411,6 +419,9 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
           : await pickApp(local, flags, deps, interactive)
         if (result.kind === 'selected' && result.app.kind !== 'url')
           emit = withCrlfWarning(emit, ctx, result.app.path, result.crlfScripts)
+        // Once: a later call finds the app chosen.
+        if (state.app === null && result.kind === 'selected' && result.app.kind !== 'url')
+          tell(await deps.appDriveNote(local, result.app.path))
         outcome =
           result.kind === 'selected'
             ? { kind: 'done', app: result.app }

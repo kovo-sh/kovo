@@ -11,6 +11,7 @@ import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeH
 import { identity, linuxPaths, realPath } from './runtime/linux-host.mjs'
 import { describeBlocked, hostFixes } from './runtime/linux-root-fixes.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
+import { KEEPER_BY_HAND, keeperState, keepWslUp } from './runtime/wsl-guest.mjs'
 import { setupLogFile } from './setup-log.mjs'
 import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
 import {
@@ -351,6 +352,36 @@ async function engineProcessChecks(ctx, probes) {
 }
 
 /**
+ * Inside WSL 2: does the process run that keeps this distro up while Kovo is on? Finding the engine starts it again, so
+ * `before` is how it was when doctor began. No row anywhere else.
+ * @param {object} ctx @param {import('./runtime/wsl-guest.mjs').KeeperState} before @param {boolean} engineRuns
+ */
+async function wslKeeperChecks(ctx, before, engineRuns) {
+  const title = 'Windows keeps this Linux running while Kovo is on'
+  const row = (status, detail, hint) => [check('wsl-keeper', title, false, status, detail, hint)]
+  const stops = 'Windows stops this Linux about 15 seconds after its last window closes, with Kovo and a running scan'
+  switch (before.kind) {
+    case 'not_wsl':
+      return []
+    case 'off':
+      return row(PASS, 'off since `kovo down`; the next `kovo setup` or `kovo up` turns it on')
+    case 'runs':
+      return row(PASS, `a small process of Kovo (pid ${before.pids.join(', ')}) keeps it running; \`kovo down\` ends it`)
+    case 'missing': {
+      if (!engineRuns) {
+        return row(WARN, `the process that does this is missing, and Kovo's engine does not answer. ${stops}`, 'Run `kovo setup --json`.')
+      }
+      const kept = await keepWslUp({ ...engineHost(ctx), sleep: ctx.sleep })
+      if (kept.kind === 'failed') return row(WARN, `the process that does this is missing: ${kept.reason}. ${stops}`, `${KEEPER_BY_HAND}.`)
+      return row(WARN, 'the process that does this was missing; this command started it again',
+        'Nothing to do now. If it goes missing again, look for what ends the processes of this Linux.')
+    }
+    default:
+      throw new Error(`unhandled WSL keeper: ${JSON.stringify(before)}`)
+  }
+}
+
+/**
  * What Kovo's own Linux engine still needs from this computer, from the same check as `kovo setup`. Only for a set up Kovo
  * that runs it: another Docker or the Kovo VM needs none of it.
  * @param {object} ctx @param {string} home
@@ -573,6 +604,11 @@ export async function runDoctor(ctx, flags) {
   const paths = stackPaths(home)
   const haveCompose = existsSync(paths.compose)
   const probes = runtimeProbes(ctx, config)
+  const inUse = ctx.platform === 'linux' && (haveCompose || existsSync(setupStatePath(home)))
+  // Before the probes: finding the engine starts a missing keeper again.
+  const keeper = inUse
+    ? await keeperState({ ...engineHost(ctx), sleep: ctx.sleep })
+    : { kind: /** @type {const} */ ('not_wsl') }
 
   // Independent probes start immediately; dependent checks chain on exactly the facts they need.
   const dockerInfo = probes.docker(['info', '--format', '{{.ServerVersion}}'])
@@ -717,7 +753,8 @@ export async function runDoctor(ctx, flags) {
 
   // After the Docker probes: resolving the runtime may just have started the engine.
   const engineRows = await timed(ctx, async () => ({
-    rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes))],
+    rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
+      ...(await wslKeeperChecks(ctx, keeper, await dockerOkP))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = await runtimeProfileP
