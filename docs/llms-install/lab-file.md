@@ -50,6 +50,16 @@ the browser and inside the lab, and no other lab has it. The plain name (`http:/
 only: another lab can have an `api` too, so Kovo does not test the app at it. See "A second address of the app" in the
 external-services page.
 
+A project of an older Kovo may still have a plain name. While another running lab has that name too, Kovo starts no scan, sign-in
+or retest of the project, from the dashboard or from the CLI, and pauses a run that is due to go on. It does the same when Docker does
+not answer. The message names the address, the other lab and two ways out:
+
+- Take the address out of the project in the dashboard, then run `kovo lab boot --force --json` in this app's folder. The container gets a
+  name of its own, and both labs keep running.
+- Stop the other lab with `kovo lab down --repo <its folder> --json`. This deletes that lab's data, so ask the user first.
+
+Then start the scan again, or resume the paused run. A lab also does not start while a running scan tests a name that it has.
+
 ## When the app has no Dockerfile
 
 Write one in `.kovo/`, not in the app's own folders, and build the whole app folder with it:

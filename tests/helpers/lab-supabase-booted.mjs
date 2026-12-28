@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../../packages/cli/src/lab-restore.mjs'
-import { withEgressFakes } from './lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './lab-egress-engine.ts'
 import { databaseAnswer, gatewayStdout } from './lab-supabase-gateway.ts'
 
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada' }
@@ -111,6 +111,7 @@ export async function booted(
       repo,
       labSource,
       engine,
+      rpc: noProjects,
       home,
       onProgress: p => state.steps.push(p),
     })

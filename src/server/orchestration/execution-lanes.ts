@@ -25,6 +25,7 @@ import {
   mergeRunSecretsWithCustody,
 } from '../boundary/custody/principal.ts'
 import { prefetchScanStartRepoSync } from './startup-parallel.ts'
+import { requireOwnAddresses } from './run-own-addresses.ts'
 import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '../run-actor.ts'
@@ -235,6 +236,7 @@ export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run):
     'persona-auth',
     async signal => {
       try {
+        await requireOwnAddresses(ctx, run.id, signal)
         await ctx.personaAuth.startRunRefreshers(
           ctx.storage,
           run.id,

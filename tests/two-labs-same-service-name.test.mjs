@@ -1,11 +1,12 @@
 /**
  * Two labs that both have a service `api`: every address that a scan of one app gets leads to that app's own container, in
  * every start order and also when the other lab starts later. A plain service name that an older Kovo stored can lead to the
- * other lab, so Kovo then refuses the start or the scan and names the lab to stop. The real CLI, boot and restore run over a
- * fake Docker whose name lookup answers as the real one does: one address, of the first network by name that knows the name.
+ * other lab, so the CLI then refuses the lab's start and the Kovo server the scan, and both name the lab to stop. The real
+ * CLI, boot, restore and server check run over a fake Docker whose name lookup answers as the real one does: one address, of
+ * the first network by name that knows the name.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -18,6 +19,7 @@ import {
 } from '../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
+import { requireOwnAddresses } from '../src/server/orchestration/run-own-addresses.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
@@ -38,6 +40,9 @@ async function computer(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const home = join(root, 'home')
   mkdirSync(join(home, 'labs'), { recursive: true })
+  /** The server's data volume, which the CLI reaches with `docker exec`. */
+  const dataDir = join(root, 'data')
+  const inVolume = path => join(dataDir, path.slice('/data/'.length))
 
   /** Kovo's own networks, and the running containers: id -> its network and names. */
   const joined = new Set(['kovo_default'])
@@ -101,7 +106,7 @@ async function computer(t) {
 
   const labContainers = () =>
     ok([...containers.values()].map(c => `${c.id} ${c.project}\n`).join(''))
-  const engine = withEgressFakes(
+  const fakes = withEgressFakes(
     {
       kovoProject: 'kovo',
       compose: async (args, options) => {
@@ -132,6 +137,7 @@ async function computer(t) {
             : fail('No such object')
         }
         if (cmd.startsWith('network connect')) joined.add(args[2])
+        if (cmd.startsWith('network disconnect')) joined.delete(args[2])
         if (args[0] === 'exec' && args[2] === 'node') {
           const [asked, timeout] = args.slice(5)
           if (timeout !== undefined)
@@ -145,19 +151,76 @@ async function computer(t) {
     { labContainers },
   )
 
+  const engine = {
+    ...fakes,
+    docker: async (args, options) => {
+      const [verb, , program] = args
+      if (verb === 'exec' && program === 'mkdir')
+        mkdirSync(inVolume(args.at(-1)), { recursive: true })
+      if (verb === 'exec' && program === 'ln') {
+        rmSync(inVolume(args.at(-1)), { force: true })
+        symlinkSync(args.at(-2), inVolume(args.at(-1)))
+      }
+      return fakes.docker(args, options)
+    },
+  }
+
+  /** The same Docker as the server sees it through its proxy. */
+  const serverDocker = async args => {
+    if (args[0] === 'ps') return labContainers().stdout
+    assert.deepEqual(args.slice(0, 2), ['container', 'inspect'])
+    const describe = id => {
+      if (id === KOVO)
+        return {
+          hostname: id,
+          labels: {},
+          networks: Object.fromEntries([...joined].map(n => [n, {}])),
+        }
+      const { lab, project, network, names } = containers.get(id)
+      const folder = labs[lab].repo
+      const labels = {
+        'com.docker.compose.project': project,
+        'com.docker.compose.project.working_dir': folder,
+      }
+      return { hostname: id, labels, networks: { [network]: { Aliases: names } } }
+    }
+    return args
+      .slice(4)
+      .map(id => `${JSON.stringify(describe(id))}\n`)
+      .join('')
+  }
+
   // The Kovo server.
   const projects = new Map()
   /** The origins each started scan may test. */
   const scans = []
+  /** The last run that the CLI created. */
+  let run = null
+  /** The server's own check of a scan start, for the origins of `run`. */
+  const mayStart = origins => {
+    const storage = {
+      directory: dataDir,
+      run: () => run,
+      project: id => projects.get(id),
+      scopePolicy: () => ({ targetOrigins: origins, authOrigins: [], assetOrigins: [] }),
+      boundaryRows: {
+        listProjectPersonaRows: () => [],
+        projectLabVendorRoutes: () => ({ kind: 'none' }),
+      },
+      transaction: work => work(),
+    }
+    const serverPlace = { kind: 'container', id: KOVO, docker: serverDocker }
+    return requireOwnAddresses({ storage, serverPlace }, RUN, new AbortController().signal)
+  }
   const addProject = (id, origins) => {
     const assets = origins.map(origin => ({ id: origin, origin, thirdParty: false }))
     projects.set(id, { id, environment: 'local-lab', seeds: origins.slice(0, 1), assets })
   }
-  const answer = (name, data) => {
+  const answer = async (name, data) => {
     const project = projects.get(data?.projectId)
     switch (name) {
       case 'workspaceData':
-        return { projects: [...projects.values()] }
+        return { projects: [...projects.values()], recentRuns: run === null ? [] : [run] }
       case 'createProject': {
         const id = `${projects.size + 1}`.repeat(8) + '-1111-4111-8111-111111111111'
         addProject(id, data.seeds)
@@ -172,15 +235,21 @@ async function computer(t) {
       case 'registerLabVendorRoutes':
         return { hosts: [] }
       case 'createRun':
-        scans.push({ projectId: data.projectId, origins: [] })
+        run = { id: RUN, projectId: data.projectId, phase: 'review', status: 'waiting' }
         return { id: RUN }
-      case 'runData': {
-        const { assets } = projects.get(scans.at(-1).projectId)
-        return { run: { id: RUN, phase: 'review', status: 'waiting', candidates: assets } }
-      }
-      case 'commandRun':
-        scans.at(-1).origins = data.assetIds
+      case 'runData':
+        return { run: { ...run, candidates: projects.get(run.projectId).assets } }
+      case 'commandRun': {
+        if (data.action === 'stop') {
+          run.status = 'stopped'
+          return {}
+        }
+        assert.equal(data.action, 'scope')
+        await mayStart(data.assetIds)
+        run.status = 'running'
+        scans.push({ projectId: run.projectId, origins: data.assetIds })
         return {}
+      }
       default:
         return assert.fail(`unexpected call ${name}`)
     }
@@ -192,11 +261,19 @@ async function computer(t) {
     const at = new URL(req.url, 'http://x')
     const payload = JSON.parse(body || at.searchParams.get('payload') || 'null')
     const data = payload === null ? undefined : wire.decodePayload(payload).data
-    const result = answer(names.get(at.pathname.split('/').at(-1)), data)
+    const sent = await answer(names.get(at.pathname.split('/').at(-1)), data).then(
+      result => wire.encodePayload({ result }).t,
+      error => ({
+        t: 25,
+        i: 0,
+        s: { message: wire.encodePayload(error.message).t },
+        c: '$TSR/Error',
+      }),
+    )
     res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify(wire.encodePayload({ result }).t))
+    res.end(JSON.stringify(sent))
   })
-  const rpc = async (name, data) => answer(name, data)
+  const rpc = answer
 
   const boot = name => {
     const { repo } = labs[name]
@@ -242,7 +319,17 @@ async function computer(t) {
       if (c.service === 'api') c.names = c.names.filter(n => n !== labAlias(c.project, 'api'))
   }
   const running = name => rows(labs[name].project).length > 0
-  return { labs, boot, restore, cli, scan, scans, leadsTo, madeByOlderKovo, running, stop, start }
+  /** `kovo up` after an update: a new container of the Kovo server, which is on no lab's network. */
+  const newServer = () => {
+    joined.clear()
+    joined.add('kovo_default')
+  }
+  const runStatus = () => run?.status
+  const unlink = () => rmSync(join(dataDir, 'lab-ext', 'by-project'), { recursive: true })
+  return {
+    ...{ labs, boot, restore, cli, scan, scans, leadsTo, madeByOlderKovo, running, stop, start },
+    ...{ newServer, runStatus, unlink },
+  }
 }
 
 const ready = result => assert.equal(result.kind, 'ready', JSON.stringify(result))
@@ -309,6 +396,28 @@ for (const [stored, other] of [
     }
   })
 
+  test(`a scan of ${stored} is under way and its lab is stopped: ${other} takes no name of that scan`, async t => {
+    const pc = await computer(t)
+    ready(await pc.boot(other))
+    pc.stop(pc.labs[other])
+    ready(await pc.boot(stored))
+    pc.madeByOlderKovo(stored)
+    assert.equal((await pc.scan(stored)).status, 'ok')
+    pc.stop(pc.labs[stored])
+    for (const start of [pc.restore, pc.boot]) {
+      const refused = await start(other)
+      assert.equal(refused.kind, 'failed', JSON.stringify(refused))
+      assert.ok(refused.hint.includes(API), refused.hint)
+      assert.deepEqual(
+        refused.fixes.map(f => f.command),
+        [`kovo runs stop ${RUN} --json`],
+      )
+      assert.equal(pc.running(other), false)
+    }
+    assert.equal((await pc.cli(stored, ['runs', 'stop', RUN])).status, 'ok')
+    ready(await pc.boot(other))
+  })
+
   test(`a scan of ${stored} is refused while its plain name could lead to ${other}`, async t => {
     const pc = await computer(t)
     ready(await pc.boot(other))
@@ -320,6 +429,9 @@ for (const [stored, other] of [
     assert.ok(refused.message.includes(pc.labs[other].repo), refused.message)
     assert.deepEqual(refused.commands, [`kovo lab down --repo ${pc.labs[other].repo} --json`])
     assert.deepEqual(pc.scans, [], 'no scan was started')
+    assert.equal(pc.runStatus(), 'stopped', 'the run made for it does not wait for an approval')
+    assert.ok(refused.message.includes("deletes that lab's data"), refused.message)
+    assert.ok(refused.message.includes('kovo lab boot --force'), refused.message)
     // Also when the app itself is down: the name then leads to the other one alone.
     pc.stop(pc.labs[stored])
     assert.equal((await pc.scan(stored)).status, 'error')
@@ -353,4 +465,32 @@ test('two labs that start at the same moment do not both stay up with a shared p
   pc.stop(pc.labs['app-b'])
   await Promise.all([pc.restore('app-a'), pc.restore('app-b')])
   assert.ok(!(pc.running('app-a') && pc.running('app-b')))
+})
+
+test('two labs that come back with a new Kovo server do not both stay up with a shared plain name', async t => {
+  const pc = await computer(t)
+  ready(await pc.boot('app-a'))
+  ready(await pc.boot('app-b'))
+  pc.madeByOlderKovo('app-b')
+  pc.stop(pc.labs['app-a'])
+  pc.stop(pc.labs['app-b'])
+  pc.newServer()
+  const results = await Promise.all([pc.restore('app-a'), pc.restore('app-b')])
+  assert.ok(!(pc.running('app-a') && pc.running('app-b')), JSON.stringify(results))
+  assert.ok(
+    results.some(r => r.kind === 'failed' && r.hint.includes(API)),
+    JSON.stringify(results),
+  )
+})
+
+test('a lab of an older Kovo that only restarts is known as its own: its scan starts', async t => {
+  const pc = await computer(t)
+  ready(await pc.boot('app-a'))
+  pc.madeByOlderKovo('app-a')
+  pc.unlink()
+  pc.stop(pc.labs['app-a'])
+  ready(await pc.restore('app-a'))
+  const result = await pc.scan('app-a')
+  assert.equal(result.status, 'ok', result.message)
+  assert.ok(pc.scans.at(-1).origins.includes(API))
 })

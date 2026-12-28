@@ -177,7 +177,10 @@ test('a lost lab record reuses the oldest local-lab project seeded with the orig
   })
   const created = await fresh.boot()
   assert.equal(created.projectId, NEW_ID)
-  assert.deepEqual(fresh.rpcCalls, ['workspaceData', 'createProject', 'registerLabVendorRoutes'])
+  // Whether the lab may run beside the running scans: before it starts, before Kovo joins it and after.
+  const beside = ['workspaceData', 'workspaceData', 'workspaceData']
+  const register = ['workspaceData', 'createProject', 'registerLabVendorRoutes']
+  assert.deepEqual(fresh.rpcCalls, [...beside, ...register])
 })
 
 test('several candidate ports: the one answering HTTP is the entry; a database port never is', async t => {

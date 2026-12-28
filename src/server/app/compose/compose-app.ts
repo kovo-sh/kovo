@@ -12,9 +12,11 @@ import { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../../boundary/transport/broker.ts'
 import { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { getSharedLabRunner, type LabRunner } from '../../lab-runner.ts'
 // Fills the port through which an account that signs in by mail reads the lab's catcher.
 import '../../runtime/lab/lab-mail.ts'
+import { ownServerPlace, type ServerPlace } from '../../runtime/lab/lab-shared-names.ts'
 import { LinuxWorkerBackend, type WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import type { Store } from '../../store.ts'
 
@@ -26,6 +28,7 @@ export interface ExecutionServiceOverrides {
   readonly backend?: WorkerBackend
   readonly personaAuth?: PersonaAuthManager
   readonly labRunner?: LabRunner
+  readonly serverPlace?: ServerPlace
   /** Clock + timer source of the broker composed here (default: `liveHostRuntime`); an injected `broker` brings its own. */
   readonly hostRuntime?: HostRuntime
 }
@@ -40,6 +43,8 @@ export interface ExecutionServices {
   readonly ownsBroker: boolean
   readonly backend: WorkerBackend
   readonly labRunner: LabRunner
+  /** Where this server looks container names up, and the Docker that knows whose they are. */
+  readonly serverPlace: ServerPlace
   readonly ownsLabRunner: boolean
 }
 
@@ -124,5 +129,6 @@ export function composeExecutionServices(
       }),
     labRunner: overrides.labRunner ?? getSharedLabRunner(),
     ownsLabRunner: Boolean(overrides.labRunner),
+    serverPlace: overrides.serverPlace ?? ownServerPlace(defaultRuntimeEnv().env),
   }
 }

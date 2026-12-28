@@ -15,7 +15,7 @@ import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { setupLogFile } from '../packages/cli/src/setup-log.mjs'
 import { harness, signInUrl, waitingSignIn } from './helpers/cli-setup-harness.ts'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
 
 const SETUP = 'kovo setup --json'
@@ -422,7 +422,14 @@ async function refusedRestart(t, stderr) {
   })
   const clock = { now: () => 0, sleep: async () => {} }
   const labSource = async () => ({ kind: 'host', path: repo })
-  const result = await labRestore(clock, { repo, labSource, engine, home, onProgress: () => {} })
+  const result = await labRestore(clock, {
+    repo,
+    labSource,
+    engine,
+    rpc: noProjects,
+    home,
+    onProgress: () => {},
+  })
   assert.equal(result.kind, 'failed', JSON.stringify(result))
   return { result, log: readFileSync(setupLogFile(home), 'utf8') }
 }

@@ -45,6 +45,8 @@ function rpcContext(storage: Store): { ctx: ActionContext; wakes: () => number }
     // Background subdomain discovery is never launched in this hermetic test (zero network).
     runSupervisedBackgroundTask: async () => {},
     wake: () => { wakes += 1 },
+    storage,
+    serverPlace: { kind: 'computer' },
   }
   const ctx = createActionContext({
     store: () => storage,

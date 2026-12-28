@@ -7,6 +7,7 @@
  * boot asks (`lab-boot-diagnostics.mjs`), and which other labs run (`lab-shared-names.mjs`), and hands every other call to
  * the wrapped fake. No Docker, no network.
  */
+import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 
@@ -107,6 +108,12 @@ export interface EgressFakeOptions {
   labContainers?: () => Res
   /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
   buildkitdConfigs?: { path: string; text: string; mode: number }[]
+}
+
+/** A server whose only answer is that it has no projects, which a lab asks before it starts. Any other call fails the test. */
+export const noProjects = async (name: string): Promise<{ projects: never[] }> => {
+  assert.equal(name, 'workspaceData', 'the only server call of a lab that is not registered')
+  return { projects: [] }
 }
 
 const HOST_CHECK_ID = 'hostcheck0001'

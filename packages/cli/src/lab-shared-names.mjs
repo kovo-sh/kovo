@@ -2,15 +2,17 @@
 // leads to one container only, whichever lab Docker picks. So a boot adds only a lab's own names to its project (`labAlias`),
 // which lead nowhere else. A project may still have a plain one: an older Kovo stored it, or somebody added it because the
 // app's own code calls it. While another running lab has that name too, a scan could report that app's behaviour as this
-// one's. So then no scan starts, and no lab starts that would bring this about.
+// one's. The Kovo server then starts no scan (`src/server/orchestration/run-own-addresses.ts`), and here no lab starts that
+// would bring this about, also not under a scan that is running.
 import { redactText } from './fix-prompt.mjs'
 import { labDnsNames } from './lab-compose-policy.mjs'
-import { labAlias, labEngine } from './lab-engine.mjs'
-import { containerNetworks, endpointNames, kovoContainer, LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { labAlias } from './lab-engine.mjs'
+import {
+  containerNetworks, endpointNames, kovoContainer, LAB_PROJECT_PREFIX, lastLine, leaveLabNetworks, PROJECT_LABEL,
+} from './lab-network.mjs'
 import { labRecords } from './lab-record.mjs'
 import { labFolder } from './lab-stop.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { assertNever, CliError } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -91,7 +93,19 @@ function waysOut(ctx, home, { tested, origin }, stop) {
 }
 
 /**
- * Whether a lab may run beside the labs that run now: not when an address that a project has would then lead to two of them.
+ * The projects with a scan under way, and that scan. @param {any} workspace `workspaceData()`
+ * @returns {Map<string, { runId: string, name: string }>} by project id
+ */
+function scannedNow({ projects = [], recentRuns = [] }) {
+  const latest = projects.flatMap(p => (p?.latestRun ? [{ ...p.latestRun, projectId: p.id }] : []))
+  const running = [...recentRuns, ...latest].filter(run => run?.status === 'running')
+  const nameOf = id => projects.find(p => p?.id === id)?.name ?? id
+  return new Map(running.map(({ id, projectId }) => [projectId, { runId: id, name: nameOf(projectId) }]))
+}
+
+/**
+ * Whether a lab may run beside the labs and scans that run now: not when an address that a project has would then lead to two
+ * labs, or a scan whose own lab is stopped would test this one.
  * @param {Ctx} ctx @param {LabEngine} engine @param {LabRpc} rpc @param {string} home
  * @param {{ project: string, projectId: string | null, model: any }} lab `model`: its lab file as compose reads it
  * @returns {Promise<StartCheck>}
@@ -106,10 +120,10 @@ export async function mayStartLab(ctx, engine, rpc, home, { project, projectId, 
   const services = Object.entries(model.services ?? {})
   const mine = new Set(services.flatMap(([name, service]) => labDnsNames(name, service ?? {}).map(({ dns }) => dns.toLowerCase())))
   const others = [...seen.names].filter(([other, names]) => other !== project && [...mine].some(name => names.has(name)))
-  if (others.length === 0) return { kind: 'free' }
 
   try {
-    const projects = (await rpc('workspaceData', undefined))?.projects ?? []
+    const workspace = (await rpc('workspaceData', undefined)) ?? {}
+    const projects = workspace.projects ?? []
     const stored = async id => {
       if (!projects.some(p => p?.id === id)) return []
       const { assets } = await rpc('projectData', { projectId: id })
@@ -131,6 +145,14 @@ export async function mayStartLab(ctx, engine, rpc, home, { project, projectId, 
         return { kind: 'refused', reason, fixes: command === null ? [] : [{ text, command }] }
       }
     }
+    for (const [scanned, { runId, name }] of scannedNow(workspace)) {
+      const origin = scanned === projectId ? undefined : (await stored(scanned)).find(o => mine.has(hostOf(o)))
+      if (origin === undefined) continue
+      const text = 'Wait until that scan has ended, or stop it (this keeps its findings)'
+      const reason = `A scan of ${redactText(name)} is running and tests ${origin}, and this lab has a container named ` +
+        `${hostOf(origin)} too, so the scan could test the wrong app. Kovo did not start this lab. ${text}.`
+      return { kind: 'refused', reason, fixes: [{ text, command: kovoCommand(['runs', 'stop', runId, '--json'], ctx) }] }
+    }
     return { kind: 'free' }
   } catch (error) {
     return refused(`Kovo could not check which addresses its projects have: ${redactText(error?.message ?? error)}.`)
@@ -138,31 +160,15 @@ export async function mayStartLab(ctx, engine, rpc, home, { project, projectId, 
 }
 
 /**
- * Refuse a scan of a lab while one of the addresses it would test could lead to another running lab.
- * @param {Ctx} ctx @param {string} home @param {string} projectId @param {string[]} origins what the scan would test
- * @param {typeof labEngine} engineOf
+ * The same question once Kovo is on the lab's networks. Two labs that start at the same moment do not see each other before
+ * that: a new Kovo server is on neither one's networks. If the lab may not stay, Kovo leaves it, and then `stop` ends it.
+ * @param {LabEngine} engine @param {string} kovoId @param {string} project @param {() => Promise<StartCheck>} beside
+ * @param {() => Promise<string>} stop what to add to the reason @returns {Promise<StartCheck>}
  */
-export async function refuseSharedNames(ctx, home, projectId, origins, engineOf) {
-  const lab = labRecords(home).find(({ record }) => record.projectId === projectId)
-  if (lab === undefined) return
-  // The app itself is always registered under a name of its own. Most labs have only such names, which need no question to Docker.
-  const second = origins.filter(origin => origin !== lab.record.origin)
-  if (plainNames(lab.project, second).length === 0) return
-  const engine = engineOf(ctx, home)
-  const kovo = await kovoContainer(engine)
-  /** @type {NameCheck} */
-  const check = kovo.kind === 'failed' ? kovo : await sharedNameOf(engine, kovo.id, lab.project, second)
-  switch (check.kind) {
-    case 'free':
-      return
-    case 'failed':
-      throw new CliError(`Kovo started no scan, because it could not check where the app's addresses lead: ${check.reason}`)
-    case 'shared': {
-      const { text, command } = waysOut(ctx, home, check.name, check.name.other)
-      const message = `${sharedNameReason(ctx, home, check.name)}. Kovo started no scan. ${text}.`
-      throw new CliError(message, { hint: command ?? undefined })
-    }
-    default:
-      return assertNever(check, 'name check')
-  }
+export async function mayKeepLab(engine, kovoId, project, beside, stop) {
+  const check = await beside()
+  if (check.kind === 'free') return check
+  const left = await leaveLabNetworks(engine, kovoId, project)
+  const stillOn = left.kind === 'failed' ? ` ${left.reason}.` : ''
+  return { ...check, reason: check.reason + stillOn + (await stop()) }
 }

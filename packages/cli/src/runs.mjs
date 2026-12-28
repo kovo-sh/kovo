@@ -6,8 +6,6 @@ import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { assertModelCredit, scanCreditBelowCap } from './model-credit.mjs'
-import { labEngine } from './lab-engine.mjs'
-import { refuseSharedNames } from './lab-shared-names.mjs'
 import {
   BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion,
   confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
@@ -16,7 +14,7 @@ import { planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
-import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
+import { resolveConnection, resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
 import { onboardingCommand } from './setup.mjs'
 import { readState } from './stack.mjs'
 import { isLeftOut, kovoCommand } from './user-command.mjs'
@@ -433,13 +431,12 @@ const SCAN_STATUS = Object.freeze({ 0: 'ok', 1: 'error', 2: 'findings_or_reprodu
 
 /**
  * `kovo scan`: with `--json`, exactly one `kovo.agent/v1` envelope on stdout, also for usage and server errors.
- * @param {{ setup?: { labEngine?: typeof labEngine } }} [overrides] port overrides for hermetic tests
  */
-export function cmdScan(ctx, flags, { setup } = {}) {
-  return agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit, setup?.labEngine ?? labEngine))
+export function cmdScan(ctx, flags) {
+  return agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit))
 }
 
-async function scan(ctx, flags, emit, engineOf) {
+async function scan(ctx, flags, emit) {
   const example = 'kovo scan --origin https://staging.example.com --json'
   const origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
   if (!origins.length && !flags.project) {
@@ -482,10 +479,6 @@ async function scan(ctx, flags, emit, engineOf) {
   const scanOrigins = target.kind === 'local_lab' ? target.origins : origins
   let projectId = target.kind === 'local_lab' ? target.projectId : given
   const detail = projectId === given ? givenDetail : await rpcCall(ctx, conn, 'projectData', { projectId })
-  if (target.kind === 'local_lab' && projectId) {
-    const firstParty = (detail?.assets ?? []).filter(a => !a.thirdParty).map(a => a.origin)
-    await refuseSharedNames(ctx, home, projectId, scanOrigins.length ? scanOrigins : firstParty, engineOf)
-  }
   // Personas (test accounts) to sign in as: handles/ids of this project's personas; they raise an unset tier to 2.
   const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier: tierRaw }, ctx)
   if (personaPlan.kind === 'usage') throw usage(personaPlan.message, personaPlan.hint)
@@ -562,7 +555,7 @@ async function scan(ctx, flags, emit, engineOf) {
         : candidates.filter(c => !c.thirdParty).map(c => c.id)
     }
     if (!assetIds.length) throw new CliError(`None of the requested origins are scannable candidates for run ${runId}.`)
-    await rpcCall(ctx, conn, 'commandRun', {
+    const approval = {
       requestId: randomUUID(),
       runId,
       action: 'scope',
@@ -574,7 +567,16 @@ async function scan(ctx, flags, emit, engineOf) {
       budgetUsd,
       ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
       ...policy,
-    })
+    }
+    try {
+      await rpcCall(ctx, conn, 'commandRun', approval)
+    } catch (error) {
+      // The server refused the start: end the run this command made for it. Its answer is what the user needs.
+      if (error instanceof RpcServerError)
+        await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
+          .catch(e => log(`[kovo] Run ${runId} was not stopped: ${e.message}`))
+      throw error
+    }
     log(`[kovo] Approved ${assetIds.length} origin(s); scan started.`)
   }
 

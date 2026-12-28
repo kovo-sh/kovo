@@ -14,7 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { listenDisposable } from './helpers/disposable.ts'
-import { blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CLI = join(ROOT, 'packages', 'cli')
@@ -440,7 +440,7 @@ test('restore: the restarted lab reads its runtime gate log with the recorded up
   gateCalls.length = 0
   const result = await restore.labRestore(
     { now: () => 0, sleep: async () => {} },
-    { repo: f.repo, engine: wrapped, home: f.home, onProgress: () => {} },
+    { repo: f.repo, engine: wrapped, rpc: noProjects, home: f.home, onProgress: () => {} },
   )
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   assert.deepEqual(result.warnings, [], 'no egress_log_unread')
