@@ -36,7 +36,8 @@ type Twin = 'vulnerable' | 'clean'
 
 /**
  * Records. `vulnerable`: any tenant reads any record; `clean`: a foreign read is a 404 until the owner shares the record,
- * and sharing is a mutating `GET /share` (by design, so no finding).
+ * and sharing is a mutating `GET /share` (by design, so no finding). The vulnerable preview evaluates a
+ * template expression, the clean one echoes it.
  */
 function recordsApp(twin: Twin, wire: string[]) {
   const records = new Map<string, { id: string; note: string; tenant: string }>()
@@ -46,6 +47,12 @@ function recordsApp(twin: Twin, wire: string[]) {
     if (actor !== null) wire.push(`${actor} ${method} ${step ?? url.pathname}`)
     const tenant = PERSONAS.find(p => p.handle === actor)?.tenant
     if (tenant === undefined) return [401, { error: 'unauthorized' }]
+    if (url.pathname === '/api/preview') {
+      const text = String(json['text'])
+      const product = (_m: string, a: string, b: string) => String(BigInt(a) * BigInt(b))
+      const evaluated = text.replace(/\{\{(\d+)\*(\d+)\}\}/g, product)
+      return [200, { name: json['name'], preview: twin === 'clean' ? text : evaluated }]
+    }
     const [id = '', action] = url.pathname.split('/').slice(3)
     if (method === 'POST') {
       const made = { id: String(700 + records.size), note: String(json['note']), tenant }
@@ -77,12 +84,17 @@ const PRELUDE = `
   const share = (id, step) => owner.fetch('/api/records/' + id + '/share?step=' + step)
 `
 
-async function prove(t: TestContext, body: string, twin: Twin = 'vulnerable') {
+async function prove(
+  t: TestContext,
+  body: string,
+  twin: Twin = 'vulnerable',
+  oracle: string = UNIVERSAL_PROVE_ORACLE,
+) {
   const wire: string[] = []
   const origin = await startJsonFixture(t, PERSONAS, recordsApp(twin, wire))
   const { host } = loopbackProveHost(t, origin, PERSONAS)
   const out = await host.runProofScript({
-    oracle: UNIVERSAL_PROVE_ORACLE,
+    oracle,
     script: `${PRELUDE}\n${body}`,
   })
   return { out, wire, dump: JSON.stringify({ out, wire }) }
@@ -247,7 +259,7 @@ describe('3. kovo.setup after kovo.control', () => {
       for (const n of [1, 2]) try { await kovo.setup(() => share(id, 'share')) } catch (e) { console.log('no' + n, e.message) }`,
       'clean',
     )
-    assert.equal(r.out.confirmed, false, r.dump)
+    assertSettled(r, 'clean')
     assert.ok(!sent(r, 'share'), r.dump)
     for (const n of ['no1', 'no2'])
       assert.match(String(consoleNotesOf(r.out)[n]), /kovo\.setup: ran after kovo\.probe/, r.dump)
@@ -290,8 +302,10 @@ describe('4. what a refused block leaves behind', () => {
         assertSettled(r, twin)
         assert.notEqual(consoleNotesOf(r.out)['no'], undefined, 'the first call was refused')
         assert.ok(sent(r, 'p') && !sent(r, 'x'), r.dump)
-        const controls = slotsOf(r, 'GET /api/records/700').filter(s => s === 'control')
-        assert.deepEqual(controls, ['control'], r.dump)
+        // The corrected round binds exactly what a script with no refused call binds.
+        const plain = await prove(t, `${SETUP}\n${CONTROL}\n${PROBE}`, twin)
+        assert.deepEqual(slotsOf(r, ''), slotsOf(plain, ''), r.dump)
+        assert.ok(slotsOf(r, '').includes('control'), r.dump)
       })
 
   const tainted = [
@@ -326,6 +340,40 @@ describe('4. what a refused block leaves behind', () => {
       assertMisuse(r, says)
       assert.ok(!sent(r, 'c') && !sent(r, 'p'), r.dump)
     })
+})
+
+describe('every subtraction still confirms a real finding, and its clean twin rejects', () => {
+  const BEFORE = `const m = kovo.mint('mathChallenge')
+    const render = text => owner.fetch('/api/preview', { method: 'POST', json: { name: 'a', text } })
+    const id = await kovo.setup(async () => idOf(await plant()))`
+  const CONTROL = 'await kovo.control(() => render(m.benign))'
+  const PROBE = 'await kovo.probe(() => render(m.expr))'
+  const cases = [
+    [
+      'the unnamed control reads after its returned write',
+      `await kovo.control(async () => { const res = await render(m.benign); await read(owner, id, 'late'); return res })`,
+    ],
+    [
+      'kovo.setup follows kovo.control',
+      `${CONTROL}\nawait kovo.setup(() => read(owner, id, 'late'))`,
+    ],
+    [
+      'a caught pre-wire refusal precedes the control',
+      `try { await kovo.control('com' + 'mitt', () => 1) } catch (e) { console.log('no', e.message) }\n${CONTROL}`,
+    ],
+  ] as const
+  for (const [name, middle] of cases) {
+    const script = `${BEFORE}\n${middle}\n${PROBE}`
+    it(`TP twin: ${name}, and the vulnerable app confirms`, async t => {
+      const r = await prove(t, script, 'vulnerable', 'compute_expr')
+      assert.deepEqual([r.out.confirmed, r.out.reasonCode], [true, 'confirmed'], r.dump)
+    })
+    it(`clean twin: ${name}, and the kernel rejects`, async t => {
+      const r = await prove(t, script, 'clean', 'compute_expr')
+      const rejected = [false, 'causal_effect_unwitnessed']
+      assert.deepEqual([r.out.confirmed, r.out.reasonCode], rejected, r.dump)
+    })
+  }
 })
 
 describe('5. two owner plants', () => {
