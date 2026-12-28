@@ -38,7 +38,12 @@ interface Clients {
 }
 interface Engine {
   engineEnv(ctx: object, endpoint: string | null): NodeJS.ProcessEnv
-  systemdUnit(paths: Paths, args: string[], env: Record<string, string>): string
+  systemdUnit(
+    paths: Paths,
+    args: string[],
+    env: Record<string, string>,
+    extraDirs: string[],
+  ): string
   engineProcess(ctx: object): Promise<{ kind: string; pid?: string }>
   startEngine(ctx: object, ident: object): Promise<Launched>
   restartEngine(ctx: object, ident: object): Promise<Launched>
@@ -207,7 +212,7 @@ describe('linux-engine', () => {
 
   test('a unit argument is quoted for systemd', t => {
     const { p } = host(t)
-    assert.match(engine.systemdUnit(p, ['a "b" 5% \\'], {}), / "a \\"b\\" 5%% \\\\"\n/)
+    assert.match(engine.systemdUnit(p, ['a "b" 5% \\'], {}, []), / "a \\"b\\" 5%% \\\\"\n/)
   })
 
   test("a pid counts as Kovo's only when its command line names Kovo's runtime dir", async t => {

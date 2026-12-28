@@ -23,6 +23,8 @@ const { removePosixPathBlocks } = await load('uninstall.mjs')
 
 const { runCli } = await load('cli.mjs')
 
+/** A computer that systemd runs, with the network device its sandbox needs. */
+const SYSTEM = { '/run/systemd/system': '', '/dev/net/tun': '' }
 const IDENT = { user: 'ana', uid: '1000' }
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -31,6 +33,17 @@ function tempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-missing-tools-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
+}
+
+/** `files` exist too for code that reads this machine's own files. */
+function addSystemFiles(t, files) {
+  const access = fsp.access
+  t.after(() => {
+    fsp.access = access
+    syncBuiltinESMExports()
+  })
+  fsp.access = async (path, ...rest) => (files.includes(path) ? undefined : access(path, ...rest))
+  syncBuiltinESMExports()
 }
 
 /** A command over the harness's temp home; doctor and uninstall repeat a check's text in `remediation`. */
@@ -59,7 +72,7 @@ const hostExec = commands => async (cmd, args) => {
 
 /** A host without subordinate id ranges; `files` are its other files. */
 function fakeHost({ commands = ['sudo'], files = {}, exec = hostExec(commands) } = {}) {
-  const contents = new Map(Object.entries(files))
+  const contents = new Map(Object.entries({ ...SYSTEM, ...files }))
   const slept = []
   const read = async path => {
     if (contents.has(path)) return contents.get(path)
@@ -114,7 +127,7 @@ test('unknown package manager: one message names every program, the packages, th
   const looked = fakeHost()
   const found = await linux.detect(looked.ctx)
   assert.match(found.reason, /newuidmap.*nft.*no subordinate id range/s)
-  assert.equal(looked.contents.size, 0)
+  assert.deepEqual([...looked.contents.keys()], Object.keys(SYSTEM))
 })
 
 test('the envelope leads with what the user does, without a command, and ends with setup', async t => {
@@ -247,6 +260,7 @@ test('an engine that has ended is not waited for; one that is still starting or 
 })
 
 test('doctor names the same missing items as setup, and never Docker Desktop', async t => {
+  addSystemFiles(t, Object.keys(SYSTEM)) // the test machine may be a container without systemd
   const h = harness(t)
   await h.cli(['setup', '--json', '--runtime', 'native'])
   assert.ok(existsSync(h.stateFile))
@@ -319,13 +333,7 @@ test('uninstall deletes a ~/.profile the installer made when it is empty again, 
 
 test('uninstall says what the leftover system files are before it lists them', async t => {
   const file = '/etc/modules-load.d/kovo-nf_tables.conf'
-  const access = fsp.access
-  t.after(() => {
-    fsp.access = access
-    syncBuiltinESMExports()
-  })
-  fsp.access = async (path, ...rest) => (path === file ? undefined : access(path, ...rest))
-  syncBuiltinESMExports()
+  addSystemFiles(t, [file])
   const h = harness(t)
   const { envelope } = await runJson(h, ['uninstall', '--purge', '--json'], {
     runner: hostExec(['sudo']),

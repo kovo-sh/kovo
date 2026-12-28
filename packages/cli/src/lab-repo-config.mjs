@@ -34,7 +34,8 @@ import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
  * @typedef {{ kind: 'unrecorded' } | { kind: 'recorded', hosts: string[] }} RecordedBuildHosts `.kovo/lab.json`
  *   `buildHosts`: hosts only the image builds may reach, never the running lab; `unrecorded` while the file has no such key
  * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[], buildHosts: RecordedBuildHosts,
- *   warnings: LabWarning[] } | { kind: 'refused', hint: string }} LabRepoPreflight
+ *   warnings: LabWarning[] }
+ *   | { kind: 'refused', fixBy: 'compose_file' | 'this_computer', hint: string }} LabRepoPreflight
  * @typedef {{ kind: 'manifest', externalServices: ExternalService[], buildHosts: RecordedBuildHosts }
  *   | { kind: 'invalid', reason: string }} LabManifest
  */
@@ -62,10 +63,11 @@ export async function prepareLabRepo(repo, git) {
   ensureLabGitignore(repo)
   const secrets = readLabSecrets(repo)
   const committable = await listCommittable(repo, git, LAB_DIR)
-  if (committable.kind === 'failed') return { kind: 'refused', hint: committable.reason }
+  if (committable.kind === 'failed') return { kind: 'refused', fixBy: committable.fixBy, hint: committable.reason }
   if (committable.kind === 'git' && committable.files.includes(LAB_ENV_FILE)) {
     return {
       kind: 'refused',
+      fixBy: 'compose_file',
       hint:
         `git tracks ${LAB_ENV_FILE}, so its secrets would be committed. Ask the user to run ` +
         `\`git rm --cached ${LAB_ENV_FILE}\` (the file stays on disk), then retry.`,
@@ -77,6 +79,7 @@ export async function prepareLabRepo(repo, git) {
     if (leaked !== undefined) {
       return {
         kind: 'refused',
+        fixBy: 'compose_file',
         hint:
           `${rel} contains the value of ${leaked.name} from ${LAB_ENV_FILE}, and files under ${LAB_DIR}/ get ` +
           `committed. If it is a real secret, remove the value from ${rel} and reference the variable instead ` +
@@ -87,9 +90,9 @@ export async function prepareLabRepo(repo, git) {
     }
   }
   const manifest = readLabManifest(repo)
-  if (manifest.kind === 'invalid') return { kind: 'refused', hint: manifest.reason }
+  if (manifest.kind === 'invalid') return { kind: 'refused', fixBy: 'compose_file', hint: manifest.reason }
   const vendorKeys = await committedVendorKeyWarnings(repo, git)
-  if (vendorKeys.kind === 'failed') return { kind: 'refused', hint: vendorKeys.reason }
+  if (vendorKeys.kind === 'failed') return { kind: 'refused', fixBy: vendorKeys.fixBy, hint: vendorKeys.reason }
   const { externalServices, buildHosts } = manifest
   return { kind: 'prepared', secrets, externalServices, buildHosts, warnings: vendorKeys.warnings }
 }
@@ -416,7 +419,7 @@ const isRepoEnvFile = rel => {
  * `.kovo/.env` sets is overridden (the warning's own fix) and never warned about. Warnings carry file, line and
  * variable name, never the value.
  * @param {string} repo host path @param {GitRunner} git
- * @returns {Promise<{ kind: 'scanned', warnings: LabWarning[] } | { kind: 'failed', reason: string }>}
+ * @returns {Promise<{ kind: 'scanned', warnings: LabWarning[] } | import('./lab-repo-copy.mjs').GitFailed>}
  */
 export async function committedVendorKeyWarnings(repo, git) {
   const listed = await listCommittable(repo, git, '')

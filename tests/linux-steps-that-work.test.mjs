@@ -16,6 +16,8 @@ const { hostFixes, writeRootUninstall } = await load('linux-root-fixes.mjs')
 const { kvmGroupSteps, probeKvm, recordKvmGroupAsk } = await load('linux-kvm.mjs')
 const { kvmGroupRoute } = await load('linux-session.mjs')
 
+/** A computer that systemd runs, with the network device its sandbox needs. */
+const SYSTEM = { '/run/systemd/system': '', '/dev/net/tun': '' }
 const IDENT = { user: 'ana', uid: '1000' }
 const UIDMAP = ['newuidmap', 'newgidmap']
 const FEDORA = { '/etc/os-release': 'ID=fedora\n' }
@@ -35,7 +37,7 @@ const failed = { code: 1, stdout: '', stderr: '' }
 
 /** `kvm`: what opening /dev/kvm gives ('usable' or an error code); `installed`: packages rpm finds. */
 function fakeHost({ commands = [], files = {}, env = {}, kvm = 'ENOENT', installed = [] } = {}) {
-  const contents = new Map(Object.entries(files))
+  const contents = new Map(Object.entries({ ...SYSTEM, ...files }))
   const read = async path => {
     if (contents.has(path)) return contents.get(path)
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })

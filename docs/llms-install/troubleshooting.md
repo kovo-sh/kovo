@@ -79,8 +79,8 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
 `needs_human`. `data.message` says what is missing and lists each change the script makes and how to undo it
 (`data.sandboxScript.changes` holds the same list), and `remediation[].message` holds the exact line to run.
 
-1. Relay both texts word for word, with the full path. The line starts with `pkexec`, `sudo` or, on a computer without
-   `sudo` (common on Debian), `su - -c`; the text says which password it asks for. Never run the script for
+1. Relay both texts word for word, with the full path. The line starts with `pkexec`, `sudo`, `doas` or, on a computer
+   without `sudo` and `doas` (common on Debian), `su - -c`; the text says which password it asks for. Never run the script for
    the user, even if `sudo` would work without a password, and do not edit it. They can read it first:
    `cat ~/.kovo/run/enable-sandbox.sh`.
 2. If the user is not an admin on this computer, they pass the line on to someone who is. That person runs it in their
@@ -130,6 +130,9 @@ let a normal user limit CPU, and Docker then refuses every scan worker. After th
 starts Kovo's Docker engine again to use it. It never does that while containers run in the engine: then `message` says
 so and `remediation[]` has the command. Run it only when no scan is running, then run `kovo setup --json`.
 
+Another change can load the kernel module `tun` now and at every start, on a computer that has no `/dev/net/tun`. The
+sandbox gets its network through that device.
+
 When a second `remediation[]` entry starts with "Instead of the script", there is another way that skips the script: an
 admin gives the account access to KVM. Its command, `kovo setup --runtime vm --json`, works only after the steps in its
 text (they include a new login), so never run it before the user says they are done. The user needs only one of the two;
@@ -150,8 +153,26 @@ example, a kernel without the `cpu` cgroup controller, or no systemd user sessio
 retrying alone does not help: relay the reason and the first `remediation[]` entry to the user. When `message` says that a
 scan worker did not start, the Docker engine may only be busy: run `kovo setup --json` once more, then `kovo doctor --json`.
 
+A Linux computer that systemd does not run (Alpine and others with OpenRC, runit or s6) cannot limit containers with the
+Docker that Kovo installs. Without usable KVM and without a Docker to reuse, setup says so at once and writes no admin
+script. `remediation[]` has the two ways out, and the user picks one:
+
+- Turn on or allow KVM. Kovo then uses its own VM. The entry says what is missing on this computer.
+- Have an administrator install Docker for the whole computer, start its service and add the user to the group `docker`.
+  Kovo then reuses it. Always relay the warning that goes with it: every member of that group has the same power as an
+  administrator of the computer.
+
+Run `kovo setup --json` only when the user says that one of them is done, from a new login if a group was changed.
+
 `kovo doctor` has both checks: `container-limits` is what the Docker engine reports, and `scan-worker` starts a real worker.
 A `scan_worker_unchecked` warning means that the running server is older than the CLI and has no such check.
+
+## Kovo's Docker engine runs in the background
+
+On Linux without the Kovo VM, Kovo's own Docker engine normally runs as a systemd user service. When that is not possible,
+Kovo starts it as a background process. Scans work the same way, but after a restart the engine is down until the next
+`kovo` command. `~/.kovo/logs/setup.log` has the reason, in the line with `engine=background`. The `engine-process` row of
+`kovo doctor` describes the engine that is in use, also when that is another Docker on this computer.
 
 ## After a restart
 

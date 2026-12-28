@@ -46,6 +46,8 @@ function fakeHost(t, { computer = ALL, session = 'memory pids\n', bus = true, to
   const homedir = tempDir(t)
   const p = linux.linuxPaths(homedir, {})
   const files = new Map([
+    ['/run/systemd/system', ''],
+    ['/dev/net/tun', ''],
     ['/etc/subuid', 'ana:100000:65536\n'],
     ['/etc/subgid', 'ana:100000:65536\n'],
     ['/etc/os-release', 'ID=rocky\nID_LIKE="rhel centos fedora"\n'],
@@ -169,7 +171,7 @@ test('a computer without the cpu controller: setup says scans cannot run, and as
 test('an engine that started before the fix starts again by itself, but never under running containers', async t => {
   const idle = fakeHost(t)
   idle.ctx.exec('systemctl', ['--user', 'start'])
-  idle.files.set(idle.p.unit, linux.systemdUnit(idle.p, [], {}))
+  idle.files.set(idle.p.unit, linux.systemdUnit(idle.p, [], {}, []))
   assert.equal((await linux.install(idle.ctx)).kind, 'needs_human')
   idle.files.set(DROP_IN, '').set(SESSION, ALL) // the user ran the script
   assert.equal((await linux.install(idle.ctx)).kind, 'ready')

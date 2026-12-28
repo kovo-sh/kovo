@@ -142,6 +142,8 @@ function debian(t, { aptFails = false } = {}) {
   const env = { PATH: `${bin}:/usr/bin:/bin` }
   const groups = ['ana']
   const system = {
+    '/run/systemd/system': '',
+    '/dev/net/tun': '',
     '/etc/subuid': 'ana:1:65536\n',
     '/etc/subgid': 'ana:1:65536\n',
     '/etc/os-release': 'ID=debian\n',
@@ -165,6 +167,7 @@ function debian(t, { aptFails = false } = {}) {
     fs: {
       ...fsp,
       access: async path => {
+        if (path in system) return
         if (!own(path)) throw missing(path)
         return fsp.access(path)
       },

@@ -771,6 +771,7 @@ export const runningJobData = poll => ({
 /** @type {Record<import('./lab-boot-diagnostics.mjs').LabBootFixBy, string>} */
 const FIX_THEN_RETRY = {
   compose_file: 'Retry after updating the lab configuration',
+  this_computer: 'Retry after the user has done what the message says',
   build_hosts: 'Retry after setting `buildHosts` in .kovo/lab.json as the message says',
   network: 'Retry unchanged: the network fault is usually a passing one',
   sandbox_memory: 'Retry after making the lab build lighter or giving the sandbox more memory',

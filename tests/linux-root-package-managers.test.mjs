@@ -17,6 +17,8 @@ const UIDMAP = ['newuidmap', 'newgidmap']
 /** A host with exactly `commands` installed and an optional os-release text. */
 function fakeHost(commands, osRelease) {
   const files = new Map([
+    ['/run/systemd/system', ''],
+    ['/dev/net/tun', ''],
     ['/etc/subuid', 'ana:100000:65536\n'],
     ['/etc/subgid', 'ana:100000:65536\n'],
   ])

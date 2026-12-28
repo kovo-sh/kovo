@@ -165,6 +165,8 @@ On `validate`, `message` names the line of the lab file to change.
 
 - `data.fixBy` `compose_file`: fix `<repo>/.kovo/lab.compose.yml` (wrong port, missing env var, missing service,
   failed migration, an app listening on `127.0.0.1` instead of `0.0.0.0`) and run `kovo lab boot --json` again.
+- `data.fixBy` `this_computer`: a program Kovo needs, such as `git`, is missing on this computer; the lab file is not
+  wrong. Ask the user to install what `message` names, then boot again.
 - `data.fixBy` `kovo`: the problem is in Kovo itself: run the `remediation[].command`, or show the user `message`.
   When the app does not answer, `message` says which address the lab name resolves to inside Kovo and which address
   the app's container has. If they match, the app is not listening on that port. If they differ, it is a Kovo

@@ -38,6 +38,8 @@ function fakeHost(t, { bin = [], sbin = [], files = {}, engineLog = '' } = {}) {
   const p = linux.linuxPaths(homedir, {})
   const contents = new Map(
     Object.entries({
+      '/run/systemd/system': '',
+      '/dev/net/tun': '',
       '/etc/subuid': 'ana:100000:65536\n',
       '/etc/subgid': 'ana:100000:65536\n',
       ...files,

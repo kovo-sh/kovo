@@ -115,6 +115,8 @@ function bareHost(t) {
   const homedir = mkdtempSync(join(tmpdir(), 'kovo-linux-report-home-'))
   t.after(() => rmSync(homedir, { recursive: true, force: true }))
   const host = {
+    '/run/systemd/system': '',
+    '/dev/net/tun': '',
     '/etc/subuid': 'other:100000:65536\n',
     '/etc/subgid': '',
     '/proc/sys/kernel/unprivileged_userns_clone': '0\n',

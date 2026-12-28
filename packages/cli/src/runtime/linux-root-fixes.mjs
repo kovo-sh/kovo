@@ -10,7 +10,7 @@ import {
   APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, listDir, readOrNull, RESUME_COMMAND, rootRunner,
   run, runtimeDir, shQuote, systemPath,
 } from './linux-host.mjs'
-import { kvmAccess, recordKvmGroupAsk } from './linux-kvm.mjs'
+import { kvmAccess, probeKvm, recordKvmGroupAsk } from './linux-kvm.mjs'
 import { cannotScan, limitNames } from '../container-limits.mjs'
 import {
   engineCgroups, engineLimits, kvmGroupRoute, limitDelegation, sessionRuns, USER_BUS_HINT, userBus,
@@ -189,6 +189,13 @@ const FIREWALL_ERRORS = Object.freeze([
 ])
 /** Kernel modules behind nft / iptables-nft and behind legacy iptables. */
 const FIREWALL_MODULES = Object.freeze(['nf_tables', 'ip_tables'])
+const TUN_MODULE = 'tun'
+/** Every module the root script can load. */
+const ROOT_MODULES = Object.freeze([...FIREWALL_MODULES, TUN_MODULE])
+/** Through this device the sandbox gets its network. */
+const TUN_DEVICE = '/dev/net/tun'
+/** Exists only while systemd runs the computer: sd_booted(3) looks at the same folder. */
+const SYSTEMD_RUNS = '/run/systemd/system'
 /** The root script's last line. It cannot know who runs setup: an agent, or a person in a terminal. */
 const SCRIPT_DONE = 'Kovo: done. Go back to your coding agent. (No agent? Run kovo setup again.)'
 const SUBID_COUNT = 65_536
@@ -251,6 +258,39 @@ async function containerBlocked(ctx, wanted) {
   }
 }
 
+/**
+ * Without systemd a rootless Docker runs, but it cannot limit containers, so no scan could start after all the root steps.
+ * Null when systemd runs this computer.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} user @returns {Promise<HostBlocked | null>}
+ */
+async function systemdBlocked(ctx, user) {
+  if (await exists(ctx, SYSTEMD_RUNS)) return null
+  const why = cannotScan('systemd does not run it, and without systemd Docker cannot limit containers unless it is installed for the ' +
+    'whole computer. Every scan worker needs these limits')
+  const kvm = await probeKvm(ctx)
+  if (kvm.kind === 'kvm') {
+    const remediation = [{ title: 'Use the Kovo VM, which works on this computer', command: 'kovo setup --runtime vm --json' }]
+    return { kind: 'blocked', reason: why, remediation, reasons: [], steps: [] }
+  }
+  const group = 'Membership of the group docker gives a user the same power as an administrator of this computer'
+  return {
+    kind: 'blocked',
+    reason: `${why} There are two ways out: (1) turn on or allow KVM, so that Kovo can use its own VM; (2) install Docker for the ` +
+      `whole computer, which Kovo then reuses. ${group}.`,
+    remediation: [
+      { title: `Either turn on or allow KVM, so that Kovo can use its own VM. ${kvm.reason.replace(/\.$/, '')}`, command: null },
+      {
+        title: 'Or have an administrator install Docker for the whole computer, start its service and add the user ' +
+          `${user} to the group docker, then log in again. ${group}`,
+        command: null,
+      },
+      { title: 'When one of the two is done, continue setup', command: RESUME_COMMAND },
+    ],
+    reasons: [],
+    steps: [],
+  }
+}
+
 /** Six-line AppArmor profile granting userns to Kovo's rootlesskit only (Docker's documented Ubuntu 24.04 fix). */
 export function apparmorProfile(rootlesskitPath) {
   return [
@@ -266,7 +306,8 @@ export function apparmorProfile(rootlesskitPath) {
 /**
  * Host prerequisites rootless Docker needs and only root can fix: everything that is missing, in one result. Returns the
  * root-fix script steps (empty when none) plus human reasons, or a blocked result when an administrator has to install
- * programs by hand (no known package manager, or a read-only system) or no step made here can help (inside a container).
+ * programs by hand (no known package manager, or a read-only system) or no step made here can help (inside a container, or
+ * without systemd).
  * `kovo setup` and `kovo doctor` both read it.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {{ user: string, uid: string }} ident
  * @returns {Promise<HostFixes | HostBlocked>}
@@ -279,6 +320,8 @@ export async function hostFixes(ctx, ident) {
     uids: subidRanges(subuid, ident.user, ident.uid, start), gids: subidRanges(subgid, ident.user, ident.uid, start),
   })
   if (inContainer !== null) return inContainer
+  const noSystemd = await systemdBlocked(ctx, ident.user)
+  if (noSystemd !== null) return noSystemd
   const hasUidmap = (await hasCommand(ctx, 'newuidmap')) && (await hasCommand(ctx, 'newgidmap'))
   const needs = [
     hasUidmap ? NO_NEED : await toolNeed(ctx, 'newuidmap'),
@@ -320,6 +363,15 @@ export async function hostFixes(ctx, ident) {
   const chromium = await chromiumFix(ctx)
   reasons.push(...limits.reasons, ...chromium.reasons)
   steps.push(...limits.steps, ...chromium.steps)
+  if (!(await exists(ctx, TUN_DEVICE))) {
+    const tun = await moduleFix(ctx, TUN_MODULE, `loads the kernel module ${TUN_MODULE} at every start: the sandbox's network needs it`)
+    if (tun.kind === 'restart_required') return onlyUserCan(tun.reason, 'Restart the computer')
+    if (tun.kind === 'step') {
+      reasons.push(`the kernel module ${TUN_MODULE} is not loaded`)
+      // Last: a module that does not load stops the script, and by then the other changes are made.
+      steps.push(tun.step)
+    }
+  }
   // Without a known package for the user bus the engine still starts: setup then says what is wrong ({@link limitsGap}).
   return missing.some(tool => tool !== 'userBus') ? installByHand(ctx, missing, reasons, steps) : { kind: 'fixes', reasons, steps }
 }
@@ -338,7 +390,7 @@ async function limitsFix(ctx, uid) {
     case 'no_cgroup_v2':
       return { kind: 'fixes', reasons: [], steps: [] }
     case 'absent':
-      return limitsBlocked(
+      return onlyUserCan(
         cannotScan(`its Linux kernel or its container has no cgroup controller to limit: ${limitNames(given.missing)}. ` +
           'Every scan worker needs these limits'),
         'Use a computer or a Linux kernel with the cgroup v2 controllers cpu, memory and pids',
@@ -346,7 +398,7 @@ async function limitsFix(ctx, uid) {
     case 'not_delegated': {
       const names = limitNames(given.missing)
       if (await exists(ctx, DELEGATE_FILE)) {
-        return limitsBlocked(
+        return onlyUserCan(
           `${DELEGATE_FILE} allows your user session to limit containers (${names}), but this computer has not applied it yet.`,
           'Restart this computer',
         )
@@ -369,7 +421,7 @@ async function limitsFix(ctx, uid) {
 }
 
 /** @param {string} reason @param {string} title what only the user can do @returns {HostBlocked} */
-const limitsBlocked = (reason, title) => ({ kind: 'blocked', reason, remediation: userThenSetup(title), reasons: [], steps: [] })
+const onlyUserCan = (reason, title) => ({ kind: 'blocked', reason, remediation: userThenSetup(title), reasons: [], steps: [] })
 
 /**
  * Why the running engine cannot limit containers, and what helps. `none`: it can, or does not say (then the scan worker
@@ -384,7 +436,7 @@ export async function limitsGap(ctx, info, dirs) {
   const names = limitNames(limits.off)
   const cgroups = await engineCgroups(ctx, info, dirs)
   if (cgroups.kind === 'rootful' || cgroups.kind === 'unknown') {
-    return limitsBlocked(
+    return onlyUserCan(
       cannotScan(`its Docker engine reports that it cannot limit: ${names}. Every scan worker needs these limits`),
       'Use a Linux kernel with the cgroup controllers cpu, memory and pids (`docker info` lists what is missing as warnings)',
     )
@@ -396,14 +448,14 @@ export async function limitsGap(ctx, info, dirs) {
   if (steps.length > 0) return { kind: 'fixes', reasons: [...bus.reasons, ...fix.reasons], steps }
   const delegation = await limitDelegation(ctx, uid)
   if (delegation.kind === 'no_cgroup_v2') {
-    return limitsBlocked(
+    return onlyUserCan(
       cannotScan(`it does not use cgroup v2, which Docker needs to limit containers (${names}) without root. Every scan worker ` +
         'needs these limits'),
       'Start this computer with cgroup v2 (kernel option `systemd.unified_cgroup_hierarchy=1`)',
     )
   }
   if (delegation.kind === 'no_user_manager' || !(await sessionRuns(ctx, uid, await runtimeDir(ctx, uid)))) {
-    return limitsBlocked(
+    return onlyUserCan(
       cannotScan(`Docker runs without a systemd user session, so it cannot limit containers (${names}). Every scan worker needs ` +
         'these limits'),
       `Log in to this account directly (on the computer or over SSH, not with \`su\` or \`sudo\`). ${USER_BUS_HINT}`,
@@ -777,7 +829,7 @@ export async function writeRootUninstall(ctx) {
     leftovers.push(file)
     lines.push(`rm -f ${file}`)
   }
-  for (const file of FIREWALL_MODULES.map(moduleFile)) {
+  for (const file of ROOT_MODULES.map(moduleFile)) {
     if (!(await exists(ctx, file))) continue
     leftovers.push(file)
     lines.push(`rm -f ${file}`)

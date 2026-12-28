@@ -66,6 +66,8 @@ export function linuxPaths(home, env) {
     uninstallRootScript: join(home, '.kovo-uninstall-root.sh'),
     dockerdLog: join(kovo, 'logs', 'dockerd.log'),
     unit: join(home, '.config', 'systemd', 'user', SERVICE_NAME),
+    /** What `systemctl --user enable` makes: the link that starts the unit with the user manager. */
+    unitLink: join(home, '.config', 'systemd', 'user', 'default.target.wants', SERVICE_NAME),
   }
 }
 
@@ -115,14 +117,21 @@ export async function run(ctx, cmd, args, env = ctx.env) {
  */
 export const systemPath = ctx => `${ctx.env.PATH || '/usr/bin:/bin'}:/usr/sbin:/sbin`
 
-/** Is `name` installed? Looks through {@link systemPath}, the same dirs Kovo's dockerd searches. */
-export async function hasCommand(ctx, name) {
-  return (await run(ctx, 'sh', ['-c', 'command -v "$1"', 'sh', name], { ...ctx.env, PATH: systemPath(ctx) })).code === 0
+/**
+ * Where `name` is installed, null when it is not. Looks through {@link systemPath}, the same dirs Kovo's dockerd searches.
+ * @param {Pick<RuntimeCtx, 'exec' | 'env'>} ctx @param {string} name @returns {Promise<string | null>}
+ */
+export async function commandPath(ctx, name) {
+  const found = await run(ctx, 'sh', ['-c', 'command -v "$1"', 'sh', name], { ...ctx.env, PATH: systemPath(ctx) })
+  return found.code === 0 ? found.stdout.trim() : null
 }
 
+/** Is `name` installed? */
+export const hasCommand = async (ctx, name) => (await commandPath(ctx, name)) !== null
+
 /**
- * How the user runs one command line as root: the pkexec dialog on a desktop, else sudo when it is installed, else `su`
- * (stock Debian has no sudo). Every text that asks for root builds its command here. Kovo never runs it itself.
+ * How the user runs one command line as root: the pkexec dialog on a desktop, else sudo or doas when it is installed, else `su`
+ * (stock Debian has no sudo; Alpine has doas, and its root account may have no password for `su`). Every text that asks for root builds its command here. Kovo never runs it itself.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<{ how: string, command: (line: string) => string }>} `how` says where to run it and which password it asks for
  */
@@ -138,6 +147,12 @@ export async function rootRunner(ctx) {
     return {
       how: 'in a terminal; sudo asks for your own password, and if you may not use sudo, an administrator of this computer can run it',
       command: line => `sudo ${line}`,
+    }
+  }
+  if (await hasCommand(ctx, 'doas')) {
+    return {
+      how: 'in a terminal; doas asks for your own password, and if you may not use doas, an administrator of this computer can run it',
+      command: line => `doas ${line}`,
     }
   }
   return {
