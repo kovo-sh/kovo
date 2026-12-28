@@ -597,11 +597,7 @@ export async function browserLoginStrategy(
     ) {
       const appUrl = `${targetOrigin}/`
       const opening = { ...{ appUrl, timeoutMs: deps.timeoutMs }, assertLive, appCookies }
-      if (!(await openSignedInAtProvider(signInBrowser, opening)))
-        throw new PersonaAuthError(
-          'AUTH_FAILED',
-          `The identity provider accepted what Kovo typed, but the browser held no session from it when Kovo opened ${appUrl} again.`,
-        )
+      await openSignedInAtProvider(signInBrowser, opening)
     }
     // The page stays open while its session is read and proven: from here on it writes nothing.
     writes.markSignedIn()
