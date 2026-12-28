@@ -176,6 +176,38 @@ async function writeDockerArchive(dest, image, config, layers) {
   }
 }
 
+/** The manifest of `image` for `linux/<platformArch>`: its config and layers. */
+async function platformManifest(client, ref, image, platformArch) {
+  const manifest = await client.manifest(ref.tag, null)
+  if (!INDEX_TYPES.has(manifest.mediaType) && !Array.isArray(manifest.manifests)) return manifest
+  const entry = manifest.manifests.find(m => m.platform?.os === 'linux' && m.platform?.architecture === platformArch)
+  if (!entry) throw new Error(`${image} has no linux/${platformArch} image`)
+  return client.manifest(entry.digest, entry.digest)
+}
+
+const MB = 1024 * 1024
+/** How long setup looks for the size of a download before it starts that download without one. */
+const SIZE_WAIT_MS = 5_000
+
+/**
+ * How much the engine downloads for `image` when it has no part of it yet, as the registry tells; null when it does not (no
+ * network, a proxy only the engine knows, another kind of registry). Only for display: the pull itself says what is wrong.
+ * @param {typeof fetch} fetchImpl @param {string} image @param {string} [platformArch] @returns {Promise<number | null>}
+ */
+export async function imageDownloadMb(fetchImpl, image, platformArch = ociArch()) {
+  const ref = parseImageRef(image)
+  if (!ref) return null
+  const signal = AbortSignal.timeout(SIZE_WAIT_MS)
+  try {
+    const client = registryClient((url, init) => fetchImpl(url, { ...init, signal }), ref)
+    const { config, layers } = await platformManifest(client, ref, image, platformArch)
+    const bytes = [config, ...layers].reduce((sum, blob) => sum + blob.size, 0)
+    return Number.isFinite(bytes) ? Math.round(bytes / MB) : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Download one image for `linux/<platformArch>` into its `docker load` archive. Already-archived images are skipped.
  * @param {{ fetch: typeof fetch, now: () => number }} io
@@ -188,12 +220,7 @@ export async function prefetchImage(io, home, image, platformArch) {
   const ref = parseImageRef(image)
   if (!ref) throw new Error(`cannot prefetch image reference ${image}`)
   const client = registryClient(io.fetch, ref)
-  let manifest = await client.manifest(ref.tag, null)
-  if (INDEX_TYPES.has(manifest.mediaType) || Array.isArray(manifest.manifests)) {
-    const entry = manifest.manifests.find(m => m.platform?.os === 'linux' && m.platform?.architecture === platformArch)
-    if (!entry) throw new Error(`${image} has no linux/${platformArch} image`)
-    manifest = await client.manifest(entry.digest, entry.digest)
-  }
+  const manifest = await platformManifest(client, ref, image, platformArch)
   const unsupported = manifest.layers?.find(layer => !GZIP_LAYER_TYPES.has(layer.mediaType))
   if (!manifest.config || !Array.isArray(manifest.layers) || unsupported) {
     throw new Error(`${image} uses an unsupported layer format (${unsupported?.mediaType ?? 'no layers'})`)
@@ -275,7 +302,7 @@ export async function loadPrefetchedImages({ home, images, docker, hostPath, now
   const archived = images.filter(image => existsSync(imageArchivePath(home, image)))
   for (const [i, image] of archived.entries()) {
     const archive = imageArchivePath(home, image)
-    const mb = Math.round(statSync(archive).size / (1024 * 1024))
+    const mb = Math.round(statSync(archive).size / MB)
     onProgress({ image, index: i + 1, total: archived.length, mb })
     const started = now()
     const present = (await docker(['image', 'inspect', '--format', '{{.Id}}', image])).code === 0

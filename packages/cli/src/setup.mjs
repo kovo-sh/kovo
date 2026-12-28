@@ -264,7 +264,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home } }
   // A revival that runs a step's job shows that step, like the step machine below does.
   const announce = step => show(step, true)
-  // The window shows a lab failure but leaves it for the agent, which must read it before another boot starts.
+  // The window shows a failed lab boot but leaves it for the agent, which must read it before another boot starts.
   const reader = surface === 'resume_window' ? 'window' : 'agent'
   /**
    * Install the sandbox: a background job on Windows (UAC dialog, WSL install) and Linux (VM download and first boot), so

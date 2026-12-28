@@ -1,9 +1,10 @@
 // The record of a booted lab (`<kovoHome>/labs/<project>.json`): the Kovo project it registered, its origin, how to
 // restart it and the ports forwarded to it.
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { isProjectId } from './lab-register.mjs'
+import { readPrivateFile } from './private-file.mjs'
 
 /**
  * @typedef {{ args: string[], override: string, service: string, network: string, alias: string, root: string,
@@ -37,7 +38,7 @@ function parseRestore(raw) {
 export function readLabRecord(home, project) {
   const file = recordPath(home, project)
   if (!existsSync(file)) return null
-  const parsed = JSON.parse(readFileSync(file, 'utf8'))
+  const parsed = JSON.parse(readPrivateFile(file))
   if (!isProjectId(parsed?.projectId)) return null
   // An older record may spell a default port (`http://app:80`), which no browser origin does.
   const origin = typeof parsed.origin === 'string' && URL.canParse(parsed.origin) ? new URL(parsed.origin).origin : ''

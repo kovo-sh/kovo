@@ -133,6 +133,7 @@ test("a refused server's fix command is the remediation of the lab boot and of t
       }),
     }),
     loadImages: async () => {},
+    imageDownloads: async () => [],
     startStack: () => cmdUpError(ctx, home),
   }
   await runJobTask(ctx, home, 'start', { kind: 'start' }, refusing, 0)

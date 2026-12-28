@@ -71,8 +71,20 @@ const PS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']
 /** Stopping a distro takes seconds; this bounds a WSL that hangs. */
 const TERMINATE_TIMEOUT_MS = 2 * 60_000
 const RESTART_CODES = new Set([3010, 1641])
-const SHORTCUT_REMOVE = "$l = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Kovo.lnk'; "
-  + "if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force; 'KOVO_SHORTCUT_REMOVED' }"
+/**
+ * What Kovo leaves in the Start menu and the notification settings of this user: the shortcut; the folder WSL makes for a
+ * distro's own shortcut (named like the distro), once it is empty; the settings Windows keeps per app that showed a toast.
+ * Each marker is printed only when the thing was there and is gone.
+ */
+const START_MENU_REMOVE = "$p = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs'; "
+  + "$l = Join-Path $p 'Kovo.lnk'; "
+  + "if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force; 'KOVO_SHORTCUT_REMOVED' }; "
+  + `$d = Join-Path $p '${DISTRO}'; `
+  + 'if ((Test-Path -LiteralPath $d -PathType Container) -and @(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) '
+  + "{ Remove-Item -LiteralPath $d -Force; if (-not (Test-Path -LiteralPath $d)) { 'KOVO_FOLDER_REMOVED' } }; "
+  + `$n = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\${APP_ID}'; `
+  + 'if (Test-Path -LiteralPath $n) '
+  + "{ Remove-Item -LiteralPath $n -Recurse -Force; if (-not (Test-Path -LiteralPath $n)) { 'KOVO_NOTIFICATIONS_REMOVED' } }; exit 0"
 
 /** Pinned official downloads (exact version + SHA-256, verified before use). */
 export const PINS = {
@@ -128,8 +140,17 @@ const desktopComposeArgv = args => desktopDockerArgv(['compose', ...args])
 
 /** wsl.exe prints UTF-16LE; decoded as UTF-8 that leaves NULs between characters. */
 const wslText = s => String(s).replaceAll('\0', '').replace(/^\uFEFF/, '')
+/** WSL's own bug tracker and log collection, by their links or the English words around them. */
+const WSL_BUG_REPORT = /github\.com\/microsoft\/wsl\b|aka\.ms\/wsllogs|\bfile an issue\b/i
+/**
+ * `text` of wsl.exe without its advice to report a problem to the WSL project: what failed here is Kovo's to explain.
+ * @param {string} text @returns {string}
+ */
+const withoutBugReport = text =>
+  text.split(/\r?\n/).map(line => line.split(/(?<=[.!?])\s+/).filter(part => !WSL_BUG_REPORT.test(part)).join(' ')).join('\n').trim()
 /** Why a `wsl` call failed: its stderr, else its stdout, else its exit code (never an empty reason). */
-export const wslFailure = r => wslText(r.stderr).trim() || wslText(r.stdout).trim() || `wsl exited with code ${r.code}`
+export const wslFailure = r =>
+  withoutBugReport(wslText(r.stderr)) || withoutBugReport(wslText(r.stdout)) || `wsl exited with code ${r.code}`
 
 async function run(ctx, cmd, args, opts) {
   try {
@@ -177,6 +198,24 @@ const exists = (ctx, path) => ctx.fs.readFile(path, 'utf8').then(() => true, () 
  * stays. Older versions also wrote it where the user already had WSL, so {@link cleanup} looks for other distros too.
  */
 const wslTurnedOnMarker = ctx => join(kovoDir(ctx), 'wsl-turned-on')
+/**
+ * The same note after a purge, which deletes Kovo's folder while WSL stays: a value beside WSL's own settings of this user. A
+ * later install finds WSL there and cannot tell who turned it on.
+ */
+const WSL_TURNED_ON_VALUE = 'KovoTurnedOnWsl'
+/** Whether an earlier purge left {@link WSL_TURNED_ON_VALUE}. @param {RuntimeCtx} ctx */
+async function wslNoteLeft(ctx) {
+  const r = await run(ctx, 'reg', ['query', LXSS_KEY, '/v', WSL_TURNED_ON_VALUE])
+  return r.code === 0 && r.stdout.includes(WSL_TURNED_ON_VALUE)
+}
+/** Leave the note, or take it back once WSL is gone. @param {RuntimeCtx} ctx @param {boolean} left @param {boolean} keep */
+async function settleWslNote(ctx, left, keep) {
+  if (left === keep) return
+  const change = keep ? ['add', LXSS_KEY, '/v', WSL_TURNED_ON_VALUE, '/t', 'REG_DWORD', '/d', '1', '/f']
+    : ['delete', LXSS_KEY, '/v', WSL_TURNED_ON_VALUE, '/f']
+  const r = await run(ctx, 'reg', change)
+  if (r.code !== 0) ctx.log(`windows: could not ${change[0]} the note about WSL (code ${r.code}): ${r.stderr.trim()}`)
+}
 /** Present while the last kovo-dockerd-up failed: a second failure in a row is a repeated, diagnosed one. */
 const dockerdFailedMarker = ctx => join(kovoDir(ctx), 'run', 'dockerd-up-failed')
 
@@ -187,7 +226,7 @@ const dockerdFailedMarker = ctx => join(kovoDir(ctx), 'run', 'dockerd-up-failed'
  */
 function withoutWslNotices(text) {
   const kept = text.split(/\r?\n/).filter(line => !line.startsWith('wsl: '))
-  return kept.join('\n').trim()
+  return withoutBugReport(kept.join('\n'))
 }
 
 /** Longest dockerd log tail a failure message carries (the full stderr is in the setup log). */
@@ -476,7 +515,8 @@ async function adoptDistro(ctx) {
   ctx.log(`windows: ${disk} is there but not registered: registering it again`)
   const added = await run(ctx, 'wsl', ['--import-in-place', DISTRO, disk])
   if (added.code !== 0) {
-    return blocked(`The disk of Kovo's WSL distro is still at ${disk}, but WSL could not use it: ${wslFailure(added)}. Setup left it ` +
+    return blocked(`The disk of Kovo's WSL distro is still at ${disk}, but WSL could not use it: ` +
+      `${wslFailure(added).replace(/\.$/, '')}. Setup left it ` +
       'as it is and made no new one. Run setup again; if it says the same, restart Windows first. To start with a new, empty ' +
       'sandbox instead, move that file to another folder, then run setup again.')
   }
@@ -698,10 +738,17 @@ export async function notify(ctx, title, body, url) {
   return { kind: 'fallback', message: url ? `${title}: ${body} ${url}` : `${title}: ${body}` }
 }
 
-/** Remove the Start-menu shortcut that opens setup. @param {RuntimeCtx} ctx @returns {Promise<boolean>} whether there was one */
-async function removeShortcut(ctx) {
-  const shortcut = await run(ctx, 'powershell', [...PS, '-Command', SHORTCUT_REMOVE])
-  return shortcut.code === 0 && shortcut.stdout.includes('KOVO_SHORTCUT_REMOVED')
+/**
+ * Remove the Start-menu shortcut that opens setup, the empty Start-menu folder and Kovo's notification settings.
+ * @param {RuntimeCtx} ctx @returns {Promise<string[]>} what was there and is gone
+ */
+async function removeStartMenu(ctx) {
+  const { stdout } = await run(ctx, 'powershell', [...PS, '-Command', START_MENU_REMOVE])
+  return [
+    ...(stdout.includes('KOVO_SHORTCUT_REMOVED') ? ['Start-menu shortcut Kovo'] : []),
+    ...(stdout.includes('KOVO_FOLDER_REMOVED') ? [`empty Start-menu folder ${DISTRO}`] : []),
+    ...(stdout.includes('KOVO_NOTIFICATIONS_REMOVED') ? ['notification settings of Kovo'] : []),
+  ]
 }
 
 /** Why the `kovo` distro still runs after Kovo stopped it; null when it does not. @param {RuntimeCtx} ctx */
@@ -726,13 +773,13 @@ export async function retire(ctx) {
   if ((await unregisterResumeTask(ctx)).kind === 'absent' && (await run(ctx, 'schtasks', ['/query', '/tn', RESUME_TASK])).code === 0) {
     return { kind: 'failed', reason: `Kovo could not delete its scheduled task "${RESUME_TASK}", which opens setup when you sign in.` }
   }
-  await removeShortcut(ctx)
+  await removeStartMenu(ctx)
   const runs = await terminateDistro(ctx)
   return runs === null ? { kind: 'stopped' } : { kind: 'failed', reason: `Kovo could not stop its WSL distro "${DISTRO}": ${runs}` }
 }
 
 /**
- * Remove only what Kovo installed: the `kovo` distro, the resume logon task, the toast Start-menu shortcut,
+ * Remove only what Kovo installed: the `kovo` distro, the resume logon task, what {@link START_MENU_REMOVE} names,
  * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them);
  * `wsl` says so when Kovo turned them on, WSL is still there and no other distro is registered.
  * @param {RuntimeCtx} ctx @param {{ purge: boolean }} opts
@@ -746,13 +793,17 @@ export async function cleanup(ctx, { purge }) {
     removed.push(`wsl distro ${DISTRO}`)
   }
   if ((await unregisterResumeTask(ctx)).kind === 'removed') removed.push(`scheduled task ${RESUME_TASK}`)
-  if (await removeShortcut(ctx)) removed.push('Start-menu shortcut Kovo')
+  removed.push(...(await removeStartMenu(ctx)))
   for (const dir of [distroDir(ctx), downloadsDir(ctx)]) {
     await ctx.fs.rm(dir, { recursive: true, force: true })
     removed.push(dir)
   }
-  const kept = (await exists(ctx, wslTurnedOnMarker(ctx))) && (await wslPackage(ctx)) !== 'absent' && !(await wslInUse(ctx))
-  // Without purge a later purge still has to say that WSL stays.
-  if (purge) await ctx.fs.rm(wslTurnedOnMarker(ctx), { recursive: true, force: true })
-  return { kind: 'cleaned', removed, wsl: kept ? 'kept' : 'none' }
+  const noteLeft = await wslNoteLeft(ctx)
+  const ours = (noteLeft || (await exists(ctx, wslTurnedOnMarker(ctx)))) && (await wslPackage(ctx)) !== 'absent'
+  // Without purge the marker stays: a later purge still has to say that WSL stays.
+  if (purge) {
+    await settleWslNote(ctx, noteLeft, ours)
+    await ctx.fs.rm(wslTurnedOnMarker(ctx), { recursive: true, force: true })
+  }
+  return { kind: 'cleaned', removed, wsl: ours && !(await wslInUse(ctx)) ? 'kept' : 'none' }
 }

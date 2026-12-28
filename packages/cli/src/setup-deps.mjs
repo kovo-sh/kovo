@@ -19,7 +19,7 @@ import { hostPreflightContext, preflight } from './preflight.mjs'
 import { allowWslUp, appDriveNote, runtimeCommandContext, wslNews } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
-import { scanWorkerReady, scanWorkerRemembered } from './scan-worker.mjs'
+import { scanWorkerRemembered } from './scan-worker.mjs'
 import { runtimeChoiceDeps } from './setup-runtime.mjs'
 import { ask, bootId, openBrowser } from './setup-host.mjs'
 import { remediation } from './setup-recovery.mjs'
@@ -131,7 +131,6 @@ export const setupDeps = {
   allowWslUp,
   wslNews,
   appDriveNote,
-  scanWorkerReady,
   scanWorkerRemembered,
   pickApp,
   probeRunningApp,
