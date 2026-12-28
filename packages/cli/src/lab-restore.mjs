@@ -36,7 +36,7 @@ import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
-import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
+import { labEnvProblem, labSecretsToHide, readLabManifest, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { readLabSignIn, signInReports } from './lab-idp.mjs'
 import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
@@ -160,6 +160,8 @@ export async function labRestore(ctx, input) {
   const signIn = readLabSignIn(input.repo)
   const supabase = readLabSupabase(input.repo, signIn, labAlias(labProjectName(input.repo), SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused(supabase.reason)
+  const envProblem = labEnvProblem(input.repo)
+  if (envProblem !== null) return refused(envProblem)
   // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
   const copyIsDue = trackLabWrites(input.home, labProjectName(input.repo), input.repo)
   mintLabSupabase(input.repo, supabase, ctx.now())
@@ -174,7 +176,7 @@ export async function labRestore(ctx, input) {
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase)]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
-  const secrets = { lab: readLabSecrets(input.repo), clerk: clerked.secrets, clerkFrom: clerked.from }
+  const secrets = { lab: labSecretsToHide(input.repo), clerk: clerked.secrets, clerkFrom: clerked.from }
   const { result } = await blamingDeadEngine(input.engine, engine =>
     restoreLab(ctx, { ...input, engine }, clerked, { signIn, supabase, secrets }, copyDue),
   )

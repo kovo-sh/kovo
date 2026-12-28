@@ -20,7 +20,7 @@
 // and scrubs every `.kovo/.env` value from the boot result (log tails, hint) so a secret never reaches the envelope.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
-import { dotenvEntries, parseDotenv } from './dotenv-read.mjs'
+import { dotenvEntries, dotenvProblemText, dotenvValuesToHide, parseDotenv, readDotenv } from './dotenv-read.mjs'
 import { writeFileDurable, writeFileDurableDated } from './durable-write.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
@@ -50,6 +50,9 @@ const GENERATED_NOTE = '# Files Kovo generates for the lab: committed even when 
 const LAB_MANIFEST = '.kovo/lab.json'
 /** The lab file setup boots (`lab-engine.mjs` `LAB_COMPOSE_FILE`), repo-relative POSIX. */
 const LAB_FILE = '.kovo/lab.compose.yml'
+
+/** The env files compose reads for the lab, repo-relative POSIX, lowest precedence first. */
+export const LAB_ENV_FILES = Object.freeze(['.env.example', '.env', LAB_ENV_FILE])
 
 /** Host path of a repo-relative POSIX path. */
 const hostPath = (repo, rel) => join(repo, ...rel.split('/'))
@@ -136,6 +139,28 @@ export function readLabSecrets(repo) {
   return readLabEnv(repo)
     .filter(s => s.value !== '')
     .sort((a, b) => b.value.length - a.value.length)
+}
+
+/**
+ * Every value to hide where Kovo shows what the lab printed: {@link readLabSecrets}, and while a missing quote in
+ * `.kovo/.env` leaves open what the values are, whatever its lines may hold (`dotenvValuesToHide`).
+ * @param {string} repo @returns {LabSecret[]}
+ */
+export function labSecretsToHide(repo) {
+  const file = hostPath(repo, LAB_ENV_FILE)
+  return isFile(file) ? dotenvValuesToHide(readFileSync(file, 'utf8')) : []
+}
+
+/**
+ * Why compose would refuse one of the lab's env files, or null. Asked before Kovo writes to `.kovo/.env` or runs compose, whose
+ * own message quotes the text around the problem, and so a secret. @param {string} repo @returns {string | null}
+ */
+export function labEnvProblem(repo) {
+  for (const rel of LAB_ENV_FILES.filter(f => isFile(hostPath(repo, f)))) {
+    const { refusal } = readDotenv(readFileSync(hostPath(repo, rel), 'utf8'))
+    if (refusal !== null) return `Docker Compose cannot read the lab's settings: ${dotenvProblemText(refusal, rel)}, then retry.`
+  }
+  return null
 }
 
 /** Every `NAME=value` entry of `.kovo/.env`, empty values included, in file order. @param {string} repo @returns {LabSecret[]} */
