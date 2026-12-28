@@ -235,8 +235,8 @@ every common bot scope; list `scopes` to match the app's real ones:
 Give the app the seeded values under its own variable names (for example `SLACK_BOT_TOKEN: xoxb-lab-bot`). Slack's SDKs
 read no base-URL env var and need none: Kovo routes `https://slack.com`, both `/api/*` and the `/oauth/v2/authorize`
 page, to the fake. If the app has its own setting for the API URL, `http://emulate:4003/api/` works too (it is
-`slackApiUrl` in `@slack/web-api`, `base_url` in Python's `slack_sdk`). Slack ids of seeded users and channels change on
-every start: use a channel's name, or the built-in `general` (`C000000001`) when the app needs a fixed channel id.
+`slackApiUrl` in `@slack/web-api`, `base_url` in Python's `slack_sdk`). Slack ids of seeded users and channels are
+new in every new lab (after `kovo lab down`, or when the seed changed): use a channel's name, or the built-in `general` (`C000000001`) when the app needs a fixed channel id.
 Incoming webhooks use another host, `hooks.slack.com`, which Kovo does not route: point the app's webhook URL setting at
 the built-in `http://emulate:4003/services/T000000001/B000000001/X000000001`, which posts to `general`. In a lab without
 `github`, the healthcheck above fetches `http://127.0.0.1:4003/_kovo/health` instead.
@@ -288,8 +288,8 @@ an app that needs an endpoint setting (`AWS_ENDPOINT_URL`, `S3_ENDPOINT`):
 
 The fake checks every signature as S3 does (Signature V4, and boto3's older presigned URLs) and refuses unknown keys,
 expired URLs and unsigned reads. Set `"public_read": true` on a bucket only when the real one is public; an object the app
-uploads with the `public-read` ACL is readable without a signature. Browser uploads pass CORS from any origin. Objects live
-in memory: restarting `emulate` empties the buckets, so seed files through the app. In a lab without `github`, use
+uploads with the `public-read` ACL is readable without a signature. Browser uploads pass CORS from any origin. The seed
+makes empty buckets, so seed files through the app. In a lab without `github`, use
 `fetch('http://127.0.0.1:4007/_kovo/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))` as the healthcheck. Kovo's
 layer answers `/_kovo/health` on every service's port, needs no credential there and logs nothing; an unsigned request to `/`
 would log a refusal at every check and flood `kovo lab logs`.
@@ -362,7 +362,17 @@ encode a dotted lab name (such as `clerk.lab.test`) and add it as a network alia
 (`networks: { default: { aliases: [clerk.lab.test] } }`); never encode a real Clerk host. Repos sometimes commit a
 real Clerk key in `.env`: set both keys explicitly in the lab file (build args and `environment`) so the fakes win.
 
-Restarting or recreating `emulate` resets all its data and tokens: sign every user in again afterwards. Do not
+What the app stores at a stand-in (customers and subscriptions, files, repositories, messages, users, issued tokens) stays
+when the lab or the computer restarts, as the app's database does, and `kovo lab down` deletes it. It is in a volume of the
+lab, `kovo-stand-in-data-<service>`, that only the sidecar's own user may read. Three things to know:
+
+- A service starts empty again when its part of `.kovo/emulate.config.json`, or `tokens` there, changed: the saved data belongs to the old seed.
+- The warning `lab_stand_in_data_lost` after a boot or a restart names a stand-in that started empty, and the pages of the
+  app that may fail. The app's database may still hold ids that the stand-in no longer knows: `kovo lab down --json`, then
+  `kovo lab boot --json`, starts both clean. A sidecar with an image of your own always starts empty.
+- Clerk's fake signs with a new key at every start: a user who signed in before it has to sign in again.
+
+A restart checks again that every stand-in refuses made-up credentials (`data.credentialChecks`), on the data it kept. Do not
 rebuild or restart it while Kovo is scanning (`docker compose up --build app` recreates it too; add `--no-deps`).
 
 ## Neon (Postgres)

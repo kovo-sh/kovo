@@ -186,7 +186,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-16 [ref:external-services] No dotted public-looking names. «`kovo lab boot` refuses any dotted name unless it ends in `.test`, `.internal` or `.localhost`»
 - EX-17 [ref:external-services] The bogus-credential check per fake. «Only a 401 or 403 (for Slack, `invalid_auth`) passes.»
 - EX-18 [ref:external-services] Clerk keys encode a lab host. «never encode a real Clerk host»
-- EX-19 [ref:external-services] Restarting Emulate resets it; never during a scan. «Restarting or recreating `emulate` resets all its data and tokens» «add `--no-deps`»
+- EX-19 [ref:external-services] Emulate keeps its data over a restart; never restart it during a scan. «stays when the lab or the computer restarts» «`lab_stand_in_data_lost`» «add `--no-deps`»
 - EX-20 [ref:external-services] List vendor features in `lab.json`. «`"vendors"`» «Fill `uses` from the app code yourself»
 - EX-21 [ref:external-services] Vendor questions and the command the user runs. «`kovo lab vendor <name> --use fake|test|off`» «it refuses live keys»
 - EX-22 [ref:external-services] Faked vendor hosts route inside the lab. «Routed inside the lab: api.stripe.com -> Kovo fake Stripe»

@@ -30,7 +30,9 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
  *   appliesTo: (req: FixRequest) => boolean,
  *   onRequest?: (req: FixRequest) => Promise<RequestOutcome> | RequestOutcome,
  *   onResponse?: (res: FixResponse, req: FixRequest) => Promise<ResponseOutcome> | ResponseOutcome,
- * }} Fix `probe` names the row of docs/emulate-compat.md the fix closes; `note` is a short, secret-free log word
+ *   kept?: import('./keep/keeper.mjs').Kept,
+ * }} Fix `probe` names the row of docs/emulate-compat.md the fix closes; `note` is a short, secret-free log word; `kept`:
+ *   what the fix remembers between requests, if anything, which a restart of the lab puts back
  */
 
 /** Origin used only to parse request targets; never contacted. */

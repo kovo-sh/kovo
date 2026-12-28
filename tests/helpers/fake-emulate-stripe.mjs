@@ -288,10 +288,7 @@ export async function fakeEmulateStripe(seed) {
             return refuse(`Missing required param: ${at}[price].`, `${at}[price]`)
           if (!prices.has(li.price)) return refuse(`No such price: '${li.price}'`, `${at}[price]`)
           if (!(li.quantity >= 1))
-            return refuse(
-              `Invalid ${at}[quantity]: must be a positive integer.`,
-              `${at}[quantity]`,
-            )
+            return refuse(`Invalid ${at}[quantity]: must be a positive integer.`, `${at}[quantity]`)
         }
         const s = {
           id: id('cs'),

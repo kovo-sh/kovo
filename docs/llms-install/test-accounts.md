@@ -257,7 +257,8 @@ again, and adds linking fields you corrected. A 2xx answer only says the app too
 user: check that the account now has the plan, for example with `kovo persona test ada --verify-path /<paid page>`.
 
 **Keep one account free**: do not subscribe every account. When the plan belongs to a whole organization, the free account
-must be in another one. After the `emulate` service restarts, the fake Stripe is empty again: run the command again.
+must be in another one. The subscription stays over a restart of the lab. When a boot or a restart
+warns `lab_stand_in_data_lost` for Stripe, run the command again.
 
 ## Check what the project already has
 

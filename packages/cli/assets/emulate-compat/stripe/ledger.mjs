@@ -4,7 +4,7 @@
 // Emulate lacks: payment methods, invoices, invoice payments and test clocks (subscriptions and schedules are in
 // `subscriptions.mjs`, on top of this ledger). Every change queues its Stripe event (`emit`); the route that made the
 // change publishes the queue (`flush`) once it is done, so each event carries the object as it was at that step.
-import { StripeError, newId } from './params.mjs'
+import { StripeError, newId, replaceEntries } from './params.mjs'
 import {
   DAY_S,
   TEST_CARDS,
@@ -544,7 +544,20 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
     return clock
   }
 
+  const maps = {
+    customers, prices, products, intents, sessions, methods, outcomes, clocks, invoices, payments, subscriptions,
+  }
+
   return {
+    /** Everything the ledger holds, for a restart of the lab. */
+    save: () => ({ maps, invoiceNumber }),
+    /** @param {ReturnType<Ledger['save']>} saved */
+    load(saved) {
+      for (const [name, map] of Object.entries(maps)) replaceEntries(map, saved.maps[name])
+      invoiceNumber = saved.invoiceNumber
+      // An advance the stop cut short: the clock stands where it last arrived.
+      for (const clock of clocks.values()) clock.status = 'ready'
+    },
     customers: { extra: customerExtra, set: setCustomer },
     prices,
     setPrice,

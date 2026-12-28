@@ -1,10 +1,10 @@
 // Runs inside a container of the pinned probe image: Kovo's layer over the real Emulate on loopback, a webhook receiver,
 // and Stripe's own library.
-import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { createRequire } from 'node:module'
+import { startForTest } from '../../helpers/spawn-async.ts'
 
 const require = createRequire('/opt/probe/')
 const Stripe = require('stripe')
@@ -49,6 +49,11 @@ export const refusal = call =>
     }),
   )
 
+/** What `finish` tears down, the last started first. @type {(() => unknown)[]} */
+const cleanups = []
+/** This script as the owner of what it starts, as a test is. */
+export const script = { after: fn => void cleanups.unshift(fn) }
+
 /** A receiver that keeps only events whose signature Stripe's library accepts. */
 export async function receiver() {
   const events = []
@@ -58,6 +63,10 @@ export async function receiver() {
     const signature = req.headers['stripe-signature']
     events.push(Stripe.webhooks.constructEvent(Buffer.concat(chunks), signature, SECRET))
     res.writeHead(200).end('{}')
+  })
+  script.after(() => {
+    server.close()
+    server.closeAllConnections()
   })
   await once(server.listen(RECEIVER_PORT, '127.0.0.1'), 'listening')
   /** The first event of `type` that `wanted` accepts. */
@@ -76,29 +85,28 @@ export async function startLab(seed, env = {}) {
   const seedPath = '/tmp/seed.json'
   writeFileSync(seedPath, JSON.stringify(seed))
   const services = Object.keys(seed).filter(name => name !== 'tokens')
-  const child = spawn(
-    process.execPath,
-    [
-      ...['/opt/kovo-compat/layer.mjs', 'start', '--host', '127.0.0.1'],
-      ...['--seed', seedPath, '--service', services.join(',')],
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...env } },
-  )
-  let log = ''
-  child.stderr.on('data', text => (log += text))
+  const args = [
+    ...['/opt/kovo-compat/layer.mjs', 'start', '--host', '127.0.0.1'],
+    ...['--seed', seedPath, '--service', services.join(',')],
+  ]
+  const { child, output } = startForTest(script, process.execPath, args, {
+    cwd: '/tmp',
+    env: { ...process.env, ...env },
+  })
   const exited = once(child, 'close')
-  while (!services.every(name => log.includes(`kovo-compat service=${name} listening=`))) {
-    if (child.exitCode !== null) throw new Error(`the layer exited: ${log}`)
+  while (!services.every(name => output().includes(`kovo-compat service=${name} listening=`))) {
+    if (child.exitCode !== null) throw new Error(`the layer exited: ${output()}`)
     await new Promise(r => setTimeout(r, 25))
   }
   const end = async signal => {
     child.kill(signal)
     await exited
   }
-  return { log: () => log, stop: () => end('SIGTERM'), kill: () => end('SIGKILL') }
+  return { log: output, stop: () => end('SIGTERM'), kill: () => end('SIGKILL') }
 }
 
-/** Print the result as the last line and leave. @param {unknown} value */
-export function finish(value) {
+/** Stop everything, print the result as the last line and leave. @param {unknown} value */
+export async function finish(value) {
+  for (const cleanup of cleanups) await cleanup()
   process.stdout.write(`\n${JSON.stringify(value)}\n`, () => process.exit(0))
 }

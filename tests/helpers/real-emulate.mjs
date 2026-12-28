@@ -3,13 +3,17 @@
 // script are mounted read-only. Only for tests under `KOVO_REQUIRE_DOCKER_TESTS=1`.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
 const LAYER_DIR = join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')
 const PROBE_DIR = join(ROOT, 'scripts', 'emulate-compat', 'probe')
-const SCRIPTS_DIR = join(ROOT, 'tests', 'fixtures', 'emulate-compat')
+const TESTS_DIR = join(ROOT, 'tests')
+/** Where a container finds `tests/`, so a script's imports read as they do here. */
+const TESTS_AT = '/opt/tests'
 const execFileAsync = promisify(execFile)
 
 /** `{ skip }` for a test that needs the engine: it runs only when this run asks for Docker tests, and then never skips. */
@@ -31,6 +35,15 @@ export async function docker(...args) {
 /** The pinned image with Emulate and the vendor libraries (built once; the engine's cache answers after that). */
 export const probeImage = () => docker('build', '-q', PROBE_DIR)
 
+/** The same image with more Dockerfile lines at its end. @param {import('node:test').TestContext} t @param {string[]} lines */
+export function probeImageWith(t, lines) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-probe-image-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  cpSync(PROBE_DIR, dir, { recursive: true })
+  appendFileSync(join(dir, 'Dockerfile'), `\n${lines.join('\n')}\n`)
+  return docker('build', '-q', dir)
+}
+
 /**
  * Run `tests/fixtures/emulate-compat/<script>` in a container and return the JSON document it prints last.
  * @param {string} image @param {string} script @param {string[]} [args] arguments of the script
@@ -38,12 +51,13 @@ export const probeImage = () => docker('build', '-q', PROBE_DIR)
  */
 export async function runScript(image, script, args = [], options = []) {
   const out = await docker(
-    ...['run', '--rm', '--network', 'none', '--user', 'node', '--cap-drop=ALL'],
+    // `--init`: something has to reap Emulate when a script kills the layer above it.
+    ...['run', '--rm', '--init', '--network', 'none', '--user', 'node', '--cap-drop=ALL'],
     ...['--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp'],
-    ...['--volume', `${LAYER_DIR}:/opt/kovo-compat:ro`, '--volume', `${SCRIPTS_DIR}:/opt/scripts:ro`],
+    ...['--volume', `${LAYER_DIR}:/opt/kovo-compat:ro`, '--volume', `${TESTS_DIR}:${TESTS_AT}:ro`],
     ...['--env', 'PATH=/opt/probe/node_modules/.bin:/usr/local/bin:/usr/bin:/bin'],
     ...options,
-    ...[image, 'node', `/opt/scripts/${script}`, ...args],
+    ...[image, 'node', `${TESTS_AT}/fixtures/emulate-compat/${script}`, ...args],
   )
   return JSON.parse(out.split('\n').at(-1))
 }

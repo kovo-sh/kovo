@@ -19,7 +19,17 @@ import { isObject, mediaType, replaceJson, successJson } from '../fix-json.mjs'
 import { checkoutForm, productExtra, sessionLines } from '../stripe/inline-prices.mjs'
 import { cardDeclined, changedFields, createLedger, noSuch } from '../stripe/ledger.mjs'
 import { billingPages } from '../stripe/pages.mjs'
-import { StripeError, bool, decodeParams, int, isParams, list, listPage, str } from '../stripe/params.mjs'
+import {
+  StripeError,
+  bool,
+  decodeParams,
+  int,
+  isParams,
+  list,
+  listPage,
+  replaceEntries,
+  str,
+} from '../stripe/params.mjs'
 import { MISSING_KEY, billingRoutes, matchRoute } from '../stripe/routes.mjs'
 import { lineAmount } from '../stripe/shapes.mjs'
 import { createSubscriptions } from '../stripe/subscriptions.mjs'
@@ -47,6 +57,7 @@ export const vendor = {
   accountless: false,
   webhookSecret: { prefix: 'whsec_' },
   fakeKeys: [],
+  dataPages: 'checkout, billing and subscription pages, and any page that shows a customer or an invoice',
   features: [
     { id: 'customers', fake: 'works' },
     { id: 'payment_intents', fake: 'works' },
@@ -622,6 +633,16 @@ export function fixes({ seed, tokens, env, log, fronted }) {
       id: 'stripe-billing',
       probe: 'subscriptions.create',
       appliesTo: () => true,
+      kept: {
+        save: () => ({ ledger: ledger.save(), subs: subs.save(), webhooks: webhooks.save(), portals }),
+        load(saved) {
+          ledger.load(saved.ledger)
+          subs.load(saved.subs)
+          webhooks.load(saved.webhooks)
+          replaceEntries(portals, saved.portals)
+        },
+        start: webhooks.start,
+      },
       async onRequest(req) {
         const path = req.url.pathname
         if (path.startsWith('/checkout/') || path.startsWith('/p/session/')) {

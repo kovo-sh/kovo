@@ -1,5 +1,13 @@
 // Checkout with inline prices, paid as a browser pays it, seen through Stripe's own library.
-import { ORIGIN, finish, receiver, refusal, startLab, stripeClient, stripeSeed } from './lab-in-container.mjs'
+import {
+  ORIGIN,
+  finish,
+  receiver,
+  refusal,
+  startLab,
+  stripeClient,
+  stripeSeed,
+} from './lab-in-container.mjs'
 
 const hooks = await receiver()
 const lab = await startLab({ stripe: stripeSeed() })
@@ -12,7 +20,11 @@ async function buy(mode, line_items) {
   const page = await (await fetch(`${ORIGIN}/checkout/${session.id}`)).text()
   const paid = await fetch(`${ORIGIN}/checkout/${session.id}/complete`, {
     method: 'POST',
-    body: new URLSearchParams({ email: 'buyer@example.com', method: 'card', card: '4242424242424242' }),
+    body: new URLSearchParams({
+      email: 'buyer@example.com',
+      method: 'card',
+      card: '4242424242424242',
+    }),
     redirect: 'manual',
   })
   const event = await hooks.got('checkout.session.completed', s => s.id === session.id)
@@ -20,7 +32,14 @@ async function buy(mode, line_items) {
     expand: ['line_items.data.price.product', 'payment_intent', 'subscription'],
   })
   const lines = await stripe.checkout.sessions.listLineItems(session.id)
-  return { session, page, landed: paid.headers.get('location'), hook: event.data.object, read, lines }
+  return {
+    session,
+    page,
+    landed: paid.headers.get('location'),
+    hook: event.data.object,
+    read,
+    lines,
+  }
 }
 
 const mug = {
@@ -31,7 +50,10 @@ const mug = {
   },
   quantity: 2,
 }
-const yen = { price_data: { currency: 'jpy', unit_amount: 500, product_data: { name: 'Pen' } }, quantity: 3 }
+const yen = {
+  price_data: { currency: 'jpy', unit_amount: 500, product_data: { name: 'Pen' } },
+  quantity: 3,
+}
 const plan = {
   price_data: {
     currency: 'eur',

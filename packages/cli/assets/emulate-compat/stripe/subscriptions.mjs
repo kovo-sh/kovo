@@ -18,6 +18,7 @@ import {
   mergeMetadata,
   newId,
   oneOf,
+  replaceEntries,
   str,
 } from './params.mjs'
 import { cardDeclined, changedFields, noSuch } from './ledger.mjs'
@@ -714,6 +715,13 @@ export function createSubscriptions(ledger) {
     cancelSchedule: sch.cancelSchedule,
     advance,
     inline,
+    save: () => ({ warned, schedules: sch.schedules }),
+    /** @param {{ warned: Set<string>, schedules: Map<string, StripeObject> }} saved */
+    load(saved) {
+      warned.clear()
+      for (const id of saved.warned) warned.add(id)
+      replaceEntries(sch.schedules, saved.schedules)
+    },
   }
 }
 
