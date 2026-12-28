@@ -232,6 +232,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-16 [ref:supabase] Storage buckets, and the S3 endpoint and keys. «Kovo creates or updates each one after the seed, on every boot.» «`KOVO_SUPABASE_S3_ACCESS_KEY_ID`»
 - SB-17 [ref:external-services] The vendor page leads to the Supabase page. «Supabase is not an Emulate service»
 - SB-18 [ref:external-services] `github.com` is faked at run time only. «a build that downloads from it may list it in `buildHosts`»
+- SB-19 [ref:supabase] A database made from SQL files instead of the migrations, and the newer migrations. «name it in `schemaFiles`» «set `migrationsAfter` to the last version the file holds»
+- SB-20 [ref:supabase] The app's own Auth mails. «If `config.toml` sets `auth.email.template.<name>`, copy it» «After you edit a template, boot the lab again.»
 
 Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,

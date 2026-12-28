@@ -8,7 +8,7 @@
 //   secrets   each lab makes up its own JWT secret, keys and database password, once, in `.kovo/.env` (`mintLabSupabase`).
 //             The override names them only as `${KOVO_SUPABASE_*}`, which compose reads from that file, so neither the
 //             recorded override nor the lab record holds a value. The CLI's public defaults are never kept.
-//   start     supabase-db, -roles, -auth, -storage, -migrate, -bootstrap, -seed, -buckets, -rest, -kong, then the lab's own
+//   start     supabase-db, -roles, -templates (only with mail templates of the app's own), -auth, -storage, -migrate, -bootstrap, -seed, -buckets, -rest, -kong, then the lab's own
 //             services (`withLabSupabase` adds them to the override and to the model the egress gate reads).
 //   gateway   one origin for browsers and servers, `http://<lab>-supabase:8000`, a second first-party origin of the Kovo
 //             project. Kong routes Auth, Storage, PostgREST and GraphQL only: the CLI's other routes include `/pg/`, a database admin
@@ -28,7 +28,8 @@ import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import { readLabSecrets } from './lab-repo-config.mjs'
 import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, SUPABASE_DB, verifiedClaims } from './lab-supabase-checks.mjs'
 import { authCallback, GATEWAY_PORT } from './lab-supabase-config.mjs'
-import { migrationFailureHint } from './lab-supabase-migrations.mjs'
+import { templatesService, templateVariables, TEMPLATES_SERVICE } from './lab-supabase-mail.mjs'
+import { migrationFailureHint, schemaFileFailureHint } from './lab-supabase-migrations.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
 /**
@@ -92,6 +93,7 @@ const KONG = 'supabase-kong'
 const SERVICES = Object.freeze([
   { name: SUPABASE_DB, oneShot: false },
   { name: ROLES, oneShot: true },
+  { name: TEMPLATES_SERVICE, oneShot: false },
   { name: AUTH, oneShot: false },
   { name: STORAGE, oneShot: false },
   { name: MIGRATE, oneShot: true },
@@ -114,6 +116,8 @@ const settingsLabel = services => {
 }
 /** Where the app's `supabase` folder is mounted in the migrate and seed services. */
 const APP_DIR = '/supabase'
+/** Where the migrate service has each of `supabase.schemaFiles`, at its repo path: psql names a failing file by it. */
+const REPO_DIR = '/repo'
 
 /** The lab's variables in `.kovo/.env`; the lab file passes them to the app under the app's own names. */
 const VAR = Object.freeze({
@@ -250,6 +254,8 @@ const dbImage = ({ postgres }) => (postgres === 17 ? SUPABASE_IMAGES.postgres17 
 const ERROR_MARK = 'kovo error: '
 /** Healthy means Storage has run its own migrations (`depends_on`), so this is Kovo's fault and no migration's. */
 const NO_STORAGE_TABLES = 'Supabase Storage has not created its tables'
+/** The recorded schema files are not the ones asked for: neither they nor the migrations can run on what is there. */
+const OTHER_SCHEMA = 'this database was made with other `supabase.schemaFiles`'
 /** psql that stops at the first error; the connection comes from the libpq variables. */
 const PSQL = 'psql -X -q -v ON_ERROR_STOP=1'
 /** The roles the services sign in as, which the image creates without a password. Not logged: `log_statement` is `ddl`. */
@@ -264,6 +270,7 @@ SQL`
  * Apply each migration the database has not recorded, in the CLI's own history table. One transaction per file, like the
  * CLI; a file Postgres refuses to run in one (SQLSTATE 25001, such as CREATE INDEX CONCURRENTLY) runs again without.
  * First it makes sure Storage has created its tables: apps put policies on them, and every later migration may build on those.
+ * An argument that is a whole path is one of `supabase.schemaFiles`: it runs the same way, recorded in Kovo's own table.
  */
 const MIGRATE_SCRIPT = `set -eu
 if [ "$(${PSQL} -At -c "select count(*) from pg_tables where schemaname = 'storage' and tablename in ('buckets', 'objects')")" != 2 ]; then
@@ -276,8 +283,26 @@ create table if not exists supabase_migrations.schema_migrations (version text n
 alter table supabase_migrations.schema_migrations add column if not exists statements text[];
 alter table supabase_migrations.schema_migrations add column if not exists name text;
 create table if not exists supabase_migrations.seed_files (path text not null primary key, hash text not null);
+create table if not exists supabase_migrations.kovo_schema_files (path text not null primary key, hash text not null);
 SQL
-if [ "$KOVO_AUTO_EXPOSE" = false ] && [ "$(${PSQL} -At -c 'select count(*) from supabase_migrations.schema_migrations')" = 0 ]; then
+schema=
+for file in "$@"; do
+  case "$file" in /*) schema="$schema\${schema:+
+}\${file#${REPO_DIR}/}" ;; esac
+done
+other=$(${PSQL} -At -v wanted="$schema" <<'SQL'
+with wanted as (select unnest(string_to_array(:'wanted', chr(10))) as path)
+select exists (select path from supabase_migrations.kovo_schema_files except select path from wanted)
+  or (exists (select from supabase_migrations.schema_migrations)
+    and exists (select path from wanted except select path from supabase_migrations.kovo_schema_files));
+SQL
+)
+if [ "$other" != f ]; then
+  echo '${ERROR_MARK}${OTHER_SCHEMA}' >&2
+  exit 1
+fi
+if [ "$KOVO_AUTO_EXPOSE" = false ] && [ "$(${PSQL} -At -c 'select (select count(*) from supabase_migrations.schema_migrations) +
+  (select count(*) from supabase_migrations.kovo_schema_files)')" = 0 ]; then
   ${PSQL} <<'SQL'
 alter default privileges for role postgres in schema public
   revoke select, insert, update, delete on tables from anon, authenticated, service_role;
@@ -288,22 +313,35 @@ alter default privileges for role postgres in schema public
 SQL
 fi
 echo "reset role; insert into supabase_migrations.schema_migrations(version, name) values (:'version', :'name');" > /tmp/record.sql
+echo "reset role; insert into supabase_migrations.kovo_schema_files(path, hash) values (:'version', :'name');" > /tmp/record-schema.sql
 for file in "$@"; do
-  version=\${file%%_*}
-  name=\${file#*_}
-  name=\${name%.sql}
-  apply() { ${PSQL} -v VERBOSITY=verbose -v version="$version" -v name="$name" "$@" -f "${APP_DIR}/migrations/$file" -f /tmp/record.sql; }
-  recorded=$(echo "select count(*) from supabase_migrations.schema_migrations where version = :'version'" |
+  case "$file" in
+  /*)
+    version=\${file#${REPO_DIR}/}
+    name=$(sha256sum "$file" | cut -d ' ' -f 1)
+    path=$file record=/tmp/record-schema.sql known='kovo_schema_files where path'
+    what="schema file $version" failed="schema file $version failed"
+    ;;
+  *)
+    version=\${file%%_*}
+    name=\${file#*_}
+    name=\${name%.sql}
+    path="${APP_DIR}/migrations/$file" record=/tmp/record.sql known='schema_migrations where version'
+    what=$file failed="migration $file failed\${schema:+ after the schema files}"
+    ;;
+  esac
+  apply() { ${PSQL} -v VERBOSITY=verbose -v version="$version" -v name="$name" "$@" -f "$path" -f "$record"; }
+  recorded=$(echo "select count(*) from supabase_migrations.$known = :'version'" |
     ${PSQL} -At -v version="$version")
   [ "$recorded" = 0 ] || continue
   if ! apply --single-transaction 2>/tmp/error; then
     if ! grep -q 'ERROR:  25001:' /tmp/error || ! apply 2>/tmp/error; then
       cat /tmp/error >&2
-      echo "kovo error: migration $file failed" >&2
+      echo "${ERROR_MARK}$failed" >&2
       exit 1
     fi
   fi
-  echo "kovo: applied $file"
+  echo "kovo: applied $what"
 done
 ${PSQL} -c "notify pgrst, 'reload schema'"`
 /** Run the seed files once per database, in one transaction with the record that they ran. */
@@ -437,7 +475,7 @@ export function kongConfig() {
 }
 
 /** @param {SupabaseOn} supabase @param {string} origin the app's */
-function authEnvironment({ url, env, redirectPaths, adminEmail, external, hooks }, origin) {
+function authEnvironment({ url, env, redirectPaths, adminEmail, external, hooks, templates }, origin) {
   const base = `${url}/auth/v1`
   const verify = `${base}/verify`
   const minted = client => ({ CLIENT_ID: ref(`${client}_CLIENT_ID`), SECRET: ref(`${client}_CLIENT_SECRET`) })
@@ -474,7 +512,7 @@ function authEnvironment({ url, env, redirectPaths, adminEmail, external, hooks 
     GOTRUE_SMTP_ADMIN_EMAIL: literal(adminEmail),
     GOTRUE_RATE_LIMIT_EMAIL_SENT: '360000',
     ...Object.fromEntries(['INVITE', 'CONFIRMATION', 'RECOVERY', 'EMAIL_CHANGE'].map(k => [`GOTRUE_MAILER_URLPATHS_${k}`, verify])),
-    ...Object.fromEntries(Object.entries(env.auth).map(([k, v]) => [k, literal(v)])),
+    ...Object.fromEntries(Object.entries({ ...env.auth, ...templateVariables(templates) }).map(([k, v]) => [k, literal(v)])),
     ...Object.fromEntries(providers),
     ...Object.fromEntries(hooks.flatMap(h => [[`${h.env}_ENABLED`, 'true'], [`${h.env}_URI`, h.uri]])),
   }
@@ -502,18 +540,27 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
   // The app's folder, read-only. Its files may be readable by the user alone (umask 077), and on an engine that runs as
   // root the container's root is another user: DAC_OVERRIDE lets it read them.
   // A seed outside the folder (in `.kovo`) is mounted by itself, where its path from APP_DIR leads: `.kovo/.env` stays out.
-  const app = (files = []) => {
-    if (supabase.folder.kind === 'none') return {}
-    const { dir } = supabase.folder
-    const mount = path => ({
-      type: 'bind', source: literal(inRepo(posix.join(dir, path))), target: posix.join(APP_DIR, path), read_only: true,
-      bind: { create_host_path: false },
-    })
-    return { cap_add: ['DAC_OVERRIDE'], volumes: ['', ...new Set(files.filter(f => f.startsWith('../')))].map(mount) }
+  const mounted = (path, target) => ({
+    type: 'bind', source: literal(inRepo(path)), target: literal(target), read_only: true, bind: { create_host_path: false },
+  })
+  const { kind: folderKind, dir } = supabase.folder
+  const app = ({ seeds = [], schemaFiles = [] }) => {
+    const outside = [...new Set(seeds.filter(f => f.startsWith('../')))]
+    const volumes = [
+      ...(folderKind === 'folder' ? [mounted(dir, APP_DIR)] : []),
+      ...outside.map(f => mounted(posix.join(dir, f), posix.join(APP_DIR, f))),
+      ...schemaFiles.map(f => mounted(f, posix.join(REPO_DIR, f))),
+    ]
+    if (volumes.length === 0) return {}
+    // The path of such a seed goes through APP_DIR, so that folder must be there without the app's too.
+    const through = folderKind === 'none' && outside.length > 0 ? { tmpfs: [...hardened.tmpfs, APP_DIR] } : {}
+    return { cap_add: ['DAC_OVERRIDE'], volumes, ...through }
   }
   const run = (script, args = []) => ['sh', '-c', literal(script), 'sh', ...args.map(literal)]
   const db = dbImage(supabase)
+  const mails = templatesService(supabase.templates, { mounted, literal })
   return {
+    ...(mails.kind === 'none' ? {} : { [TEMPLATES_SERVICE]: { ...hardened, ...mails.service, healthcheck: healthy(mails.health) } }),
     [SUPABASE_DB]: {
       ...hardened,
       image: db,
@@ -539,7 +586,8 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
       ...hardened,
       image: SUPABASE_IMAGES.auth,
       environment: authEnvironment(supabase, origin),
-      depends_on: done(ROLES),
+      ...(mails.kind === 'none' ? {} : { labels: mails.labels }),
+      depends_on: { ...done(ROLES), ...(mails.kind === 'none' ? {} : up(TEMPLATES_SERVICE)) },
       healthcheck: healthy(['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:9999/health']),
     },
     // The CLI's own settings, without its image resizing service and its API docs page.
@@ -571,9 +619,11 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
     // After Auth and Storage, which create the `auth` and `storage` tables the app's migrations refer to.
     [MIGRATE]: {
       ...hardened,
-      ...app(),
+      ...app({ schemaFiles: supabase.schemaFiles }),
       image: db,
-      entrypoint: run(MIGRATE_SCRIPT, supabase.migrations.map(m => m.file)),
+      entrypoint: run(MIGRATE_SCRIPT, [
+        ...supabase.schemaFiles.map(f => posix.join(REPO_DIR, f)), ...supabase.migrations.map(m => m.file),
+      ]),
       environment: { ...psqlAs('postgres'), ...supabase.env.migrate },
       depends_on: { ...up(AUTH), ...up(STORAGE) },
     },
@@ -592,7 +642,7 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
     },
     [SEED]: {
       ...hardened,
-      ...app(supabase.seeds),
+      ...app({ seeds: supabase.seeds }),
       image: db,
       entrypoint: run(SEED_SCRIPT, supabase.seeds),
       environment: psqlAs('postgres'),
@@ -743,10 +793,9 @@ export async function diagnoseSupabaseStart(ctx, states, logTail, skipped) {
   switch (service) {
     case MIGRATE:
       if (what === NO_STORAGE_TABLES) return kovoFault()
-      return report(
-        'compose_file',
-        migrationFailureHint(what, tail, skipped()),
-      )
+      if (what === OTHER_SCHEMA)
+        return recreate("The lab's Supabase database was made with other `supabase.schemaFiles` than .kovo/lab.json asks for now.")
+      return report('compose_file', schemaFileFailureHint(what, tail) ?? migrationFailureHint(what, tail, skipped()))
     case SEED:
       return report(
         'compose_file',

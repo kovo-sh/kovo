@@ -1,4 +1,4 @@
-// Why an app's migration failed in the lab's Supabase, from Postgres's own error line and the SQL of the migrations the lab
+// Why an app's migration or schema file failed in the lab's Supabase, from Postgres's own error line and the SQL of the migrations the lab
 // skips: a skipped one that creates what the error misses, a part of Supabase the lab does not run, or the app's own SQL.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -75,6 +75,24 @@ function creates(statement, missing) {
 const statements = sql =>
   sql.replaceAll(/\/\*[^]*?\*\/|--[^\n]*/g, ' ').split(';').map(s => s.trim())
 
+/** psql's own words for a failing statement of a schema file, which the migrate service has at `/repo/<its path in the repo>`. */
+const SCHEMA_ERROR = /psql:\/repo\/.*:(\d+): ERROR:\s+(?:[0-9A-Z]{5}: )?(.*)$/
+
+/**
+ * The advice for a failed file of `supabase.schemaFiles`, or null when it was a migration. @param {string} what the one-shot's
+ * own words, such as "schema file supabase/baseline.sql failed" @param {string[]} tail its log @returns {string | null}
+ */
+export function schemaFileFailureHint(what, tail) {
+  if (!what.startsWith('schema file ')) return null
+  const [, line, error] = tail.findLast(l => SCHEMA_ERROR.test(l))?.match(SCHEMA_ERROR) ?? []
+  const where = line === undefined ? '. The log tail has the error' : ` at line ${line}: ${error}`
+  return `The lab's Supabase could not make the app's schema: ${what}${where}. Do not edit the app's SQL. Find what the file needs ` +
+    'in the repo (another SQL file, to list before it in `supabase.schemaFiles`, or a setting of `config.toml` left out of ' +
+    '.kovo/lab.json). If the statement is for a part of Supabase the lab does not run, such as Realtime, copy the file to .kovo/, ' +
+    'leave that statement out of the copy, name the copy in `supabase.schemaFiles` and list what you left out in ' +
+    '`supabase.unmapped`. Then run `kovo lab boot --json` again.'
+}
+
 /** Schemas of Supabase's own services, and what the lab does with each. */
 const SERVICE_SCHEMAS = Object.freeze(['realtime', 'storage'])
 /** The publication Realtime reads, which no app creates. */
@@ -85,7 +103,11 @@ const REALTIME_PUBLICATION = 'supabase_realtime'
  * @param {string[]} tail its log @param {SkippedMigration[]} skipped @returns {string}
  */
 export function migrationFailureHint(what, tail, skipped) {
-  const lead = `The lab's Supabase could not apply the app's migrations: ${what}. The log tail has the SQL error. Do not edit the app's SQL.`
+  const boundary = what.endsWith(' after the schema files')
+    ? ' `supabase.migrationsAfter` must be the last version they hold: an older one runs a migration twice, a newer one leaves some out.'
+    : ''
+  const lead = `The lab's Supabase could not apply the app's migrations: ${what}. The log tail has the SQL error.${boundary} ` +
+    "Do not edit the app's SQL."
   const missing = missingObject(tail)
   const failed = /migration (\S+\.sql) failed/.exec(what)?.[1]
   const maker = missing === null ? undefined : skipped.find(({ sql }) => statements(sql).some(s => creates(s, missing)))

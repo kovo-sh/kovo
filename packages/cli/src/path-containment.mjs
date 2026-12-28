@@ -2,7 +2,7 @@
 // the lab compose policy). Text-only comparisons (`a === b`, `path.relative`) miss trailing slashes, `..` segments
 // and symlinks that the filesystem (or the container runtime) follows; every check here compares symlink-resolved
 // paths and fails closed on anything it cannot resolve.
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /**
@@ -80,4 +80,18 @@ export function containment(root, child, platform) {
   return pathWithin(realRoot.path, real.path, platform)
     ? { kind: 'inside', real: real.path }
     : { kind: 'outside', real: real.path }
+}
+
+/**
+ * A file of the repo that `.kovo/lab.json` names. @param {string} repo host path @param {string} path repo-relative
+ * @returns {{ kind: 'file', path: string } | { kind: 'outside' } | { kind: 'missing' }} `path`: repo-relative with every
+ *   symlink followed, `/`-separated; `outside`: it, or a link on the way, leads out of the repo
+ */
+export function repoFile(repo, path) {
+  const root = canonicalPath(repo)
+  const at = containment(repo, join(repo, path), process.platform)
+  if (at.kind === 'outside') return { kind: 'outside' }
+  if (at.kind === 'unresolvable' || root.kind === 'unresolvable') return { kind: 'missing' }
+  if (statSync(at.real, { throwIfNoEntry: false })?.isFile() !== true) return { kind: 'missing' }
+  return { kind: 'file', path: relative(root.path, at.real).split(sep).join('/') }
 }
