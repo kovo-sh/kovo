@@ -53,7 +53,16 @@ const under = (dir, names) => Object.fromEntries(names.map(name => [name, `${dir
  * A computer without KVM or Docker. The files below its temp home are real, all others are `files`. `commands` maps each
  * installed program to its path; `exec` answers first (undefined: not its command).
  */
-function fakeHost(t, { files = {}, commands = under('/usr/bin', TOOLS), kvm = 'ENOENT', env = {}, exec = () => undefined } = {}) {
+function fakeHost(
+  t,
+  {
+    files = {},
+    commands = under('/usr/bin', TOOLS),
+    kvm = 'ENOENT',
+    env = {},
+    exec = () => undefined,
+  } = {},
+) {
   const homedir = tempDir(t)
   const calls = []
   const own = path => path.startsWith(homedir)
@@ -111,13 +120,22 @@ test('no systemd, no KVM and no Docker: both ways out before any admin step, and
   const { ctx, homedir, p } = fakeHost(t, { commands: { doas: '/usr/bin/doas' } })
   const result = await linux.install(ctx)
   assert.equal(result.kind, 'blocked', JSON.stringify(result))
-  assert.match(result.reason, /^Scans cannot run on this computer as it is: systemd does not run it/)
-  assert.match(result.reason, /\(1\) turn on or allow KVM.*its own VM.*\(2\) install Docker for the whole computer/)
+  assert.match(
+    result.reason,
+    /^Scans cannot run on this computer as it is: systemd does not run it/,
+  )
+  assert.match(
+    result.reason,
+    /\(1\) turn on or allow KVM.*its own VM.*\(2\) install Docker for the whole computer/,
+  )
   assert.match(result.reason, SAME_POWER)
   const [kvm, docker, again, ...more] = result.remediation
   assert.deepEqual(more, [])
   assert.match(kvm.title, /^Either turn on or allow KVM.*no \/dev\/kvm/)
-  assert.match(docker.title, /install Docker for the whole computer.*add the user ana to the group docker/)
+  assert.match(
+    docker.title,
+    /install Docker for the whole computer.*add the user ana to the group docker/,
+  )
   assert.match(docker.title, SAME_POWER)
   assert.deepEqual([kvm.command, docker.command, again.command], [null, null, 'kovo setup --json'])
   assert.ok(!('script' in result))
@@ -232,7 +250,8 @@ const systemd = starts => (cmd, args) => {
   if (cmd === 'journalctl') return ok('exec: "newuidmap": executable file not found in $PATH\n')
   if (cmd === 'sh' && args[1].startsWith('nohup ')) return ok('77\n')
   if (cmd !== 'systemctl') return undefined
-  const start = args.includes(linux.SERVICE_NAME) && (args.includes('enable') || args.includes('start'))
+  const start =
+    args.includes(linux.SERVICE_NAME) && (args.includes('enable') || args.includes('start'))
   return start && !starts ? failed('Job for kovo-docker.service failed.') : ok()
 }
 
@@ -277,12 +296,17 @@ test('a service that does not start: setup.log has the reason, and the service i
 
 test('a user manager that does not answer is said once in setup.log', async t => {
   const exec = (cmd, args) =>
-    args.includes('show-environment') ? failed('Failed to connect to bus') : systemd(true)(cmd, args)
+    args.includes('show-environment')
+      ? failed('Failed to connect to bus')
+      : systemd(true)(cmd, args)
   const { ctx, homedir } = fakeHost(t, { exec })
   for (let i = 0; i < 2; i++) assert.equal((await startEngine(ctx, IDENT)).mode, 'background')
   const lines = setupLog(homedir).trim().split('\n')
   assert.equal(lines.length, 1, lines.join('\n'))
-  assert.match(lines[0], /user_manager=unreachable engine=background reason="Failed to connect to bus"/)
+  assert.match(
+    lines[0],
+    /user_manager=unreachable engine=background reason="Failed to connect to bus"/,
+  )
 })
 
 test('uninstall turns the service off before it deletes the unit, and leaves no link to it', async t => {
@@ -319,7 +343,10 @@ test('no git on PATH: the lab boot says to install git, not to change the lab fi
   const setup = { labBoot }
   const { envelope } = await h.cli(['setup', '--json', '--app-current'], { setup, runner })
   assert.equal(envelope.status, 'lab_boot_failed', JSON.stringify(envelope))
-  assert.match(envelope.data.message, /git is missing on this computer.*Ask the user to install git/)
+  assert.match(
+    envelope.data.message,
+    /git is missing on this computer.*Ask the user to install git/,
+  )
   assert.equal(envelope.data.fixBy, 'this_computer')
   assert.doesNotMatch(JSON.stringify(envelope), /updating the lab configuration/)
 })
@@ -351,5 +378,8 @@ test("doctor describes the engine in use: another Docker, or Kovo's own", async 
   const other = await row(homedir, '/var/lib/docker')
   assert.equal(other.status, 'PASS')
   assert.match(other.detail, /another Docker engine.*\/var\/lib\/docker.*installed but not used/)
-  assert.equal((await row(homedir, p.dataRoot)).detail, 'systemd user service (kovo-docker.service)')
+  assert.equal(
+    (await row(homedir, p.dataRoot)).detail,
+    'systemd user service (kovo-docker.service)',
+  )
 })

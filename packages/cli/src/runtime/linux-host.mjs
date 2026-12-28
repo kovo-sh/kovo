@@ -131,7 +131,8 @@ export const hasCommand = async (ctx, name) => (await commandPath(ctx, name)) !=
 
 /**
  * How the user runs one command line as root: the pkexec dialog on a desktop, else sudo or doas when it is installed, else `su`
- * (stock Debian has no sudo; Alpine has doas, and its root account may have no password for `su`). Every text that asks for root builds its command here. Kovo never runs it itself.
+ * (stock Debian has no sudo; Alpine has doas, and its root account may have no password for `su`). Every
+ * text that asks for root builds its command here. Kovo never runs it itself.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<{ how: string, command: (line: string) => string }>} `how` says where to run it and which password it asks for
  */

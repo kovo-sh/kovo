@@ -158,7 +158,12 @@ test('an engine an older Kovo left on the unresolved path starts again with the 
     mkdirSync(join(given, '.config', 'systemd', 'user'), { recursive: true })
     writeFileSync(
       p.unit,
-      linux.systemdUnit(p, ['--data-root', join(given, '.kovo', 'runtime', 'docker', 'data')], {}, []),
+      linux.systemdUnit(
+        p,
+        ['--data-root', join(given, '.kovo', 'runtime', 'docker', 'data')],
+        {},
+        [],
+      ),
     )
     startService()
     assert.ok(host.dataRoot.startsWith(given), 'the engine is stuck')
@@ -183,7 +188,12 @@ test('an engine that runs containers is never stopped for its path', async t => 
   mkdirSync(join(given, '.config', 'systemd', 'user'), { recursive: true })
   writeFileSync(
     p.unit,
-    linux.systemdUnit(p, ['--data-root', join(given, '.kovo', 'runtime', 'docker', 'data')], {}, []),
+    linux.systemdUnit(
+      p,
+      ['--data-root', join(given, '.kovo', 'runtime', 'docker', 'data')],
+      {},
+      [],
+    ),
   )
   startService()
   assert.equal((await linux.ensureRunning(ctx)).kind, 'ready')

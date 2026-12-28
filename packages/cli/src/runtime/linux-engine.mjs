@@ -20,7 +20,9 @@ const UNIT_DIRS = Object.freeze(['/usr/local/sbin', '/usr/local/bin', '/usr/sbin
  * What dockerd-rootless.sh, rootlesskit and dockerd run from the system. newuidmap comes first, so its folder is searched
  * first: NixOS has a second copy, among its other programs, that lacks the rights it needs.
  */
-const ENGINE_TOOLS = Object.freeze(['newuidmap', 'newgidmap', 'iptables', 'nft', 'ip', 'nsenter', 'modprobe', 'mount', 'mkdir', 'grep', 'ps'])
+const ENGINE_TOOLS = Object.freeze([
+  'newuidmap', 'newgidmap', 'iptables', 'nft', 'ip', 'nsenter', 'modprobe', 'mount', 'mkdir', 'grep', 'ps',
+])
 
 export function engineEnv(ctx, endpoint) {
   const env = { ...ctx.env }

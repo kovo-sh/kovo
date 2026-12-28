@@ -33,7 +33,9 @@ const NOT_FOUND = 127
  */
 function gitFailed(command, repo, res) {
   const said = String(res.stderr).trim().slice(-300)
-  if (res.code !== NOT_FOUND) return { kind: 'failed', fixBy: 'compose_file', reason: `${command} failed in ${repo} (exit ${res.code}): ${said}` }
+  if (res.code !== NOT_FOUND) {
+    return { kind: 'failed', fixBy: 'compose_file', reason: `${command} failed in ${repo} (exit ${res.code}): ${said}` }
+  }
   return {
     kind: 'failed',
     fixBy: 'this_computer',
