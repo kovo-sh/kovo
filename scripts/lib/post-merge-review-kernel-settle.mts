@@ -211,6 +211,26 @@ export function recutCloserOnMain(
   return { kind: 'recut', main: main.out, tip: parent, commits: commits.length }
 }
 
+const REFUSED = 'PRE_ENQUEUE_FAIL '
+/** Host load chatter of a failed test run: never why the branch was refused. */
+const RUN_CHATTER = ['test-slots:', 'fast-test concurrency:']
+
+/**
+ * Why the merge train refused a closer, read from the enqueue's stderr: the pre-enqueue check's own failure lines, each
+ * once. They ride the row's `gateFailures` into the next attempt's reviewer prompt, else every retry writes the same
+ * refused case again. Empty when the enqueue ended without that verdict (an infra fault teaches a reviewer nothing).
+ */
+export function closerRefusalLines(stderr: string): string[] {
+  const at = stderr.indexOf(REFUSED)
+  if (at < 0) return []
+  const lines = stderr
+    .slice(at)
+    .split('\n')
+    .map(l => l.replace(/^[\s|]+/, '').trim())
+    .filter(l => l && !RUN_CHATTER.some(c => l.startsWith(c)))
+  return [...new Set(lines)]
+}
+
 /** Approved (under the writer): enqueue the closer branch, then its `review_done`; a failed enqueue is `errored`. */
 export function approveKernelReview(o: SettleOptions, range: Range, branch: string): Decision {
   const stream = branch.slice('agents/'.length)
@@ -224,7 +244,9 @@ export function approveKernelReview(o: SettleOptions, range: Range, branch: stri
   )
   const queued = exitOf(q, 'merge-train-queue.mjs enqueue')
   if (queued !== 0) {
-    const reason = `enqueue ${branch} exit=${queued}: ${String(q.stderr).trim().slice(-300)}`
+    const stderr = String(q.stderr)
+    const gateFailures = closerRefusalLines(stderr)
+    const reason = `enqueue ${branch} exit=${queued}: ${gateFailures[0] ?? stderr.trim().slice(-300)}`
     const row = {
       kind: 'review_error',
       ...range,
@@ -232,7 +254,7 @@ export function approveKernelReview(o: SettleOptions, range: Range, branch: stri
       reason,
       errorClass: 'review_failed',
     } as const
-    return { rows: [{ ...row, gateFailures: [] }], value: { kind: 'enqueue_failed', reason } }
+    return { rows: [{ ...row, gateFailures }], value: { kind: 'enqueue_failed', reason } }
   }
   const done = { verdict: R305_APPROVED, findings: 0, openP0: 0, tier: 'opus' }
   return {

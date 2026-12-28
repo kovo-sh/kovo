@@ -8,6 +8,8 @@
  *   (c) a child that exits 0 without ledgering an outcome is the typed REPLAY_CHILD_NO_OUTCOME fault (never
  *       `review_failed`), and the kernel review stays errored (R3-05 fail-closed);
  *   (d) an env with no reviewer route is refused up front (real process): the ledger is byte-identical.
+ *   (e) the merge train's refusal of an approved closer reaches the next attempt's reviewer (2026-12-28: five approved
+ *       closers in a row wrote the same refused corpus case, since each retry started without the refusal).
  * Spawn is injected (no reviewer, pool or network); the kernel preflight reads a `systemctl` PATH shim.
  */
 import assert from 'node:assert/strict'
@@ -35,6 +37,8 @@ import {
   readLedger,
   reviewIdFor,
 } from '../scripts/lib/post-merge-review-ledger.mts'
+import { closerRefusalLines } from '../scripts/lib/post-merge-review-kernel-settle.mts'
+import { foldReviewStates } from '../scripts/lib/post-merge-review-state.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CHECK = join(ROOT, 'scripts/check-post-merge-review.mts')
@@ -219,4 +223,33 @@ test('(d) no reviewer route in the env: refused up front (real process), ledger 
   assert.equal(readFileSync(f.ledger, 'utf8'), before)
   assert.ok(!existsSync(join(f.gate, 'review-proxy-outage.json')), 'no outage recorded')
   assert.ok(!existsSync(join(f.gate, 'merge-logs')), 'no review log written')
+})
+
+test('(e) a refused closer names its failing test to the next attempt; an infra fault names nothing', () => {
+  const failure = 'FLAKE_RETRY_FAIL: tests/census.test.ts — failed again in isolation (hard FAIL)'
+  const row = "+   'r305-x-tp/before/prb',"
+  const stderr = [
+    'merge-train-queue: ENQUEUE_AUTOFIX branch=agents/r305-close-x result=clean',
+    'merge-train-queue: PRE_ENQUEUE_FAIL branch=agents/r305-close-x reason=tests',
+    '-- FAIL tests (last 4 log lines)',
+    `   | ${row}`,
+    `   | ${failure}`,
+    `   | ${failure}`,
+    '   | test-slots: 158/159 child spawn(s) waited for a host slot (total 861.6s)',
+  ].join('\n')
+  const gateFailures = closerRefusalLines(stderr)
+  assert.deepEqual(gateFailures, [
+    'PRE_ENQUEUE_FAIL branch=agents/r305-close-x reason=tests',
+    '-- FAIL tests (last 4 log lines)',
+    row,
+    failure,
+  ])
+  assert.deepEqual(closerRefusalLines('merge-train-queue: spawn ssh ETIMEDOUT'), [])
+
+  const [started, error] = errored(KERNEL_ID, [PENDING], '2026-12-28T08:00:00.000Z')
+  const refused = { ...error, errorClass: 'review_failed', gateFailures } as LedgerRecord
+  const retry = { ...started, ts: '2026-12-28T08:10:00.000Z' } as LedgerRecord
+  const next = foldReviewStates([started!, refused, retry]).get(KERNEL_ID)?.attempt
+  assert.equal(next?.kind, 'started')
+  assert.deepEqual(next?.kind === 'started' && next.priorGateFailures, gateFailures)
 })
