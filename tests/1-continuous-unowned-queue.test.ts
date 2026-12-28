@@ -118,6 +118,7 @@ describe('the open operations', () => {
       personaCoverage: 'redirect_only',
       redirectLocations: ['/orders/:id'],
       proveAttempts: 0,
+      proberOwnerPairs: [],
       outstandingProofFamilies: ALL,
     })
     assert.deepEqual(rows.at(201)?.answeringPersonas, {}, 'no request reached it')

@@ -125,7 +125,7 @@ describe('surface checkpoint', () => {
         tampered(b => {
           b.version = 3
           delete b.operations[0].answers[0].universe
-          const { verdict: _v, ...rest } = b.operations[0].proofs[0]
+          const { verdict: _v, attestedOwners: _o, ...rest } = b.operations[0].proofs[0]
           b.operations[0].proofs = [{ ...rest, ...proof }]
         }),
       )
