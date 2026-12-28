@@ -179,17 +179,14 @@ describe('(b) nobody owns an unproved row', () => {
   it('the legend and the Root brief say so', () => {
     const legend = renderRootProgressLegend()
     assert.doesNotMatch(legend, /assigned formal|open assigned/)
-    assert.match(legend, /no worker is assigned to any unproved_\* row until you spawn one/)
+    assert.match(legend, /kovo-board open shows which rows nobody holds/)
     const brief = renderRootBrief({
       target: ORIGIN,
       targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
-    assert.match(
-      brief,
-      /^Unowned rows: .*unproved_delete_beside_collection_403.* until you spawn one/m,
-    )
+    assert.match(brief, /^Open work: kovo-board open lists every row nobody else holds/m)
     assert.doesNotMatch(brief, /finish_scan/)
   })
 })
@@ -269,7 +266,7 @@ describe('(d) the footer stays compact', () => {
       }
       const text = footer()
       assert.match(text, new RegExp(` unproved_single_persona_2xx=${count} \\([^)]+\\) `))
-      assert.match(text, new RegExp(` unvisited_dirs=${count} `))
+      assert.match(text, new RegExp(` anchored_dirs=0/${count} `))
       assert.ok(!text.includes('src/') && !text.includes('PATCH /'), text)
       const seqs = names.map(name => lead(`PATCH /${name}`, 'anchored'))
       const named = names.map((name, i) => `#${seqs[i]} PATCH /${name}`).join('; ')

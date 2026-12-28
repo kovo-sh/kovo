@@ -34,9 +34,8 @@ export function stoppedWorkerHoldsNoClaim(
   const leads = leases
     .rows()
     .filter(r => r.state.kind === 'claimed' && r.state.workerId === workerId)
-  const frontier = leases.frontierLeases().filter(l => l.workerId === workerId).length
-  const first = leads[0]?.lead.seq ?? null
-  post(LEAD_CLAIMS, leads.length + frontier === 0, { held: leads.length, first, frontier })
+  const held = leads.length + leases.frontierLeases().filter(l => l.workerId === workerId).length
+  post(LEAD_CLAIMS, held === 0, { held, first: leads[0]?.lead.seq ?? null })
 }
 
 /** An accepted `finish_scan` leaves no running child and no undelivered report, unless the runway is spent. */

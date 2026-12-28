@@ -16,7 +16,6 @@ import {
   parseSourceOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { renderUnvisitedDirs } from '../src/server/engine/coding-swarm/live-source-dirs.ts'
 import {
   recordProveVerdict,
   RunSurfaceAdapter,
@@ -246,13 +245,6 @@ describe('REST action queries', () => {
 })
 
 describe('raw facts, never gates', () => {
-  it('unvisited_dirs stays a count, or unknown', () => {
-    const share = { anchored: 0, total: 3, unvisited: ['a', 'b', 'c'] }
-    assert.equal(renderUnvisitedDirs(share), 'unvisited_dirs=3')
-    const untracked = { anchored: 0, total: null, unvisited: null }
-    assert.equal(renderUnvisitedDirs(untracked), 'unvisited_dirs=unknown')
-  })
-
   it('the Root brief and the plane README scope a negative note to the instances it lists', () => {
     const brief = renderRootBrief({
       target: A,

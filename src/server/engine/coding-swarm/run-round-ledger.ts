@@ -45,8 +45,8 @@ export interface RunRoundLedgerDeps {
   readonly liveSourceDirs: () => LiveSourceDirs
   /** The run-shared wire index (`null`: no plane bound yet). */
   readonly wireIndexFile: () => string | null
-  /** Ask for a rewrite of `/kovo-shared/route-coverage.json` from {@link RunRoundLedger.routeCoverage}; never blocks. */
-  readonly spillRouteCoverage: () => void
+  /** Settles once {@link RunRoundLedger.routeCoverage} is in `/kovo-shared/route-coverage.json`, off the event loop. */
+  readonly spillRouteCoverage: () => Promise<void>
   readonly counter: (name: string, delta?: number) => void
 }
 
@@ -108,7 +108,7 @@ export class RunRoundLedger {
     projections.run('route_ledger', undefined, () => routeLedger.settleProve(disposition))
     projections.run('refused_writes', undefined, () => refusedWrites.settleProveHops(hops))
     projections.run('reject_tally', undefined, () => this.rejects.settle(input, outcome))
-    projections.run('route_coverage', undefined, this.d.spillRouteCoverage)
+    await projections.settle('route_coverage', this.d.spillRouteCoverage)
     return outcome
   }
 
@@ -136,8 +136,8 @@ export class RunRoundLedger {
         routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
       })
     }
-    // `/kovo-shared/route-coverage.json` is stale after every round fold and settled prove (`RouteCoverageSpill`)
-    projections.run('route_coverage', undefined, this.d.spillRouteCoverage)
+    // `/kovo-shared/route-coverage.json` after every round fold and settled prove (`RouteCoverageSpill`)
+    await projections.settle('route_coverage', this.d.spillRouteCoverage)
     return projections.annotate(folded)
   }
 }

@@ -83,6 +83,7 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
       'lead',
       'leads',
       'note',
+      'open',
       'route',
     ])
     for (const v of verbs) assert.ok(usageVerbs.includes(v), `rendered verb ${v} is accepted`)

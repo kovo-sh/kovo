@@ -1,9 +1,12 @@
 /**
- * The one writer of `/kovo-shared/route-coverage.json`. A round, a settled prove and a `kovo-board route` only mark it
- * stale (`request`), so no round waits on the disk; every request made while a write runs is one later write of the state
- * then current. `flush` is awaited at boot, at `finish_scan` and at run close (`close`), so the file a run ends with holds
- * every fact recorded before it. One write runs at a time, and each replaces the file atomically: a reader sees a whole
- * document or the previous one, never an older state after a newer one.
+ * The one writer of `/kovo-shared/route-coverage.json`, off the event loop. One write runs at a time and at most one
+ * waits behind it: every caller that finds a write waiting joins it, and it reads the run's facts only when it starts, so
+ * a burst of rounds costs one more write of the latest state. Each replaces the file atomically: a reader sees a whole
+ * document, never an older state after a newer one.
+ *
+ * `flush` settles once a write that began after the call is on disk (a round's own bookkeeping, boot, `finish_scan`), so
+ * whoever awaited it reads its own facts back; `request` leaves that to the background (`kovo-board route`). `close` is
+ * the run's last write: the file a run ends with holds every fact recorded before it.
  */
 import { writeRouteCoverageAsync, type RouteCoverageFacts } from './root-finish-telemetry.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -12,10 +15,11 @@ export class RouteCoverageSpill {
   private readonly plane: RunSharedPlane
   private readonly read: () => RouteCoverageFacts
   private readonly counter: (name: string) => void
-  private stale = false
+  /** The latest write, settled either way: the next one starts after it. */
+  private last: Promise<void> = Promise.resolve()
+  /** The write that has not read the facts yet. */
+  private waiting: Promise<void> | null = null
   private closed = false
-  /** The write loop while it runs; it rejects when its last write failed. */
-  private writing: Promise<void> | null = null
   private writtenAt: string | null = null
 
   constructor(
@@ -33,19 +37,19 @@ export class RouteCoverageSpill {
     return this.writtenAt
   }
 
-  /** The recorded facts changed: rewrite the file in the background (a failed write is counted, never thrown here). */
+  /** The recorded facts changed: rewrite the file in the background (a failed write is counted). */
   request(): void {
-    if (this.closed) return this.counter('root.route_coverage.request_after_close')
-    this.stale = true
-    if (this.writing !== null) return
-    this.writing = this.writeWhileStale()
-    this.writing.catch(() => this.counter('root.route_coverage.write_failed'))
+    this.flush().catch(() => {}) // counted by `write`; the next write carries the same facts
   }
 
-  /** Settles once the state as of this call is on disk; rejects with the disk's error when it could not be written. */
+  /** Settles once the facts as of this call are on disk; rejects with the disk's error when they could not be written. */
   async flush(): Promise<void> {
-    this.request()
-    await this.writing
+    if (this.closed) return this.counter('root.route_coverage.request_after_close')
+    if (this.waiting === null) {
+      this.waiting = this.write(this.last)
+      this.last = this.waiting.catch(() => this.counter('root.route_coverage.write_failed'))
+    }
+    await this.waiting
   }
 
   /** The final flush; whatever asks afterwards is counted and writes nothing into a plane being released. */
@@ -55,22 +59,9 @@ export class RouteCoverageSpill {
     await last
   }
 
-  private async writeWhileStale(): Promise<void> {
-    let failure: { readonly error: unknown } | null = null
-    try {
-      await Promise.resolve() // the caller's own synchronous folds land in this write
-      while (this.stale) {
-        this.stale = false
-        try {
-          this.writtenAt = await writeRouteCoverageAsync(this.plane, this.read())
-          failure = null
-        } catch (error) {
-          failure = { error }
-        }
-      }
-    } finally {
-      this.writing = null
-    }
-    if (failure !== null) throw failure.error
+  private async write(prior: Promise<void>): Promise<void> {
+    await prior
+    this.waiting = null // a caller from here on has newer facts than the ones read next
+    this.writtenAt = await writeRouteCoverageAsync(this.plane, this.read())
   }
 }

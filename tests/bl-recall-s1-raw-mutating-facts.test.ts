@@ -18,7 +18,6 @@ import {
   rootHostSummaryOf,
   type RootSurface,
 } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
-import { UnownedQueueFeed } from '../src/server/engine/coding-swarm/unowned-queue.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
@@ -154,11 +153,11 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
 describe('wait_for_workers hostSummary.verbsSent', () => {
   it('is the ledger tally of answered sends per method', () => {
     const h = harness()
-    assert.deepEqual(rootHostSummaryOf(h.surface, new UnownedQueueFeed()).verbsSent, {})
+    assert.deepEqual(rootHostSummaryOf(h.surface).verbsSent, {})
     h.hop('GET', `${A}/items`, 200)
     h.hop('GET', `${A}/items`, 200)
     h.hop('DELETE', `${A}/items/7`, 403)
-    const { verbsSent } = rootHostSummaryOf(h.surface, new UnownedQueueFeed())
+    const { verbsSent } = rootHostSummaryOf(h.surface)
     assert.deepEqual(verbsSent, { GET: 2, DELETE: 1 })
     assert.deepEqual(verbsSent, h.adapter.tally().verbsSent)
   })

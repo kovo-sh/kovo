@@ -39,6 +39,7 @@ import {
   RECEIPT_CAPSULES_SUBDIR,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import {
+  ROOT_ONLY_LEAD_AREA,
   SwarmBoard,
   UNANCHORED_LEAD,
   type LeadAnchor,
@@ -505,7 +506,7 @@ describe('A10-13: wait_for_workers wakes only on what the Root has not read', ()
   it('sleeps through a note a Root turn already had in context, and wakes on the next one, never on a lead', async () => {
     const f = poolOf({ complete: parked })
     f.launch('w1')
-    f.board.postLead('w1', 'w1', 'lead one', { kind: 'model_authored' })
+    f.board.postLead('w1', ROOT_ONLY_LEAD_AREA, 'lead one', { kind: 'model_authored' })
     f.board.postNote('w1', 'note one')
     f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
     const stale = await f.pool.wait(f.run.signal, 0.02)

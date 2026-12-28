@@ -209,7 +209,7 @@ const FACTS: RouteCoverageFacts = {
 }
 
 describe('Root route-coverage spill and footer', () => {
-  it('spills route-coverage.json atomically and appends the raw counts + path to the footer tail', () => {
+  it('spills route-coverage.json atomically and appends the raw counts + path to the footer tail', async () => {
     const { root, counters } = rootOf(FACTS)
     root.spillRouteCoverage()
     assert.equal(
@@ -220,12 +220,12 @@ describe('Root route-coverage spill and footer', () => {
     const before = root.hostFacts()
     assert.match(
       before,
-      / anchored_dirs=2\/2 unvisited_dirs=0 route_ledger=0d\/1s unsent_operations=0 live_routes=1 verbs_sent\([^)]*\) declared_spec_ops=0$/,
+      / anchored_dirs=2\/2 route_ledger=0d\/1s unsent_operations=0 live_routes=1 verbs_sent\([^)]*\) declared_spec_ops=0$/,
       'no path cited before a spill',
     )
     const hostDir = tmp()
     root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })
-    root.spillRouteCoverage()
+    await root.flushRouteCoverage()
     assert.deepEqual(JSON.parse(readFileSync(join(hostDir, ROUTE_COVERAGE_FILE), 'utf8')), FACTS)
     assert.deepEqual(
       readdirSync(hostDir),

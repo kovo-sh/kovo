@@ -14,7 +14,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { renderUnvisitedDirs } from '../src/server/engine/coding-swarm/live-source-dirs.ts'
 import { renderOpenWork } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
@@ -343,26 +342,33 @@ describe('prompt facts, never gates', () => {
     }
   })
 
-  it('the Root brief spawns small named batches off the unowned queue, and finish_scan stays ungated', () => {
+  it('the Root brief leaves rows to warm workers that pull them, and finish_scan stays ungated', () => {
     const lines = brief.split('\n')
-    const [queue, ...others] = lines.filter(l => l.startsWith('Unowned queue: '))
-    assert.ok(queue !== undefined && others.length === 0)
-    assert.match(queue, /every wait_for_workers result carries unownedOperations/)
-    const fanout = lines.find(l => l.startsWith('Prove fan-out: ')) ?? ''
-    assert.match(fanout, /queue has rows, idle_worker_slots > 0 and budget is left/)
-    assert.match(fanout, /small named batches of related rows/)
+    const [open, ...others] = lines.filter(l => l.startsWith('Open work: '))
+    assert.ok(open !== undefined && others.length === 0)
+    assert.match(open, /kovo-board open lists every row nobody else holds/)
+    assert.match(
+      open,
+      /kovo-board claim 'METHOD \/path' or kovo-board claim <dir>\/ takes a row for one session/,
+    )
+    const pull = lines.find(l => l.startsWith('Warm workers pull their own next row')) ?? ''
+    assert.match(pull, /Spawn into an idle slot for an independent area/)
+    assert.doesNotMatch(brief, /unownedOperations|do not brief it twice|spawn replacements/)
     assert.doesNotMatch(brief, /finish_scan/)
   })
 
-  it('unvisited_dirs stays a count beside the open work', () => {
-    const share = { anchored: 0, total: 2, unvisited: ['src/a', 'src/b'] }
-    assert.equal(renderUnvisitedDirs(share), 'unvisited_dirs=2')
+  it('unvisited graph directories stay a count beside the open work, omitted without a graph', () => {
     const s = surface()
     s.answer('GET /summary', 'mia', 200)
     const { unproved } = s.adapter.tally()
+    const graph = { unvisitedDirs: 2, indexedDirs: 5, unvisitedFiles: 7, indexedFiles: 9 }
     assert.equal(
-      renderOpenWork({ idleSlots: 3, anchoredDirs: share, unproved }),
-      'idle_worker_slots=3 unvisited_dirs=2 unproved_served_2xx=1',
+      renderOpenWork({ idleSlots: 3, codeGraph: graph, unproved }),
+      'idle_worker_slots=3 unvisited_graph_dirs=2/5 unproved_served_2xx=1',
+    )
+    assert.equal(
+      renderOpenWork({ idleSlots: 3, codeGraph: null, unproved }),
+      'idle_worker_slots=3 unproved_served_2xx=1',
     )
   })
 })

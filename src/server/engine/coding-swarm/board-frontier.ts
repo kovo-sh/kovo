@@ -185,7 +185,7 @@ function dirNamed(items: readonly FrontierItem[], text: string): ClaimTarget {
   const item = items.find(i => i.kind === 'source_dir' && i.dir === dir)
   return item === undefined
     ? refused(
-        `'${text}' is neither a lead number, a 'METHOD /path' nor a directory of kovo-board open ` +
+        `'${text}' is no row of kovo-board open: name one lead number, a 'METHOD /path', or a <dir>/ it lists ` +
           "(kovo-board open | rg '^DIR')",
       )
     : { kind: 'found', item }

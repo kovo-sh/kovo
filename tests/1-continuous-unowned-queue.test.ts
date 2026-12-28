@@ -1,8 +1,8 @@
 /**
- * The Root's one queue of unowned operations, and no failover of an oversized prompt (Rung 1, hermetic, `$0`, < 10s):
- *   1. `wait_for_workers` names every operation with an open proof family, unclipped and in first-seen order, `3xx`
- *      served and unsent source routes included; later deliveries state only what changed;
- *   2. the production engine delivers it, a claimed lead takes its operation out, and `finish_scan` is never held by it;
+ * The run's one list of open operations, and no failover of an oversized prompt (Rung 1, hermetic, `$0`, < 10s):
+ *   1. `kovo-board open` names every operation with an open proof family, unclipped and in first-seen order, `3xx`
+ *      served and unsent source routes included;
+ *   2. the production engine serves it, a claimed lead takes its operation out, and `finish_scan` is never held by it;
  *   3. the real turn driver never sends a prompt that overflowed one window to a profile with the same or a smaller one.
  */
 import assert from 'node:assert/strict'
@@ -12,15 +12,9 @@ import type { FaultPlan } from '../scripts/lib/synth-llm/types.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import { renderUnvisitedDirs } from '../src/server/engine/coding-swarm/live-source-dirs.ts'
+import { claimOf, type FrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import {
-  renderWaitResult,
-  unownedOperationsOf,
-  UnownedQueueFeed,
-  type UnownedQueueDelivery,
-} from '../src/server/engine/coding-swarm/unowned-queue.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
@@ -58,12 +52,10 @@ function surface() {
     onAnomaly: () => {},
   })
   const { board } = factBoundBoard()
-  const feed = new UnownedQueueFeed()
   let n = 0
   return {
     ledger,
     board,
-    feed,
     answer: (op: string, persona: string, status: number, to: string | null = null) => {
       const id = `x${++n}`
       const by = { persona, authenticated: true, status, locationTemplate: to }
@@ -86,15 +78,20 @@ function surface() {
       adapter.declareSource(
         ops.map(op => ({ method: splitOp(op).method, pathTemplate: splitOp(op).path })),
       ),
-    deliver: () =>
-      feed.deliver(unownedOperationsOf(adapter.tally().unproved.rows.open, board.leads.rows())),
+    /** The operation rows nobody but `reader` holds. */
+    open: (reader = 'w1') =>
+      adapter
+        .frontier()
+        .filter((i): i is Extract<FrontierItem, { kind: 'operation' }> => i.kind === 'operation')
+        .filter(i => [null, reader].includes(board.leads.frontierHolderOf(claimOf(i), reader)))
+        .map(i => i.row),
   }
 }
 
-const opsOf = (d: UnownedQueueDelivery): string[] =>
-  d.rows.map(r => `${r.method} ${r.pathTemplate}`)
+const opsOf = (rows: readonly { method: string; pathTemplate: string }[]): string[] =>
+  rows.map(r => `${r.method} ${r.pathTemplate}`)
 
-describe('the unowned queue', () => {
+describe('the open operations', () => {
   it('names every row past ten in first-seen order, 3xx and unsent source routes included', () => {
     const s = surface()
     const reads = Array.from({ length: 200 }, (_, i) => `GET /${word(i)}`)
@@ -102,15 +99,15 @@ describe('the unowned queue', () => {
     s.answer('POST /orders', 'mia', 302, '/orders/:id')
     s.answer('GET /guess', 'mia', 404) // nothing named it and nobody was served
     s.source('DELETE /orders/{id}', 'POST /orders/{id}?command=approve')
-    const d = s.deliver()
-    assert.deepEqual(opsOf(d), [
+    const rows = s.open()
+    assert.deepEqual(opsOf(rows), [
       ...reads,
       'POST /orders',
       'DELETE /orders/:id',
       'POST /orders/:id?command=approve',
     ])
-    assert.deepEqual([d.total, d.unchanged, d.removed], [203, 0, []])
-    assert.deepEqual(d.rows.at(200), {
+    assert.equal(rows.length, 203)
+    assert.deepEqual(rows.at(200), {
       method: 'POST',
       pathTemplate: '/orders',
       origin: at,
@@ -119,9 +116,9 @@ describe('the unowned queue', () => {
       proveAttempts: 0,
       outstandingProofFamilies: ALL,
     })
-    assert.deepEqual(d.rows.at(201)?.answeringPersonas, {}, 'no request reached it')
+    assert.deepEqual(rows.at(201)?.answeringPersonas, {}, 'no request reached it')
     assert.deepEqual(
-      [d.rows.at(0), d.rows.at(201)].map(r => r?.personaCoverage),
+      [rows.at(0), rows.at(201)].map(r => r?.personaCoverage),
       ['single_persona_2xx', 'unserved'],
     )
   })
@@ -131,8 +128,7 @@ describe('the unowned queue', () => {
     s.answer('PATCH /orders/7', 'mia', 200)
     s.answer('PATCH /orders/7', 'max', 200)
     s.answer('PATCH /orders/7', 'max', 403)
-    s.deliver()
-    const open = () => s.deliver().rows.map(r => [r.proveAttempts, r.outstandingProofFamilies])
+    const open = () => s.open().map(r => [r.proveAttempts, r.outstandingProofFamilies])
     s.judge('PATCH /orders/7', 'mia', 'intra_tenant_rbac')
     assert.deepEqual(open(), [[1, ALL]], 'max was served and never judged')
     s.judge('PATCH /orders/7', 'max', 'intra_tenant_rbac', UNARMED)
@@ -142,22 +138,7 @@ describe('the unowned queue', () => {
     s.judge('PATCH /orders/7', 'max', 'header_contract')
     assert.deepEqual(open(), [[4, ['input_execution']]])
     s.judge('PATCH /orders/7', 'max', 'xss_stored')
-    const last = s.deliver()
-    assert.deepEqual([last.total, last.rows], [0, []])
-    assert.deepEqual(last.removed, [`PATCH /orders/:id @${ORIGIN}`])
-  })
-
-  it('a later delivery states only what changed, and a fresh context gets the whole queue', () => {
-    const s = surface()
-    for (let i = 0; i < 12; i += 1) s.answer(`GET /${word(i)}`, 'mia', 200)
-    assert.equal(s.deliver().rows.length, 12)
-    assert.deepEqual(s.deliver(), { total: 12, unchanged: 12, removed: [], rows: [] })
-    s.answer(`GET /${word(3)}`, 'max', 403)
-    const changed = s.deliver()
-    assert.deepEqual([changed.unchanged, opsOf(changed)], [11, [`GET /${word(3)}`]])
-    assert.deepEqual(changed.rows[0]?.answeringPersonas, { mia: [200], max: [403] })
-    s.feed.restart()
-    assert.equal(s.deliver().rows.length, 12)
+    assert.deepEqual(open(), [])
   })
 
   it('a claimed lead takes its operation out until its holder stops', () => {
@@ -166,34 +147,19 @@ describe('the unowned queue', () => {
     s.answer('GET /orders', 'mia', 200)
     const anchor = { origin: null, route: operationKey('PATCH /orders/:id'), oracle: null }
     const { event } = s.board.postLead('w1', 'src', 'no guard', { kind: 'model_authored' }, anchor)
-    assert.equal(s.deliver().total, 2, 'an open lead has no owner')
+    assert.equal(s.open().length, 2, 'an open lead has no owner')
     const noWire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
     assert.equal(s.board.leads.claim(event.seq, 'w2', noWire).kind, 'claimed')
-    assert.deepEqual(s.deliver().removed, [`PATCH /orders/:id @${ORIGIN}`])
+    assert.deepEqual(opsOf(s.open()), ['GET /orders'])
+    assert.equal(s.open('w2').length, 2, 'its holder still sees it')
     const cause = { kind: 'session_ended', status: 'finished' } as const
     s.board.recordWorkerLifecycle('w2', { phase: 'stopped', cause })
-    assert.deepEqual(opsOf(s.deliver()), ['PATCH /orders/:id'])
-  })
-
-  it('the wait text is JSON with one row per line, empty queue included', () => {
-    const s = surface()
-    const render = () =>
-      renderWaitResult({ reports: [], hostSummary: { unownedOperations: s.deliver() } })
-    const empty = { total: 0, unchanged: 0, removed: [], rows: [] }
-    assert.deepEqual(JSON.parse(render()), {
-      reports: [],
-      hostSummary: {},
-      unownedOperations: empty,
-    })
-    for (let i = 0; i < 12; i += 1) s.answer(`GET /${word(i)}`, 'mia', 200)
-    const text = render()
-    assert.equal(JSON.parse(text).unownedOperations.rows.length, 12)
-    assert.equal(text.split('\n').filter(l => l.startsWith('  {"method":"GET"')).length, 12)
+    assert.deepEqual(opsOf(s.open()), ['PATCH /orders/:id', 'GET /orders'])
   })
 })
 
 describe('the production Root', () => {
-  it('reads the whole queue on wait_for_workers, then its changes, and finishes with it open', async t => {
+  it('reads every open row with kovo-board open, claims one, and finishes with them open', async t => {
     const repo = writeCodeGraphCorpus()
     t.after(() => rmSync(repo, { recursive: true, force: true }))
     const s = surface()
@@ -201,9 +167,9 @@ describe('the production Root', () => {
     const { seen } = await runRootOverCorpus(
       repo,
       [
-        ['wait_for_workers', {}],
-        bash(`kovo-board lead app --route 'GET /${word(1)}' --at app/views.py:18 no guard`),
-        bash('kovo-board claim 1'),
+        bash('kovo-board open'),
+        bash(`kovo-board claim 'GET /${word(1)}'`),
+        bash('kovo-board open'),
         ['wait_for_workers', {}],
         ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
       ],
@@ -212,31 +178,22 @@ describe('the production Root', () => {
       undefined,
       s.ledger,
     )
-    const queues = seen
+    const results = seen
       .at(-1)!
-      .filter(m => m.role === 'tool' && (m.content ?? '').includes('"unownedOperations"'))
-      .map(m => {
-        const text = m.content ?? ''
-        return JSON.parse(text.slice(text.indexOf('{'))).unownedOperations as UnownedQueueDelivery
-      })
-    assert.equal(queues.length, 2)
-    const [whole, change] = queues as [UnownedQueueDelivery, UnownedQueueDelivery]
+      .filter(m => m.role === 'tool')
+      .map(m => m.content ?? '')
     const names = Array.from({ length: 25 }, (_, i) => `GET /${word(i)}`)
-    assert.deepEqual(
-      opsOf(whole).filter(op => names.includes(op)),
-      names,
-    )
-    assert.equal(whole.rows.length, whole.total)
-    assert.ok(change.removed.includes(`GET /${word(1)} @${ORIGIN}`), change.removed.join())
-    assert.ok(!opsOf(change).some(op => names.includes(op)), 'an unchanged row is not repeated')
+    const stateOf = (text: string | undefined, op: string) =>
+      text
+        ?.split('\n')
+        .map(l => l.split('\t'))
+        .find(([kind, name]) => kind === 'OP' && name === `${op} @${ORIGIN}`)?.[2]
+    for (const op of names) assert.equal(stateOf(results[0], op), 'open', op)
+    assert.match(results[1] ?? '', /claimed GET \/\S+ @\S+ observed_wire=/)
+    assert.equal(stateOf(results[2], names[1]!), 'held_by_you')
+    assert.equal(stateOf(results[2], names[2]!), 'open')
+    assert.doesNotMatch(results[3] ?? '', /unownedOperations/)
     assert.equal(seen.length, 5, 'finish_scan is accepted on its first call')
-  })
-
-  it('unvisited_dirs stays a count, or unknown', () => {
-    const listed = { anchored: 0, total: 2, unvisited: ['src/a', 'src/b'] }
-    assert.equal(renderUnvisitedDirs(listed), 'unvisited_dirs=2')
-    const unknown = { anchored: 0, total: null, unvisited: null }
-    assert.equal(renderUnvisitedDirs(unknown), 'unvisited_dirs=unknown')
   })
 })
 

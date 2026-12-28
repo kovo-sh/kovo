@@ -28,6 +28,15 @@ export class RoundProjections {
     }
   }
 
+  /** Run one step that finishes off the event loop; a rejection counts as its failure. */
+  async settle(step: string, project: () => Promise<void>): Promise<void> {
+    try {
+      await project()
+    } catch (err) {
+      this.fail(step, err)
+    }
+  }
+
   /** The outcome with one host note naming every failed step (unchanged when none failed). */
   annotate(outcome: ExploreScriptOutcome): ExploreScriptOutcome {
     if (this.failures.length === 0) return outcome

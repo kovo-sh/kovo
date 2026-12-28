@@ -220,7 +220,7 @@ describe('a source route the app redirects under a mount', () => {
 })
 
 describe('the Root footer and finish_scan', () => {
-  it('ten times the operations add digits only, and unvisited_dirs stays a scalar', () => {
+  it('ten times the operations add digits only, and anchored_dirs stays a scalar', () => {
     const over = (count: number): string => {
       const names = Array.from({ length: count }, (_, i) => word(i))
       const { answer, root } = rootOver(names.map(name => `src/${name}/`))
@@ -229,7 +229,7 @@ describe('the Root footer and finish_scan', () => {
         answer(`POST /${name}`, 'mia', 302, `/${name}`)
       }
       const footer = root.hostFacts()
-      assert.match(footer, new RegExp(` unvisited_dirs=${count} `))
+      assert.match(footer, new RegExp(` anchored_dirs=0/${count} `))
       assert.ok(!footer.includes('src/'), footer)
       assert.ok(!footer.includes('POST /') && !footer.includes('GET /'), footer)
       return footer.replaceAll(/\d+/g, 'N')

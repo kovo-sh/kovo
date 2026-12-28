@@ -296,12 +296,12 @@ export class RootOrchestrator {
     this.unread = { ...this.unread, toolResults: this.unread.toolResults + 1 }
   }
 
-  /** Ask for a rewrite of `/kovo-shared/route-coverage.json` (each round fold); it never blocks the caller. */
+  /** Ask for a rewrite of `/kovo-shared/route-coverage.json` in the background (`kovo-board route`). */
   spillRouteCoverage(): void {
     this.boundCoverage()?.request()
   }
 
-  /** The same, settled once every fact recorded so far is on disk (boot and `finish_scan`). */
+  /** The same, settled once every fact recorded so far is on disk (boot, each round fold and `finish_scan`). */
   async flushRouteCoverage(): Promise<void> {
     await this.boundCoverage()?.flush()
   }

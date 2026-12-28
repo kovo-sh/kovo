@@ -233,11 +233,11 @@ describe('a source method nobody sent on a served path', () => {
 describe('wait_for_workers hostSummary.openWork', () => {
   it('counts the free slots and the unproved served operations of both lists', async () => {
     const { answer, prove, launched, openWork } = rootOver(['src/a/', 'src/b/'])
-    assert.equal(await openWork(), 'idle_worker_slots=1 unvisited_dirs=2 unproved_served_2xx=0')
+    assert.equal(await openWork(), 'idle_worker_slots=1 unproved_served_2xx=0')
     for (const p of ['mia', 'max']) answer('GET /items', p, 200)
     answer('DELETE /items/7', 'mia', 204)
     answer('GET /denied', 'mia', 403)
-    assert.equal(await openWork(), 'idle_worker_slots=1 unvisited_dirs=2 unproved_served_2xx=2')
+    assert.equal(await openWork(), 'idle_worker_slots=1 unproved_served_2xx=2')
     prove('DELETE /items/7')
     assert.match(await openWork(), / unproved_served_2xx=1$/)
     assert.deepEqual(launched, [], 'the host starts no worker')

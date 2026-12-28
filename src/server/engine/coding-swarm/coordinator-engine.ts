@@ -272,7 +272,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       anchoredDirs: () => sourceRoutes.anchoredDirs(),
       liveSourceDirs: () => liveSourceDirs,
       wireIndexFile: () => wireIndexFile,
-      spillRouteCoverage: () => orchestrator.spillRouteCoverage(),
+      spillRouteCoverage: () => orchestrator.flushRouteCoverage(),
     })
     const art = rounds.runtimeFor(ROOT_ID)
     const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)

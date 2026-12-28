@@ -68,14 +68,14 @@ describe('KV prefix: one run-invariant head, the round-target fact in Run facts'
 describe('fan-out and first-proof wording', () => {
   const root = split('https://app-a.test', 'alpha', 0, 'root')
 
-  it('the Root head and opening tail give each spawn one cohesive module and replace exited workers', () => {
+  it('the Root head and opening tail give each spawn one cohesive module and leave the next row to the warm worker', () => {
     assert.match(
       root.head,
       /Each spawn_worker call covers one cohesive module or directory, not a bundle of several\./,
     )
     assert.match(
       root.head,
-      /When a worker exits while idle_worker_slots > 0 and disjoint unvisited_graph_dirs remain, spawn a replacement worker/,
+      /a worker proves what it finds, then pulls its next row itself with kovo-board claim/,
     )
     assert.match(
       SESSION_OPENING_TAIL.root,

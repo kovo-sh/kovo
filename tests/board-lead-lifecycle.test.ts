@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { ROOT_ONLY_LEAD_AREA } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -496,13 +497,24 @@ describe('the verbs as a model types them (real dispatcher)', () => {
 describe('openSnapshot', () => {
   it('counts live open leads and delivers a given-back lead again, a read post never', t => {
     const h = harness(t)
-    for (const oracle of ['bola', 'csrf']) h.ok('w1', ...lead(oracle, oracle))
+    // Only a Root-only lead is its own board line for the Root; an area lead reaches it by a snapshot alone.
+    const at = (area: string, oracle: string) => {
+      const [verb, , ...rest] = lead(oracle, oracle)
+      h.ok('w1', verb!, area, ...rest)
+    }
+    at(ROOT_ONLY_LEAD_AREA, 'bola')
+    at('src', 'csrf')
     const shown = (delivered: number, read: number) => {
       const s = h.board.leads.openSnapshot({ delivered, read })
       return [s.openLeadCount, s.opened.map(l => l.seq)]
     }
     assert.deepEqual(shown(0, 0), [2, [1, 2]])
     assert.deepEqual(shown(0, 1), [2, [2]], 'the reader had #1 in context as a board line')
+    assert.deepEqual(
+      shown(0, 2),
+      [2, [2]],
+      'an area lead is on no board line, so it is still delivered',
+    )
     assert.deepEqual(shown(2, 0), [2, []])
     h.ok('w2', 'claim', '1')
     assert.deepEqual(shown(0, 0), [1, [2]], 'a claimed lead is not open')

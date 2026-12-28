@@ -13,7 +13,7 @@ import type { ProofSettlementState } from '../src/server/core/coverage/surface-l
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
   ROUTE_COVERAGE_FILE,
-  writeRouteCoverage,
+  writeRouteCoverageAsync,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { discoveredRoutes } from './helpers/route-coverage.ts'
@@ -100,12 +100,12 @@ describe('a source route beside a live operation under an observed mount', () =>
 })
 
 describe('unproved_delete_beside_collection_403', () => {
-  it('spills every row, naming no assignment, until a kernel judges it', t => {
+  it('spills every row, naming no assignment, until a kernel judges it', async t => {
     const { adapter, answer, source, prove } = surface()
     const hostDir = mkdtempSync(join(tmpdir(), 'kovo-p55-5-'))
     t.after(() => rmSync(hostDir, { recursive: true, force: true }))
-    const spilled = (): unknown => {
-      writeRouteCoverage(
+    const spilled = async (): Promise<unknown> => {
+      await writeRouteCoverageAsync(
         { hostDir, mountedAt: '/kovo-shared' },
         { ...adapter.coverage(), anchoredDirs: [], unvisitedDirs: [] },
       )
@@ -121,21 +121,21 @@ describe('unproved_delete_beside_collection_403', () => {
       collection,
       refusedPersonas: ['principal_b'],
     })
-    assert.deepEqual(spilled(), names.map(rowOf))
+    assert.deepEqual(await spilled(), names.map(rowOf))
     // The tally `finish-facts.json` spills carries the same rows.
     assert.deepEqual(adapter.tally().unproved.rows.deleteBesideCollection403, names.map(rowOf))
     // A round no kernel judged leaves the row listed.
     prove(`DELETE ${names[0]}/7`, { kind: 'host_unarmed', outcome: 'transient_error' })
-    assert.deepEqual(spilled(), names.map(rowOf))
+    assert.deepEqual(await spilled(), names.map(rowOf))
     prove(`DELETE ${names[0]}/7`, { kind: 'kernel_judged', outcome: 'enforced_control' })
-    assert.deepEqual(spilled(), names.slice(1).map(rowOf))
+    assert.deepEqual(await spilled(), names.slice(1).map(rowOf))
   })
 
-  it('the Root legend says nobody owns the rows', () => {
+  it('the Root legend points at the rows nobody holds', () => {
     const legend = renderRootProgressLegend()
     assert.match(
       legend,
-      /unproved_delete_beside_collection_403: unowned: [^;]+; no worker is assigned to any unproved_\* row until you spawn one; /,
+      /unproved_delete_beside_collection_403: unproved item DELETEs [^;]+; kovo-board open shows which rows nobody holds; /,
     )
     assert.doesNotMatch(legend, /open assigned/)
   })

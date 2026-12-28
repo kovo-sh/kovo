@@ -235,7 +235,7 @@ describe('the footer stays compact', () => {
       assert.equal(coverage.unsent_mutating_ops.length, count)
       assert.equal(coverage.unproved_single_persona_2xx.length, count)
       const footer = root.hostFacts()
-      assert.match(footer, new RegExp(` unvisited_dirs=${count} `))
+      assert.match(footer, new RegExp(` anchored_dirs=0/${count} `))
       assert.ok(!footer.includes('src/'), footer)
       assert.ok(!footer.includes('POST /'), footer)
       assert.ok(footer.includes(` unsent_mutating_ops=${count} (sibling_2xx=${count}) `), footer)

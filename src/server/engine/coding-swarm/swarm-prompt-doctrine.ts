@@ -249,10 +249,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     CODING_SWARM_PROOF_API_PREAMBLE,
     LEAD_OWNER_LINE,
     BOARD_VISIBILITY_LINE,
-    'Your area is covered and budget is left: stay in this session and pull the next row yourself. `kovo-board open` ' +
-      "lists the operations and source directories nobody else holds; `kovo-board claim 'METHOD /path'` or " +
-      '`kovo-board claim <dir>/` takes one (a refusal names its holder: take another).',
-    'When high-value leads and rows are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
+    'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
       'confirmed, ruled out (only by an observed live differential) and left open.',
   ].join('\n'),
 }
