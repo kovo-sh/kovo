@@ -27,7 +27,8 @@ import {
   type NonCodecClaim,
 } from '../replay/kis-host-gap-capsule.ts'
 import { MISSING_AUTHENTICATION_PIVOT_CODE } from '../leads/reject-codes/missing-authentication.ts'
-import { TENANCY_PIVOT_CODE } from '../leads/reject-codes/tenancy.ts'
+import { RBAC_PIVOT_CODES } from '../leads/reject-codes/rbac.ts'
+import { TENANCY_PIVOT_CODES } from '../leads/reject-codes/tenancy.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import {
   liveIntakeHintOf,
@@ -355,7 +356,8 @@ function withUnjudgedWrites(state: RoundState, result: RoundExecutionResult): Ro
 
 /** Relayed kernel codes whose cause may be an AuthZ claim on another family's sink (a missing canary words its own). */
 const PIVOT_CODES: ReadonlySet<string> = new Set([
-  TENANCY_PIVOT_CODE,
+  ...TENANCY_PIVOT_CODES,
+  ...RBAC_PIVOT_CODES,
   MISSING_AUTHENTICATION_PIVOT_CODE,
 ])
 
