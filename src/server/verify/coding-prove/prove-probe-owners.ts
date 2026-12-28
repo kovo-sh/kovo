@@ -39,7 +39,9 @@ export const attestedOwnersOf = (
 ): readonly string[] => {
   if (prober === undefined) return []
   const owners = plantedOwnersOf(exchanges, prober, new Set(victimHandles))
-  return [...new Set(owners.filter(e => e.status >= 200 && e.status < 400).map(e => e.actorPersona))]
+  return [
+    ...new Set(owners.filter(e => e.status >= 200 && e.status < 400).map(e => e.actorPersona)),
+  ]
 }
 
 /** Whether two same-tenant actors hold one equal, non-elevated rank (the kernel's peer tier; an absent role never does). */

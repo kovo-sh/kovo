@@ -62,7 +62,10 @@ function surface() {
       reasonCode: string | null = 'public_operation_veto',
     ) => {
       const by = { oracle, persona, verdict, reasonCode }
-      assert.equal(ledger.recordProve({ attestedOwners: [], origin: A, ...splitOp(op), ...by }).kind, 'recorded')
+      assert.equal(
+        ledger.recordProve({ attestedOwners: [], origin: A, ...splitOp(op), ...by }).kind,
+        'recorded',
+      )
     },
     declare: (...ops: string[]) =>
       adapter.seedDeclaredRoutes(
