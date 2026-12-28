@@ -280,7 +280,10 @@ describe('4. browser and stored recipes', () => {
     const round = { probe: {} as BrowserAttestationRecord, blocker: { kind: 'none' } } as const
     const twin = unarmedBrowserExecHint('clean_twin_missing', 'xss_stored', round)
     assert.match(twin, /const id = await kovo\.setup\(\(\) => save\(<plain text>\)\)/)
-    assert.match(twin, /await kovo\.control\(async \(\) => \{ const page = await viewer\.newPage\(\)/)
+    assert.match(
+      twin,
+      /await kovo\.control\(async \(\) => \{ const page = await viewer\.newPage\(\)/,
+    )
     const write = unarmedBrowserExecHint('stored_write_missing', 'xss_stored', round)
     assert.match(write, /inside kovo\.probe \(never kovo\.setup \/ kovo\.control\)/)
   })
