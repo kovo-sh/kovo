@@ -6,6 +6,7 @@ import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { clientsInstalled, installClients, kovoClientsReady } from './linux.mjs'
 import * as vm from './linux-vm.mjs'
+import { updateKovo } from '../install-behind.mjs'
 import { ensureVmArtifacts } from './vm-artifacts.mjs'
 
 export const VM_ENGINE = 'kovo-vm'
@@ -72,11 +73,15 @@ export function createVmRuntime(ports) {
   })
 
   /** Verified VM artifacts (idempotent: a stamped install is only re-checked). @param {VmHost} host */
-  const artifactsFor = host =>
-    ports.ensureVmArtifacts(
+  const artifactsFor = async host => {
+    const artifacts = await ports.ensureVmArtifacts(
       { fetch: /** @type {any} */ (host.fetch), fs: /** @type {any} */ (host.fs), log: host.log },
       { kovoHome: join(host.homedir, '.kovo'), onProgress: downloadProgress(host) },
     )
+    if (artifacts.kind !== 'failed' || !artifacts.outdatedPins) return artifacts
+    const advice = updateKovo({ platform: 'linux', env: host.env }, 'then run `kovo setup --json`')
+    return { ...artifacts, reason: `${artifacts.reason} To get one: ${advice}.` }
+  }
 
   /**
    * Boot (or attach to) the VM. @param {VmHost} host

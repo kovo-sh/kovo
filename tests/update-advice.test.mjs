@@ -5,6 +5,7 @@
  * says what to try first. Fakes and temp dirs only.
  */
 import assert from 'node:assert/strict'
+import * as fs from 'node:fs/promises'
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +14,7 @@ import { pinnedNote, updateCommand, updateKovo } from '../packages/cli/src/insta
 import { installUpdate } from '../packages/cli/src/install-update.mjs'
 import { diagnoseSupabaseStart } from '../packages/cli/src/lab-supabase.mjs'
 import { diagnoseFailedUp } from '../packages/cli/src/lab-up-failure.mjs'
+import { createVmRuntime, VM_PORTS } from '../packages/cli/src/runtime/linux-vm-runtime.mjs'
 import { signInObservationFix } from '../packages/cli/src/persona-sign-in-observed.mjs'
 import { maybePrintUpdateHint } from '../packages/cli/src/stack-release.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
@@ -244,6 +246,20 @@ test('a sign-in Kovo itself refused gives the update command, and none for an in
   const pinned = await fix(git(COMMIT))
   assert.equal(pinned.command, null)
   assert.match(pinned.text, /This Kovo is pinned to commit .*--storage-state/)
+})
+
+test('a VM package that is gone from its server comes with the update command; another failure does not', async t => {
+  const blocked = async status => {
+    const homedir = temp(t)
+    const host = { homedir, env: {}, fs, log: () => {}, notice: () => {} }
+    const fetch = async () => new Response('', { status })
+    return createVmRuntime(VM_PORTS).install({ ...host, fetch })
+  }
+  const gone = await blocked(404)
+  assert.equal(gone.kind, 'blocked')
+  const { command } = updateCommand({ platform: 'linux', env: {} })
+  assert.ok(gone.reason.includes(`a newer Kovo carries fresh pins. To get one: update Kovo with \`${command}\``), gone.reason)
+  assert.doesNotMatch((await blocked(503)).reason, /update Kovo/)
 })
 
 // ---- The sources ----

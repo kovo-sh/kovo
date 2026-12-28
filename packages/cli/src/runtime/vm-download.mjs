@@ -2,11 +2,12 @@
 // they match their pinned size and hash. Every download and file access goes through the injected `ctx`.
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { THIS_INSTALL, updateKovo } from '../install-behind.mjs'
 
 /**
  * @typedef {{ title: string, command: string }} Remediation
- * @typedef {{ kind: 'failed', reason: string, remediation: Remediation[] }} VmArtifactsFailed
+ * @typedef {{ kind: 'failed', reason: string, remediation: Remediation[], outdatedPins: boolean }} VmArtifactsFailed
+ *   `outdatedPins`: this Kovo's pinned packages are gone from the server, so only a newer Kovo helps. The CLI adds how to get
+ *   one (`linux-vm-runtime.mjs`); this module also runs in the server image, which has no CLI install to update
  * @typedef {{ step: 'download', file: string, bytes: number, totalBytes: number, overallBytes: number,
  *     overallTotalBytes: number }
  *   | { step: 'verify', file: string }
@@ -30,9 +31,9 @@ const READ_CHUNK_BYTES = 1 << 20
 
 const RETRY = Object.freeze({ title: 'Retry the VM download (Kovo resumes or restarts it cleanly)', command: RESUME_COMMAND })
 
-/** @param {string} reason @returns {VmArtifactsFailed} */
-export function failed(reason) {
-  return { kind: 'failed', reason, remediation: [{ ...RETRY }] }
+/** @param {string} reason @param {boolean} [outdatedPins] @returns {VmArtifactsFailed} */
+export function failed(reason, outdatedPins = false) {
+  return { kind: 'failed', reason, remediation: [{ ...RETRY }], outdatedPins }
 }
 
 /**
@@ -112,8 +113,9 @@ async function fetchInto(ctx, { url, file, part, size, progress }) {
     return failed(
       res.status === 404
         ? `Alpine no longer serves ${file} at ${url} (HTTP 404). Alpine replaces package builds in place, so this ` +
-            `Kovo build's pinned VM packages are out of date: ${updateKovo(THIS_INSTALL, 'then retry')}.`
+            "Kovo build's pinned VM packages are out of date; a newer Kovo carries fresh pins."
         : `Downloading ${file} from ${url} failed with HTTP ${res.status}. Retry in a moment.`,
+      res.status === 404,
     )
   }
   if (!res.body) return failed(`Downloading ${file} from ${url} returned no body (HTTP ${res.status}). Retry in a moment.`)
