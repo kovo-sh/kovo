@@ -22,6 +22,7 @@ import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
+import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
@@ -401,6 +402,20 @@ export function dockerFailure(what, res) {
   return new CliError(`${what} failed (exit ${res.code})${detail ? `: ${detail}` : ''}.`, { hint: 'Run `kovo doctor` to diagnose Docker.' })
 }
 
+/**
+ * On Windows, `failure` (a clause without its period) as an error that says the kovo WSL distro has stopped, when it
+ * has: then a refused connection or a silent engine is only the symptom. Null everywhere else.
+ * @param {string} failure @returns {Promise<CliError | null>}
+ */
+export async function stoppedDistroError(ctx, config, failure) {
+  if ((await stackRuntime(ctx, config)).engine !== 'wsl-kovo' || !(await distroStopped(runtimeCommandContext(ctx)))) return null
+  const command = 'kovo setup --json'
+  return new CliError(`${failure}: the \`kovo\` WSL distro that Kovo runs in has stopped.`, {
+    hint: `Run \`${command}\` to start it again.`,
+    remediation: [{ code: 'sandbox_stopped', message: "Start Kovo's WSL distro again", command }],
+  })
+}
+
 /** `compose up` failures; a missing user session ({@link noUserSessionError}) or user bus gets a plain message. */
 export async function composeUpFailure(ctx, res) {
   const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
@@ -511,7 +526,8 @@ export async function readContainerSessionToken(ctx, config) {
   const res = await compose(ctx, config, ['exec', '-T', 'kovo', 'cat', '/data/local-session'])
   const token = String(res.stdout ?? '').trim()
   if (res.code !== 0 || !TOKEN_RE.test(token)) {
-    throw new CliError('Could not read the Kovo session from the running container.', {
+    const failure = 'Could not read the Kovo session from the running container'
+    throw await stoppedDistroError(ctx, config, failure) ?? new CliError(`${failure}.`, {
       hint: 'Is the stack running? Check `kovo status` / `kovo logs`.',
     })
   }
@@ -588,7 +604,9 @@ export async function startStack(ctx, flags) {
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
-  if (up.code !== 0) throw await composeUpFailure(ctx, up)
+  if (up.code !== 0) {
+    throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
+  }
   const server = await recordServerPin(ctx, config, flags)
   const warning = nearestImageWarning(config.pin)
   if (warning) log(`[kovo] ${warning}`)
@@ -607,7 +625,8 @@ export async function startStack(ctx, flags) {
     })
   }
   if (!health.ok) {
-    throw new CliError(`Kovo did not become healthy within ${timeoutSec}s (last: ${describeHealth(health)}).`, {
+    const failure = `Kovo did not become healthy within ${timeoutSec}s (last: ${describeHealth(health)})`
+    throw await stoppedDistroError(ctx, config, failure) ?? new CliError(`${failure}.`, {
       hint: 'Inspect `kovo logs --service kovo` and `kovo doctor`.',
     })
   }

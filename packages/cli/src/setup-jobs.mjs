@@ -22,6 +22,7 @@ import {
   resolveStackConfig,
   runStackDocker,
   startStack,
+  stoppedDistroError,
 } from './stack.mjs'
 import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
 import { errorFixes, serverOutdated } from './server-pin.mjs'
@@ -242,8 +243,9 @@ async function enableLocalLabAnswering(ctx, home, deps) {
     if (health.ok) return enabled
     if (ctx.now() >= deadline) {
       const seconds = CONSENT_HEALTH_WAIT_MS / 1000
-      const reason = `Kovo restarted with local labs enabled but /health did not answer within ${seconds} s (${describeHealth(health)}).`
-      return { kind: 'failed', reason, fixes: [] }
+      const reason = `Kovo restarted with local labs enabled but /health did not answer within ${seconds} s (${describeHealth(health)})`
+      const stopped = await stoppedDistroError(ctx, resolveStackConfig(ctx, home), reason)
+      return { kind: 'failed', reason: stopped?.message ?? `${reason}.`, fixes: stopped ? errorFixes(stopped) : [] }
     }
     await ctx.sleep(1_000)
   }
