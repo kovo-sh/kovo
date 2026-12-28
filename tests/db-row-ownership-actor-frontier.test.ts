@@ -313,6 +313,67 @@ describe('CT-2: a share row grants the actor the record whatever its table decla
   })
 })
 
+describe('pmr-e828e2d32ca7: a read of a row beside a 1:1 row the app keyed by its id', () => {
+  const userFk: FkSpec = [['grantee_id'], 'users', ['id']]
+  const access = table('record_access', { fks: [userFk] })
+  const cells = (u: string): Cells => ({
+    id: ['signed_int', '4'],
+    grantee_id: ['signed_int', u],
+  })
+  const beside = (t: DbLinkCatalogTable, ...frontier: readonly DbRowObservation[]) =>
+    serial({ linkCatalog: catalog(t), frontier })
+  const bracketed = (r: DbRowObservation): BracketScenario => ({
+    ...beside(access),
+    extra: { sPre: [r], sPost: [r] },
+    extraTables: ['record_access'],
+  })
+
+  test('clean twin: the row grants the actor, unclassified, as its 1:1 facet, or read in the bracket', () => {
+    const granted = [
+      near('record_access', '4', cells('77')),
+      row('record_access', '4', owned(ACTOR), cells('77')),
+    ]
+    for (const r of granted) {
+      assert.equal(reasonOf(settle(beside(access, r))), AMBIGUOUS)
+      assert.equal(reasonOf(settle(bracketed(r))), AMBIGUOUS)
+    }
+  })
+
+  test('clean twin: the row grants a group the actor is a member of', () => {
+    const grouped = table('record_access', { fks: [[['group_id'], 'groups', ['id']]] })
+    const members = table('group_members', { fks: [[['group_id'], 'groups', ['id']], userFk] })
+    const scenario = (group: string) => ({
+      ...beside(
+        grouped,
+        near('record_access', '4', { id: ['signed_int', '4'], group_id: ['signed_int', '9'] }),
+        near('group_members', '70', {
+          id: ['signed_int', '70'],
+          group_id: ['signed_int', group],
+          grantee_id: ['signed_int', '77'],
+        }),
+        near('groups', group, { id: ['signed_int', group] }),
+      ),
+      linkCatalog: catalog(grouped, members, table('groups')),
+    })
+    assert.equal(reasonOf(settle(scenario('9'))), AMBIGUOUS)
+    assertConfirmed(scenario('8'))
+  })
+
+  test('TP: the row grants someone else, or its key is declared to name a user', () => {
+    assertConfirmed(beside(access, near('record_access', '4', cells('78'))))
+    assertConfirmed(bracketed(near('record_access', '4', cells('78'))))
+    assertConfirmed(beside(access, near('offices', '4', { id: ['signed_int', '4'] })))
+    // The actor is user 4: the profile keyed by its foreign key speaks for that user, never for record 4.
+    const profile = table('profiles', {
+      pk: ['user_id'],
+      assigned: true,
+      fks: [[['user_id'], 'users', ['id']]],
+    })
+    const own = row('profiles', '4', owned(ACTOR), { user_id: ['signed_int', '4'] })
+    assertConfirmed(serial({ actorId: '4', linkCatalog: catalog(profile), frontier: [own] }))
+  })
+})
+
 describe('CT-5: a shared intermediate container is always reached', () => {
   const memberFks: readonly FkSpec[] = [
     [['office_id'], 'offices', ['id']],

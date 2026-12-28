@@ -7,7 +7,8 @@
  *    ownership digest, a stable grant frontier); the host's canary (an honest >= 127-bit draw, `uniformCanaryBits`: 32+ hex
  *    or 22+ base64url chars) sits in exactly ONE cell of ONE row in each
  *    read, the same present row in both (`locateByCanary`: the row is located, never claimed); that row is `owned` by a
- *    host persona of another tenant; and nothing in it or its reachable frontier links the actor (`evaluateActorLink`);
+ *    host persona of another tenant; and nothing in it or its reachable frontier links the actor (`evaluateActorLink`),
+ *    nor does another row standing under its key grant the actor anything (`sharedKeyGrantsActor`);
  *  - the probe is a decoded read the application served 2xx whose whole response carries the canary, while its request
  *    does not, and no exchange other than the owner's carried the canary before the probe (the actor cannot have
  *    learned it elsewhere: it is no echo) but a prior round's byte-exact run of this very probe by the actor (G1), or
@@ -46,7 +47,7 @@ import {
   type DischargeCandidate,
 } from './db-row-diff-controls.ts'
 import type { DbRowStageOutcome, DbRowStageRejectCode } from './db-row-diff-evaluation.ts'
-import { evaluateActorLink } from './db-row-actor-link.ts'
+import { evaluateActorLink, partyCellJudge, type LinkParties } from './db-row-actor-link.ts'
 import { scopeRebaseOf } from './db-row-scope-rebase.ts'
 import {
   byteReplay,
@@ -87,6 +88,7 @@ import {
   uniformCanaryBits,
   verifyDbRowOwnership,
   victimOwner,
+  type IndexedRow,
   type IndexedSnapshot,
 } from './db-row-ownership.ts'
 import type { PersonaTenancy } from './neg-control.ts'
@@ -239,6 +241,30 @@ export function controlSharesPartyDomains(s0: IndexedSnapshot, c: DischargeCandi
 }
 
 /**
+ * Whether a row of another table standing under `target`'s own key grants the actor anything. The catalog says an engine
+ * can draw a key, never that it did: a 1:1 access row the app keyed by the judged row's id reads as two counters that met
+ * by coincidence, so the link walk never enters it. Here such a row is judged as if it named the judged row (fail closed):
+ *  - one the actor does not hold: anything it reaches links the actor (its grantee cell, a group the actor is in);
+ *  - one the actor holds (its 1:1 facet, or its own data row): a foreign key of it names another row the actor holds. The
+ *    actor's bare identity row (`users` 4 beside `records` 4) names no one else and is no grant.
+ * A key that is itself a foreign key is declared to name its parent alone, which the link walk already judged.
+ */
+function sharedKeyGrantsActor(s0: IndexedSnapshot, target: IndexedRow, who: LinkParties): boolean {
+  const key = foldedId(target.row.pk)
+  const namesActor = partyCellJudge(s0, who.actor, who.actorIds)
+  return [...s0.links.values(), ...s0.rows.values()].some(r => {
+    if (r === target || foldedId(r.row.pk) !== key) return false
+    const { table, cells } = r.row
+    const t = s0.fact.linkCatalog?.tables.find(x => x.table === table)
+    const references = new Set(t?.foreignKeys.flatMap(fk => fk.columns))
+    if (t?.primaryKey.some(column => references.has(column))) return false
+    return holds(r.row, who.actor)
+      ? cells.some(c => references.has(c.column) && namesActor(table, c))
+      : evaluateActorLink(s0, [r], who).kind === 'linked'
+  })
+}
+
+/**
  * Judges one DB read bracket around a cross-tenant read probe. Pure and synchronous; every arm in `input` must be minted
  * by `input.p`. The first failing guard names the reject.
  */
@@ -299,6 +325,7 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowStageOu
   const link = { actor, owner, actorIds: actorIds!, ownerIds: ownerIds! }
   const linked = evaluateActorLink(pre, [rPre], link)
   if (linked.kind === 'linked') return rejectLinked(linked.witness)
+  if (sharedKeyGrantsActor(pre, rPre, link)) return reject('db_row_diff_target_ambiguous')
   const on = canaryOn(probe, b.canary)
   if (on === null || !on.response) return reject('db_row_diff_read_not_revealed')
   if (on.request) return reject('db_row_diff_probe_echoes_canary')
