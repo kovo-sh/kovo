@@ -22,6 +22,7 @@ import {
 import { intermediateLifecycleState } from '../src/server/kernel/oracles/family-2.ts'
 import { parsePersonaPrivilegeProfile } from '../src/server/kernel/receipts/composite-terminal-1.ts'
 import { evaluateExchangeTenantPrivilege } from '../src/server/kernel/receipts/composite-terminal-2.ts'
+import { isUnverifiedTargetProbeStub } from '../src/server/proof-receipt.ts'
 import { KERNEL_JSON_WALK_MAX_NODES } from '../src/server/kernel/support/bounded-json-walk.ts'
 import { buildCapOriginIndex } from '../src/server/v8-oracle-hydrate.ts'
 
@@ -72,6 +73,35 @@ test('TP twin: a clipped create confirms once a readable readback shows it took 
     assert.deepEqual(replayCase(transfer(ids, 'approved', 'approved')), CONFIRMED)
 })
 
+test('a clipped readback: a pending state past the ceiling keeps the target a stub, none at all clears it', () => {
+  const ROUTE = '/api/v1/workspace/settings/publish'
+  const target = { origin: 'http://127.0.0.1:4410', method: 'POST', pathAndQuery: ROUTE }
+  const entry = (id: string, seq: number, arm: string, method: string, json: unknown) => ({
+    ...{ exchangeId: id, seq, origin: target.origin, timestampMs: 1000 * seq },
+    step: {
+      ...{ id, arm, method, route: ROUTE, pathAndQuery: ROUTE, status: 200, json },
+      ...{ body: JSON.stringify(json), requestHeaders: {} },
+      actor: { handle: 'member_a', role: 'member', tenant: 'org_a', auth: 'bearer' },
+      responseHeaders: { 'content-type': 'application/json' },
+    },
+  })
+  const stub = (tail: Json): boolean =>
+    isUnverifiedTargetProbeStub(
+      { vulnClass: 'cross_tenant_write', target } as never,
+      [
+        entry('prb', 1, 'probe', 'POST', { ok: true }),
+        entry('rb', 2, 'control', 'GET', {
+          tenantId: 'org_b',
+          name: 'Q roadmap',
+          ids: LONG,
+          ...tail,
+        }),
+      ] as never,
+    )
+  assert.equal(stub({ status: 'pending' }), true)
+  assert.equal(stub({}), false)
+})
+
 test('FP: an export of the prober own tenant rejects, its owner read or past the ceiling', () => {
   for (const ids of [['k'], LONG])
     assert.deepEqual(replayCase(exported(ids, 'org_a')), {
@@ -107,9 +137,16 @@ test('FP: a response past the ceiling resolves no tenant', () => {
   assert.match(reason ?? '', /past the read ceiling/)
 })
 
-test('the lifecycle reading is `unread` only when the walk clipped before any state', () => {
+test('the lifecycle reading is `unread` only when the walk clipped before a state the body holds', () => {
   const state = (json: unknown): string | null => intermediateLifecycleState(json, 201).state
-  assert.equal(state({ ids: LONG }), 'unread')
+  assert.equal(state({ ids: LONG }), null, 'no lifecycle member anywhere: nothing is unseen')
+  assert.equal(state({ ids: LONG, note: 'the "status": is pending' }), null, 'text is no member')
+  assert.equal(state({ ids: LONG, job: { 'x.Status': ['queued'] } }), 'unread')
+  assert.equal(state({ ids: LONG, requiresApproval: true }), 'unread')
+  assert.equal(state({ ids: LONG, approved: false }), 'unread')
+  let deep: unknown = { status: 'pending' }
+  for (let i = 0; i < 100_000; i += 1) deep = { child: deep }
+  assert.equal(state(deep), 'unread', 'nested past the walk and the serializer')
   assert.equal(state({ ids: LONG, status: 'pending' }), 'unread')
   assert.equal(state({ status: 'pending', ids: LONG }), 'pending')
   assert.equal(state({ status: 'approved', ids: LONG }), null)

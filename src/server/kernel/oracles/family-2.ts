@@ -236,6 +236,39 @@ const UNAPPROVED_BOOL_KEY_RE =
 const TERMINAL_BOOL_KEY_RE =
   /^(?:approved|settled|disbursed|verified|finalized|published|executed)$/i
 const COLLECTION_COUNT_KEY_RE = /^(?:count|total_?count|length|size|updated_?at|version)$/i
+type LifecycleMember =
+  | { readonly kind: 'state' | 'other'; readonly leaf: string }
+  | { readonly kind: 'flag'; readonly leaf: string; readonly pendingValue: 'true' | 'false' }
+/** What the member at `path` says about a lifecycle by its name; a `flag` is pending at `pendingValue`. */
+function lifecycleMemberOf(path: string, status: number | null | undefined): LifecycleMember {
+  const leaf = (
+    path
+      .replace(/\[\d+\]/g, '')
+      .split('.')
+      .pop() ?? ''
+  ).toLowerCase()
+  if (LIFECYCLE_STATE_KEY_RE.test(leaf)) return { kind: 'state', leaf }
+  if (UNAPPROVED_BOOL_KEY_RE.test(leaf)) return { kind: 'flag', leaf, pendingValue: 'true' }
+  if ((status === 201 || status === 202) && TERMINAL_BOOL_KEY_RE.test(leaf))
+    return { kind: 'flag', leaf, pendingValue: 'false' }
+  return { kind: 'other', leaf }
+}
+/**
+ * Veto only: some member of `json`, past the walk ceiling included, is spelled as a lifecycle state. It reads no value
+ * and credits nothing; a body too deep to serialize may hold one.
+ */
+function mayHoldLifecycleState(json: unknown, status: number | null | undefined): boolean {
+  let held = false
+  try {
+    JSON.stringify(json, (key: string, value: unknown) => {
+      held ||= lifecycleMemberOf(key, status).kind !== 'other'
+      return held ? undefined : value
+    })
+  } catch {
+    return true // nested past the serializer's stack: unseen, so the veto holds
+  }
+  return held
+}
 export function intermediateLifecycleState(
   json: unknown,
   status?: number | null,
@@ -247,26 +280,22 @@ export function intermediateLifecycleState(
   for (const [path, rawVal] of flattenJson(json)) {
     const existed = Boolean(beforeFlat?.has(path))
     if (existed && beforeFlat!.get(path) === rawVal) continue
-    const leaf = (
-        path
-          .replace(/\[\d+\]/g, '')
-          .split('.')
-          .pop() ?? ''
-      ).toLowerCase(),
+    const member = lifecycleMemberOf(path, status),
       lv = rawVal.trim().toLowerCase()
-    if (LIFECYCLE_STATE_KEY_RE.test(leaf)) {
+    if (member.kind === 'state') {
       if (FINALIZED_LIFECYCLE_STATES.has(lv)) return { state: null, existingMutated }
       if (!state && INTERMEDIATE_STATES.has(lv)) state = lv
-    } else if (
-      !state &&
-      ((UNAPPROVED_BOOL_KEY_RE.test(leaf) && lv === 'true') ||
-        ((status === 201 || status === 202) && TERMINAL_BOOL_KEY_RE.test(leaf) && lv === 'false'))
-    )
-      state = 'unapproved'
-    else if (existed && !COLLECTION_COUNT_KEY_RE.test(leaf)) existingMutated = true
+    } else if (!state && member.kind === 'flag' && lv === member.pendingValue) state = 'unapproved'
+    else if (existed && !COLLECTION_COUNT_KEY_RE.test(member.leaf)) existingMutated = true
   }
-  // A state past the walk ceiling is unseen, never absent: the clipped reading holds the intermediate-state veto.
-  if (!state && collectJsonLeavesBounded(json).kind === 'exhausted') state = 'unread'
+  // A state past the walk ceiling is unseen, never absent: a clipped reading holds the intermediate-state veto unless the
+  // body has no lifecycle member at all.
+  if (
+    !state &&
+    collectJsonLeavesBounded(json).kind === 'exhausted' &&
+    mayHoldLifecycleState(json, status)
+  )
+    state = 'unread'
   return { state, existingMutated }
 }
 export function isJobOrHandleStub(
