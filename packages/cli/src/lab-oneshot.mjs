@@ -10,13 +10,15 @@
  * exit; exit 0 is done, anything else fails the boot with the seed's log tail.
  */
 import { posix } from 'node:path'
-import { TRUST_SERVICE } from './lab-egress.mjs'
+import { currentOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { LAB_PROBE_PAUSE_MS, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 
 /** Compose label (value `"true"`) marking a one-shot service no other service waits on. */
 export const ONE_SHOT_LABEL = 'sh.kovo.one-shot'
 /** The `depends_on` condition that makes the service waited on a one-shot. */
 const COMPLETED = 'service_completed_successfully'
+/** The `depends_on` conditions, the one that asks for least first. */
+const CONDITIONS = Object.freeze(['service_started', 'service_healthy', COMPLETED])
 
 /**
  * @typedef {ReturnType<typeof import('./stack.mjs').parseComposePs>[number]} ServiceState
@@ -26,8 +28,9 @@ const COMPLETED = 'service_completed_successfully'
  *   a container's last run (epoch ms)
  * @typedef {{ kind: 'seeded', waitFor: string[] } | { kind: 'failed' }} OneShotOutcome `seeded`: every stopped
  *   service is a one-shot that exited 0; `waitFor` lists the long-running services still to wait for
- * @typedef {{ services?: Record<string, { depends_on?: Record<string, { condition?: string }>,
+ * @typedef {{ services?: Record<string, { depends_on?: Record<string, { condition?: string, required?: boolean }>,
  *   labels?: Record<string, string>, tmpfs?: string[], volumes?: { type: string, target: string }[] }> }} OneShotModel normalized compose model (`compose config --format json`)
+ * @typedef {{ condition: string, required: boolean }} Wait one `depends_on` entry
  * @typedef {{ kind: 'done' } | { kind: 'failed', service: string, hint: string }} LabelledOneShotsOutcome
  */
 
@@ -65,6 +68,8 @@ export const runsOneShots = (model, override) =>
 export const completedOneShot = (state, oneShots) =>
   oneShots.has(state.service) && state.state === 'exited' && state.exitCode === 0
 
+const STOPPED = Object.freeze(['exited', 'dead'])
+
 /** Folders that hold scratch files by convention (sockets, locks, caches): losing them loses no data a seed wrote. */
 const SCRATCH_DIRS = Object.freeze(['/tmp', '/var/tmp', '/run', '/var/run'])
 const isScratch = path => SCRATCH_DIRS.some(dir => path === dir || path.startsWith(`${dir}/`))
@@ -85,28 +90,121 @@ function startsAfter(model, service, target, seen = new Set()) {
   return needs.includes(target) || needs.some(name => startsAfter(model, name, target, seen))
 }
 
+/**
+ * The waits that `starting` services lose when `compose up --no-deps` starts them without the others. Compose keeps the waits
+ * among the services it starts, but one that led through a service left out (Auth waits for a finished one-shot, which waited
+ * for the database) is gone. So whoever waited for a service left out waits for what that one waited for, through any number
+ * of them, under the same condition; of two conditions on one service, the one that asks for more.
+ * @param {OneShotModel} model @param {Set<string>} starting
+ * @returns {Record<string, Record<string, Wait>>} per service, the `depends_on` entries to add or tighten
+ */
+export function handedOnWaits(model, starting) {
+  const needsOf = name => Object.entries(model.services?.[name]?.depends_on ?? {})
+  const strictest = conditions => CONDITIONS[Math.max(...conditions.map(c => CONDITIONS.indexOf(c ?? CONDITIONS[0])))]
+  /** @type {Record<string, Record<string, Wait>>} */
+  const added = {}
+  for (const name of starting) {
+    /** @type {Map<string, Wait>} */
+    const waits = new Map()
+    const seen = new Set()
+    /** @param {string} left a service not started @param {boolean} required false once any step on the way is optional */
+    const follow = (left, required) => {
+      if (seen.has(`${required} ${left}`)) return
+      seen.add(`${required} ${left}`)
+      for (const [target, spec] of needsOf(left)) {
+        const needed = required && spec.required !== false
+        if (!starting.has(target)) {
+          follow(target, needed)
+          continue
+        }
+        const known = waits.get(target) ?? model.services?.[name]?.depends_on?.[target]
+        waits.set(target, {
+          condition: strictest([spec.condition, known?.condition]),
+          required: needed || (known !== undefined && known.required !== false),
+        })
+      }
+    }
+    for (const [target, spec] of needsOf(name)) if (!starting.has(target)) follow(target, spec.required !== false)
+    if (waits.size > 0) added[name] = Object.fromEntries(waits)
+  }
+  return added
+}
+
 /** One line per container; the times are the engine's own, so they compare with each other whatever the host clock says. */
 const RUN_FORMAT =
   `{{index .Config.Labels "${SERVICE_LABEL}"}} {{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}} {{.State.FinishedAt}}`
 
 /**
- * The containers of a lab with the times of their last run (without the ones of `docker compose run`).
- * @param {LabEngine} engine @param {string} project
- * @returns {Promise<{ kind: 'known', runs: ServiceRun[] } | { kind: 'unknown', said: RunResult }>}
+ * The override for starting only `names`, with the waits that led through the services left out ({@link handedOnWaits}).
+ * @param {string} override @param {OneShotModel} model @param {string[]} names @returns {string}
  */
-async function serviceRuns(engine, project) {
+export function withHandedOnWaits(override, model, names) {
+  const added = Object.entries(handedOnWaits(model, new Set(names)))
+  if (added.length === 0) return override
+  return currentOverride(override, services => {
+    for (const [name, waits] of added) {
+      const own = (services[name] ??= {})
+      own.depends_on = { ...own.depends_on, ...waits }
+    }
+  })
+}
+
+/**
+ * One line of `format` per container of a lab (without the ones of `docker compose run`).
+ * @param {LabEngine} engine @param {string} project @param {string} format
+ * @returns {Promise<{ kind: 'known', lines: string[] } | { kind: 'unknown', said: RunResult }>}
+ */
+async function inspectLab(engine, project, format) {
   const filters = [`label=${PROJECT_LABEL}=${project}`, 'label=com.docker.compose.oneoff=False']
   const ids = await engine.docker(['ps', '-aq', ...filters.flatMap(filter => ['--filter', filter])])
   if (ids.code !== 0) return { kind: 'unknown', said: ids }
   const list = ids.stdout.split(/\s+/).filter(Boolean)
-  if (list.length === 0) return { kind: 'known', runs: [] }
-  const said = await engine.docker(['inspect', '--type', 'container', '--format', RUN_FORMAT, ...list])
+  if (list.length === 0) return { kind: 'known', lines: [] }
+  const said = await engine.docker(['inspect', '--type', 'container', '--format', format, ...list])
   if (said.code !== 0) return { kind: 'unknown', said }
-  const rows = said.stdout.split(/\r?\n/).map(line => line.trim().split(/\s+/)).filter(row => row.length === 5)
+  return { kind: 'known', lines: said.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean) }
+}
+
+/**
+ * The containers of a lab with the times of their last run.
+ * @param {LabEngine} engine @param {string} project
+ * @returns {Promise<{ kind: 'known', runs: ServiceRun[] } | { kind: 'unknown', said: RunResult }>}
+ */
+async function serviceRuns(engine, project) {
+  const seen = await inspectLab(engine, project, RUN_FORMAT)
+  if (seen.kind === 'unknown') return seen
+  const rows = seen.lines.map(line => line.split(/\s+/)).filter(row => row.length === 5)
   const runs = rows.map(([service, state, exitCode, startedAt, finishedAt]) => ({
     service, state, exitCode: Number(exitCode), startedAt: Date.parse(startedAt), finishedAt: Date.parse(finishedAt),
   }))
   return { kind: 'known', runs }
+}
+
+/** The engine's error comes last: it has spaces. */
+const START_FORMAT = `{{.Id}} {{index .Config.Labels "${SERVICE_LABEL}"}} {{.State.FinishedAt}} {{json .State.Error}}`
+/**
+ * What the engine records when its caller gave up while a container was starting, as `compose up --wait` does with every
+ * start under way once one container ends. The container then reads as exited (128), although nothing in it ran.
+ */
+const GAVE_UP = 'context canceled'
+
+/**
+ * `states` as this start left them: a stopped container it never ran counts as only created. That is one whose start was
+ * given up, and one whose last end is from before (`up` stopped before its turn), unless it was left alone on purpose.
+ * When the engine does not say, the states stand.
+ * @param {LabEngine} engine @param {import('./lab-boot-diagnostics.mjs').BootStops} boot @param {ServiceState[]} states
+ * @param {Set<string>} leftAlone finished one-shots this start does not run @returns {Promise<ServiceState[]>}
+ */
+export async function statesOfStart(engine, { project, before }, states, leftAlone) {
+  const seen = await inspectLab(engine, project, START_FORMAT)
+  if (seen.kind === 'unknown') return states
+  const ends = new Map(before.kind === 'known' ? before.rows.map(row => [row.id, row.finishedAt]) : [])
+  const idle = new Set()
+  for (const line of seen.lines) {
+    const [id, service, finishedAt] = line.split(' ', 3)
+    if (line.includes(GAVE_UP) || (!leftAlone.has(service) && ends.get(id) === finishedAt)) idle.add(service)
+  }
+  return states.map(s => (STOPPED.includes(s.state) && idle.has(s.service) ? { ...s, state: 'created', exitCode: 0 } : s))
 }
 
 /** Whether what `service` had in memory when `seed` finished is gone: it stopped, or was started since. */
@@ -144,15 +242,15 @@ export async function oneShotsToRefill(engine, project, model) {
  * After a failed `compose up --wait`: did it fail only because one-shots exited 0?
  * @param {ServiceState[]} states `compose ps --all` rows
  * @param {Set<string>} oneShots {@link oneShotServices}
- * @param {Set<string>} labelled {@link labelledOneShots}: never in `waitFor` (`up` would start an exited one again)
+ * @param {Set<string>} labelled {@link labelledOneShots} nobody waits on: in `waitFor` only while they have yet to start
  * @returns {OneShotOutcome}
  */
 export function oneShotOutcome(states, oneShots, labelled) {
   const done = states.filter(s => completedOneShot(s, oneShots))
   const rest = states.filter(s => !completedOneShot(s, oneShots))
-  const stopped = s => s.state === 'exited' || s.state === 'dead' || s.health === 'unhealthy'
+  const stopped = s => STOPPED.includes(s.state) || s.health === 'unhealthy'
   if (done.length === 0 || rest.length === 0 || rest.some(stopped)) return { kind: 'failed' }
-  const waitFor = [...new Set(rest.map(s => s.service))].filter(name => !labelled.has(name)).sort()
+  const waitFor = [...new Set(rest.filter(s => s.state === 'created' || !labelled.has(s.service)).map(s => s.service))].sort()
   return waitFor.length ? { kind: 'seeded', waitFor } : { kind: 'failed' }
 }
 

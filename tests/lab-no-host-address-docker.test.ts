@@ -242,6 +242,8 @@ test(
     assert.deepEqual(closed, { kind: 'closed', moved: { kind: 'moved', kovoOn: [] } })
     const started = await bringLabUp(ctx, {
       attempt: 'boot',
+      engine,
+      boot: { project, before: { kind: 'known', rows: [] } },
       lab,
       override,
       deadline,
