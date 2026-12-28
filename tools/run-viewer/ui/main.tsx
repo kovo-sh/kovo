@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client'
 import { FILTER_NAMES, type RunsSearch, withFilters } from '../shared.ts'
 import { RunPage, WithRun, type RunSearch } from './run-page.tsx'
 import { RunsPage } from './runs-page.tsx'
+import { noteAsked } from './use-runs-list.ts'
 import './viewer.css'
 
 const root = createRootRoute({ component: Outlet })
@@ -22,16 +23,18 @@ const textOf = (search: Record<string, unknown>, name: string) => {
   return typeof value === 'string' || typeof value === 'number' ? { [name]: String(value) } : {}
 }
 
+const runsSearchOf = (search: Record<string, unknown>): RunsSearch => {
+  const page = Number(search.page)
+  return Object.assign(
+    Number.isSafeInteger(page) && page > 1 ? { page } : {},
+    ...FILTER_NAMES.map(name => textOf(search, name)),
+  )
+}
+
 const runsRoute = createRoute({
   getParentRoute: () => root,
   path: '/',
-  validateSearch: (search: Record<string, unknown>): RunsSearch => {
-    const page = Number(search.page)
-    return Object.assign(
-      Number.isSafeInteger(page) && page > 1 ? { page } : {},
-      ...FILTER_NAMES.map(name => textOf(search, name)),
-    )
-  },
+  validateSearch: runsSearchOf,
   component: function Runs() {
     const shown = runsRoute.useSearch()
     const navigate = runsRoute.useNavigate()
@@ -122,6 +125,9 @@ const stepRoute = createRoute({
 
 const router = createRouter({
   routeTree: root.addChildren([runsRoute, runRoute.addChildren([timelineRoute, stepRoute])]),
+})
+router.subscribe('onBeforeNavigate', ({ toLocation: { pathname, search } }) => {
+  if (pathname === '/') noteAsked(runsSearchOf(search))
 })
 
 const dark = matchMedia('(prefers-color-scheme: dark)')
