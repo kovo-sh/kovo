@@ -8,9 +8,10 @@
 //   compose.override.yml          optional user customizations (never touched; auto-included)
 //   .env                          optional user settings/secrets (never touched)
 //   kovo-cli.json                 non-secret CLI state (tag, port, bind, managed file hashes)
+//   pulled-images                 the images Kovo asked Docker to pull, one per line, for `kovo uninstall --purge`
 //   session.json                  owner-only (0600) session for `kovo scan` / `kovo runs`
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { STATE_FILE, readState } from './util.mjs'
@@ -29,6 +30,8 @@ export const DEFAULT_PORT = 8000
 export const DEFAULT_BIND = '127.0.0.1'
 export const DEFAULT_PROJECT = 'kovo'
 export const SERVICES = Object.freeze(['kovo', 'docker-proxy'])
+/** The volume with Kovo's database and the saved sign-ins (`kovo_data` of the compose file). @param {string} project */
+export const dataVolumeName = project => `${project}_kovo_data`
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex')
 
@@ -62,6 +65,19 @@ export function writeState(home, patch) {
   const next = { ...readState(home), ...patch, cliVersion: CLI_VERSION, updatedAt: new Date().toISOString() }
   writeAtomic(stackPaths(home).state, `${JSON.stringify(next, null, 2)}\n`, 0o600)
   return next
+}
+
+const pulledImagesFile = home => join(home, 'pulled-images')
+
+/** The images Kovo asked Docker to pull (whether Docker had them already or not). @param {string} home @returns {string[]} */
+export function pulledImages(home) {
+  const file = pulledImagesFile(home)
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+}
+
+/** Remember a pull: only this list can later name an image that no container uses. @param {string} home @param {string} image */
+export function recordPulledImage(home, image) {
+  if (existsSync(home) && !pulledImages(home).includes(image)) appendFileSync(pulledImagesFile(home), `${image}\n`, { mode: 0o600 })
 }
 
 /** Minimal `.env` reader (KEY=VALUE, optional quotes, `#` comments) — read-only, never rewritten. */

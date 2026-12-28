@@ -1,0 +1,303 @@
+// The Docker part of `kovo uninstall --purge`. Kovo's own sandbox goes with its whole disk (`runtimeFor(...).cleanup`), so
+// there the stack only has to stop. In a Docker the user already had, Kovo removes its things one by one:
+//
+//   stop      the stack's containers stop but stay (removing the stack first would leave the data volume behind: a lab's
+//             containers still use it, and `docker compose down --volumes` then keeps the volume and exits 0)
+//   labs      every lab
+//   data      the other containers, the stack, its networks and its volumes; then Kovo asks the engine what is left
+//   images    what Kovo built or publishes; an image that may be the user's is only named
+//
+// The Docker on this computer is also checked when the stack did not run in it, or was never started: an earlier Kovo may
+// have left its data there.
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  containerOwner, engineTime, imagesKovoUsed, isKovoImage, kovoSince, networkOwner, otherKovo, readEngine, readImages, volumeOwner,
+} from './docker-leftovers.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { labDownAll } from './lab-down.mjs'
+import { labEngine } from './lab-engine.mjs'
+import { lastLine } from './lab-network.mjs'
+import { systemDocker } from './runtime/index.mjs'
+import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
+import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
+import { compose, dockerFailure, runStackDocker, stackRuntime } from './stack-engine.mjs'
+import { dataVolumeName, pulledImages, stackPaths } from './stack-files.mjs'
+import { printedCommand } from './user-command.mjs'
+import { commandOnPath } from './util.mjs'
+
+/** @param {StepResult} result */
+export const isFailure = result => result.kind === 'failed' || result.kind === 'left_behind'
+
+/**
+ * @typedef {import('./docker-leftovers.mjs').Docker} Docker
+ * @typedef {import('./docker-leftovers.mjs').Image} Image
+ * @typedef {import('./uninstall.mjs').StepResult} StepResult
+ * @typedef {import('./uninstall.mjs').Fix} Fix
+ * @typedef {{ docker: Docker, labs: import('./lab-network.mjs').LabEngine, command: (args: string[]) => string,
+ *   down: (() => Promise<{ code: number, stdout: string, stderr: string }>) | null, ran: Set<string>, since: number }} Target
+ *   a Docker engine that is not Kovo's own. `command`: a docker command for the user to run on it; `down`: removes the
+ *   stack, null when this engine has no stack files; `ran`: the images Kovo's containers ran; `since`: `kovoSince`
+ * @typedef {{ name: string, size: string }} KeptImage
+ * @typedef {{ keptImages: KeptImage[], notes: string[] }} DockerReport `notes`: sentences for the user about what stays
+ */
+
+/** Written once Kovo's own sandbox is deleted, so that a retry does not take the user's Docker for the one Kovo used. */
+export const OWN_ENGINE_REMOVED = 'own-engine-removed'
+
+/** The engines Kovo installs for itself (`ReadyRuntime.engine`). */
+const OWN_ENGINES = new Set([VM_ENGINE, 'kovo-rootless-docker', 'wsl-kovo', KOVO_ENGINE_SOURCE])
+
+/** @param {number} bytes */
+const sizeText = bytes => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`)
+/** What `docker image rm` takes: the names, else the short id. @param {Image} image */
+const imageRefs = image => (image.tags.length > 0 ? image.tags : [image.id.replace(/^sha256:/, '').slice(0, 12)])
+/** @param {Image} image */
+const imageName = image => image.tags[0] ?? `${image.digests[0]?.split('@')[0] ?? 'an image without a name'} (${imageRefs(image)[0]})`
+/** @param {Image} image @returns {KeptImage} */
+const kept = image => ({ name: imageName(image), size: sizeText(image.size) })
+const listed = images => images.map(kept).map(({ name, size }) => `${name}, ${size}`).join('; ')
+
+/**
+ * The Docker steps of one purge, in the order they run. `ownedRuntime`: Kovo has installed its own sandbox here.
+ * @param {ReturnType<typeof import('./util.mjs').createContext>} ctx
+ * @param {{ home: string, config: ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>, ownedRuntime: boolean }} input
+ */
+export function dockerPurge(ctx, { home, config, ownedRuntime }) {
+  const names = { home, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage }
+  const volume = dataVolumeName(config.project)
+  const hasStack = existsSync(stackPaths(home).compose)
+  /** @type {Target | null} the one Docker to clean that is not Kovo's own: the stack's, else the one on this computer */
+  let target = null
+  /** @type {DockerReport} */
+  const report = { keptImages: [], notes: [] }
+  /** Whether the stack ran in Kovo's own sandbox. */
+  let own = ownedRuntime || existsSync(join(home, OWN_ENGINE_REMOVED))
+  let leftBehind = false
+
+  /** @param {unknown} error @returns {StepResult} */
+  const unreachable = error => ({
+    kind: 'failed',
+    detail: redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY }).replace(/\.$/, '') +
+      `. Kovo's data may still be in that Docker: the volume ${volume} holds its database and the saved sign-ins of your test accounts. Start that Docker, then ` +
+      'run `kovo uninstall --purge --json` again to delete it.',
+  })
+
+  /** @param {Omit<Target, 'ran' | 'since'>} engine @param {import('./docker-leftovers.mjs').EngineState} state */
+  const addTarget = async (engine, state) => {
+    const ours = state.containers.filter(c => containerOwner(c, state, names) === 'ours')
+    target = { ...engine, ran: new Set(ours.map(c => c.image)), since: kovoSince(state, await readImages(engine.docker), names) }
+  }
+
+  /**
+   * Look for an earlier Kovo's things in this computer's own Docker. `required`: it is the only place Kovo's data can be, so
+   * a Docker that does not answer fails the purge.
+   * @param {boolean} required @returns {Promise<StepResult>}
+   */
+  const addSystemDocker = async required => {
+    if (!commandOnPath('docker', ctx.env)) return { kind: 'skipped', reason: 'No stack files found, and no Docker on this computer.' }
+    const { dockerArgv } = systemDocker()
+    const run = (args, options = {}) => {
+      const [command, ...argv] = dockerArgv(args)
+      return ctx.runner(command, argv, { env: ctx.env, ...options })
+    }
+    const command = args => printedCommand('docker', args, ctx)
+    try {
+      const answer = await run(['version', '--format', '{{.Server.Version}}'])
+      if (answer.code !== 0) throw new Error(`The Docker on this computer did not answer: ${lastLine(answer)}`)
+      const state = await readEngine(run)
+      const other = otherKovo(state, names)
+      if (other !== null) {
+        report.notes.push(`Another Kovo, from ${other}, uses the Docker on this computer, so its data there was left alone.`)
+        return { kind: 'skipped', reason: `Another Kovo (${other}) uses this Docker.` }
+      }
+      const labs = { kovoProject: config.project, docker: run, compose: (args, options) => run(['compose', ...args], options) }
+      await addTarget({ docker: run, labs, command, down: null }, state)
+      return { kind: 'done', detail: 'Checked the Docker on this computer for an earlier Kovo.' }
+    } catch (error) {
+      if (required) return unreachable(error)
+      report.notes.push(
+        'The Docker on this computer did not answer, so Kovo could not check it. Only if you used Kovo with that Docker before: ' +
+        `start it, and delete Kovo's old data with \`${command(['volume', 'rm', volume])}\`.`)
+      return { kind: 'skipped', reason: 'The Docker on this computer did not answer.' }
+    }
+  }
+
+  /** @returns {Promise<StepResult>} */
+  const stop = async () => {
+    if (!hasStack) return addSystemDocker(!own)
+    try {
+      const runtime = await stackRuntime(ctx, config)
+      own = OWN_ENGINES.has(runtime.engine)
+      const stopped = await compose(ctx, config, ['stop'])
+      if (stopped.code !== 0) throw dockerFailure('`docker compose stop`', stopped)
+      if (!own) {
+        const docker = args => runStackDocker(ctx, config, args)
+        const host = 'dockerHost' in runtime && runtime.dockerHost ? ['-H', runtime.dockerHost] : []
+        await addTarget({
+          docker,
+          labs: labEngine(ctx, home),
+          command: args => printedCommand('docker', [...host, ...args], ctx),
+          down: () => compose(ctx, config, ['down', '--remove-orphans', '--volumes']),
+        }, await readEngine(docker))
+      }
+    } catch (error) {
+      return unreachable(error)
+    }
+    if (own) await addSystemDocker(false)
+    return { kind: 'done', detail: 'Stopped the Kovo stack.' }
+  }
+
+  /** @returns {Promise<StepResult>} */
+  const labs = async () => {
+    const results = []
+    const broken = []
+    if (hasStack && own) {
+      const down = await labDownAll(labEngine(ctx, home), home)
+      results.push(...down)
+      broken.push(...down.filter(r => r.kind === 'failed'))
+    }
+    // What a lab leaves in the user's Docker is found, removed or named by the next step.
+    if (target !== null) results.push(...await labDownAll(target.labs, home))
+    if (broken.length > 0) return { kind: 'failed', detail: redactText(broken.map(r => r.reason).join(' ')) }
+    const removed = results.filter(r => r.kind === 'down').length
+    return removed > 0 ? { kind: 'done', detail: `Removed ${removed} lab(s).` } : { kind: 'skipped', reason: 'No labs were running.' }
+  }
+
+  /** @param {(target: Target) => Promise<StepResult>} step @returns {Promise<StepResult>} */
+  const onTarget = async step => {
+    if (target === null) return { kind: 'skipped', reason: own ? "It goes with Kovo's own sandbox." : 'No Docker to clean.' }
+    const result = await step(target).catch(unreachable)
+    leftBehind ||= isFailure(result)
+    return result
+  }
+
+  return {
+    stop,
+    labs,
+    data: () => onTarget(found => removeData(found, names)),
+    images: () => onTarget(found => removeImages(found, names, pulledImages(home), report)),
+    /** Whether the runtime files have to stay: a retry drives the user's Docker through them. */
+    needsRuntime: () => leftBehind && !own,
+    report,
+  }
+}
+
+/**
+ * Everything of this Kovo's (`ours`) and everything that carries its label (`unsure`), with whose it is.
+ * @param {import('./docker-leftovers.mjs').EngineState} state @param {import('./docker-leftovers.mjs').KovoNames} names
+ */
+function kovoThings(state, names) {
+  const pick = (rows, owner) => rows.map(row => ({ row, owner: owner(row) })).filter(({ owner: o }) => o !== 'foreign')
+  return {
+    containers: pick(state.containers, c => containerOwner(c, state, names)),
+    networks: pick(state.networks, n => networkOwner(n, names)),
+    volumes: pick(state.volumes, v => volumeOwner(v, names)),
+  }
+}
+
+/**
+ * Remove the containers, networks and volumes that are Kovo's, then ask the engine again: what it still lists is left.
+ * @param {Target} target @param {import('./docker-leftovers.mjs').KovoNames} names @returns {Promise<StepResult>}
+ */
+async function removeData({ docker, command, down }, names) {
+  /** @type {Map<string, string>} thing -> what Docker said when it did not remove it */
+  const refused = new Map()
+  const removed = []
+  /** @param {string} what @param {string[]} rm @param {{ row: { name: string }, owner: string }[]} things */
+  const remove = async (what, rm, things) => {
+    for (const { row } of things.filter(t => t.owner === 'ours')) {
+      const res = await docker([...rm, row.name])
+      if (res.code === 0) removed.push(`${what} ${row.name}`)
+      else refused.set(`${what} ${row.name}`, lastLine(res))
+    }
+  }
+  await remove('container', ['rm', '-f', '-v'], kovoThings(await readEngine(docker), names).containers)
+  // The compose file also knows what the user added to the stack (`compose.override.yml`).
+  const downed = down === null ? null : await down()
+  const rest = kovoThings(await readEngine(docker), names)
+  await remove('network', ['network', 'rm'], rest.networks)
+  await remove('volume', ['volume', 'rm'], rest.volumes)
+
+  const state = await readEngine(docker)
+  const left = kovoThings(state, names)
+  /** @type {{ line: string, fix: Fix }[]} */
+  const lines = []
+  /**
+   * @param {string} what @param {string[]} rm @param {{ row: { name: string }, owner: string }[]} things
+   * @param {(name: string) => string[]} users
+   */
+  const tell = (what, rm, things, users) => {
+    for (const { row, owner } of things) {
+      const key = `${what} ${row.name}`
+      const by = users(row.name)
+      const why = owner === 'unsure'
+        ? "it carries Kovo's label, but may belong to another Kovo"
+        : by.length > 0
+          ? `the container ${by.join(', ')}, which Kovo did not make, uses it`
+          : (refused.get(key) ?? 'Docker still lists it')
+      const first = by.length > 0 ? ` First remove the container ${by.join(', ')}, if you do not need it.` : ''
+      const fix = { command: command([...rm, row.name]), why: `Delete the ${key}.${first}` }
+      lines.push({ line: `the ${key} (${redactText(why)})`, fix })
+    }
+  }
+  const foreign = state.containers.filter(c => containerOwner(c, state, names) === 'foreign')
+  tell('container', ['rm', '-f', '-v'], left.containers, () => [])
+  tell('volume', ['volume', 'rm'], left.volumes, v => foreign.filter(c => c.volumes.includes(v)).map(c => c.name))
+  tell('network', ['network', 'rm'], left.networks, n => foreign.filter(c => c.networks.includes(n)).map(c => c.name))
+  if (lines.length > 0) {
+    return { kind: 'left_behind', detail: `Still in your Docker: ${lines.map(l => l.line).join('; ')}.`, fixes: lines.map(l => l.fix) }
+  }
+  if (downed !== null && downed.code !== 0)
+    return { kind: 'failed', detail: dockerFailure('`docker compose down --volumes`', downed).message }
+  const what = removed.length > 0 ? ` Removed: ${removed.join(', ')}.` : ''
+  return removed.length > 0 || downed !== null
+    ? { kind: 'done', detail: `Docker lists no container, network or volume of Kovo's any more.${what}` }
+    : { kind: 'skipped', reason: "Docker lists no container, network or volume of Kovo's." }
+}
+
+/**
+ * Remove the images Kovo built for labs or publishes, and name in `report` those that stay: one that another container
+ * uses, and one that Kovo worked with but the user may have pulled. An image that was there before Kovo is not mentioned.
+ * @param {Target} target @param {import('./docker-leftovers.mjs').KovoNames} names @param {string[]} pulled
+ * @param {DockerReport} report @returns {Promise<StepResult>}
+ */
+async function removeImages({ docker, command, ran, since }, names, pulled, report) {
+  const before = await readImages(docker)
+  const { containers } = await readEngine(docker)
+  const usersOf = image => containers.filter(c => c.image === image.id).map(c => c.name)
+  const free = before.filter(image => usersOf(image).length === 0)
+  const refs = [...pulled, names.kovoImage, names.workerImage]
+  const unsure = imagesKovoUsed(free, { ran, refs }, before).filter(image => (engineTime(image.tagged) ?? since) >= since)
+
+  /** @type {Map<string, string>} */
+  const refused = new Map()
+  const ours = free.filter(isKovoImage)
+  for (const image of ours) {
+    const res = await docker(['image', 'rm', ...imageRefs(image)])
+    if (res.code !== 0) refused.set(image.id, lastLine(res))
+  }
+  const after = await readImages(docker)
+  for (const image of after.filter(i => isKovoImage(i) && usersOf(i).length > 0))
+    report.notes.push(`The image ${listed([image])}, stays in your Docker, because the container ${usersOf(image).join(', ')} uses it.`)
+  const stay = after.filter(image => unsure.some(u => u.id === image.id))
+  if (stay.length > 0) {
+    report.keptImages.push(...stay.map(kept))
+    report.notes.push(
+      `Still in your Docker: ${listed(stay)}. Kovo's labs used these images, but Kovo cannot tell whether you had them for ` +
+      `something else, so it did not delete them. If nothing else needs them: \`${command(['image', 'rm', ...stay.flatMap(imageRefs)])}\`.`)
+  }
+  const left = after.filter(image => isKovoImage(image) && usersOf(image).length === 0)
+  if (left.length > 0) {
+    const lines = left.map(i => `the image ${listed([i])} (${redactText(refused.get(i.id) ?? 'Docker still lists it')})`)
+    return {
+      kind: 'left_behind',
+      detail: `Still in your Docker: ${lines.join('; ')}.`,
+      fixes: [{ command: command(['image', 'rm', ...left.flatMap(imageRefs)]), why: "Delete Kovo's images." }],
+    }
+  }
+  const size = sizeText(ours.reduce((sum, image) => sum + image.size, 0))
+  return ours.length > 0
+    ? { kind: 'done', detail: `Removed ${ours.length} image(s) of Kovo's (${size}): ${ours.map(imageName).join(', ')}.` }
+    : { kind: 'skipped', reason: "Docker has no unused image of Kovo's." }
+}

@@ -36,7 +36,7 @@ import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
  */
 
 /** moby/buildkit v0.35.2, by multi-arch index digest. */
-const BUILDKIT_IMAGE = 'moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c'
+export const BUILDKIT_IMAGE = 'moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c'
 const PROXY_ENV = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
 const NO_OPEN_BUILD =
   'Kovo builds lab images only on the sealed lab network (a Docker buildx builder with the docker-container driver ' +
