@@ -285,7 +285,12 @@ test('`kovo lab down` ends the copy once: a failed copy is made anew again, a la
     })
   await refresh('imported')
   const docker = async () => ({ code: 0, stdout: '', stderr: '' })
-  const down = await labDown({ kovoProject: 'kovo', docker, compose: docker }, home, project, 'keep')
+  const down = await labDown(
+    { kovoProject: 'kovo', docker, compose: docker },
+    home,
+    project,
+    'keep',
+  )
   assert.equal(down.kind, 'down')
   await refresh('blocked')
   await refresh('mirrored')

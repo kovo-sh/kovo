@@ -33,7 +33,12 @@ const HIDDEN = '[SIGNING_KEY from .kovo/.env]'
 
 /** `.kovo/.env` as an editor on Linux or Windows saves it. */
 const envText = (quote, eol) =>
-  ['MODE=lab-mode-value', `SIGNING_KEY=${quote}${KEY.join('\n')}${quote} # the key`, 'LAST=after-the-key', '']
+  [
+    'MODE=lab-mode-value',
+    `SIGNING_KEY=${quote}${KEY.join('\n')}${quote} # the key`,
+    'LAST=after-the-key',
+    '',
+  ]
     .join('\n')
     .replaceAll('\n', eol)
 
@@ -105,7 +110,11 @@ for (const [ending, eol] of [
     test(`a failed boot and the build progress hide every line of the key (${kind})`, t => {
       const secrets = readLabSecrets(repoWith(t, envText(quote, eol)))
       const logTail = ['web-1  | bad key', ...KEY.map(line => `web-1  | ${line}`)]
-      const failed = { kind: 'failed', hint: `up failed:\n${KEY.join('\n')}`, services: [{ name: 'web', logTail }] }
+      const failed = {
+        kind: 'failed',
+        hint: `up failed:\n${KEY.join('\n')}`,
+        services: [{ name: 'web', logTail }],
+      }
       const shown = scrubLabSecrets(failed, secrets, '.kovo/.env')
       assertHidden(`${shown.hint}\n${shown.services[0].logTail.join('\n')}`, 'the failure')
       assert.equal(shown.hint, `up failed:\n${HIDDEN}`)
