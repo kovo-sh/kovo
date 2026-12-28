@@ -190,7 +190,11 @@ describe('providerPool', () => {
     const controller = new AbortController()
     const p = pool([LIMITED], controller.signal)
     await p.runtime.run(async () => {
-      p.runtime.schedule(jitter.minMs / 2, () => controller.abort(new Error('run cancelled')), 'ref')
+      p.runtime.schedule(
+        jitter.minMs / 2,
+        () => controller.abort(new Error('run cancelled')),
+        'ref',
+      )
       await assert.rejects(p.turn(), /run cancelled/)
       assert.equal(p.runtime.monotonicNow() - p.sent[0]!.atMs, jitter.minMs / 2)
       assert.deepEqual(
@@ -330,7 +334,11 @@ describe('v9 turn driver', () => {
   test('an abort during the wait ends the turn without the second attempt', async t => {
     const d = await driven(t, [LIMITED])
     await d.runtime.run(async () => {
-      d.runtime.schedule(jitter.minMs / 2, () => d.controller.abort(new Error('run cancelled')), 'ref')
+      d.runtime.schedule(
+        jitter.minMs / 2,
+        () => d.controller.abort(new Error('run cancelled')),
+        'ref',
+      )
       const { actions, ids } = await d.turn('a')
       assert.equal(actions.length, 0)
       assert.deepEqual(ids, ['primary'])
