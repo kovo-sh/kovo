@@ -122,17 +122,50 @@ export function carriesToken(value: string, token: string): boolean {
   return false
 }
 
-/** `value` carries the folded id `id`: anywhere when `delimiterFree`, else as whole consecutive runs (`office_1`). */
+/** The shortest id `isValidBaselineObjectId` admits: what is left beside an id may be a joined id from here on. */
+const SHORTEST_OBJECT_ID = 8
+const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+
+/**
+ * `rest`, what one run holds beside an id whose nearest character is `edge`, only lengthens the id's own word or counter
+ * (the `0` of `office-10` beside `office-1`, the `back` of `backoffice-1`): the run spells a neighbour, not the id.
+ */
+const lengthens = (rest: string, edge: string): boolean =>
+  rest !== '' &&
+  rest.length < SHORTEST_OBJECT_ID &&
+  [...rest].every(ch => isDigit(ch) === isDigit(edge))
+
+/**
+ * `value` carries the folded object id `id` in any spelling, joined to another id with no delimiter included (fail
+ * closed: for vetoes alone). Only a word-and-counter handle (`office-1`) has neighbours that contain it (`lengthens`); an
+ * id that is `delimiterFree`, or that mixes letters and digits any further, is found anywhere.
+ */
 function carriesFoldedId(value: string, folded: string, id: string): boolean {
   if (id === '' || !folded.includes(id)) return false
-  if (delimiterFree(id)) return true
+  const turns = [...id].filter((ch, i) => i > 0 && isDigit(ch) !== isDigit(id[i - 1]!)).length
+  if (turns > 1 || delimiterFree(id)) return true
   const runs = tokensOf(value)
-  return runs.some((_, i) => {
-    let joined = ''
-    for (let j = i; j < runs.length && joined.length < id.length; j += 1) joined += runs[j]!
-    return joined === id
-  })
+  const text = runs.join('')
+  const edges = [0]
+  for (const run of runs) edges.push(edges.at(-1)! + run.length)
+  for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
+    const end = at + id.length
+    const before = text.slice(
+      edges.findLast(e => e <= at),
+      at,
+    )
+    const after = text.slice(
+      end,
+      edges.find(e => e >= end),
+    )
+    if (!lengthens(before, id[0]!) && !lengthens(after, id.at(-1)!)) return true
+  }
+  return false
 }
+
+/** `value` carries the object id `token` in any spelling (`carriesFoldedId`); a token that is no object id never. */
+export const carriesObjectId = (value: string, token: string): boolean =>
+  isValidBaselineObjectId(token) && carriesFoldedId(value, foldedId(value), foldedId(token))
 
 /** A host persona's normalized custody (a row owner, the probe's actor, a discharging peer). */
 export interface Owner {
