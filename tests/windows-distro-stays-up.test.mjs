@@ -141,7 +141,8 @@ function windowsHost(t, { distro, wslConf }) {
   const exec = async (cmd, args, opts) => {
     const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
     if (cmd === 'docker') return { code: 1, stdout: '', stderr: 'no Docker Desktop' }
-    if (cmd === 'powershell') return ok('KOVO_BUILD=22631\r\nKOVO_FEATURE=VirtualMachinePlatform\r\n')
+    if (cmd === 'powershell')
+      return ok('KOVO_BUILD=22631\r\nKOVO_FEATURE=VirtualMachinePlatform\r\n')
     if (cmd !== 'wsl') return ok()
     world.wsl.push(args)
     if (args.includes('--running')) return ok(world.distro === 'running' ? 'kovo\r\n' : '')

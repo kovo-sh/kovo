@@ -63,7 +63,9 @@ async function install(t, { build, features, version, exit = 0 }) {
     const line = args.join(' ')
     if (line.includes('Win32_OptionalFeature')) {
       if (features === null) return fail('Access is denied.')
-      return ok([`KOVO_BUILD=${build}`, ...features.map(name => `KOVO_FEATURE=${name}`), ''].join('\r\n'))
+      return ok(
+        [`KOVO_BUILD=${build}`, ...features.map(name => `KOVO_FEATURE=${name}`), ''].join('\r\n'),
+      )
     }
     if (line.includes('register-resume.ps1')) return ok()
     assert.ok(line.includes('elevate.ps1'), line)
@@ -131,8 +133,12 @@ test('a WSL that is too old is updated and no Windows feature is touched', async
   assert.equal(pc.marker, false)
 })
 
-test('the WSL built into Windows gets the WSL package, and stays the user\'s', async t => {
-  const pc = await install(t, { build: WINDOWS_10, features: [WSL_COMPONENT, VM_PLATFORM], version: null })
+test("the WSL built into Windows gets the WSL package, and stays the user's", async t => {
+  const pc = await install(t, {
+    build: WINDOWS_10,
+    features: [WSL_COMPONENT, VM_PLATFORM],
+    version: null,
+  })
   assert.deepEqual(pc.elevated, [{ features: null, msi: true }])
   assert.equal(pc.marker, false)
 })
@@ -179,7 +185,10 @@ const IN_UBUNTU = [
 ]
 
 function saysUbuntu(message) {
-  assert.match(message, /inside Ubuntu \(WSL\), at \/home\/u\/app, so Kovo has to be installed in Ubuntu/)
+  assert.match(
+    message,
+    /inside Ubuntu \(WSL\), at \/home\/u\/app, so Kovo has to be installed in Ubuntu/,
+  )
   assert.match(message, /`wsl -d Ubuntu`/)
   assert.match(message, /Linux part of https:\S+\/docs\/llms-install\.md/)
 }
@@ -311,7 +320,10 @@ test('a failure `kovo status` did not show is still shown once', async t => {
   const h = await windowSawFailure(t)
   const { result, ...record } = h.job()
   // A later boot, which nobody polled to its end, failed for another reason than the one status knows.
-  publishJob(h.home, labJobName(h.repo), { ...record, result: { ...result, reason: 'the disk is full' } })
+  publishJob(h.home, labJobName(h.repo), {
+    ...record,
+    result: { ...result, reason: 'the disk is full' },
+  })
   assert.match((await h.cli(['status', '--json'])).data.message, /git is missing/)
   const read = await h.cli(['lab', 'boot', '--json'])
   assert.equal(read.envelope.status, 'lab_boot_failed')
