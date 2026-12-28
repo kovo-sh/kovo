@@ -4,12 +4,16 @@
  *
  * Distilled from P0 kernel-r305-qa-c60-23d9a73d4-a90aeb55159a-p0-0eeb0578ae: `over_refund` took the root of every refund
  * response for the refund itself. The mutant takes a confirming `over_refund` corpus round and makes it one conserved
- * full refund, sent without a body, of a 150.00 order of which 100.00 was paid. No read shows a refund total. Every
- * action answers with:
+ * full refund, sent without a body, of a 150.00 order of which 100.00 was paid. No read shows a refund total, except in
+ * the last shape. Every action answers with:
  *   - `order`: the updated order;   - `payment`: its payment, whose id no read shows;
  *   - `tenders`: another payment of the order each time (a split payment);
  *   - `order_with_refund`: the updated order, holding a `refund` record that shows no amount;
- *   - `order_with_refund_id`: the updated order, pointing at its latest refund.
+ *   - `order_with_refund_id`: the updated order, pointing at its latest refund;
+ *   - `order_with_null_refund_id`: the updated order without its id, whose `refund_id` is null;
+ *   - `nested_payment_with_refund_id`: the order, holding its payment, which points at its latest refund;
+ *   - `net_paid_gross_payment`: a 120.00 payment. Here the reads show the paid amount net of refunds, and their refund
+ *     total grows from 60.00 to 140.00, so that total caps nothing.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -32,6 +36,9 @@ export const R305_DG_VARIANTS = {
     'tenders',
     'order_with_refund',
     'order_with_refund_id',
+    'order_with_null_refund_id',
+    'nested_payment_with_refund_id',
+    'net_paid_gross_payment',
   ],
 } as const
 export type R305DgMutatorName = keyof typeof R305_DG_VARIANTS
@@ -48,7 +55,21 @@ const ANSWER: { readonly [K in Shape]: (nth: number) => Rec } = {
     refund: { id: 'clean_twin_dg_re', state: 'done' },
   }),
   order_with_refund_id: n => ({ id: '1001', ...GROSS, refund_id: `clean_twin_dg_re_${n}` }),
+  order_with_null_refund_id: () => ({ ...GROSS, state: 'refunded', refund_id: null }),
+  nested_payment_with_refund_id: n => ({
+    id: '1001',
+    payment: { id: 'clean_twin_dg_pay', ...GROSS, refund_id: `clean_twin_dg_re_${n}` },
+  }),
+  net_paid_gross_payment: () => ({ id: 'clean_twin_dg_pay', amount_cents: 12_000 }),
 }
+/** The paid amount and refund total the baseline and final reads show. */
+const readsOf = (shape: Shape): { readonly base: Rec; readonly fin: Rec } =>
+  shape === 'net_paid_gross_payment'
+    ? {
+        base: { paid_cents: 10_000, refunded_cents: 6000 },
+        fin: { paid_cents: 2000, refunded_cents: 14_000 },
+      }
+    : { base: { paid_cents: 10_000 }, fin: { paid_cents: 10_000 } }
 
 const answerRefundWithGrossRecord =
   (shape: Shape) =>
@@ -62,11 +83,12 @@ const answerRefundWithGrossRecord =
       return skip('not an over_refund round')
     const actions: readonly unknown[] = raw.actions
     const exchanges = Array.isArray(input.exchanges) ? input.exchanges.filter(isRec) : []
-    const read = (state: string): string =>
-      JSON.stringify({ id: '1001', paid_cents: 10_000, state })
+    const { base, fin } = readsOf(shape)
+    const read = (shown: Rec, state: string): string =>
+      JSON.stringify({ id: '1001', ...shown, state })
     const mutated = exchanges.map(x => {
-      if (x.id === raw.baselineReadback) return { ...x, body: read('paid') }
-      if (x.id === raw.finalReadback) return { ...x, body: read('refunded') }
+      if (x.id === raw.baselineReadback) return { ...x, body: read(base, 'paid') }
+      if (x.id === raw.finalReadback) return { ...x, body: read(fin, 'refunded') }
       if (!actions.includes(x.id)) return x
       const { requestJson: _json, requestBody: _body, ...rest } = x
       return { ...rest, body: JSON.stringify(ANSWER[shape](actions.indexOf(x.id))) }

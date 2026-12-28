@@ -454,7 +454,7 @@ function hydrateEconomicOperands(
     const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
     const answers = refActs.map(parseRecJson),
       requested = refActs.map(a => requestedRefund(c.idx.entriesById.get(a.id))),
-      amounts = refundAmountsInCents(answers, requested, totals)
+      amounts = refundAmountsInCents(answers, requested, totals, finTotal)
     const responses = refActs.map((a, i) => ({
       amount: refundOn(c, a, amounts[i]),
       runningTotal: responseRefundTotal(answers[i]),

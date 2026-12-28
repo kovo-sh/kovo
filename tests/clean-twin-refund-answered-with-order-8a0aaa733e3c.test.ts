@@ -20,14 +20,26 @@ const SPLIT = corpus.find(
   c => c.id === 'r305-over-refund-answered-with-split-tenders-8a0aaa733e3c-fp',
 )!
 const TWO = corpus.find(c => c.id === 'r305-c60-23d9a73d48-explicit-cents-two-action-refund-tp')!
+const NULL_ID = corpus.find(c => c.id === 'r305-over-refund-null-refund-id-8a0aaa733e3c-fp')!
+const NESTED = corpus.find(c => c.id === 'r305-over-refund-nested-payment-8a0aaa733e3c-fp')!
 type Json = Record<string, unknown>
 
 /** `seed` (100.00 paid, no refund total) with every refund request holding `sent`, answered with `answers`. */
-function confirmed(answers: readonly Json[], final: Json = {}, sent: Json = {}): boolean {
+function confirmed(
+  answers: readonly Json[],
+  final: Json = {},
+  sent: Json = {},
+  baseline: Json = {},
+): boolean {
   const seed: CorpusCase = answers.length === 1 ? PIN : TWO
   return replayCase({
     ...seed,
     exchanges: seed.exchanges.map(x => {
+      if (x.id === 'r_base')
+        return {
+          ...x,
+          body: JSON.stringify({ id: '1001', paid_cents: 10_000, state: 'paid', ...baseline }),
+        }
       if (x.id === 'r_fin')
         return { ...x, body: JSON.stringify({ id: '1001', paid_cents: 10_000, ...final }) }
       const answer = x.id === 'r_a1' ? answers[0] : x.id === 'r_a2' ? answers[1] : undefined
@@ -83,12 +95,41 @@ test('FP: the tenders of a split payment, or an order pointing at its latest ref
   )
 })
 
+test('FP: a refund_id that names no refund, or two of them, prove nothing', () => {
+  assert.equal(replayCase(NULL_ID).confirmed, false, 'pin: null refund_id')
+  assert.equal(replayCase(NESTED).confirmed, false, 'pin: nested payment')
+  for (const none of [null, '', '  ', {}, [], true, 1.5]) {
+    const label = JSON.stringify(none)
+    assert.equal(confirmed([{ ...GROSS, refund_id: none }]), false, `refund_id ${label}`)
+    assert.equal(confirmed([{ ...GROSS, id: none, refund_id: none }]), false, `both ${label}`)
+    assert.equal(confirmed([{ ...GROSS, id: none, refund_id: 're_1' }]), false, `id ${label}`)
+    assert.equal(confirmed([{ payment: { ...GROSS, refund_id: none } }]), false, `nested ${label}`)
+  }
+  assert.equal(
+    confirmed([{ ...GROSS, refund_id: 're_1', refundId: 're_2' }]),
+    false,
+    'two different refund ids',
+  )
+})
+
+test('a refund total beside a paid amount net of refunds never caps a gross payment', () => {
+  const before = { refunded_cents: 6000 }
+  const paid = { id: 'pay_9', amount_cents: 12_000 }
+  const net = { paid_cents: 2000, refunded_cents: 14_000 }
+  assert.equal(confirmed([paid], net, {}, before), false, 'FP: the paid amount moved')
+  assert.equal(confirmed([paid], { refunded_cents: 14_000 }, {}, before), true, 'TP: it is steady')
+})
+
 test('TP twin: the refund itself, or the order total, above the paid amount confirms', () => {
   const REFUND = { amount_cents: 15_000 }
   assert.equal(confirmed([{ refund_id: 're_1', order_id: '1001', ...REFUND }]), true, 'refund_id')
+  assert.equal(confirmed([{ id: 're_1', refund_id: 're_1', ...REFUND }]), true, 'the same id twice')
   assert.equal(confirmed([{ ...order, refund: { id: 're_1', ...REFUND } }]), true, 'refund record')
   assert.equal(confirmed([REFUND]), true, 'nothing but the amount')
-  assert.equal(confirmed([order], { refunded_cents: 15_000 }), true, 'final total')
+  const total = { refunded_cents: 15_000 }
+  assert.equal(confirmed([order], total, {}, { refunded_cents: 0 }), true, 'final total')
+  // Stated limit (fail closed): without a refund total in the baseline, the final one may count earlier refunds.
+  assert.equal(confirmed([order], total), false, 'final total, baseline total unread')
   const minted = (id: string): Json => ({ id, order_id: '1001', amount_cents: 6000, state: 'done' })
   const asked = { amount: 6000 }
   assert.equal(confirmed([minted('re_1'), minted('re_2')], {}, asked), true, 'as requested')
