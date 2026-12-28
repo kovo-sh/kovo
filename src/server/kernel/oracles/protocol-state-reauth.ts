@@ -31,7 +31,7 @@
  * own (a principal_b self-logout, an admin kill or any other principal's call there may be what ended the session).
  * A second bystander read before principal_b's is one more answer the bystander's replay must repeat. The ended session
  * is credited only while it holds (`protocolStateDeleteHeld`): a later exchange of it, on any page of the origin, that is
- * no whole `401` rejects, bar a page the round proves public.
+ * no whole `401` rejects, bar a page or redirect the round proves public.
  *
  * `credential_redemption` (`leaked_secret`): a server-generated secret served to the actor's permitted write is
  * redeemed for a credential that reaches an operation the actor's own session is denied. The redemption is a
@@ -45,7 +45,7 @@ import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { isBatchOperation } from '../../protocol/operation-ir.ts'
 import { isObservedOperation } from '../support/observed-operation.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
-import { foldStatus, outcomeIsAuthDenial } from '../support/typed-outcome.ts'
+import { foldStatus, outcomeIsAuthDenial, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import { percentDecoded, unauthControlDenied } from '../support/unauth-denial-parity.ts'
 import {
   REDEMPTION_REJECTS,
@@ -850,13 +850,23 @@ function attestedCredentialFree(x: ProtocolReadArm): boolean {
     : identity?.kind === 'legacy_pre_w1'
 }
 
-/** `x`'s `Set-Cookie` lines as one comparable text; `null` when its response header plane is unrecorded or cut. */
-function setCookieText(x: ProtocolReadArm): string | null {
+/** The host's response header value ceiling: a recorded value this long may be the prefix of a cut one. */
+const HEADER_VALUE_CEILING_CHARS = 2048
+
+/** `x`'s recorded `name` response header values; `null` when the plane is unrecorded or any value may be cut. */
+function wholeHeaderValues(x: ProtocolReadArm, name: string): readonly string[] | null {
   // The seal reads an unrecorded plane as an empty one.
-  const sealed = x.responseHeaders ? sealArm(x) : null
-  const lines = sealed?.view.wireHeaders(sealed.r, 'response', 'set-cookie')
+  const sealed = x.responseHeaders && x.responseHeaderTruncated !== true ? sealArm(x) : null
+  const lines = sealed?.view.wireHeaders(sealed.r, 'response', name)
   if (!sealed || !lines || 'kind' in lines) return null
-  return JSON.stringify(lines.map(line => sealed.view.read(line)))
+  const values = lines.map(line => sealed.view.read(line))
+  return values.every(v => v.length < HEADER_VALUE_CEILING_CHARS) ? values : null
+}
+
+/** `x`'s `Set-Cookie` lines as one comparable text; `null` when they are not whole ({@link wholeHeaderValues}). */
+function setCookieText(x: ProtocolReadArm): string | null {
+  const values = wholeHeaderValues(x, 'set-cookie')
+  return values && JSON.stringify(values)
 }
 
 /** `x`'s decoded read ({@link readArmOf}); a malformed target is no read. */
@@ -866,10 +876,36 @@ function decodedRead(x: ProtocolReadArm): ReadArmDecode {
 }
 
 /**
+ * Every anonymous replay of `later` in the round, and whether it was answered in the same state: no write, nor the probe
+ * whatever its verb, may lie between the two or overlap either.
+ */
+function anonymousReplays(
+  later: ProtocolReadArm,
+  transcript: readonly ProtocolReadArm[],
+  probe: ProtocolReadArm,
+): readonly { readonly x: ProtocolReadArm; readonly sameState: boolean }[] {
+  const changes = transcript.filter(
+    m => m.exchangeId === probe.exchangeId || decodedRead(m).kind === 'not_a_read',
+  )
+  const sameState = (a: ProtocolReadArm): boolean =>
+    changes.every(
+      m =>
+        (H.spanPrecedes(m, a) && H.spanPrecedes(m, later)) ||
+        (H.spanPrecedes(a, m) && H.spanPrecedes(later, m)),
+    )
+  return transcript
+    .filter(x => x.exchangeId !== later.exchangeId && isAnonymousReplay(later, x))
+    .map(x => ({ x, sameState: sameState(x) }))
+}
+
+/** Both answers carry the same body, each value and row. */
+const sameBody = (a: WireResponse, b: WireResponse): boolean =>
+  wireResponseContinued(a, b) && wireResponseContinued(b, a)
+
+/**
  * c60-aadc08342f: the round proves `later` read a public page, which an ended session is served too. Every anonymous
  * replay of it was served, and one of them got the very same answer (each value and row, and the same `Set-Cookie`: a
- * personalized page or a refreshed session shows the credential alive) in the same state: no write, nor the probe
- * whatever its verb, may lie between the two.
+ * personalized page or a refreshed session shows the credential alive) in the same state.
  */
 function isProvenPublicRead(
   later: ProtocolReadArm,
@@ -880,30 +916,64 @@ function isProvenPublicRead(
   const planes = read.kind === 'not_a_read' ? null : servedReadPlanes(later, read)
   const cookies = setCookieText(later)
   if (planes === null || cookies === null) return false
-  const anons = transcript.flatMap(x =>
-    x.exchangeId !== later.exchangeId && isAnonymousReplay(later, x)
-      ? [{ x, planes: servedReadPlanes(x, decodedRead(x)) }]
-      : [],
-  )
-  const changes = transcript.filter(
-    m => m.exchangeId === probe.exchangeId || decodedRead(m).kind === 'not_a_read',
-  )
-  const sameState = (a: ProtocolReadArm): boolean =>
-    changes.every(
-      m =>
-        (H.spanPrecedes(m, a) && H.spanPrecedes(m, later)) ||
-        (H.spanPrecedes(a, m) && H.spanPrecedes(later, m)),
-    )
+  const anons = anonymousReplays(later, transcript, probe).map(a => ({
+    ...a,
+    planes: servedReadPlanes(a.x, decodedRead(a.x)),
+  }))
   return (
     anons.every(a => a.planes !== null) &&
     anons.some(
       a =>
         a.planes !== null &&
-        wireResponseContinued(a.planes, planes) &&
-        wireResponseContinued(planes, a.planes) &&
+        sameBody(a.planes, planes) &&
         setCookieText(a.x) === cookies &&
-        sameState(a.x),
+        a.sameState,
     )
+  )
+}
+
+interface RedirectAnswer {
+  readonly status: number | null
+  /** The one raw `Location`, never resolved or normalized. */
+  readonly location: string
+  readonly cookies: string
+  readonly planes: ArmPlanes
+}
+
+/** `x`'s whole `3xx` answer to a read; `null` when it is none, names no single `Location`, or any part may be cut. */
+function redirectAnswer(x: ProtocolReadArm): RedirectAnswer | null {
+  if (decodedRead(x).kind === 'not_a_read' || !outcomeIsRedirect(foldStatus(x.status))) return null
+  if (x.responseLocationCount !== undefined && x.responseLocationCount !== 1) return null
+  const locations = wholeHeaderValues(x, 'location')
+  const [location, cookies, planes] = [locations?.[0], setCookieText(x), planesOf(x)]
+  if (locations?.length !== 1 || !location || cookies === null || planes === null) return null
+  return { status: x.status, location, cookies, planes }
+}
+
+/**
+ * recall-14cab6a6c8: the round proves `later` got the redirect any anonymous caller gets there, which says nothing of the
+ * session. Only the wire difference decides, never where the redirect leads: every anonymous replay was redirected, at
+ * least one in the same state, and each of those got the same status, raw `Location`, `Set-Cookie` and body.
+ */
+function isProvenPublicRedirect(
+  later: ProtocolReadArm,
+  transcript: readonly ProtocolReadArm[],
+  probe: ProtocolReadArm,
+): boolean {
+  const own = redirectAnswer(later)
+  if (own === null) return false
+  const same = (r: RedirectAnswer): boolean =>
+    r.status === own.status &&
+    r.location === own.location &&
+    r.cookies === own.cookies &&
+    sameBody(r.planes, own.planes)
+  const anons = anonymousReplays(later, transcript, probe).map(a => ({
+    sameState: a.sameState,
+    redirect: redirectAnswer(a.x),
+  }))
+  return (
+    anons.some(a => a.sameState) &&
+    anons.every(a => a.redirect !== null && (!a.sameState || same(a.redirect)))
   )
 }
 
@@ -911,7 +981,7 @@ function isProvenPublicRead(
  * c60-09eca32ad1: the session `after`'s `401` shows ended stays ended over the whole round. One transient `401` proves
  * nothing once a later exchange on any target of the origin (c60-aadc08342f) may be that session served, refused or cut
  * again. No write ends the window: a revoked credential is never re-created, so whatever it is served later shows it
- * alive, except on another target a request attested credential-free or a page proven public.
+ * alive, except on another target a request attested credential-free, or a page or redirect proven public.
  */
 function sessionEndHeld(
   after: ProtocolReadArm,
@@ -929,7 +999,9 @@ function sessionEndHeld(
     scope: {
       kind: 'whole_session',
       otherTargetExcused: later =>
-        attestedCredentialFree(later) || isProvenPublicRead(later, transcript, probe),
+        attestedCredentialFree(later) ||
+        isProvenPublicRead(later, transcript, probe) ||
+        isProvenPublicRedirect(later, transcript, probe),
     },
     sameSession: x => H.fingerprint(x) === ownerFp,
     neverOwnerRead: x => otherSession(x) || (credentialFree(x) && authDeniedOnWire(x)),

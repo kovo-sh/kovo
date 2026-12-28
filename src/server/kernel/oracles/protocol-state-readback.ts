@@ -17,7 +17,11 @@ import {
   type DecodedOperation,
 } from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import type {
+  EvidenceView,
+  ResponseHeaderCutCustody,
+  TimelineEpoch,
+} from '../evidence-view/types.ts'
 import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
 import {
@@ -32,7 +36,7 @@ import * as H from './protocol-state-helpers.ts'
 import { decodeOp } from './protocol-state-mass-premise.ts'
 
 /** Readback arm + wire headers, lossless raw bodies and host order stamps for the sealed view (tRPC, GraphQL, Flight). */
-export interface ProtocolReadArm extends H.ProtocolExchange {
+export interface ProtocolReadArm extends H.ProtocolExchange, ResponseHeaderCutCustody {
   /** The recorded request header plane; absent = unrecorded (an unobserved plane, never an empty one). */
   readonly requestHeaders?: Readonly<Record<string, string>>
   readonly responseHeaders?: Readonly<Record<string, string>>

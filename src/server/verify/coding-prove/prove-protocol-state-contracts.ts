@@ -199,6 +199,28 @@ export function armCustodyOf(core: ProveHostCore, ex: RecordedRoundExchange) {
 }
 
 /**
+ * pmr-fad132589de5: the wire reader's record of a cut `Set-Cookie` line, a cut header value and the raw `Location` lines
+ * (absent = unattested, never "clean"), so the kernel never compares a cut or folded header as a whole one.
+ */
+const headerCutCustodyOf = (
+  ex: RecordedRoundExchange,
+  fact: ReturnType<typeof armCustodyOf>['fact'],
+): Pick<
+  ProtocolReadArm,
+  'responseSetCookieHeaderTruncated' | 'responseHeaderTruncated' | 'responseLocationCount'
+> => ({
+  ...(fact?.responseSetCookieHeaderTruncated === true
+    ? { responseSetCookieHeaderTruncated: true }
+    : {}),
+  ...(ex.headerCustody
+    ? {
+        responseHeaderTruncated: ex.headerCustody.headerTruncated,
+        responseLocationCount: ex.headerCustody.locationCount,
+      }
+    : {}),
+})
+
+/**
  * Kernel protocol arm of one recorded exchange. Principal = `protocolPrincipalOf`; the credential fingerprint is the
  * principal's host credential identity, extended with every credential the script presented and, for a principal-less
  * arm, every credential the broker attached (`protocolWireCredentialsOf`), so an anonymous arm riding a session-jar
@@ -243,6 +265,7 @@ export function protocolArmOf(
     requestHeaders: wireJarCookiePlaneOf(ex.requestHeaders, fact),
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,
+    ...headerCutCustodyOf(ex, fact),
     ...protocolArmWireOf(state, ex),
     // Arm-identity W1 R3 Part B: the broker's sealed egress identity (no fact-log record = `null`, never binds; a live
     // fact the broker projected none onto reads `fact_log_unbound`, as its KIS capture does; never legacy).
