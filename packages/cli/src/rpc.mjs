@@ -91,20 +91,27 @@ function sameServer(a, b) {
 }
 
 /**
- * The command that brings the server at `url` back: `kovo setup --json` when it is the one `kovo setup` runs on this
- * computer, else null (a remote or unknown server, or a `--dir` home, which setup cannot name).
- * @param {string} url @param {string | undefined} stackUrl the stack's saved URL @returns {string | null}
+ * The Kovo home whose setup runs the server at `url` on this computer, else null (a remote or unknown server).
+ * @param {string} home @param {string} url @param {string | undefined} stackUrl the stack's saved URL
+ * @returns {string | null}
  */
-function reviveCommand(ctx, home, url, stackUrl) {
-  if (!existsSync(setupStatePath(home)) || home !== resolveHome(ctx)) return null
-  return sameServer(url, normalizeServerUrl(stackUrl ?? DEFAULT_URL)) ? STEP_COMMANDS.start : null
+function setupHomeOf(home, url, stackUrl) {
+  if (!existsSync(setupStatePath(home))) return null
+  return sameServer(url, normalizeServerUrl(stackUrl ?? DEFAULT_URL)) ? home : null
+}
+
+/** What to do about an unreachable server. `kovo setup` has no `--dir`, so it is named only for the home it would use. */
+function unreachableHint(ctx, conn) {
+  // A hint that is exactly a `kovo …` command becomes the envelope's `remediation[].command`.
+  if (conn.setupHome && conn.setupHome === resolveHome(ctx)) return STEP_COMMANDS.start
+  return 'Is the stack running? Try `kovo status` or `kovo up`.'
 }
 
 /**
  * Resolve the server URL and session token for the Kovo home `home`.
  * URL: `--url` > `KOVO_URL` > session.json > the stack's saved bind/port (`kovo-cli.json`) > http://127.0.0.1:8000.
  * Token: `--token` > `KOVO_TOKEN` > session.json.
- * `reviveCommand`: what to run when that server is down ({@link reviveCommand}).
+ * `setupHome`: the home whose `kovo setup` runs that server ({@link setupHomeOf}).
  */
 export function resolveConnection(ctx, { url, token, home }) {
   const session = readSession(ctx, home)
@@ -127,7 +134,7 @@ export function resolveConnection(ctx, { url, token, home }) {
   }
   return {
     url: resolvedUrl, origin, token: rawToken?.trim(), urlSource, tokenSource,
-    reviveCommand: reviveCommand(ctx, home, resolvedUrl, fallback?.url),
+    setupHome: setupHomeOf(home, resolvedUrl, fallback?.url),
   }
 }
 
@@ -317,9 +324,7 @@ export async function rpcCall(ctx, conn, name, data, { timeoutMs = 60_000 } = {}
     if (error instanceof CliError) throw error
     const detail = redactText(error?.code ?? error?.message ?? error, { max: 200 })
     const failure = { kind: 'unreachable', code: typeof error?.code === 'string' ? error.code : 'unknown' }
-    // A hint that is exactly a `kovo …` command becomes the envelope's `remediation[].command`.
-    const hint = conn.reviveCommand ?? 'Is the stack running? Try `kovo status` or `kovo up`.'
-    throw new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, hint)
+    throw new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, unreachableHint(ctx, conn))
   }
   if (res.status === 401 || res.status === 403 || res.status === 421) {
     const failure = { kind: 'gate', status: res.status }

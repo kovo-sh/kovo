@@ -15,6 +15,8 @@ const load = file => import(pathToFileURL(join(src, file)).href)
 const { runCli } = await load('cli.mjs')
 const { onboardingCommand } = await load('setup-envelope.mjs')
 const { CliError } = await load('util.mjs')
+const { rpcCall } = await load('rpc.mjs')
+const { localConnection } = await load('setup-recovery.mjs')
 const linux = await load('runtime/linux.mjs')
 const { initialSetupState, saveSetupState } = await load('setup-state.mjs')
 
@@ -82,6 +84,22 @@ test('persona test with the local Kovo down: the remediation command is kovo set
       ['kovo setup --json'],
     )
   }
+})
+
+test('a KOVO_HOME setup also gets the command, through a connection resolved without the environment', async t => {
+  const home = join(setUpHome(t), '.kovo')
+  const conn = { ...localConnection({ env: {}, homedir: tempHome(t) }, home), token: 'a'.repeat(64) }
+  const ctx = {
+    env: { KOVO_HOME: home },
+    homedir: tempHome(t),
+    request: async () => {
+      throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+    },
+  }
+  await assert.rejects(rpcCall(ctx, conn, 'workspaceData', undefined), {
+    name: 'RpcError',
+    hint: 'kovo setup --json',
+  })
 })
 
 test('a remote, unknown or never set up server gets the general advice and no setup command', async t => {
