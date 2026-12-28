@@ -1,6 +1,8 @@
 /**
  * pool-headroom: placement math for scripts/pool-scheduler.mjs (which re-exports every symbol here).
- * Pure functions over probed node state; zero dependencies beyond the sibling pool libs.
+ * Pure functions over probed node state; zero dependencies beyond the sibling pool libs. Split out and re-exported here:
+ * pool-headroom-limits.mts (ratios, billing constants, reasons), pool-headroom-cost.mts (billed profiles, lease
+ * weights) and pool-headroom-straggler.mts (the shard floor's straggler guard).
  *
  * Headroom (`computeHeadroom`):
  *  - reserve: interactive nodes (`local`) keep 40% of cores + 16 GiB for the desktop; headless keep 15% + 6 GiB.
@@ -56,13 +58,12 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { HEAVY_KINDS, HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
+import { HEAVY_KINDS } from './pool-heavy-procs.mjs'
 import { diskAdmission, dockerAdmission } from './pool-disk-quota.mjs'
 import { JOB_PROFILES, RESERVES } from './pool-profiles.mjs'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 import {
   GATE_CORES_RESERVED_REASON,
-  foldGateCoreLease,
   gateBusyRefusal,
   respectsGateCores,
   withGateCoreReserve,
@@ -70,113 +71,59 @@ import {
 import { nodeLifecycle } from './pool-registry.mts'
 import { leaseCpuDemand } from './pool-lease-cpu-floor.mts'
 import { capacityWait } from './pool-cpu-floor.mts'
-import {
-  admitByPriorityReservation,
-  priorityHold,
-  workloadClassOf,
-} from './pool-admission-order.mts'
+import { admitByPriorityReservation, priorityHold } from './pool-admission-order.mts'
 import { MEM_PSI_WEIGHT, computeFastPressureCeiling } from './pool-psi-probe.mts'
 import { dropForeignOverloaded, foreignLoadCheck } from './pool-shard-floor-foreign.mts'
+import { billedProfile } from './pool-headroom-cost.mts'
+import {
+  GATE_PRIORITY_ADMISSION_RATIO,
+  HEADLESS_FIRST_MIN_RATIO,
+  HEALTHY_HEADROOM_RATIO,
+  HEAVY_PROC_BURST_CORES,
+  IO_BOUND_JOB_COST,
+  MIN_HEADROOM,
+  NEAR_TIE_RATIO,
+  SCAN_RUNNING_REASON,
+  STANDARD_ADMISSION_RATIO,
+  TRANSIENT_REFUSAL_REASONS,
+} from './pool-headroom-limits.mts'
+import {
+  SHARD_FLOOR_SKIP_MIN_HELD_SHARDS,
+  shardFloorStragglerCheck,
+} from './pool-headroom-straggler.mts'
 
+export {
+  CAPACITY_WAIT_REASONS,
+  GATE_JOB_KINDS,
+  GATE_PRIORITY_ADMISSION_RATIO,
+  HEADLESS_FIRST_MIN_RATIO,
+  HEADLESS_GATE_FLOOR,
+  HEALTHY_HEADROOM_RATIO,
+  HEAVY_PROC_BURST_CORES,
+  INFLIGHT_RAMP_MS,
+  INFLIGHT_RESIDUAL,
+  IO_BOUND_JOB_COST,
+  LAUNCH_CPU_DECAY_MS,
+  MIN_HEADROOM,
+  NEAR_TIE_RATIO,
+  SHARD_GATE_MIN_HEADROOM,
+  STANDARD_ADMISSION_RATIO,
+  TRANSIENT_REFUSAL_REASONS,
+  offlineEligibleNodes,
+} from './pool-headroom-limits.mts'
+export {
+  billedProfile,
+  inflightWeight,
+  launchCpuWeight,
+  leaseInflight,
+} from './pool-headroom-cost.mts'
+export { shardFloorStragglerCheck }
 export { MEM_PSI_WEIGHT }
 export {
   REMOTE_FAST_PSI_PROBE_FIELDS,
   REMOTE_FAST_PSI_PROBE_SH,
   parseRemotePressureFields,
 } from './pool-psi-probe.mts'
-
-export const MIN_HEADROOM = 0.15
-/** Admission floor for standard jobs. */
-export const STANDARD_ADMISSION_RATIO = 0.22
-/** Admission floor for priority gates. */
-export const GATE_PRIORITY_ADMISSION_RATIO = 0.08
-/** A job's predicted cost counts in full until load1 / MemAvailable catch up with it ... */
-export const INFLIGHT_RAMP_MS = 60_000
-/** ... then fades to this share, which stays reserved for its bursts (no double counting). */
-export const INFLIGHT_RESIDUAL = 0.5
-/** Billed cost of an I/O-bound (`requiresClaude`) worker: it waits on API tokens, not cores. */
-export const IO_BOUND_JOB_COST = Object.freeze({ cores: 0.5, ramGb: 2 })
-/** Flat per-group reserve for a legacy total-only heavy census (unknown kind: the pre-turbo coding-worker residual). */
-export const HEAVY_PROC_BURST_CORES = JOB_PROFILES['coding-worker'].cores * INFLIGHT_RESIDUAL
-/** Headless nodes at or above this headroom are preferred over interactive nodes (desktop protection). */
-export const HEADLESS_FIRST_MIN_RATIO = 0.3
-/** At or above this headroom a node is healthy: a job that does not fit is a sizing shortfall, not saturation. */
-export const HEALTHY_HEADROOM_RATIO = HEADLESS_FIRST_MIN_RATIO
-/** Candidates whose effectiveFreeRatio is within this of the best are tie-broken (slots, then LRP). */
-export const NEAR_TIE_RATIO = 0.05
-/**
- * A fresh lease's predicted CPU decays linearly from 100% to 0% over this window (load1 absorbs it). One window with
- * the untracked heavy-census ramp (HEAVY_RAMP_MS), so tracked and untracked launches leave the load1 lag together.
- */
-export const LAUNCH_CPU_DECAY_MS = HEAVY_RAMP_MS
-/**
- * Merged-tree / worker gates, the pre-enqueue merged-tree check, and KVM certs: admitted on headless nodes down to
- * HEADLESS_GATE_FLOOR and never paused by gate demand (a finished branch's check must not queue behind merge-gate).
- */
-export const GATE_JOB_KINDS = Object.freeze([
-  'merge-gate',
-  'worker-gate',
-  'pre-enqueue-check',
-  'kvm-cert',
-])
-/**
- * Headless gate admission floor: actual headroom ratio and free cores (CPU is elastic: the need is min(profile, floor)),
- * plus a free-RAM minimum (RAM is not elastic: the need is max(profile, floor), so a 16 GiB KVM cert still needs 16).
- */
-export const HEADLESS_GATE_FLOOR = Object.freeze({ ratio: 0.15, cores: 4, ramGb: 8 })
-/**
- * Sharded merge gate (remote-sharded-gate.mts) per-node floor: >= 5% effective headroom after the merge-gate
- * profile lands. Shards run in `kovo-gates.slice` (CPUWeight 400, worker-memcap SLICE_CAPS), which outweighs the
- * coding-worker slice 4:1, so worker load no longer starves a shard; the floor only orders the picks (nodes passing
- * it first, at their probed weight); `selectShardFloorNode` then adds every other eligible node, weighted at this floor.
- */
-export const SHARD_GATE_MIN_HEADROOM = 0.05
-/** A static check on a `gateDisabled` node that runs a warm-farm scan: the check would skew the scan's timings. */
-const SCAN_RUNNING_REASON = 'scan_running'
-/**
- * Admission refusals that clear on their own (an SSH probe miss, disk freed by GC, active containers exiting):
- * the refused node may take the job on a later probe. Every other refusal (missing capability, `headless_only`)
- * is permanent for this job. The ONE classifier behind `selectNodeForProfile`'s `nodes_unavailable` wait.
- */
-export const TRANSIENT_REFUSAL_REASONS = Object.freeze([
-  'offline',
-  'disk_low',
-  'containers_saturated',
-  'gates_saturated',
-  GATE_CORES_RESERVED_REASON,
-  SCAN_RUNNING_REASON,
-])
-/**
- * Transient capacity waits: callers wait / apply their progress floor instead of failing the job.
- * `nodes_unavailable` (no node scores, but at least one was refused only transiently) carries no `bestNode`,
- * so no progress floor or lightweight force can circumvent the refusal; callers just re-probe.
- */
-/**
- * Gate-first admission pause (pool-gate-demand.mts): a fresh merge-gate demand in the lease ledger holds every
- * non-gate, non-lightweight job. Like `nodes_unavailable` it carries no `bestNode`, so nothing circumvents it.
- */
-export const CAPACITY_WAIT_REASONS = Object.freeze([
-  'pool_saturated',
-  'insufficient_cores',
-  'insufficient_ram',
-  'nodes_unavailable',
-  'gates_saturated',
-  GATE_CORES_RESERVED_REASON,
-  GATE_PRIORITY_REASON,
-])
-/**
- * The eligible nodes of a `nodes_unavailable` wait in which every one is `offline` (permanently refused nodes are not
- * eligible), else null: up-but-busy or capacity waits clear on their own (run-batch POOL_NODES_OFFLINE deadline).
- */
-export function offlineEligibleNodes(decision) {
-  if (decision?.reason !== 'nodes_unavailable') return null
-  const eligible = (decision.rejected ?? []).filter(r =>
-    TRANSIENT_REFUSAL_REASONS.includes(r.reason),
-  )
-  return eligible.length > 0 && eligible.every(r => r.reason === 'offline')
-    ? eligible.map(r => r.node)
-    : null
-}
 
 const KB_PER_GB = 1024 * 1024
 const clamp01 = v => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
@@ -328,89 +275,8 @@ export function computeHeadroom(node, inflight = {}) {
   }
 }
 
-/** Weight of an in-flight job's predicted cost at `ageMs` (full, then fading to INFLIGHT_RESIDUAL). */
-export function inflightWeight(
-  ageMs,
-  { rampMs = INFLIGHT_RAMP_MS, residual = INFLIGHT_RESIDUAL } = {},
-) {
-  if (!(ageMs > 0)) return 1
-  return Math.max(residual, 1 - (ageMs / rampMs) * (1 - residual))
-}
-
-/** Weight of a lease's predicted CPU at `ageMs`: 1 at placement, linearly 0 at `decayMs` (no load1 double count). */
-export function launchCpuWeight(ageMs, decayMs = LAUNCH_CPU_DECAY_MS) {
-  if (!(ageMs > 0)) return 1
-  return Math.max(0, 1 - ageMs / decayMs)
-}
-
-/**
- * The placement cost model of one job profile (`kind` = its JOB_PROFILES name, when known): I/O-bound billing for
- * `requiresClaude` kinds and the headless gate floor for GATE_JOB_KINDS. Every placement path resolves profiles
- * through this (pool-scheduler `resolveProfile`), so fit checks and recorded leases agree.
- */
-export function billedProfile(prof, kind) {
-  const io = prof.requiresClaude
-    ? {
-        cores: Math.min(prof.cores, IO_BOUND_JOB_COST.cores),
-        ramGb: Math.min(prof.ramGb, IO_BOUND_JOB_COST.ramGb),
-        billing: 'io-bound',
-      }
-    : {}
-  const gateJob = GATE_JOB_KINDS.includes(kind)
-  const gate = gateJob ? { headlessFloor: HEADLESS_GATE_FLOOR, gateJob } : {}
-  return Object.freeze({ ...prof, ...io, ...gate, workloadClass: workloadClassOf(kind, gateJob) })
-}
-
 /** The billed merge-gate profile: gate-demand eligibility, the shard floor pick, and the static-check reservation. */
 const MERGE_GATE_PROFILE = billedProfile(JOB_PROFILES['merge-gate'], 'merge-gate')
-
-/** Billed { cores, ramGb } of one recorded lease (pre-turbo Claude leases recorded the full profile cost). */
-function leaseCost(lease) {
-  const prof = JOB_PROFILES[lease.jobKind]
-  const cost = { cores: Number(lease.cores) || 0, ramGb: Number(lease.ramGb) || 0 }
-  if (!prof?.requiresClaude) return cost
-  return {
-    cores: Math.min(cost.cores, IO_BOUND_JOB_COST.cores),
-    ramGb: Math.min(cost.ramGb, IO_BOUND_JOB_COST.ramGb),
-  }
-}
-
-/**
- * Fold live pool-leases into `inflightByNode` ({ [node]: { cores, ramGb, jobs, gates, leasedCores, gateCoresLeased,
- * gateCoresLaunch } }) with the turbo model: CPU decays to 0 over LAUNCH_CPU_DECAY_MS (`leasedCores`: the undecayed
- * non-merge-gate sum, computeHeadroom's pool-lease-cpu-floor), RAM follows `inflightWeight`,
- * Claude leases are billed I/O-bound. `gates` counts the node's live GATE_JOB_KINDS leases (informational for
- * leasesToInflight callers; no admission cap). `gateCoresLeased` / `gateCoresLaunch`: the live merge-gate leases'
- * undecayed cores and their decayed share inside `cores` (pool-gate-core-reserve `foldGateCoreLease`, their only
- * owner: never also in `leasedCores`, so `withoutGateCoreFold` releases them whole). `cpuFloorJobs`: live leases of
- * `cpuFloor` kinds (pool-cpu-floor spreads its picks by it).
- */
-export function leaseInflight(leases, now = Date.now()) {
-  const out = {}
-  for (const l of leases ?? []) {
-    if (!l?.node) continue
-    const age = l.startedAt ? now - Number(l.startedAt) : 0
-    const cost = leaseCost(l)
-    const acc = (out[l.node] ??= {
-      cores: 0,
-      ramGb: 0,
-      jobs: 0,
-      gates: 0,
-      leasedCores: 0,
-      gateCoresLeased: 0,
-      gateCoresLaunch: 0,
-      cpuFloorJobs: 0,
-    })
-    const launch = launchCpuWeight(age)
-    acc.cores += cost.cores * launch
-    foldGateCoreLease(acc, l.jobKind, cost.cores, launch)
-    acc.ramGb += cost.ramGb * inflightWeight(age)
-    acc.jobs++
-    if (GATE_JOB_KINDS.includes(l.jobKind)) acc.gates++
-    if (JOB_PROFILES[l.jobKind]?.cpuFloor) acc.cpuFloorJobs++
-  }
-  return out
-}
 
 // ---------------------------------------------------------------------------------------------
 // Admission + selection
@@ -533,38 +399,6 @@ export function selectShardFloorNode(
 /** One node's non-yielding load verdict for one billed merge-gate shard (the floor pick's guard). */
 export function shardForeignLoadCheck(node) {
   return foreignLoadCheck(node, dualHorizonCpuLoad(node), MERGE_GATE_PROFILE.cores)
-}
-
-/**
- * Straggler floor guard thresholds (SCHEDULER-SURGICAL-FIXES: a): operator-specified tunables, not truncations. While a
- * sharded gate holds >= SHARD_FLOOR_SKIP_MIN_HELD_SHARDS clean shards, a floor candidate running
- * >= SHARD_FLOOR_SKIP_CONTAINERS active ephemeral containers or at CPU PSI `some avg10` >= SHARD_FLOOR_SKIP_CPU_PSI_PCT
- * would be the gate's straggler shard: it is skipped (the held shards' tail queue absorbs its work).
- */
-// kovo-cap: physical:SHARD_FLOOR_STRAGGLER_CONTAINERS (SCHEDULER-SURGICAL-FIXES)
-const SHARD_FLOOR_SKIP_CONTAINERS = 12
-// kovo-cap: physical:SHARD_FLOOR_STRAGGLER_CPU_PSI (SCHEDULER-SURGICAL-FIXES)
-const SHARD_FLOOR_SKIP_CPU_PSI_PCT = 25
-// kovo-cap: physical:SHARD_FLOOR_STRAGGLER_MIN_HELD (SCHEDULER-SURGICAL-FIXES; >= SHARD_MIN_NODES = 2)
-const SHARD_FLOOR_SKIP_MIN_HELD_SHARDS = 3
-
-/**
- * Straggler verdict of one probed node: `skip` when a KNOWN reading crosses a threshold, `unknown` when neither
- * crosses and at least one reading is missing (never skipped, but reported so the caller logs it), else `clean`.
- * Containers: active ephemeral containers (`activeContainers` when the probe lacks the split, as `dockerAdmission`).
- */
-export function shardFloorStragglerCheck(node) {
-  const raw = Number.isFinite(node?.activeEphemeralContainers)
-    ? node.activeEphemeralContainers
-    : node?.activeContainers
-  const containers = Number.isFinite(raw) ? raw : null
-  const psi = node?.pressure?.cpu?.avg10
-  const cpuPsi = Number.isFinite(psi) ? psi : null
-  const hot =
-    (containers !== null && containers >= SHARD_FLOOR_SKIP_CONTAINERS) ||
-    (cpuPsi !== null && cpuPsi >= SHARD_FLOOR_SKIP_CPU_PSI_PCT)
-  const verdict = hot ? 'skip' : containers === null || cpuPsi === null ? 'unknown' : 'clean'
-  return { node: node?.name, containers, cpuPsi, verdict }
 }
 
 /**

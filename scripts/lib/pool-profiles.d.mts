@@ -18,6 +18,7 @@ export interface JobProfile {
   readonly ramGb: number
   readonly requiresClaude: boolean
   readonly yieldsGateNodes: boolean
+  readonly cpuFloor?: boolean
   readonly workloadClass?: WorkloadClass
 }
 /** A profile with the placement cost model applied (pool-headroom `billedProfile`). */
