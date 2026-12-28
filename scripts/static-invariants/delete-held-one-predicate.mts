@@ -2,22 +2,24 @@
  * R3-05 (`c60-6dbc86ae99`, `c60-457e81e305`, `c60-df78002554`): every kernel delete-effect credit routes through the ONE
  * shared delete-held predicate (`src/server/kernel/support/delete-held.ts`), so a single transient owner `404` never
  * credits a delete a later sealed owner read contradicts. Each delete path:
- *   - value-imports `deleteHeld` (or its fact-graph transcript entry `transcriptDeleteHeld`) from that module and calls
- *     it;
+ *   - value-imports `deleteHeld` (or one of its entries: `transcriptDeleteHeld` over a fact transcript,
+ *     `protocolStateDeleteHeld` over protocol-state arms) from that module and calls it;
  *   - holds no ad-hoc `404` / `410` status literal: gone-ness is judged by the typed outcome fold or the shared
  *     predicate, never a hand-rolled status compare beside it.
- * The predicate module exports `deleteHeld`, and `transcriptDeleteHeld` calls it (one judge, never two copies).
+ * The predicate module exports `deleteHeld`, and each entry calls it (one judge, never two copies).
  */
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 
 const PREDICATE = 'src/server/kernel/support/delete-held.ts'
-const ENTRIES: ReadonlySet<string> = new Set(['deleteHeld', 'transcriptDeleteHeld'])
+const DELEGATES = ['transcriptDeleteHeld', 'protocolStateDeleteHeld'] as const
+const ENTRIES: ReadonlySet<string> = new Set(['deleteHeld', ...DELEGATES])
 /** The kernel delete-effect credit sites (a vanished one fails closed: `ctx.read` throws). */
 const DELETE_PATHS = [
   'src/server/kernel/causal/anon-mutation-entitlement.ts',
   'src/server/kernel/oracles/same-tenant-refused-then-done.ts',
+  'src/server/kernel/oracles/protocol-state.ts',
 ] as const
 /** RFC 9110 not-found / gone statuses: only the shared predicate (or the typed fold) reads them. */
 const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410])
@@ -54,7 +56,7 @@ function scan(sf: ts.SourceFile): { calls: Set<string>; statuses: string[] } {
   return { calls, statuses }
 }
 
-/** The predicate module exports `deleteHeld` and its transcript entry delegates to it. */
+/** The predicate module exports `deleteHeld` and each of its entries delegates to it. */
 function predicateMisses(ctx: RepoInvariantContext): string[] {
   if (!ctx.exists(PREDICATE)) return [`${PREDICATE} is missing: the one delete-held predicate`]
   const sf = ctx.sourceFile(PREDICATE)
@@ -66,20 +68,22 @@ function predicateMisses(ctx: RepoInvariantContext): string[] {
         (s.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false),
     )
   if (!exported('deleteHeld')) return [`${PREDICATE} must export function deleteHeld`]
-  const entry = exported('transcriptDeleteHeld')
-  if (entry === undefined) return []
-  let delegates = false
-  const visit = (n: ts.Node): void => {
-    if (
-      ts.isCallExpression(n) &&
-      ts.isIdentifier(n.expression) &&
-      n.expression.text === 'deleteHeld'
-    )
-      delegates = true
-    ts.forEachChild(n, visit)
-  }
-  visit(entry)
-  return delegates ? [] : [`${PREDICATE}: transcriptDeleteHeld must delegate to deleteHeld`]
+  return DELEGATES.flatMap(name => {
+    const entry = exported(name)
+    if (entry === undefined) return []
+    let delegates = false
+    const visit = (n: ts.Node): void => {
+      if (
+        ts.isCallExpression(n) &&
+        ts.isIdentifier(n.expression) &&
+        n.expression.text === 'deleteHeld'
+      )
+        delegates = true
+      ts.forEachChild(n, visit)
+    }
+    visit(entry)
+    return delegates ? [] : [`${PREDICATE}: ${name} must delegate to deleteHeld`]
+  })
 }
 
 function check(ctx: RepoInvariantContext): string[] {
@@ -102,13 +106,15 @@ function check(ctx: RepoInvariantContext): string[] {
 
 const PREDICATE_SRC =
   'export function deleteHeld(w, t, o) { return true }\n' +
-  'export function transcriptDeleteHeld(xs, r) { return deleteHeld(xs, r, r) }\n'
+  'export function transcriptDeleteHeld(xs, r) { return deleteHeld(xs, r, r) }\n' +
+  'export function protocolStateDeleteHeld(c) { return deleteHeld(c) }\n'
 const routed = (spec: string, call: string): string =>
   `import { ${call} } from '${spec}'\nexport const judge = (p, a) => ${call}(p, a, a)\n`
 const CLEAN: Record<string, string> = {
   [PREDICATE]: PREDICATE_SRC,
   [DELETE_PATHS[0]]: routed('../support/delete-held.ts', 'deleteHeld'),
   [DELETE_PATHS[1]]: routed('../support/delete-held.ts', 'transcriptDeleteHeld'),
+  [DELETE_PATHS[2]]: routed('../support/delete-held.ts', 'protocolStateDeleteHeld'),
 }
 
 export const invariant: RepoInvariant = {
