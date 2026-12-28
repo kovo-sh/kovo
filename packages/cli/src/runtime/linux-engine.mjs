@@ -187,6 +187,50 @@ export async function useSystemd(ctx, ident, kept) {
   return false
 }
 
+/** The folders of the unit and its link, the innermost first. @param {RuntimeCtx} ctx */
+function unitFolders(ctx) {
+  const wants = dirname(linuxPaths(ctx.homedir).unitLink)
+  const user = dirname(wants)
+  return [wants, user, dirname(user), dirname(dirname(user))]
+}
+
+/** Make the folders of the unit, and note which ones were not there: an uninstall removes only those. @param {RuntimeCtx} ctx */
+async function makeUnitFolders(ctx) {
+  const folders = unitFolders(ctx)
+  const first = await ctx.fs.mkdir(folders[0], { recursive: true })
+  if (first === undefined) return
+  const p = linuxPaths(ctx.homedir)
+  const before = (await readOrNull(ctx, p.unitFoldersMade))?.split('\n') ?? []
+  const made = folders.filter(folder => folder === first || folder.startsWith(`${first}/`) || before.includes(folder))
+  await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
+  await ctx.fs.writeFile(p.unitFoldersMade, `${made.join('\n')}\n`)
+}
+
+/**
+ * Remove the folders Kovo made for its unit, as far as they are empty (uninstall). One with something else in it stays, and so
+ * does the note, for a later uninstall.
+ * @param {RuntimeCtx} ctx @returns {Promise<string[]>} the removed folders
+ */
+export async function removeUnitFolders(ctx) {
+  const { unitFoldersMade } = linuxPaths(ctx.homedir)
+  const made = (await readOrNull(ctx, unitFoldersMade))?.split('\n')
+  if (made === undefined) return []
+  const removed = []
+  for (const folder of unitFolders(ctx).filter(name => made.includes(name))) {
+    try {
+      await ctx.fs.rmdir(folder)
+      removed.push(folder)
+    } catch (error) {
+      // `systemctl disable` removes the folder of the link itself.
+      if (error?.code === 'ENOENT') continue
+      if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') ctx.log(`linux runtime: could not remove ${folder}: ${error?.message ?? error}`)
+      return removed
+    }
+  }
+  await ctx.fs.rm(unitFoldersMade, { recursive: true, force: true })
+  return removed
+}
+
 /** Write the unit of this launch and make the user manager read it. */
 async function writeUnit(ctx, launch) {
   const p = linuxPaths(ctx.homedir)
@@ -247,7 +291,7 @@ export async function startEngine(ctx, ident) {
   const systemd = await useSystemd(ctx, ident, 'engine')
   const launch = await dockerdLaunch(ctx, ident)
   if (systemd) {
-    await ctx.fs.mkdir(join(ctx.homedir, '.config', 'systemd', 'user'), { recursive: true })
+    await makeUnitFolders(ctx)
     await writeUnit(ctx, launch)
     const start = await run(ctx, 'systemctl', ['--user', 'enable', '--now', SERVICE_NAME])
     if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }

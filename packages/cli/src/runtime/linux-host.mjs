@@ -66,6 +66,8 @@ export function linuxPaths(home, env) {
     /** The user Kovo asked an admin to add to the kvm group. */
     kvmGroupAsked: join(run, 'kvm-group-asked'),
     lingerMarker: join(run, 'linger-enabled-by-kovo'),
+    /** The folders for {@link unit} and {@link unitLink} that Kovo made, one per line. */
+    unitFoldersMade: join(run, 'systemd-folders-by-kovo'),
     /** Inside WSL 2 (`wsl-guest.mjs`): the keeper's script, the mark of `kovo down`, and what setup last said about it. */
     wslKeeper: join(run, 'wsl-keeper.sh'),
     wslKeeperOff: join(run, 'wsl-keeper.off'),
@@ -182,7 +184,7 @@ async function hasPasswordDialog(ctx) {
 export async function rootRunner(ctx) {
   if (await hasPasswordDialog(ctx)) {
     return {
-      how: "with one password dialog, which asks for an administrator's password and then makes only the listed system changes",
+      how: "with one password dialog, which asks for an administrator's password and then makes only the listed system changes; type it in a terminal",
       command: line => `pkexec ${line}`,
     }
   }

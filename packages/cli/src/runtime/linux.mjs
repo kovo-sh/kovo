@@ -13,7 +13,7 @@ import {
 } from './linux-clients.mjs'
 import {
   endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
-  restartEngine, startEngine, waitForEngine,
+  removeUnitFolders, restartEngine, startEngine, waitForEngine,
 } from './linux-engine.mjs'
 import { keptDataFolders, refusesData, removeDataCommand, setDataAside } from './linux-engine-data.mjs'
 import {
@@ -51,6 +51,7 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   chmod(path: string, mode: number): Promise<void>,
  *   open(path: string, flags: string): Promise<{ close(): Promise<void> }>,
  *   stat(path: string): Promise<{ ctimeMs: number }>,
+ *   rmdir(path: string): Promise<void>,
  * }} RuntimeFs
  * @typedef {{
  *   exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>,
@@ -607,6 +608,7 @@ async function endEngine(ctx, removed) {
   }
   // `disable` needs the user manager, and an older Kovo deleted the unit without it: then the link is still there.
   await ctx.fs.rm(p.unitLink, { recursive: true, force: true })
+  removed.push(...(await removeUnitFolders(ctx)))
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   if (pid && /^\d+$/.test(pid)) {
     if (await isOurPid(ctx, pid)) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))
