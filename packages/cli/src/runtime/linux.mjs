@@ -11,10 +11,10 @@ import {
   BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, installBuildx, managedDocker, PINS,
 } from './linux-clients.mjs'
 import {
-  engineEnv, engineLogTail, engineProcess, engineStop, isOurPid, restartEngine, startEngine, waitForEngine,
+  engineEnv, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid, restartEngine, startEngine, waitForEngine,
 } from './linux-engine.mjs'
 import {
-  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, run, runtimeDir, SERVICE_NAME,
+  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
 } from './linux-host.mjs'
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import {
@@ -41,6 +41,7 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   writeFile(path: string, data: string | Uint8Array, opts?: { mode?: number }): Promise<void>,
  *   mkdir(path: string, opts: { recursive: true, mode?: number }): Promise<unknown>,
  *   rm(path: string, opts: { recursive: true, force: true }): Promise<void>,
+ *   rename(from: string, to: string): Promise<void>,
  *   access(path: string): Promise<void>,
  *   chmod(path: string, mode: number): Promise<void>,
  *   open(path: string, flags: string): Promise<{ close(): Promise<void> }>,
@@ -78,11 +79,16 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   to run `command` and which password it asks for.
  * @typedef {{ kind: 'none' } | { kind: 'added', user: string, remove: string }} KvmGroupChange `added`: an admin put `user` in
  *   the kvm group because Kovo asked; `remove` is the optional undo, like {@link KeptPackage}'s
- * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp, kvmGroup: KvmGroupChange }} CleanupResult
+ * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp, kvmGroup: KvmGroupChange }
+ *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} CleanupResult `blocked`: the engine's programs are
+ *   still there, and the command in `remediation` goes on from here
+ * @typedef {RuntimeCtx & { notice(event: { kind: 'progress', label: string, step: number, total: number }): void }} CleanupCtx
  */
 
 /** systemd waits for dockerd to exit; an engine that runs no container exits within seconds. */
 const ENGINE_STOP_TIMEOUT_MS = 60_000
+/** How often a long removal says that it is still at work. */
+const REMOVAL_NOTICE_MS = 15_000
 const USERNS_DENIED = 'fork/exec /proc/self/exe: permission denied'
 
 /** Which docker CLI to drive: the system one unless it is a podman shim, else ours when installed. */
@@ -222,14 +228,16 @@ function missingPlan(found) {
  * Make the selected engine answer without installing anything: a stopped Kovo rootless dockerd (e.g. after a reboot
  * on a host that denies lingering) is started on demand, idempotently (a live Kovo dockerd from the pidfile is only
  * waited for). Every stack command resolves its runtime through this, so any `kovo` command brings the engine back. A
- * running Kovo engine that cannot start containers for lack of the user bus is started again without that bus.
+ * running Kovo engine that cannot start containers for lack of the user bus is started again without that bus, and one with
+ * a symlink in its data path ({@link hasLinkedDataRoot}) is started again with the real path.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult | InstallResult>}
  */
 export async function ensureRunning(ctx) {
   const found = await probe(ctx)
   if (found.kind === 'ready') {
-    if (!(await lacksUserBus(ctx, found)) || !(await stopIdleEngine(ctx, found))) return found
+    const broken = (await lacksUserBus(ctx, found)) || (await hasLinkedDataRoot(ctx, found))
+    if (!broken || !(await stopIdleEngine(ctx, found))) return found
   } else if (found.kind !== 'stopped') return describe(ctx, found)
   const p = linuxPaths(ctx.homedir)
   const ident = await identity(ctx)
@@ -393,9 +401,9 @@ async function prepareEngine(ctx, pinTable) {
     const steps = [...chromium.steps, ...session.steps]
     if (steps.length > 0) return needsHuman(ctx, [...chromium.reasons, ...session.reasons], steps)
     if (found.kind === 'ready') {
-      if (!noBus) return found
+      if (!noBus && !(await hasLinkedDataRoot(ctx, found))) return found
       // Kovo knows no package for the bus: its own engine starts again without container limits ({@link withLimits} says so).
-      if (!(await stopIdleEngine(ctx, found))) return blocked(NO_USER_BUS, USER_BUS_HINT)
+      if (!(await stopIdleEngine(ctx, found))) return noBus ? blocked(NO_USER_BUS, USER_BUS_HINT) : found
     }
   }
   const p = linuxPaths(ctx.homedir)
@@ -471,10 +479,80 @@ async function engineDidNotStart(ctx, ident, mode) {
 }
 
 /**
- * Stop Kovo's dockerd and remove only what Kovo installed. Lingering is turned off again when Kovo turned it on.
+ * Stop Kovo's engine for good and wait until it has ended: its data cannot be deleted under a running engine.
+ * @param {RuntimeCtx} ctx @param {string[]} removed gets each path this removes
+ */
+async function endEngine(ctx, removed) {
+  const p = linuxPaths(ctx.homedir)
+  if (await exists(ctx, p.unit)) {
+    const limit = { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS }
+    const stop = await ctx.exec('systemctl', ['--user', 'disable', '--now', SERVICE_NAME], limit)
+    if (stop.code !== 0 && (await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])).code === 0) {
+      throw new Error(`the service ${SERVICE_NAME} is still running: ${stop.stderr.trim() || `systemctl exited ${stop.code}`}`)
+    }
+    await ctx.fs.rm(p.unit, { recursive: true, force: true })
+    await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
+    removed.push(p.unit)
+  }
+  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
+  if (pid && /^\d+$/.test(pid)) {
+    if (await isOurPid(ctx, pid)) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))
+    await ctx.fs.rm(p.pidfile, { recursive: true, force: true })
+    await ctx.fs.rm(p.engineDir, { recursive: true, force: true })
+    removed.push(p.pidfile)
+  }
+}
+
+/**
+ * Delete the engine's data. Its image layers belong to subordinate uids, so rootlesskit deletes them inside the user
+ * namespace. Lab data can be many gigabytes: there is no time limit, and `ctx.notice` says that it goes on. The data is
+ * moved aside first, so an engine that starts after a removal that was cut off starts empty, never on half of its data.
+ * @param {CleanupCtx} ctx
+ */
+async function removeEngineData(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  if (await exists(ctx, p.dataRoot)) {
+    await ctx.fs.mkdir(p.removedData, { recursive: true, mode: 0o700 })
+    await ctx.fs.rename(p.dataRoot, join(p.removedData, String(Date.now())))
+  }
+  if (!(await exists(ctx, p.removedData))) return
+  const started = Date.now()
+  const say = () => {
+    const seconds = Math.round((Date.now() - started) / 1_000)
+    const label = `deleting the data of Kovo's sandbox (${seconds === 0 ? 'this can take several minutes' : `${seconds} s so far`})`
+    ctx.notice({ kind: 'progress', label, step: 1, total: 1 })
+  }
+  say()
+  const timer = setInterval(say, REMOVAL_NOTICE_MS)
+  try {
+    if (await exists(ctx, p.rootlesskit)) {
+      const rm = await ctx.exec(p.rootlesskit, ['rm', '-rf', p.removedData], { env: ctx.env })
+      if (rm.code !== 0) throw new Error(`could not delete ${p.removedData}: ${rm.stderr.trim() || `rootlesskit exited ${rm.code}`}`)
+    } else {
+      await removeWithoutRootlesskit(ctx, p.removedData)
+    }
+  } finally {
+    clearInterval(timer)
+  }
+}
+
+/** An uninstall by an older Kovo could delete rootlesskit and leave the data: only root can delete what is not the user's. */
+async function removeWithoutRootlesskit(ctx, path) {
+  try {
+    await ctx.fs.rm(path, { recursive: true, force: true })
+  } catch (error) {
+    const root = await rootRunner(ctx)
+    const command = root.command(`rm -rf ${shQuote(path)}`)
+    throw new Error(`could not delete ${path} (${error?.code ?? error}). Run \`${command}\` (${root.how}), then uninstall again`)
+  }
+}
+
+/**
+ * Stop Kovo's dockerd and remove only what Kovo installed, its programs last: when the engine or its data cannot be removed,
+ * they stay for the next try. Lingering is turned off again when Kovo turned it on.
  * With `purge`, root-owned leftovers (AppArmor profiles, sysctl drop-ins) go into `~/.kovo-uninstall-root.sh` for the
  * human, and packages Kovo's script installed and the kvm group change are named as optional; Kovo never runs sudo itself.
- * @param {RuntimeCtx} ctx
+ * @param {CleanupCtx} ctx
  * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
  */
@@ -482,23 +560,15 @@ export async function cleanup(ctx, { purge }) {
   const p = linuxPaths(ctx.homedir)
   const removed = []
   const lingerUser = (await readOrNull(ctx, p.lingerMarker))?.trim()
-  if (await exists(ctx, p.unit)) {
-    await run(ctx, 'systemctl', ['--user', 'disable', '--now', SERVICE_NAME])
-    await ctx.fs.rm(p.unit, { recursive: true, force: true })
-    await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
-    removed.push(p.unit)
-  }
-  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
-  if (pid && /^\d+$/.test(pid)) {
-    if (await isOurPid(ctx, pid)) await run(ctx, 'kill', ['-TERM', pid])
-    await ctx.fs.rm(p.pidfile, { recursive: true, force: true })
-    await ctx.fs.rm(p.engineDir, { recursive: true, force: true })
-    removed.push(p.pidfile)
-  }
-  // Image layers are owned by subordinate uids: delete them from inside the user namespace first.
-  if ((await exists(ctx, p.dataRoot)) && (await exists(ctx, p.rootlesskit))) {
-    const rm = await run(ctx, p.rootlesskit, ['rm', '-rf', p.dataRoot])
-    if (rm.code !== 0) ctx.log(`linux runtime: rootlesskit rm of ${p.dataRoot} failed: ${rm.stderr.trim()}`)
+  try {
+    await endEngine(ctx, removed)
+    await removeEngineData(ctx)
+  } catch (error) {
+    return {
+      kind: 'blocked',
+      reason: `Kovo could not remove its sandbox: ${error?.message ?? error}`,
+      remediation: [{ title: 'Retry the uninstall', command: purge ? 'kovo uninstall --purge --json' : 'kovo uninstall --json' }],
+    }
   }
   if (await exists(ctx, p.root)) {
     await ctx.fs.rm(p.root, { recursive: true, force: true })

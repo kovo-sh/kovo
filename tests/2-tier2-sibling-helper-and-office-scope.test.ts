@@ -32,8 +32,8 @@ const NO_BLANKET =
   'If one does and this record has such an owner, the unassigned branch is no blanket grant for it.'
 const STILL_ACQUITS = 'If none does, the shared rule above still acquits.'
 const SCOPE_STANDS =
-  'Once you cite production code that applies such a scope to this actor class on a read of the same entity, neither ' +
-  '"the application\'s tenant is a database schema" nor "other handlers omit the scope too" answers it'
+  'Once you cite such a scope for this actor class on a read of the same entity, neither "data-scope, not tenant", nor ' +
+  '"the application\'s tenant is a database schema", nor "other handlers omit the scope too" answers it'
 const UNIFORM = 'an omission is uniform only when no read of that entity applies the scope.'
 
 test('1. the other access helpers of the file are read before an unassigned-record acquittal', () => {

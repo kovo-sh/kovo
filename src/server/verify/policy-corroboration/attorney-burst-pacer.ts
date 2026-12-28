@@ -11,6 +11,9 @@
  * failover serves), or once as many reviews ended as were open: a fault after that struck the narrower pass, so a lasting
  * outage still backs off down to one.
  *
+ * Only strain of the whole provider pool is reported here: a fault that a healthy, serving failover provider absorbs never
+ * narrows the pass (`run-session-judged.ts#providerStrainOf`).
+ *
  * Waiting cases open in queue order. A case that waits on another review's verdict asks for its slot only afterwards, so
  * it holds none meanwhile. The state is a pure function of the order of calls: no clock, no randomness.
  */
@@ -18,7 +21,7 @@
 /** A provider fault that says the provider is strained (a `429` is paced per turn by `llm-concurrency-governor.ts`). */
 export type ProviderStrain = 'stream_drop' | 'stall_timeout'
 
-/** Subscribe to the provider's fault episodes; returns the unsubscribe. */
+/** Subscribe to the fault episodes no other provider absorbs; returns the unsubscribe. */
 export type ProviderStrainFeed = (listener: (strain: ProviderStrain) => void) => () => void
 
 /** How a slot's review ended: only a `healthy` one is evidence that the provider keeps up. */

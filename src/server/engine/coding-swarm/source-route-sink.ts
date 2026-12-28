@@ -23,6 +23,7 @@ import {
   operationPartsOf,
   parseCanonicalOperationKey,
   parseSourceOperationKey,
+  spelledParamNamesOf,
   spelledRestActionOf,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
@@ -76,7 +77,10 @@ type RouteRegistration =
 
 interface SourceRouteRow {
   readonly method: string
-  /** `/template[?dispatch][#protocol-op]` (a REST path keeps its literal `?command=` / `?action=`): handlers multiplexed on one URL are distinct rows. */
+  /**
+   * `/template[?dispatch][#protocol-op]`: handlers multiplexed on one URL are distinct rows. A REST path keeps its literal
+   * `?command=` / `?action=`, or the bare parameter its handler branches on (`?source_id`).
+   */
   readonly pathTemplate: string
   /** Repo-relative `path:line` of the handler. */
   readonly at: string
@@ -183,7 +187,7 @@ function methodListOf(cells: readonly string[]): { list: string; rest: readonly 
 
 /**
  * One `METHOD[,METHOD] /path [--at] file:line [guard note]` line, tab- or blank-separated, as one row per distinct method
- * (`string`: why the whole line is refused).
+ * and declared branch parameter (`string`: why the whole line is refused, e.g. a branch its anchored file never spells).
  */
 function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[] | string {
   const cells = raw.includes('\t') ? raw.split('\t') : raw.split(' ')
@@ -191,22 +195,36 @@ function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[]
   const [path = '', ...tail] = rest
   const [at = '', ...note] = tail[0] === '--at' ? tail.slice(1) : tail
   if (at === '') return ROUTE_ROW_FORM
-  const templates = new Map<string, string>()
+  const templates = new Map<string, readonly string[]>()
+  const branches = new Set<string>()
   for (const token of list.split(',')) {
     const method = canonicalMethod(token)
     if (!isHttpMethod(method)) return `'${token.trim()}' in '${list}' is not an HTTP method`
     const route = parseSourceOperationKey(`${method} ${path}`)
     if (route === null) return ROUTE_ROW_FORM
+    const template = splitLeadOperationKey(route).path
     const action = spelledRestActionOf(method, path)
-    templates.set(method, `${splitLeadOperationKey(route).path}${action}`)
+    const names = action === '' ? spelledParamNamesOf(path, 'source') : []
+    for (const name of names) branches.add(name)
+    templates.set(
+      method,
+      names.length === 0 ? [`${template}${action}`] : names.map(name => `${template}?${name}`),
+    )
   }
   const read = anchorPacketOf(load, at)
   if (read.kind === 'refused') return read.reason
+  const source = anchoredFileOf(load, read.packet)
+  if (source.kind === 'refused') return source.reason
+  for (const name of branches)
+    if (!source.lines.some(l => l.includes(name)))
+      return `${read.packet.path} never spells the query parameter '${name}': anchor the code that branches on it`
   const anchored = {
     at: `${read.packet.path}:${read.packet.line}`,
     note: redact(note.join(' ')),
   }
-  return [...templates].map(([method, pathTemplate]) => ({ method, pathTemplate, ...anchored }))
+  return [...templates].flatMap(([method, paths]) =>
+    paths.map(pathTemplate => ({ method, pathTemplate, ...anchored })),
+  )
 }
 
 /** Run-scoped (one per `SwarmRunLedger`, shared by every session). */

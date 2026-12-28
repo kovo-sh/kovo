@@ -11,6 +11,7 @@ import { toCanonicalOrigin, type CanonicalOrigin } from '../ports/floor-and-load
 import {
   concreteIdentityOf,
   OperationTemplateIndex,
+  sourceIdentityOf,
   templateIdentityOf,
   type OperationIdentity,
   type OperationIdentityResult,
@@ -142,7 +143,7 @@ export class RunSurfaceLedger {
 
   /** The anchored source file spells the words of this `source_attested` route. */
   recordSourceSpelling(route: OperationSpelling): SurfaceRecordResult {
-    const result = templateIdentityOf(route)
+    const result = sourceIdentityOf(route)
     if (result.kind === 'rejected') return this.reject(result.reason)
     this.entryOf(result.identity).spelledInSource = true
     return { kind: 'recorded', key: result.identity.key }
@@ -263,8 +264,9 @@ export class RunSurfaceLedger {
     switch (discovery.source) {
       case 'declared_spec':
       case 'served_spec':
-      case 'source_attested':
         return templateIdentityOf(discovery)
+      case 'source_attested':
+        return sourceIdentityOf(discovery)
       case 'wire_index':
         return this.identityOf(discovery)
       default:

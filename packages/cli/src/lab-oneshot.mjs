@@ -9,6 +9,7 @@
  * `sh.kovo.one-shot: "true"` instead: the boot never restarts it, and once the app answers it waits for the seed to
  * exit; exit 0 is done, anything else fails the boot with the seed's log tail.
  */
+import { posix } from 'node:path'
 import { TRUST_SERVICE } from './lab-egress.mjs'
 import { LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 
@@ -22,7 +23,7 @@ const COMPLETED = 'service_completed_successfully'
  * @typedef {{ kind: 'seeded', waitFor: string[] } | { kind: 'failed' }} OneShotOutcome `seeded`: every stopped
  *   service is a one-shot that exited 0; `waitFor` lists the long-running services still to wait for
  * @typedef {{ services?: Record<string, { depends_on?: Record<string, { condition?: string }>,
- *   labels?: Record<string, string> }> }} OneShotModel normalized compose model (`compose config --format json`)
+ *   labels?: Record<string, string>, tmpfs?: string[], volumes?: { type: string, target: string }[] }> }} OneShotModel normalized compose model (`compose config --format json`)
  * @typedef {{ kind: 'done' } | { kind: 'failed', service: string, hint: string }} LabelledOneShotsOutcome
  */
 
@@ -58,6 +59,37 @@ export const runsOneShots = (model, override) =>
 /** A one-shot that ran to completion. @param {ServiceState} state @param {Set<string>} oneShots */
 export const completedOneShot = (state, oneShots) =>
   oneShots.has(state.service) && state.state === 'exited' && state.exitCode === 0
+
+/** Folders that hold scratch files by convention (sockets, locks, caches): losing them loses no data a seed wrote. */
+const SCRATCH_DIRS = Object.freeze(['/tmp', '/var/tmp', '/run', '/var/run'])
+const isScratch = path => SCRATCH_DIRS.some(dir => path === dir || path.startsWith(`${dir}/`))
+
+/** Whether a service keeps a folder other than scratch in memory. @param {OneShotModel['services'][string]} service */
+function keepsDataInMemory(service) {
+  // A `tmpfs` entry is `<path>[:<options>]`.
+  const short = (service.tmpfs ?? []).map(entry => entry.split(':')[0])
+  const long = (service.volumes ?? []).filter(volume => volume.type === 'tmpfs').map(volume => volume.target)
+  return [...short, ...long].some(path => !isScratch(posix.normalize(path)))
+}
+
+/**
+ * The finished one-shots a restart must run again. A `tmpfs` is emptied when its container stops, so what a seed wrote
+ * there is gone although the seed reads as finished: left alone, the lab would come back healthy without users or data.
+ * Kovo cannot see which seed filled which folder, so all of them run again, as on every boot. A service that still runs
+ * kept its memory and asks for nothing. `kovo-trust` stays finished: it writes only to its own volume.
+ * @param {OneShotModel} model @param {ServiceState[]} states `compose ps --all` rows from before the restart
+ * @returns {string[]}
+ */
+export function oneShotsToRefill(model, states) {
+  const oneShots = oneShotServices(model)
+  const stopped = new Set(states.filter(s => s.state === 'exited' || s.state === 'dead').map(s => s.service))
+  const cleared = Object.entries(model.services ?? {}).some(
+    ([name, service]) => !oneShots.has(name) && stopped.has(name) && keepsDataInMemory(service),
+  )
+  if (!cleared) return []
+  const finished = states.filter(s => s.service !== TRUST_SERVICE && completedOneShot(s, oneShots)).map(s => s.service)
+  return [...new Set(finished)].filter(name => Object.hasOwn(model.services, name)).sort()
+}
 
 /**
  * After a failed `compose up --wait`: did it fail only because one-shots exited 0?

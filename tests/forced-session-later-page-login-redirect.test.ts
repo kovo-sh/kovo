@@ -103,6 +103,17 @@ describe('a redirect any anonymous caller gets says nothing of the session (@ker
     'a 307': { status: 307 },
   }))
     it(`TP: ${name} on both answers confirms`, () => assert.equal(both(over), 'confirmed'))
+  it('TP: another Date and request id on each answer confirms', () => {
+    const noisy = (n: number): Over =>
+      to('/login', { Date: `Sun, 27 Dec 2026 10:00:0${n} GMT`, 'X-Request-Id': `req-${n}` })
+    assert.equal(judge(owner(70, noisy(1)), anon(80, noisy(2))), 'confirmed')
+  })
+  it('FP: another value of a header both answers carry rejects, and so does a masked one', () => {
+    const viewer = (v: string): Over => to('/login', { 'x-viewer': v })
+    assert.equal(both(viewer('none')), 'confirmed')
+    assert.equal(judge(owner(70, viewer('alex')), anon(80, viewer('none'))), NOT_ENDED)
+    assert.equal(both(viewer('[redacted]')), NOT_ENDED)
+  })
   it('TP: an anonymous redirect elsewhere from before the probe does not hide a matching later one', () => {
     assert.equal(judge(anon(15, to('/welcome')), owner(70), anon(80)), 'confirmed')
   })
@@ -120,6 +131,7 @@ describe('a redirect that differs from the anonymous one shows the session alive
     'a refreshed session cookie': to('/login', cookies),
     'a cleared session cookie': to('/login', cleared),
     'a personalized body': { responseBody: '<p>Hi alex</p>' },
+    'a renewed credential in another header': to('/login', { 'x-renewed-token': 'tok-next' }),
   }))
     it(`FP: ${name} rejects, on either answer`, () => {
       assert.equal(judge(owner(70, over), anon(80)), NOT_ENDED)
@@ -245,6 +257,7 @@ async function prove(
   t: { readonly after: (fn: () => unknown) => void },
   effect: 'ends_session' | 'one_cache_miss',
   page: Page,
+  method: 'GET' | 'HEAD' = 'GET',
 ) {
   const live = new Set(Object.values(TOKENS))
   const newest = new Map<string, string>(Object.entries(TOKENS))
@@ -295,7 +308,7 @@ async function prove(
   const out = await rt.kernel.runProofScript({
     oracle: 'forced_session_invalidation',
     mode: 'isolated_generation_target',
-    script: ROUND,
+    script: ROUND.replaceAll("redirect: 'manual'", `method: '${method}', redirect: 'manual'`),
   })
   return { out, seen }
 }
@@ -307,11 +320,35 @@ describe('forced_session_invalidation over 127.0.0.1 with a later redirect of an
     assert.deepEqual(seen.slice(0, 2), ['signed dead', 'anonymous dead'])
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
+  it('TP: a revoked session redirected with another request id each time confirms', async t => {
+    let n = 0
+    const page: Page = res => redirect(res, ['Location', '/login'], ['X-Request-Id', `r-${++n}`])
+    const { out } = await prove(t, 'ends_session', page)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
   const PAD = 'p'.repeat(2100)
   const JSON_LINE = ['Content-Type', 'application/json'] as const
   for (const [name, page] of Object.entries<Page>({
     'another Location for the live session': (res, live) =>
       redirect(res, ['Location', live ? '/dashboard' : '/login']),
+    'a renewed credential in another header of the same redirect': (res, live) =>
+      redirect(
+        res,
+        ['Location', '/login'],
+        ...(live ? [['X-Renewed-Token', 'tok-next-5d2c8e1a'] as const] : []),
+      ),
+    'a renewed credential in another header of the same public page': (res, live) => {
+      res.writeHead(200, [...JSON_LINE, ...(live ? ['X-Renewed-Token', 'tok-next-5d2c8e1a'] : [])])
+      res.end('{"news":[{"id":"p1"}]}')
+    },
+    'another 2xx status of the same public page': (res, live) => {
+      res.writeHead(live ? 203 : 200, [...JSON_LINE])
+      res.end('{"news":[{"id":"p1"}]}')
+    },
+    'another row order of the same public page': (res, live) => {
+      res.writeHead(200, [...JSON_LINE])
+      res.end(JSON.stringify({ news: live ? ['p2', 'p1'] : ['p1', 'p2'] }))
+    },
     'a second raw Location line for the live session': (res, live) =>
       redirect(res, ['Location', '/login'], ...(live ? [['Location', '/dashboard'] as const] : [])),
     'a Location that differs past the header ceiling': (res, live) =>
@@ -333,4 +370,29 @@ describe('forced_session_invalidation over 127.0.0.1 with a later redirect of an
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, NOT_ENDED, JSON.stringify(out))
     })
+  const headPage =
+    (length: (live: boolean) => string): Page =>
+    (res, live) => {
+      res.writeHead(200, ['Content-Type', 'text/html', 'Content-Length', length(live)])
+      res.end()
+    }
+  it('FP: one transient 401, then a HEAD page of another Content-Length, rejects', async t => {
+    const page = headPage(live => (live ? '5321' : '812'))
+    const { out, seen } = await prove(t, 'one_cache_miss', page, 'HEAD')
+    assert.deepEqual(seen, ['signed live', 'anonymous dead'])
+    assert.equal(out.reasonCode, NOT_ENDED, JSON.stringify(out))
+  })
+  it('TP: a revoked session answered the same HEAD page as an anonymous caller confirms', async t => {
+    const page = headPage(live => (live ? '5321' : '812'))
+    const { out } = await prove(t, 'ends_session', page, 'HEAD')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+  it('FP: one transient 401, then a page that differs in one octet that is no UTF-8, rejects', async t => {
+    const page: Page = (res, live) => {
+      res.writeHead(200, ['Content-Type', 'text/plain; charset=iso-8859-1'])
+      res.end(Buffer.from([0x4a, live ? 0xe9 : 0xe8]))
+    }
+    const { out } = await prove(t, 'one_cache_miss', page)
+    assert.equal(out.reasonCode, NOT_ENDED, JSON.stringify(out))
+  })
 })

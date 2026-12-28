@@ -139,11 +139,13 @@ test('emptyRecord: a closed circuit with no history, never shared between provid
     kindStreak: null,
     latencySamples: [],
     failback: { demotion: null },
+    flapping: { faultsAtMs: [], untilMs: null },
   })
   const other = emptyRecord()
   assert.notEqual(rec.outcomes, other.outcomes)
   assert.notEqual(rec.latencySamples, other.latencySamples)
   assert.notEqual(rec.failback, other.failback)
+  assert.notEqual(rec.flapping, other.flapping)
 })
 
 test('failbackFaultKind: only transient provider-health faults open a demotion episode', () => {

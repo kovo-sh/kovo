@@ -34,6 +34,40 @@ export interface ProviderCircuitRecord {
   latencySamples: number[]
   /** Failback demotion state (`failback` policy only). */
   failback: FailbackDemotionState
+  /** Flapping state of the profile's streams (`failback` policy only). */
+  flapping: StreamFlappingState
+}
+
+/** Independent stream drops / stalls of one profile, and until when they keep sessions off it. */
+export interface StreamFlappingState {
+  /** The latest faults inside the rolling window, newest last (never more than the policy's threshold). */
+  faultsAtMs: readonly number[]
+  untilMs: number | null
+}
+
+/**
+ * Note ONE independent stream drop or stall (the router already deduplicated overlapping evidence). Successes in between
+ * do not reset the count: a provider that cuts every few streams still serves the others. `threshold` faults inside
+ * `windowMs` mark the profile as flapping for `cooldownMs`; a further fault that still meets the threshold restarts it.
+ */
+export function noteStreamFault(
+  state: StreamFlappingState,
+  policy: {
+    readonly windowMs: number
+    readonly threshold: number
+    readonly cooldownMs: number
+  },
+  now: number,
+): void {
+  const recent = state.faultsAtMs.filter(at => now - at <= policy.windowMs)
+  state.faultsAtMs = [...recent, now].slice(-policy.threshold)
+  if (state.faultsAtMs.length >= policy.threshold) state.untilMs = now + policy.cooldownMs
+}
+
+/** Whether the profile's streams are flapping at `now`; the cooldown's end makes it a normal candidate again. */
+export function isFlapping(rec: ProviderCircuitRecord | undefined, now: number): boolean {
+  const until = rec?.flapping.untilMs ?? null
+  return until !== null && now < until
 }
 
 export function emptyRecord(): ProviderCircuitRecord {
@@ -53,5 +87,6 @@ export function emptyRecord(): ProviderCircuitRecord {
     kindStreak: null,
     latencySamples: [],
     failback: createFailbackDemotionState(),
+    flapping: { faultsAtMs: [], untilMs: null },
   }
 }

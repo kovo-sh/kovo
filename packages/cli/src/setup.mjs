@@ -14,6 +14,7 @@ import {
   advance,
   applyOutcome,
   isPassed,
+  lastLabBoot,
   loadSetupState,
   modelKeyChoice,
   nextStep,
@@ -31,6 +32,7 @@ import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeFlag, scanWorkerOutcome, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
+import { recoverSandbox } from './setup-sandbox-gone.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
 import { settleSkippedSignIn } from './signin-failure.mjs'
@@ -79,6 +81,7 @@ import {
   reviveStack,
   setupLabBoot,
   startRevival,
+  stepJobStatus,
 } from './setup-jobs.mjs'
 import { CliError } from './util.mjs'
 import { explicitApp, pickApp, setupDeps } from './setup-deps.mjs'
@@ -243,7 +246,39 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const announce = step => show(step, true)
   // The window shows a lab failure but leaves it for the agent, which must read it before another boot starts.
   const reader = surface === 'resume_window' ? 'window' : 'agent'
-  const live = await reviveStack(local, home, state, deps, deadline, announce, reader)
+  /**
+   * Install the sandbox: a background job on Windows (UAC dialog, WSL install) and Linux (VM download and first boot), so
+   * no call blocks for minutes.
+   */
+  const installSandbox = async () => {
+    if (ctx.platform === 'win32' || ctx.platform === 'linux') return installRuntimeJob(local, home, deps, deadline, reader)
+    const result = await runtime.install()
+    if (result.kind === 'ready') local.stackRuntime = result
+    return { kind: 'finished', result }
+  }
+  let recovered = false
+  /** A start that found no sandbox, once per call: what setup does about it. Any other end of a start passes through. */
+  const recover = async started => {
+    if (started.kind !== 'issue' || started.result.kind !== 'missing' || recovered) return started
+    recovered = true
+    const say = note => {
+      ctx.err(`[kovo] ${note}`)
+      emit = withNote(emit, note)
+    }
+    return recoverSandbox(local, home, state, deps, installSandbox, say)
+  }
+  // An earlier call left the sandbox's programs being installed again: Kovo starts after that.
+  if (isPassed(state.steps.runtime) && stepJobStatus(home, state, 'runtime', ctx.now())?.kind === 'running') {
+    const job = await installSandbox()
+    if (job.kind === 'running') return emitRunning(emit, state, 'runtime', job.poll)
+    if (job.result.kind !== 'ready') return emitRuntimeIssue(emit, state, 'runtime', job.result)
+  }
+  let live = await recover(await reviveStack(local, home, state, deps, deadline, announce, reader))
+  if (live.kind === 'installing') return emitRunning(emit, state, 'runtime', live.poll)
+  if (live.kind === 'reopened') state = live.state
+  // With the sandbox back, or its steps open again, this goes on like any other call.
+  if (live.kind === 'reopened' || live.kind === 'repaired')
+    live = await reviveStack(local, home, state, deps, deadline, announce, reader)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   const lab = live.lab === 'proven' ? live : await reviveLab(local, home, state, deps, deadline, announce, reader)
@@ -288,14 +323,9 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         break
       }
       case 'runtime': {
-        // A background job on Windows (UAC dialog, WSL install) and Linux (VM download and first boot), so no call
-        // blocks for minutes.
-        const inJob = ctx.platform === 'win32' || ctx.platform === 'linux'
-        const job = inJob ? await installRuntimeJob(local, home, deps, deadline, reader) : null
-        if (job?.kind === 'running') return emitRunning(emit, state, step, job.poll)
-        const result = job ? job.result : await runtime.install()
-        outcome = runtimeOutcome(result)
-        if (!job && result.kind === 'ready') local.stackRuntime = result
+        const job = await installSandbox()
+        if (job.kind === 'running') return emitRunning(emit, state, step, job.poll)
+        outcome = runtimeOutcome(job.result)
         if (outcome.kind === 'done' && typeof outcome.details.notice === 'string') ctx.err(`[kovo] ${outcome.details.notice}`)
         if (outcome.kind === 'restart_required') {
           const bootId = await deps.bootId(ctx)
@@ -311,7 +341,11 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       }
       case 'start': {
         // Starting Kovo can take minutes: it runs in a background job and this call reports progress.
-        const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader))
+        const started = await recover(startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader)))
+        if (started.kind === 'installing') return emitRunning(emit, state, 'runtime', started.poll)
+        if (started.kind === 'reopened') state = started.state
+        // Nothing to record for this step: the loop goes on with the first open one.
+        if (started.kind === 'reopened' || started.kind === 'repaired') continue
         if (started.kind !== 'live') return emitStart(emit, state, step, started)
         outcome = completed({ url: localConnection(local, home).origin })
         break
@@ -349,7 +383,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         }
         const repo = state.app.path
         await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
-        const consent = liveLabBoot(home, repo, ctx.now()) ? { kind: 'boot' } : labBootConsent(state, repo)
+        const consent = liveLabBoot(home, repo, ctx.now()) ? { kind: 'boot' } : labBootConsent(lastLabBoot(state), repo)
         if (consent.kind === 'ask') {
           const fixes = [remediation('Boot the lab once its files are written', LAB_BOOT)]
           outcome = { kind: 'pending', status: 'ok', reason: consent.reason, fixes }

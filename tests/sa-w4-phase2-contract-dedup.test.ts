@@ -140,20 +140,20 @@ const post = (id: string, oracle: string | null): BoardLeadPost => ({
   ...{ id, area: 'src', route: null, origin: null, routePath: null, oracle, text: `claim ${id}` },
 })
 
-/** How the sealed review of each label settles, alone or beside anything else. */
+/** How the sealed review of each label settles, and its conversations: a cited `UNSETTLED` alone earns a second. */
 const SETTLED = [
-  [VIOLATED, 'judged'],
-  [OPEN, 'abstain.label_intentionally_open'],
-  [UNSETTLED, 'abstain.label_insufficient_evidence'],
+  [VIOLATED, 'judged', ['sealed']],
+  [OPEN, 'abstain.label_intentionally_open', ['sealed']],
+  [UNSETTLED, 'abstain.label_insufficient_evidence', ['sealed', 'sealed']],
 ] as const
 
 test('a served-only sibling is never argued, whatever its class and whatever the live effect settled', async t => {
   for (const siblingClass of ['bola', 'intra_tenant_rbac', 'query_differential', 'csrf'])
-    for (const [label, key] of SETTLED)
+    for (const [label, key, argued] of SETTLED)
       assert.deepEqual(
         await siblingRun(t, label, siblingClass),
         {
-          argued: ['sealed'],
+          argued,
           outcomes: { [key]: 1, 'source_excluded.unwitnessed_source_only': 1 },
         },
         `${siblingClass} ${label}`,
@@ -168,9 +168,9 @@ test('board posts beside a live effect are excluded one by one, whichever comes 
     post('untagged', null),
   ]
   for (const board of [posts, posts.toReversed()])
-    for (const [label, key] of SETTLED)
+    for (const [label, key, argued] of SETTLED)
       assert.deepEqual(await siblingRun(t, label, 'bola', board), {
-        argued: ['sealed'],
+        argued,
         outcomes: { [key]: 1, 'source_excluded.unwitnessed_source_only': 5 },
       })
 })

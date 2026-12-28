@@ -21,7 +21,7 @@ import { assertNever } from '../../run-status.ts'
 import type { ProtocolCustodyRequest } from '../inline/non-authz-dispatch.ts'
 import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
 import { requestJsonOf } from './prove-csrf-token-carrier.ts'
-import { protocolArmWireOf } from './prove-exchange-views.ts'
+import { protocolArmWireOf, targetResponseHeadersOf } from './prove-exchange-views.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -263,7 +263,7 @@ export function protocolArmOf(
     credentialCarrier: carrier,
     // c60-96d53360f6 G1: broker-attached jar cookies ride the paired plane by attested value, never off it unseen.
     requestHeaders: wireJarCookiePlaneOf(ex.requestHeaders, fact),
-    responseHeaders: ex.responseHeaders,
+    responseHeaders: targetResponseHeadersOf(ex),
     responseBody: ex.responseBody,
     ...headerCutCustodyOf(ex, fact),
     ...protocolArmWireOf(state, ex),

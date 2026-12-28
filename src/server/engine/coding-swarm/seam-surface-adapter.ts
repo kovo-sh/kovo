@@ -88,6 +88,7 @@ import {
   unprovedOperationsOf,
   unprovedTallyOf,
   type CrossPersonaRow,
+  type PartlyJudgedRow,
   type RedirectOnlyRow,
   type RefusedCollectionRow,
   type SinglePersonaRow,
@@ -131,6 +132,7 @@ export interface SurfaceCoverage {
   readonly unproved_single_persona_2xx: readonly SinglePersonaRow[]
   readonly unproved_redirect_only: readonly RedirectOnlyRow[]
   readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
+  readonly partly_judged: readonly PartlyJudgedRow[]
   /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
   readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
   readonly get_only_paths: readonly GetOnlyPathRow[]
@@ -251,10 +253,7 @@ const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   path: hop.surfacePath,
 })
 
-/**
- * The concrete path a tapped hop proves live (`null`: not a `2xx`, answered by a lab fork, or a host-owned value was
- * scrubbed out of it, so the path is no longer sendable).
- */
+/** The concrete path a tapped hop proves live (`null`: not a `2xx`, a lab fork's, or a host value was scrubbed out of it). */
 function liveExemplarOf(hop: RouteHop): string | null {
   if (hop.status < 200 || hop.status >= 300 || hop.fork.kind !== 'canonical') return null
   return hop.wireRoute.split('/').includes(':id') ? null : hop.wireRoute
@@ -572,6 +571,7 @@ export class RunSurfaceAdapter {
       unproved_single_persona_2xx: unproved.singlePersona2xx,
       unproved_redirect_only: unproved.redirectOnly,
       unproved_delete_beside_collection_403: unproved.deleteBesideCollection403,
+      partly_judged: unproved.partlyJudged,
       unsent_mutating_ops: unsentMutating,
       get_only_paths: getOnlyPaths,
       unsent_allowed_methods: unsentAllowed,
@@ -633,8 +633,7 @@ export class RunSurfaceAdapter {
       this.openExchangeAnomalies(ex, identity, fold)
       const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
       this.sight(identity, by, hop)
-      // Every operation the round sent to, not only a new answer's: a proof, floor or direct-send hop may have drawn the
-      // same answers first (`recordHop`), and those opened nothing.
+      // Not only a new answer's operation: a hop of another lane may have drawn it first (`recordHop`) and opened nothing.
       touched.add(identity.key)
     }
     if (lines.length > 0) {

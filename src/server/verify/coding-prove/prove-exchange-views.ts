@@ -104,7 +104,7 @@ export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
  * The response headers the target sent: the recorded ones without the host's own id stamp. That stamp differs on every
  * hop, so a kernel that compares two replies would read it as target data that varies per request.
  */
-function targetResponseHeadersOf(
+export function targetResponseHeadersOf(
   ex: RecordedRoundExchange,
 ): RecordedRoundExchange['responseHeaders'] {
   const { [EXCHANGE_ID_HEADER]: stamp, ...sent } = ex.responseHeaders

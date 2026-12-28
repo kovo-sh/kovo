@@ -27,6 +27,7 @@ import {
   startTier2JudgedPass,
   type Tier2AttorneyBinder,
 } from '../../src/server/orchestration/run-session-judged.ts'
+import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import type {
   AttorneyInvocation,
   AttorneyPort,
@@ -123,7 +124,11 @@ export const board = (s: Scan, seq: number, route: string | null, text: string):
 
 interface Reply {
   readonly text: string
-  readonly calls: readonly { readonly name: string; readonly arguments: Record<string, unknown> }[]
+  readonly calls: readonly {
+    readonly name: string
+    /** A string goes on the wire verbatim, so it can be malformed JSON. */
+    readonly arguments: Record<string, unknown> | string
+  }[]
 }
 
 /** A loopback model that answers its n-th request with `replies[n]`; `bodies` are the requests as sent. */
@@ -174,10 +179,10 @@ export const backendOf = (shell: () => string) =>
       }),
   })
 
-/** The production binder on the loopback model. */
+/** The production binder on the loopback model; more than one profile is a failover pool in priority order. */
 export const liveBinder =
   (
-    profile: Awaited<ReturnType<typeof modelServer>>['profile'],
+    profile: ResolvedModelProfile | readonly ResolvedModelProfile[],
     shell: () => string = () => '',
   ): Tier2AttorneyBinder =>
   input =>
@@ -188,7 +193,7 @@ export const liveBinder =
         graph: {
           value: Object.create(input.session.graph, {
             backend: { value: backendOf(shell) },
-            profiles: { value: [profile] },
+            profiles: { value: [profile].flat() },
           }),
         },
       }),

@@ -90,7 +90,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD[,METHOD] /path file:line [guard]` row " +
       'per line, then `EOF`; one row alone: `kovo-board route METHOD[,METHOD] /path --at file:line`. Each method is ' +
-      'its own operation, and so is each literal `?command=<verb>` / `?action=<verb>` of a write: give it one row. The host checks each file:line against /repos; one bad row exits 2 and registers nothing. ' +
+      'its own operation, and so is each literal `?command=<verb>` / `?action=<verb>` of a write and each query ' +
+      'parameter the handler branches on, by bare name (`GET /items/new?source_id`, never page / sort / filter ones): ' +
+      'give it one row. The host checks each file:line against /repos; ' +
+      'one bad row exits 2 and registers nothing. ' +
       "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`",
     schema: '{workerId, method, pathTemplate, at, note}',
     oneLiner: `jq -r '[.method, .pathTemplate, .at] | @tsv' ${S(SOURCE_ROUTES_FILE)}`,
@@ -169,7 +172,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
       'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write has its own ' +
-      'row once source or a spec declares it. A source route stays as the source spells ' +
+      'row once source or a spec declares it, and so has a branch parameter (?source_id) once kovo-board route ' +
+      'names it. A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(unproved_source_routes and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
       'base path its served spec or its own redirect named, and only 404 or a redirect there as the source spells it). ' +
@@ -185,12 +189,15 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unproved_single_persona_2xx: [{op, origin, access, personas, otherPersonas}], ' +
       'unproved_redirect_only: [{op, origin, access, personas, locations}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], ' +
+      'partly_judged: [{op, origin, judged: [family], unproved: [family]}], ' +
       'anchoredDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
-      '(unproved: no prove of this run reached the kernel on it; otherPersonas: answered there, never 2xx; ' +
+      '(unproved_*: no access-control prove of this run reached the kernel on it; ' +
+      'partly_judged: the kernel judged some proof family there, and those in unproved are still open; ' +
+      'otherPersonas: answered there, never 2xx; ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
       'sibling2xxPersonas: not declared admin, answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +

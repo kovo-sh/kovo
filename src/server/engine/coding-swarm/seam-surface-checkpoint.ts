@@ -7,10 +7,7 @@
  * the whole checkpoint (`invalid`), so a resumed run starts from an empty ledger rather than a half-read one.
  */
 import { z } from 'zod'
-import {
-  templateIdentityOf,
-  type OperationIdentity,
-} from '../../core/coverage/operation-identity.ts'
+import { sourceIdentityOf, type OperationIdentity } from '../../core/coverage/operation-identity.ts'
 import {
   surfaceOutcomeOf,
   type ObservedMountFact,
@@ -190,7 +187,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
 /** The identity `origin` + `op` name; `null` unless they are already in canonical form. */
 function identityOf(origin: string, op: string): OperationIdentity | null {
   const at = op.indexOf(' ')
-  const out = templateIdentityOf({ origin, method: op.slice(0, at), path: op.slice(at + 1) })
+  const out = sourceIdentityOf({ origin, method: op.slice(0, at), path: op.slice(at + 1) })
   if (out.kind === 'rejected') return null
   const { identity } = out
   return identity.origin === origin && identity.operation.key === op ? identity : null

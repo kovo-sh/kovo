@@ -2,7 +2,9 @@
  * What a request line names beyond `METHOD /path`: the front-controller action its query dispatches on, and the verb a
  * method-override carrier turns a `POST` into. A script entry's pairs are read structurally. A REST path's query names an
  * action in two parameters only (`command`, `action`), and only for the surface ledger, which keeps such an action apart
- * once source or a spec declared it (`OperationTemplateIndex`). Persisted lead and board keys never carry it.
+ * once source or a spec declared it (`OperationTemplateIndex`). A handler may also branch on which parameter is present
+ * (`/items/new?source_id` against `?template_id`): source declares such a branch by the bare name, and only then does the
+ * surface ledger keep it apart. Persisted lead and board keys never carry either.
  */
 import { detectMethodOverride } from '../scope/policy-method-override.ts'
 import { canonicalMethod, isStateChangingMethod } from './method-semantics.ts'
@@ -51,6 +53,39 @@ export function restActionQueryOf(method: string, url: URL): string {
     url.searchParams.getAll(name).flatMap(v => (isDispatchPair(name, v) ? [`${name}=${v}`] : [])),
   )
   return pairs.length === 0 ? '' : `?${[...new Set(pairs)].sort().join('&')}`
+}
+
+/** Whether a parameter name may name a branch: URL-literal text that reads as no id, opaque token or credential. */
+const isBranchName = (name: string): boolean =>
+  name !== '' &&
+  encodeURIComponent(name) === name &&
+  normalizeRouteTemplate(`/${name}`) === `/${name}` &&
+  redact(name) === name
+
+const branchNamesOf = (url: URL, names: readonly string[]): string[] =>
+  isScriptEntry(url.pathname) ? [] : [...new Set(names.filter(isBranchName))].sort()
+
+/**
+ * The parameters a source route declares as its branch selectors: the bare names of a REST path's query (`?source_id`,
+ * no `=`), sorted. A parameter spelled with a value (`?page=2`) declares none.
+ */
+export const declaredBranchNamesOf = (url: URL): string[] =>
+  branchNamesOf(
+    url,
+    url.search
+      .slice(1)
+      .split('&')
+      .filter(pair => !pair.includes('=')),
+  )
+
+/** Every parameter name a request to a REST path sent, sorted, its values left out. */
+export const sentParamNamesOf = (url: URL): string[] =>
+  branchNamesOf(url, [...url.searchParams.keys()])
+
+/** The query the surface ledger reads a sent request by: its REST action (`?command=x` or `''`) and parameter names. */
+export function surfaceQueryOf(action: string, names: readonly string[]): string {
+  const query = [action.slice(1), ...names].filter(Boolean).join('&')
+  return query === '' ? '' : `?${query}`
 }
 
 /** The request facts a method-override carrier rides in. */

@@ -172,7 +172,8 @@ export const TIER2_CITED_BLOB_MAX_BYTES = 8 * 1024 * 1024
  * transient fault episode demotes the profile behind its healthy siblings for `floorMs * 2^(n-1)` (capped at `ceilingMs`), so turns
  * stop failing back to it every time its circuit cools down. At `stickyConsecutiveStalls` consecutive episodes (a
  * flapping profile) the demotion becomes the bounded sticky window `stickyCooldownMs`, so turns route straight to the
- * healthy sibling instead of re-stalling on it every turn; once the window expires the profile may be probed again.
+ * healthy sibling instead of re-stalling on it every turn (sessions pinned to it too, when the episodes were stream drops
+ * or stalls inside one circuit window and the sibling serves the same model); once the window expires the profile may be probed again.
  * A demoted profile is still a last-resort hop (all-demoted pools lead with the earliest-expiring demotion), so routing
  * never loses a profile. The counter resets once a post-cooldown recovery runs stall-free for one full cooldown.
  */
