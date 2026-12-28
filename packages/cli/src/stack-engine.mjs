@@ -163,7 +163,7 @@ export async function runStackDocker(ctx, config, args, options = {}) {
   const runtime = await stackRuntime(ctx, config)
   const [command, ...argv] = runtime.dockerArgv(args)
   const result = await ctx.runner(command, argv, { ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
-  if (args[0] === 'pull' && result.code === 0) recordPulledImage(config.home, args[1])
+  if (args[0] === 'pull' && result.code === 0) recordPulledImage(config.home, /** @type {string} */ (args.at(-1)))
   return result
 }
 

@@ -12,6 +12,8 @@
 //            to a newer image and leave the old one without a name. Only a missing one is pulled (`docker pull <ref>`), and
 //            only that is recorded as Kovo's (`stack-files.mjs` `pulled-images`). One that is there but cannot be used
 //            (another processor type, damaged) fails the boot with what to do; Kovo never replaces it
+//            `FROM --platform=<os/arch>` is pulled and exported for that platform; one written with a variable is left to
+//            the engine's own choice (`$BUILDPLATFORM` is this engine), never passed on
 //   export   `docker save` into `<kovo home>/lab-images/<project>/`, unpacked into an OCI layout (the engine's images are
 //            not the builder's: the docker-container driver keeps its own store)
 //   build    `compose build` gets an override on stdin naming each layout as the build's `additional_contexts` entry for
@@ -32,8 +34,9 @@ import { printedCommand } from './user-command.mjs'
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-repo-config.mjs').LabSecret} LabSecret
- * @typedef {{ key: string, ref: string }} BaseImageUse `ref`: what Kovo pulls; `key`: the named build context BuildKit
- *   looks up for it (the image's short name without `:latest`, or the lab's own context name)
+ * @typedef {{ key: string, ref: string, platform?: string }} BaseImageUse `ref`: what Kovo pulls; `key`: the named build
+ *   context BuildKit looks up for it (the image's short name without `:latest`, or the lab's own context name);
+ *   `platform`: the one its `FROM --platform` names, absent when it names none
  * @typedef {{ kind: 'planned', uses: Record<string, BaseImageUse[]>, refs: string[], registries: string[] }
  *   | { kind: 'refused', reason: string }} BaseImagePlan `uses` per built service; `refs`: every image to pull, once;
  *   `registries`: the registries they come from
@@ -46,7 +49,7 @@ import { printedCommand } from './user-command.mjs'
  *   EngineImage what the engine has under a reference; `platform`: `os/arch[/variant]`, null when the image names none
  * @typedef {{ name: string, from: 'dockerfile' | 'build_args', value: string, via: UsedArg[] }} UsedArg a variable a
  *   reference used; `via`: the variables a Dockerfile default expanded from (`ARG IMAGE=${REG}/app` carries `REG`)
- * @typedef {{ ref: string, line: number, args: UsedArg[] }} DockerfileImage
+ * @typedef {{ ref: string, line: number, args: UsedArg[], platform?: string }} DockerfileImage
  * @typedef {{ kind: 'images', images: DockerfileImage[] }
  *   | { kind: 'unresolved', line: number, reason: string }} DockerfileImages
  */
@@ -62,6 +65,10 @@ const DOMAIN = /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)(?:\.[a-zA-Z0-9](?:
 const PATH_COMPONENT = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/
 const TAG = /^[\w][\w.-]{0,127}$/
 const DIGEST = /^[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*:[0-9a-fA-F]{32,}$/
+/** A platform as Docker reads one: `os`, `arch`, `os/arch` or `os/arch/variant`; never text that starts like an option. */
+const PLATFORM = /^\w[\w.-]*(?:\/\w[\w.-]*){0,2}$/
+/** Marks a manifest `docker save --platform` lists beside the image it is about (its attestation). */
+const ABOUT_MANIFEST = 'io.containerd.manifest.subject'
 /** A parser directive line at the top of a Dockerfile (`# escape=`, `# syntax=`). */
 const DIRECTIVE = /^\s*#\s*([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(.*?)\s*$/
 /** A heredoc opener in a RUN / COPY / ADD line: `<<EOF`, `<<-EOF`, `<<"EOF"`. */
@@ -252,8 +259,8 @@ function dockerfileBaseImages(text, buildArgs) {
   const stages = []
   /** @type {DockerfileImage[]} */
   const images = []
-  /** @param {string} raw @param {number} line @param {Map<string, UsedArg | undefined>} scope */
-  const reference = (raw, line, scope) => {
+  /** @param {string} raw @param {number} line @param {Map<string, UsedArg | undefined>} scope @param {string} [platform] */
+  const reference = (raw, line, scope, platform) => {
     const expanded = expand(raw, name => scope.get(name))
     if (expanded.kind === 'unresolved') {
       const reason = `the image reference ${raw} uses ${expanded.name}, which has no value from an ARG or build arg`
@@ -262,7 +269,7 @@ function dockerfileBaseImages(text, buildArgs) {
     const ref = expanded.value
     const index = /^\d+$/.test(ref) ? Number(ref) : -1
     if (ref.toLowerCase() === SCRATCH || stages.includes(ref.toLowerCase()) || index >= 0) return null
-    images.push({ ref, line, args: expanded.args })
+    images.push({ ref, line, args: expanded.args, ...(platform === undefined ? {} : { platform }) })
     return null
   }
   for (const { keyword, rest, line } of dockerfileInstructions(text)) {
@@ -284,7 +291,12 @@ function dockerfileBaseImages(text, buildArgs) {
     } else if (keyword === 'FROM') {
       const [image, as, name] = words.filter(w => !w.startsWith('--'))
       if (image === undefined) return { kind: 'unresolved', line, reason: 'a FROM line names no image' }
-      const failed = reference(image, line, globals)
+      const asked = unquote(flags.find(f => f.startsWith('--platform='))?.slice('--platform='.length) ?? '')
+      // A platform written with a variable is not a literal one: the engine chooses, as with no platform.
+      const platform = asked === '' || asked.includes('$') ? undefined : asked
+      if (platform !== undefined && !PLATFORM.test(platform))
+        return { kind: 'unresolved', line, reason: `the platform ${platform} is not an os/arch platform like linux/amd64` }
+      const failed = reference(image, line, globals, platform)
       if (failed !== null) return failed
       stages.push(as?.toLowerCase() === 'as' && name !== undefined ? name.toLowerCase() : `\u0000${stages.length}`)
       stage = new Map()
@@ -381,7 +393,8 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
       const parsed = parseImageRef(ref)
       if (parsed === null) return refuse(`${shown} line ${image.line}: ${ref} is not a valid image reference`)
       registries.add(parsed.registry)
-      own.push({ key: named === undefined ? parsed.key : image.ref, ref })
+      const pin = image.platform === undefined ? {} : { platform: image.platform }
+      own.push({ key: named === undefined ? parsed.key : image.ref, ref, ...pin })
     }
     uses[name] = own
   }
@@ -415,14 +428,25 @@ export async function engineImage(engine, ref) {
 const osArch = platform => platform.split('/').slice(0, 2).join('/')
 
 /**
+ * Whether an image of `platform` is what `asked` names (`linux/arm64/v8` is `linux/arm64`).
+ * @param {string} platform @param {string} asked
+ */
+const covers = (platform, asked) => asked.split('/').every(part => platform.split('/').includes(part))
+
+/** The engine's own `os/arch`, null when it does not say. @param {LabEngine} engine @returns {Promise<string | null>} */
+async function enginePlatform(engine) {
+  const version = await engine.docker(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
+  return version.code === 0 ? version.stdout.trim() : null
+}
+
+/**
  * The engine's own platform when it is known that it cannot run an image of `platform`, else null: an engine that emulates
  * the other processor type (Docker Desktop, binfmt) runs it, and then `docker build` accepts the image too.
  * @param {LabEngine} engine @param {string} platform @returns {Promise<string | null>}
  */
 async function cannotRun(engine, platform) {
-  const version = await engine.docker(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
-  const own = version.stdout.trim()
-  if (version.code !== 0 || own === osArch(platform)) return null
+  const own = await enginePlatform(engine)
+  if (own === null || own === osArch(platform)) return null
   // The engine's own builder has the name of the Docker context, and lists the emulated platforms too.
   const context = await engine.docker(['context', 'show'])
   if (context.code !== 0) return null
@@ -432,16 +456,18 @@ async function cannotRun(engine, platform) {
 }
 
 /**
- * Export an image for the sealed build. Docker's containerd image store exports a multi-platform image that is there for
- * another processor type only when that platform is named.
- * @param {LabEngine} engine @param {string} archive @param {string} ref @param {string | null} platform
+ * Export an image for the sealed build: the first of `platforms` that works (null: the engine's choice), else the first
+ * failure. @param {LabEngine} engine @param {string} archive @param {string} ref @param {[string | null, ...(string | null)[]]} platforms
  */
-async function saveImage(engine, archive, ref, platform) {
-  const saved = await engine.docker(['save', '-o', archive, ref])
-  if (saved.code === 0 || platform === null) return saved
-  const named = await engine.docker(['save', '--platform', platform, '-o', archive, ref])
-  return named.code === 0 ? named : saved
+async function saveImage(engine, archive, ref, [platform, ...others]) {
+  const saved = await engine.docker(['save', ...platformArgs(platform), '-o', archive, ref])
+  if (saved.code === 0 || others.length === 0) return saved
+  const other = await saveImage(engine, archive, ref, /** @type {[string | null]} */ (others))
+  return other.code === 0 ? other : saved
 }
+
+/** @param {string | null | undefined} platform @returns {string[]} */
+const platformArgs = platform => (platform ? ['--platform', platform] : [])
 
 /**
  * What the boot's progress says while the base images are read. @param {string[]} all @param {string[]} missing the ones to pull
@@ -458,10 +484,16 @@ const otherProcessor = (ref, platform, own) =>
   `The base image ${ref} in your Docker is for ${platform}, but this Docker runs ${own} and cannot run it. Kovo does not ` +
   `replace an image you already have. Get the right one with \`${printedCommand('docker', ['pull', '--platform', own, ref])}\` (to keep ` +
   `the old one, first give it another name with \`docker tag\`), or name an image for ${own} in the Dockerfile, ${RETRY}`
-/** @param {string} ref @param {string} why */
-const unusable = (ref, why) =>
+/** @param {string} ref @param {string} platform @param {string} asked the platform its FROM line names */
+const otherThanAsked = (ref, platform, asked) =>
+  `The base image ${ref} in your Docker is for ${platform}, but the Dockerfile asks for ${asked}. Kovo does not replace an ` +
+  `image you already have. Get the right one with \`${printedCommand('docker', ['pull', '--platform', asked, ref])}\` (to keep the ` +
+  `old one, first give it another name with \`docker tag\`), ${RETRY}`
+/** @param {string} ref @param {string} why @param {string} [asked] the platform its FROM line names */
+const unusable = (ref, why, asked) =>
   `Kovo could not read the base image ${ref} from your Docker: ${why}. Kovo does not replace an image you already have. If ` +
-  `Docker works and the disk is not full, the image is damaged: download it again with \`${printedCommand('docker', ['pull', ref])}\`, ${RETRY}`
+  `Docker works and the disk is not full, the image is damaged: download it again with ` +
+  `\`${printedCommand('docker', ['pull', ...platformArgs(asked), ref])}\`, ${RETRY}`
 
 /**
  * Export every planned image as an OCI layout for the sealed build, pulling through the engine (its normal network) only
@@ -476,45 +508,69 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
   rmSync(dir, { recursive: true, force: true })
   if (plan.refs.length === 0) return { kind: 'staged', dir, override: null }
   mkdirSync(dir, { recursive: true })
-  /** @type {Map<string, string>} */
-  const layouts = new Map()
   /** @param {string} reason @param {string[]} logTail @param {'compose_file' | 'this_computer' | 'kovo'} fixBy */
   const fail = (reason, logTail, fixBy = 'this_computer') => {
     rmSync(dir, { recursive: true, force: true })
     return { kind: /** @type {const} */ ('failed'), fixBy, reason, logTail }
   }
-  /** @type {Map<string, Exclude<EngineImage, { kind: 'unreadable' }>>} */
-  const images = new Map()
-  for (const ref of plan.refs) {
+  // One build context stands for every FROM line of an image, so a build cannot have the image for two platforms.
+  for (const own of Object.values(plan.uses)) {
+    for (const use of own) {
+      const other = own.find(o => o.key === use.key && o.platform !== use.platform)
+      if (use.platform === undefined || other === undefined) continue
+      const asked = other.platform ?? (await enginePlatform(engine))
+      if (asked === null || covers(asked, use.platform) || covers(use.platform, asked)) continue
+      const why = `A Dockerfile builds on ${use.ref} for both ${use.platform} and ${asked}, and Kovo's sealed build can `
+      return fail(`${why}have it for only one. Use one platform for it in the Dockerfile, ${RETRY}`, [], 'compose_file')
+    }
+  }
+  const every = Object.values(plan.uses).flat()
+  const wanted = plan.refs.flatMap(ref =>
+    [...new Set(every.filter(u => u.ref === ref).map(u => u.platform))].map(asked => ({ ref, asked })),
+  )
+  /** @type {{ ref: string, asked: string | undefined, image: Exclude<EngineImage, { kind: 'unreadable' }> }[]} */
+  const images = []
+  for (const { ref, asked } of wanted) {
     const image = await engineImage(engine, ref)
-    if (image.kind === 'unreadable') return fail(unusable(ref, image.reason), image.logTail)
+    if (image.kind === 'unreadable') return fail(unusable(ref, image.reason, asked), image.logTail)
     const platform = image.kind === 'present' ? image.platform : null
-    // What Kovo pulled is what the registry has for this engine, so there is no better one to ask for.
-    if (platform !== null && !pulledImages(home).includes(ref)) {
+    // What Kovo pulled is what the registry has for this engine, so there is no better one to ask for; a platform the
+    // Dockerfile names is the user's choice, and the export below finds whether the engine has it.
+    if (asked === undefined && platform !== null && !pulledImages(home).includes(ref)) {
       const own = await cannotRun(engine, platform)
       if (own !== null) return fail(otherProcessor(ref, platform, own), [])
     }
-    images.set(ref, image)
+    images.push({ ref, asked, image })
   }
-  onRead(plan.refs.filter(ref => images.get(ref)?.kind === 'missing'))
-  for (const [i, [ref, image]] of [...images].entries()) {
+  onRead([...new Set(images.filter(({ image }) => image.kind === 'missing').map(({ ref }) => ref))])
+  /** @type {{ ref: string, asked: string | undefined, layout: string }[]} */
+  const layouts = []
+  for (const [i, { ref, asked, image }] of images.entries()) {
     const platform = image.kind === 'present' ? image.platform : null
-    const pulled = image.kind === 'missing' ? await engine.docker(['pull', ref]) : null
+    const pulled = image.kind === 'missing' ? await engine.docker(['pull', ...platformArgs(asked), ref]) : null
     if (pulled !== null && pulled.code !== 0) {
       const tail = boundedLogTail(output(pulled))
-      const why = `Kovo could not pull the base image ${ref} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. `
+      const what = asked === undefined ? ref : `${ref} for ${asked}`
+      const why = `Kovo could not pull the base image ${what} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. `
       const fix = ref === GATE_IMAGE
         ? "It is the base of Kovo's own fake vendor container, so the lab file is not wrong: check that this computer can " +
           `download from Docker Hub, ${RETRY}`
-        : 'Check the image name and tag in the Dockerfile (a private image needs the engine signed in to its ' +
-          `registry), ${RETRY}`
+        : `Check the image name${asked === undefined ? ' and tag' : ', tag and platform'} in the Dockerfile (a private image ` +
+          `needs the engine signed in to its registry), ${RETRY}`
       return fail(why + fix, tail, ref === GATE_IMAGE ? 'kovo' : 'compose_file')
     }
     const archive = join(dir, `${i}.tar`)
-    const saved = await saveImage(engine, archive, ref, platform)
+    // Docker's containerd image store exports a multi-platform image that is there for another processor type only when
+    // that platform is named. A Docker before 28 cannot name one, and has only the image that was pulled.
+    const isAsked = asked !== undefined && (image.kind === 'missing' || (platform !== null && covers(platform, asked)))
+    const saved = await saveImage(
+      engine, archive, ref,
+      asked === undefined ? [null, ...(platform === null ? [] : [platform])] : [asked, ...(isAsked ? [null] : [])],
+    )
     if (saved.code !== 0) {
       const tail = boundedLogTail(output(saved))
-      if (image.kind === 'present') return fail(unusable(ref, lastLine(saved)), tail)
+      if (asked !== undefined && platform !== null && !isAsked) return fail(otherThanAsked(ref, platform, asked), tail)
+      if (image.kind === 'present') return fail(unusable(ref, lastLine(saved), asked), tail)
       return fail(`Kovo could not export the base image ${ref} for its sealed build: ${tail.at(-1) ?? `exit ${saved.code}`}`, tail)
     }
     const layout = join(dir, String(i))
@@ -523,16 +579,18 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
     rmSync(archive, { force: true })
     if (digest.kind === 'failed') {
       const pulledBad = `Kovo could not read the exported base image ${ref}: ${digest.reason}`
-      return fail(image.kind === 'present' ? unusable(ref, digest.reason) : pulledBad, [])
+      return fail(image.kind === 'present' ? unusable(ref, digest.reason, asked) : pulledBad, [])
     }
-    layouts.set(ref, `oci-layout://${LAB_IMAGES_DIR}/${project}/${i}@${digest.digest}`)
+    layouts.push({ ref, asked, layout: `oci-layout://${LAB_IMAGES_DIR}/${project}/${i}@${digest.digest}` })
   }
+  /** @param {BaseImageUse} use */
+  const layoutOf = use => /** @type {string} */ (layouts.find(l => l.ref === use.ref && l.asked === use.platform)?.layout)
   const services = Object.fromEntries(
     Object.entries(plan.uses)
       .filter(([, own]) => own.length > 0)
       .map(([name, own]) => [
         name,
-        { build: { additional_contexts: Object.fromEntries(own.map(u => [u.key, /** @type {string} */ (layouts.get(u.ref))])) } },
+        { build: { additional_contexts: Object.fromEntries(own.map(u => [u.key, layoutOf(u)])) } },
       ]),
   )
   return { kind: 'staged', dir, override: JSON.stringify({ services }) }
@@ -547,7 +605,8 @@ async function unpackLayout(archive, layout) {
   try {
     await extractPlainTar(archive, layout)
     const index = JSON.parse(readFileSync(join(layout, 'index.json'), 'utf8'))
-    const manifests = Array.isArray(index?.manifests) ? index.manifests : []
+    const listed = Array.isArray(index?.manifests) ? index.manifests : []
+    const manifests = listed.filter(m => m?.annotations?.[ABOUT_MANIFEST] === undefined)
     const digest = manifests.length === 1 ? manifests[0]?.digest : undefined
     if (typeof digest !== 'string' || !DIGEST.test(digest))
       return { kind: 'failed', reason: `its OCI index lists ${manifests.length} images, not one` }
