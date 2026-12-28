@@ -55,7 +55,8 @@ const USAGE = `Usage: node tools/run-viewer/collect/pull-sweep.mts --roots <dir1
   [--workers <w1,w2,...>]   default: ${DEFAULT_WORKERS}
   [--staging <dir>]         on each worker; default: ${DEFAULT_STAGING}
   [--remote-repo <path>]    the checkout on each worker; default: ${DEFAULT_REMOTE_REPO}
-  [--worker-repo <host>=<path>]  the checkout on that one worker instead; repeatable, the last one for a host counts
+  [--worker-repo <host>=<path>]  the checkout on that one worker instead; repeatable, the last one for a host counts;
+                            the host must be one of the --workers
   [--dest <dir>]            on this machine; default: ${DEFAULT_DEST}
   [--min-free-gb <n>]       stop at this much free disk space, in GiB; default: ${DEFAULT_MIN_FREE_GB}
   [--warn-free-gb <n>]      send one message when less than this is free, in GiB; default: 0, which is never
@@ -467,6 +468,11 @@ function readRequest(args: ReturnType<typeof readArgs>): PullRequest {
   const remoteRepos = readWorkerRepos(
     args['worker-repo'] ?? list(setting(undefined, 'KOVO_RUN_VIEWER_WORKER_REPOS') ?? ''),
   )
+  // Only the option: the variable may cover more machines than this one call fetches from.
+  if (args['worker-repo'])
+    for (const host of Object.keys(remoteRepos))
+      if (!workers.includes(host))
+        usageError(`--worker-repo names ${host}, which is not one of the --workers: ${workers.join()}.`)
   const minFreeGb = parseMinFreeGb(
     setting(args['min-free-gb'], 'KOVO_RUN_VIEWER_MIN_FREE_GB') ?? DEFAULT_MIN_FREE_GB,
   )
