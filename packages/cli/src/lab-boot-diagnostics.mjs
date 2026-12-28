@@ -10,6 +10,7 @@
 //   - Docker refused to create or start one container: name its service and show Docker's own error
 //   - the connection to an image registry broke (reset, timeout, a 5xx answer): a network fault to retry, not the lab file
 import { totalmem } from 'node:os'
+import { STAND_IN_VOLUME_PREFIX } from './lab-emulate-layer.mjs'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { insideWsl2Now } from './runtime/wsl-guest.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
@@ -26,13 +27,15 @@ import { selectedLinuxEngine } from './setup-state.mjs'
  */
 
 /**
- * Named volumes the lab project already has before `compose up` (left by an earlier boot of this repo).
+ * Named volumes the lab project already has before `compose up` (left by an earlier boot of this repo), without those of
+ * Kovo's stand-ins: no database of the lab is in one.
  * @param {LabEngine} engine @param {string} project @returns {Promise<LabVolumes>}
  */
 export async function existingLabVolumes(engine, project) {
   const res = await engine.docker(['volume', 'ls', '-q', '--filter', `label=${PROJECT_LABEL}=${project}`])
   if (res.code !== 0) return { kind: 'unknown', reason: lastLine(res) }
-  return { kind: 'known', names: res.stdout.split(/\s+/).filter(Boolean).sort() }
+  const names = res.stdout.split(/\s+/).filter(name => name !== '' && !name.includes(STAND_IN_VOLUME_PREFIX))
+  return { kind: 'known', names: names.sort() }
 }
 
 /**
@@ -235,6 +238,13 @@ export async function containerStops(engine, project) {
     rows: rows.map(([id, service, oom, exitCode, finishedAt]) => ({ id, service, oomKilled: oom === 'true', exitCode, finishedAt })),
   }
 }
+
+/**
+ * Whether the container `id` runs without a stop since it was made, so what it holds in memory since then is still there.
+ * @param {ContainerStops} before from before this boot or restart @param {string} id
+ */
+export const ranThrough = (before, id) =>
+  before.kind === 'known' && before.rows.some(row => row.id === id && row.finishedAt === NEVER)
 
 /**
  * The lab containers that stopped during this boot.

@@ -26,6 +26,7 @@ export const vendor = {
   accountless: false,
   webhookSecret: null,
   fakeKeys: [{ env: KEY_ENV, prefix: 're_kovofake' }],
+  dataPages: null,
   features: [
     { id: 'emails', fake: 'works' },
     { id: 'emails_batch', fake: 'works' },
@@ -63,6 +64,7 @@ export function resendFix(lab) {
     id: 'resend-api',
     probe: 'auth: made-up API key refused',
     appliesTo: () => true,
+    kept: resend.kept,
     async onRequest(req) {
       const response = await resend(req)
       return { kind: 'respond', response, note: response.ok ? 'served' : `refused-${response.status}` }

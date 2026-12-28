@@ -15,11 +15,13 @@ import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { STATE_DIR_ENV, openKeeper } from './keep/keeper.mjs'
 import { FAKE_TLS_ENV, readFrontConfig, serviceHosts, startHttpsFront } from './https-front.mjs'
 import { accepts, createProxy } from './proxy.mjs'
 
 /**
  * @typedef {import('./proxy.mjs').Fix} Fix
+ * @typedef {import('./keep/keeper.mjs').Keeper} Keeper
  * @typedef {{ kind: 'start', host: string, seedPath: string, services: string[] } | { kind: 'usage', message: string }}
  *   StartArgs
  * @typedef {{ service: string, publicPort: number, internalPort: number }} PortMapping
@@ -41,6 +43,8 @@ const EPHEMERAL_RANGE_FILE = '/proc/sys/net/ipv4/ip_local_port_range'
 const PORT_POLL_PAUSE_MS = 100
 /** The IPC message Emulate sends its parent once it listens on every port and serves. */
 const EMULATE_READY = 'emulate:ready'
+/** Loaded into Emulate when the lab keeps its stand-ins' data. */
+const EMULATE_STATE_MODULE = new URL('./keep/emulate-state.mjs', import.meta.url).href
 /** A service name is also a file name under services/: lower-case letters, digits and dashes only. */
 const SERVICE_NAME = /^[a-z][a-z0-9-]*$/
 /** The one top-level seed key that is not a service (Emulate's named tokens). */
@@ -205,12 +209,25 @@ async function onFreePorts({ count, reserved, log }, start) {
  * the one that answers on a port. A trial asks only whether Emulate runs here at all, so it ends once `port` answers. The
  * same IPC channel stops Emulate when the layer dies without stopping it.
  * @param {string[]} emulateCommand @param {string[]} args
- * @param {{ kind: 'lab', log: (line: string) => void } | { kind: 'trial', port: number }} run
+ * @param {{ kind: 'lab', log: (line: string) => void, keeper: Keeper | null } | { kind: 'trial', port: number }} run
+ *   `keeper`: saves and restores what Emulate holds; null when nothing is kept
  * @returns {Promise<EmulateStart>}
  */
 async function startEmulate([command, ...prefix], args, run) {
   const quiet = run.kind === 'trial'
-  const child = spawn(command, [...prefix, 'start', ...args], { stdio: ['ignore', quiet ? 'ignore' : 'inherit', 'pipe', 'ipc'] })
+  const keeper = run.kind === 'lab' ? run.keeper : null
+  const child = spawn(command, [...prefix, 'start', ...args], {
+    stdio: ['ignore', quiet ? 'ignore' : 'inherit', 'pipe', 'ipc'],
+    // A saved state is bytes, which JSON messages cannot carry.
+    serialization: 'advanced',
+    env:
+      keeper === null
+        ? process.env
+        : { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${EMULATE_STATE_MODULE}`.trim() },
+  })
+  const channel = keeper?.channel()
+  // A message to an Emulate that just stopped fails; its `close` event settles whoever waits for the answer.
+  if (channel !== undefined) child.on('message', message => channel.answer(message, answer => child.send(answer, () => {})))
   let starting = true
   let stderr = ''
   child.stderr.setEncoding('utf8').on('data', text => {
@@ -228,6 +245,7 @@ async function startEmulate([command, ...prefix], args, run) {
     })
   }).then(exit => {
     done = true
+    channel?.closed()
     return exit
   })
   const ready = log =>
@@ -306,13 +324,30 @@ function closeServer(server) {
 }
 
 /**
+ * The keeper of the stand-ins' data; null when the lab gives no folder for it, or one the layer cannot use: the lab then
+ * runs as before, and `kovo` tells after a restart that the data is gone.
+ * @param {{ dir: string | null, services: string[], seed: Record<string, any>, log: (line: string) => void,
+ *   renew: (service: string) => Promise<readonly Fix[]> }} opts
+ */
+async function keeperOf({ dir, ...opts }) {
+  if (dir === null) return null
+  try {
+    return await openKeeper({ dir, ...opts })
+  } catch (error) {
+    opts.log(`kovo-compat data=not-kept: ${error instanceof Error ? error.message : String(error)}`)
+    return null
+  }
+}
+
+/**
  * Start Emulate on internal loopback ports and a proxy on each service's public seed port.
- * @param {{ argv: string[], emulateCommand: string[], tlsFile: string | null, log: (line: string) => void }} opts
+ * @param {{ argv: string[], emulateCommand: string[], tlsFile: string | null, log: (line: string) => void,
+ *   stateDir?: string | null }} opts `stateDir`: where the stand-ins' data stays while the lab is stopped (none: not kept);
  *   `emulateCommand`: how to run Emulate (`['emulate']` in the lab image); `tlsFile`: the HTTPS front's TLS file, null
  *   when the lab fakes no vendor host
  * @returns {Promise<RunningLayer>}
  */
-export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
+export async function startLayer({ argv, emulateCommand, tlsFile, log, stateDir = null }) {
   const args = parseStartArgs(argv)
   if (args.kind === 'usage') throw new LabFileFault(`usage: layer.mjs start --host <addr> --seed <file> --service <names>: ${args.message}`)
   let seed
@@ -327,7 +362,7 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
   // A service's code that does not load is Kovo's fault, never the seed's.
   for (const service of args.services) await serviceModule(service)
   const host = { env: process.env, log, fronted: front?.hosts ?? [] }
-  const fixes = await readingLabFile(() => loadFixes(args.services, seed, host))
+  let fixes = await readingLabFile(() => loadFixes(args.services, seed, host))
   const ownSeeds = await readingLabFile(() => emulateSeeds(args.services, seed))
 
   /** @type {Map<number, string>} */
@@ -348,8 +383,11 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
   const fronts = []
   /** @type {RunningEmulate | null} */
   let emulate = null
+  const renew = async service => (await loadFixes([service], seed, host)).get(service) ?? []
+  const keeper = await keeperOf({ dir: stateDir, services: args.services, seed, log, renew })
   const stop = async () => {
     await Promise.all([...servers.map(closeServer), ...fronts.map(front => front.close())])
+    await keeper?.finish()
     await emulate?.stop()
     rmSync(dir, { recursive: true, force: true })
   }
@@ -363,7 +401,7 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
       for (const [i, service] of args.services.entries()) derived[service] = { ...ownSeeds.get(service), port: internal[i] }
       writeFileSync(derivedPath, JSON.stringify(derived), { mode: 0o600 })
       const emulateArgs = ['--host', '127.0.0.1', '--seed', derivedPath, '--service', args.services.join(',')]
-      return startEmulate(emulateCommand, emulateArgs, { kind: 'lab', log })
+      return startEmulate(emulateCommand, emulateArgs, { kind: 'lab', log, keeper })
     })
     if (started.kind === 'exited') {
       const why = `Emulate exited before it listened on its internal port ${internalPorts.join(', ')}`
@@ -372,6 +410,7 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
       throw new Error(why)
     }
     emulate = started.emulate
+    if (keeper !== null) fixes = await keeper.begin()
     /** @type {PortMapping[]} */
     const ports = args.services.map((service, i) => ({ service, publicPort: seed[service].port, internalPort: internalPorts[i] }))
     // Open the public ports only once Emulate serves, so a client sees the same "not up yet" (connection refused) it
@@ -388,6 +427,7 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
       const taken = [...seedPorts.keys()]
       fronts.push(await startHttpsFront({ config: front, proxies, owners, seedPorts: taken, host: args.host, log }))
     }
+    keeper?.resume()
     return { ports, exited: emulate.exited, stop }
   } catch (error) {
     await stop()
@@ -401,7 +441,8 @@ async function main() {
   let layer
   try {
     const tlsFile = process.env[FAKE_TLS_ENV] ?? null
-    layer = await startLayer({ argv: process.argv.slice(2), emulateCommand: ['emulate'], tlsFile, log })
+    const stateDir = process.env[STATE_DIR_ENV] ?? null
+    layer = await startLayer({ argv: process.argv.slice(2), emulateCommand: ['emulate'], tlsFile, log, stateDir })
   } catch (error) {
     const start = error instanceof LabFileFault ? LAB_FILE_FAULT : 'kovo-compat failed: '
     log(`${start}${error instanceof Error ? error.message : String(error)}`)

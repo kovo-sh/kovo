@@ -60,7 +60,7 @@ function parseJson(text) {
 /**
  * @param {{ key: string, mailCatcher: import('./smtp.mjs').MailCatcher, now: () => number }} lab `key`: the one API key
  *   the fake accepts
- * @returns {(req: import('../proxy.mjs').FixRequest) => Promise<Response>}
+ * @returns {((req: import('../proxy.mjs').FixRequest) => Promise<Response>) & { kept: import('../keep/keeper.mjs').Kept }}
  */
 export function createResend({ key, mailCatcher, now }) {
   /** @type {Map<string, Remembered>} */
@@ -135,7 +135,7 @@ export function createResend({ key, mailCatcher, now }) {
     }
   }
 
-  return async req => {
+  const serve = async req => {
     try {
       return Response.json(await answer(req))
     } catch (error) {
@@ -144,4 +144,12 @@ export function createResend({ key, mailCatcher, now }) {
       return Response.json({ statusCode: status, name: code, message }, { status })
     }
   }
+  /** @type {import('../keep/keeper.mjs').Kept} the mail itself is in the lab's mail catcher */
+  const kept = {
+    // A send the stop cut short was never answered, so a retry with its key sends.
+    save: () => new Map([...remembered].filter(([, { state }]) => state.kind === 'sent')),
+    load: saved => saved.forEach((value, name) => remembered.set(name, value)),
+    start() {},
+  }
+  return Object.assign(serve, { kept })
 }

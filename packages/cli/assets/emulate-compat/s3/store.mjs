@@ -1,4 +1,4 @@
-// The fake's objects, held in memory for the life of the container (as Emulate holds its own data): buckets, objects
+// The fake's objects, held in memory and saved for a restart of the lab (`packBuckets`): buckets, objects
 // with the headers S3 keeps for them, their versions and delete markers, multipart uploads, and S3's list order and paging.
 import { createHash, randomBytes } from 'node:crypto'
 
@@ -35,6 +35,26 @@ const byteOrder = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))
 /** @param {string} name @param {boolean} publicRead @param {number} now @returns {Bucket} */
 export const newBucket = (name, publicRead, now) =>
   ({ name, created: now, publicRead, versioning: 'never', sequence: 0, versions: new Map(), uploads: new Map() })
+
+/**
+ * The buckets with every object's bytes in `blobs` and their name in place, and back.
+ * @param {Map<string, Bucket>} buckets @param {import('../keep/state-files.mjs').BlobSink} blobs
+ */
+export const packBuckets = (buckets, blobs) => mapBytes(buckets, bytes => blobs.put(bytes))
+/** @param {any} saved @param {import('../keep/state-files.mjs').BlobSource} blobs @returns {Map<string, Bucket>} */
+export const unpackBuckets = (saved, blobs) => mapBytes(saved, name => blobs.get(name))
+
+/** A copy of the buckets with each `bytes` replaced. @param {Map<string, any>} buckets @param {(bytes: any) => any} change */
+function mapBytes(buckets, change) {
+  const values = (map, each) => new Map([...map].map(([key, value]) => [key, each(value)]))
+  const held = holder => ({ ...holder, bytes: change(holder.bytes) })
+  const version = v => (v.kind === 'object' ? { ...v, object: held(v.object) } : v)
+  return values(buckets, bucket => ({
+    ...bucket,
+    versions: values(bucket.versions, versions => versions.map(version)),
+    uploads: values(bucket.uploads, upload => ({ ...upload, parts: values(upload.parts, held) })),
+  }))
+}
 
 /** The id of a version stored while versioning was not enabled. */
 export const NULL_VERSION = 'null'
