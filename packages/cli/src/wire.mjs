@@ -239,6 +239,7 @@ export const SERVER_FNS = Object.freeze({
   triageFindingAction: fn('src/actions-triage.ts', 'POST'),
   saveModel: fn('src/actions.ts', 'POST'),
   testModel: fn('src/actions.ts', 'POST'),
+  checkScanWorker: fn('src/actions.ts', 'POST'),
   registerPersona: fn('src/actions.ts', 'POST'),
   removePersona: fn('src/actions.ts', 'POST'),
   testPersonaAuthAction: fn('src/actions.ts', 'POST'),

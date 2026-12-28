@@ -67,7 +67,8 @@ the user says it is done, run `kovo setup --json` again.
   `model_credit_low` warning and setup continues.
 - `app`: picks the app to test.
 - `lab_boot`: boots the app's lab in the sandbox, connects Kovo to it and gives Kovo a read-only copy of the code.
-- `ready`: finishes setup. It opens no browser: setup ends in the chat, and the dashboard waits until the user asks.
+- `ready`: finishes setup. First Kovo starts one real scan worker, runs a trivial command in it and removes it (no model,
+  no network). Only when that works does setup say "ready"; see "Scans cannot run on this computer" below. It opens no browser: setup ends in the chat, and the dashboard waits until the user asks.
 
 `kovo setup --json --full` (or `kovo status --json --full`) adds every step's record and details; you rarely need it.
 
@@ -114,13 +115,29 @@ setup says a firewall error remains although a firewall tool is installed, relay
 Another change can be the package with the D-Bus user session bus (`dbus-user-session` on Debian and Ubuntu; minimal
 server images lack it). Docker needs that bus to limit each container's memory and CPU. No new login or restart is
 needed after the script: the next `kovo setup --json` starts the bus. If Kovo knows no package for it, or the bus does
-not start, the sandbox runs without those limits, and `kovo doctor` says so in its `container-limits` row. If that row
-fails, no container can start: relay its hint.
+not start, setup says that scans cannot run, and the `container-limits` row of `kovo doctor` fails: relay its hint.
+
+Another change can be a systemd setting that lets user sessions limit their containers
+(`/etc/systemd/system/user@.service.d/kovo-delegate.conf`). Some distros (Rocky, AlmaLinux and RHEL 9 among them) do not
+let a normal user limit CPU, and Docker then refuses every scan worker. After the script, the next `kovo setup --json`
+starts Kovo's Docker engine again to use it. It never does that while containers run in the engine: then `message` says
+so and `remediation[]` has the command. Run it only when no scan is running, then run `kovo setup --json`.
 
 When a second `remediation[]` entry starts with "Instead of the script", there is another way that skips the script: an
 admin gives the account access to KVM. Its command, `kovo setup --runtime vm --json`, works only after the steps in its
 text (they include a new login), so never run it before the user says they are done. The user needs only one of the two;
 after the script, run plain `kovo setup --json`, not the `--runtime vm` command.
+
+## Scans cannot run on this computer
+
+Every scan worker is a container with a CPU, a memory and a process limit, so that a scan cannot take the whole computer.
+Kovo never drops these limits. When `message` says "Scans cannot run on this computer as it is", it also says why (for
+example, a kernel without the `cpu` cgroup controller, or no systemd user session). Setup is then not complete, and
+retrying alone does not help: relay the reason and the first `remediation[]` entry to the user. When `message` says that a
+scan worker did not start, the Docker engine may only be busy: run `kovo setup --json` once more, then `kovo doctor --json`.
+
+`kovo doctor` has both checks: `container-limits` is what the Docker engine reports, and `scan-worker` starts a real worker.
+A `scan_worker_unchecked` warning means that the running server is older than the CLI and has no such check.
 
 ## After a restart
 

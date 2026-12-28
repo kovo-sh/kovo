@@ -87,6 +87,8 @@ export function harness(t: TestContext, platform = 'linux') {
         return readyRuntime
       },
     }),
+    // A scan worker starts (`setup-scan-worker-ready.test.mjs` runs the real check).
+    scanWorkerReady: async (): Promise<Record<string, unknown>> => ({ kind: 'started' }),
     checkHealth: async () => ({ ok: true, status: 200 }),
     startStack: async () => {
       calls.push('start')

@@ -8,7 +8,9 @@ import { sessionPath } from './rpc.mjs'
 import { linuxPaths, SERVICE_NAME } from './runtime/linux.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
 import { linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
-import { stepJobStatus } from './setup-jobs.mjs'
+import { installRuntimeJob, stepJobStatus } from './setup-jobs.mjs'
+import { completed, failed, remediation, runtimeOutcome, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { cannotScan } from './container-limits.mjs'
 import { isPassed, linuxEngine, saveSetupState, selectedLinuxEngine, selectRuntime } from './setup-state.mjs'
 import { cmdDown, stackPaths } from './stack.mjs'
 import { CliError } from './util.mjs'
@@ -94,6 +96,50 @@ const runtimeJobRunning = (home, state, ctx) => stepJobStatus(home, state, 'runt
 function fallbackNote(state) {
   if (!pendingFallback(state)) return null
   return `No usable KVM, so Kovo uses Docker on this machine instead of the Kovo VM: ${state.runtime.fallback}`
+}
+
+const CHECK_AGAIN = remediation('Check again', STEP_COMMAND_RESUME)
+
+/**
+ * The outcome of setup's last step: "ready" only when a scan worker really starts. When Docker on this Linux machine cannot
+ * limit containers, the runtime install says what helps (its one root script, or a new start of the engine).
+ * @param {object} local setup context (KOVO_HOME set) @param {string} home @param {object} deps
+ * @param {string | null} proven the Kovo server a live proof found unchanged @param {number} deadline
+ * @param {import('./setup-jobs.mjs').JobReader} reader
+ * @returns {Promise<{ kind: 'running', poll: object } | { kind: 'done', details: object, warnings: { code: string, message: string }[] }
+ *   | Exclude<import('./setup-state.mjs').StepOutcome, { kind: 'done' }>>}
+ */
+export async function scanWorkerOutcome(local, home, deps, proven, deadline, reader) {
+  const worker = await deps.scanWorkerReady(local, home, proven)
+  switch (worker.kind) {
+    case 'started':
+      return { ...completed({}), warnings: [] }
+    case 'unchecked': {
+      const message = `Kovo could not check that a scan worker starts on this computer. ${worker.reason}`
+      return { ...completed({}), warnings: [{ code: 'scan_worker_unchecked', message }] }
+    }
+    case 'limits_off': {
+      if (local.platform === 'linux' && selectedLinuxEngine(home) === 'native') {
+        const job = await installRuntimeJob(local, home, deps, deadline, reader)
+        if (job.kind === 'running') return job
+        // `ready` here: the install sees nothing wrong, so the server's own words are all there is to say.
+        if (job.result.kind !== 'ready') return runtimeOutcome(job.result)
+      }
+      return failed(cannotScan(worker.reason), [CHECK_AGAIN])
+    }
+    case 'refused':
+      return failed(cannotScan(`no scan worker can start: ${worker.reason}`), [
+        remediation('See what is wrong', 'kovo doctor --json'),
+        CHECK_AGAIN,
+      ])
+    case 'failed':
+      return failed(`Setup is not complete: a scan worker did not start. ${worker.reason}. The Docker engine may be slow or busy.`, [
+        remediation('Try again', STEP_COMMAND_RESUME),
+        remediation('If it fails again, see what is wrong', 'kovo doctor --json'),
+      ])
+    default:
+      throw new CliError(`Unexpected scan worker check: ${String(worker.kind)}`)
+  }
 }
 
 /** Prefix every envelope message of this call with `note`. */

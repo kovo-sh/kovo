@@ -1,5 +1,6 @@
 // One-time root fixes for the Linux rootless runtime: the single root script (uidmap, nftables, the user bus, subordinate ids,
-// userns sysctls, the rootlesskit and scoped Chromium AppArmor profiles) Kovo hands to the human, its package ledger, and the root
+// userns sysctls, container limits for the user's session, the rootlesskit and scoped Chromium AppArmor profiles) Kovo hands
+// to the human, its package ledger, and the root
 // uninstall script for those leftovers. Kovo never runs sudo itself.
 import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
@@ -9,7 +10,10 @@ import {
   run, runtimeDir, shQuote, systemPath,
 } from './linux-host.mjs'
 import { recordKvmGroupAsk } from './linux-kvm.mjs'
-import { kvmGroupRoute, userBus } from './linux-session.mjs'
+import { cannotScan, limitNames } from '../container-limits.mjs'
+import {
+  engineCgroups, engineLimits, kvmGroupRoute, limitDelegation, sessionRuns, USER_BUS_HINT, userBus,
+} from './linux-session.mjs'
 
 /**
  * @typedef {import('./linux.mjs').RootFollowUp} RootFollowUp
@@ -165,6 +169,8 @@ const SUBID_FLOOR = 100_000
 
 const sysctlFile = key => `/etc/sysctl.d/99-kovo-${key.replaceAll('.', '-')}.conf`
 const profileFile = name => `/etc/apparmor.d/${name}`
+/** A drop-in for every user's systemd manager; `Delegate=` lists of several files add up. */
+const DELEGATE_FILE = '/etc/systemd/system/user@.service.d/kovo-delegate.conf'
 const moduleFile = name => `/etc/modules-load.d/kovo-${name}.conf`
 
 /** Next free subordinate-id start after every existing `/etc/subuid` + `/etc/subgid` range. */
@@ -246,11 +252,101 @@ export async function hostFixes(ctx, ident) {
     reasons.push('AppArmor blocks unprivileged user namespaces')
     steps.push(rootlesskitStep(p.rootlesskit))
   }
+  const limits = await limitsFix(ctx, ident.uid)
+  if (limits.kind === 'blocked') return limits
   const chromium = await chromiumFix(ctx)
-  reasons.push(...chromium.reasons)
-  steps.push(...chromium.steps)
-  // Without the user bus alone the sandbox still runs, only without container limits: no reason to stop.
+  reasons.push(...limits.reasons, ...chromium.reasons)
+  steps.push(...limits.steps, ...chromium.steps)
+  // Without a known package for the user bus the engine still starts: setup then says what is wrong ({@link limitsGap}).
   return missing.some(tool => tool !== 'userBus') ? installByHand(ctx, missing, reasons, steps) : { kind: 'fixes', reasons, steps }
+}
+
+/**
+ * What this user's session needs so that a rootless engine can limit containers. Blocked when no setting can help: the
+ * computer does not have the controller, or it has Kovo's setting and did not apply it.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid @returns {Promise<HostFixes | HostBlocked>}
+ */
+async function limitsFix(ctx, uid) {
+  const given = await limitDelegation(ctx, uid)
+  switch (given.kind) {
+    case 'delegated':
+    // Lingering may still bring the user manager up, and an engine can start without either: `limitsGap` asks it then.
+    case 'no_user_manager':
+    case 'no_cgroup_v2':
+      return { kind: 'fixes', reasons: [], steps: [] }
+    case 'absent':
+      return limitsBlocked(
+        cannotScan(`its Linux kernel or its container has no cgroup controller to limit: ${limitNames(given.missing)}. ` +
+          'Every scan worker needs these limits'),
+        'Use a computer or a Linux kernel with the cgroup v2 controllers cpu, memory and pids',
+      )
+    case 'not_delegated': {
+      const names = limitNames(given.missing)
+      if (await exists(ctx, DELEGATE_FILE)) {
+        return limitsBlocked(
+          `${DELEGATE_FILE} allows your user session to limit containers (${names}), but this computer has not applied it yet.`,
+          'Restart this computer',
+        )
+      }
+      const step = {
+        change: `lets user sessions limit their containers (${names}; a systemd setting)`,
+        undo: `delete ${DELEGATE_FILE}, then restart`,
+        lines: [
+          `mkdir -p ${DELEGATE_FILE.slice(0, DELEGATE_FILE.lastIndexOf('/'))}`,
+          `printf '[Service]\\nDelegate=cpu cpuset io memory pids\\n' > ${DELEGATE_FILE}`,
+          'systemctl daemon-reload',
+        ],
+      }
+      const reason = `systemd does not let your user session limit containers (${names}), and every scan worker needs these limits`
+      return { kind: 'fixes', reasons: [reason], steps: [step] }
+    }
+    default:
+      throw new Error(`unhandled limit delegation: ${JSON.stringify(given)}`)
+  }
+}
+
+/** @param {string} reason @param {string} title what only the user can do @returns {HostBlocked} */
+const limitsBlocked = (reason, title) => ({ kind: 'blocked', reason, remediation: userThenSetup(title), reasons: [], steps: [] })
+
+/**
+ * Why the running engine cannot limit containers, and what helps. `none`: it can, or does not say (then the scan worker
+ * check decides). `restart`: this computer is ready for limits now, and the engine reads that only when it starts.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {{ code: number, stdout: string }} info the `CGROUP_INFO_ARGS` result
+ * @param {readonly string[]} dirs runtime dirs whose `bus` the engine can use
+ * @returns {Promise<{ kind: 'none' } | HostFixes | HostBlocked | { kind: 'restart', names: string }>}
+ */
+export async function limitsGap(ctx, info, dirs) {
+  const limits = engineLimits(info)
+  if (limits.kind !== 'off') return { kind: 'none' }
+  const names = limitNames(limits.off)
+  const cgroups = await engineCgroups(ctx, info, dirs)
+  if (cgroups.kind === 'rootful' || cgroups.kind === 'unknown') {
+    return limitsBlocked(
+      cannotScan(`its Docker engine reports that it cannot limit: ${names}. Every scan worker needs these limits`),
+      'Use a Linux kernel with the cgroup controllers cpu, memory and pids (`docker info` lists what is missing as warnings)',
+    )
+  }
+  const { uid } = await identity(ctx)
+  const [fix, bus] = [await limitsFix(ctx, uid), await userBusNeed(ctx, uid)]
+  if (fix.kind === 'blocked') return fix
+  const steps = [...bus.steps, ...fix.steps]
+  if (steps.length > 0) return { kind: 'fixes', reasons: [...bus.reasons, ...fix.reasons], steps }
+  const delegation = await limitDelegation(ctx, uid)
+  if (delegation.kind === 'no_cgroup_v2') {
+    return limitsBlocked(
+      cannotScan(`it does not use cgroup v2, which Docker needs to limit containers (${names}) without root. Every scan worker ` +
+        'needs these limits'),
+      'Start this computer with cgroup v2 (kernel option `systemd.unified_cgroup_hierarchy=1`)',
+    )
+  }
+  if (delegation.kind === 'no_user_manager' || !(await sessionRuns(ctx, uid, await runtimeDir(ctx, uid)))) {
+    return limitsBlocked(
+      cannotScan(`Docker runs without a systemd user session, so it cannot limit containers (${names}). Every scan worker needs ` +
+        'these limits'),
+      `Log in to this account directly (on the computer or over SSH, not with \`su\` or \`sudo\`). ${USER_BUS_HINT}`,
+    )
+  }
+  return { kind: 'restart', names }
 }
 
 /**
@@ -338,7 +434,7 @@ const userBusNeed = async (ctx, uid) =>
 
 /**
  * The root step installing the user bus, when it is missing (stock Debian server images). No steps when Kovo knows no
- * package for it: the engine then runs without container limits.
+ * package for it: the engine then starts without container limits, and {@link limitsGap} says so.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid @returns {Promise<HostFixes>}
  */
 export async function userBusFix(ctx, uid) {
@@ -600,6 +696,10 @@ export async function writeRootUninstall(ctx) {
     if (!(await exists(ctx, file))) continue
     leftovers.push(file)
     lines.push(`rm -f ${file}`)
+  }
+  if (await exists(ctx, DELEGATE_FILE)) {
+    leftovers.push(DELEGATE_FILE)
+    lines.push(`rm -f ${DELEGATE_FILE}`, 'systemctl daemon-reload || true')
   }
   const root = await rootRunner(ctx)
   const packages = []

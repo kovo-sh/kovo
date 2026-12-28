@@ -14,6 +14,7 @@ import { readWorkerSession } from '../../worker-session-reader.ts'
 import type { ActionContext } from '../action-context.ts'
 import { listRunFiles, readRunFileSlice, resolveRunFsDir } from './run-fs-jail.ts'
 import type { RunFsRoot } from './run-fs-jail.ts'
+import { assertScanWorkerLimits } from './scan-worker.ts'
 
 export const SUBDOMAIN_DISCOVERY_TIMEOUT_MS = 30_000
 
@@ -167,6 +168,7 @@ export function createRunWithAsyncDiscovery(
 async function createRun({ store, execution }: ActionContext, data: z.output<typeof newRun>) {
   const db = store()
   assertModelReadyForScan(db)
+  await assertScanWorkerLimits()
   const { created } = createRunWithAsyncDiscovery(db, data, {
     discover: runDiscoverySubdomainsForRun,
     supervise: (runId, task) => execution().runSupervisedBackgroundTask(runId, 'subdomain-discovery', task),
@@ -183,7 +185,10 @@ function removeRun({ store, execution }: ActionContext, data: { runId: string; s
 async function commandRun({ store, execution }: ActionContext, data: z.output<typeof runCommand>) {
   const db = store()
   // `pause` / `stop` / `approve_tier3` / … stay available so a run can always be wound down.
-  if (Object.hasOwn(MODEL_GATED_ACTIONS, data.action)) assertModelReadyForScan(db)
+  if (Object.hasOwn(MODEL_GATED_ACTIONS, data.action)) {
+    assertModelReadyForScan(db)
+    await assertScanWorkerLimits()
+  }
   const shouldDiscoverSubdomains = data.action === 'discover' && data.consent && (() => {
     try {
       return db.run(data.runId).phase === 'consent'

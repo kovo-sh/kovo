@@ -1,24 +1,31 @@
-// Setup's one line about an engine that runs without container limits: it works, so nothing else in setup would say it.
-import { resolveHome } from './rpc.mjs'
-import { startedWithoutLimits } from './runtime/linux-session.mjs'
-import { selectedLinuxEngine } from './setup-state.mjs'
-
-const WARNING = Object.freeze({
-  code: 'container_limits_off',
-  message: "Container memory and CPU limits do not apply: Kovo's Docker engine runs without the systemd user session. " +
-    'Containers work, but one can use all memory and CPU. `kovo doctor --json` says how to turn the limits on.',
-})
+// The container limits every scan worker runs with (`workerContainerCreateArgs` on the server): what an engine reports about
+// them, which cgroup controller each one needs, and the plain words for an engine that cannot apply them.
 
 /**
- * Adds the warning while Kovo's own Linux engine is selected and was started without limits. Read when the envelope is
- * written, so an engine this very call started is covered.
- * @param {(status: string, message: string, data?: object, fixes?: object[], warnings?: object[]) => number} emit
- * @param {{ platform: string, homedir: string, env: Record<string, string | undefined> }} ctx
+ * @typedef {'cpu' | 'memory' | 'pids'} LimitController the cgroup controller behind `--cpus`, `--memory`, `--pids-limit`
+ * @typedef {{ kind: 'on' } | { kind: 'off', off: LimitController[] } | { kind: 'unreported' }} EngineLimits `unreported`: the
+ *   engine's answer does not have these fields
  */
-export function withContainerLimitsWarning(emit, ctx) {
-  if (ctx.platform !== 'linux') return emit
-  return (status, message, data = {}, fixes = [], warnings = []) => {
-    const off = startedWithoutLimits(ctx.homedir) && selectedLinuxEngine(resolveHome(ctx)) === 'native'
-    return emit(status, message, data, fixes, off ? [...warnings, WARNING] : warnings)
-  }
+
+/** @type {Readonly<Record<LimitController, string>>} */
+const LIMIT_NAMES = Object.freeze({ cpu: 'CPU', memory: 'memory', pids: 'number of processes' })
+
+/** @type {readonly LimitController[]} */
+export const LIMIT_CONTROLLERS = Object.freeze(/** @type {LimitController[]} */ (Object.keys(LIMIT_NAMES)))
+
+/** A Go template (`docker info --format`) of what the engine reports about these limits, read by {@link readLimits}. */
+export const LIMITS_TEMPLATE = '{"cpu":{{json .CPUCfsQuota}},"memory":{{json .MemoryLimit}},"pids":{{json .PidsLimit}}}'
+
+/** @param {unknown} reported the parsed {@link LIMITS_TEMPLATE} answer @returns {EngineLimits} */
+export function readLimits(reported) {
+  const facts = /** @type {Record<string, unknown> | null | undefined} */ (reported)
+  if (LIMIT_CONTROLLERS.some(name => typeof facts?.[name] !== 'boolean')) return { kind: 'unreported' }
+  const off = LIMIT_CONTROLLERS.filter(name => facts?.[name] === false)
+  return off.length === 0 ? { kind: 'on' } : { kind: 'off', off }
 }
+
+/** "CPU, memory" @param {readonly LimitController[]} controllers */
+export const limitNames = controllers => controllers.map(name => LIMIT_NAMES[name]).join(', ')
+
+/** The message of a computer where Kovo can do nothing more about it. @param {string} why a sentence without its full stop */
+export const cannotScan = why => `Scans cannot run on this computer as it is: ${why}.`

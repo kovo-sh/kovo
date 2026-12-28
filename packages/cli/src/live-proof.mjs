@@ -21,9 +21,28 @@ const proofPath = home => join(home, 'run', 'live-proof.json')
  * @typedef {{ id: string, startedAt: string }} RunningContainer
  * @typedef {{ kind: 'observed', origin: string, containers: RunningContainer[] } | { kind: 'unknown' }} Observation
  *   `unknown`: no lab record, or the engine did not name running containers (nothing to prove from)
- * @typedef {{ schema: typeof PROOF_SCHEMA, repo: string, origin: string, containers: RunningContainer[],
- *   engine: string, dockerHost: string | null, docker: string[] }} Proof `docker`: the engine's docker argv prefix
+ * @typedef {{ engine: string, dockerHost: string | null, docker: string[] }} RuntimeRecord `docker`: its docker argv prefix
+ * @typedef {RuntimeRecord & { schema: typeof PROOF_SCHEMA, repo: string, origin: string,
+ *   containers: RunningContainer[] }} Proof `containers`: the Kovo server first
  */
+
+/** How to reach the engine Kovo drives now, for a later call. @param {object} ctx @param {string} home @returns {Promise<RuntimeRecord>} */
+export async function runtimeRecord(ctx, home) {
+  const runtime = await stackRuntime(ctx, resolveStackConfig(ctx, home))
+  const dockerHost = 'dockerHost' in runtime ? runtime.dockerHost : null
+  return { engine: runtime.engine, dockerHost, docker: runtime.dockerArgv([]) }
+}
+
+/** A recorded engine as a `stackRuntime`, without proving that it runs. @param {RuntimeRecord} record */
+export const recordedRuntime = ({ engine, dockerHost, docker }) => ({
+  kind: 'ready',
+  engine,
+  dockerHost,
+  dockerArgv: args => [...docker, ...args],
+  composeArgv: args => [...docker, 'compose', ...args],
+  // The VM's dashboard forward lasts as long as the VM, which the unchanged containers show never restarted.
+  publish: async () => ({ kind: 'ok' }),
+})
 
 /**
  * The containers as they run now, or null when one is gone, not running, unhealthy, or unreadable.
@@ -62,10 +81,8 @@ async function observe(engine, home, repo) {
  * @param {object} ctx @param {string} home @param {string} repo @param {Extract<Observation, { kind: 'observed' }>} seen
  */
 async function save(ctx, home, repo, { origin, containers }) {
-  const runtime = await stackRuntime(ctx, resolveStackConfig(ctx, home))
-  const dockerHost = 'dockerHost' in runtime ? runtime.dockerHost : null
   /** @type {Proof} */
-  const proof = { schema: PROOF_SCHEMA, repo, origin, containers, engine: runtime.engine, dockerHost, docker: runtime.dockerArgv([]) }
+  const proof = { schema: PROOF_SCHEMA, repo, origin, containers, ...(await runtimeRecord(ctx, home)) }
   mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
   writePrivateFile(proofPath(home), `${JSON.stringify(proof)}\n`)
 }
@@ -90,22 +107,16 @@ async function holds(ctx, home, repo) {
   const proof = readProof(home)
   if (proof === null || proof.repo !== repo) return false
   if (readLabRecord(home, labProjectName(repo))?.origin !== proof.origin) return false
-  const { engine, dockerHost, docker } = proof
-  const recorded = {
-    ...ctx,
-    stackRuntime: {
-      kind: 'ready',
-      engine,
-      dockerHost,
-      dockerArgv: args => [...docker, ...args],
-      composeArgv: args => [...docker, 'compose', ...args],
-      // The VM's dashboard forward lasts as long as the VM, which the unchanged containers show never restarted.
-      publish: async () => ({ kind: 'ok' }),
-    },
-  }
+  const recorded = { ...ctx, stackRuntime: recordedRuntime(proof) }
   if (!startedStackUnchanged(home, stackFingerprint(recorded, home))) return false
   const now = await inspectRunning(labEngine(recorded, home), proof.containers.map(c => c.id))
   return now !== null && now.every((c, i) => c.startedAt === proof.containers[i].startedAt)
 }
 
-export const liveProof = Object.freeze({ observe, save, holds })
+/** The Kovo server (id and start time) of the recorded proof; null without one. @param {string} home @returns {string | null} */
+function server(home) {
+  const kovo = readProof(home)?.containers[0]
+  return kovo === undefined ? null : `${kovo.id} ${kovo.startedAt}`
+}
+
+export const liveProof = Object.freeze({ observe, save, holds, server })

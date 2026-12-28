@@ -256,6 +256,8 @@ test('kovo doctor overlaps Docker probes and keeps the report order and duration
       'worker-image',
       'local-lab',
       'server-image',
+      'scan-worker',
+      'container-limits',
     ],
   )
   assert.ok(

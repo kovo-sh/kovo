@@ -257,7 +257,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   assert.equal(wire.serverFnId('runData'), '8211890cb2ef70bcbdc8acd02eab08dd3b1c2125aca12899a2ec51d0bd1d696b')
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
     'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
-    'downloadReportMarkdown', 'exportSarifAction', 'triageFindingAction', 'saveModel', 'testModel',
+    'downloadReportMarkdown', 'exportSarifAction', 'triageFindingAction', 'saveModel', 'testModel', 'checkScanWorker',
     'registerPersona', 'removePersona', 'testPersonaAuthAction', 'registerLabSignInProvider',
     'registerLabVendorRoutes', 'registerLabGateway', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
   ])
@@ -482,6 +482,10 @@ function doctorDocker({
     if (sub[0] === 'exec' && sub[2] === 'kovo' && sub[3] === 'node') return SANDBOX_PROBE[sandbox]
     if (sub[0] === 'buildx' && sub[1] === 'version')
       return buildxCode === 0 ? { code: 0, stdout: 'github.com/docker/buildx v0.39.1\n' } : { code: buildxCode, stderr: "docker: unknown command: docker buildx" }
+    if (sub[0] === 'info' && infoCode === 0 && sub[2]?.includes('.CgroupDriver')) {
+      const limits = { cpu: true, memory: true, pids: true }
+      return { code: 0, stdout: JSON.stringify({ driver: 'systemd', security: ['name=seccomp'], limits }) }
+    }
     if (sub[0] === 'info') return infoCode === 0 ? { code: 0, stdout: '27.3.1\n' } : { code: infoCode, stderr: 'Cannot connect to the Docker daemon' }
     if (sub[0] === 'compose' && sub[1] === 'version') return { code: 0, stdout: 'v2.29.1\n' }
     if (sub[0] === 'ps' && sub[1] === '-q') return { code: 0, stdout: sub[2] === 'kovo' ? 'kovoid\n' : 'proxyid\n' }
@@ -518,8 +522,13 @@ const healthy = async () => ({ status: 200, headers: {}, text: 'ok' })
 test('kovo doctor: all checks PASS on the bundled topology (table + --json)', async t => {
   const home = join(tempDir(t), 'stack')
   stack.materializeStack(home)
+  rpc.writeSession(home, { url: 'http://127.0.0.1:8000', token: TOKEN })
   const { runner } = doctorDocker()
-  const json = await cli(['doctor', '--dir', home, '--json'], { runner, request: healthy, nodeVersion: '24.1.0' })
+  const request = async (url: string) => {
+    if (!url.includes(wire.serverFnId('checkScanWorker'))) return healthy()
+    return { status: 200, headers: {}, text: JSON.stringify(wire.encodePayload({ result: { kind: 'started' } }).t) }
+  }
+  const json = await cli(['doctor', '--dir', home, '--json'], { runner, request, nodeVersion: '24.1.0' })
   assert.equal(json.code, 0, json.stdout)
   const envelope = JSON.parse(json.stdout)
   assert.equal(envelope.schemaVersion, 'kovo.agent/v1')
@@ -531,10 +540,10 @@ test('kovo doctor: all checks PASS on the bundled topology (table + --json)', as
   assert.equal(report.ok, true)
   assert.deepEqual(report.checks.map((c: { id: string }) => c.id), [
     'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'buildx', 'stack-files', 'health', 'isolation', 'worker-image', 'local-lab',
-    'server-image',
+    'server-image', 'scan-worker', 'container-limits',
   ])
   assert.ok(report.checks.every((c: { status: string }) => c.status === 'PASS'), JSON.stringify(report.checks))
-  const text = await cli(['doctor', '--dir', home], { runner, request: healthy, nodeVersion: '24.1.0' })
+  const text = await cli(['doctor', '--dir', home], { runner, request, nodeVersion: '24.1.0' })
   assert.equal(text.code, 0)
   assert.match(text.stdout, /^STATUS\s+CHECK\s+DETAIL/)
   assert.match(text.stdout, /all required checks passed/)

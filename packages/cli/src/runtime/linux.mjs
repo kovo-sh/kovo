@@ -1,22 +1,24 @@
 // Linux sandbox runtime: reuse a working Docker engine, else install rootless Docker (official static binaries,
 // pinned + SHA-256 verified) side by side under `~/.kovo/runtime/docker`. Never calls sudo: every one-time root fix
-// (uidmap, nftables, the user bus, subuid range, userns sysctl, the rootlesskit and the scoped Chromium AppArmor userns
-// profiles) is written to ONE script the human runs. `ensureRunning` restarts Kovo's engine on demand (e.g. after a reboot without linger).
+// (uidmap, nftables, the user bus, container limits, subuid range, userns sysctl, the rootlesskit and the scoped Chromium
+// AppArmor userns profiles) is written to ONE script the human runs.
+// `ensureRunning` restarts Kovo's engine on demand (e.g. after a reboot without linger).
 // The pinned downloads are in `linux-clients.mjs`; starting and watching dockerd is in `linux-engine.mjs`.
 // Every process / file / network effect goes through the injected `ctx`, so tests can fake them.
 import { dirname, join } from 'node:path'
+import { cannotScan } from '../container-limits.mjs'
 import {
   BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, installBuildx, managedDocker, PINS,
 } from './linux-clients.mjs'
 import {
-  engineEnv, engineLogTail, engineProcess, isOurPid, restartEngine, startEngine, waitForEngine,
+  engineEnv, engineLogTail, engineProcess, engineStop, isOurPid, restartEngine, startEngine, waitForEngine,
 } from './linux-engine.mjs'
 import {
   exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, run, runtimeDir, SERVICE_NAME,
 } from './linux-host.mjs'
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import {
-  blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, needsHuman, rootlesskitStep,
+  blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, limitsGap, needsHuman, rootlesskitStep,
   userBusFix, userThenSetup, writeRootUninstall,
 } from './linux-root-fixes.mjs'
 import {
@@ -26,7 +28,7 @@ import {
 export {
   BUILDX_VERSION, clientsInstalled, COMPOSE_VERSION, DOCKER_VERSION, installClients, kovoClientsReady, PINS,
 } from './linux-clients.mjs'
-export { engineProcess, systemdUnit } from './linux-engine.mjs'
+export { engineProcess, engineStop, systemdUnit } from './linux-engine.mjs'
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
 export { apparmorProfile } from './linux-root-fixes.mjs'
 
@@ -268,12 +270,26 @@ export async function ensureRunning(ctx) {
  * @param {RuntimeCtx} ctx @param {Ready} engine
  */
 async function lacksUserBus(ctx, engine) {
+  const { info, dirs } = await cgroupInfo(ctx, engine)
+  return (await engineCgroups(ctx, info, dirs)).kind === 'no_user_bus' && (await userBus(ctx, dirs[0])).kind !== 'running'
+}
+
+/**
+ * The engine's own cgroup report, and the runtime dirs whose user bus it can use (this session's first).
+ * @param {RuntimeCtx} ctx @param {Ready} engine
+ */
+async function cgroupInfo(ctx, engine) {
   const xdg = await runtimeDir(ctx, (await identity(ctx)).uid)
   const [cmd, ...args] = engine.dockerArgv([...CGROUP_INFO_ARGS])
   const socket = /^unix:\/\/(\/.+)$/.exec(engine.dockerHost ?? '')?.[1]
   const dirs = socket === undefined ? [xdg] : [xdg, dirname(socket)]
-  const cgroups = await engineCgroups(ctx, await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost)), dirs)
-  return cgroups.kind === 'no_user_bus' && (await userBus(ctx, xdg)).kind !== 'running'
+  return { info: await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost)), dirs }
+}
+
+/** {@link limitsGap} of an answering engine. @param {RuntimeCtx} ctx @param {Ready} engine */
+async function engineLimitsGap(ctx, engine) {
+  const { info, dirs } = await cgroupInfo(ctx, engine)
+  return limitsGap(ctx, info, dirs)
 }
 
 /**
@@ -316,9 +332,48 @@ function blocked(reason, title) {
  * @returns {Promise<InstallResult>}
  */
 async function installWith(ctx, pinTable) {
-  const result = await prepareEngine(ctx, pinTable)
+  const prepared = await prepareEngine(ctx, pinTable)
+  const result = prepared.kind === 'ready' ? await withLimits(ctx, prepared, pinTable) : prepared
   if (result.kind === 'ready') await dropOfferedScript(ctx)
   return result
+}
+
+/**
+ * An engine is usable only when it can limit containers: every scan worker runs with limits. One that started before this
+ * computer allowed limits starts again, when it is Kovo's own and runs no container.
+ * @param {RuntimeCtx} ctx @param {Ready} engine @param {PinTable} pinTable @returns {Promise<InstallResult>}
+ */
+async function withLimits(ctx, engine, pinTable) {
+  const gap = await engineLimitsGap(ctx, engine)
+  switch (gap.kind) {
+    case 'none':
+      return engine
+    case 'fixes':
+      return needsHuman(ctx, gap.reasons, gap.steps)
+    case 'blocked':
+      return { kind: 'blocked', reason: gap.reason, remediation: gap.remediation }
+    case 'restart': {
+      if (!(await stopIdleEngine(ctx, engine))) {
+        const own = (await engineProcess(ctx)).kind !== 'not_installed'
+        const how = own
+          ? `${await engineStop(ctx)}. This stops everything that runs in Kovo's sandbox; setup starts it again`
+          : 'restart Docker'
+        const why = own ? 'Containers are running in it, so Kovo did not stop it.' : 'Kovo did not install it, so Kovo does not stop it.'
+        const reason = `Docker started before this computer allowed it to limit containers (${gap.names}), and it reads that only ` +
+          `when it starts. Scans cannot run until it starts again. ${why}`
+        return blocked(reason, `When no scan is running, ${how}`)
+      }
+      ctx.log(`linux runtime: starting the engine again so that it can limit containers (${gap.names})`)
+      const again = await prepareEngine(ctx, pinTable)
+      if (again.kind !== 'ready' || (await engineLimitsGap(ctx, again)).kind === 'none') return again
+      return blocked(
+        cannotScan(`Docker still cannot limit containers (${gap.names}) after a new start. Every scan worker needs these limits`),
+        'Restart this computer',
+      )
+    }
+    default:
+      throw new Error(`unhandled limits gap: ${JSON.stringify(gap)}`)
+  }
 }
 
 /** @param {RuntimeCtx} ctx @param {PinTable} pinTable @returns {Promise<InstallResult>} */
@@ -328,12 +383,18 @@ async function prepareEngine(ctx, pinTable) {
   if (found.kind === 'ready' || found.kind === 'needs_compose' || found.kind === 'needs_buildx') {
     const noBus = found.kind === 'ready' && (await lacksUserBus(ctx, found))
     const chromium = await chromiumFix(ctx)
-    const bus = noBus ? await userBusFix(ctx, (await identity(ctx)).uid) : { reasons: [], steps: [] }
-    const steps = [...chromium.steps, ...bus.steps]
-    if (steps.length > 0) return needsHuman(ctx, [...chromium.reasons, ...bus.reasons], steps)
+    // One script for everything this computer needs: the limits' steps have the bus among them.
+    const engine = found.kind === 'ready'
+      ? found
+      : ready(found.engine, found.endpoint, clientArgv(linuxPaths(ctx.homedir), found.client))
+    const gap = await engineLimitsGap(ctx, engine)
+    const none = { reasons: [], steps: [] }
+    const session = gap.kind === 'fixes' ? gap : noBus ? await userBusFix(ctx, (await identity(ctx)).uid) : none
+    const steps = [...chromium.steps, ...session.steps]
+    if (steps.length > 0) return needsHuman(ctx, [...chromium.reasons, ...session.reasons], steps)
     if (found.kind === 'ready') {
       if (!noBus) return found
-      // Kovo knows no package for the bus: its own engine starts again without container limits.
+      // Kovo knows no package for the bus: its own engine starts again without container limits ({@link withLimits} says so).
       if (!(await stopIdleEngine(ctx, found))) return blocked(NO_USER_BUS, USER_BUS_HINT)
     }
   }
