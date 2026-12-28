@@ -12,7 +12,7 @@ import test from 'node:test'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labBootFixes } from '../packages/cli/src/setup-jobs.mjs'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = stderr => ({ code: 1, stdout: '', stderr })
@@ -30,7 +30,7 @@ const BAD_SEED =
  * `state.stopsWhenAsked`: it stops at Kovo's first request; `state.app`: whether the app answers; `state.build`: the
  * service whose build fails, with `state.buildLog`.
  */
-function lab(t, emulate = {}, build = {}) {
+function lab(t, emulate = {}, build = {}, egress = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-helper-blame-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'app-a')
@@ -78,18 +78,21 @@ function lab(t, emulate = {}, build = {}) {
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) {
         const IPAddress = state.fake === 'running' ? FAKE_IP : ''
-        return ok(cmd.endsWith('emulate0beef') ? JSON.stringify({ [network]: { IPAddress } }) : '{}')
+        return ok(
+          cmd.endsWith('emulate0beef') ? JSON.stringify({ [network]: { IPAddress } }) : '{}',
+        )
       }
       if (args[0] === 'exec' && args[2] === 'node' && args[5]?.startsWith(`http://${FAKE_IP}:`)) {
         state.probes++
         if (state.stopsWhenAsked) state.fake = 'exited'
         return state.fake === 'running' ? ok('{"status":401}') : fail('ECONNREFUSED')
       }
-      if (args[0] === 'exec' && args[2] === 'node') return state.app ? ok('200\n') : fail('ECONNREFUSED')
+      if (args[0] === 'exec' && args[2] === 'node')
+        return state.app ? ok('200\n') : fail('ECONNREFUSED')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       return ok()
     },
-  })
+  }, egress)
   let time = 0
   const clock = { now: () => time, sleep: async ms => void (time += ms) }
   const home = join(root, 'home')
@@ -98,7 +101,15 @@ function lab(t, emulate = {}, build = {}) {
     labBoot(
       { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
       {
-        ...{ repo, labSource, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000, engine, home },
+        ...{
+          repo,
+          labSource,
+          composeFile: LAB_COMPOSE_FILE,
+          service: 'web',
+          port: 3000,
+          engine,
+          home,
+        },
         rpc: async name => {
           if (name === 'createProject') return { id: '00000000-0000-4000-8000-0000000000eb' }
           if (name === 'registerLabVendorRoutes') return { hosts: [] }
@@ -127,7 +138,10 @@ function blamesKovo(result) {
   assert.equal(result.fixBy, 'kovo', result.hint)
   assert.match(result.hint, /not a mistake in the lab file: change nothing there/)
   assert.doesNotMatch(result.hint, /Fix |lab\.compose|emulate\.config/)
-  assert.deepEqual(result.services.map(s => s.name), ['emulate'])
+  assert.deepEqual(
+    result.services.map(s => s.name),
+    ['emulate'],
+  )
 }
 
 function blamesSeed(result) {
@@ -135,7 +149,10 @@ function blamesSeed(result) {
   assert.equal(result.fixBy, 'compose_file', result.hint)
   assert.match(result.hint, /the seed holds something Emulate cannot read/)
   assert.match(result.hint, /\.kovo\/emulate\.config\.json/)
-  assert.deepEqual(result.services.map(s => s.name), ['emulate'])
+  assert.deepEqual(
+    result.services.map(s => s.name),
+    ['emulate'],
+  )
 }
 
 // ---- A failed build ----
@@ -152,7 +169,10 @@ test("a failed build of Kovo's fake-vendor image is Kovo's: check the network, t
   assert.match(result.hint, /Kovo's own image/)
   assert.match(result.hint, /network.*`kovo lab boot --json`.*`kovo upgrade`/)
   assert.ok(result.services[0].logTail.some(line => line.includes('EAI_AGAIN')))
-  assert.deepEqual(labBootFixes(result).map(f => f.command), ['kovo upgrade --json', 'kovo lab boot --json'])
+  assert.deepEqual(
+    labBootFixes(result).map(f => f.command),
+    ['kovo upgrade --json', 'kovo lab boot --json'],
+  )
 })
 
 test("a failed build of the user's service, or of the fake with the lab file's own build settings, is the lab file's", async t => {
@@ -165,15 +185,32 @@ test("a failed build of the user's service, or of the fake with the lab file's o
     const result = await boot()
     assert.equal(result.stage, 'build')
     assert.equal(result.fixBy, 'compose_file')
-    assert.ok(result.hint.startsWith(`Building ${name} failed. Fix .kovo/lab.compose.yml`), result.hint)
+    assert.ok(
+      result.hint.startsWith(`Building ${name} failed. Fix .kovo/lab.compose.yml`),
+      result.hint,
+    )
     assert.deepEqual(result.fixes, [])
   }
+})
+
+test("a host the gate refused another build does not explain the failed build of Kovo's image", async t => {
+  const buildLog = blockedLine('build', 'telemetry.example.com')
+  const { state, boot } = lab(t, {}, {}, { buildLog })
+  Object.assign(state, { build: 'emulate', buildLog: NPM_FAILED })
+  blamesKovo(await boot())
+  state.buildLog = `${NPM_FAILED}connect telemetry.example.com refused\n`
+  assert.equal((await boot()).fixBy, 'build_hosts')
 })
 
 // ---- A fake that stops after it started ----
 
 test('a fake that stops after it started, on a boot: Kovo’s with a good seed, the lab file’s with a bad one', async t => {
-  for (const how of [{ fake: 'exited' }, { fake: 'restarting' }, { stopsWhenAsked: true }, { fake: 'exited', app: false }])
+  for (const how of [
+    { fake: 'exited' },
+    { fake: 'restarting' },
+    { stopsWhenAsked: true },
+    { fake: 'exited', app: false },
+  ])
     for (const [log, blames] of [
       [CRASHED, blamesKovo],
       [BAD_SEED, blamesSeed],
@@ -198,7 +235,11 @@ test('the same on a restart, whether or not the app answers without the fake', a
       const result = await restart({ fake: 'exited', app, log })
       blames(result)
       assert.match(result.hint, /stopped just after it started again[.:].*`kovo lab boot --json`/)
-      assert.equal(state.downs, app ? 1 : 0, 'a lab whose app answers is not left running without its fakes')
+      assert.equal(
+        state.downs,
+        app ? 1 : 0,
+        'a lab whose app answers is not left running without its fakes',
+      )
     }
 })
 
@@ -208,7 +249,10 @@ test("a running fake leaves a silent app with the app's own diagnosis", async t 
   const restarted = lab(t)
   for (const result of [await booted.boot(), await restarted.restart({ app: false })]) {
     assert.equal(result.kind, 'failed')
-    assert.deepEqual(result.services.map(s => s.name), ['web'])
+    assert.deepEqual(
+      result.services.map(s => s.name),
+      ['web'],
+    )
     assert.doesNotMatch(result.hint, /fake vendor/)
   }
 })

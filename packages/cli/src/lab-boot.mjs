@@ -442,10 +442,11 @@ async function bootLab(ctx, input, secrets, egress) {
         const end = await endBuild(false)
         const buildHosts = end?.hosts.kind === 'learned' ? end.hosts.hosts : reach.hosts
         const own = kovoEmulateBuild(model.services[name])
-        // The build of Kovo's own image needs no host the lab lists, so what the gate blocked is not why it failed.
-        const blocks = end === null || own
+        // The gate's report covers every build of this boot: Kovo's own image counts only the hosts its own log names.
+        const attempts = (end?.report.attempts ?? []).filter(a => !own || output(built).includes(a.host))
+        const blocks = end === null
           ? null
-          : diagnoseBuildBlocks(end.report, { service: name, log: output(built), faked: fakedHosts, buildHosts })
+          : diagnoseBuildBlocks({ ...end.report, attempts }, { service: name, log: output(built), faked: fakedHosts, buildHosts })
         if (blocks !== null && blocks.kind !== 'none')
           return failed('build', blocks.kind === 'build_hosts_blocked' ? 'build_hosts' : 'compose_file', services, blocks.hint)
         const fault = diagnoseRegistryFault(`Building ${name}`, buildkitErrors(output(built)))
