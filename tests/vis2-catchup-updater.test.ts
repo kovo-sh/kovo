@@ -3,7 +3,7 @@
  * own. Only the package download (`npm`) and the service manager (`systemctl`) are stand-ins on PATH.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
   chmodSync,
@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const DEPLOY = 'tools/run-viewer/deploy'
@@ -139,7 +140,8 @@ echo $! >"${pidFile}"`,
     },
     async update() {
       const args = ['--app', app, '--roots', runs, '--auth', 'none', '--live', `unix:${socket}`]
-      const child = spawn(
+      const { child } = spawnDisposable(
+        t,
         process.execPath,
         [
           join(checkout, DEPLOY, 'update-devbox.mts'),
@@ -147,6 +149,7 @@ echo $! >"${pidFile}"`,
         ],
         { env, stdio: ['ignore', 'pipe', 'pipe'] },
       )
+      assert.ok(child.stdout && child.stderr)
       let output = ''
       for (const stream of [child.stdout, child.stderr])
         stream.setEncoding('utf8').on('data', chunk => (output += chunk))
