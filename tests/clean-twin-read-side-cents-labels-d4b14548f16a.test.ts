@@ -3,7 +3,8 @@
  * R3-05 review of d4b14548f16a: cents labels that only the order reads show (refund rows, a running total of the
  * customer, a remaining amount) also bound the growth of an unlabelled order total. Labels both reads show alike (prices
  * of order lines) say nothing about the growth. c60-23d9a73d48: an order without cents labels proves no over-refund, so
- * the confirming rounds label the paid amount, the order total and the refunds in cents.
+ * the confirming rounds label the paid amount, the order total and the refunds in cents. c60-c2a9b0e7b3: on the wire a line
+ * price is the same as another tender, so beside order lines only a refund above the paid amount and the lines confirms.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -119,7 +120,6 @@ test('FP: two refunds of 70 on an order without cents labels reject beside any r
 })
 
 test('TP twin: two refunds of 70.00 in cents confirm beside read labels that agree with them', () => {
-  const lines = both(10000)
   const rounds: Rounds = {
     'no label': [{ refunded_cents: 0 }, { refunded_cents: 14000 }],
     'rows in cents': [{ refunded_cents: 0 }, { refunded_cents: 14000, refunds: cents(7000, 7000) }],
@@ -135,12 +135,21 @@ test('TP twin: two refunds of 70.00 in cents confirm beside read labels that agr
       { refunded_cents: 0, customer: { refunded_cents: 900000 } },
       { refunded_cents: 14000, customer: { refunded_cents: 914000 } },
     ],
-    'prices of order lines': [
-      { refunded_cents: 0, lines },
-      { refunded_cents: 14000, lines },
-    ],
     'no total on any read': [{}, { refunds: both(7000, 7000) }],
   }
   assert.deepEqual(verdicts(7000, rounds, true, PAID_CENTS, 'amount_cents'), [])
   assert.deepEqual(verdicts(7000, rounds, false, UNLABELLED, 'amount_cents'), [], 'unlabelled paid')
+})
+
+test('beside the prices of order lines, only refunds above the paid amount and the lines confirm', () => {
+  const lines = both(10000)
+  const beside = (refunded_cents: number): Rounds => ({
+    'prices of order lines': [
+      { refunded_cents: 0, lines },
+      { refunded_cents, lines },
+    ],
+  })
+  assert.deepEqual(verdicts(7000, beside(14000), false, PAID_CENTS, 'amount_cents'), [])
+  assert.deepEqual(verdicts(16000, beside(32000), true, PAID_CENTS, 'amount_cents'), [])
+  assert.deepEqual(verdicts(16000, beside(32000), false, UNLABELLED, 'amount_cents'), [])
 })

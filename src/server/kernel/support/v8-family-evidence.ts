@@ -14,9 +14,9 @@
  *   header-name list), and the request bodies must carry the same object for the differential kind.
  * - `settledOrderOperands` (BH46): the operands of an underpaid-fulfillment judgement, read from the one settled order
  *   record of a readback: the root, or the sole value of single-key wrappers, that carries a charge key itself (a
- *   list, a multi-key envelope or a payment / installment / tender sub-record never stands in). Charge, settled total
- *   and state come from that record's own fields; conflicting fields resolve toward rejection (highest charge against
- *   lowest settled total), and a settled total that is not a decimal is unknown (no operand, fail closed).
+ *   list, a multi-key envelope or a payment / installment / tender sub-record never stands in). Settled total and
+ *   state come from that record's own fields, the paid side from every tender it shows (`settledOrderCeiling`);
+ *   conflicting fields resolve toward rejection (highest charge against lowest settled total), and a settled total that is not a decimal is unknown (no operand, fail closed).
  * - `requestBodiesAgree` (BH56): two requests carry the same body (bytes or structured decoded fields); shared by the
  *   parser differential and the balance-minting denied-control binding. `credHeaderPairs` and `recordedJsonPayload` are
  *   the families' / hydration's principal and wire-body reads.
@@ -39,6 +39,7 @@ import {
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
 import { asJson, canonicalJson, readBodyJson, type StepJsonSource } from './json-leaves.ts'
 import { parserReadings } from './observed-operation.ts'
+import { settledOrderCeiling, type SettledCeilingKeys } from './settled-order-ceiling.ts'
 import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
 import { recordedBodyField, stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import {
@@ -593,24 +594,24 @@ export interface SettledOrderOperands {
   state: string | undefined
 }
 
-/** Charge, settled total and state of the one settled order record (see module doc); `undefined` when unknown. */
+/** Every tender paid, settled total and state of the one settled order record (see module doc); `undefined` when unknown. */
 export function settledOrderOperands(
   root: unknown,
-  chargeKeys: readonly string[],
-  totalKeys: readonly string[],
-  stateKeys: readonly string[],
+  keys: Readonly<Record<'charged' | 'fulfilled' | 'state', readonly string[]>>,
+  ceilingKeys: SettledCeilingKeys,
 ): SettledOrderOperands | undefined {
-  const rec = settledRecord(root, chargeKeys)
+  const rec = settledRecord(root, keys.charged)
   if (!rec) return undefined
-  const paid = ownEntries(rec, chargeKeys).flatMap(v => decimalOf(v) ?? []),
-    totalsRaw = ownEntries(rec, totalKeys),
+  const paid = settledOrderCeiling(rec, { equation: 'underpaid_fulfillment', keys: ceilingKeys }),
+    totalsRaw = ownEntries(rec, keys.fulfilled),
     totals = totalsRaw.flatMap(v => decimalOf(v) ?? [])
-  if (paid.length === 0 || totals.length === 0 || totals.length !== totalsRaw.length)
+  if (paid === undefined || !ownEntries(rec, keys.charged).some(v => decimalOf(v) !== undefined))
     return undefined
-  const state = ownEntries(rec, stateKeys).find(
+  if (totals.length === 0 || totals.length !== totalsRaw.length) return undefined
+  const state = ownEntries(rec, keys.state).find(
     (v): v is string => typeof v === 'string' && v.trim().length > 0,
   )
-  return { paid: Math.max(...paid), total: Math.min(...totals), state: state?.trim() }
+  return { paid: paid.amount, total: Math.min(...totals), state: state?.trim() }
 }
 
 // Bare English words such as `hidden` are ordinary cookie/header values, never placeholders.

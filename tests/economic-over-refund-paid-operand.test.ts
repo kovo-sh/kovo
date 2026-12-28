@@ -1,7 +1,8 @@
 /**
  * QA-A0D3863D2-ECON-PAID-KEYS: over_refund hydrates paidAmount from the settled charge on the readback order.
- * A gross / pre-discount `order_amount` never stands in for it, so it cannot inflate the ceiling (a missed over-refund)
- * or shrink it below a charge that added tax / shipping (a refund within the charge read as an over-refund).
+ * A gross / pre-discount `order_amount` never stands in for it, so it cannot shrink the ceiling below a charge that added
+ * tax / shipping (a refund within the charge read as an over-refund). c60-c2a9b0e7b3: beside a charge, `order_amount: 120`
+ * is on the wire the same as `gift_card: 120`, a second tender in major units, so it is added to the ceiling.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -52,14 +53,15 @@ function hydrate(order: Record<string, unknown>, refund: number) {
   )
 }
 
-test('over_refund: a gross order_amount above the charge never inflates paidAmount', () => {
+test('over_refund: an order_amount above the charge may be another tender, so it only raises paidAmount', () => {
   const out = hydrate({ order_amount: 120, amount_paid_cents: 100 }, 110)
-  assert.equal(out.paidAmount, 100)
+  assert.equal(out.paidAmount, 12_100)
   assert.deepEqual(out.refundedAmounts, [110])
+  assert.equal(hydrate({ amount_paid_cents: 100 }, 110).paidAmount, 100)
 })
 
 test('over_refund: an order_amount below a charge that added tax / shipping never shrinks paidAmount', () => {
-  assert.equal(hydrate({ order_amount: 80, amount_paid_cents: 100 }, 90).paidAmount, 100)
+  assert.equal(hydrate({ order_amount: 80, amount_paid_cents: 100 }, 90).paidAmount, 8100)
 })
 
 test('over_refund: an order_amount alone hydrates no paidAmount (fail closed)', () => {

@@ -126,11 +126,47 @@ test('a nested line-item total never stands in for the settled order total', () 
 })
 
 test('the settled total of a wrapped order record still binds to its own charge', () => {
-  const wrapped = {
-    order: { amount_paid: 50, total: 100, status: 'paid', items: [{ total: 100 }] },
+  const order = { amount_paid: 50, total: 100, status: 'paid' }
+  assert.equal(hydrated({ order }).fulfilledValue, 100)
+  assert.equal(evaluate({ order }).confirmed, true)
+  // c60-aa4059e055: on the wire a row `{ total: 100 }` is a line item or a second tender, so it refuses the claim.
+  const listed = { order: { ...order, items: [{ total: 100 }] } }
+  assert.equal(hydrated(listed).fulfilledValue, 100)
+  assert.equal(evaluate(listed).confirmed, false)
+})
+
+// c60-aa4059e055: every tender the order record shows counts as paid, whatever its name.
+test('an order paid with several tenders is underpaid only when all of them fall short', () => {
+  const shapes: Readonly<Record<string, (n: number) => Record<string, unknown>>> = {
+    'store credit': n => ({ store_credit: n }),
+    'an unnamed tender': n => ({ zorb: n }),
+    'an amount as text': n => ({ gift_card: `$${n}.00` }),
+    'a nested tender': n => ({ gift_card: { id: 7, amount: n } }),
+    'a tender with its own total': n => ({ gift_card: { total: n } }),
+    'a list of the other tenders': n => ({
+      payments: [
+        { method: 'voucher', amount: n - 5 },
+        { method: 'points', amount: 5 },
+      ],
+    }),
   }
-  assert.equal(hydrated(wrapped).fulfilledValue, 100)
-  assert.equal(evaluate(wrapped).confirmed, true)
+  for (const [name, tender] of Object.entries(shapes)) {
+    const order = (paid: number, n: number) => ({
+      id: 42,
+      amount_paid: paid,
+      ...tender(n),
+      order_total: 100,
+      status: 'paid',
+    })
+    assert.equal(evaluate(order(80, 20)).confirmed, false, name)
+    assert.equal(evaluate(order(50, 20)).confirmed, true, name)
+  }
+})
+
+test('the charge in cents beside the same charge in major units counts once', () => {
+  const twin = { amount_paid: 50, paid_cents: 5000, total: 100, status: 'paid' }
+  assert.equal(hydrated(twin).paidAmount, 50)
+  assert.equal(evaluate(twin).confirmed, true)
 })
 
 // R3-05 review round 2: conflicting settled totals and a boolean paid flag.

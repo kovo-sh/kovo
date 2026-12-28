@@ -11,6 +11,11 @@ import {
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import {
+  settledOrderCeiling,
+  type SettledCeilingKeys,
+  type SettledOrderCeiling,
+} from './settled-order-ceiling.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { restReadbackOnTarget } from './evidence-binding.ts'
 import {
@@ -122,11 +127,13 @@ import {
   rawRequestBodyText,
   reqBodyOf,
   headerLookupCIStrict,
-  paidCeiling,
 } from './hydrate-2.ts'
 
 export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefined =>
-  settledOrderOperands(root, ECON_KEYS.charged, ECON_KEYS.fulfilled, ECON_KEYS.state)
+  settledOrderOperands(root, ECON_KEYS, SETTLED_CEILING_KEYS)
+/** `over_refund`: all that one read shows as paid, in cents; `undefined` when it cannot be read. */
+export const paidCeilingInCents = (root: unknown): SettledOrderCeiling | undefined =>
+  settledOrderCeiling(root, { equation: 'over_refund', keys: SETTLED_CEILING_KEYS })
 
 export function extractBalanceMap(rec: HRec | undefined, ledgers: unknown[] = []) {
   // qa-05ed: a repeated-key read folds last-wins (one of two balances), so it reads no balance map (fail closed)
@@ -364,6 +371,14 @@ export const ECON_KEYS = {
   discount: keyVars('discount_applied discount_amount discount'),
   total: keyVars('final_total_paid total_paid finaltotal total'),
 } as const
+const withCents = (keys: readonly string[]): readonly string[] =>
+  keys.flatMap(k => [k, `${k}cents`, `${k}_cents`])
+const SETTLED_CEILING_KEYS: SettledCeilingKeys = {
+  paid: withCents([...ECON_KEYS.paid, ...ECON_KEYS.charged, 'charged']),
+  paidFlags: ['paid', 'charged'],
+  orderTotals: withCents([...ECON_KEYS.fulfilled, ...ECON_KEYS.subtotal]),
+  refunds: [...ECON_KEYS.refTotal, ...ECON_KEYS.refundRecords],
+}
 /**
  * R3-05 review: the paid ceiling folds every paid number of both reads, so it is in cents only when each object holding
  * one shows cents, and an unlabelled amount beside it is that same amount (in cents, or in major units). A tender row or
@@ -391,7 +406,7 @@ function paidShownInCents(roots: readonly unknown[]): boolean {
   const complete = roots.every(root => walkJsonBounded(root, visitor).kind === 'complete')
   return complete && shown && agrees
 }
-const holdsPaid = (o: object): boolean =>
+export const holdsPaid = (o: object): boolean =>
   Object.entries(o).some(([k, v]) => Number.isFinite(v) && ECON_KEYS.paid.includes(k.toLowerCase()))
 /** How many objects of `root` hold a paid amount. */
 const paidIn = (root: unknown): number => {

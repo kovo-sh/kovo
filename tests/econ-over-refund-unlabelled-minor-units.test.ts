@@ -3,7 +3,8 @@
  * c60-23d9a73d48: `over_refund` on a clean shop that shows an order in dollars and its refunds in cents, with no unit
  * label: 4.00 goes back on 100.00, and every number the wire shows is 100 and 400. The same bytes are a real over-refund
  * in a one-unit shop, so only amounts labelled in cents on both sides ever prove one. pmr-e49efb34cd8b: once they are, an
- * unrelated amount in cents (a fee, a line price) never blocks the proof.
+ * unrelated amount in cents (a fee) never blocks the proof. c60-c2a9b0e7b3: a line price is on the wire the same as a second
+ * tender (`gift_card: { amount_cents }`), so it raises the paid ceiling, and only a refund above both confirms.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -112,17 +113,21 @@ const fee = { fee: { amount_cents: 30 } }
 const line = { line: { amount_cents: 10_000 } }
 const orderCents = (refunded_cents: number): Rec => ({ ...paidCents, refunded_cents })
 const plain = (amount: number): Sent => [[amount, { refund_id: 're_1', amount }]]
-const cents: Sent = [[14_000, { refund_id: 're_1', amount_cents: 14_000 }]]
-for (const [n, before, after] of [
-  ['a new processing fee', {}, fee],
-  ['an unchanged line price', line, line],
+const centsOf = (amount_cents: number): Sent => [
+  [amount_cents, { refund_id: 're_1', amount_cents }],
+]
+const cents = centsOf(14_000)
+for (const [n, before, after, over] of [
+  ['a new processing fee', {}, fee, 14_000],
+  ['an unchanged line price', line, line, 24_000],
 ] as const) {
-  const [base, fin] = [
-    { ...orderCents(0), ...before },
-    { ...orderCents(14_000), ...after },
-  ]
-  yes(`$140 back beside ${n}, every total in cents`, base, plain(14_000), fin)
-  yes(`$140 back beside ${n}, amount in cents`, { ...paidCents, ...before }, cents, {
+  const base = { ...orderCents(0), ...before },
+    dollars = `$${over / 100}`
+  yes(`${dollars} back beside ${n}, every total in cents`, base, plain(over), {
+    ...orderCents(over),
+    ...after,
+  })
+  yes(`${dollars} back beside ${n}, amount in cents`, { ...paidCents, ...before }, centsOf(over), {
     ...paidCents,
     ...after,
   })
@@ -132,6 +137,10 @@ for (const [n, before, after] of [
     ...after,
   })
 }
+no('$140 back beside an unchanged line price', { ...orderCents(0), ...line }, plain(14_000), {
+  ...orderCents(14_000),
+  ...line,
+})
 yes(
   'a fee inside the refund response',
   paidCents,

@@ -69,7 +69,6 @@ import {
   findConflictingOracleInputKeys,
   normalizeV8OracleInputKeys,
   parseRecJson,
-  paidCeiling,
   discountScopedThreshold,
   findNumericField,
   eitherNum,
@@ -92,6 +91,8 @@ import {
   hydrateParserCache,
   type EconOpCtx,
   ECON_KEYS,
+  holdsPaid,
+  paidCeilingInCents,
   refundTotalReader,
   refundAmountsInCents,
   requestedRefund,
@@ -371,8 +372,8 @@ const sentTokensOf = (e: HEntry | undefined): ReadonlySet<string> | null => {
 }
 
 /**
- * R3-05 review of pmr-9801cf717d1d: both reads show the same values under every paid key, in any order. `paidCeiling` folds
- * numbers to the largest, so a steady `latest_payment: { paid_cents }` would hide an order's own paid amount that moved,
+ * R3-05 review of pmr-9801cf717d1d: both reads show the same values under every paid key, in any order. the ceiling folds
+ * them to one amount, so a steady `latest_payment: { paid_cents }` would hide an order's own paid amount that moved,
  * also one it cannot read (`'100.00 USD'`, `{ amount_cents }`). A boolean `paid` flag is no amount.
  */
 const samePaidShown = (a: unknown, b: unknown): boolean => {
@@ -398,8 +399,9 @@ const samePaidShown = (a: unknown, b: unknown): boolean => {
 }
 
 /**
- * R3-05 review of pmr-9801cf717d1d: the record showing the cumulative refund `total` shows the paid ceiling itself, or as its
- * tender rows. The paid amount of one nested payment need not be all the order was paid, so it never bounds that total.
+ * R3-05 review of pmr-9801cf717d1d: the record showing the cumulative refund `total` holds a paid amount itself, or in its
+ * tender rows, and shows all of the paid ceiling. The paid amount of one nested payment need not be all the order was paid,
+ * so it never bounds that total.
  */
 const ownsPaidCeiling = (root: unknown, total: number | undefined, paid: number): boolean => {
   let owned = false
@@ -407,8 +409,10 @@ const ownsPaidCeiling = (root: unknown, total: number | undefined, paid: number)
     const entries = Object.entries(o)
     if (!entries.some(([k, v]) => v === total && ECON_KEYS.refundedCents.includes(k.toLowerCase())))
       return
-    const own = entries.filter(([, v]) => !isPlainRec(v))
-    if (paidCeiling([Object.fromEntries(own)], ECON_KEYS.paid) === paid) owned = true
+    const ownPaid =
+      holdsPaid(o) ||
+      entries.some(([, v]) => Array.isArray(v) && v.some(row => isPlainRec(row) && holdsPaid(row)))
+    if (ownPaid && paidCeilingInCents(o)?.amount === paid) owned = true
   }
   const walk = walkJsonBounded(
     root,
@@ -431,7 +435,13 @@ function hydrateEconomicOperands(
     r !== undefined && (lower ? r < h : r > h) ? r : h
   // BH61: over_refund operands come only from a baseline and final read of one object and scope
   if (eq === 'over_refund' && rbPair(c)) {
-    const hostPaid = paidCeiling([baseJson, finJson], K.paid), // R3-05 / n14: split tenders sum, twins only raise
+    // R3-05 / n14, c60-c2a9b0e7b3: every tender sums, twins only raise, and a read that cannot be read binds nothing
+    const basePaid = paidCeilingInCents(baseJson),
+      finPaid = paidCeilingInCents(finJson),
+      hostPaid =
+        basePaid && finPaid && (basePaid.holdsPaid || finPaid.holdsPaid)
+          ? Math.max(basePaid.amount, finPaid.amount)
+          : undefined,
       refActs = c.actRecs.filter(a => is2xx(a.status) && !isReadMethod(a.method)),
       totals = refundTotalReader(baseJson, finJson)
     // QA-55351BC6B n2: an unread baseline refund is unknown (never 0), so a cumulative final total is no window delta;
@@ -444,12 +454,14 @@ function hydrateEconomicOperands(
         hostPaid !== undefined &&
         ownsPaidCeiling(baseJson, totals.baseline, hostPaid) &&
         ownsPaidCeiling(finJson, totals.final, hostPaid) &&
-        paidCeiling([baseJson], K.paid) === hostPaid &&
-        paidCeiling([finJson], K.paid) === hostPaid &&
+        basePaid?.amount === hostPaid &&
+        finPaid?.amount === hostPaid &&
         samePaidShown(baseJson, finJson),
       hostFinRef = totals.final,
       baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved'),
-      finTotal = baseRef.kind === 'observed' && paidSteady ? hostFinRef : undefined
+      // A total within the ceiling is conserved whether or not an amount moved (a wallet `balance`); it never confirms.
+      withinPaid = hostPaid !== undefined && hostFinRef !== undefined && hostFinRef <= hostPaid,
+      finTotal = baseRef.kind === 'observed' && (paidSteady || withinPaid) ? hostFinRef : undefined
     // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
     const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
     const answers = refActs.map(parseRecJson),

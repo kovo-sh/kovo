@@ -288,32 +288,6 @@ function eachObject(root: unknown, visit: (node: StrRec) => void): boolean {
   )
 }
 /**
- * QA-B5CBADA71 n14: the paid ceiling of `roots`: the largest paid-keyed number anywhere, or the sum of one array's
- * tender rows (each row's paid-keyed number), so a split payment never reads as its first tender. Paid values only
- * raise the ceiling (an over-stated ceiling never confirms); a walk past its ceiling is unread (`undefined`).
- */
-export function paidCeiling(
-  roots: readonly unknown[],
-  paidKeys: readonly string[],
-): number | undefined {
-  const keys = new Set(paidKeys),
-    vals: number[] = []
-  const tenders = (xs: readonly unknown[]): void => {
-    const rows = xs.flatMap(x => (isPlainRec(x) ? [Math.max(...keyedNums(x, keys))] : []))
-    if (rows.some(Number.isFinite))
-      vals.push(rows.filter(Number.isFinite).reduce((a, b) => a + b, 0))
-  }
-  for (const root of roots) {
-    if (Array.isArray(root)) tenders(root)
-    const read = eachObject(root, node => {
-      vals.push(...keyedNums(node, keys))
-      for (const v of Object.values(node)) if (Array.isArray(v)) tenders(v)
-    })
-    if (!read) return undefined
-  }
-  return vals.length > 0 ? Math.max(...vals) : undefined
-}
-/**
  * QA-B5CBADA71 n15 (+ R3-05 review): the threshold of the APPLIED discount: the threshold-keyed number held in the very
  * object that holds the discount number `findNumericField` reads as `discountApplied` (same BFS), and every threshold
  * held beside any discount-keyed number must agree with it. Another promotion's threshold (an upsell tier) never binds;

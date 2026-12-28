@@ -6,7 +6,7 @@
  *   - n7 `findCapValue`: disagreeing cap-named siblings or a substring-only cap name bind no cap.
  *   - n1 `webhookReadbackBound`: a short id, an untimed / straddling / off-origin readback, or a pure echo never binds.
  *   - n4 `exactReadKey`: reads aimed at different accounts by selector header never share a read key.
- *   - n14 `paidCeiling`: split tenders sum; n15 `discountScopedThreshold`: only the applied discount's own threshold.
+ *   - n14 `settledOrderCeiling`: split tenders sum; n15 `discountScopedThreshold`: only the applied discount's own threshold.
  *   - n5 R3-05 revision: clocked `hydratable_entries` stay seq-ordered (a same-ms back-to-back or straddling pair is
  *     never `concurrent`, which would skip strict-order vetoes such as `isStrictlyAfter` anchors).
  */
@@ -23,7 +23,8 @@ import {
   webhookReadbackBound,
 } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { exactReadKey } from '../src/server/kernel/support/resource-identity.ts'
-import { discountScopedThreshold, paidCeiling } from '../src/server/kernel/support/hydrate-2.ts'
+import { discountScopedThreshold } from '../src/server/kernel/support/hydrate-2.ts'
+import { settledOrderCeiling } from '../src/server/kernel/support/settled-order-ceiling.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { HydratableEntry } from '../src/server/kernel/ir/transcript-entry.ts'
 import { citedSteps } from './helpers/webhook-delivery-readback.ts'
@@ -252,7 +253,11 @@ describe('n4 exactReadKey binds the account selector header', () => {
 describe('n14 / n15 economic operands bind their own scope', () => {
   it('n14: a split tender sums instead of reading the first row as the paid ceiling', () => {
     const order = { paid: true, payments: [{ amount: 30 }, { amount: 70 }] }
-    assert.equal(paidCeiling([order], ['amount']), 100)
+    const keys = { paid: ['amount'], paidFlags: ['paid'], orderTotals: [], refunds: [] }
+    assert.deepEqual(settledOrderCeiling(order, { equation: 'underpaid_fulfillment', keys }), {
+      amount: 100,
+      holdsPaid: true,
+    })
   })
   it('n15: only the applied discount object threshold binds; disagreeing thresholds bind none', () => {
     const ok = { shipping: { min_subtotal: 500 }, discount: { amount: 10, min_subtotal: 100 } }
