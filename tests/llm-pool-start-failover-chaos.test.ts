@@ -261,17 +261,18 @@ for (const protocol of protocols) {
   const opening = ': PROCESSING\n\n' + sse(dialect.opening)
 
   describe(`${protocol}: an accepted HTTP 200 stays in the safe window until output arrives`, () => {
-    const faults: readonly [string, Respond][] = [
-      ['a keepalive then a stall', res => res.write(opening)],
-      ['an in-stream overloaded_error', res => res.end(opening + sse([dialect.overloaded]))],
-      ['a keepalive then a connection reset', thenReset(opening)],
+    // Only an error frame earns the primary its one re-send; a stall or reset moves to the backup at once.
+    const faults: readonly [string, Respond, number][] = [
+      ['a keepalive then a stall', res => res.write(opening), 1],
+      ['an in-stream overloaded_error', res => res.end(opening + sse([dialect.overloaded])), 2],
+      ['a keepalive then a connection reset', thenReset(opening), 1],
     ]
-    for (const [name, fault] of faults) {
+    for (const [name, fault, primaryHits] of faults) {
       test(`${name} is served by the backup with one start event`, async t => {
         const { result, events, hits } = await runPool(t, protocol, fault)
         assert.equal(result.stopReason, 'stop')
         assert.equal(textOf(result.content), answer)
-        assert.deepEqual(hits, [1, 1])
+        assert.deepEqual(hits, [primaryHits, 1])
         assert.equal(events.filter(type => type === 'start').length, 1)
         assert.ok(!events.includes('error'))
       })
