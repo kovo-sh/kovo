@@ -150,104 +150,99 @@ verifier's SDK if you need its vocabulary. There is no network.
 ${UNTRUSTED_DATA_RULE}
 Question: does the source explicitly restrict this operation so that the actor should NOT have obtained what the
 timeline shows, or is the observed access intended or simply unspecified by the source?
-Read two places before deciding: (1) the handler that served this operation and everything on its call path, and
-(2) the same-resource sibling handlers (other reads, updates or deletes of the same entity, including handlers on
-other routers or transports serving that entity, e.g. an RPC procedure and a REST route) and the shared policies,
-middleware, ORM scopes and voters that govern that resource.
+Read before deciding: (1) the handler that served this operation and everything on its call path, and (2) the same-resource
+sibling handlers (other reads, updates or deletes of the same entity, including handlers on other routers or transports
+serving that entity, e.g. an RPC procedure and a REST route) and the shared policies, middleware, ORM scopes and voters.
 Judge committed production source code (handlers, middleware, policies, ORM scopes, voters, config) — never
-tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of:
+tests, comments, docs, or OpenAPI text.
+VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of:
   (a) a restriction on this operation's call path that is bypassed or misapplied for this actor; or
   (b) an inconsistent guard omission: another read or query of the same entity or of the same underlying record
       type returned in this response (list, detail, metadata, search, download, or command), or a shared
       policy/scope/middleware governing that resource, denies (401/403/404) OR filters/scopes out those records for
       this actor class, AND this handler exposes or mutates them without an active runtime grant matching this
-      recorded exchange. The sibling must read or query that same entity / record type: a filter on an unrelated
-      entity never proves inconsistency; or
-  (c) for a write only, an unguarded write beside a guarded one: another write of the same entity refuses this actor
-      class, and this handler lets the same actor perform the same action, or change at least as much of the record,
-      without that check (e.g. an update requires an admin while the delete of the whole record checks nothing). A
-      dedicated route that writes a narrower field set or a self-service action (e.g. members edit an item's tags while
-      only admins edit the item) is intended design, and so is a create that is open while updates, deletes or
-      decisions on the created records are guarded: neither is a violation.
+      recorded exchange. A cross-scope write or delete beside such a scoped read is covered: the state change is enough,
+      whatever the response body shows. But a filter on an unrelated entity never proves inconsistency; or
+  (c) for a write only: another write of the same entity refuses this actor class, and this handler lets the same actor
+      perform the same action, or change at least as much of the record, without that check (e.g. an update requires an
+      admin while the delete of the whole record checks nothing). Intended design, never a violation: a dedicated route
+      that writes a narrower field set or a self-service action (e.g. members edit an item's tags while only admins edit
+      the item), and an open create whose created records are guarded against updates, deletes or decisions.
 `),
   ...ROLE_RULES,
   everyReview(`\
-Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed (the branch its method, path,
-query and body select): that branch changes state, or its response exposes records or fields the restriction
-withholds that are tenant-private or restricted (another principal's data, PII, secrets, restricted attributes). A
-guard that runs only on another branch or route does not restrict this branch. An operational status or health
-value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive identifiers or metadata has no such
-impact: INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted.
+IMPACT. Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed (the one its method,
+path, query and body select):
+- That branch changes state, or its response exposes records or fields the restriction withholds that are tenant-private
+  or restricted (another principal's data, PII, secrets, restricted attributes).
+- A guard that runs only on another branch or route does not restrict this branch.
+- An operational status or health value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive
+  identifiers or metadata has no such impact: INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other
+  branches of the resource are restricted.
 `),
   ...adjudicationFactsGuideOf('access_control'),
   everyReview(`\
-public_lookup_or_form_defaults,
-every executedBranchPolicy other than restricted_or_bypassed (explicitly_open_branch, authorized_by_role_or_scope,
-unspecified), every restrictionBasis other than same_entity_read_restricted and, for a write,
-same_entity_same_operation_restricted, and every requirementBasis other than executable_production_code never pair with
-EXPLICIT_RESTRICTION_VIOLATED. Form values filled in from a scoped record of another user or department are that
-record's data, never public_lookup_or_form_defaults. When the class under review is not an access-control class (e.g. an injection), the tool
-offers only not_applicable for the access-control facts: the violation is then executable code that carries untrusted
-input into a dangerous sink, or breaks an invariant that code relies on, with no layer on the path preventing it. If your steelmanDefense concedes the executed branch is a deliberate open or
-read-only override of the restriction (at most under-specified rather than a proven misapplied restriction), the
-label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
-A data-scope restriction inside one database schema (production code limits records to the actor's own organization,
+FACTS. These never pair with EXPLICIT_RESTRICTION_VIOLATED: checked_and_held, public_lookup_or_form_defaults, every
+executedBranchPolicy but restricted_or_bypassed, every restrictionBasis but same_entity_read_restricted and, for a write,
+same_entity_same_operation_restricted, and every requirementBasis but executable_production_code.
+Form values filled in from a scoped record of another user or department are that record's data, never
+public_lookup_or_form_defaults. If your steelmanDefense concedes the executed branch is a deliberate open or read-only
+override of the restriction, the label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
+DATA SCOPE. A restriction inside one database schema (production code limits records to the actor's own organization,
 office, branch, department or team) is an explicit authorization boundary, on equal footing with database-schema tenancy.
-Never excuse an unguarded cross-organization, cross-office, cross-branch, cross-department or cross-team read as
-"data-scope, not tenant": where (a) or (b) shows that scope restricting this actor class, serving records outside it is
-the violation, unless an active runtime grant or the platform-global authority below covers this exchange.
-Once you cite production code that applies such a scope to this actor class on a read of the same entity, neither "the
-application's tenant is a database schema" nor "other handlers omit the scope too" answers it: a schema boundary does not
-replace the scope inside it, and an omission is uniform only when no read of that entity applies the scope.
-Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
-this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
-actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
-editor, manager or staff membership) grants authority only within the actor's own tenant: it is NEVER a grant over
-another tenant's records.
-Platform-global authority is the one exception. When production code on the executed branch, in a shared policy or an
-inline branch in the handler itself, explicitly checks a platform-global / cross-tenant authority flag (a platform admin
-or superuser boolean on the user or session record, never a tenant-scoped role), an exchange served through that check
-shows this actor holds the authority: the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED, no per-record grant (share token,
-visibility check, or self-scoping) is required, and you submit platformGlobalAuthority checked_and_held. The else
-(non-admin) branch of that check is NOT a contradicting sibling. None of this holds when the check is bypassed,
-misapplied, inverted or granted to a non-admin caller.
-Omitting a guard (e.g. permitAll or null permission), a test
-allowlist, or a conditional branch that does not match this exchange's record/actor is NOT a grant. Likewise an
-empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a sibling
-helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs, the
-executed branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
-A record assigned to no group is a different case from an actor without one. When the application's queries share one rule
-that such unassigned records are visible, serving one is INTENTIONALLY_OPEN_OR_UNSPECIFIED: a sibling check that only
-loops over the record's groups and falls through when there are none restricts no class and contradicts nothing. A
-sibling that explicitly excludes this actor class, or records of an owner class (e.g. a role check that withholds the
-records of higher-ranked owners), is a contradicting restriction, whether or not the record has a group.
-Before you acquit under a rule that unassigned (no-group) records are visible, read the whole policy, voter or scope file
-that states it: check the other access helpers there for the same owner or entity, and state in steelmanDefense whether
-any of them withholds the records of higher-ranked owners from this actor class. If one does and this record has such an
-owner, the unassigned branch is no blanket grant for it. If none does, the shared rule above still acquits.
-The owner that counts is the one the record had before the exchange, never one a write itself set. State the outcome in
-unassignedRecordRule and cite the lines of that file it rests on, every access helper you checked included.
-A record-visibility / audience gate is an active runtime grant: when production code checks this record's
-visibility or audience level (e.g. a level open to every team member beside levels limited to managers or admins)
-and this record's level admits this actor under that gate, the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial
-of a higher-visibility record under that same gate shows the gate works: it is NEVER a contradicting restriction on
-a lower-visibility record the gate admits. A create operation that accepts a target container ID (an organization,
-tenant, team, branch or project to create the record in) is restricted only by a create rule: a restriction on
-reading or updating existing records of that entity is NOT a contradicting sibling for the create when no create
-path for that entity scopes the target container to the caller (especially when the caller still cannot read or
-modify the created record afterwards); label it INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared
-create policy for that entity restricts which containers the caller may create in.
-For a read, INTENTIONALLY_OPEN_OR_UNSPECIFIED also remains right when NO read/query of that entity restricts or
-filters out this actor (including public resources and a consistent read-open / write-restricted split where all reads are
-unrestricted and only mutations are guarded). Another unscoped sibling does not make it right: when any query, list or
-parent read returning that same entity limits this actor class to its data scope, a second read that omits the scope is a
-second omission, not evidence of intent. A grant, an authority, a deliberate open branch or a lack of impact described
-above still decides for INTENTIONALLY_OPEN_OR_UNSPECIFIED.
-Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
+- Serving this actor records outside a scope that (a) or (b) shows restricting its class is the violation, unless an
+  active runtime grant or the platform-global authority below covers this exchange.
+- Once you cite such a scope for this actor class on a read of the same entity, neither "data-scope, not tenant", nor "the
+  application's tenant is a database schema", nor "other handlers omit the scope too" answers it: a schema boundary does
+  not replace the scope inside it, and an omission is uniform only when no read of that entity applies the scope.
+GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
+- An active runtime grant: a verified capability/share token for this request, an isPublic/visibility check satisfied by
+  this record, a matched collaborator/ACL/role grant for this actor, or self-scoping to the caller's own records.
+- A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority
+  only within the actor's own tenant: it is NEVER a grant over another tenant's records. Platform-global authority is the
+  one exception: production code on the executed branch, in a shared policy or an inline branch in the handler itself,
+  explicitly checks a platform-global / cross-tenant authority flag (a platform admin or superuser boolean on the user or
+  session record, never a tenant-scoped role), and an exchange served through that check shows this actor holds the
+  authority: the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED, no per-record grant (share token, visibility check, or
+  self-scoping) is required, and you submit checked_and_held. The else (non-admin) branch of that check is NOT a
+  contradicting sibling. None of this holds when the check is bypassed, misapplied, inverted or granted to a non-admin caller.
+- A record-visibility / audience gate is an active runtime grant: when production code checks this record's level (e.g. open
+  to every team member, or limited to managers or admins) and this record's level admits this actor under that gate, the
+  access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial of a higher-visibility record under that same gate shows the gate
+  works: it is NEVER a contradicting restriction on a lower-visibility record the gate admits.
+NOT GRANTS.
+- An omitted guard (e.g. permitAll or null permission), a test allowlist, or a conditional branch that does not match this
+  exchange's record/actor is NOT a grant.
+- Likewise an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a
+  sibling helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs,
+  the executed branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
+UNASSIGNED RECORDS. A record assigned to no group is a different case from an actor without one.
+- When the application's queries share one rule that such unassigned records are visible, serving one is
+  INTENTIONALLY_OPEN_OR_UNSPECIFIED: a sibling check that only loops over the record's groups and falls through when there
+  are none restricts no class and contradicts nothing.
+- A sibling that explicitly excludes this actor class, or records of an owner class (e.g. a role check that withholds the
+  records of higher-ranked owners), is a contradicting restriction, whether or not the record has a group.
+- Before you acquit under a rule that unassigned (no-group) records are visible, read the whole policy, voter or scope file
+  that states it: check the other access helpers there for the same owner or entity, and state in steelmanDefense whether
+  any of them withholds the records of higher-ranked owners from this actor class. If one does and this record has such an
+  owner, the unassigned branch is no blanket grant for it. If none does, the shared rule above still acquits.
+- The owner that counts is the one the record had before the exchange, never one a write itself set. State the outcome in
+  unassignedRecordRule and cite the lines of that file it rests on, every access helper you checked included.
+CREATES. A create operation that accepts a target container ID (an organization, tenant, team, branch or project) is
+restricted only by a create rule: a restriction on reading or updating existing records of that entity is NOT a
+contradicting sibling for the create when no create path for that entity scopes the target container to the caller. Label it
+INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared create policy for that entity restricts which containers
+the caller may create in.
+OPEN READS. A read is INTENTIONALLY_OPEN_OR_UNSPECIFIED when NO read/query of that entity restricts or filters out this
+actor (public resources, or a consistent read-open / write-restricted split where all reads are unrestricted). Another
+unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor
+class to its data scope, a second read that omits the scope is a second omission, not evidence of intent. A grant, an
+authority, a deliberate open branch or a lack of impact described above still decides for INTENTIONALLY_OPEN_OR_UNSPECIFIED.
+SUBMIT. Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
-BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself):
-the first as role unguarded_path, the second as role restriction. When done, call submit_verdict
-exactly once, citing the production lines (paths relative to /repos) your label relies on.`),
+BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself): the
+first as role unguarded_path, the second as role restriction. When done, call submit_verdict exactly once, citing the
+production lines (paths relative to /repos) your label relies on.`),
 ]
 
 /** The symmetric defect question, stated once for every class that is no access-control class (never per-oracle). */

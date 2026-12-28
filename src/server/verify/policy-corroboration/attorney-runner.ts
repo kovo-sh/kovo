@@ -7,14 +7,20 @@
  *      no live effect was sealed for (a board post included), and one an earlier close of the run acquitted on the same
  *      evidence (`acquittal-cache.ts`) are not;
  *   2. projects the blinded case file from the ONE witness picked by host wire facts (an endpoint whose witness settled
- *      `abstain.label_intentionally_open` is never re-argued on another draw, no multi-draw conviction fishing) and draws
+ *      `abstain.label_intentionally_open` is never re-argued on another draw) and draws
  *      the per-call `submit_verdict` label permutation (`host-draw.ts`);
- *   3. hands the brief to ONE attorney conversation. The caller sizes `lanes` to the cases it can
- *      pay for, and the live provider's health paces how many are open within it (`attorney-burst-pacer.ts`). No per-case step, turn or call cap exists;
- *      the pass ends at the caller's `signal` (its registered wall). Each case settles on its own: one still arguing
- *      or still waiting when the wall aborts is `unsettled.wall_exhausted`, one whose conversation, claim check or
- *      settlement throws is `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and
- *      neither erases a sibling's already persisted verdict;
+ *   3. hands the brief to ONE attorney conversation, and to at most one more, fresh and isolated, under one narrow
+ *      rule: the first ended `label_insufficient_evidence` although it cited both an `unguarded_path` and a
+ *      `restriction`, even after it was asked once, in the conversation, which fact is missing (`insufficient-
+ *      evidence-followup.ts`). No other end earns either: not an acquittal, not an uncited `INSUFFICIENT_EVIDENCE`,
+ *      and no conversation whose conviction the span-claim check contradicted. The second runs the whole of steps 4
+ *      and 5; what it answers settles the case, and when it answers nothing the first answer stands. The caller sizes
+ *      `lanes` to the cases it can pay for, and the live provider's health paces how many are open within it
+ *      (`attorney-burst-pacer.ts`). No per-case step, turn or call cap exists; the pass ends at the caller's `signal`
+ *      (its registered wall). Each case settles on its own: one still arguing or still waiting when the wall aborts
+ *      is `unsettled.wall_exhausted`, one whose conversation, claim check or settlement throws is
+ *      `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and neither erases a
+ *      sibling's already persisted verdict;
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
@@ -36,11 +42,9 @@ import {
   projectDefenseCaseFile,
   type ObservedDenialFact,
 } from './case-file.ts'
-import { hostReviewFaultOf, type HostReviewFault, type ReviewWallEnd } from './host-review-fault.ts'
+import type { HostReviewFault, ReviewWallEnd } from './host-review-fault.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
-import { verifyCitedSpans } from './span-attestor.ts'
-import { checkSpanClaims, contradictionCorrectionOf, verdictCardOf } from './span-claim-review.ts'
 import {
   spanClaimProbeOf,
   type SpanClaimCheck,
@@ -56,12 +60,7 @@ import {
   type SubmitVerdictToolSchema,
   type VerdictOffer,
 } from './submit-verdict.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
-  convictionBeforeSpanClaimOf,
-  type AdjudicatedOutcome,
-  type LabelPermutation,
-} from './reviewer-reply.ts'
+import { DEFENSE_ATTORNEY_LABELS, type LabelPermutation } from './reviewer-reply.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import { sealedAcquittalKeyOf, withoutAcquitted } from './acquittal-cache.ts'
 import {
@@ -89,6 +88,7 @@ import {
   type LeadFault,
   type LeadJudgedOutcome,
 } from './attorney-outcomes.ts'
+import { adjudicate, type CountSpanClaim, type ReviewTally } from './attorney-conversation.ts'
 import { priorExchangeBodiesOf, type PriorExchangeBody } from './prior-exchange-bodies.ts'
 import { packetOf, sha256Of } from './review-packet.ts'
 import { reviewPlanOf } from './review-plan.ts'
@@ -165,7 +165,8 @@ export function checkSubmitVerdictCall(
 
 /**
  * Asked once a conversation has a decodable verdict and before it ends: the text that sends the verdict back into the same
- * conversation, or `null` when the conversation may end with it. At most one verdict of a review is ever sent back.
+ * conversation, or `null` when the conversation may end with it. A conversation sends back at most one refuted conviction and
+ * one well-cited `INSUFFICIENT_EVIDENCE`.
  */
 export type VerdictCorrection = (args: unknown) => Promise<string | null>
 
@@ -232,7 +233,10 @@ export interface Tier2JudgedSummary {
   readonly wallExhausted: number
   /** Leads whose review or settlement threw (e.g. a store fault); siblings settle and persist independently. */
   readonly faulted: number
-  /** The host errors behind the `faulted` reviews (one whose settlement threw has none). */
+  /**
+   * The host errors behind the `faulted` reviews (one whose settlement threw has none), and those that ended a retry
+   * whose first answer stands.
+   */
   readonly hostFaults: readonly HostReviewFault[]
   /** Every `faulted` lead with the step that threw, a settlement included. */
   readonly faultedLeads: readonly LeadFault[]
@@ -242,7 +246,7 @@ export interface Tier2JudgedSummary {
   readonly sourceAbstentions: readonly []
   /** The stored leads excluded because the host sealed no live effect for them (a board post is only in `outcomes`). */
   readonly sourceOnly: readonly string[]
-  /** Conversations opened, and the most open at once (never above `lanes`). */
+  /** Reviews opened, and the most open at once (never above `lanes`; a retry runs in its review's own lane). */
   readonly argued: number
   /** Lead witnesses read back and settled on their recorded wire. */
   readonly witnessesSettled: number
@@ -259,6 +263,10 @@ export interface Tier2JudgedSummary {
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
   /** Convictions the check contradicted that went back to their reviewer (at most one per review). */
   readonly spanClaimsSentBack: number
+  /** Well-cited `INSUFFICIENT_EVIDENCE` verdicts asked which fact is missing (at most one per conversation). */
+  readonly insufficientClarified: number
+  /** Reviews that opened their one fresh conversation because the first still ended there. */
+  readonly insufficientRetried: number
   /** Sealed cases per effect kind; `db_row`: those a DB sensor attested. */
   readonly effects: {
     readonly state_delta: number
@@ -319,7 +327,7 @@ export function briefOfCase(
 }
 
 /** One sealed effect with its brief built, ready for its conversation. */
-type BriefedCase = ReviewPacket & {
+export type BriefedCase = ReviewPacket & {
   readonly brief: AttorneyBrief
   /** The intake decision behind the case. */
   readonly entry: ReviewIntake
@@ -443,16 +451,6 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   return { intake, decided, briefed, witnessesSettled }
 }
 
-type CountSpanClaim = (outcome: SpanClaimOutcome) => void
-
-/** What one pass counts of its span-claim checks. */
-interface SpanClaimTally {
-  readonly checked: CountSpanClaim
-  readonly sentBack: () => void
-}
-
-type Adjudication = AdjudicatedOutcome | ReviewWallEnd | HostReviewFault
-
 /** Settle a review the host could not finish. After the abort it was already reported unsettled. */
 function faulted(
   pass: Tier2JudgedPass,
@@ -470,103 +468,11 @@ function abstain(pass: Tier2JudgedPass, outcome: AbstainedOutcome): AbstainedOut
   return outcome
 }
 
-/**
- * One submission, decoded fail closed, every citation resolved at the pinned intake commit, with the check its mint
- * requires; the check is asked only about a conviction nothing else refuses.
- */
-async function assess(
-  pass: Tier2JudgedPass,
-  { brief, review, packetSha256, leadId }: BriefedCase,
-  args: unknown,
-  count: CountSpanClaim,
-): Promise<Adjudication> {
-  const packet = { packetSha256, leadId }
-  const parse = decodeSubmitVerdict(args, brief)
-  switch (parse.kind) {
-    case 'malformed':
-      return { kind: 'malformed', parse }
-    case 'fact_rejected':
-      // The last call left out or contradicted one of its own structured facts: no verdict was submitted.
-      return { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
-    case 'parsed':
-      break
-    default:
-      return assertNever(parse, 'SubmitVerdictDecode')
-  }
-  const { reply } = parse
-  const checks = verifyCitedSpans(pass.liveness, pass.repo, reply.citations)
-  const outcome = { kind: 'replied', reply, checks } as const
-  pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks))
-  const intakeCommitSha = pass.repo.intakeHeadSha
-  const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
-  // The mint reports this same gap first; nothing is left to check.
-  if (argued.kind === 'gap')
-    return { ...outcome, spanClaim: { kind: 'unverifiable', detail: argued.reason } }
-  const claim = { packet, review, scope: brief.scope, reply, verified: argued.spans }
-  const spanClaim = await checkSpanClaims(pass, claim)
-  switch (spanClaim.kind) {
-    case 'host_fault':
-    case 'wall_exhausted':
-      return spanClaim
-    case 'consistent':
-    case 'contradicted':
-    case 'unverifiable':
-      count(spanClaim)
-      return { ...outcome, spanClaim }
-    default:
-      return assertNever(spanClaim, 'SpanClaimOutcome')
-  }
-}
-
-/**
- * One conversation and what it settles with. Its first verdict is checked while the conversation is open: a conviction the
- * check contradicts goes back once with the exact finding, and the call that follows is assessed whole, from scratch. A
- * reviewer that repeats the refuted call, or ends without another, leaves the contradiction standing: the same claims are
- * never checked twice, so no second draw can pass them.
- */
-async function adjudicate(
-  pass: Tier2JudgedPass,
-  sealed: BriefedCase,
-  tally: SpanClaimTally,
-): Promise<Adjudication> {
-  /** The one submission assessed inside the conversation (empty until then). */
-  const assessed: { readonly args: string; readonly end: Adjudication }[] = []
-  const correctionOf: VerdictCorrection = async args => {
-    if (assessed.length > 0) return null
-    const end = await assess(pass, sealed, args, tally.checked)
-    assessed.push({ args: JSON.stringify(args), end })
-    if (end.kind !== 'replied' || end.spanClaim.kind !== 'contradicted') return null
-    tally.sentBack()
-    return contradictionCorrectionOf(end.spanClaim.detail)
-  }
-  let invocation: AttorneyInvocation
-  try {
-    invocation = await pass.attorney.argue(sealed.brief, pass.signal, correctionOf)
-  } catch (err) {
-    pass.timeline.threw(sealed, err)
-    return hostReviewFaultOf('attorney', err)
-  }
-  const [first] = assessed
-  switch (invocation.kind) {
-    case 'host_fault':
-    case 'wall_exhausted':
-      return invocation
-    case 'no_verdict':
-      return first?.end ?? { kind: 'failed', detail: invocation.detail }
-    case 'submitted':
-      return first !== undefined && first.args === JSON.stringify(invocation.args)
-        ? first.end
-        : assess(pass, sealed, invocation.args, tally.checked)
-    default:
-      return assertNever(invocation, 'AttorneyInvocation')
-  }
-}
-
 /** Settle one sealed effect, through the Tier 2 mint alone. */
 async function judge(
   pass: Tier2JudgedPass,
   sealed: BriefedCase,
-  tally: SpanClaimTally,
+  tally: ReviewTally,
 ): Promise<LeadJudgedOutcome> {
   const { lead, question, shownDenials, shown, brief, packetSha256, effect, bearing } = sealed
   const outcome = await adjudicate(pass, sealed, tally)
@@ -621,7 +527,7 @@ function unwitnessedLeadsOf(
   )
 }
 
-/** Argue every case, paced within `lanes` (one fresh conversation per case, each settling on its own). */
+/** Argue every case, paced within `lanes`, each settling on its own. */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
   const { timeline } = pass
   const { intake, decided, briefed, witnessesSettled } = timeline.planning(
@@ -643,9 +549,13 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   })
   const checked: SpanClaimOutcome[] = []
   let spanClaimsSentBack = 0
-  const tally: SpanClaimTally = {
+  let insufficientClarified = 0
+  let insufficientRetried = 0
+  const tally: ReviewTally = {
     checked: outcome => void checked.push(outcome),
     sentBack: () => void (spanClaimsSentBack += 1),
+    clarified: () => void (insufficientClarified += 1),
+    retried: () => void (insufficientRetried += 1),
   }
   const inSandbox = async (
     c: BriefedCase,
@@ -714,6 +624,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
       unverifiable: claimsOf('unverifiable'),
     },
     spanClaimsSentBack,
+    insufficientClarified,
+    insufficientRetried,
     effects: {
       state_delta: effectCount(e => e.kind === 'state_delta'),
       disclosure: effectCount(e => e.kind === 'disclosure'),

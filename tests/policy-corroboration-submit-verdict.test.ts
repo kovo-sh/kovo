@@ -67,7 +67,7 @@ test('decodeSubmitVerdict: violationCase is required and non-blank; a full symme
   }
 })
 
-test('submitVerdictTool: violationCase, steelmanDefense, then the structured facts precede label, all required', () => {
+test('submitVerdictTool: violationCase, steelmanDefense, then the structured facts precede label, all but missingFact required', () => {
   const params = submitVerdictTool(offerOf(OFFERED)).parameters as {
     properties: Record<string, { enum?: readonly string[] }>
     required: string[]
@@ -84,7 +84,10 @@ test('submitVerdictTool: violationCase, steelmanDefense, then the structured fac
     'label',
     'citations',
   ]
-  assert.deepEqual(Object.keys(params.properties), keys)
+  assert.deepEqual(
+    Object.keys(params.properties),
+    keys.toSpliced(keys.indexOf('citations'), 0, 'missingFact'),
+  )
   assert.deepEqual(params.required, keys)
   assert.deepEqual(params.properties.platformGlobalAuthority!.enum, [
     'none',

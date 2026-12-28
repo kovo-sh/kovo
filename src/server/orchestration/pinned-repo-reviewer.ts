@@ -436,6 +436,8 @@ export function bindPinnedRepoReviewer(
     runtime: hostRuntime,
     timeline: input.timeline,
   })
+  /** Conversations opened per lead: a second one shares no id, provider session or saved branch with the first. */
+  const openedOf = new Map<string, number>()
   const converse = async <End>(
     brief: PinnedReviewBrief,
     submissions: ReviewSubmissions<End>,
@@ -446,7 +448,10 @@ export function bindPinnedRepoReviewer(
     const verdictTool = brief.verdictTool
     const llm = llmOf({ tools: [bashPiTool, verdictTool], purpose: 'worker' }, callSignal)
     const bash = await shell.open(brief.priorBodies)
-    const conversation = conversations.open(packetOf(brief))
+    const nth = (openedOf.get(brief.leadId) ?? 0) + 1
+    openedOf.set(brief.leadId, nth)
+    const draw = nth === 1 ? '' : `.${nth}`
+    const conversation = conversations.open(packetOf(brief), draw)
     const tell = (content: string): void => {
       messages.push({ role: 'user', content })
       conversation.hostMessage(content)
@@ -456,7 +461,7 @@ export function bindPinnedRepoReviewer(
       { role: 'user', content: brief.caseFile },
     ]
     try {
-      const conversationId = `${reviewerId}.${brief.leadId}`
+      const conversationId = `${reviewerId}.${brief.leadId}${draw}`
       let wrapUpNoticed = false
       let textOnlyNoticed = false
       let cutStreak = 0

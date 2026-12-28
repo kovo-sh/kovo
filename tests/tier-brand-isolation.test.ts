@@ -350,6 +350,7 @@ const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply =
   restrictionBasis: 'same_entity_read_restricted',
   requirementBasis: 'executable_production_code',
   unassignedRecordRule: 'not_relied_on',
+  missingFact: null,
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [
     { path: 'src/routes/hook.ts', startLine: 42, endLine: 68, role: 'unguarded_path' },

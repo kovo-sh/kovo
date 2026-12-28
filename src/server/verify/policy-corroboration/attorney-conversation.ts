@@ -1,0 +1,173 @@
+/**
+ * How one case is argued: its attorney conversation, the verdicts that go back into it, and the one fresh conversation a
+ * well-cited `INSUFFICIENT_EVIDENCE` earns (`attorney-runner.ts` states the rule and settles what comes out).
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import type {
+  AttorneyInvocation,
+  BriefedCase,
+  Tier2JudgedPass,
+  VerdictCorrection,
+} from './attorney-runner.ts'
+import { hostReviewFaultOf, type HostReviewFault, type ReviewWallEnd } from './host-review-fault.ts'
+import { isWellCitedInsufficient, MISSING_FACT_QUESTION } from './insufficient-evidence-followup.ts'
+import { convictionBeforeSpanClaimOf, type AdjudicatedOutcome } from './reviewer-reply.ts'
+import { verifyCitedSpans } from './span-attestor.ts'
+import type { SpanClaimOutcome } from './span-claim-check.ts'
+import { checkSpanClaims, contradictionCorrectionOf, verdictCardOf } from './span-claim-review.ts'
+import { decodeSubmitVerdict } from './submit-verdict.ts'
+
+export type CountSpanClaim = (outcome: SpanClaimOutcome) => void
+
+/** What one pass counts of its conversations. */
+export interface ReviewTally {
+  readonly checked: CountSpanClaim
+  readonly sentBack: () => void
+  readonly clarified: () => void
+  readonly retried: () => void
+}
+
+type Adjudication = AdjudicatedOutcome | ReviewWallEnd | HostReviewFault
+
+/**
+ * One submission, decoded fail closed, every citation resolved at the pinned intake commit, with the check its mint
+ * requires; the check is asked only about a conviction nothing else refuses.
+ */
+async function assess(
+  pass: Tier2JudgedPass,
+  { brief, review, packetSha256, leadId }: BriefedCase,
+  args: unknown,
+  count: CountSpanClaim,
+): Promise<Adjudication> {
+  const packet = { packetSha256, leadId }
+  const parse = decodeSubmitVerdict(args, brief)
+  switch (parse.kind) {
+    case 'malformed':
+      return { kind: 'malformed', parse }
+    case 'fact_rejected':
+      // The last call left out or contradicted one of its own structured facts: no verdict was submitted.
+      return { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
+    case 'parsed':
+      break
+    default:
+      return assertNever(parse, 'SubmitVerdictDecode')
+  }
+  const { reply } = parse
+  const checks = verifyCitedSpans(pass.liveness, pass.repo, reply.citations)
+  const outcome = { kind: 'replied', reply, checks } as const
+  pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks))
+  const intakeCommitSha = pass.repo.intakeHeadSha
+  const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
+  // The mint reports this same gap first; nothing is left to check.
+  if (argued.kind === 'gap')
+    return { ...outcome, spanClaim: { kind: 'unverifiable', detail: argued.reason } }
+  const claim = { packet, review, scope: brief.scope, reply, verified: argued.spans }
+  const spanClaim = await checkSpanClaims(pass, claim)
+  switch (spanClaim.kind) {
+    case 'host_fault':
+    case 'wall_exhausted':
+      return spanClaim
+    case 'consistent':
+    case 'contradicted':
+    case 'unverifiable':
+      count(spanClaim)
+      return { ...outcome, spanClaim }
+    default:
+      return assertNever(spanClaim, 'SpanClaimOutcome')
+  }
+}
+
+/** How one conversation ended; `refuted`: the span-claim check contradicted a conviction in it. */
+interface ConversationEnd {
+  readonly end: Adjudication
+  readonly refuted: boolean
+}
+
+/**
+ * One conversation and what it settles with. A verdict is checked while the conversation is open: a conviction the check
+ * contradicts goes back once with the exact finding, and the call that follows is assessed whole, from scratch. A reviewer
+ * that repeats an assessed call, or ends without another, keeps what that call settled: the same claims are never checked
+ * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing, unless a
+ * conviction was refuted before it.
+ */
+async function converse(
+  pass: Tier2JudgedPass,
+  sealed: BriefedCase,
+  tally: ReviewTally,
+): Promise<ConversationEnd> {
+  /** The submissions assessed inside the conversation, in order. */
+  const assessed: { readonly args: string; readonly end: Adjudication }[] = []
+  let refuted = false
+  let clarified = false
+  const endOf = (args: unknown): Adjudication | undefined => {
+    const text = JSON.stringify(args)
+    return assessed.find(a => a.args === text)?.end
+  }
+  const correctionOf: VerdictCorrection = async args => {
+    if (refuted || endOf(args) !== undefined) return null
+    const end = await assess(pass, sealed, args, tally.checked)
+    assessed.push({ args: JSON.stringify(args), end })
+    if (end.kind !== 'replied') return null
+    if (end.spanClaim.kind === 'contradicted') {
+      refuted = true
+      tally.sentBack()
+      return contradictionCorrectionOf(end.spanClaim.detail)
+    }
+    if (clarified || !isWellCitedInsufficient(end.reply, end.checks)) return null
+    clarified = true
+    tally.clarified()
+    return MISSING_FACT_QUESTION
+  }
+  const settled = async (): Promise<Adjudication> => {
+    let invocation: AttorneyInvocation
+    try {
+      invocation = await pass.attorney.argue(sealed.brief, pass.signal, correctionOf)
+    } catch (err) {
+      pass.timeline.threw(sealed, err)
+      return hostReviewFaultOf('attorney', err)
+    }
+    switch (invocation.kind) {
+      case 'host_fault':
+      case 'wall_exhausted':
+        return invocation
+      case 'no_verdict':
+        return assessed.at(-1)?.end ?? { kind: 'failed', detail: invocation.detail }
+      case 'submitted':
+        return (
+          endOf(invocation.args) ?? (await assess(pass, sealed, invocation.args, tally.checked))
+        )
+      default:
+        return assertNever(invocation, 'AttorneyInvocation')
+    }
+  }
+  const end = await settled()
+  return { end, refuted }
+}
+
+/** The review of one case: its conversation, and the one fresh retry a well-cited `INSUFFICIENT_EVIDENCE` earns. */
+export async function adjudicate(
+  pass: Tier2JudgedPass,
+  sealed: BriefedCase,
+  tally: ReviewTally,
+): Promise<Adjudication> {
+  const first = await converse(pass, sealed, tally)
+  const { end } = first
+  const undecided = end.kind === 'replied' && isWellCitedInsufficient(end.reply, end.checks)
+  if (!undecided || first.refuted || pass.signal.aborted) return end
+  tally.retried()
+  const retry = await converse(pass, sealed, tally)
+  switch (retry.end.kind) {
+    case 'replied':
+    case 'wall_exhausted':
+      return retry.end
+    case 'host_fault':
+      // Reported beside the first answer, which it does not erase.
+      if (!pass.signal.aborted) tally.checked(retry.end)
+      return end
+    case 'failed':
+    case 'malformed':
+      return end
+    default:
+      return assertNever(retry.end, 'Adjudication')
+  }
+}

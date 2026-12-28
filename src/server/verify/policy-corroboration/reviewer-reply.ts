@@ -50,6 +50,8 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly steelmanDefense: string
   readonly unassignedRecordRule: UnassignedRecordRule
   readonly label: DefenseAttorneyLabel
+  /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
+  readonly missingFact: string | null
   readonly citations: readonly RoledCitation[]
 }
 
@@ -60,6 +62,7 @@ export type MalformedReplyReason =
   | 'steelman_not_string'
   | 'unassigned_record_rule_not_offered'
   | 'label_not_offered'
+  | 'missing_fact_not_string'
   | 'citations_not_array'
   | 'citation_malformed'
 

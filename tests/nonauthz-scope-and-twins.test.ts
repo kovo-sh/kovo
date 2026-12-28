@@ -192,13 +192,13 @@ describe('scope-native reviewer contract', () => {
   // form, the probe step that refers to the top-level probe, the harness tenant label, the empty contradictions list
   // of a consistent report, the sibling access helpers, the cited scope no steelman answers, the structured
   // no-group answer, the redirected outcome, the owner-filtered listing, the owner identity reads, and the handler and
-  // filter branch a cited restriction applies to), not re-measured on held-out decoys.
+  // filter branch a cited restriction applies to, the checklist layout and the optional missing fact), not re-measured on held-out decoys.
   test('the access_control texts are pinned byte for byte', () => {
     const { system, tool, span, spanSource, spanClaim } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, tool, span, spanSource, spanClaim].map(sha), [
-      '5d5b94440ff89f4d3aa092dcebeac3d9979638925a2598293af0ce1719b9e92b',
-      '2958509f64a3385bea7a854c592ad67db12b94698e52f70b0a688461412ea54e',
+      '02828c54f062829967548f986811a93e4c05fea4bec2c380737f470c54d46b25',
+      'e92c132295cc02415293eb42c33e09914a65e67cba09e1181044f5f43074d0ef',
       'a7703a9cf80dede41a09705f589b35e14817514e7f7cf5c8cdc6ac4a2ec966b4',
       '8eadbfaa22abc4b23c3bc3f12377ee37205814f3445a6303a7f70fa8ef22fb71',
       '9f57db14b611b0b79d5867058d97100f0fd6ead76b38d8e1c7b1490b854250b5',
