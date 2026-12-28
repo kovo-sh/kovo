@@ -17,7 +17,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { redactText } from './fix-prompt.mjs'
 import { httpRequest } from './http.mjs'
-import { rpcCall } from './rpc.mjs'
+import { RpcError, rpcCall } from './rpc.mjs'
 import { userKovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
@@ -465,7 +465,8 @@ export async function saveOpenRouter(ctx, conn, { key, source, credit }) {
   try {
     saved = await rpcCall(ctx, conn, 'saveModel', { ...OPENROUTER_DEFAULT_PROFILE, key, enabled: true })
   } catch (error) {
-    const signIn = /HTTP 401|Not signed in/.test(String(error?.message))
+    const failure = error instanceof RpcError ? error.failure : null
+    const signIn = failure?.kind === 'signed_out' || (failure?.kind === 'gate' && failure.status === 401)
     return blocked('key_save', `Kovo could not save the OpenRouter profile: ${scrub(error?.message ?? error, key)}`, [
       signIn ? { title: 'Sign the CLI in to Kovo', command: 'kovo login' } : { title: 'Check the Kovo stack', command: 'kovo status' },
     ])
