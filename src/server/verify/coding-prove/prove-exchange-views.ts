@@ -133,7 +133,11 @@ function wirePlanesOf(ex: RecordedRoundExchange, source: KernelBodySource) {
   }
 }
 
-/** The one wire core every kernel exchange view of a recorded hop spreads; each view adds only its own fields. */
+/**
+ * The one wire core every kernel exchange view of a recorded hop spreads; each view adds only its own fields. The
+ * broker's binary custody rides it from either source (a run fact holds body text only), so a non-UTF-8 reply is judged
+ * on its bytes in every view.
+ */
 export const kernelWireCoreOf = (ex: RecordedRoundExchange, source: KernelBodySource) => ({
   exchangeId: ex.exchangeId,
   seq: ex.seq,
@@ -141,6 +145,7 @@ export const kernelWireCoreOf = (ex: RecordedRoundExchange, source: KernelBodySo
   method: ex.method,
   status: ex.status,
   ...wirePlanesOf(ex, source),
+  ...(ex.binaryCustody ? { responseBinary: ex.binaryCustody } : {}),
 })
 
 /**
@@ -239,7 +244,6 @@ export function toTenancyExchange(
   const ex = stamp === null ? raw : stampAttestedCredential(raw, stamp)
   return {
     ...toRbacExchange(ex),
-    ...(ex.binaryCustody ? { responseBinary: ex.binaryCustody } : {}),
     ...(ex.wireRequest ? { attestedAuthHeaders: ex.wireRequest.hostAddedHeaders } : {}),
     ...(raw.jarLineage ? { jarLineage: raw.jarLineage } : {}), // DJ-RCP S3: broker-attested hops only
   }
