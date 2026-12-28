@@ -51,7 +51,11 @@ function appLab(t) {
         lab.answers = true
       }
       if (!args.includes('ps')) return ok()
-      const rows = Object.entries(lab.states).map(([Service, State]) => ({ Service, State, Health: '' }))
+      const rows = Object.entries(lab.states).map(([Service, State]) => ({
+        Service,
+        State,
+        Health: '',
+      }))
       return ok(rows.map(row => JSON.stringify(row)).join('\n'))
     },
     docker: async args => {
@@ -59,7 +63,8 @@ function appLab(t) {
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{"kovo_default":{}}')
-      if (args[0] === 'exec' && args[2] === 'node') return lab.answers ? ok('200\n') : failed('ECONNREFUSED')
+      if (args[0] === 'exec' && args[2] === 'node')
+        return lab.answers ? ok('200\n') : failed('ECONNREFUSED')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       return ok()
     },
@@ -118,7 +123,10 @@ test('a healthy lab that nothing changed in is not started again, and the answer
     const again = await boot(...flags)
     assert.equal(again.started, false, again.data.message)
     assert.deepEqual(factsOf(again.data), factsOf(first.data))
-    assert.match(again.data.message, /^The lab is healthy and Kovo reaches it at http:.*nothing was started.*--force/)
+    assert.match(
+      again.data.message,
+      /^The lab is healthy and Kovo reaches it at http:.*nothing was started.*--force/,
+    )
   }
 })
 
@@ -128,13 +136,25 @@ test('a change of anything the lab is made of starts it again, once', async t =>
   await boot(...ENTRY)
   const manifest = () => JSON.parse(readFileSync(join(repo, '.kovo/lab.json'), 'utf8'))
   const changes = {
-    'the lab file': () => write(LAB_COMPOSE_FILE, 'services:\n  web:\n    build: ..\n  db:\n    image: postgres:17\n'),
+    'the lab file': () =>
+      write(LAB_COMPOSE_FILE, 'services:\n  web:\n    build: ..\n  db:\n    image: postgres:17\n'),
     'a new file in .kovo/': () => write('.kovo/seed.sql', 'insert 1;'),
     'the secrets': () => write('.kovo/.env', 'API_KEY=another\n'),
-    'a build host the user added': () => write('.kovo/lab.json', JSON.stringify({ buildHosts: [...manifest().buildHosts, 'more.example'] })),
+    'a build host the user added': () =>
+      write(
+        '.kovo/lab.json',
+        JSON.stringify({ buildHosts: [...manifest().buildHosts, 'more.example'] }),
+      ),
     'an app file': () => write('src/main.js', 'app 2'),
     'the env file of the app': () => write('.env', 'GREETING=hello\n'),
-    'the Kovo version': () => (lab.install = { kind: 'installed', ref: 'main', commit: 'a'.repeat(40), server: null, behind: null }),
+    'the Kovo version': () =>
+      (lab.install = {
+        kind: 'installed',
+        ref: 'main',
+        commit: 'a'.repeat(40),
+        server: null,
+        behind: null,
+      }),
   }
   for (const [what, change] of Object.entries(changes)) {
     change()
@@ -163,7 +183,8 @@ test('a lab that was healthy but does not run now is started again', async t => 
   const { boot, lab } = appLab(t)
   await boot(...ENTRY)
   const breaks = {
-    'the app container died': () => Object.assign(lab, { answers: false, states: { web: 'exited', db: 'running' } }),
+    'the app container died': () =>
+      Object.assign(lab, { answers: false, states: { web: 'exited', db: 'running' } }),
     'the database died, and the app still answers': () => (lab.states.db = 'exited'),
     'a container is gone': () => delete lab.states.db,
     'the app runs and does not answer': () => (lab.answers = false),

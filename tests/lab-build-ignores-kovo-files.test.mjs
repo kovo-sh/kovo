@@ -98,7 +98,8 @@ function appLab(t, files, services) {
       const text = build.dockerfile_inline ?? readFileSync(file, 'utf8')
       const seen = buildFolder(onHost(context), build.dockerfile_inline ? 'none' : file)
       const hash = createHash('sha256').update(text)
-      for (const rel of seen) hash.update(`\0${rel}\0`).update(readFileSync(join(onHost(context), rel)))
+      for (const rel of seen)
+        hash.update(`\0${rel}\0`).update(readFileSync(join(onHost(context), rel)))
       builds[name] = { files: seen, key: hash.digest('hex'), dockerfile: basename(dockerfile) }
     }
     const engine = {
@@ -159,7 +160,11 @@ const seeded = repo => ({
   db: {
     image: 'postgres:16',
     volumes: [
-      { type: 'bind', source: `${repo}/.kovo/seed.sql`, target: '/docker-entrypoint-initdb.d/seed.sql' },
+      {
+        type: 'bind',
+        source: `${repo}/.kovo/seed.sql`,
+        target: '/docker-entrypoint-initdb.d/seed.sql',
+      },
     ],
   },
 })
@@ -193,7 +198,10 @@ test('a copy of the app at another path, as on Windows, is built the same way', 
 
 test('a Dockerfile, a script and a build folder kept in .kovo/ still build, and a change there rebuilds', async t => {
   const files = {
-    ...{ ...SEEDED, '.kovo/Dockerfile': `# Lives in .kovo/ with the lab\n${WHOLE}RUN sh .kovo/build.sh\n` },
+    ...{
+      ...SEEDED,
+      '.kovo/Dockerfile': `# Lives in .kovo/ with the lab\n${WHOLE}RUN sh .kovo/build.sh\n`,
+    },
     '.kovo/build.sh': '. "$(dirname "$0")/lib/common.sh"\n',
     '.kovo/lib/common.sh': 'echo common 1\n',
     '.kovo/mailer/Dockerfile': WHOLE,
@@ -229,7 +237,10 @@ test('a Dockerfile that takes the whole .kovo/ folder gets it, without the files
   const copies = 'FROM scratch\nCOPY .kovo /lab\n'
   const app = appLab(t, { ...SEEDED, Dockerfile: copies, '.kovo/lab.json': '{}' }, seeded)
   const { web } = await app.boot()
-  assert.deepEqual(web.files.filter(rel => rel.startsWith('.kovo/')), ['.kovo/seed.sql'])
+  assert.deepEqual(
+    web.files.filter(rel => rel.startsWith('.kovo/')),
+    ['.kovo/seed.sql'],
+  )
 })
 
 test('a file the lab runs from the image stays in it; the same file mounted at that path does not', async t => {
@@ -244,7 +255,11 @@ test('a file the lab runs from the image stays in it; the same file mounted at t
     seed: { build: { context: repo }, command, volumes: volumes(repo) },
   })
   const inLab = ({ files: seen }) => seen.filter(rel => rel.startsWith('.kovo/'))
-  const inImage = await appLab(t, files, lab(() => [])).boot()
+  const inImage = await appLab(
+    t,
+    files,
+    lab(() => []),
+  ).boot()
   assert.deepEqual(inLab(inImage.seed), ['.kovo/fill.mjs', '.kovo/seed.sh'])
   assert.deepEqual(inImage.seed, inImage.web, 'one build folder, so both services share its layers')
 
@@ -276,14 +291,42 @@ test("the app's own ignore file counts in both places Docker reads one, and the 
   const own = ['web.Dockerfile', 'web.Dockerfile.dockerignore']
   // `.kovo/build.sh`: another Dockerfile of the app names it, and Kovo cannot know that this build never runs that one.
   const rest = ['src/huge.bin', 'src/main.js', ...own]
-  assert.deepEqual(web.files, ['.dockerignore', '.gitignore', '.kovo/build.sh', 'Dockerfile', 'README.md', 'package.json', ...rest])
+  assert.deepEqual(web.files, [
+    '.dockerignore',
+    '.gitignore',
+    '.kovo/build.sh',
+    'Dockerfile',
+    'README.md',
+    'package.json',
+    ...rest,
+  ])
   assert.deepEqual(job.files, web.files, 'a Dockerfile written in the lab file')
-  assert.deepEqual(api.files, ['.dockerignore', '.gitignore', 'Dockerfile', 'README.md', 'local.db', 'package.json', 'src/main.js', ...own])
+  assert.deepEqual(api.files, [
+    '.dockerignore',
+    '.gitignore',
+    'Dockerfile',
+    'README.md',
+    'local.db',
+    'package.json',
+    'src/main.js',
+    ...own,
+  ])
   assert.equal(api.dockerfile, 'web.Dockerfile', 'build logs keep the name')
 
   const outside = filesOf(app.repo).filter(rel => !rel.startsWith('.kovo/'))
-  assert.deepEqual(outside.sort(), Object.keys(files).filter(rel => !rel.startsWith('.kovo/')).sort())
+  assert.deepEqual(
+    outside.sort(),
+    Object.keys(files)
+      .filter(rel => !rel.startsWith('.kovo/'))
+      .sort(),
+  )
   assert.equal(readFileSync(join(app.repo, '.dockerignore'), 'utf8'), files['.dockerignore'])
-  assert.deepEqual(filesOf(app.repo).filter(rel => /^\.kovo\/.*ignore$/.test(rel)), ['.kovo/.gitignore'])
-  assert.ok(!existsSync(join(app.home, 'lab-images', labProjectName(app.repo))), 'gone after the build')
+  assert.deepEqual(
+    filesOf(app.repo).filter(rel => /^\.kovo\/.*ignore$/.test(rel)),
+    ['.kovo/.gitignore'],
+  )
+  assert.ok(
+    !existsSync(join(app.home, 'lab-images', labProjectName(app.repo))),
+    'gone after the build',
+  )
 })
