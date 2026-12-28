@@ -193,7 +193,8 @@ function mintFreeWriteMissHint(f: MintFreeWriteMissFacts): PlainRejectHint {
 const SEALED_EFFECT_HINT: PlainRejectHint = {
   diagnosis:
     'The wire effect of this operation is already sealed for Tier-2 policy review, which reads the source to decide who ' +
-    'may do this. Do not prove the same route again: move on to unproved routes.',
+    'may do this. Do not prove this operation again: move on to other unproved operations (including unproved sibling ' +
+    'methods on this item path).',
   exampleId: null,
 }
 

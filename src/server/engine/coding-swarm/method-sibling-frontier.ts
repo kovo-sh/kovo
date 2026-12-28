@@ -8,12 +8,16 @@
 import { ADMIN_RANK } from '../../core/auth/declared-role-rank.ts'
 import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
-import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
+import type {
+  ObservedMountFact,
+  SurfaceOperationRecord,
+} from '../../core/coverage/surface-ledger-types.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
+import { mountedSpellingsOf } from './mounted-source-spelling.ts'
 
 /** One path template on its origin, spelled as the `operations` rows spell it. */
 interface SurfacePath {
@@ -21,7 +25,10 @@ interface SurfacePath {
   readonly origin: CanonicalOrigin
 }
 
-/** A state-changing operation something named and no request reached, spelled as its `operations` row spells it. */
+/**
+ * A state-changing operation something named and no request reached, spelled as its `operations` row spells it, or under
+ * the mount the app serves that path at (`mountedSpellingsOf`).
+ */
 export interface UnsentMutatingRow {
   readonly op: string
   readonly origin: CanonicalOrigin
@@ -78,7 +85,9 @@ export function allowedMethodsOf(
   return [...new Set(named)]
 }
 
-const placeOf = ({ origin, operation }: OperationIdentity): string =>
+type OperationPlace = Pick<OperationIdentity, 'origin' | 'operation'>
+
+const placeOf = ({ origin, operation }: OperationPlace): string =>
   `${origin} ${operation.template}`
 
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
@@ -112,15 +121,23 @@ export class MethodSiblingFrontier {
   }
 
   /** The three lists over the ledger's operations; the operations multiplexed on one path count as that path. */
-  read(operations: readonly SurfaceOperationRecord[]): MethodSiblings {
+  read(
+    operations: readonly SurfaceOperationRecord[],
+    mounts: readonly ObservedMountFact[],
+  ): MethodSiblings {
+    const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const served = new Map<string, Set<string>>()
-    const unsent: OperationIdentity[] = []
+    const unsent = new Map<string, OperationPlace>()
     for (const o of operations) {
       const { origin, operation } = o.identity
       if (!wasSent(o)) {
-        if (isStateChangingMethod(operation.method)) unsent.push(o.identity)
+        if (!isStateChangingMethod(operation.method)) continue
+        const mounted = mountedSpellingOf(o)
+        if (mounted !== null && mounted.record !== null && wasSent(mounted.record)) continue
+        const at = mounted?.operation ?? operation
+        unsent.set(`${origin} ${at.key}`, { origin, operation: at })
         continue
       }
       const place = placeOf(o.identity)
@@ -133,7 +150,7 @@ export class MethodSiblingFrontier {
       for (const { status } of o.answers) row.statuses.add(status)
       gets.set(place, row)
     }
-    const rows = unsent.map((at): UnsentMutatingRow => ({
+    const rows = [...unsent.values()].map((at): UnsentMutatingRow => ({
       op: at.operation.key,
       origin: at.origin,
       sibling2xxPersonas: [...(served.get(placeOf(at)) ?? [])],

@@ -520,13 +520,13 @@ export class RunSurfaceAdapter {
 
   /** Raw operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
-    const { operations, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
+    const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
     const count = (is: (o: SurfaceOperationRecord) => boolean): number =>
       operations.filter(is).length
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
-    const siblings = this.siblings.read(operations)
+    const siblings = this.siblings.read(operations, mounts)
     return {
-      unproved: unprovedTallyOf(unprovedOperationsOf(operations)),
+      unproved: unprovedTallyOf(unprovedOperationsOf(operations, mounts)),
       discovered: count(o => o.sources.length > 0),
       wireSent: count(wasSent),
       unsent: count(o => !wasSent(o)),
@@ -553,9 +553,9 @@ export class RunSurfaceAdapter {
   coverage(): SurfaceCoverage {
     const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
-    const unproved = unprovedOperationsOf(operations)
+    const unproved = unprovedOperationsOf(operations, mounts)
     const unplaced = this.graphql.unplaced()
-    const { unsentMutating, getOnlyPaths, unsentAllowed } = this.siblings.read(operations)
+    const { unsentMutating, getOnlyPaths, unsentAllowed } = this.siblings.read(operations, mounts)
     return {
       operations: operations.map(o => ({
         op: o.identity.operation.key,

@@ -9,6 +9,7 @@ import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   boardLeadRows,
   openLeadSplitOf,
+  renderOpenWork,
   type ForbiddenShare,
   type OracleClassSplit,
   type ProveRejectFacts,
@@ -41,6 +42,8 @@ export interface RootHostSummary {
   readonly budgetUsd: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
+  /** Free slots, unvisited directory count and the top unproved served operations (`renderOpenWork`). */
+  readonly openWork: string
 }
 
 /** The live host facts behind the Root's footer and wait summary (reads only). */
@@ -133,8 +136,9 @@ export function rootFooterFactsOf(
 export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
   const { host } = s
   const surface = host.surfaceTally()
+  const activeChildren = host.activeChildren()
   return {
-    activeChildren: host.activeChildren(),
+    activeChildren,
     maxChildren: s.maxChildren,
     liveRoutes: surface.live,
     getOnlyPaths: surface.getOnlyPaths,
@@ -144,5 +148,10 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
     spendUsd: host.spendUsd(),
     budgetUsd: s.budgetUsd,
     secondsLeft: s.secondsLeft,
+    openWork: renderOpenWork({
+      idleSlots: Math.max(0, s.maxChildren - activeChildren),
+      anchoredDirs: anchoredDirShareOf(host.anchoredDirs(), host.liveSourceDirs()),
+      unproved: surface.unproved,
+    }),
   }
 }
