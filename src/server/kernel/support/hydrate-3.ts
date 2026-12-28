@@ -1,5 +1,12 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
-import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
+import { declaredBodyBytes, parseQueryPairs } from '../evidence-view/wire-completeness.ts'
+import { observedCustodyText } from '../../core/http/body-observation.ts'
+import {
+  parseDecodedFormUrlEncodedPlane,
+  parseDecodedQueryPlane,
+} from '../../core/http/decoded-param-plane.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
@@ -678,9 +685,67 @@ export function refundAmountsInCents(
   const known = amounts.every(a => a.labelled || a.value !== undefined)
   return known && growth === sum ? values : responses.map(() => undefined)
 }
-/** The one refund amount a JSON request asks for; `undefined` without one, or when its body has no single reading. */
+/** A form value every parser reads as the same number; `undefined` for any other text, or one a double cannot carry. */
+function parseStrictFormAmount(raw: string): number | undefined {
+  // @syntactic-regex: wire-grammar RFC 8259 non-negative decimal numeral (no leading zero, sign, exponent or whitespace)
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw)) return undefined
+  const wj = parseWireJsonText(raw)
+  return wj.kind === 'unique' && typeof wj.value === 'number' && wj.exactNumerals.size === 0
+    ? wj.value
+    : undefined
+}
+/** Whether every refund amount in the query of `target` is `amount`; an ambiguous or unrecorded target never agrees. */
+function queryAgreesOnRefund(target: string | undefined, amount: number): boolean {
+  if (target === undefined) return false
+  const beforeHash = target.split('#', 1)[0]!,
+    at = beforeHash.indexOf('?')
+  if (at === -1) return true
+  const query = beforeHash.slice(at + 1)
+  if (query.includes('?')) return false
+  const plane = parseDecodedQueryPlane(query, { caseFoldKeys: true })
+  return (
+    plane.kind !== 'malformed_percent_encoding' &&
+    plane.entries.every(
+      ([k, v]) => !ECON_KEYS.actRefund.includes(k) || parseStrictFormAmount(v) === amount,
+    )
+  )
+}
+/**
+ * recall-5f2ce38f78: the one refund amount a form-encoded request asks for. Every parser must read the same amount from
+ * it, so a body that is cut, coded, not UTF-8 or not declared as a form has none, nor has one with a repeated key, a
+ * second amount key, a `;` (a separator to some parsers), or a query that names another amount.
+ */
+function requestedFormRefund(e: HEntry, body: string): number | undefined {
+  const headers = e.step.requestHeaders,
+    ct = headerLookupCIStrict(headers, 'content-type'),
+    enc = headerLookupCIStrict(headers, 'content-encoding')
+  if (ct === null || enc === null || (enc !== '' && enc.toLowerCase() !== 'identity'))
+    return undefined
+  const [media, ...params] = ct
+    .split(';')
+    .map(p => p.trim().toLowerCase())
+    .filter(p => p !== '')
+  if (media !== 'application/x-www-form-urlencoded' || params.some(p => p !== 'charset=utf-8'))
+    return undefined
+  if (carriesBrokerCutMark(headers)) return undefined
+  if (observedCustodyText(body) === null || body.length > MAX_WIRE_BODY_CHARS) return undefined
+  const declared = declaredBodyBytes(Object.entries(headers ?? {}))
+  if (declared !== null && declared !== Buffer.byteLength(body, 'utf8')) return undefined
+  if (body.includes(';')) return undefined
+  const plane = parseDecodedFormUrlEncodedPlane(body, { caseFoldKeys: true })
+  if (plane.kind !== 'unique') return undefined
+  // Counted before any value is read: `amount_cents=14000&amount=full` names two amounts.
+  const matches = plane.entries.filter(([k]) => ECON_KEYS.actRefund.includes(k))
+  if (matches.length !== 1) return undefined
+  const amount = parseStrictFormAmount(matches[0]![1])
+  return amount !== undefined && queryAgreesOnRefund(e.step.pathAndQuery, amount)
+    ? amount
+    : undefined
+}
+/** The one refund amount a JSON or form request asks for; `undefined` without one, or without a single reading. */
 export function requestedRefund(e: HEntry | undefined): number | undefined {
   const body = e === undefined ? undefined : reqJsonOf(e)
+  if (e !== undefined && typeof body === 'string') return requestedFormRefund(e, body)
   if (body === null || typeof body !== 'object') return undefined
   const asked = heldUnder(body, ECON_KEYS.actRefund)
   return asked.length === 1 ? asked[0] : undefined
