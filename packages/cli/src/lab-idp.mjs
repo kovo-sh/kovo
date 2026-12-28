@@ -25,8 +25,8 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { GATE_PORT } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
 import { lastLine } from './lab-network.mjs'
-import { readLabSecrets } from './lab-repo-config.mjs'
-import { readManifestObject, saveLabSecret } from './lab-vendors.mjs'
+import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
+import { saveLabSecret } from './lab-vendors.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine

@@ -28,6 +28,7 @@ import {
   serviceStates,
   unreachableHint,
 } from './lab-boot.mjs'
+import { blamingDeadEngine } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
@@ -114,7 +115,7 @@ export function loopbackPortOpen(port) {
 /**
  * Restart the recorded lab project and wait until its origin answers inside Kovo again. Like a boot, it proves that the
  * lab's Supabase refuses forged credentials, and the result lists the repo's `.kovo/lab.json` external services and
- * carries no `.kovo/.env` value.
+ * carries no `.kovo/.env` value. Like a boot too, a failure while the engine is dead is Kovo's, not the lab file's.
  * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
  */
 export async function labRestore(ctx, input) {
@@ -137,7 +138,7 @@ export async function labRestore(ctx, input) {
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase)]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
-  const result = await restoreLab(ctx, input, clerked, supabase)
+  const { result } = await blamingDeadEngine(input.engine, engine => restoreLab(ctx, { ...input, engine }, clerked, supabase))
   return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, clerked.from)
 }
 

@@ -48,20 +48,39 @@ export function reusedVolumesNote(volumes) {
 const ENGINE_ANSWER_TIMEOUT_MS = 30_000
 
 /** Whether the engine's daemon still answers. @param {LabEngine} engine @returns {Promise<boolean>} */
-export async function engineAnswers(engine) {
+async function engineAnswers(engine) {
   const res = await engine.docker(['version', '--format', '{{.Server.Version}}'], { timeoutMs: ENGINE_ANSWER_TIMEOUT_MS })
   return res.code === 0
 }
 
-/** What a boot failure says once {@link engineAnswers} is false, whatever the failed step made of it. */
-export const ENGINE_STOPPED = Object.freeze({
+/** What a failed boot or restart says once {@link engineAnswers} is false, whatever the failed step made of it. */
+const ENGINE_STOPPED = Object.freeze({
   fixBy: /** @type {const} */ ('kovo'),
   hint:
-    "Kovo's sandbox engine stopped answering during the lab boot. This is not a mistake in the lab file: change nothing " +
+    "Kovo's sandbox engine stopped answering while the lab was starting. This is not a mistake in the lab file: change nothing " +
     'there. Run `kovo setup --json` to start the engine again, then boot the lab again. If setup reports that the engine ' +
     'cannot be stopped, ask the user to restart the computer, then run `kovo setup --json` again.',
   fixes: [{ text: "Start Kovo's sandbox engine again", command: 'kovo setup --json' }],
 })
+
+/**
+ * Boot or restart a lab, and blame a dead engine for its failure: a dead engine fails whatever step comes next, so it is
+ * asked before that step's own diagnosis is believed. A lab refused before `run` sent the engine any command says nothing
+ * about the engine, which is then not asked.
+ * @template {{ kind: string }} R
+ * @param {LabEngine} engine @param {(engine: LabEngine) => Promise<R>} run gets the engine to send every command to
+ * @returns {Promise<{ result: R, stopped: boolean }>} `stopped`: the lab failed and its engine no longer answers
+ */
+export async function blamingDeadEngine(engine, run) {
+  let asked = false
+  const watched = send => (args, options) => {
+    asked = true
+    return send(args, options)
+  }
+  const result = await run({ ...engine, docker: watched(engine.docker), compose: watched(engine.compose) })
+  const stopped = result.kind === 'failed' && asked && !(await engineAnswers(engine))
+  return { result: stopped ? { ...result, ...ENGINE_STOPPED } : result, stopped }
+}
 
 const quoted = line => `"${line}"`
 
