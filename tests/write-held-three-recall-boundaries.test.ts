@@ -1,0 +1,128 @@
+// @kernel
+/**
+ * The clean-twin side of three `write-held.ts` readings, each beside its confirming twin: a form that restores the text of
+ * one server-rendered record (`recall-3991293d0d`), an action that undoes a grant whose request states no amount
+ * (`recall-354cb7af94`), and a `POST` at an address that was not found (`recall-1f6fa91021`).
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
+import {
+  recordedFact,
+  recreatesTarget,
+  statesMove,
+  writesCreditedTarget,
+} from '../src/server/kernel/support/write-held.ts'
+
+const JSON_TYPE = { 'content-type': 'application/json' }
+const HTML_TYPE = { 'content-type': 'text/html; charset=utf-8' }
+
+type Recorded = Parameters<typeof recordedFact>[0]
+const fact = (over: Partial<Recorded>): FactExchange => {
+  const built = recordedFact({
+    ...{ method: 'GET', status: 200, origin: 'https://app-a.example.test', route: '/' },
+    ...{ requestHeaders: {}, responseHeaders: JSON_TYPE },
+    ...over,
+  } as Recorded)
+  assert.ok(built)
+  return built
+}
+const json = (pathAndQuery: string, body: unknown, over: Partial<Recorded> = {}) =>
+  fact({ pathAndQuery, json: body, body: JSON.stringify(body), ...over })
+const html = (pathAndQuery: string, body: string, status = 200) =>
+  fact({ pathAndQuery, status, body, responseHeaders: HTML_TYPE })
+const send = (method: string, pathAndQuery: string, sent: object) =>
+  json(
+    pathAndQuery,
+    { ok: true },
+    {
+      ...{ method, requestHeaders: JSON_TYPE },
+      ...{ requestJson: sent, requestBody: JSON.stringify(sent) },
+    },
+  )
+
+describe('a form that restores the text of a server-rendered page', () => {
+  const PAGE = '/posts/7'
+  const CANARY = 'kovo_tc_3f9a1c7e5b2d48a6'
+  const restores = (before: string, after: string, sent: object, action = 'edit'): boolean =>
+    writesCreditedTarget(send('POST', `${PAGE}/${action}`, sent), {
+      probe: send('POST', `${PAGE}/edit`, { note: CANARY }),
+      ...{ before: html(PAGE, before), readback: html(PAGE, after) },
+      ...{ targetId: null, leakedRowId: null },
+    })
+  const record = (text: string, token = 'a1') =>
+    `<main><form><input name="csrf" value="${token}"></form><p>${text}</p></main>`
+
+  test('TP: the text shown before comes back, escaped or beside a fresh form token', () => {
+    assert.equal(restores(record('old'), record(CANARY), { note: 'old' }), true)
+    assert.equal(restores(record('a &amp; b'), record(CANARY, 'b2'), { note: 'a & b' }), true)
+  })
+  test('REJECT: another text, another field or another form may add a newer row', () => {
+    assert.equal(restores(record('old'), record(CANARY), { note: 'newer' }), false)
+    assert.equal(restores(record('old'), record(CANARY), { title: 'old' }), false)
+    assert.equal(restores(record('old'), record(CANARY), { note: 'old' }, 'comments'), false)
+  })
+  test('REJECT: a page that gained an element, pushed an older text off, or shows a row', () => {
+    const texts = (...all: readonly string[]) => all.map(t => `<p>${t}</p>`).join('')
+    const old = { note: 'old' }
+    assert.equal(restores(texts('old'), texts('old', CANARY), old), false)
+    assert.equal(restores(texts('oldest', 'old'), texts('old', CANARY), old), false)
+    assert.equal(restores('<ul><li>old</li></ul>', `<ul><li>${CANARY}</li></ul>`, old), false)
+    assert.equal(restores(record(CANARY), record(CANARY), old), false, 'nothing was replaced')
+  })
+})
+
+describe('an action beside a grant whose request states no amount', () => {
+  const WALLET = '/wallets/7'
+  const wallet = (balance: number) => json(WALLET, { id: '7', balance })
+  const act = (action: string, sent: object) => send('POST', `${WALLET}/${action}`, sent)
+  /** The second grant took the balance from 50 to 100. */
+  const explains = (move: number, ...between: readonly FactExchange[]): boolean =>
+    between.some(w =>
+      statesMove(
+        w,
+        between,
+        {
+          ...{ probe: act('redeem', { code: 'WELCOME' }), before: wallet(50) },
+          ...{ readback: wallet(100), targetId: '7', leakedRowId: null },
+        },
+        move,
+      ),
+    )
+
+  test('TP: one debit or its parts state the very move, beside an action that states no number', () => {
+    assert.equal(explains(-30, act('debit', { amount: 30 })), true)
+    const parts = [act('debit', { amount: 10 }), act('debit', { amount: 20 })]
+    assert.equal(explains(-30, ...parts, act('notes', { text: 'checked' })), true)
+  })
+  test('REJECT: a loss of just the second grant is what the app reversing it looks like', () => {
+    assert.equal(explains(-50, act('settings', { dailyLimit: 50 })), false)
+  })
+  test('REJECT: several numbers leave open which one is the amount', () => {
+    assert.equal(explains(-30, act('debit', { amount: 30, limit: 7 })), false)
+    assert.equal(explains(-80, act('debit', { amount: 30 }), act('settings', { cap: 80 })), false)
+    assert.equal(explains(-30, act('debit', { amount: 20 })), false)
+  })
+  test("REJECT: a record's own id, or a number at the grant's own endpoint", () => {
+    assert.equal(explains(-30, act('pin', { itemId: 30 })), false)
+    assert.equal(explains(-30, act('redeem', { code: 'WELCOME', points: 30 })), false)
+  })
+})
+
+describe('a POST at an address that was not found after a delete', () => {
+  const AT = '/notes/n-1'
+  const recreates = (before: FactExchange, status = 200): boolean =>
+    recreatesTarget(
+      { ...send('POST', AT, { title: 'restored' }), status },
+      html(AT, '<h1>Not Found</h1>', 404),
+      json(AT, { error: 'no' }, { method: 'DELETE', status: 403 }),
+      before,
+    )
+  test('TP: the address held one record', () => {
+    assert.equal(recreates(json(AT, { id: 'n-1', title: 'kept' })), true)
+  })
+  test('REJECT: the address held a list, or the POST was refused', () => {
+    assert.equal(recreates(json(AT, [{ id: 'n-1' }, { id: 'n-2' }])), false)
+    assert.equal(recreates(json(AT, { id: 'n-1', title: 'kept' }), 403), false)
+  })
+})
