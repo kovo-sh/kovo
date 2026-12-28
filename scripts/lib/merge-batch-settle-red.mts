@@ -37,6 +37,7 @@ import {
   runBinarySplit,
   runBlameEjection,
   runSoloFanout,
+  settleSides,
 } from './merge-batch-solo-fanout.mts'
 import { type createStaticAttribution, redGateOf } from './merge-batch-static-attribution.mts'
 import { gateFindings, lineOwnership } from './merge-batch-static-findings.mts'
@@ -178,7 +179,7 @@ export function createSettleRed(d: {
   /** A mixed red group splits by priority: the leads re-gate alone at once, the riders settle apart from them. */
   async function ejectRiders(mix: Riders, retries: number, split: Split) {
     say(formatPiggybackEjectLine(mix))
-    await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
+    await settleSides([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
   }
   /** May static attribution take this red gate? A critical lead with riders waits for line blame (seconds) only, never
    *  for a pooled check re-run. */

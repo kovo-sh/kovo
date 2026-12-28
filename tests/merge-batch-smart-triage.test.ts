@@ -329,6 +329,33 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     assert.ok(e.s.merged.includes('b1'))
   })
 
+  test('a crash on one side of a priority split surfaces only after the other side has settled', async t => {
+    const names = ['b1', 'b2', 'b3']
+    const env = setup(t, names)
+    const none: TriageModel = async () => ({ ok: true, text: reply([['b3', 'unsure']]) })
+    let first = true
+    let inFlight = 0
+    // The lead's own gate crashes at once; the riders' gates pass a little later and land.
+    const gate = async ({ branches }: { branches: string[] }) => {
+      if (first) {
+        first = false
+        const logPath = join(env.stateDir, 'gate-first.log')
+        writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
+        return { ok: false, logPath }
+      }
+      if (branches.join() === 'b1') throw new Error('gate crashed')
+      inFlight++
+      await new Promise(r => setTimeout(r, 200))
+      inFlight--
+      return { ok: true }
+    }
+    const main = () =>
+      spawnSync('git', ['rev-parse', 'main'], { cwd: env.repo, encoding: 'utf8' }).stdout.trim()
+    await assert.rejects(run(env, none, names, gate, { drumLeads: ['b1'] }), /gate crashed/)
+    assert.equal(inFlight, 0, 'no rider gate outlives the batch')
+    assert.deepEqual(env.members(main()), ['b2', 'b3'], 'the riders landed before the batch ended')
+  })
+
   test('a model-named culprit whose own gate passes lands: a claim alone never fails a ticket', async t => {
     const env = setup(t, ['b1', 'b2', 'b3'])
     // The batch red is a fresh flake: only the first gate fails. The model still names b2.
