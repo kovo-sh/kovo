@@ -145,6 +145,23 @@ function addField(out: CarriedValues, value: string): boolean {
   return decoded.reason === 'json_malformed' && addText(out, value)
 }
 
+/**
+ * One form, query or multipart field: whole, and as a text, where a value may stand inside a list or a URL. The parts of
+ * a URL are encoded once more, so each delimited run is also read decoded, with `+` kept and as a space.
+ */
+function addFormField(out: CarriedValues, value: string): boolean {
+  addText(out, value)
+  if (value.includes('%') || value.includes('+'))
+    for (const text of [value, value.replaceAll('+', ' ')])
+      addText(
+        out,
+        rawTokens(text)
+          .map(t => decodeComponentOrNull(t) ?? t)
+          .join('\n'),
+      )
+  return addField(out, value)
+}
+
 /** `k=v` pairs of a query or form: servers disagree on `+` and on `;` as a separator, so every reading counts. */
 function addParams(out: CarriedValues, raw: string): boolean {
   for (const token of rawTokens(raw)) out.exact.add(normVal(token))
@@ -153,7 +170,7 @@ function addParams(out: CarriedValues, raw: string): boolean {
       if (plane.kind === 'malformed_percent_encoding') return false
       for (const [key, value] of plane.entries) {
         out.exact.add(normVal(key))
-        if (!addField(out, value)) return false
+        if (!addFormField(out, value)) return false
       }
     }
   return true
@@ -180,12 +197,11 @@ function addTarget(out: CarriedValues, target: string): boolean {
 function addMultipart(out: CarriedValues, text: string, contentType: string): boolean {
   const envelope = decodeMultipartEnvelope(contentType, text)
   if (envelope === null) return false
-  addText(out, envelope.preamble)
-  addText(out, envelope.epilogue)
+  addText(out, text) // preamble, epilogue and part headers included
   return envelope.parts.every(part => {
     for (const v of [part.name ?? '', ...part.headerValues]) out.exact.add(normVal(v))
     // RFC 7578 4.4: a part that declares no type is a plain text field.
-    if (!addField(out, part.rawBody)) return false
+    if (!addFormField(out, part.rawBody)) return false
     const type = part.partContentType
     return type === undefined || addBody(out, part.rawBody, type, 'part')
   })

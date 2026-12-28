@@ -204,6 +204,21 @@ const CARRIERS: Record<string, (n: Note) => Partial<ImpactStep>> = {
   'JSON, escaped spaces': n => typed('application/json', escaped(JSON.stringify(n))),
   'multipart text parts': n =>
     typed(MULTIPART, `${part('name="title"', n.title)}${part('name="note"', n.note)}--b1--\r\n`),
+  'multipart, one list field': n =>
+    typed(MULTIPART, `${part('name="n"', `${n.title}; ${n.note}`)}--b1--\r\n`),
+  'multipart, URL field': n =>
+    typed(
+      MULTIPART,
+      `${part('name="n"', `https://n.example/?t=${n.title}&n=${n.note}`)}--b1--\r\n`,
+    ),
+  'multipart, encoded URL field': n =>
+    typed(MULTIPART, `${part('name="n"', `https://n.example/?${formOf(n)}`)}--b1--\r\n`),
+  'multipart, list in a file name': n =>
+    typed(MULTIPART, `${part(`name="f"; filename="${n.title}; ${n.note}"`, 'x')}--b1--\r\n`),
+  'form, one list field': n =>
+    typed(FORM_TYPE['content-type'], `n=${encodeURIComponent(`${n.title}; ${n.note}`)}`),
+  'query, encoded URL field': n =>
+    query(`next=${encodeURIComponent(`https://n.example/?${formOf(n)}`)}`),
   'multipart JSON part': n =>
     typed(
       MULTIPART,
