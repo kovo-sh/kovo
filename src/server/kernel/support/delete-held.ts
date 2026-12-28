@@ -27,7 +27,8 @@
  * `c60-4a5f456bee`: the protocol-state step-up deletion credits through the same predicate
  * ({@link protocolStateDeleteHeld}), so {@link deleteHeld} reads any sealed arms ({@link DeleteHeldClaim}); a fact
  * transcript is one such claim. A deleted session is gone as a wire `401` of its own credential
- * (`wire_unauthenticated_only`): one transient `401` proves nothing once that session is served again.
+ * (`wire_unauthenticated_only`): one transient `401` proves nothing once that session is served again. `c60-09eca32ad1`:
+ * `forced_session_invalidation` credits principal_b's ended session through the same entry.
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/types.ts'
@@ -145,16 +146,20 @@ const readHeadersOnce = (p: SealedWindow, arm: SealedArm): boolean =>
     return !('kind' in values) && values.length <= 1
   })
 
-/** A readable whole wire answer of `kind` (a truncated / lossy body or an unread header plane never holds). */
-function wholeOnWire(
-  p: SealedWindow,
-  arm: SealedArm,
-  kind: 'not_found' | 'unauthenticated',
-): boolean {
-  // The typed wire fold: only RFC 9110 `404` / `410` read as a wire `not_found`, only `401` as a wire
-  // `unauthenticated` (never a body code).
+type WireGoneKind = 'not_found' | 'unauthenticated'
+
+/**
+ * `arm`'s HTTP status alone reads as `kind`. The typed wire fold: only RFC 9110 `404` / `410` read as a wire
+ * `not_found`, only `401` as a wire `unauthenticated` (never a body code).
+ */
+function wireOutcomeIs(p: SealedWindow, arm: SealedArm, kind: WireGoneKind): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
-  if (o.kind === 'unsealed' || o.outcome.kind !== kind || o.outcome.source !== 'wire') return false
+  return o.kind !== 'unsealed' && o.outcome.kind === kind && o.outcome.source === 'wire'
+}
+
+/** A readable whole wire answer of `kind` (a truncated / lossy body or an unread header plane never holds). */
+function wholeOnWire(p: SealedWindow, arm: SealedArm, kind: WireGoneKind): boolean {
+  if (!wireOutcomeIs(p, arm, kind)) return false
   const envelope = p.view.envelope(arm.ref).kind
   return (envelope === 'complete' || envelope === 'absent') && readHeadersOnce(p, arm)
 }
@@ -322,9 +327,9 @@ const PROTOCOL_STATE_EPOCH = Object.freeze({ id: 'protocol-state-delete-held' })
 /**
  * {@link deleteHeld} over protocol-state arms sealed into one view (`false` when the seal refuses it, a repeated id
  * included, or any arm of it: fail closed). A later read must read gone as the readback itself did: a wire `404` / `410`,
- * a wire `401` of the same session, or a whole `2xx` reading null. Only an accepted `PUT` / `POST` re-creates the object
- * (a partial update shows it lived), and never one the deleted session itself sent: its acceptance shows the session
- * alive.
+ * a wire `401` of the same session, or a whole `2xx` reading null; a wire `401` readback must itself be whole. Only an
+ * accepted `PUT` / `POST` re-creates the object (a partial update shows it lived), and never one the deleted session
+ * itself sent: its acceptance shows the session alive.
  */
 export function protocolStateDeleteHeld<X extends ProtocolStateSealExchange>(
   c: ProtocolStateDeleteHeldClaim<X>,
@@ -348,6 +353,8 @@ export function protocolStateDeleteHeld<X extends ProtocolStateSealExchange>(
   const target = window.find(arm => arm.exchange.exchangeId === c.readback.exchangeId)
   if (target === undefined || window.length !== c.transcript.length) return false
   const sessionGone = wholeOnWire({ view }, target, 'unauthenticated')
+  // pmr-a3ce1294d3db: a wire `401` readback that is cut or repeats a read header shows no deleted session.
+  if (!sessionGone && wireOutcomeIs({ view }, target, 'unauthenticated')) return false
   const recreations = c.transcript.filter(
     x =>
       (x.method === 'PUT' || x.method === 'POST') &&

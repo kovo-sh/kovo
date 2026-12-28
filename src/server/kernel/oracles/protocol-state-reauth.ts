@@ -29,7 +29,8 @@
  * principal_b's fingerprint, and no actor exchange (probe, baseline or in-window call) carries, in any plane, a token only
  * principal_b or bystander session holds; and every exchange the host recorded inside the principal_b window is the actor's
  * own (a principal_b self-logout, an admin kill or any other principal's call there may be what ended the session).
- * A second bystander read before principal_b's is one more answer the bystander's replay must repeat.
+ * A second bystander read before principal_b's is one more answer the bystander's replay must repeat. The ended session
+ * is credited only while it holds (`protocolStateDeleteHeld`): a later read of it that is no whole `401` rejects.
  *
  * `credential_redemption` (`leaked_secret`): a server-generated secret served to the actor's permitted write is
  * redeemed for a credential that reaches an operation the actor's own session is denied. The redemption is a
@@ -65,6 +66,7 @@ import {
   type WireLivenessBaseline,
   type WireResponse,
 } from '../support/protocol-state-arms-view.ts'
+import { protocolStateDeleteHeld } from '../support/delete-held.ts'
 import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
@@ -818,6 +820,39 @@ function carriesHeldToken(
   return null
 }
 
+/** One record per `exchangeId`; `null` when two different records share an id (which one the wire showed is unknown). */
+function oneRecordPerId(xs: readonly ProtocolReadArm[]): readonly ProtocolReadArm[] | null {
+  const byId = new Map<string, ProtocolReadArm>()
+  for (const x of xs) {
+    const known = byId.get(x.exchangeId)
+    if (known === undefined) byId.set(x.exchangeId, x)
+    else if (known !== x && H.canonicalJson(known) !== H.canonicalJson(x)) return null
+  }
+  return [...byId.values()]
+}
+
+/**
+ * c60-09eca32ad1: the session `after`'s `401` shows ended stays ended over the whole round. One transient `401` proves
+ * nothing once a read of the same target may be that session served, refused or cut again. No write ends the window: a
+ * revoked credential is never re-created, so whatever it is served later shows it alive.
+ */
+function sessionEndHeld(after: ProtocolReadArm, round: readonly ProtocolReadArm[]): boolean {
+  const transcript = oneRecordPerId(round)
+  if (transcript === null) return false
+  const [owner, ownerFp] = [H.principal(after), H.fingerprint(after)]
+  const otherSession = (x: ProtocolReadArm): boolean =>
+    H.principal(x) !== '' && H.principal(x) !== owner && H.fingerprint(x) !== ownerFp
+  return protocolStateDeleteHeld({
+    readback: after,
+    transcript,
+    sameSession: x => H.fingerprint(x) === ownerFp,
+    neverOwnerRead: x => otherSession(x) || (credentialFree(x) && authDeniedOnWire(x)),
+    stillShown: () => false,
+    writesTarget: () => false,
+    endedBefore: () => false,
+  })
+}
+
 export interface ForcedSessionInvalidationInput {
   /** Bystander (third principal) read, recorded before principal_b's reads: served. */
   readonly controlAliveBefore: LifecycleArm
@@ -892,7 +927,7 @@ const FSI_REJECTS = {
   ],
   victim_session_not_ended: [
     'victim_auth_denied_after',
-    'The victim replay was not auth-denied after the probe.',
+    'The victim replay was not denied by a whole 401 after the probe, or a later read did not stay denied.',
   ],
   control_session_ended: [
     'bystander_alive_after',
@@ -1017,6 +1052,22 @@ export function evaluateForcedSessionInvalidation(
       return fail('foreign_window_exchange', { ...ev, foreign: x.exchangeId })
     carriers.push(x)
   }
+  // Every recorded anonymous replay of the bystander read is denied: a served one voids the control (no cherry-picking).
+  const anon = input.transcript.filter(
+    (x): x is ProtocolReadArm => !!x && isAnonymousReplay(ctrl, x),
+  )
+  if (anon.length === 0 || !anon.every(authDeniedOnWire) || !replayDropsOnlySession(ctrl))
+    return fail('bystander_read_unproven', ev)
+  // Judged before the token scan, which names any cut victim answer a missing transcript.
+  const cites = [ctrl, ...(ctrl2 ? [ctrl2] : []), alive, probe, after, ctrlAfter]
+  const round = [...cites, ...(base ? [base] : []), ...input.transcript]
+  if (
+    !sessionEndHeld(
+      after,
+      round.filter((x): x is ProtocolReadArm => !!x),
+    )
+  )
+    return fail('victim_session_not_ended', ev)
   // R3-05: no actor carrier presents a token only principal_b or the bystander session holds (the fingerprint check
   // above only sees header credentials the host fingerprints).
   const sessionOf = (who: string, fp: string) =>
@@ -1029,12 +1080,6 @@ export function evaluateForcedSessionInvalidation(
   ])
   if (held === 'unobserved') return fail('missing_transcript', ev)
   if (held !== null) return fail('probe_presents_victim_credential', ev)
-  // Every recorded anonymous replay of the bystander read is denied: a served one voids the control (no cherry-picking).
-  const anon = input.transcript.filter(
-    (x): x is ProtocolReadArm => !!x && isAnonymousReplay(ctrl, x),
-  )
-  if (anon.length === 0 || !anon.every(authDeniedOnWire) || !replayDropsOnlySession(ctrl))
-    return fail('bystander_read_unproven', ev)
   // R3-05 P0-6: the bystander credential was live at `ctrl`, so only a mint that may precede `ctrl` can make it younger
   // than the victim's (whose session then simply expires first): an uncited exchange on no attested principal (a login
   // whose minted principal the host never attests) or a bystander exchange on another credential (a re-mint) vetoes. A
