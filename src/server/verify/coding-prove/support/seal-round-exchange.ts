@@ -38,7 +38,7 @@ export function sealRoundExchange(
   axis: RoundOrderAxis = { kind: 'round_tick', state },
 ): WitnessedWireExchange {
   const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
-  const { exchangeId, ...wire } = kernelWireCoreOf(ex, kernelBodySourceOf(fact))
+  const { exchangeId, responseBinary, ...wire } = kernelWireCoreOf(ex, kernelBodySourceOf(fact))
   return sealWitnessedWireExchange({
     hostWitness: createHostVerifiedExchangeWitness(exchangeId, 'broker_transcript'),
     ...wire,
@@ -49,10 +49,10 @@ export function sealRoundExchange(
     wireAuthCustody: roundWireAuthCustodyOf(core, exchangeId),
     requestBody: wire.requestBody ?? '',
     // Broker binary custody recorded off the send port (never script bytes): byte-exact kernels read it first.
-    ...(ex.binaryCustody
+    ...(responseBinary
       ? {
-          responseBodyBase64: ex.binaryCustody.bodyBase64,
-          responseBodyTruncated: ex.binaryCustody.truncated,
+          responseBodyBase64: responseBinary.bodyBase64,
+          responseBodyTruncated: responseBinary.truncated,
         }
       : {}),
     // BH94: the round's host event-order stamps (unstamped when this round's host never dispatched it).
