@@ -32,8 +32,7 @@ function computer(t, platform, { files, commands, state = {} }) {
   const homedir = mkdtempSync(join(tmpdir(), 'kovo-plain-uninstall-'))
   t.after(() => rmSync(homedir, { recursive: true, force: true }))
   const home = join(homedir, '.kovo')
-  for (const file of ['runtime/node/bin/node', 'cli/src/cli.mjs', 'bin/kovo'])
-    put(join(home, file))
+  for (const file of ['runtime/node/bin/node', 'cli/src/cli.mjs', 'bin/kovo']) put(join(home, file))
   put(stackPaths(home).compose, 'services: {}\n')
   saveSetupState(home, { ...initialSetupState(0), ...state })
   const world = { running: true, stops: true, calls: [] }
@@ -235,8 +234,7 @@ function insideWsl(t) {
   }
   const own = path => /^\/(proc|run|dev|etc|mnt|sys)\//.test(`${path}/`)
   fsp.readFile = async (path, ...rest) => (own(path) ? read(path) : real.readFile(path, ...rest))
-  fsp.access = async (path, ...rest) =>
-    own(path) ? void read(path) : real.access(path, ...rest)
+  fsp.access = async (path, ...rest) => (own(path) ? void read(path) : real.access(path, ...rest))
   fsp.readdir = async (path, ...rest) => {
     if (path === '/proc') return [...pc.world.keepers.keys()]
     return own(path) ? [] : real.readdir(path, ...rest)
