@@ -5,10 +5,11 @@
  * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label. A reply without exactly one
  * decodable `report_span_check` call is `unverifiable` (the runner then abstains, fail closed).
  *
- * A reply that filed NO report settled nothing, so the same claims are asked once more. A lone report that says
- * `consistent` and still lists contradictions is answered once, in the same conversation, for the model to correct; the
- * corrected call is final. Every other filed report is final at once, a contradicted, undecodable or duplicated one
- * included: re-asking those would re-roll a verdict until it passes.
+ * A reply that filed NO report, or a lone one whose arguments are no JSON object, settled nothing, so the same claims are
+ * asked once more; the reply to a garbled report's retry is final. A lone report that says `consistent` and still lists
+ * contradictions is answered once, in the same conversation, for the model to correct; the corrected call is final. Every
+ * other filed report is final at once, a contradicted, schema-invalid or duplicated one included: re-asking those would
+ * re-roll a verdict until it passes.
  * A claim is held only while its call is live: an identical overlapping claim is refused `unverifiable`, and a failed,
  * aborted or unsettled one releases its hold, so a later retry is served.
  */
@@ -19,6 +20,7 @@ import type {
   SwarmLlmResponse,
   SwarmLlmToolDef,
 } from '../engine/coding-swarm/swarm-llm-types.ts'
+import { historyToolArguments } from '../engine/assistant-parts-codec.ts'
 import {
   decodeSpanClaimReport,
   isSelfContradictingReport,
@@ -67,6 +69,16 @@ const correctionTurnOf = (reply: SwarmLlmResponse): readonly SwarmLlmMessage[] =
     ...{ role: 'tool', tool_call_id: id, content: SELF_CONTRADICTING_REPORT_NUDGE },
   })),
 ]
+
+/** Whether the lone report's arguments are no JSON object (cut or malformed), so no verdict was read from them. */
+const isGarbled = (reports: SwarmLlmResponse['toolCalls']): boolean => {
+  const [report] = reports
+  return (
+    report !== undefined &&
+    reports.length === 1 &&
+    historyToolArguments(report.function.arguments).kind === 'malformed'
+  )
+}
 
 /**
  * The live check over a per-call LLM port factory (`llmOf` builds the port with the turn driver declaring
@@ -118,9 +130,12 @@ export function liveSpanClaimCheckOf<Input>(
     live.add(claim)
     try {
       let reply = await ask(messages, signal, watch)
-      if (reply.reports.length === 0 && !signal.aborted) reply = await ask(messages, signal, watch)
+      const garbled = isGarbled(reply.reports)
+      if ((reply.reports.length === 0 || garbled) && !signal.aborted)
+        reply = await ask(messages, signal, watch)
       const [filed] = reply.reports
       if (
+        !garbled &&
         filed !== undefined &&
         reply.reports.length === 1 &&
         isSelfContradictingReport(filed.function.arguments) &&
