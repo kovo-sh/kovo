@@ -14,19 +14,25 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 
 /**
  * A lab booted on a stub engine; `state.tamper(answer, n)` may change the n-th gateway answer since `state.asked` was 0.
- * `sourceOf(repo)` answers each `labSource` call of the boot and of a restore; `has(image)`: the engine has it before the boot.
+ * `sourceOf(repo)` answers each `labSource` call of the boot and of a restore; `has(image)`: the engine has it before the boot;
+ * `files`: the repo's other files, by path.
  */
 export async function booted(
   t,
   manifest,
   sourceOf = path => ({ kind: 'host', path }),
   has = () => true,
+  files = {},
 ) {
   const base = mkdtempSync(join(tmpdir(), 'kovo-supabase-restore-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const repo = join(base, 'app-a')
   mkdirSync(join(repo, '.kovo'), { recursive: true })
   writeFileSync(join(repo, '.kovo', 'lab.compose.yml'), 'services:\n  web:\n    image: app-a\n')
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(repo, path, '..'), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
   const write = value => writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(value))
   write(manifest)
   const labSource = async () => sourceOf(repo)

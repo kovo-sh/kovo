@@ -4,7 +4,8 @@
 // and Kovo checks it. A setting left out is the Supabase CLI's own default, and the ready envelope says which is which
 // (`SettingReport.from`), so a finding that rests on a default can be traced to it. A setting the lab cannot run is refused:
 // the agent lists it in `unmapped`, and the envelope reports it as untested. Migrations are read from the app's
-// `supabase` folder, seed files from there or from the repo's `.kovo` folder. They are only named here; they run inside the lab.
+// `supabase` folder, seed files from there or from the repo's `.kovo` folder, schema files and mail templates from anywhere in
+// the repo. They are only named here; they run inside the lab.
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { readSeed } from './lab-emulate.mjs'
@@ -12,7 +13,8 @@ import { entryOrigin } from './lab-entry.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readManifestObject } from './lab-repo-config.mjs'
-import { containment } from './path-containment.mjs'
+import { readEmailTemplates } from './lab-supabase-mail.mjs'
+import { containment, repoFile } from './path-containment.mjs'
 
 /**
  * @typedef {import('./lab-idp.mjs').LabSignIn} LabSignIn
@@ -20,12 +22,14 @@ import { containment } from './path-containment.mjs'
  *   with: `app`, from `.kovo/lab.json`; `cli-default`, what the Supabase CLI uses when the app sets nothing
  * @typedef {{ version: string, file: string }} Migration `file`: its name in `<dir>/migrations`
  * @typedef {{ email: string, password: string, id: string | null, appMetadata: Record<string, unknown> }} SupabaseAccount
- * @typedef {{ kind: 'none' } | { kind: 'folder', dir: string }} SupabaseFolder the app's `supabase` folder, repo-relative
- * @typedef {{ kind: 'on', url: string, alias: string, postgres: 15 | 17, folder: SupabaseFolder, migrations: Migration[],
- *   skipped: Migration[], seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
+ * @typedef {{ kind: 'none' | 'folder', dir: string }} SupabaseFolder the app's `supabase` folder, repo-relative; `none`: it does not exist
+ * @typedef {{ kind: 'on', url: string, alias: string, postgres: 15 | 17, folder: SupabaseFolder,
+ *   schemaFiles: string[], migrations: Migration[], skipped: Migration[], templates: import('./lab-supabase-mail.mjs').EmailTemplate[],
+ *   seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
  *   adminEmail: string, external: ExternalProvider[], hooks: { env: string, uri: string }[], accounts: SupabaseAccount[],
  *   buckets: StorageBucket[], untested: string[] }} SupabaseOn `env`: the settings as each service reads them; `hooks`: `env`, the prefix
- *   of its variables; `seeds`: relative to `folder`, so one in the repo's `.kovo` folder starts with `../`; `skipped`:
+ *   of its variables; `seeds`: relative to `folder`, so one in the repo's `.kovo` folder starts with `../`; `schemaFiles`:
+ *   repo-relative, run before `migrations`; `skipped`:
  *   the migrations `skipMigrations` leaves out; `untested`: what the lab leaves out
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | SupabaseOn} LabSupabase
  * @typedef {'auth' | 'rest' | 'migrate' | 'storage'} SettingTarget
@@ -121,10 +125,14 @@ const SETTINGS = Object.freeze([
 ].map(([path, type, preset, target, env, write = String]) => /** @type {any} */ ({ path, type, preset, target, env, write })))
 
 /** Keys of the block that are not settings, each read by its own rule below. */
-const TOP_KEYS = Object.freeze(['dir', 'postgres', 'seed', 'skipMigrations', 'accounts', 'unmapped'])
+const TOP_KEYS = Object.freeze([
+  'dir', 'postgres', 'schemaFiles', 'migrationsAfter', 'seed', 'skipMigrations', 'accounts', 'unmapped',
+])
 /** The objects of settings, and the settings in them that a rule below reads. */
 const SECTIONS = Object.freeze(['api', 'auth', 'storage'])
-const OWN_RULE = Object.freeze(['auth.redirectPaths', 'auth.external', 'auth.hooks', 'auth.email.adminEmail', 'storage.buckets'])
+const OWN_RULE = Object.freeze([
+  'auth.redirectPaths', 'auth.external', 'auth.hooks', 'auth.email.adminEmail', 'auth.email.template', 'storage.buckets',
+])
 const BUCKET_KEYS = Object.freeze(['public', 'fileSizeLimit', 'allowedMimeTypes'])
 /** The CLI's own rule for a bucket's name. */
 const BUCKET_NAME = /^[\w!.*'() &$@=;:+,?-]+$/
@@ -141,6 +149,7 @@ const HOOKS = Object.freeze({
 const HOOK_URI = /^pg-functions:\/\/postgres\/[A-Za-z_][A-Za-z0-9_]*\/[A-Za-z_][A-Za-z0-9_]*$/
 /** The CLI's own rule for a migration's file name. */
 const MIGRATION_FILE = /^([0-9]+)_.*\.sql$/
+const VERSION = /^[0-9]+$/
 /** The repo's folder for lab files, where a lab-only seed goes. */
 const LAB_FOLDER = '.kovo'
 /** A seed's path in its folder. It is written into a SQL string, so only plain file names. */
@@ -259,13 +268,16 @@ export function readLabSupabase(repo, signIn, alias) {
   const root = join(repo, dir)
   if (!isFolder(root) && block.dir !== undefined) return invalid(`.dir names ${dir}, which does not exist`)
   const inRepo = posix.normalize(dir.replaceAll('\\', '/'))
-  const sql = readSql(repo, inRepo, block.seed, skipMigrations)
+  const sql = readSql(repo, inRepo, { ...block, skipMigrations })
   if (sql.kind === 'invalid') return invalid(sql.why)
+  const mails = readEmailTemplates(repo, inRepo, given.get('auth.email.template') ?? {})
+  if (mails.kind === 'invalid') return invalid(mails.why)
+  settings.push(...sql.settings, ...mails.settings)
   /** @type {SupabaseFolder} */
-  const folder = isFolder(root) ? { kind: 'folder', dir: inRepo } : { kind: 'none' }
+  const folder = { kind: isFolder(root) ? 'folder' : 'none', dir: inRepo }
   return {
-    kind: 'on', url: supabaseOrigin(alias), alias, postgres, folder, migrations: sql.migrations,
-    skipped: sql.skipped, seeds: sql.seeds,
+    kind: 'on', url: supabaseOrigin(alias), alias, postgres, folder, schemaFiles: sql.schemaFiles, migrations: sql.migrations,
+    skipped: sql.skipped, seeds: sql.seeds, templates: mails.templates,
     settings, env, redirectPaths, adminEmail, external, hooks, accounts: accounts.accounts, buckets: buckets.buckets,
     untested: [...new Set([...NOT_RUN, ...unmapped, ...sql.untested])],
   }
@@ -376,16 +388,51 @@ function isSeedFile(repo, dir, seed) {
 }
 
 /**
- * The app's migrations in the CLI's order (by version, as text) and its seed files.
- * @param {string} repo host path @param {string} dir the `supabase` folder, repo-relative
- * @param {unknown} seed `supabase.seed`, undefined for the CLI's default @param {unknown} skip `supabase.skipMigrations`
- * @returns {{ kind: 'sql', migrations: Migration[], skipped: Migration[], seeds: string[], untested: string[] } | { kind: 'invalid', why: string }}
+ * `supabase.schemaFiles`: SQL files that make the schema instead of the migrations folder.
+ * @param {string} repo host path @param {string} dir the `supabase` folder, repo-relative @param {unknown} raw
+ * @returns {{ kind: 'files', files: string[] } | { kind: 'invalid', why: string }} `files`: repo-relative
  */
-function readSql(repo, dir, seed, skip) {
+function readSchemaFiles(repo, dir, raw) {
+  const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why: `.schemaFiles${why}` })
+  if (raw === undefined) return { kind: 'files', files: [] }
+  if (!isTextList(raw) || raw.length === 0)
+    return invalid(' must list the SQL files that make the schema, relative to the supabase folder')
+  /** @type {string[]} */
+  const files = []
+  for (const name of raw) {
+    const wanted = posix.join(dir, name)
+    const file = repoFile(repo, wanted)
+    if (file.kind === 'outside') return invalid(` names ${name}, which leads out of the repo`)
+    if (file.kind === 'missing' || !file.path.endsWith('.sql'))
+      return invalid(
+        ` names ${name}, which is not a .sql file in the repo: Kovo looked for ${wanted} (write each file's own path, ` +
+          'relative to the supabase folder, no pattern)',
+      )
+    files.push(file.path)
+  }
+  return { kind: 'files', files: [...new Set(files)] }
+}
+
+/**
+ * The files that make the app's schema, its migrations in the CLI's order (by version, as text) and its seed files.
+ * @param {string} repo host path @param {string} dir the `supabase` folder, repo-relative
+ * @param {{ schemaFiles?: unknown, migrationsAfter?: unknown, seed?: unknown, skipMigrations: unknown }} block the lab file's
+ *   `supabase`; no `seed`: the CLI's default
+ * @returns {{ kind: 'sql', schemaFiles: string[], migrations: Migration[], skipped: Migration[], seeds: string[],
+ *   settings: SettingReport[], untested: string[] } | { kind: 'invalid', why: string }}
+ */
+function readSql(repo, dir, { schemaFiles, migrationsAfter, seed, skipMigrations: skip }) {
   const root = join(repo, dir)
   const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why })
-  if (!isTextList(skip) || !skip.every(v => /^[0-9]+$/.test(v)))
+  if (!isTextList(skip) || !skip.every(v => VERSION.test(v)))
     return invalid('.skipMigrations must list migration versions, the digits their file names start with')
+  const schema = readSchemaFiles(repo, dir, schemaFiles)
+  if (schema.kind === 'invalid') return schema
+  const fromFiles = schema.files.length > 0
+  if (migrationsAfter !== undefined && !fromFiles)
+    return invalid('.migrationsAfter needs `supabase.schemaFiles`: without them every migration runs')
+  if (migrationsAfter !== undefined && !(isText(migrationsAfter) && VERSION.test(migrationsAfter)))
+    return invalid('.migrationsAfter must be the last migration version the schema files hold, the digits its file name starts with')
   const from = join(root, 'migrations')
   const files = isFolder(from) ? readdirSync(from).filter(f => f.endsWith('.sql')).sort() : []
   /** @type {Migration[]} */
@@ -394,35 +441,51 @@ function readSql(repo, dir, seed, skip) {
     return version === undefined ? [] : [{ version, file }]
   })
   all.sort((a, b) => (a.version < b.version ? -1 : a.version > b.version ? 1 : 0))
-  const twice = all.find((m, i) => all[i + 1]?.version === m.version)
+  const missing = skip.find(v => !all.some(m => m.version === v))
+  if (missing !== undefined) return invalid(`.skipMigrations has ${missing}, and no migration has that version`)
+  const unrun = fromFiles && migrationsAfter === undefined
+  const due = unrun ? [] : all.filter(m => migrationsAfter === undefined || m.version > migrationsAfter)
+  const twice = due.find((m, i) => due[i + 1]?.version === m.version)
   if (twice !== undefined)
     return invalid(
       `: two migrations have the version ${twice.version}, which Supabase refuses too. Give one a new version in its file name`,
     )
-  const missing = skip.find(v => !all.some(m => m.version === v))
-  if (missing !== undefined) return invalid(`.skipMigrations has ${missing}, and no migration has that version`)
-  const migrations = all.filter(m => !skip.includes(m.version))
-  const skipped = all.filter(m => skip.includes(m.version))
+  const migrations = due.filter(m => !skip.includes(m.version))
+  const skipped = due.filter(m => skip.includes(m.version))
+  const count = `${files.length} file${files.length === 1 ? '' : 's'}`
   const untested = [
+    ...(unrun && files.length > 0
+      ? [
+        `the migrations folder (${count}, the last ${files.at(-1)}), as supabase.schemaFiles makes the schema: a migration ` +
+          'newer than those files runs only with supabase.migrationsAfter',
+      ]
+      : []),
     ...skipped.map(m => `skipped migration ${m.file}`),
-    ...files.filter(f => !MIGRATION_FILE.test(f)).map(f => `migration ${f} (its name is not <digits>_<name>.sql)`),
+    ...(unrun ? [] : files.filter(f => !MIGRATION_FILE.test(f)).map(f => `migration ${f} (its name is not <digits>_<name>.sql)`)),
     ...(isFile(join(root, 'roles.sql')) ? ['roles.sql'] : []),
   ]
-  if (seed === undefined) {
-    const seeds = migrations.length > 0 && isFile(join(root, 'seed.sql')) ? ['seed.sql'] : []
-    return { kind: 'sql', migrations, skipped, seeds, untested }
-  }
+  /** @type {SettingReport[]} */
+  const settings = [
+    ...(fromFiles ? [{ name: 'schemaFiles', value: schema.files, from: /** @type {const} */ ('app') }] : []),
+    ...(migrationsAfter === undefined ? [] : [{ name: 'migrationsAfter', value: migrationsAfter, from: /** @type {const} */ ('app') }]),
+  ]
+  const makesTables = fromFiles || migrations.length > 0
+  const sql = { kind: /** @type {const} */ ('sql'), schemaFiles: schema.files, migrations, skipped, settings, untested }
+  if (seed === undefined) return { ...sql, seeds: makesTables && isFile(join(root, 'seed.sql')) ? ['seed.sql'] : [] }
   if (!isTextList(seed)) return invalid(`.seed must list SQL files in ${SEED_FOLDERS}`)
   const seeds = seed.map(s => posix.normalize(s))
   const refused = seeds.find(file => !isSeedFile(repo, dir, file))
   if (refused !== undefined)
     return invalid(
-      `.seed names ${refused}, which is not a .sql file in ${SEED_FOLDERS} (write each file's own path, relative to the ` +
-        `supabase folder, no pattern; a lab-only seed is ${posix.join(posix.relative(dir, LAB_FOLDER), 'seed.sql')})`,
+      `.seed names ${refused}, which is not a .sql file in ${SEED_FOLDERS}: Kovo looked for ${posix.join(dir, refused)}` +
+        `${dir === 'supabase' ? '' : `, as \`supabase.dir\` makes ${dir} the supabase folder`} (write each file's own path, ` +
+        `relative to the supabase folder, no pattern; a lab-only seed is ${posix.join(posix.relative(dir, LAB_FOLDER), 'seed.sql')}). ` +
+        'A file that makes the tables goes in `supabase.schemaFiles`, from anywhere in the repo',
     )
-  if (seeds.length > 0 && migrations.length === 0)
+  if (seeds.length > 0 && !makesTables)
     return invalid(
-      ".seed needs migrations to create the tables it fills. Seed from the service that runs the app's own migrations instead",
+      ".seed needs migrations or `supabase.schemaFiles` to create the tables it fills. Seed from the service that runs the app's " +
+        'own migrations instead',
     )
-  return { kind: 'sql', migrations, skipped, seeds, untested }
+  return { ...sql, seeds }
 }

@@ -49,6 +49,7 @@ result lists each setting with `from` (`app` or `cli-default`) in the `supabase`
 | `auth.minimum_password_length`, `password_requirements`                                                                                             | `auth.minimumPasswordLength`, `passwordRequirements`                                                                           |
 | `auth.email.enable_signup`, `enable_confirmations`, `double_confirm_changes`, `secure_password_change`, `max_frequency`, `otp_length`, `otp_expiry` | `auth.email.enableSignup`, `confirm`, `doubleConfirmChanges`, `securePasswordChange`, `maxFrequency`, `otpLength`, `otpExpiry` |
 | `auth.email.smtp.admin_email`                                                                                                                       | `auth.email.adminEmail` (the rest of `smtp` is replaced by Kovo's mail catcher)                                                |
+| `auth.email.template.<name>.subject`, `content_path`                                                                                                | `auth.email.template.<name>`: `subject`, `contentPath`, see "Sign-in and email"                                                |
 | `auth.mfa.max_enrolled_factors`, `auth.mfa.totp.enroll_enabled`, `verify_enabled`                                                                   | `auth.mfa.maxEnrolledFactors`, `totpEnroll`, `totpVerify`                                                                      |
 | `auth.rate_limit.anonymous_users`, `token_refresh`, `sign_in_sign_ups`, `token_verifications`                                                       | `auth.rateLimit.anonymousUsers`, `tokenRefresh`, `signInSignUps`, `tokenVerifications`                                         |
 | `auth.hook.<name>.uri` that starts with `pg-functions://`                                                                                           | `auth.hooks`: `customAccessToken`, `beforeUserCreated`, `passwordVerificationAttempt` or `mfaVerificationAttempt`              |
@@ -112,6 +113,18 @@ lab's data). Put a lab-only seed in `<repo>/.kovo/`, not in the app's `supabase`
 `["seed.sql", "../.kovo/seed.sql"]`. An app that creates its tables another way (Drizzle, Prisma)
 runs its own migration in a one-shot service with `DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`, and seeds there too.
 
+If the app's docs say to load one SQL file instead of the migrations (a baseline or a dump), name it in `schemaFiles`, by its
+path from the `supabase` folder. Files run in the order you list them, once, and may be anywhere in the repo
+(`"../db/schema.sql"`). The migrations folder then does not run. If it has migrations newer than the file, set
+`migrationsAfter` to the last version the file holds, and Kovo runs every later one after it:
+
+```json
+{ "schemaFiles": ["baseline.sql"], "migrationsAfter": "20261101000000" }
+```
+
+Both go in `supabase`, next to `accounts`. `skipMigrations`, the seed and the accounts work as with migrations. If a statement
+fails, `message` names the file and the line. After you change a loaded file or the list, run `kovo lab down --json` first.
+
 When a migration fails, `message` names it and `data.logs` has the SQL error. Do not edit the app's SQL. If it needs a part
 the lab does not run (such as a `realtime` table), add its version to `supabase.skipMigrations` (`["005"]`). Kovo lists each
 skipped migration as untested: tell the user. Skip nothing else: a later migration may build on a skipped one, and then
@@ -120,6 +133,28 @@ skipped migration as untested: tell the user. Skip nothing else: a later migrati
 ## Sign-in and email
 
 Supabase Auth sends its mail to Kovo's mail catcher: `kovo lab mail --json` lists the links and codes.
+
+If `config.toml` sets `auth.email.template.<name>`, copy it: the app may need the links of its own mails, such as the one that
+resets a password. The names are `invite`, `confirmation`, `recovery`, `magic_link`, `email_change` and `reauthentication`.
+`contentPath` is `content_path` as `config.toml` has it, from the folder that holds `supabase`, and must stay in the repo:
+
+```json
+{
+  "auth": {
+    "email": {
+      "template": {
+        "recovery": {
+          "subject": "Reset your password",
+          "contentPath": "./supabase/templates/recovery.html"
+        }
+      }
+    }
+  }
+}
+```
+
+After you edit a template, boot the lab again. Auth sends its standard mail, with no error, for a template it cannot parse:
+look at one mail of each kind the app sends.
 
 For Google or Microsoft sign-in through Supabase, name the provider in both places. Leave `redirectUris` out unless the app
 also signs in with that provider by itself:

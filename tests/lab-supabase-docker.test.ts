@@ -7,6 +7,8 @@
  *   `using (true)`, A reads B's row; the same for files in Storage. So the stack neither invents a cross-account finding
  *   nor hides one;
  * - a second boot applies nothing twice, keeps the accounts signed in, and applies a migration added since;
+ * - a schema file of the repo makes the database instead of the migrations folder, once, and a failing statement is named by
+ *   file and line; Auth sends the app's own mail template;
  * - Supabase Auth signs a user in with GitHub through Kovo's GitHub fake, on GitHub's real host names.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls the pinned images.
@@ -142,8 +144,8 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     rmSync(repo, { recursive: true, force: true })
     assert.equal(down.kind, 'down', JSON.stringify(down))
   })
-  /** What a boot does with the block: read, mint, merge, build, and start on the sealed network. */
-  const boot = async () => {
+  /** What a boot does with the block: read, mint, merge, build, and start on the sealed network, whether or not that works. */
+  const start = async () => {
     const supabase = config.readLabSupabase(repo, { kind: 'off' }, alias)
     assert.equal(supabase.kind, 'on', JSON.stringify(supabase))
     stack.mintLabSupabase(repo, supabase, Date.now())
@@ -177,8 +179,12 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     assert.equal(built.code, 0, built.stderr)
     const up = await lab(['-f', '-', ...LAB_UP_ARGS], override)
     const logs = await lab(['-f', '-', 'logs', '--no-color', '--tail', '60'], override)
-    assert.equal(up.code, 0, `${up.stderr}\n${logs.stdout}`)
-    return { supabase, logs: logs.stdout }
+    return { supabase, up, logs: logs.stdout }
+  }
+  const boot = async () => {
+    const { supabase, up, logs } = await start()
+    assert.equal(up.code, 0, `${up.stderr}\n${logs}`)
+    return { supabase, logs }
   }
   const { supabase } = await boot()
   const seen = await lab(['ps', '-q', 'web'])
@@ -209,7 +215,8 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     return JSON.parse(res.stdout) as { status: number; headers: [string, string][]; body: string }
   }
   const { publicHeaders } = stack.supabaseGateway(repo, supabase)
-  return { write, boot, supabase, keys: probe.keys, publicHeaders, prove, ask }
+  const down = () => labDown(engine, home, project, 'remove')
+  return { write, boot, start, down, supabase, keys: probe.keys, publicHeaders, prove, ask }
 }
 
 for (const postgres of [17, 15])
@@ -380,6 +387,127 @@ for (const postgres of [17, 15])
       assert.equal((await prove()).kind, 'proven')
     },
   )
+
+/** A small mail server, and the last mail it got at `http://mock-smtp:8025`. */
+const MAIL_CATCHER = `
+let mail = ''
+process.getBuiltinModule('net').createServer(socket => {
+  let data = false
+  socket.write('220 lab\\r\\n')
+  socket.on('error', () => {})
+  socket.on('data', chunk => {
+    for (const line of String(chunk).split('\\r\\n').slice(0, -1)) {
+      if (data && line !== '.') mail += line + '\\r\\n'
+      else if (data) (data = false), socket.write('250 ok\\r\\n')
+      else if (line === 'DATA') (data = true), (mail = ''), socket.write('354 go\\r\\n')
+      else socket.write(line === 'QUIT' ? '221 bye\\r\\n' : '250 ok\\r\\n')
+    }
+  })
+}).listen(2525)
+process.getBuiltinModule('http').createServer((q, s) => s.end(mail)).listen(8025)`
+
+/** As `pg_dump` writes one: psql's own commands, an empty search path and rows for COPY. */
+const BASELINE = `\\restrict labtoken
+select pg_catalog.set_config('search_path', '', false);
+create table public.plans (id int primary key, name text);
+copy public.plans (id, name) from stdin;
+1	free
+2	pro
+\\.
+alter table public.plans enable row level security;
+create policy every_plan on public.plans for select using (true);
+alter publication supabase_realtime add table public.plans;
+\\unrestrict labtoken
+`
+
+test(
+  "a schema file makes the database, and Auth sends the app's own mail",
+  { skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run' },
+  async t => {
+    const reset = '<p>App reset: <a href="{{ .SiteURL }}/reset?t={{ .TokenHash }}">go</a></p>'
+    const mail = 'supabase/templates/recovery.html'
+    const settings = {
+      accounts: [ADA],
+      schemaFiles: ['baseline.sql', '../db/more tables.sql'],
+      migrationsAfter: '002',
+      auth: {
+        email: { template: { recovery: { subject: 'Costs $5', contentPath: `./${mail}` } } },
+      },
+    }
+    const world = await supabaseLab(t, () => ({
+      manifest: { supabase: settings },
+      files: {
+        'supabase/baseline.sql': BASELINE,
+        'db/more tables.sql': 'create table public.orders (plan int references public.plans(id));',
+        'supabase/migrations/001_never.sql': 'select 1 / 0;',
+        'supabase/migrations/002_never.sql': 'select 1 / 0;',
+        'supabase/migrations/003_more.sql':
+          "alter table public.plans add column price int default 5; insert into public.plans values (3, 'team');",
+        'supabase/seed.sql': "insert into public.plans (id, name) values (4, 'seeded');",
+        [mail]: reset,
+      },
+      services: {
+        'mock-smtp': {
+          image: egress.GATE_IMAGE,
+          user: 'node',
+          cap_drop: ['ALL'],
+          networks: ['default'],
+          command: ['node', '-e', MAIL_CATCHER.replaceAll('$', '$$$$')],
+        },
+      },
+    }))
+    const { write, boot, start, down, keys, prove, ask } = world
+    const headers = { apikey: keys.anonKey, 'content-type': 'application/json' }
+    const plans = async () => {
+      const res = await ask('/rest/v1/plans?select=name,price&order=id', { headers })
+      assert.equal(res.status, 200, res.body)
+      return JSON.parse(res.body)
+        .map((p: any) => `${p.name} ${p.price}`)
+        .join()
+    }
+    const all = 'free 5,pro 5,team 5,seeded 5'
+    assert.equal(await plans(), all)
+    assert.equal((await prove()).kind, 'proven')
+
+    const recover = async () => {
+      const body = JSON.stringify({ email: ADA.email })
+      const res = await ask('/auth/v1/recover', { method: 'POST', headers, body })
+      assert.equal(res.status, 200, res.body)
+      const got = await ask('http://mock-smtp:8025/')
+      return got.body.replaceAll('=\r\n', '').replaceAll('=3D', '=')
+    }
+    const first = await recover()
+    assert.match(first, /^Subject: Costs \$5\r$/m)
+    assert.match(first, /App reset: <a href="http:\/\/web:3000\/reset\?t=[\w-]{20,}">go<\/a>/)
+
+    write(mail, reset.replace('App reset', 'Edited'))
+    const again = await boot()
+    assert.doesNotMatch(again.logs, /kovo error/)
+    assert.equal(await plans(), all, 'nothing is loaded twice')
+    await delay(1_100) // Auth sends one mail a second to an address.
+    assert.match(await recover(), /Edited: <a href=/)
+
+    const failsWith = async (more: object) => {
+      write('.kovo/lab.json', JSON.stringify({ supabase: { ...settings, ...more } }))
+      const { up, logs } = await start()
+      assert.notEqual(up.code, 0)
+      return logs
+    }
+    const other = /kovo error: this database was made with other `supabase\.schemaFiles`/
+    assert.match(await failsWith({ schemaFiles: ['baseline.sql'] }), other)
+    assert.match(await failsWith({ schemaFiles: undefined, migrationsAfter: undefined }), other)
+    write('supabase/migrations/004_twice.sql', 'create table public.orders (id int);')
+    const later = await failsWith({})
+    assert.match(later, /psql:\/supabase\/migrations\/004_twice\.sql:1: ERROR: {2}42P07:/)
+    assert.match(later, /kovo error: migration 004_twice\.sql failed after the schema files/)
+
+    assert.equal((await down()).kind, 'down')
+    write('supabase/baseline.sql', `${BASELINE}\ncreate view public.v as\n  select * from none;\n`)
+    const broken = await failsWith({})
+    assert.match(broken, /psql:\/repo\/supabase\/baseline\.sql:14: ERROR: {2}42P01: .*"none"/)
+    assert.match(broken, /kovo error: schema file supabase\/baseline\.sql failed$/m)
+  },
+)
 
 test(
   "signs in with GitHub through Kovo's GitHub fake, on the real host names",
