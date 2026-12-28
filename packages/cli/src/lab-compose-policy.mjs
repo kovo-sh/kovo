@@ -63,6 +63,47 @@ const SAFE_BUILD_KEYS = Object.freeze(
     'secrets',
   ]),
 )
+/**
+ * The only service keys a lab may set. Everything else is refused by name, so a key a newer Compose adds is refused until
+ * someone checks it: `use_api_socket` (the engine socket), `provider` (runs a program on the host), `runtime`,
+ * `cgroup_parent`, `gpus`, `logging` and the like reach past the lab's own containers.
+ */
+const SAFE_SERVICE_KEYS = Object.freeze(
+  new Set([
+    ...['attach', 'build', 'cap_drop', 'command', 'configs', 'container_name', 'depends_on', 'domainname', 'entrypoint'],
+    ...['env_file', 'environment', 'expose', 'healthcheck', 'hostname', 'image', 'init', 'labels', 'links', 'networks'],
+    ...['platform', 'ports', 'profiles', 'pull_policy', 'read_only', 'restart', 'secrets', 'shm_size', 'stdin_open'],
+    ...['stop_grace_period', 'stop_signal', 'tmpfs', 'tty', 'user', 'volumes', 'working_dir'],
+    // Kovo's egress override replaces it with the gate's address.
+    'dns',
+    // Limits on the container itself.
+    ...['cpus', 'mem_limit', 'mem_reservation', 'memswap_limit', 'pids_limit'],
+  ]),
+)
+/** Service keys whose values have a check of their own in `labComposeViolations`, which names the exact problem. */
+const CHECKED_SERVICE_KEYS = Object.freeze(
+  new Set([
+    ...HOST_NAMESPACE_KEYS,
+    ...['privileged', 'network_mode', 'cap_add', 'security_opt', 'devices', 'device_cgroup_rules', 'sysctls'],
+    ...['volumes_from', 'post_start', 'pre_stop', 'deploy'],
+  ]),
+)
+/** Of `deploy`, only plain resource limits: `reservations.devices` gives GPUs, and the rest is for clusters. */
+const SAFE_DEPLOY_PATHS = Object.freeze(
+  new Set([
+    ...['deploy.resources.limits.cpus', 'deploy.resources.limits.memory', 'deploy.resources.limits.pids'],
+    ...['deploy.resources.reservations.cpus', 'deploy.resources.reservations.memory'],
+  ]),
+)
+const LIFECYCLE_HOOKS = Object.freeze(['post_start', 'pre_stop'])
+/** The only keys of one lifecycle hook. `privileged` is known too, but only when it is off. */
+const SAFE_LIFECYCLE_HOOK_KEYS = Object.freeze(new Set(['command', 'working_dir', 'environment', 'user']))
+/** The only top-level keys: `models` runs a model on the host's engine, and a newer key is refused until checked. */
+const SAFE_TOP_LEVEL_KEYS = Object.freeze(
+  new Set(['version', 'name', 'services', 'networks', 'volumes', 'configs', 'secrets']),
+)
+/** Compose ignores `x-` keys on a service and at the top level: they only hold YAML anchors and notes. */
+const isExtensionKey = key => key.startsWith('x-')
 /** A key the normalizer emits with no effect (`false`, null, `[]`, `{}`) is the same as an absent key. */
 const isUnset = v =>
   v === false ||
@@ -70,6 +111,61 @@ const isUnset = v =>
   v === undefined ||
   (Array.isArray(v) && v.length === 0) ||
   (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0)
+
+/** No value at all. Unlike `isUnset`, `false` counts as set: for a key Kovo does not know, off may be the unsafe choice. */
+const isEmpty = v => v === null || v === undefined || (typeof v === 'object' && Object.keys(v).length === 0)
+const isPlainObject = v => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The keys of `config` that hold a value and are not in `allowed`, sorted. @param {any} config @param {ReadonlySet<string>} allowed */
+const unknownKeys = (config, allowed) =>
+  Object.keys(config ?? {})
+    .filter(key => !allowed.has(key) && !isEmpty(config[key]))
+    .sort()
+
+/** Paths below `deploy` that hold a value and are not a plain resource limit. @returns {string[]} */
+function refusedDeployPaths(value, path = 'deploy') {
+  if (isEmpty(value) || SAFE_DEPLOY_PATHS.has(path)) return []
+  const holdsSafe = [...SAFE_DEPLOY_PATHS].some(safe => safe.startsWith(`${path}.`))
+  if (!holdsSafe || !isPlainObject(value)) return [path]
+  return Object.keys(value)
+    .sort()
+    .flatMap(key => refusedDeployPaths(value[key], `${path}.${key}`))
+}
+
+/**
+ * What is wrong with one service's `post_start` or `pre_stop`: a hook may only run an ordinary command in its container.
+ * @param {string} hook @param {unknown} value
+ * @returns {{ path: string, problem: string, fix: string, tokens: string[] }[]}
+ */
+function lifecycleHookProblems(hook, value) {
+  if (value === null || value === undefined) return []
+  const shape = path => ({
+    path,
+    problem: `has a ${hook} hook Kovo cannot read`,
+    fix: `Write \`${hook}\` as a list of hooks, each with a \`command\`.`,
+    tokens: [hook],
+  })
+  if (!Array.isArray(value)) return [shape(hook)]
+  return value.flatMap((entry, i) => {
+    const path = `${hook}[${i}]`
+    if (!isPlainObject(entry)) return [shape(path)]
+    const { privileged, ...rest } = entry
+    const problems = unknownKeys(rest, SAFE_LIFECYCLE_HOOK_KEYS).map(key => ({
+      path: `${path}.${key}`,
+      problem: `sets \`${key}\` on a ${hook} hook, which Kovo does not know to be safe`,
+      fix: `Remove \`${key}\` from the hook (allowed: ${[...SAFE_LIFECYCLE_HOOK_KEYS].join(', ')}).`,
+      tokens: [key, hook],
+    }))
+    if (!isUnset(privileged))
+      problems.unshift({
+        path: `${path}.privileged`,
+        problem: `runs a privileged ${hook} hook`,
+        fix: 'Remove `privileged` from the hook.',
+        tokens: ['privileged', hook],
+      })
+    return problems
+  })
+}
 
 const always = () => true
 /**
@@ -111,8 +207,7 @@ function refusedNetworkSettings(config, allowed) {
   )
   return settings.filter(({ path, value }) => {
     // Not `isUnset`: `false` is a choice here (`enable_ipv4: false`).
-    const empty = value === null || value === undefined || (typeof value === 'object' && Object.keys(value).length === 0)
-    return !empty && allowed.get(path)?.(value) !== true
+    return !isEmpty(value) && allowed.get(path)?.(value) !== true
   })
 }
 const KOVO_SETS_NETWORKS = 'but Kovo sets up the lab networks itself'
@@ -233,7 +328,7 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
   for (const name of Object.keys(services).sort()) {
     const svc = services[name] ?? {}
     const at = key => `services.${name}.${key}`
-    if (svc.privileged === true)
+    if (!isUnset(svc.privileged))
       add(name, at('privileged'), 'runs privileged', 'Remove `privileged: true`.', ['privileged'])
     if (!labNetworkModeAllowed(services, svc.network_mode)) {
       add(
@@ -423,6 +518,38 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         )
       }
     }
+    for (const hook of LIFECYCLE_HOOKS)
+      for (const { path, problem, fix, tokens } of lifecycleHookProblems(hook, svc[hook]))
+        add(name, at(path), problem, fix, tokens)
+    for (const path of refusedDeployPaths(svc.deploy)) {
+      add(
+        name,
+        at(path),
+        `sets ${path}, which is not a plain resource limit`,
+        `Remove it (allowed: ${[...SAFE_DEPLOY_PATHS].join(', ')}).`,
+        [path.split('.').at(-1), 'deploy'],
+      )
+    }
+    for (const key of unknownKeys(svc, SAFE_SERVICE_KEYS)) {
+      if (CHECKED_SERVICE_KEYS.has(key) || isExtensionKey(key)) continue
+      add(
+        name,
+        at(key),
+        `sets \`${key}\`, a service setting Kovo does not know to be safe in a lab`,
+        `Remove \`${key}\` (allowed: ${[...SAFE_SERVICE_KEYS].join(', ')}).`,
+        [key],
+      )
+    }
+  }
+  for (const key of unknownKeys(model, SAFE_TOP_LEVEL_KEYS)) {
+    if (isExtensionKey(key)) continue
+    add(
+      null,
+      key,
+      `sets top-level \`${key}\`, which Kovo does not know to be safe in a lab`,
+      `Remove \`${key}\` (allowed: ${[...SAFE_TOP_LEVEL_KEYS].join(', ')}).`,
+      [key],
+    )
   }
   for (const [key, vol] of Object.entries(model?.volumes ?? {})) {
     if (
