@@ -98,7 +98,11 @@ function shownOf(round: readonly Hit[], actorId: unknown = 2) {
 const created = (who: string, record: object): Hit => ({
   ...{ who, path: '/records', method: 'POST', sent: { title: 'Plan' }, body: { id: 5, ...record } },
 })
-const read = (record: object): Hit => ({ who: OWNER, path: '/records/5', body: { id: 5, ...record } })
+const read = (record: object): Hit => ({
+  who: OWNER,
+  path: '/records/5',
+  body: { id: 5, ...record },
+})
 const DELETE: Hit = { who: ACTOR, path: '/records/5', method: 'DELETE', body: { deleted: true } }
 const patch = (sent: object): Hit => ({ ...DELETE, method: 'PATCH', sent, body: { id: 5 } })
 
@@ -120,14 +124,22 @@ describe('1. whether the written record was the actor own', () => {
         [created(ACTOR, { userId: 2, projectId: 7 }), patch({ projectId: 9 })],
         'is_owner_moving_record',
       ],
-      ['TP: a serial id alone may name another record', [read({ projectId: 2 }), DELETE], 'may_be_owner'],
+      [
+        'TP: a serial id alone may name another record',
+        [read({ projectId: 2 }), DELETE],
+        'may_be_owner',
+      ],
       [
         'TP: beside a second reference it may be a mere assignee',
         [read({ assigneeId: UUID, ownerId: 'a-1' }), DELETE],
         'may_be_owner',
         UUID,
       ],
-      ['TP: another persona created it', [created(OWNER, { user: { id: 1 } }), DELETE], 'is_not_owner'],
+      [
+        'TP: another persona created it',
+        [created(OWNER, { user: { id: 1 } }), DELETE],
+        'is_not_owner',
+      ],
       ['nobody recorded is named', [read({ user: { id: 9 } }), DELETE], 'unstated'],
     ]
   for (const [name, round, relation, id] of CASES)
@@ -136,9 +148,11 @@ describe('1. whether the written record was the actor own', () => {
       assert.ok(doc.preWriteOwner !== 'none')
       assert.equal(doc.preWriteOwner.actor, relation)
       assert.deepEqual(probe.preWriteOwner, doc.preWriteOwner, 'the check reads the same fact')
-      const [is, isNot, may] = ['actor is pre-write owner', 'actor is not pre-write owner', 'actor may be'].map(
-        line => text.includes(line),
-      )
+      const [is, isNot, may] = [
+        'actor is pre-write owner',
+        'actor is not pre-write owner',
+        'actor may be',
+      ].map(line => text.includes(line))
       assert.deepEqual(
         [is, isNot, may],
         [relation.startsWith('is_owner'), relation === 'is_not_owner', relation === 'may_be_owner'],
@@ -368,11 +382,19 @@ test('5. a violation explains why the restriction denies this actor, and the che
   const standard = flat(defenseAttorneySystemPromptOf('access_control'))
   assert.ok(standard.includes('violationCase also states why that restriction denies THIS actor'))
   const { parameters } = submitVerdictTool({
-    labels: ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED', 'INSUFFICIENT_EVIDENCE'],
+    labels: [
+      'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+      'EXPLICIT_RESTRICTION_VIOLATED',
+      'INSUFFICIENT_EVIDENCE',
+    ],
     ...{ scope: 'access_control', conflictingDenials: [] },
   })
   assert.ok(JSON.stringify(parameters).includes("why that restriction denies this actor's role"))
   const check = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
-  assert.ok(check.includes("denies this actor's role, and the cited lines of that restriction admit"))
-  assert.ok(!flat(defenseAttorneySystemPromptOf('not_access_control')).includes('denies THIS actor'))
+  assert.ok(
+    check.includes("denies this actor's role, and the cited lines of that restriction admit"),
+  )
+  assert.ok(
+    !flat(defenseAttorneySystemPromptOf('not_access_control')).includes('denies THIS actor'),
+  )
 })

@@ -256,10 +256,13 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
         }),
       }),
       variantOf('not_established', {
-        unestablished: listOf('Every claim the evidence neither shows nor refutes, one entry each.', {
-          claim: 'The claim, quoted.',
-          evidence: 'What is missing.',
-        }),
+        unestablished: listOf(
+          'Every claim the evidence neither shows nor refutes, one entry each.',
+          {
+            claim: 'The claim, quoted.',
+            evidence: 'What is missing.',
+          },
+        ),
       }),
     ],
   },
@@ -575,7 +578,10 @@ export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
   const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
   if (verdict === 'contradicted' || listsEntries(contradictions)) {
     const detail = contradictionLinesOf(contradictions)?.join('; ')
-    return { kind: 'contradicted', detail: (detail ?? JSON.stringify(contradictions)) || '(no detail)' }
+    return {
+      kind: 'contradicted',
+      detail: (detail ?? JSON.stringify(contradictions)) || '(no detail)',
+    }
   }
   const [extra] = Object.keys(unexpected)
   if (extra !== undefined) return undecoded(`unexpected key ${extra}`)

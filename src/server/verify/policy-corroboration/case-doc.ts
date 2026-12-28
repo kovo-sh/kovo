@@ -234,7 +234,10 @@ interface BlindedSiblings {
     readonly reads: readonly ReviewerIdentityRead[]
   }[]
   readonly preWrite: OwnedPreWriteRecord | null
-  readonly rank: { readonly above: readonly ReviewerPersona[]; readonly below: readonly ReviewerPersona[] }
+  readonly rank: {
+    readonly above: readonly ReviewerPersona[]
+    readonly below: readonly ReviewerPersona[]
+  }
 }
 
 function blindedSiblingsOf(

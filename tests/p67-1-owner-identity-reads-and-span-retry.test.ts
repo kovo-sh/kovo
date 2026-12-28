@@ -262,7 +262,9 @@ const argsOf = (invocation: typeof CONVICTS, patch: object = {}) => {
 const submits = (args: Record<string, unknown>) => ({
   ...{ text: '', calls: [{ name: 'submit_verdict', arguments: args }] },
 })
-const reports = (...contradictions: readonly { claim: string; opposingQuote: string; line: string }[]) => ({
+const reports = (
+  ...contradictions: readonly { claim: string; opposingQuote: string; line: string }[]
+) => ({
   text: '',
   calls: [
     {
@@ -444,7 +446,12 @@ describe('3. a cited restriction has to apply where the claim says it does', () 
             citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
           }),
         )
-      const replies = [convicts(claim), reports({ claim, opposingQuote, line }), convicts(claim), reports()]
+      const replies = [
+        convicts(claim),
+        reports({ claim, opposingQuote, line }),
+        convicts(claim),
+        reports(),
+      ]
       const r = await reviewed(t, replies, source)
       assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0])
       assert.deepEqual([r.bodies.length, r.sentBack], [3, 1], 'the same call keeps its finding')

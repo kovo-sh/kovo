@@ -214,9 +214,7 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
 const CONSISTENT = JSON.stringify({ contradictions: [], verdict: 'consistent' })
 
 test('F14: a consistent report that names a contradiction verifies nothing', async t => {
-  const naming = (claim: string) => [
-    { claim, opposingQuote: 'req.role', line: 'keys.js:2' },
-  ]
+  const naming = (claim: string) => [{ claim, opposingQuote: 'req.role', line: 'keys.js:2' }]
   const decode = (contradictions: unknown, verdict: string): string =>
     decodeSpanClaimReport(JSON.stringify({ contradictions, verdict })).kind
   assert.equal(decode(naming('line 2 checks tenancy'), 'consistent'), 'contradicted')
