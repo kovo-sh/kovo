@@ -191,6 +191,25 @@ describe('temporal_revocation: a later denial of the replayed read (@kernel)', (
     confirms(logout(get('/b', 200, { ...PRIVATE, error: null })))
   })
 
+  test('FP c60-da3d07e7d4: any later 4xx but a 429 refuses the read, whatever its wording', () => {
+    for (const status of [
+      400, 401, 402, 403, 404, 405, 406, 409, 410, 419, 422, 440, 451, 498, 499,
+    ])
+      vetoes(logout(get('/b', status, { message: 'no' })))
+    vetoes(logout(get('/b', 200, PRIVATE), get('/b', 404, null)))
+  })
+  test('TP: a later throttle or server error says nothing of the session', () => {
+    for (const status of [429, 500, 502, 503, 504])
+      confirms(logout(get('/b', status, { message: 'no' })))
+  })
+  test('TP: a later 4xx of another surface, another credential or an anonymous read', () => {
+    for (const status of [400, 404, 410, 422]) {
+      confirms(logout(get('/a', status, { message: 'no' })))
+      confirms(logout(get('/b', status, { message: 'no' }, 'g9')))
+      confirms(logout(get('/b', status, { message: 'no' }, null)))
+    }
+  })
+
   test('the code is inconclusive: the round is neither a finding nor a refutation', () => {
     assert.equal(classifyKernelRejectCode(VETO), 'inconclusive')
   })
