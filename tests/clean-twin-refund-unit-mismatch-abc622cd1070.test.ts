@@ -75,6 +75,35 @@ test('FP: a nested cents total of another record never replaces the order total'
   )
 })
 
+test('FP: a cents total never meets a paid ceiling only partly shown in cents, or whose twins disagree', () => {
+  const paid: readonly Json[] = [
+    { payments: [{ paid_amount: 60, paid_amount_cents: 6000 }, { paid_amount: 40 }] },
+    { payments: [{ paid_cents: 6000 }, { paid_amount: 40 }] },
+    { deposit: { paid_cents: 3000 }, invoice: { total_paid: 100 } },
+    { paid_amount: 100, paid_cents: 0 },
+    { total_paid: 100, paid_cents: 3000 },
+  ]
+  for (const p of paid)
+    for (const total of ['refunded_total', 'total_refunded', undefined]) {
+      const read = (n: number): Json => ({
+        ...p,
+        ...(total === undefined ? {} : { [total]: n }),
+        refunded_cents: n * 100,
+      })
+      assert.equal(confirmed(read(0), read(100)), false, JSON.stringify(read(100)))
+    }
+})
+
+test('TP twin: tender rows that all show cents still confirm a cents total above their sum', () => {
+  const payments = [
+    { paid_amount: 59.99, paid_amount_cents: 5999 },
+    { paid_amount: 40.01, paid_amount_cents: 4001 },
+  ]
+  const read = (refunded_cents: number): Json => ({ payments, refunded_cents })
+  assert.equal(confirmed(read(0), read(10000)), false)
+  assert.equal(confirmed(read(0), read(14000)), true)
+})
+
 test('TP twin: a refund total above the paid amount confirms in cents, in major units and in both', () => {
   const both = { total_paid: 100, total_paid_cents: 10000, currency: 'EUR' }
   assert.equal(

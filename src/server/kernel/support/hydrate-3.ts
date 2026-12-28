@@ -10,6 +10,7 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { restReadbackOnTarget } from './evidence-binding.ts'
 import {
@@ -334,9 +335,11 @@ function resolveParserCacheMode(raw: StrRec): {
   return hasDiff ? { mode: 'parser_differential' } : hasCache ? { mode: 'cache_primed' } : {}
 }
 const PAID_CENTS = 'paid_cents paid_amount_cents amount_paid_cents total_paid_cents',
+  PAID = 'paid_amount amount_paid total_paid paid',
   REFUNDED = 'refunded_total baseline_refunded refunded_amount refunded total_refunded'
 export const ECON_KEYS = {
-  paid: keyVars(`paid_amount amount_paid total_paid paid ${PAID_CENTS}`), // settled charge only, never gross order_amount
+  paid: keyVars(`${PAID} ${PAID_CENTS}`), // settled charge only, never gross order_amount
+  paidUnlabelled: keyVars(PAID), // `paid` without its minor-unit keys
   paidCents: keyVars(PAID_CENTS),
   refTotal: keyVars(`${REFUNDED} refunded_cents`),
   refunded: keyVars(REFUNDED), // `refTotal` without its minor-unit key
@@ -355,10 +358,37 @@ export const ECON_KEYS = {
   total: keyVars('final_total_paid total_paid finaltotal total'),
 } as const
 /**
+ * R3-05 review: the paid ceiling folds every paid number of both reads, so it is in cents only when each object holding
+ * one shows cents, and an unlabelled amount beside it is that same amount (in cents, or in major units). A tender row or
+ * an invoice without cents, or a cents column that disagrees with its twin, leaves the ceiling's unit unknown.
+ */
+function paidShownInCents(roots: readonly unknown[]): boolean {
+  let shown = false,
+    agrees = true
+  const largest = (o: object, keys: readonly string[]): number =>
+    Math.max(
+      ...Object.entries(o).flatMap(([k, v]) =>
+        typeof v === 'number' && Number.isFinite(v) && keys.includes(k.toLowerCase()) ? [v] : [],
+      ),
+    )
+  const visitor = leafVisitor(() => undefined, {
+    onObjectEnd: o => {
+      const cents = largest(o, ECON_KEYS.paidCents),
+        plain = largest(o, ECON_KEYS.paidUnlabelled)
+      if (cents === -Infinity && plain === -Infinity) return
+      shown = true
+      if (plain !== -Infinity && plain !== cents && Math.round(plain * 100) !== cents)
+        agrees = false
+    },
+  })
+  const complete = roots.every(root => walkJsonBounded(root, visitor).kind === 'complete')
+  return complete && shown && agrees
+}
+/**
  * abc622cd1070: how an `over_refund` window reads its refund totals, so that they share the paid ceiling's unit. Each
- * record is read at its shallowest object holding a refund total. A `refunded_cents` total counts only when the paid
- * record shows cents too; otherwise the totals without a unit label count. `undefined` (fail closed): a record totals
- * its refunds in cents alone while the paid amount shows none, so no two operands share a known unit.
+ * record is read at its shallowest object holding a refund total. A `refunded_cents` total counts only when every paid
+ * amount shows cents too (`paidShownInCents`); otherwise the totals without a unit label count. `undefined` (fail
+ * closed): a record totals its refunds in cents alone while the paid ceiling is not known to be in cents.
  */
 export function refundTotalReader(
   baseJson: unknown,
@@ -373,8 +403,7 @@ export function refundTotalReader(
   }
   const cents = (root: unknown) => read(root, K.refTotal, K.refundedCents),
     unlabelled = (root: unknown) => read(root, K.refTotal, K.refunded)
-  const paidRoot = findNumericField(finJson, K.paid) === undefined ? baseJson : finJson
-  if (read(paidRoot, K.paid, K.paidCents) !== undefined)
+  if (paidShownInCents([baseJson, finJson]))
     return cents(finJson) === undefined ? unlabelled : cents
   return [baseJson, finJson, ...responses].some(
     r => cents(r) !== undefined && unlabelled(r) === undefined,
