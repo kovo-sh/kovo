@@ -92,6 +92,7 @@ import {
   ECON_KEYS,
   refundTotalReader,
   refundAmountsInCents,
+  requestedRefund,
   responseRefundTotal,
   extractBalanceMap,
   chargedAndSettled,
@@ -394,7 +395,8 @@ function hydrateEconomicOperands(
     // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
     const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
     const answers = refActs.map(parseRecJson),
-      amounts = refundAmountsInCents(answers, totals)
+      requested = refActs.map(a => requestedRefund(c.idx.entriesById.get(a.id))),
+      amounts = refundAmountsInCents(answers, requested, totals)
     const responses = refActs.map((a, i) => ({
       amount: refundOn(c, a, amounts[i]),
       runningTotal: responseRefundTotal(answers[i]),

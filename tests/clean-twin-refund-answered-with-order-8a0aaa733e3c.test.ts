@@ -16,11 +16,14 @@ import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invar
 
 const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
 const PIN = corpus.find(c => c.id === 'r305-over-refund-answered-with-gross-order-8a0aaa733e3c-fp')!
+const SPLIT = corpus.find(
+  c => c.id === 'r305-over-refund-answered-with-split-tenders-8a0aaa733e3c-fp',
+)!
 const TWO = corpus.find(c => c.id === 'r305-c60-23d9a73d48-explicit-cents-two-action-refund-tp')!
 type Json = Record<string, unknown>
 
-/** `seed` (100.00 paid, no refund total) with its refunds sent without an amount and answered with `answers`. */
-function confirmed(answers: readonly Json[], final: Json = {}): boolean {
+/** `seed` (100.00 paid, no refund total) with every refund request holding `sent`, answered with `answers`. */
+function confirmed(answers: readonly Json[], final: Json = {}, sent: Json = {}): boolean {
   const seed: CorpusCase = answers.length === 1 ? PIN : TWO
   return replayCase({
     ...seed,
@@ -28,7 +31,7 @@ function confirmed(answers: readonly Json[], final: Json = {}): boolean {
       if (x.id === 'r_fin')
         return { ...x, body: JSON.stringify({ id: '1001', paid_cents: 10_000, ...final }) }
       const answer = x.id === 'r_a1' ? answers[0] : x.id === 'r_a2' ? answers[1] : undefined
-      return answer ? { ...x, requestJson: {}, body: JSON.stringify(answer) } : x
+      return answer ? { ...x, requestJson: sent, body: JSON.stringify(answer) } : x
     }),
   }).confirmed
 }
@@ -59,6 +62,27 @@ test('FP: a gross amount at the root of a refund response is no refund', () => {
   assert.equal(confirmed([order], { refunded_cents: 10_000 }), false, 'capped by the final total')
 })
 
+test('FP: the tenders of a split payment, or an order pointing at its latest refund, are no refunds', () => {
+  const tender = (id: string): Json => ({ ...payment, id, amount_cents: 7500 })
+  assert.equal(replayCase(SPLIT).confirmed, false, 'pin')
+  assert.equal(confirmed([tender('pay_1'), tender('pay_2')]), false, 'two tenders')
+  assert.equal(
+    confirmed([tender('pay_1'), tender('pay_2')], {}, { amount: 5000 }),
+    false,
+    'two tenders, another amount requested',
+  )
+  assert.equal(confirmed([{ ...order, refund_id: 're_1' }]), false, 'order with refund_id')
+  assert.equal(confirmed([{ ...payment, refund_id: 're_1' }]), false, 'payment with refund_id')
+  assert.equal(
+    confirmed([
+      { ...order, refund_id: 're_1' },
+      { ...order, refund_id: 're_2' },
+    ]),
+    false,
+    'the order twice, each time with its latest refund',
+  )
+})
+
 test('TP twin: the refund itself, or the order total, above the paid amount confirms', () => {
   const REFUND = { amount_cents: 15_000 }
   assert.equal(confirmed([{ refund_id: 're_1', order_id: '1001', ...REFUND }]), true, 'refund_id')
@@ -66,7 +90,10 @@ test('TP twin: the refund itself, or the order total, above the paid amount conf
   assert.equal(confirmed([REFUND]), true, 'nothing but the amount')
   assert.equal(confirmed([order], { refunded_cents: 15_000 }), true, 'final total')
   const minted = (id: string): Json => ({ id, order_id: '1001', amount_cents: 6000, state: 'done' })
-  assert.equal(confirmed([minted('re_1'), minted('re_2')]), true, 'two distinct records')
+  const asked = { amount: 6000 }
+  assert.equal(confirmed([minted('re_1'), minted('re_2')], {}, asked), true, 'as requested')
+  const echoed = (refund_id: string): Json => ({ id: '1001', refund_id, amount_cents: 6000 })
+  assert.equal(confirmed([echoed('re_1'), echoed('re_2')], {}, asked), true, 'beside the order id')
 })
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(

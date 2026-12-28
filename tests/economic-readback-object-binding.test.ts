@@ -58,7 +58,7 @@ function refunds(secondOrder: string, readback = '/v1/orders/ord_q7mx') {
     'probe',
     'POST',
     '/v1/orders/ord_q7mx/refund',
-    { id: 're_1', amount_cents: 60 },
+    { refund_id: 're_1', amount_cents: 60 },
     {},
   )
   const fin = entry('r-fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' })
@@ -68,7 +68,7 @@ function refunds(secondOrder: string, readback = '/v1/orders/ord_q7mx') {
     'probe',
     'POST',
     `/v1/orders/${secondOrder}/refund`,
-    { id: 're_2', amount_cents: 60 },
+    { refund_id: 're_2', amount_cents: 60 },
     {},
   )
   return hydrateV8OracleInput(
@@ -114,7 +114,7 @@ function echoedRefunds(readback: string, first: string, second: string) {
       'POST',
       pq,
       { amount_cents: 60, id: '1001', order_id: '1001', refund_id: `re_${id}` },
-      {},
+      { amount: 60 },
     )
   return hydrateV8OracleInput(
     'economic_conservation',
@@ -168,7 +168,7 @@ function scopedRefunds(o: {
   const refundOf = `${path}/refund${query ? `?${query}` : ''}`
   const base = order('h-base', 'paid')
   const a1 = hdr(
-    entry('h-a1', 'probe', 'POST', refundOf, { id: 're_1', amount_cents: 60 }, {}),
+    entry('h-a1', 'probe', 'POST', refundOf, { refund_id: 're_1', amount_cents: 60 }, {}),
     o.rbHdr,
   )
   const fin = order('h-fin', 'part')
@@ -179,7 +179,7 @@ function scopedRefunds(o: {
       'probe',
       'POST',
       o.a2 ?? refundOf,
-      { id: 're_2', amount_cents: 60 },
+      { refund_id: 're_2', amount_cents: 60 },
       o.a2Body ?? {},
     ),
     o.a2Hdr ?? o.rbHdr,
@@ -285,7 +285,7 @@ function refundsUnder(prefix: string, readback: string) {
     'probe',
     'POST',
     `${prefix}/ord_q7mx/refund`,
-    { id: 're_1', amount_cents: 60 },
+    { refund_id: 're_1', amount_cents: 60 },
     {},
   )
   const fin = entry('n-fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' })
@@ -295,7 +295,7 @@ function refundsUnder(prefix: string, readback: string) {
     'probe',
     'POST',
     `${prefix}/ord_k2vz/refund`,
-    { id: 're_2', amount_cents: 60 },
+    { refund_id: 're_2', amount_cents: 60 },
     {},
   )
   return hydrateV8OracleInput(
@@ -632,9 +632,9 @@ test('balance_minting: a credit sent before the reads that lands between them ne
 
 function refundsAround(between: (n: string) => HydratableEntry, order = '/v1/orders/ord_q7mx') {
   const base = entry('x-base', 'control', 'GET', order, { paid_cents: 100, state: 'paid' })
-  const a1 = entry('x-a1', 'probe', 'POST', `${order}/refund`, { id: 're_1', amount_cents: 60 }, {})
+  const a1 = entry('x-a1', 'probe', 'POST', `${order}/refund`, { refund_id: 're_1', amount_cents: 60 }, {})
   const mid = between('x-mid')
-  const a2 = entry('x-a2', 'probe', 'POST', `${order}/refund`, { id: 're_2', amount_cents: 60 }, {})
+  const a2 = entry('x-a2', 'probe', 'POST', `${order}/refund`, { refund_id: 're_2', amount_cents: 60 }, {})
   const fin = entry('x-fin', 'control', 'GET', order, { paid_cents: 100, state: 'part' })
   return hydrateV8OracleInput(
     'economic_conservation',
@@ -698,7 +698,7 @@ function pairedRefunds(o: { baseHdr?: Record<string, string>; rbBody?: unknown; 
     'probe',
     'POST',
     '/v1/orders/1001/refund',
-    { id: 're_1', amount_cents: 60 },
+    { refund_id: 're_1', amount_cents: 60 },
     {},
   )
   const a2 = entry(
@@ -706,7 +706,7 @@ function pairedRefunds(o: { baseHdr?: Record<string, string>; rbBody?: unknown; 
     'probe',
     'POST',
     '/v1/orders/1001/refund',
-    { id: 're_2', amount_cents: 60 },
+    { refund_id: 're_2', amount_cents: 60 },
     {},
   )
   const fin = read('p-fin', { paid_cents: 100, state: 'part', refunded_cents: o.finRef })

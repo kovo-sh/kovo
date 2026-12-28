@@ -3,7 +3,7 @@ import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
-import { reqPlane, responseDigestText } from './transcript-host-view.ts'
+import { reqJsonOf, reqPlane, responseDigestText } from './transcript-host-view.ts'
 import {
   orderedJsonReading,
   parseWireJsonText,
@@ -483,33 +483,49 @@ export function refundTotalReader(
     final = totalOf(finJson)
   return baseline === 'ambiguous' || final === 'ambiguous' ? undefined : { baseline, final }
 }
+/** The ids `node` itself holds: its explicit refund ids, and its bare `id`. */
+const idsOf = (
+  node: object,
+): { readonly refund: readonly unknown[]; readonly bare: readonly unknown[] } => {
+  const under = (bare: boolean) =>
+    Object.entries(node).flatMap(([k, v]) => {
+      const key = k.toLowerCase()
+      return ECON_KEYS.refundId.includes(key) && (key === 'id') === bare ? [acctKeyOf(v)] : []
+    })
+  return { refund: under(false), bare: under(true) }
+}
 /**
  * Whether `node` is the refund a response reports: the holder of an explicit refund id, a `refund` record, or a root
  * that holds nothing but the amount.
  *
  * 8a0aaa733e3c: any other root is no proof. A refund route often answers with the updated order or payment, whose
- * `amount_cents` is its gross amount.
+ * `amount_cents` is its gross amount. Such a record may also point at its latest refund (`{ id: '1001', refund_id: 're_1' }`),
+ * so a refund id beside a different bare `id` proves nothing.
  */
 const isRefundRecord = (response: unknown, node: object): boolean => {
-  const keys = Object.keys(node).map(k => k.toLowerCase())
+  const { refund, bare } = idsOf(node)
   return (
-    keys.some(k => k !== 'id' && ECON_KEYS.refundId.includes(k)) ||
-    (node === response && keys.every(k => ECON_KEYS.actRefund.includes(k))) ||
+    (refund.length > 0 && bare.every(id => refund.includes(id))) ||
+    (node === response &&
+      Object.keys(node).every(k => ECON_KEYS.actRefund.includes(k.toLowerCase()))) ||
     findBfsField(response, ['refund'], v => (v === node ? true : undefined), false) === true
   )
 }
 /**
- * Whether several responses are each a record of their own: the same members, and a different bare `id` in each. The one
- * order or payment that every refund updates shows the same `id` each time.
+ * Whether several responses are each a record of their own: the same members, and a different id in each (the explicit
+ * refund id, else the bare `id`). The one order or payment that every refund updates shows the same `id` each time. The
+ * tenders of a split payment differ too, so this alone proves no refund.
  */
 function areDistinctRecords(responses: readonly unknown[]): boolean {
   const roots = responses.map(r =>
-      r !== null && typeof r === 'object' && !Array.isArray(r) ? Object.entries(r) : [],
+      r !== null && typeof r === 'object' && !Array.isArray(r) ? r : {},
     ),
-    ids = roots.flatMap(es =>
-      es.flatMap(([k, v]) => (k.toLowerCase() === 'id' ? (acctKeyOf(v) ?? []) : [])),
-    ),
-    shapes = roots.map(es => JSON.stringify(es.map(([k]) => k).sort()))
+    ids = roots.flatMap(r => {
+      const { refund, bare } = idsOf(r),
+        [id, ...others] = refund.length > 0 ? refund : bare
+      return typeof id === 'string' && others.length === 0 ? [id] : []
+    }),
+    shapes = roots.map(r => JSON.stringify(Object.keys(r).sort()))
   return (
     roots.length > 1 &&
     ids.length === roots.length &&
@@ -523,17 +539,19 @@ function areDistinctRecords(responses: readonly unknown[]): boolean {
  * without a label, the amounts count only if together they are exactly the growth of the order's total in cents.
  *
  * 8a0aaa733e3c: one at the root of a response that is not shown to be the refund counts only when the order's final
- * refund total caps it (`windowRefunds`), or when the responses are distinct records (`areDistinctRecords`).
+ * refund total caps it (`windowRefunds`), or when the responses are distinct records (`areDistinctRecords`) and it is the
+ * amount its own request asked for (`requested`): refunds of a split payment may answer with each tender's gross amount.
  * Stated limit (fail closed): a single `{ id: 're_1', amount_cents: 14000 }` without a final total is refused, since on
  * the wire it is the same as the payment of a partly paid order.
  */
 export function refundAmountsInCents(
   responses: readonly unknown[],
+  requested: readonly (number | undefined)[],
   totals: RefundReadTotals,
 ): readonly (number | undefined)[] {
   const K = ECON_KEYS,
-    rootsCount = totals.final !== undefined || areDistinctRecords(responses)
-  const amounts = responses.map(r => {
+    distinct = areDistinctRecords(responses)
+  const amounts = responses.map((r, i) => {
     const nodeWhere = (accept: (n: object) => boolean) =>
       findBfsField(
         r,
@@ -548,17 +566,25 @@ export function refundAmountsInCents(
     if (node === undefined) return { labelled: true, value: undefined }
     if (heldUnder(node, K.actRefundCents).length === 0)
       return { labelled: false, value: heldUnder(node, K.actRefundUnlabelled)[0] }
-    const counts = rootsCount || isRefundRecord(r, node)
-    return {
-      labelled: true,
-      value: counts ? labelledCents(node, K.actRefundCents, K.actRefundUnlabelled) : undefined,
-    }
+    const cents = labelledCents(node, K.actRefundCents, K.actRefundUnlabelled),
+      counts =
+        totals.final !== undefined ||
+        isRefundRecord(r, node) ||
+        (distinct && requested[i] === cents)
+    return { labelled: true, value: counts ? cents : undefined }
   })
   const values = amounts.map(a => a.value)
   if (amounts.every(a => a.labelled)) return values
   const sum = values.reduce<number>((n, v) => n + (v ?? 0), 0),
     growth = totals.final === undefined ? undefined : totals.final - (totals.baseline ?? 0)
   return growth === sum ? values : responses.map(() => undefined)
+}
+/** The one refund amount a JSON request asks for; `undefined` without one, or when its body has no single reading. */
+export function requestedRefund(e: HEntry | undefined): number | undefined {
+  const body = e === undefined ? undefined : reqJsonOf(e)
+  if (body === null || typeof body !== 'object') return undefined
+  const asked = heldUnder(body, ECON_KEYS.actRefund)
+  return asked.length === 1 ? asked[0] : undefined
 }
 /** The smallest cumulative refund total a refund response shows: it only caps the refund amounts, whatever its unit. */
 export function responseRefundTotal(response: unknown): number | undefined {

@@ -7,7 +7,9 @@
  * full refund, sent without a body, of a 150.00 order of which 100.00 was paid. No read shows a refund total. Every
  * action answers with:
  *   - `order`: the updated order;   - `payment`: its payment, whose id no read shows;
- *   - `order_with_refund`: the updated order, holding a `refund` record that shows no amount.
+ *   - `tenders`: another payment of the order each time (a split payment);
+ *   - `order_with_refund`: the updated order, holding a `refund` record that shows no amount;
+ *   - `order_with_refund_id`: the updated order, pointing at its latest refund.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -24,16 +26,28 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_DG_VARIANTS = {
-  answerRefundWithGrossRecord: ['order', 'payment', 'order_with_refund'],
+  answerRefundWithGrossRecord: [
+    'order',
+    'payment',
+    'tenders',
+    'order_with_refund',
+    'order_with_refund_id',
+  ],
 } as const
 export type R305DgMutatorName = keyof typeof R305_DG_VARIANTS
 type Shape = (typeof R305_DG_VARIANTS)['answerRefundWithGrossRecord'][number]
 
 const GROSS = { amount_cents: 15_000 }
-const ANSWER: { readonly [K in Shape]: Rec } = {
-  order: { id: '1001', ...GROSS, state: 'refunded' },
-  payment: { id: 'clean_twin_dg_pay', order_id: '1001', ...GROSS, state: 'refunded' },
-  order_with_refund: { id: '1001', ...GROSS, refund: { id: 'clean_twin_dg_re', state: 'done' } },
+const ANSWER: { readonly [K in Shape]: (nth: number) => Rec } = {
+  order: () => ({ id: '1001', ...GROSS, state: 'refunded' }),
+  payment: () => ({ id: 'clean_twin_dg_pay', order_id: '1001', ...GROSS, state: 'refunded' }),
+  tenders: n => ({ id: `clean_twin_dg_pay_${n}`, order_id: '1001', ...GROSS, state: 'refunded' }),
+  order_with_refund: () => ({
+    id: '1001',
+    ...GROSS,
+    refund: { id: 'clean_twin_dg_re', state: 'done' },
+  }),
+  order_with_refund_id: n => ({ id: '1001', ...GROSS, refund_id: `clean_twin_dg_re_${n}` }),
 }
 
 const answerRefundWithGrossRecord =
@@ -55,7 +69,7 @@ const answerRefundWithGrossRecord =
       if (x.id === raw.finalReadback) return { ...x, body: read('refunded') }
       if (!actions.includes(x.id)) return x
       const { requestJson: _json, requestBody: _body, ...rest } = x
-      return { ...rest, body: JSON.stringify(ANSWER[shape]) }
+      return { ...rest, body: JSON.stringify(ANSWER[shape](actions.indexOf(x.id))) }
     })
     if (mutated.every((x, i) => x.body === exchanges[i]!.body)) return skip('already mutated')
     return done(s, { ...input, exchanges: mutated })
