@@ -69,7 +69,7 @@ const STORED_COMPUTE = [
 const HELPER_WRAPPED_ABAC = [
   'const as = async (persona, method, url, role, json) =>',
   '  await kovo.control(role, () => kovo.user(persona).fetch(url, { method, ...(json ? { json } : {}) }))',
-  "await as('alice', 'GET', '/fixture-a/items/9', 'singleForeignControlDenied')",
+  "await as('alice', 'POST', '/fixture-a/items/batch', 'singleForeignControlDenied', { ids: ['9'] })",
   "await as('alice', 'POST', '/fixture-a/items/batch', 'batchRequest', { ids: ['3', '9'] })",
 ].join('\n')
 const AUTH_HANDSHAKE = [

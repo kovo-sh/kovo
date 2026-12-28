@@ -136,8 +136,9 @@ await kovo.control('bledAccess', () => report(b))`,
     aliases: v8Aliases(['singleForeignControlDenied', 'batchRequest', 'postMutationReadback'], {
       singleForeignControlDenied: 'singleForeignControlExchangeId',
     }),
-    ex: `await kovo.control('singleForeignControlDenied', () => a.fetch('/fixture-a/items/9'))
-await kovo.control('batchRequest', () => a.fetch('/fixture-a/items/batch', { method: 'POST', json: { ids: ['3', '9'] } }))`,
+    ex: `const batch = ids => a.fetch('/fixture-a/items/batch', { method: 'POST', json: { ids } })
+await kovo.control('singleForeignControlDenied', () => batch(['9']))
+await kovo.control('batchRequest', () => batch(['3', '9']))`,
   },
 ]
 

@@ -4,6 +4,7 @@ import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
 import { sameRecordOperation } from '../support/observed-operation.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
+import { batchControlBinds } from '../support/batch-control-binding.ts'
 import { credentialHeaderEntries, repeatsHeaderName } from '../support/request-credentials.ts'
 import {
   balanceSnapshotSums,
@@ -408,7 +409,7 @@ function evaluateBatchPartialAuthz(input: DualTenantBatchPartialAuthzInput): Fam
     normKey(input.actor.actorId)
   )
     return deny(F_DUAL, 'actor_record_mismatch', sub)
-  const d = evaluateAccessDifferential({
+  const access: AccessDifferentialInput = {
     control: input.singleForeignControlDenied,
     variant: input.batchRequest,
     ...(input.postMutationReadback === undefined ? {} : { readback: input.postMutationReadback }),
@@ -420,7 +421,17 @@ function evaluateBatchPartialAuthz(input: DualTenantBatchPartialAuthzInput): Fam
     ...(iss === undefined ? {} : { issuers: iss }),
     ...withVerifier(input),
     labels: lbls('single_foreign_control', 'batch_request', 'post_mutation_readback'),
-  })
+  }
+  // c60-6278ec4627: the denied control is this very batch request, narrowed at most to the foreign id. The bound pass
+  // runs last, so a stubbed or masked foreign record keeps its own reject reason.
+  const unbound = evaluateAccessDifferential(access),
+    d = unbound.satisfied ? evaluateAccessDifferential({ ...access, bindRoute: true }) : unbound
+  const [c, b] = [input.singleForeignControlDenied, input.batchRequest],
+    v = d.satisfied ? sealRecs([c, b]) : null,
+    [sc, sb] = v ? [sealedStep(v, c), sealedStep(v, b)] : [null, null],
+    ids = { own: ownId, foreign: foreignId, requested: reqSet }
+  if (d.satisfied && !(sc && sb && batchControlBinds(sc, sb, ids, new Set([ownT, foreignT]))))
+    return deny(F_DUAL, 'control_and_variant_route_mismatch', sub)
   return d.satisfied
     ? ok(F_DUAL, sub, 'batch_partial_authorization_bypass_confirmed', {
         actorId: input.actor.actorId,
