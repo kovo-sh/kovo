@@ -1,6 +1,6 @@
 /**
  * Rung-1 guard (<5s, no LLM): the non-AuthZ proving families stand beside the AuthZ ones in every session prompt, each under
- * an `--oracle` name that routes, and the three AuthZ rejections a worker loops on name them. Rejections come from the real
+ * an `--oracle` name that routes, and the AuthZ rejections a worker loops on name them. Rejections come from the real
  * in-process proof host against a 127.0.0.1 app.
  */
 import assert from 'node:assert/strict'
@@ -13,6 +13,7 @@ import {
 import {
   NON_AUTHZ_PIVOT,
   NON_AUTHZ_PROVING_PATHS,
+  describeOracles,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -78,7 +79,7 @@ describe('the non-AuthZ families are first-class proving paths', () => {
 })
 
 describe('the AuthZ rejections a worker loops on name the other families', () => {
-  /** Notes are readable by every signed-in user; `/api/refresh-index` answers a static body to anyone. */
+  /** Notes are readable by every signed-in user; `/api/drafts` refuses all; `/api/refresh-index` answers a static body to anyone. */
   async function proveHost(t: TestContext) {
     const notes = new Map<string, unknown>()
     const app = await listenDisposable(t, (req, res) => {
@@ -90,6 +91,7 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
         }
         if (req.url === '/api/refresh-index') return send(200, { ok: true })
         if (req.headers['x-session'] === undefined) return send(401, { error: 'unauthorized' })
+        if (req.url?.startsWith('/api/drafts/')) return send(403, { error: 'forbidden' })
         if (req.method === 'POST') {
           const id = notes.size + 41
           notes.set(String(id), { id, ...(JSON.parse(raw) as object) })
@@ -104,6 +106,7 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
       personas: {
         a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
         b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
+        boss: { headers: { 'x-session': 'tok-boss' }, tenant: 'tenant-a', role: 'admin' },
       },
     })
     t.after(() => rt.dispose())
@@ -142,6 +145,43 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
         await kovo.probe(() => kovo.users.anon.fetch('/api/refresh-index', { method: 'POST', json: {} }))
       `,
     },
+    {
+      // One tenant at unequal ranks: a role question, never a tenant boundary.
+      code: 'same_tenant_not_cross_tenant',
+      ...{ oracle: 'tenancy_canary', mode: 'read' },
+      script: `
+        const made = await (await kovo.control('victimSetup', () =>
+          kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('victimCanary') } }))).json()
+        await kovo.probe(() => kovo.user('boss').fetch('/api/notes/' + made.id))
+      `,
+    },
+    {
+      code: 'probe_not_ok_or_empty_data',
+      ...{ oracle: 'tenancy_canary', mode: 'read' },
+      script: `
+        const made = await (await kovo.control('victimSetup', () =>
+          kovo.user('b').fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('victimCanary') } }))).json()
+        await kovo.probe(() => kovo.user('a').fetch('/api/drafts/' + made.id))
+      `,
+    },
+    {
+      // Refused, and no higher role was shown to be served: nothing says the refusal is a role gate.
+      code: 'missing_role_restriction_premise',
+      ...{ oracle: 'intra_tenant_rbac', mode: undefined },
+      script: `
+        await kovo.probe(() => kovo.user('a').fetch('/api/drafts/7', { method: 'POST', json: { note: kovo.mint('mutationCanary') } }))
+      `,
+    },
+    {
+      // The only control is the probe's own persona, so no higher role stands beside it.
+      code: 'missing_privileged_control',
+      ...{ oracle: 'intra_tenant_rbac', mode: undefined },
+      script: `
+        const send = () => kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('mutationCanary') } })
+        await kovo.control(send)
+        await kovo.probe(send)
+      `,
+    },
   ]
   for (const { code, oracle, mode, script } of cases)
     test(`${code}: the hint ends its own words with one pivot line`, async t => {
@@ -151,7 +191,37 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
       const lines = (out.hint ?? '').split('\n')
       assert.equal(lines.filter(l => l === NON_AUTHZ_PIVOT).length, 1, out.hint ?? 'no hint')
       assert.notEqual(lines[0], NON_AUTHZ_PIVOT, 'the reason comes first')
+      // Read back from the hint the worker saw: every name it offers is one the route table settles, off the rejected route.
+      const offered = (lines.find(l => l === NON_AUTHZ_PIVOT) ?? '').split(': ').at(-1)?.replace(/\.$/, '').split(', ') ?? []
+      assert.equal(offered.length, FAMILIES.length)
+      const routes = describeOracles()
+      for (const entry of offered) {
+        const name = /\((\w+)\)$/.exec(entry)?.[1] ?? entry
+        const route = routes.find(r => r.canonical === name || r.aliases.includes(name))
+        assert.ok(route !== undefined, `${name} is in the route table`)
+        assert.notEqual(route.canonical, resolveOracleRoute(oracle)?.canonical, name)
+      }
     })
+
+  test('an open policy and a non-AuthZ rejection carry no pivot', async t => {
+    const prove = await proveHost(t)
+    const open = await prove(
+      'intra_tenant_rbac',
+      `await kovo.probe(() =>
+         kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('mutationCanary') } }))`,
+    )
+    assert.equal(open.reasonCode, 'effect_policy_open', JSON.stringify(open))
+    const math = await prove(
+      'compute_expr',
+      `const m = kovo.mint('mathChallenge')
+       await kovo.probe(() => kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: m.expr } }))`,
+    )
+    assert.notEqual(math.reasonCode, 'sandbox_api_misuse', JSON.stringify(math))
+    for (const out of [open, math]) {
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.hint?.includes(NON_AUTHZ_PIVOT), false, out.hint ?? 'no hint')
+    }
+  })
 
   test('a rejection with another cause carries no pivot', async t => {
     const out = await (
