@@ -214,6 +214,10 @@ function computer(t, engine, { project, env = {} } = {}) {
       request: async () => {
         throw new Error('connect ECONNREFUSED')
       },
+      // No AppArmor sysctl of this computer: Ubuntu 24.04 restricts user namespaces and the preflight refuses.
+      readTextFile: path => {
+        throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
+      },
       runner: async (cmd, args, options) =>
         cmd === 'docker' ? engine.run(args, options?.env) : { code: 1, stdout: '', stderr: '' },
       stdout: s => (stdout += s),
