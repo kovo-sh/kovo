@@ -69,7 +69,8 @@ export async function mirrorRepo(ctx, docker, { repo, image, uid, gid, mode }) {
   if (created.code !== 0 || !/^[0-9a-f]{12,64}$/.test(id)) return failed('Preparing the copy into the Kovo VM', created)
   try {
     const tar = repoTar(repo, listed.files, { prefix: MERGE_NEXT.slice(1), uid, gid })
-    const copied = await docker(['cp', '-a', '-', `${id}:/`], { input: tar })
+    // Without `-a`: with it Docker gives every file to the container's user (root) instead of the owner in the archive.
+    const copied = await docker(['cp', '-', `${id}:/`], { input: tar })
     if (copied.code !== 0) return failed('Copying the app into the Kovo VM', copied)
     const merged = await docker(['start', '-a', '-i', id], { input: Buffer.from(mergeProgram()) })
     if (merged.code !== 0) return failed('Updating the copy of the app in the Kovo VM', merged)
