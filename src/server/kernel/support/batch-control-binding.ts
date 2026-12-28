@@ -17,6 +17,7 @@ import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { parseWireJsonText, spelledJsonReading } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import type { BindingStep } from './impact-target.ts'
 import { readBodyJson, stableCanonicalJson } from './json-leaves.ts'
 import { sameRecordOperation } from './observed-operation.ts'
@@ -326,9 +327,48 @@ function mayDeclareReplay(e: HydratableEntry): boolean {
   return said === null || said.flatMap(keysIn).some(v => v !== 'false')
 }
 
+/** Every header, query and body value the request of `e` sends, whatever its name; `null`: a plane is unread or its walk was cut. */
+function sentTexts(e: HydratableEntry, t: SealedTranscriptReader): readonly string[] | null {
+  const query = queryValues(e.step.pathAndQuery ?? e.step.route ?? ''),
+    body = sentBodyOf(e, t),
+    texts = Object.values(e.step.requestHeaders ?? {}).map(String)
+  if (query === null || body.kind === 'unread') return null
+  const leaves = leafVisitor(value => void texts.push(String(value)))
+  if (walkJsonBounded(body.value, leaves).kind !== 'complete') return null
+  return [...texts, ...[...query.values()].flat()]
+}
+
+/** Every key the answer of `e` names, in a header or a JSON member; `null`: unrecorded headers or an unread body may. */
+function answeredKeys(e: HydratableEntry): readonly string[] | null {
+  const headers = e.step.responseHeaders,
+    answer = readBodyJson(e.step)
+  if (!headers || answer.kind === 'unread') return null
+  const said = answer.kind === 'parsed' ? idempotencyScalars(answer.value) : []
+  return said && [...idempotencyHeaders(headers).map(String), ...said].flatMap(keysIn)
+}
+
 /**
- * Whether BOTH arms of a pair under two keys answered live. A key an exchange carried before, in any plane, may replay
- * that exchange's stored answer: a cached refusal of another action, or a success from before access was withdrawn. So
+ * kernel-r305-qa-recall-337b09-4194cb44cd5c-p0-9c043c5bfb: whether `e` may have bound a key of `own`. A server may take
+ * the key under an alias no name tells, so `e` also binds a key its answer names, and the arm's own header key `sent`
+ * wherever its request holds it. The other keys of `own` may be mere flags (`idempotent: true`), so they count by name.
+ */
+function mayHaveBound(
+  e: HydratableEntry,
+  own: ReadonlySet<string>,
+  sent: string | null,
+  t: SealedTranscriptReader,
+): boolean {
+  const [used, answered, texts] = [keysOf(e, t), answeredKeys(e), sentTexts(e, t)]
+  if (used === null || answered === null || texts === null) return true
+  const header = new Set(sent === null ? [] : keysIn(sent))
+  return (
+    [...used, ...answered].some(k => own.has(k)) || texts.flatMap(keysIn).some(k => header.has(k))
+  )
+}
+
+/**
+ * Whether BOTH arms of a pair under two keys answered live. A key an exchange bound before ({@link mayHaveBound}) may
+ * replay its stored answer: a cached refusal of another action, or a success from before access was withdrawn. So
  * may an exchange with an unread plane, or one host order does not place after the arm. Arms that do not carry two
  * differing sole header keys have nothing to exempt, but a key they share may still replay a THIRD exchange's answer:
  * `reused` then too, else `undefined`.
@@ -354,8 +394,7 @@ export function controlIdempotencyKeyOf(
       // A refusal never replays as the batch's success, so a control sharing the batch's key does not prime it. A batch
       // not known to follow the control may have bound that key, and the control be refused for its unlike body alone.
       if (!differ && arm === batch && e.exchangeId === control.exchangeId) return true
-      const used = keysOf(e, transcript)
-      return used !== null && [...own].every(k => !used.has(k))
+      return !mayHaveBound(e, own, soleIdempotencyKey(arm.step.requestHeaders), transcript)
     })
   }
   if (!live(control) || !live(batch)) return 'reused'
