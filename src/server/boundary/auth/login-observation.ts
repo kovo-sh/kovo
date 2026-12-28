@@ -8,6 +8,8 @@
  * objects and flat `{ code, message }`). Never a header, cookie, query or typed value: every vault secret is redacted
  * out of the provider's words before they leave this module.
  */
+import { assertNever } from '../../../shared/run-status.ts'
+import { ownAnswerReason, type OwnAnswerReason } from '../egress/gateway-headers.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
@@ -15,7 +17,10 @@ import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 /** Who answered: one of the persona's own app origins, or a registered lab sign-in identity provider. */
 export type SignInResponder = 'app' | 'identity_provider'
 
-export interface SignInErrorResponse {
+/** An error answer of the app or its identity provider, or one Kovo's own proxy made because neither gave any. */
+export type SignInErrorResponse = SignInResponderError | SignInUnansweredRequest
+
+interface SignInResponderError {
   readonly responder: SignInResponder
   readonly method: string
   /** `origin + pathname` of the request; null when it was not an http(s) URL. */
@@ -25,6 +30,45 @@ export interface SignInErrorResponse {
   readonly codes: readonly string[]
   /** The provider's human-readable error message; null when the body carries none (or is not JSON). */
   readonly message: string | null
+}
+
+/** Kovo's egress proxy got no answer to the request and wrote its own error page: nothing was refused. */
+export interface SignInUnansweredRequest {
+  readonly responder: 'kovo_proxy'
+  /** Whose answer it waited for. */
+  readonly askedOf: SignInResponder
+  readonly method: string
+  /** `origin + pathname` of the request; null when it was not an http(s) URL. */
+  readonly url: string | null
+  /** The status of the proxy's own page. */
+  readonly status: number
+  readonly why: OwnAnswerReason
+}
+
+/** The request the sign-in stopped on when it got no answer at all: its last error answer is Kovo's own proxy's. */
+export function unansweredSignInRequest(
+  answers: readonly SignInErrorResponse[],
+): SignInUnansweredRequest | null {
+  const last = answers.at(-1)
+  return last?.responder === 'kovo_proxy' ? last : null
+}
+
+/** Why a sign-in failed whose request got no answer: never a refusal of the credentials. */
+export function unansweredSignInMessage(request: SignInUnansweredRequest): string {
+  const who = request.askedOf === 'app' ? 'The app' : "The app's identity provider"
+  const what = `${request.method} ${request.url ?? 'request'}`
+  switch (request.why) {
+    case 'time_limit':
+      return `${who} did not answer ${what} within Kovo's own time limit.`
+    case 'connection_refused':
+      return `${who} refused the connection for ${what}.`
+    case 'connection_reset':
+      return `${who} closed the connection before it answered ${what}.`
+    case 'failed':
+      return `Kovo got no answer from ${who.replace('The', 'the')} to ${what}.`
+    default:
+      return assertNever(request.why)
+  }
 }
 
 /** Identifier keys of a JSON error object (and of its direct child objects, e.g. `meta` / `extensions`). */
@@ -101,12 +145,17 @@ export function signInErrorResponses(input: {
     const responder = input.responderOf(new URL(exchange.url).origin)
     if (responder === null) continue
     if (!requestBodySlots(exchange).some(([, value]) => typed.has(value))) continue
+    const { method, status } = exchange
+    const asked = { method, url: sanitizedOriginPath(exchange.url), status }
+    const why = ownAnswerReason(exchange.url, exchange.responseHeaders)
+    if (why !== null) {
+      out.push({ responder: 'kovo_proxy', askedOf: responder, ...asked, why })
+      continue
+    }
     const words = providerWords(parseJson(exchange.responseBody))
     out.push({
       responder,
-      method: exchange.method,
-      url: sanitizedOriginPath(exchange.url),
-      status: exchange.status,
+      ...asked,
       codes: words.codes.map(redact),
       message: words.message === null ? null : redact(words.message),
     })

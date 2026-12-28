@@ -1,4 +1,5 @@
 // `kovo lab boot` and `kovo lab down`.
+import { dropReadStop, markStopRead } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
@@ -23,6 +24,7 @@ import {
   labBootEntry,
   labBootTask,
   labData,
+  labJobName,
   labOutcome,
   pollLabTask,
   progressText,
@@ -83,6 +85,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     }
 
     const deadline = ctx.now() + JOB_WAIT_MS
+    // The user stopped the last boot with `kovo lab down`, which said so: this call boots.
+    dropReadStop(home, labJobName(repo), ctx.now())
     await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline)
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
@@ -144,6 +148,7 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     if (stop.kind === 'failed') return emit('error', stop.reason, {}, retry)
     const result = await deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep')
     if (result.kind === 'failed') return emit('error', redactText(result.reason), result, retry)
+    markStopRead(home, labJobName(repo), ctx.now())
     const stopped =
       stop.kind === 'stopped'
         ? `Stopped the lab ${stop.task === 'lab_boot' ? 'boot' : 'restore'} that was under way (it was ${stop.was}). `

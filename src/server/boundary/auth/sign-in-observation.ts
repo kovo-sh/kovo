@@ -49,7 +49,10 @@ export interface SignInObservation {
   readonly pageLoad: SignInPageLoad
   /** null when the page could no longer be read (closed or crashed), never a guess of what it rendered. */
   readonly inputs: SignInInputs | null
-  /** HTTP error answers to requests that carried a typed sign-in value, in wire order (empty when there were none). */
+  /**
+   * HTTP error answers to requests that carried a typed sign-in value, in wire order (empty when there were none). One that
+   * Kovo's own proxy made, because the app gave no answer, says so (`responder: 'kovo_proxy'`) and why.
+   */
   readonly errorResponses: readonly SignInErrorResponse[]
   /** Requests of the sign-in browser that Kovo itself refused (empty when there were none). */
   readonly blockedRequests: readonly SignInBlockedRequest[]

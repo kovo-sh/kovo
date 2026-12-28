@@ -43,6 +43,12 @@ import {
  *   `installed` the shell test that the package is there
  */
 
+/** What the root script says before it installs a package: every package manager waits here for the one that runs now. */
+const WAITS_FOR_UPDATES = 'Kovo: waiting for this computer to finish its own updates, if it is installing any. This can take several minutes.'
+
+/** Shell: wait, for as long as it takes, while `busy` succeeds. @param {string} busy */
+const waitWhile = busy => `while ${busy}; do sleep 2; done`
+
 const rpmInstalled = pkg => `rpm -q ${pkg} >/dev/null 2>&1`
 
 /**
@@ -62,7 +68,10 @@ const PACKAGE_MANAGERS = Object.freeze([
     distros: ['arch'],
     packages: { newuidmap: 'shadow', nft: 'nftables', userBus: 'dbus' },
     // Never `-Sy <pkg>`: Arch does not support partial upgrades, and a full `-Syu` is the user's decision.
-    install: pkg => hinted(`pacman -S --noconfirm ${pkg}`,
+    // pacman has no option to wait: it fails while the lock file exists (`_alpm_handle_lock`, lib/libalpm/handle.c). Whoever
+    // made the file keeps it open, so one that a crash left behind is not waited for, and pacman says what to do about it.
+    install: pkg => hinted(
+      `${waitWhile("ls -l /proc/[0-9]*/fd 2>/dev/null | grep -q ' /var/lib/pacman/db.lck$'")}\npacman -S --noconfirm ${pkg}`,
       `Kovo: could not install package ${pkg}. If the package list is out of date, update the whole system ` +
         'as root (pacman -Syu). If that update installed a new kernel, restart the computer. Then re-run this script.'),
     remove: pkg => `pacman -R ${pkg}`,
@@ -75,7 +84,8 @@ const PACKAGE_MANAGERS = Object.freeze([
     // Tumbleweed splits newuidmap out of `shadow`, but `shadow` requires a package that has it.
     packages: { newuidmap: 'shadow', nft: 'nftables', userBus: 'dbus-1' },
     // zypper also exits non-zero when it installed the package but skipped a broken repository: a new script then goes on.
-    install: pkg => hinted(`zypper --non-interactive install ${pkg}`,
+    // libzypp (zypp/ZYppFactory.cc): it gives up at once on a lock, and a negative ZYPP_LOCK_TIMEOUT waits forever.
+    install: pkg => hinted(`export ZYPP_LOCK_TIMEOUT=-1\nzypper --non-interactive install ${pkg}`,
       `Kovo: zypper reported a problem installing package ${pkg}. Check the repositories (zypper refresh, as root), ` +
         `then run ${RESUME_COMMAND} again as your normal user.`),
     remove: pkg => `zypper remove ${pkg}`,
@@ -86,8 +96,15 @@ const PACKAGE_MANAGERS = Object.freeze([
     installsOn: 'writable',
     distros: ['debian', 'ubuntu'],
     packages: { newuidmap: 'uidmap', nft: 'nftables', userBus: 'dbus-user-session' },
-    install: pkg => hinted(`apt-get update\napt-get install -y ${pkg}`,
-      `Kovo: could not install package ${pkg}. Check the apt sources (/etc/apt/sources.list*), then re-run this script.`),
+    // `DPkg::Lock::Timeout=-1` waits for dpkg's locks without a limit (apt-pkg/deb/debsystem.cc, `GetLockMaybeWait`). It does
+    // not cover the lock of the package lists, which `apt-get update` takes (apt-pkg/acquire.cc, `pkgAcquire::GetLock`), so the
+    // script waits for that one itself: proc_locks(5) lists each held lock with its file's inode.
+    install: pkg => hinted([
+      waitWhile('kovo_lock=$(stat -c %i /var/lib/apt/lists/lock 2>/dev/null) && grep -q ":$kovo_lock " /proc/locks'),
+      'apt-get update',
+      `apt-get install -y -o DPkg::Lock::Timeout=-1 ${pkg}`,
+    ].join('\n'), `Kovo: could not install package ${pkg}. The apt-get output above says why. If it names a package source, ` +
+      'check the apt sources (/etc/apt/sources.list*). Then re-run this script.'),
     remove: pkg => `apt-get remove ${pkg}`,
     // `dpkg -s` alone also succeeds for a removed package whose configuration files are still there.
     installed: pkg => `dpkg -s ${pkg} 2>/dev/null | grep -q '^Status: install ok installed'`,
@@ -97,6 +114,7 @@ const PACKAGE_MANAGERS = Object.freeze([
     installsOn: 'writable',
     distros: ['fedora', 'rhel', 'centos'],
     packages: { newuidmap: 'shadow-utils', nft: 'nftables', userBus: 'dbus-broker' },
+    // dnf waits by itself: dnf 4 unless `exit_on_lock` is set (dnf.conf(5), default False), dnf 5 always (dnf5/context.cpp).
     install: pkg => [`dnf install -y ${pkg}`],
     remove: pkg => `dnf remove ${pkg}`,
     installed: rpmInstalled,
@@ -134,7 +152,10 @@ const PACKAGE_MANAGERS = Object.freeze([
     installsOn: 'ostree',
     distros: ['fedora', 'rhel', 'centos'],
     packages: { newuidmap: 'shadow-utils', nft: 'nftables', userBus: 'dbus-broker' },
-    install: pkg => [`rpm-ostree install --idempotent --allow-inactive --apply-live ${pkg}`],
+    // It has no option to wait: a second change fails with "Transaction in progress" (rpmostreed-sysroot.cxx). Its status
+    // says `State: busy` until the running one ends (rpmostree-builtin-status.cxx).
+    install: pkg => [waitWhile("rpm-ostree status | grep -q '^State: busy'"),
+      `rpm-ostree install --idempotent --allow-inactive --apply-live ${pkg}`],
     remove: pkg => `rpm-ostree uninstall ${pkg}`,
     installed: rpmInstalled,
   },
@@ -763,6 +784,7 @@ async function packageStep(ctx, tool, change) {
     lines: [
       `kovo_had=yes; ${manager.installed(pkg)} || kovo_had=no`,
       `kovo_record() { if [ "$kovo_had" = no ] && ${manager.installed(pkg)}; then ${record} || :; fi; }`,
+      `echo ${shQuote(WAITS_FOR_UPDATES)}`,
       ...manager.install(pkg),
       'kovo_record',
     ],

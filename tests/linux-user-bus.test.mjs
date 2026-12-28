@@ -138,7 +138,7 @@ test('Debian without the user bus: the root script installs dbus-user-session an
     "installs dbus-user-session with apt-get: lets Kovo's sandbox limit each container's memory and CPU",
   )
   const script = files.get(p.enableScript)
-  assert.match(script, /^apt-get install -y dbus-user-session$/m)
+  assert.match(script, /^apt-get install -y -o DPkg::Lock::Timeout=-1 dbus-user-session$/m)
   assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses')
   assert.ok(script.includes(`echo apt-get:dbus-user-session >> ${p.rootLedger}`), script)
   assert.equal(files.get(p.rootLedger), '', 'an offer records nothing')

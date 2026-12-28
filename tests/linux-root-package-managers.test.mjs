@@ -57,7 +57,7 @@ const MANAGERS = [
     manager: 'apt-get',
     osRelease: 'ID=linuxmint\nID_LIKE="ubuntu debian"\n',
     uidmap: 'uidmap',
-    install: pkg => `apt-get update\napt-get install -y ${pkg}\n`,
+    install: pkg => `apt-get update\napt-get install -y -o DPkg::Lock::Timeout=-1 ${pkg}\n`,
     remove: pkg => `apt-get remove ${pkg}`,
     hint: /apt sources/,
   },

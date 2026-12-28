@@ -8,7 +8,13 @@ import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import type { SignInPass } from './issued-session-custody.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
-import { signInErrorResponses, withoutSecrets, type SignInResponder } from './login-observation.ts'
+import {
+  signInErrorResponses,
+  unansweredSignInMessage,
+  unansweredSignInRequest,
+  withoutSecrets,
+  type SignInResponder,
+} from './login-observation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import { controlSelectors, otherWayIn, type ProviderSearch } from './provider-control.ts'
 import {
@@ -86,8 +92,10 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
   const blocked = blockedSignInReason(blockedRequests, errorResponses)
   // The app refused what Kovo typed into its password form: the account may be one of the lab's sign-in provider.
+  const noAnswer = unansweredSignInRequest(errorResponses)
   const formRefused =
     blocked === null &&
+    noAnswer === null &&
     typed.length > 0 &&
     error instanceof PersonaAuthError &&
     error.code === 'INVALID_CREDENTIALS'
@@ -141,6 +149,9 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     // The page stayed on its form because Kovo stopped the sign-in: what a refused form may mean is no second cause.
     if (blocked !== null && error.code === 'INVALID_CREDENTIALS')
       return new PersonaAuthError('AUTH_FAILED', blocked, observation)
+    // The page stayed on its form because nothing answered it, so no one refused the credentials.
+    if (noAnswer !== null && error.code === 'INVALID_CREDENTIALS')
+      return new PersonaAuthError('AUTH_FAILED', unansweredSignInMessage(noAnswer), observation)
     return new PersonaAuthError(error.code, `${lead}${error.message}`, observation)
   }
   const reason = error instanceof Error ? error.message : String(error)
