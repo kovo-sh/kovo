@@ -241,11 +241,14 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     if (reading.kind === 'signed') urls.push(reading.url)
     else ambiguousKeyUrls.push(rawUrl)
   }
-  // R3-05: a signed URL only the decoded text shows (JSON held in a string, NDJSON, script or HTML text) is still in the
-  // response. Its exact spelling is a guess, so it is never evidence, but an arm holding one is never clean: fail closed.
-  const decoded = decodeHtmlAndNumericEntities(stringEscapesResolved(response.text ?? ''))
+  // R3-05: a signed URL only the decoded text shows (JSON held in a string, NDJSON, script or HTML text), or one another
+  // response header carries (`Link`, a custom field), is still in the response. Its exact spelling is a guess, so it is
+  // never evidence, but an arm holding one is never clean: fail closed. An apostrophe either ends a URL or is a legal
+  // character of its object key (RFC 3986 sub-delims), so the text is read both ways.
+  const shown = [response.text ?? '', ...Object.values(exchange.responseHeaders ?? {})].join('\n')
+  const decoded = decodeHtmlAndNumericEntities(stringEscapesResolved(shown))
   const signatures = new Set(urls.map(u => u.signature))
-  for (const raw of decoded === response.text ? [] : httpsCandidates(decoded)) {
+  for (const raw of [decoded, decoded.replaceAll("'", '%27')].flatMap(httpsCandidates)) {
     const reading = readSignedCloudUrl(raw)
     if (reading.kind === 'not_signed') continue
     if (reading.kind === 'signed' && signatures.has(reading.url.signature)) continue

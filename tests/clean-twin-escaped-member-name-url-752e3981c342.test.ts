@@ -122,6 +122,35 @@ test('TP twin: encoded unsigned links, or a second encoding of the minted URL, s
   assert.equal(assessSignedUrlMintDifferential(pair({ error: 'x' }, probe)).confirmed, true)
 })
 
+test('FP: a denied control with a signed URL in any response header, or with an apostrophe in its key, fails closed', () => {
+  const denied = exchange(401, { error: 'unauthorized' })
+  const withHeader = (name: string, value: string): SignedUrlMintExchange => ({
+    ...denied,
+    responseHeaders: { ...denied.responseHeaders, [name]: value },
+  })
+  const apostrophe = CONTROL_URL.replace('r.json', "bob's.json")
+  for (const control of [
+    withHeader('link', `<${CONTROL_URL}>; rel="upload"`),
+    withHeader('X-Upload-Url', CONTROL_URL),
+    exchange(401, { detail: `pending ${apostrophe}` }),
+    ...encodedTexts(apostrophe).map(text => textArm(401, text)),
+  ])
+    assert.equal(
+      assessSignedUrlMintDifferential({ ...pair(null), control }).rejectedBy,
+      'signed_url_ambiguous_key',
+    )
+})
+
+test('TP twin: unsigned header links, single-quoted text and a header copy of the minted URL still confirm', () => {
+  const { control, probe } = pair({ error: "it's 'unauthorized'", see: "'https://docs.example.test/a'" })
+  const link = '<https://acct.blob.core.windows.net/public/a.css>; rel=preload'
+  const verdict = assessSignedUrlMintDifferential({
+    control: { ...control, responseHeaders: { ...control.responseHeaders, link } },
+    probe: { ...probe, responseHeaders: { ...probe.responseHeaders, 'x-upload-url': PROBE_URL } },
+  })
+  assert.equal(verdict.confirmed, true, `${verdict.rejectedBy} ${verdict.reason}`)
+})
+
 test('a signed URL only a second encoding shows is never probe evidence', () => {
   for (const text of encodedTexts(PROBE_URL)) {
     const input = { ...pair({ error: 'unauthorized' }), probe: textArm(200, text) }
