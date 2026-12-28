@@ -10,11 +10,39 @@
 import { assertNever } from './seam-contracts.ts'
 import { dirOf } from './live-source-dirs.ts'
 
-/** One read of the plane's graph; `none` = this run has no graph and never will (black-box, or its build failed). */
-export type CodeGraphIndexRead =
+/** What the published graph holds that the frontier starts from: every source file it indexed or has no grammar for. */
+interface CodeGraphIndex {
+  readonly files: readonly string[]
+}
+
+/**
+ * One read of the plane's code graph:
+ *   - `pending`      the build still runs: ask again;
+ *   - `unavailable`  this run never gets a graph: it has no repository, or the build failed;
+ *   - `unreadable`   the plane holds a build mark or a published graph the host cannot read;
+ *   - `ready`        the published graph's index.
+ */
+export type GraphAvailability =
   | { readonly kind: 'pending' }
-  | { readonly kind: 'none' }
-  | { readonly kind: 'ready'; readonly files: readonly string[] }
+  | { readonly kind: 'unavailable'; readonly reason: 'no_repository' | 'build_failed' }
+  | { readonly kind: 'unreadable'; readonly reason: 'status_unreadable' | 'index_unreadable' }
+  | { readonly kind: 'ready'; readonly index: CodeGraphIndex }
+
+/** Bumped bare once per availability the run saw, and once under its `.<kind>[.<reason>]`. */
+const AVAILABILITY_RECORDED = 'coding_swarm.code_graph.availability_recorded'
+
+function availabilityLabelOf(a: GraphAvailability): string {
+  switch (a.kind) {
+    case 'pending':
+    case 'ready':
+      return a.kind
+    case 'unavailable':
+    case 'unreadable':
+      return `${a.kind}.${a.reason}`
+    default:
+      return assertNever(a, 'GraphAvailability')
+  }
+}
 
 /** The graph's source files and their directories, and the ones no anchor names, each sorted (directories spelled as `dirOf`). */
 export interface UnvisitedCodeGraph {
@@ -25,8 +53,13 @@ export interface UnvisitedCodeGraph {
 }
 
 type FrontierState =
-  | { readonly kind: 'unread'; readonly read: () => CodeGraphIndexRead }
-  | { readonly kind: 'none' }
+  | { readonly kind: 'unbound' }
+  | {
+      readonly kind: 'unread'
+      readonly read: () => GraphAvailability
+      readonly pendingRecorded: boolean
+    }
+  | Extract<GraphAvailability, { kind: 'unavailable' | 'unreadable' }>
   | {
       readonly kind: 'indexed'
       readonly files: readonly string[]
@@ -34,42 +67,65 @@ type FrontierState =
     }
 
 export class CodeGraphFrontier {
-  private state: FrontierState = { kind: 'none' }
+  private state: FrontierState = { kind: 'unbound' }
+  private readonly counter: (name: string) => void
 
-  bind(read: () => CodeGraphIndexRead): void {
-    this.state = { kind: 'unread', read }
+  constructor(counter: (name: string) => void) {
+    this.counter = counter
+  }
+
+  bind(read: () => GraphAvailability): void {
+    this.state = { kind: 'unread', read, pendingRecorded: false }
   }
 
   /** What `anchored` (repo-relative files) leaves unvisited; `null` while the run has no ready graph. */
   unvisited(anchored: ReadonlySet<string>): UnvisitedCodeGraph | null {
     const state = this.settled()
-    if (state.kind !== 'indexed') return null
-    const anchoredDirs = new Set([...anchored].map(dirOf))
-    return {
-      indexedDirs: state.dirs.size,
-      indexedFiles: state.files.length,
-      dirs: [...state.dirs].filter(d => !anchoredDirs.has(d)),
-      files: state.files.filter(f => !anchored.has(f)),
+    switch (state.kind) {
+      case 'unbound':
+      case 'unread':
+      case 'unavailable':
+      case 'unreadable':
+        return null
+      case 'indexed': {
+        const anchoredDirs = new Set([...anchored].map(dirOf))
+        return {
+          indexedDirs: state.dirs.size,
+          indexedFiles: state.files.length,
+          dirs: [...state.dirs].filter(d => !anchoredDirs.has(d)),
+          files: state.files.filter(f => !anchored.has(f)),
+        }
+      }
+      default:
+        return assertNever(state, 'FrontierState')
     }
   }
 
   private settled(): FrontierState {
-    if (this.state.kind !== 'unread') return this.state
-    const read = this.state.read()
+    const { state } = this
+    if (state.kind !== 'unread') return state
+    const read = state.read()
+    if (read.kind !== 'pending' || !state.pendingRecorded) {
+      this.counter(AVAILABILITY_RECORDED)
+      this.counter(`${AVAILABILITY_RECORDED}.${availabilityLabelOf(read)}`)
+    }
+    this.state = this.next(state.read, read)
+    return this.state
+  }
+
+  private next(reader: () => GraphAvailability, read: GraphAvailability): FrontierState {
     switch (read.kind) {
       case 'pending':
-        break
-      case 'none':
-        this.state = { kind: 'none' }
-        break
+        return { kind: 'unread', read: reader, pendingRecorded: true }
+      case 'unavailable':
+      case 'unreadable':
+        return read
       case 'ready': {
-        const files = [...read.files].sort()
-        this.state = { kind: 'indexed', files, dirs: new Set(files.map(dirOf).sort()) }
-        break
+        const files = [...read.index.files].sort()
+        return { kind: 'indexed', files, dirs: new Set(files.map(dirOf).sort()) }
       }
       default:
-        assertNever(read, 'CodeGraphIndexRead')
+        return assertNever(read, 'GraphAvailability')
     }
-    return this.state
   }
 }

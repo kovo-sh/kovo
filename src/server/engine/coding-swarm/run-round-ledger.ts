@@ -5,6 +5,7 @@
  * failure is counted (`RoundProjections`), never a lost verdict. `LedgeredSwarmRuntime` is only built here, so a lane
  * that requires one cannot be handed the raw kernel.
  */
+import { attemptDispositionOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { OriginLivenessMonitor } from './origin-liveness.ts'
@@ -96,6 +97,9 @@ export class RunRoundLedger {
     // The kernel settled this round: failed host bookkeeping is counted, never a lost (retried) verdict.
     const projections = new RoundProjections('prove', this.d.counter)
     const hops = outcome.timeline ?? []
+    projections.run('attempt_disposition', undefined, () =>
+      this.d.counter(`coding_prove.attempt_disposition.${attemptDispositionOf(outcome)}`),
+    )
     projections.run('reject_fact', undefined, () => {
       const rejected = rejectedProveOf(input, outcome, disposition, workerId)
       if (rejected !== null) receiptCapsules.recordReject(rejected)

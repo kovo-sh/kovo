@@ -20,6 +20,7 @@ import {
   EFFECT_POLICY_OPEN,
   isRejectReasonCode,
   type HostRolePremiseGapKind,
+  type KernelReasonToken,
   type RejectReasonCode,
   type RolePremiseGap,
 } from '../ports/reject-reason-codes.ts'
@@ -154,7 +155,7 @@ type ReasonClass = SettledClass | 'open' | 'host_unarmed' | 'probe_refusal'
  * map to an explicit `open`, or `host_unarmed` when the host minted them for a round no kernel verdict judged (neither
  * contributes a settled class: `proveGapKindOf` reads the split), and a new code fails to compile until classified.
  */
-export const REASON_CLASS: Readonly<Record<RejectReasonCode, ReasonClass>> = Object.freeze({
+export const REASON_CLASS = Object.freeze({
   invariant_enforced_hardened: 'enforced_control',
   control_blocked_cleanly: 'enforced_control',
   decoy_guard_verified: 'enforced_control',
@@ -228,7 +229,7 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, ReasonClass>> = Obj
   host_receipt_target_unrecorded: 'host_unarmed',
   oracle_not_settled_identity: 'host_unarmed',
   finding_sink_persist_failed: 'host_unarmed',
-})
+} as const satisfies Readonly<Record<RejectReasonCode, ReasonClass>>)
 
 /** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */
 const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = Object.freeze({
@@ -434,28 +435,192 @@ export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationO
  * Why a prove that settled nothing left its operation owed (closed; telemetry and steering, never a settlement input):
  *   - `no_round`      no kernel round ran (`reachedNoProveRound`);
  *   - `host_unarmed`  a round ran but no kernel verdict judged it: the script threw, a prerequisite was missing, the
- *                     infrastructure failed transiently, a host settlement stage refused it first, or the host could not attest its evidence;
+ *                     infrastructure failed transiently, a host settlement stage refused it first, or the host could not attest its
+ *                     evidence (`attemptDispositionOf` names which);
  *   - `kernel_open`   every other reject, an unrecognised code included: the round was judged and its claim left open.
  */
 export type ProveGapKind = 'no_round' | 'host_unarmed' | 'kernel_open'
 
-/** A role-premise gap a host settlement stage minted before the kernel ran (`ROLE_PREMISE_GAP_STAGES`). */
-function hostPremiseStage(evidence: ProveOutcomeEvidence): boolean {
+/**
+ * What ended one prove attempt (closed; telemetry only, never a verdict or a settlement input). It names the cause a
+ * `host_unarmed` gap leaves unsaid:
+ *   - `preflight_misuse`  the host refused the script before any request;
+ *   - `runtime_misuse`    the round ran, but its script threw, broke a call shape or left a required slot unbound;
+ *   - `causal_ambiguity`  the round's evidence names no single probe, slot, selector or oracle;
+ *   - `setup_rejected`    the setup the round stands on was refused or cannot carry the claim;
+ *   - `canary_missing`    no owner-sent, tenant-attributed canary reached the probe;
+ *   - `throttled`         a rate limit cut the round;
+ *   - `env_failure`       the host, the lab or the transport failed or lacks the capability;
+ *   - `settled`           none of these: the round reached its judgement, whatever that was.
+ */
+export type AttemptDisposition =
+  | 'preflight_misuse'
+  | 'runtime_misuse'
+  | 'causal_ambiguity'
+  | 'setup_rejected'
+  | 'canary_missing'
+  | 'throttled'
+  | 'env_failure'
+  | 'settled'
+
+type AttemptCause = Exclude<AttemptDisposition, 'settled'>
+
+/** The closed-table codes whose class says no kernel judged the round. */
+type UnjudgedReasonCode = {
+  [C in RejectReasonCode]: (typeof REASON_CLASS)[C] extends
+    | 'host_unarmed'
+    | 'blocked_missing_prereq'
+    | 'transient_error'
+    ? C
+    : never
+}[RejectReasonCode]
+
+/**
+ * Sandbox API refusals that name a capability the host or lab lacks, not a script defect, though both arrive as
+ * `script_error`. `PROVE_SANDBOX_MISUSE_KIND` (`verify/leads/reject-lattice.ts`) is typed against this union, so the two
+ * cannot drift.
+ */
+export type SandboxEnvironmentCode =
+  | 'browser_unavailable'
+  | 'fs_sentinel_unavailable'
+  | 'fs_sentinel_read_only'
+  | 'burst_not_quiesced'
+  | 'burst_arm_unstable'
+  | 'fork_unavailable'
+
+/** Host-minted codes outside the closed table whose cause the verdict's `errorClass` does not carry. */
+type HostStageCode =
+  | SandboxEnvironmentCode
+  | 'ambiguous_probe_tag'
+  | 'ambiguous_probe_exchange'
+  | 'ambiguous_witness_role'
+  | 'missing_witness_role'
+  | 'off_scope_origin'
+  | 'BROKER_THROTTLED'
+  | 'infra_unavailable'
+  | 'run_aborted'
+
+/** Only a judged code or a forwarded token has no cause: a new unjudged code fails to compile until it is listed. */
+const noCause = (_code: Exclude<RejectReasonCode, UnjudgedReasonCode> | KernelReasonToken): null =>
+  null
+
+/** The cause an exact machine code names (a `ws_` send code reads as its HTTP twin), else `null`. */
+function codeCauseOf(raw: string | undefined): AttemptCause | null {
+  if (typeof raw !== 'string') return null
+  const code = sendCodeOf(raw) as RejectReasonCode | HostStageCode | KernelReasonToken
+  switch (code) {
+    case 'same_tenant_non_peer_probe':
+    case 'setup_rejected_non2xx':
+    case 'setup_prg_readback_missing':
+      return 'setup_rejected'
+    case 'victim_canary_handle_not_transmitted':
+    case 'victim_owner_not_tenant_attributed':
+    case 'victim_canary_not_owner_sent':
+    case 'missing_host_victim_canary':
+      return 'canary_missing'
+    case 'evidence_not_in_fact_log':
+    case 'universal_no_candidate':
+    case 'missing_witness_role':
+    case 'off_scope_origin':
+      return 'runtime_misuse'
+    case 'selector_undecodable':
+    case 'ambiguous_multi_oracle':
+    case 'ambiguous_probe_tag':
+    case 'ambiguous_probe_exchange':
+    case 'ambiguous_witness_role':
+      return 'causal_ambiguity'
+    case 'throttled_429':
+    case 'throttled_503':
+    case 'rate_limited':
+    case 'BROKER_THROTTLED':
+      return 'throttled'
+    case 'no_attacker_tenant':
+    case 'entity_factory_unavailable':
+    case 'binding_unavailable':
+    case 'no_isolated_id':
+    case 'tier_insufficient':
+    case 'sandbox_timeout':
+    case 'http_error':
+    case 'transport_timeout':
+    case 'timeout':
+    case 'verify_backend_unavailable':
+    case 'script_verifier_unavailable':
+    case 'fact_log_unbound':
+    case 'settlement_transport_error':
+    case 'quiesce_lease_contested':
+    case 'host_receipt_sink_unbound':
+    case 'host_receipt_target_unrecorded':
+    case 'oracle_not_settled_identity':
+    case 'finding_sink_persist_failed':
+    case 'browser_unavailable':
+    case 'fs_sentinel_unavailable':
+    case 'fs_sentinel_read_only':
+    case 'burst_not_quiesced':
+    case 'burst_arm_unstable':
+    case 'fork_unavailable':
+    case 'infra_unavailable':
+    case 'run_aborted':
+      return 'env_failure'
+    default:
+      return noCause(code)
+  }
+}
+
+function errorClassCauseOf(errorClass: ProofScriptErrorClass | undefined): AttemptCause | null {
+  switch (errorClass) {
+    case undefined:
+      return null
+    case 'script_error':
+      return 'runtime_misuse'
+    case 'sandbox_timeout':
+    case 'http_error':
+      return 'env_failure'
+    default:
+      return assertNever(errorClass, 'ProofScriptErrorClass')
+  }
+}
+
+/** The cause of a role-premise gap a host settlement stage minted before the kernel ran (`ROLE_PREMISE_GAP_STAGES`). */
+function hostPremiseCauseOf(evidence: ProveOutcomeEvidence): AttemptCause | null {
   const gap = rolePremiseGapOf(evidence)
-  if (gap === null) return false
+  if (gap === null) return null
   switch (gap.kind) {
     case 'slot_unbound':
     case 'citation_unresolved':
+      return 'runtime_misuse'
     case 'writer_elevated':
-      return true
+      return 'setup_rejected'
     case 'premise_absent':
     case 'premise_unobserved':
     case 'premise_evidence_malformed':
     case 'anchor_candidate_rejected':
-      return false
+      return null
     default:
       return assertNever(gap, 'RolePremiseGap')
   }
+}
+
+/**
+ * The disposition of one attempt, read only from its typed verdict fields and exact codes, never from `hint` prose. The
+ * most specific fact wins: the reason code, then the error class, the host premise stage and the failed stage.
+ */
+export function attemptDispositionOf(evidence: ProveOutcomeEvidence): AttemptDisposition {
+  if (evidence.preflightRefused === true) {
+    const cause = codeCauseOf(evidence.reasonCode) ?? errorClassCauseOf(evidence.errorClass)
+    return cause === 'env_failure' ? cause : 'preflight_misuse'
+  }
+  if (evidence.failedStage === PROVE_DRY_RUN_STAGE)
+    return evidence.reasonCode === 'dry_run_contract_gaps' ? 'preflight_misuse' : 'settled'
+  // A `confirmed` claim without its host receipt: the host attested nothing.
+  if (evidence.confirmed)
+    return classifyProveOutcome(evidence) === 'confirmed' ? 'settled' : 'env_failure'
+  return (
+    codeCauseOf(evidence.reasonCode) ??
+    errorClassCauseOf(evidence.errorClass) ??
+    hostPremiseCauseOf(evidence) ??
+    codeCauseOf(evidence.failedStage) ??
+    'settled'
+  )
 }
 
 /** The gap kind of a verdict that settled nothing (`open` / `blocked_missing_prereq`, or no round at all). */
@@ -468,7 +633,7 @@ export function proveGapKindOf(evidence: ProveOutcomeEvidence): ProveGapKind {
     evidence.errorClass !== undefined ||
     settled === 'blocked_missing_prereq' ||
     settled === 'transient_error' ||
-    hostPremiseStage(evidence) ||
+    hostPremiseCauseOf(evidence) !== null ||
     reasonClassOf(evidence.reasonCode) === 'host_unarmed'
   return unarmed ? 'host_unarmed' : 'kernel_open'
 }

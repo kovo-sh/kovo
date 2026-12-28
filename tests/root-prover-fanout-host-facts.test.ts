@@ -159,7 +159,7 @@ describe('the unproved facts', () => {
 
   it('render in priority order ahead of the graph counts, once while unchanged, and state a zero once', () => {
     const { adapter, answer, prove } = surface()
-    adapter.bindCodeGraph(() => ({ kind: 'ready', files: ['src/a.x', 'src/b.x'] }))
+    adapter.bindCodeGraph(() => ({ kind: 'ready', index: { files: ['src/a.x', 'src/b.x'] } }))
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
     for (const persona of ['alice', 'bob']) answer('DELETE', '/keys/7', persona, 204)
     answer('GET', '/keys', 'bob', 403)

@@ -55,7 +55,7 @@ import {
   declaredMultiplexOf,
   multiplexSuffixOf,
 } from '../../discovery/route-ir/declared-spec-routes.ts'
-import { CodeGraphFrontier, type CodeGraphIndexRead } from './code-graph-frontier.ts'
+import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
 import { DeclaredGraphqlSurface, type DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import {
   MethodSiblingFrontier,
@@ -275,7 +275,7 @@ export class RunSurfaceAdapter {
   private wireIndexOffset = 0
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
   private readonly priors: RoutePriorIndex
-  private readonly codeGraph = new CodeGraphFrontier()
+  private readonly codeGraph: CodeGraphFrontier
   private readonly siblings: MethodSiblingFrontier
   private readonly graphql = new DeclaredGraphqlSurface()
   private readonly counter: (name: string, delta?: number) => void
@@ -296,6 +296,7 @@ export class RunSurfaceAdapter {
       counter: o.counter,
     }
     this.counter = o.counter
+    this.codeGraph = new CodeGraphFrontier(o.counter)
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.siblings = new MethodSiblingFrontier(o.personas)
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
@@ -377,7 +378,7 @@ export class RunSurfaceAdapter {
   }
 
   /** Bind the reader of the plane's code graph, whose indexed files the unvisited lists start from. */
-  bindCodeGraph(read: () => CodeGraphIndexRead): void {
+  bindCodeGraph(read: () => GraphAvailability): void {
     this.codeGraph.bind(read)
   }
 
