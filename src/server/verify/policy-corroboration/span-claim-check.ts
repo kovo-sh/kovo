@@ -123,7 +123,7 @@ export type SpanClaimFinding =
   | { readonly kind: 'self_inconsistent'; readonly detail: string }
   /** The evidence neither shows nor refutes a claim. The reviewer may drop or re-support it once, then all is checked again. */
   | { readonly kind: 'not_established'; readonly detail: string }
-  /** No report could be read. The check alone is asked once more, never the reviewer. */
+  /** No report could be read. The check alone is asked again, never the reviewer. */
   | { readonly kind: 'decode_failed'; readonly detail: string }
 
 /** How one check call ended: the model's settled report, or the pass wall before it. */

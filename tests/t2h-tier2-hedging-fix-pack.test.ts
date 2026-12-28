@@ -213,7 +213,7 @@ describe('3. no other end is asked or retried', () => {
       [hedge({ citations: [BOTH[0], cite(40, 'restriction')] })],
       'label_insufficient_evidence',
     ],
-    ['an unusable check', [RIGHT, UNREADABLE, UNREADABLE], 'span_claim_decode_failed'],
+    ['an unusable check', [RIGHT, UNREADABLE, UNREADABLE, UNREADABLE], 'span_claim_decode_failed'],
     ['a conviction refuted twice', [WRONG, REFUTED, RIGHT, REFUTED], 'span_claim_mismatch'],
     [
       'a conviction with an unestablished claim withdrawn',

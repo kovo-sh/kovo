@@ -385,10 +385,10 @@ describe('2. a conviction with an unestablished claim goes back to its reviewer 
       text: '',
       calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'maybe' } }],
     }
-    const r = await reviewed(t, [WRONG, unreadable, unreadable, RIGHT, reports()])
+    const r = await reviewed(t, [WRONG, unreadable, unreadable, unreadable, RIGHT, reports()])
     assert.deepEqual(
       [r.outcomes, r.bodies.length, r.sentBack],
-      [...[{ 'abstain.span_claim_decode_failed': 1 }, 3, 0]],
+      [...[{ 'abstain.span_claim_decode_failed': 1 }, 4, 0]],
     )
   })
 })

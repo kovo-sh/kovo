@@ -120,10 +120,13 @@ test('a flaw seen live keeps its corrected verdict, its fact check and its origi
   assert.ok(check.startedAt > 0 && check.durationMs! >= 0)
   assert.equal(check.citations.length, 2)
   assert.equal(model.bodies.length, 4)
-  assert.equal(check.prompts.length, 1, 'the claims were asked again unchanged')
-  const [prompt] = check.prompts
-  for (const text of [prompt!.system, prompt!.user])
-    assert.ok(model.bodies[2]!.includes(JSON.stringify(text).slice(1, -1)))
+  assert.equal(check.prompts.length, 2, 'the re-ask is recorded as it was sent')
+  const [prompt, reminded] = check.prompts
+  assert.equal(reminded!.system, prompt!.system)
+  assert.ok(reminded!.user.startsWith(`${prompt!.user}\n\nREPLY FORMAT: `), 'the same claims')
+  for (const [i, { system, user }] of check.prompts.entries())
+    for (const text of [system, user])
+      assert.ok(model.bodies[2 + i]!.includes(JSON.stringify(text).slice(1, -1)))
   assert.deepEqual(
     check.answers.map(({ answer }) =>
       answer.kind === 'served' ? [answer.text, answer.toolCalls.map(call => call.name)] : answer,

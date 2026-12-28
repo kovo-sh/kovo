@@ -1,6 +1,7 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): a fact check whose lone report is cut or malformed JSON settled nothing, so the same
- * claims are asked once more in a fresh context. The second reply is final, and no report that states a finding is ever re-asked.
+ * claims are asked again in a fresh context with a reminder of the reply's form. The third reply is final, and no report that
+ * states a finding is ever re-asked.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -21,6 +22,9 @@ const CONTRADICTED = JSON.stringify({ contradictions: [REAL], verdict: 'contradi
 const SELF_CONTRADICTING = JSON.stringify({ contradictions: [REAL], verdict: 'consistent' })
 const CUT = '{"contradictions": [], "verdict": "consis'
 const PROSE = 'verdict: consistent'
+const NOT_ESTABLISHED = JSON.stringify({
+  ...{ contradictions: [], unestablished: [REAL], verdict: 'not_established' },
+})
 
 /** The external LLM edge, scripted: each reply files the listed raw arguments, and an unscripted call throws. */
 async function checkOver(
@@ -57,17 +61,28 @@ async function checkOver(
   return { finding, requests, prompts }
 }
 
-describe('a report that is no JSON is asked for once more', () => {
+describe('a report that is no JSON is asked for again, at most twice', () => {
   for (const [shape, garbled] of [
     ['cut JSON', CUT],
     ['prose', PROSE],
   ] as const) {
-    test(`TP, ${shape}: a consistent retry is accepted, from the same fresh prompt`, async () => {
+    test(`TP, ${shape}: a consistent retry is accepted, from the same claims and a format reminder`, async () => {
       const { finding, requests, prompts } = await checkOver([[garbled], [CONSISTENT]])
       assert.deepEqual(finding, { kind: 'consistent' })
       assert.equal(requests.length, 2)
-      assert.deepEqual(requests[1]!.messages, requests[0]!.messages)
-      assert.deepEqual(prompts[1], prompts[0])
+      const [first, second] = prompts
+      assert.deepEqual(first, { system: 's', user: 'claims' })
+      assert.equal(second!.system, 's')
+      assert.match(
+        second!.user,
+        /^claims\n\nREPLY FORMAT: .*exactly one report_span_check tool call/,
+      )
+      assert.doesNotMatch(second!.user, /consistent|contradict|establish/, 'it favors no verdict')
+      for (const [i, { system, user }] of prompts.entries())
+        assert.deepEqual(requests[i]!.messages, [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ])
     })
 
     test(`CLEAN, ${shape}: a contradicted retry is rejected`, async () => {
@@ -80,32 +95,45 @@ describe('a report that is no JSON is asked for once more', () => {
     })
   }
 
-  test('CLEAN: whatever unusable reply the retry gives, there is no third call', async () => {
-    for (const second of [
+  for (const [report, kind] of [
+    [CONSISTENT, 'consistent'],
+    [CONTRADICTED, 'contradicted'],
+    [SELF_CONTRADICTING, 'self_inconsistent'],
+    [NOT_ESTABLISHED, 'not_established'],
+  ] as const)
+    test(`two garbled reports, then ${kind}: the third reply settles it`, async () => {
+      const { finding, requests, prompts } = await checkOver([[CUT], [PROSE], [report]])
+      assert.deepEqual([finding.kind, requests.length], [kind, 3])
+      assert.deepEqual(prompts[2], prompts[1], 'the reminder is stated once, never stacked')
+    })
+
+  test('CLEAN: whatever unusable reply the last retry gives, there is no fourth call', async () => {
+    for (const last of [
       [CUT],
       [PROSE],
       [],
       [JSON.stringify({ contradictions: [], verdict: 'maybe' })],
       [CONSISTENT, CONSISTENT],
     ]) {
-      const { finding, requests } = await checkOver([[CUT], second])
-      assert.equal(finding.kind, 'decode_failed', JSON.stringify(second))
-      assert.equal(requests.length, 2, JSON.stringify(second))
+      const { finding, requests } = await checkOver([[CUT], [CUT], last, [CONSISTENT]])
+      assert.equal(finding.kind, 'decode_failed', JSON.stringify(last))
+      assert.equal(requests.length, 3, JSON.stringify(last))
     }
     const { finding, requests } = await checkOver([[CUT], [SELF_CONTRADICTING]])
     assert.deepEqual([finding.kind, requests.length], ['self_inconsistent', 2])
   })
 
-  test('CLEAN: silence and a garbled report share the one retry', async () => {
-    const { finding, requests } = await checkOver([[], [CUT]])
+  test('CLEAN: silence and a garbled report share the two retries', async () => {
+    const { finding, requests } = await checkOver([[], [CUT], [], [CONSISTENT]])
     assert.equal(finding.kind, 'decode_failed')
-    assert.equal(requests.length, 2)
+    assert.equal(requests.length, 3)
   })
 
   test('CLEAN: an aborted check is not asked again', async () => {
-    const { finding, requests } = await checkOver([[CUT], [CONSISTENT]], { afterCall: 1 })
-    assert.equal(finding.kind, 'decode_failed')
-    assert.equal(requests.length, 1)
+    for (const afterCall of [1, 2]) {
+      const { finding, requests } = await checkOver([[CUT], [CUT], [CONSISTENT]], { afterCall })
+      assert.deepEqual([finding.kind, requests.length], ['decode_failed', afterCall])
+    }
   })
 })
 
@@ -115,8 +143,10 @@ test('CLEAN: a readable verdict, or a garbled report beside another, is never re
     [[JSON.stringify({ contradictions: ['x'], verdict: 'contradicted' })], 'contradicted'],
     [[CUT, CONTRADICTED], 'contradicted'],
     [[SELF_CONTRADICTING], 'self_inconsistent'],
+    [[NOT_ESTABLISHED], 'not_established'],
+    [[CONSISTENT], 'consistent'],
   ] as const) {
-    const { finding, requests } = await checkOver([reports, [CONSISTENT]])
+    const { finding, requests } = await checkOver([reports, [CONSISTENT], [CONSISTENT]])
     assert.equal(finding.kind, kind, JSON.stringify(reports))
     assert.equal(requests.length, 1, JSON.stringify(reports))
   }
@@ -150,15 +180,16 @@ describe('a scan closed for real over the provider transport', () => {
   }
 
   test('TP: malformed bytes on the wire, then a consistent report, judge the lead', async t => {
-    assert.deepEqual(await settledOver(t, CUT, CONSISTENT), {
-      requests: 3,
-      outcomes: { judged: 1 },
-    })
+    for (const garbled of [[CUT], [CUT, CUT]])
+      assert.deepEqual(await settledOver(t, ...garbled, CONSISTENT), {
+        requests: 2 + garbled.length,
+        outcomes: { judged: 1 },
+      })
   })
 
-  test('CLEAN: malformed twice abstains span_claim_decode_failed after two checker calls', async t => {
-    assert.deepEqual(await settledOver(t, CUT, CUT), {
-      requests: 3,
+  test('CLEAN: malformed three times abstains span_claim_decode_failed after three checker calls', async t => {
+    assert.deepEqual(await settledOver(t, CUT, CUT, CUT, CONSISTENT), {
+      requests: 4,
       outcomes: { 'abstain.span_claim_decode_failed': 1 },
     })
   })
