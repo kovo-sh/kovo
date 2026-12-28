@@ -14,6 +14,7 @@ import type {
   ConservationGapFacts,
   MathChallengeGapFacts,
   MintFreeWriteMissFacts,
+  MutationCanaryUnstoredFacts,
   OwnerObjectMismatchFacts,
   RoundRejectFacts,
   SessionCookieCustodyGapFacts,
@@ -211,6 +212,37 @@ function ownerObjectMismatchHint(f: OwnerObjectMismatchFacts): PlainRejectHint {
   }
 }
 
+function ownerViewText(view: MutationCanaryUnstoredFacts['ownerView']): string {
+  switch (view) {
+    case 'changed':
+      return 'though that read did change across the probe'
+    case 'unchanged':
+      return 'and that read is the same as before the probe, so the write may have changed nothing'
+    case 'not_compared':
+      return 'and the round holds no identical owner read from before the probe to compare it with'
+    default:
+      return assertNever(view, 'MutationCanaryUnstoredFacts ownerView')
+  }
+}
+
+/** The mint-free causal write, in the order its lane reads it (`prove-causal-command-calibration.ts`). */
+function mutationCanaryUnstoredHint(f: MutationCanaryUnstoredFacts): PlainRejectHint {
+  const owner = f.ownerPersona
+  return {
+    diagnosis:
+      `${owner}'s read after the probe (step ${f.ownerReadStep}) does not show the mutation canary the probe ` +
+      `(step ${f.probeStep}) sent, ${ownerViewText(f.ownerView)}. If the operation stores free text, send the canary in a ` +
+      'field that read returns. If it stores none (an enum, a boolean, an action or a state transition), no canary can ' +
+      "ever show: omit kovo.mint('mutationCanary') and prove cross_tenant_write again with the plain valid command, in " +
+      'this order: (1) a user of a third tenant runs the command on an object of its own; (2) owner control on a second ' +
+      `object: ${owner} creates one, reads it, then twice runs the same command on it and reads it again; ` +
+      `(3) ${owner} creates the target in kovo.control('victimSetup') with kovo.mint('victimCanary') in a text field; ` +
+      `(4) ${owner} reads the target twice, and both reads must agree; (5) kovo.probe sends the command to the target; ` +
+      `(6) ${owner} repeats that same read, which must show the transition.`,
+    exampleId: null,
+  }
+}
+
 /** The probe varied no value this round can own: an id to re-create, or a list / search route to prove by role. */
 function unbornAddressHint(f: UnbornAddressGapFacts): PlainRejectHint {
   return {
@@ -261,6 +293,8 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
       return SEALED_EFFECT_HINT
     case 'owner_object_mismatch':
       return ownerObjectMismatchHint(fact)
+    case 'mutation_canary_unstored':
+      return mutationCanaryUnstoredHint(fact)
     case 'unborn_address_gap':
       return unbornAddressHint(fact)
     case 'session_cookie_custody_gap':

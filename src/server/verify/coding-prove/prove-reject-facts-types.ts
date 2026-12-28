@@ -323,6 +323,21 @@ export interface OwnerObjectMismatchFacts {
 }
 
 /**
+ * A served write whose mint the bound owner's readback does not show, with no sign that it landed on another object: an
+ * operation that stores no text of the request (an enum, a boolean, a state transition) can never show one.
+ */
+export interface MutationCanaryUnstoredFacts {
+  readonly kind: 'mutation_canary_unstored'
+  readonly ownerPersona: string
+  /** 1-based step of the round's `role: 'probe'` write. */
+  readonly probeStep: number
+  /** 1-based step of the owner's readback that lacks the mint. */
+  readonly ownerReadStep: number
+  /** That readback against the owner's same request before the probe (`not_compared`: no such whole read was recorded). */
+  readonly ownerView: 'changed' | 'unchanged' | 'not_compared'
+}
+
+/**
  * A canary-less read whose causal disclosure the host could not arm (the read sibling of `causal_transition_gap`): the
  * named producer miss (a host token such as `viewer_baseline_missing`, never target text) and the 1-based host steps of
  * the probe, the other-persona plants carrying a host string mint, and the viewer's pre-plant baseline. Never a mint value.
@@ -543,6 +558,7 @@ export type RoundRejectFacts =
   | MintFreeWriteMissFacts
   | PolicyEffectSealedFacts
   | OwnerObjectMismatchFacts
+  | MutationCanaryUnstoredFacts
   | CausalReadUnarmedFacts
   | PrivateReadCustodyGapFacts
   | PublicVetoFacts
@@ -687,6 +703,7 @@ export function rejectFactsWithLeaves(
       return { ...facts, probePath: leaf(facts.probePath) }
     case 'grant_window_intruder':
       return { ...facts, intruders: facts.intruders.map(i => ({ ...i, path: leaf(i.path) })) }
+    case 'mutation_canary_unstored':
     case 'session_cookie_custody_gap':
     case 'policy_effect_sealed':
     case 'math_challenge_gap':
