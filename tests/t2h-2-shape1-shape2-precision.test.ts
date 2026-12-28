@@ -2,7 +2,8 @@
  * Rung-1 (<10s, $0, loopback only): two Tier 2 precision rules and the recall each one must not cost.
  *   1. an owner's rank contradicts a shared unassigned-record rule only through a helper of the same resource;
  *   2. a cited base class, mixin or decorator has to be inherited or invoked where the claim says, and a role-gated filter
- *      option beside an unfiltered one restricts nothing.
+ *      option beside an unfiltered one restricts nothing. Only the check after submission says so: the same rule in the
+ *      reviewer prompt lowered recall on sibling restrictions, so part 2 pins that the prompt does not carry it.
  * Part 3 closes real runs; only the model is scripted. Whether the live model obeys is a live property, not measured here.
  */
 import assert from 'node:assert/strict'
@@ -45,13 +46,17 @@ describe('1. owner rank and the unassigned-record rule', () => {
 })
 
 describe('2. a cited restriction has to run where the claim says', () => {
-  test('CLEAN: the reviewer checks inheritance and the unfiltered option before it cites', () =>
-    has(review, [
-      "binds the executed handler only when that handler's concrete class or function inherits or invokes it",
-      "Never cite an uninherited base class, and never cite a sibling class's restriction as the executed handler's own.",
-      'A role-gated list or filter option is no access restriction when the same list or filter offers this actor class an ' +
-        'unfiltered "All" or default option',
-    ]))
+  test('TP: the reviewer prompt carries no cited-restriction paragraph, which cost it valid sibling restrictions', () => {
+    for (const rule of [
+      'CITED RESTRICTIONS',
+      'binds the executed handler only when',
+      'Never cite an uninherited base class',
+      "never cite a sibling class's restriction",
+      'A role-gated list or filter option is no access restriction',
+    ])
+      assert.ok(!review.includes(rule), rule)
+    has(review, ['DATA SCOPE. A restriction inside one database schema'])
+  })
 
   test('CLEAN: the check reports both as contradictions', () =>
     has(check, [
@@ -60,15 +65,10 @@ describe('2. a cited restriction has to run where the claim says', () => {
         'unfiltered "All" or default option over a query that is itself unscoped.',
     ]))
 
-  test('TP: a sibling that does inherit the scope, and an "All" over a scoped query, stay restrictions', () => {
-    has(review, [
-      'binds a sibling under (b) or (c) only when that sibling does',
-      'over a query that is itself unscoped',
-    ])
+  test('TP: a sibling restriction the executed handler lacks is no contradiction', () =>
     has(check, [
       'A claim that a sibling has a restriction the executed handler lacks is not contradicted by the executed handler',
-    ])
-  })
+    ]))
 })
 
 type Contradiction = Readonly<{ claim: string; evidence: string }>
