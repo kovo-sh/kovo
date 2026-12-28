@@ -254,7 +254,8 @@ contradictions MUST be [] whenever verdict is consistent: never put a confirming
 caveat there. Its entries are reserved for verdict contradicted, one per factual contradiction. Report not_established,
 never contradicted, when nothing refutes any claim but the CLAIMS state as fact, about a line they cite or an exchange
 they name, something it neither shows nor refutes: list each such claim in unestablished. A claim about code outside the
-cited lines is not one, and any contradiction makes the verdict contradicted. Call
+cited lines is not one, unless a rule above requires the cited spans to establish it, and any contradiction makes the
+verdict contradicted. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
 /** The access-control check (fresh context: no case file, no label, no attorney conversation). */
@@ -319,11 +320,21 @@ delete or decision guard cited against a create, including a create inside a con
 executable_production_code yet no cited span holds executable code that establishes the check`),
   wireReview(`; or when it calls a peer's refusal the refusal of the probe's own party`),
   everyReview(`.
+Every restriction violationCase relies on to call the executed branch restricted or inconsistent MUST be established in
+executable lines of at least one cited restriction span. A filter or guard on a different entity, or for an inapplicable
+operation kind (such as a read-only filter cited against a create), never establishes it. A same-entity sibling read, query
+or policy does (for reads, updates or deletes of existing records), and so does a same-entity same-or-wider write or create
+rule that the executed handler lacks, unless a rule above contradicts it. The cited restriction span never has to run on the
+executed handler itself. Report contradicted when the cited restriction spans refute that restriction, or guard only a
+different entity or an inapplicable operation kind; report not_established when they do neither and none establishes it.
 steelmanDefense is a required counterargument: a hypothetical defense it raises and the CITED SPANS refute is NOT a
-contradiction. Only its factual concession that a real guard, filter, configuration or deliberate open override applies
-to the executed branch contradicts the violation.
+contradiction. Only its factual concession that a real guard, filter, configuration, deliberate open override, or active
+runtime grant (such as caller ownership, self-scoping, visibility/ACL or share grant) applies to the executed branch or this
+exchange — or that the cited restriction does not apply to this operation or is satisfied by that grant — contradicts the
+violation.
 Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
-a claim about code outside the cited lines as contradicted merely because those lines do not show it.
+a claim about code outside the cited lines as contradicted merely because those lines do not show it. That excuses
+incidental context alone (uncited routing, middleware or helpers), never a restriction violationCase itself relies on.
 ${REPORT_RULE}`),
 ]
 

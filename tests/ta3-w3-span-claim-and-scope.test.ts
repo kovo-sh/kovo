@@ -149,8 +149,10 @@ describe('2. the overturning rules stand', () => {
         'the unguarded_path lines change',
       'when requirementBasis is executable_production_code yet no cited span holds executable code that establishes ' +
         'the check',
-      'Only its factual concession that a real guard, filter, configuration or deliberate open override applies to the ' +
-        'executed branch contradicts the violation',
+      'Only its factual concession that a real guard, filter, configuration, deliberate open override, or active runtime ' +
+        'grant (such as caller ownership, self-scoping, visibility/ACL or share grant) applies to the executed branch or ' +
+        'this exchange — or that the cited restriction does not apply to this operation or is satisfied by that grant — ' +
+        'contradicts the violation.',
     ])
       assert.ok(prompt.includes(rule), rule)
   })
