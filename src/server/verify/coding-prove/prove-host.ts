@@ -9,8 +9,8 @@
  *
  * Round machinery lives in cohesive siblings: `prove-host-core.ts` (run config + personas),
  * `prove-round-state.ts` (round state), `prove-host-mints.ts`, `prove-host-dispatch.ts`,
- * `prove-host-settlement.ts`, `prove-host-sandbox.ts` and `prove-round-runner.ts` (one isolated round + its quiet-window
- * replay).
+ * `prove-host-settlement.ts`, `prove-host-sandbox.ts`, `prove-round-runner.ts` (one isolated round + its quiet-window
+ * replay), `prove-explore-script.ts` (explore mode) and `prove-dry-run-capabilities.ts` (dry-run capability facts).
  */
 import {
   PROVE_DRY_RUN_STAGE,
@@ -32,9 +32,10 @@ import {
   renderPreflightDiagnostic,
   roundRejection,
   type CodingProveRejection,
-  type RecordedProveExchange as RecordedRoundExchange,
   type RejectedProofRounds,
 } from './prove-rejection-diagnostics.ts'
+import { capabilityLinesOf } from './prove-dry-run-capabilities.ts'
+import { runHostExploreScript } from './prove-explore-script.ts'
 import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
 import {
   ProveHttpTransportError,
@@ -45,12 +46,9 @@ import {
   compileProveScript,
   lineSuffixOf,
   scriptLineOf,
-  runExploreRound,
   type ProveExploreInput,
   type ProveExploreOutcome,
 } from './prove-explore.ts'
-import { refusedExploreOutcome } from './prove-explore-refused.ts'
-import { releaseRoundFork } from './prove-fork-universe.ts'
 import {
   CANONICAL_PROVE_ORACLES,
   oracleNotRoutableHint,
@@ -58,7 +56,7 @@ import {
   type OracleCapabilityStatus,
   type ProveOracleRoute,
 } from './prove-oracle-routing.ts'
-import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   buildProveHostCore,
   isRoutableOracle,
@@ -68,8 +66,6 @@ import {
 } from './prove-host-core.ts'
 import {
   inferPathTemplate,
-  hostReasonCodeOf,
-  scrubMintedSecretsFromBody,
   type RoundExecutionResult,
   type RoundState,
   type VaultAtomReads,
@@ -77,7 +73,6 @@ import {
 import {
   lintProofScriptBeforeRun,
   preflightAdvisoriesOf,
-  preflightExploreScript,
   ORACLE_CAPABILITY_UNAVAILABLE,
   proofRegistryContractOf,
   type ProvePreflightOracles,
@@ -86,23 +81,13 @@ import {
 import type { KovoPersonaBinding } from './sdk-persona-ids.ts'
 import { peerPairTenantCountOf } from './prove-peer-tier-topology.ts'
 import {
-  evaluateOracleAvailability,
-  type RunCapabilityManifest,
-} from '../../kernel/support/oracle-availability.ts'
-import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
-import { V8_PERSONAS } from './oracle-spec-v8-rows.ts'
-import { buildRunCapabilityManifest } from './run-capability-manifest.ts'
-import {
   fileBoundaryModeCapability,
   fileBoundaryOracleCapability,
 } from './projector/builders/file-boundary.ts'
-import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
 import { attestedOwnersOf } from './prove-probe-owners.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
-import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
-import { ownedPersonaCanariesOf, ownedPlantedCanariesOf } from './prove-explore-foreign-canary.ts'
 import {
   roundRecordOf,
   runRoundInQuietWindow,
@@ -131,7 +116,7 @@ import {
 } from './prove-realm-microtasks.ts'
 import { missingBodyReaderNote } from './prove-sdk-misuse-hints.ts'
 import { runRaceTwinPasses } from './prove-twin-race.ts'
-import { ORACLE_AVAILABLE, capabilityPersonaFactsOf } from './prove-host-helpers.ts'
+import { ORACLE_AVAILABLE } from './prove-host-helpers.ts'
 import { disableConcurrentV8Recompilation } from './v8-recompilation.ts'
 export { personaCapabilityVerdicts } from './prove-host-helpers.ts'
 
@@ -489,92 +474,20 @@ export class CodingProveHost {
    * run. Its mints come from a private ephemeral oracle (`kovo_exp_*`), no exchange is custody-stamped, and each hop
    * enters the origin quiesce barrier on the transport's own per-hop lease. It NEVER settles: no kernel, no finding.
    */
-  async runExploreScript(
+  runExploreScript(
     input: ProveExploreInput,
     /** The caller's upstream cancellation (as {@link runProofScriptDecisive}); recorded exchanges still settle. */
     cancel: AbortSignal | null = null,
   ): Promise<ProveExploreOutcome> {
-    if (await promiseHooksActive()) {
-      this.core.onCounter?.(`coding_prove.explore.failed.${HOST_PROMISE_HOOKS_ACTIVE}`)
-      return refusedExploreOutcome({
-        name: 'Error',
-        message: HOST_PROMISE_HOOKS_ACTIVE_HINT,
-        errorClass: 'sandbox_timeout',
-        reasonCode: HOST_PROMISE_HOOKS_ACTIVE,
-      })
-    }
-    const { onCounter } = this.core
-    const refused = await preflightExploreScript(input?.script, this.personaBinding(), onCounter)
-    if (refused !== null) {
-      this.core.onCounter?.('coding_prove.explore.preflight_refused')
-      return refusedExploreOutcome(refused)
-    }
-    const timeoutMs = this.roundTimeoutOf(input?.timeoutMs)
-    // The round reads only its args and host-stamped caller (C93 M1: its hops ride the caller's broker assignment).
-    const roundInput = {
-      ...(input?.args ? { args: input.args } : {}),
-      ...(input?.caller ? { caller: input.caller } : {}),
-    }
-    let opened: RoundState | undefined
-    // One plaintext ledger for the round's script mints (window-disjoint draws).
-    const usedPlaintexts = new Set<string>()
-    // The round's jar key is released once the round has fully drained (cleanups included).
-    const out = runExploreRound(
-      input,
-      io => {
-        const [notes, exchanges] = [
-          new Map<string, ProveScriptNote>(),
-          [] as RecordedRoundExchange[],
-        ]
-        const { state, roundAbort, vmContext, scope, cleanupWarnings } = openRoundSandbox(
-          this.core,
-          this.core.runLedger.nextSessionSeq(),
-          0,
-          roundInput,
-          usedPlaintexts,
-          notes,
-          exchanges,
-          io,
-          cancel,
-        )
-        opened = state
-        return {
-          vmContext,
-          clock: state.clock,
-          scope,
-          roundAbort,
-          deferred: state.deferred,
-          cleanupWarnings,
-          notes,
-          exchanges,
-          consoleSnapshot: () => state.console.snapshot(),
-          redirectCanaryOrigins: () => mintedRedirectCanaryOrigins(state.mints.values()),
-          personaCanaries: () => [
-            ...ownedPersonaCanariesOf(state.canaries, this.core.personaMap.values()),
-            ...ownedPlantedCanariesOf(this.core.personaMap.values()),
-          ],
-          scrub: t => scrubMintedSecretsFromBody(t, state),
-        }
-      },
+    return runHostExploreScript(
+      this.core,
       {
-        timeoutMs,
-        cancel,
-        onCounter: this.core.onCounter,
-        reasonCodeOf: err =>
-          err instanceof ProveRoundCancelledError ? 'run_aborted' : hostReasonCodeOf(err),
-        errorClassOf: err =>
-          err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
+        personaBinding: () => this.personaBinding(),
+        roundTimeoutOf: requested => this.roundTimeoutOf(requested),
       },
+      input,
+      cancel,
     )
-    try {
-      return await out
-    } finally {
-      if (opened !== undefined) {
-        this.core.wire.endSession(opened.session)
-        // DJBLH S1: the round drained (cleanups included): give up its explore fork.
-        await releaseRoundFork(opened, this.core)
-      }
-    }
   }
 
   /**
@@ -603,7 +516,7 @@ export class CodingProveHost {
     if ('rejected' in preflight) return preflight.rejected
     const { input } = preflight
     const contract = proofRegistryContractOf(input)
-    const capabilities = this.capabilityLines(input.oracle)
+    const capabilities = capabilityLinesOf(this.core, input.oracle)
     const reasonCode = contract.ready ? 'dry_run_ready' : 'dry_run_contract_gaps'
     const lead =
       input.script === ''
@@ -617,31 +530,6 @@ export class CodingProveHost {
       reasonCode,
       hint: [lead, ...contract.lines, ...capabilities].join('\n'),
     }
-  }
-
-  /** The run's capability manifest: `kovo.personas` view, the OOB carriers the custody port attests, the browser kind. */
-  private capabilityManifest(): RunCapabilityManifest {
-    const oob = this.core.oobCustody
-    return buildRunCapabilityManifest({
-      personas: capabilityPersonaFactsOf(this.core.personaMap.values()),
-      oobCarriers:
-        oob.kind === 'unavailable'
-          ? []
-          : oob.internalSentinel().kind === 'bound'
-            ? ['live', 'imds']
-            : ['live'],
-      browser: this.core.browser.kind,
-    })
-  }
-
-  /** Dry-run capability fact of a registry oracle: typed missing keys only, never a gate or a verdict. */
-  private capabilityLines(oracle: string): readonly string[] {
-    const canonical = resolveOracleRoute(oracle)?.canonical
-    const spec =
-      v8FamilySpecOf(oracle) ?? ROUTE_ORACLE_SPECS.find(s => s.canonicalName === canonical)
-    if (!spec) return []
-    const v = evaluateOracleAvailability(spec, this.capabilityManifest(), V8_PERSONAS)
-    return [v.available ? 'capability: available' : `capability: missing ${v.missing.join(', ')}`]
   }
 
   /** The verdict + decisive probe exchange WITHOUT the `onOutcome` tap (a re-settling caller taps its final verdict). */
