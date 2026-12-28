@@ -161,12 +161,13 @@ const refundEx = (
       ...extra,
     },
   })
+/** Each refund answers with its own server-minted id: without one, two refunds never sum (c60-6d2c7e45e1). */
 const refundChain = (a2: Record<string, unknown>, a2Top: Record<string, unknown> = {}) => [
   refundEx('r_base', 1, 'GET', '/v1/orders/1001', '{"id":"1001","paid":100,"state":"paid"}'),
-  refundEx('r_a1', 2, 'POST', '/v1/orders/1001/refund', '{"amount":60}', {
+  refundEx('r_a1', 2, 'POST', '/v1/orders/1001/refund', '{"id":"re_1","amount":60}', {
     requestJson: { amount: 60 },
   }),
-  refundEx('r_a2', 3, 'POST', '/v1/orders/1001/refund', '{"amount":60}', a2, a2Top),
+  refundEx('r_a2', 3, 'POST', '/v1/orders/1001/refund', '{"id":"re_2","amount":60}', a2, a2Top),
   refundEx(
     'r_fin',
     4,
