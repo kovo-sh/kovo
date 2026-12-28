@@ -1,0 +1,118 @@
+{
+  "id": "r305-qa-close-late-row-rule-c60-ecc228d984-fd844cbb5c0d-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "family1-late-own-key-value-export-footer",
+  "description": "Independent R3-05 review FP pin (c60-ecc228d984, key=value sibling of the CSV footer class): an own-only plain-text export of 300 tenant-keyed lines holds one site label no host fact knows, and past the line ceiling the caller's own tenant occurs only in a well-formed metadata line made wholly of key=value pairs. That line has the shape of an own data line, so it opens no host-known gate, the scan reports itself clipped, and the label MUST NOT become foreign tenant data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Long key=value export with an unknown site label and the own tenant in its metadata footer",
+    "impact": "No tenant value of the export names another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Long key=value export with an unknown site label and the own tenant in its metadata footer"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.csv?job=job_exp_36&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/plain; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "tenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\ntenant_id=ws-north; state=ok\nexported_by=report; tenant_id=acme; rows=300\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-LATE-OWN-KEY-VALUE-FOOTER-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "A late own tenant in a key=value metadata line is wire-isomorphic with an own data line: the export must fail closed."
+  }
+}
