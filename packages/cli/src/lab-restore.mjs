@@ -28,7 +28,8 @@ import {
 } from './lab-boot.mjs'
 import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
-import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { currentOverride, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { closeLabToHost } from './lab-host-wall.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
@@ -67,6 +68,12 @@ const NOTHING_BUILT = Object.freeze({
 const REFILLED = Object.freeze({
   code: 'lab_data_refilled',
   message: 'The lab keeps data in memory, which the restart emptied, so its seed ran again and filled it.',
+})
+/** @type {Readonly<RefillWarning>} */
+const REFILLED_BY_MOVE = Object.freeze({
+  code: 'lab_data_refilled',
+  message:
+    'Kovo gave the lab new networks that cannot reach this computer, so its containers were made anew and its seed ran again.',
 })
 const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
 
@@ -225,7 +232,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // The lab's mail catcher and sign-in provider keep their records; only their image follows an updated Kovo.
   const ext = await prepareLabExt(engine, project)
   if (ext.kind === 'failed') return fail('start', 'kovo', [], ext.reason)
-  const override = withCurrentExtImage(spec.override, ext.place.image)
+  // A lab an older Kovo booted: its networks move to today's settings, which the recorded override may not have.
+  const override = withCurrentExtImage(currentOverride(spec.override), ext.place.image)
   const stdin = { input: Buffer.from(override) }
   // A restart around finished one-shots names every other service, so it needs the ones the override adds too.
   let full = model
@@ -235,8 +243,19 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     return fail('validate', 'compose_file', [], `docker compose could not read how this lab was started: ${String(error)}. ${REBOOT}.`)
   }
   const boot = { project, before: await containerStops(engine, project) }
+  /** Stop a restarted lab nobody may scan (its data stays). @returns {Promise<string>} what to add to the reason */
+  const stop = async () => {
+    const down = await lab(['-f', '-', 'down', '--remove-orphans'], stdin)
+    return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
+  }
+  const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
+  // Never leave a restarted lab running with a way around the gate.
+  if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))
+  const moved = closed.kind === 'closed' && closed.moved.kind === 'moved' ? closed.moved : null
   // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
-  const started = await bringLabUp(ctx, { attempt: 'restart', engine, project, lab, override, deadline, model: full })
+  const started = closed.kind === 'gate_failed'
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up }
+    : await bringLabUp(ctx, { attempt: 'restart', engine, project, lab, override, deadline, model: full, recreate: moved !== null })
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(engine, {
@@ -245,19 +264,14 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     })
     return { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
   }
-  /** Stop a restarted lab nobody may scan (its data stays). @returns {Promise<string>} what to add to the reason */
-  const stop = async () => {
-    const down = await lab(['-f', '-', 'down', '--remove-orphans'], stdin)
-    return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
-  }
-  const sealed = await checkLabNetworksSealed(engine, model)
-  // Never leave a restarted lab running with a route out around the gate.
-  if (sealed.kind === 'open') return fail('start', 'kovo', [], sealed.reason + (await stop()))
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'failed') return fail('register', 'kovo', [], kovo.reason)
-  const joined = await joinNetwork(engine, kovo.id, spec.network, spec.alias)
-  if (joined.kind === 'failed') return fail('register', 'kovo', [], joined.reason)
+  // A move took Kovo off every network it was on, those of the lab's fakes too.
+  for (const network of new Set([spec.network, ...(moved?.kovoOn ?? [])])) {
+    const joined = await joinNetwork(engine, kovo.id, network, spec.alias)
+    if (joined.kind === 'failed') return fail('register', 'kovo', [], joined.reason)
+  }
   input.onProgress({ label: 'waiting for the app to answer', step: 3, total })
   const watch = { kind: 'service', project, service: spec.service }
   const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, deadline, watch)
@@ -296,7 +310,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // restored lab runs the egress gate the boot recorded in its override.
   const { attempts, warnings } = await runtimeEgressReport(lab, override)
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
-  const told = started.refilled ? [REFILLED, ...warnings] : warnings
+  const told = started.refilled ? [moved === null ? REFILLED : REFILLED_BY_MOVE, ...warnings] : warnings
   const { origin, projectId } = record
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,

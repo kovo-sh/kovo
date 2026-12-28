@@ -1,7 +1,8 @@
 // Lab image builds on a sealed network. BuildKit's default builder runs build steps on the engine's default bridge, with
 // a direct route out, so Kovo builds lab images with its own buildx builder instead:
 //
-//   network  `<project>_kovo-build`, `internal: true` (no route out) on the lab's fixed build /24 (`lab-dns.mjs`)
+//   network  `<project>_kovo-build`, `internal: true` (no route out) on the lab's fixed build /24 (`lab-dns.mjs`), where the
+//            computer has no address; proven before the builder starts (`lab-host-wall.mjs`)
 //   gate     Kovo's build egress gate at the network's fixed address (`lab-egress.mjs`): package registries,
 //            `buildHosts` and listed hosts only (any public host in a lab's one learning build,
 //            `lab-build-hosts.mjs`), both as a proxy and as the name server
@@ -20,7 +21,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BUILD_LABEL, startBuildGate, stopBuildGate } from './lab-egress.mjs'
+import { BUILD_LABEL, buildGateName, startBuildGate, stopBuildGate } from './lab-egress.mjs'
+import { buildNetworkArgs, checkHostClosed } from './lab-host-wall.mjs'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 
 /**
@@ -93,12 +95,15 @@ export async function startLabBuild(ctx, engine, { project, externalServices, re
   }
   // Leftovers of a boot that stopped mid-build; each is absent on a clean engine, so their failures say nothing.
   await engine.docker(['buildx', 'rm', '--keep-state', builder])
-  await engine.docker(['rm', '-f', `${project}-kovo-egress-build`])
+  await engine.docker(['rm', '-f', buildGateName(project)])
   await engine.docker(['network', 'rm', network])
-  const created = await engine.docker([
-    'network', 'create', '--driver', 'bridge', '--internal', '--subnet', net.subnet, '--ip-range', net.ipRange,
+  const create = bridge => engine.docker([
+    'network', 'create', '--driver', 'bridge', '--internal', ...bridge, '--subnet', net.subnet, '--ip-range', net.ipRange,
     '--gateway', net.gateway, '--label', `${PROJECT_LABEL}=${project}`, '--label', `${BUILD_LABEL}=${project}`, network,
   ])
+  const [best, ...others] = await buildNetworkArgs(engine)
+  let created = await create(best)
+  for (const bridge of others) if (created.code !== 0) created = await create(bridge)
   if (created.code !== 0) {
     const reason = `Kovo could not create the sealed build network ${network}: ${dockerError(created)}`
     return { kind: 'failed', reason, logTail: dockerErrorLines(created) }
@@ -107,6 +112,12 @@ export async function startLabBuild(ctx, engine, { project, externalServices, re
   if (gate.kind === 'failed') {
     await engine.docker(['network', 'rm', network])
     return { kind: 'failed', reason: gate.reason, logTail: [] }
+  }
+  const checked = await checkHostClosed(ctx, engine, { project, networks: [{ network, gate: buildGateName(project) }], deadline })
+  if (checked.kind === 'open') {
+    await stopBuildGate(engine, gate)
+    await engine.docker(['network', 'rm', network])
+    return { kind: 'failed', reason: checked.reason, logTail: [] }
   }
   // buildx reads the config file itself (client side) while it creates the builder, so it can go right after.
   const dir = mkdtempSync(join(tmpdir(), 'kovo-buildkitd-'))

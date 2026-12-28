@@ -12,6 +12,8 @@
 //   start     `docker compose up -d --wait` in the lab's own project networks, made internal on fixed subnets
 //             (`lab-dns.mjs`): Kovo's egress gate is the only way out and the lab's name server, to hosts listed in
 //             `.kovo/lab.json`; the result reports every blocked host
+//             the gate starts first, alone, and Kovo proves from each lab network that this computer does not answer
+//             there (`lab-host-wall.mjs`); only then does anything of the app start
 //             every lab also gets `kovo-ext`, Kovo's mail catcher and sign-in provider (`lab-ext.mjs`), and Kovo's
 //             Supabase stack when `.kovo/lab.json` turns it on (`lab-supabase.mjs`)
 //   consent   the running Kovo server must carry KOVO_ALLOW_LOCAL_LAB=1 (else enable it once via the CLI overlay)
@@ -49,13 +51,13 @@ import {
   silentEntryHint,
 } from './lab-boot-diagnostics.mjs'
 import {
-  checkLabNetworksSealed,
   diagnoseBuildBlocks,
   egressOverride,
   groupBlockedHosts,
   mergeEgressReports,
   runtimeEgressReport,
 } from './lab-egress.mjs'
+import { closeLabToHost } from './lab-host-wall.mjs'
 import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
@@ -460,7 +462,16 @@ async function bootLab(ctx, input, secrets, egress) {
   const boot = { project, before: await containerStops(engine, project) }
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
-  const started = await bringLabUp(ctx, { attempt: 'boot', lab, override, deadline, model: full.model })
+  const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
+  if (closed.kind === 'open') {
+    // Never leave a lab running with a way around the gate.
+    const down = await lab(['-f', '-', 'down', '--remove-orphans'], { input: Buffer.from(override) })
+    const left = down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
+    return failed('start', 'kovo', [], closed.reason + left)
+  }
+  const started = closed.kind === 'gate_failed'
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up }
+    : await bringLabUp(ctx, { attempt: 'boot', lab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved' })
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(engine, {
@@ -469,13 +480,6 @@ async function bootLab(ctx, input, secrets, egress) {
     return failed(why.stage, why.fixBy, why.services, why.hint + (why.known ? '' : reusedVolumesNote(volumes)), why.fixes)
   }
 
-  const sealed = await checkLabNetworksSealed(engine, model)
-  if (sealed.kind === 'open') {
-    // Never leave a lab running with a route out around the gate.
-    const down = await lab(['-f', '-', 'down', '--remove-orphans'], { input: Buffer.from(override) })
-    const left = down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
-    return failed('start', 'kovo', [], sealed.reason + left)
-  }
   stage('connecting Kovo to the lab')
   const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
   if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason, kovo.fixes)

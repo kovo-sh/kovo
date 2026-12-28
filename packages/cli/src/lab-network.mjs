@@ -18,6 +18,8 @@ const KOVO_SERVICE = 'kovo'
 export const LAB_PROJECT_PREFIX = 'kovo-lab-'
 export const PROJECT_LABEL = 'com.docker.compose.project'
 export const SERVICE_LABEL = 'com.docker.compose.service'
+/** The bridge option that leaves the engine's machine without an IPv4 address on a network (why: `lab-host-wall.mjs`). */
+export const NO_HOST_IPV4 = Object.freeze({ 'com.docker.network.bridge.inhibit_ipv4': 'true' })
 /** The server's documented local-lab consent flag as it appears in the container env. */
 const LOCAL_LAB_ENV = 'KOVO_ALLOW_LOCAL_LAB=1'
 /** `node -e` probe run inside the Kovo server container: any HTTP answer counts, redirects are not followed. */
@@ -50,6 +52,18 @@ export const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(
  *   | { kind: 'resolves_elsewhere', alias: string, resolved: string[], expected: string | null }
  *   | { kind: 'unknown', alias: string, detail: string }} ReachDiagnosis
  */
+
+/**
+ * Close a `compose up` override to the engine's machine, in place: no address of the machine on an internal network and no IPv6
+ * there, and no raw sockets for a service that does not drop capabilities in the override already (Kovo's own drop all). A lab an older
+ * Kovo booted recorded an override without them, so a restart passes that one through here too.
+ * @param {{ services?: Record<string, any>, networks?: Record<string, any> }} doc
+ */
+export function closeToHost(doc) {
+  for (const net of Object.values(doc.networks ?? {}))
+    if (net.internal === true) Object.assign(net, { enable_ipv6: false, driver_opts: { ...NO_HOST_IPV4 } })
+  for (const service of Object.values(doc.services ?? {})) service.cap_drop ??= ['NET_RAW']
+}
 
 /**
  * The last {@link LAB_BOOT_LOG_TAIL_LINES} non-empty lines of engine output, ANSI escapes stripped, each redacted.

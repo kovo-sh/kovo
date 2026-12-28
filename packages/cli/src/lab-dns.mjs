@@ -5,7 +5,7 @@
 // route table on Windows), or WSL's DNS-tunnel /24 is skipped for the next /24. The picks are recorded in `<kovoHome>/labs/<project>.net.json`, so a reboot or restart reuses
 // them while they stay free.
 //
-// Every /24 is laid out the same way: the network's gateway at .1, containers Docker places in .0/25, and the gate at
+// Every /24 is laid out the same way: .1 reserved as the network's gateway, which nothing has (`lab-host-wall.mjs`), containers Docker places in .0/25, and the gate at
 // .254, outside that range, so no container started first can take the gate's address.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

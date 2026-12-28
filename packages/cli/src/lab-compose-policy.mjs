@@ -28,6 +28,8 @@ const UNCONFINED_SECURITY_OPTS = Object.freeze([
   'label:disable',
   'systempaths=unconfined',
 ])
+/** The kernel settings that turn IPv6 on or off: on, a container could use the link-local address of the lab's bridge. */
+const TURNS_IPV6 = /^net\.ipv6\.conf\..+\.disable_ipv6$/
 const LOOPBACK_BIND = '127.0.0.1'
 /**
  * Suffixes of the DNS names reserved for private use (RFC 6761 `.test` and `.localhost`, ICANN `.internal`): a dotted
@@ -274,6 +276,16 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         'grants device access',
         'Remove `device_cgroup_rules`.',
         ['device_cgroup_rules'],
+      )
+    }
+    for (const [sysctl, value] of Object.entries(svc.sysctls ?? {})) {
+      if (!TURNS_IPV6.test(sysctl.replaceAll('/', '.')) || String(value) === '1') continue
+      add(
+        name,
+        at('sysctls'),
+        `turns IPv6 on (${sysctl}), which lab networks do not have`,
+        `Remove \`${sysctl}\` from \`sysctls\`.`,
+        [sysctl, 'sysctls'],
       )
     }
     for (const ref of list(svc.volumes_from)) {
