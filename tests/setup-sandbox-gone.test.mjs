@@ -15,10 +15,13 @@ import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const SETUP = 'kovo setup --json'
 const VM_FILES = ['vm/disk.qcow2', 'vm/instance.json', 'vm/provisioned.json']
-const VM_CLIENTS = ['docker', '../cli-plugins/docker-compose', '../cli-plugins/docker-buildx'].map(f =>
-  join('runtime/docker/bin', f),
+const VM_CLIENTS = ['docker', '../cli-plugins/docker-compose', '../cli-plugins/docker-buildx'].map(
+  f => join('runtime/docker/bin', f),
 )
-const ROOTLESS_FILES = ['runtime/docker/install.json', 'runtime/docker/data/volumes/kovo_data/kovo.sqlite']
+const ROOTLESS_FILES = [
+  'runtime/docker/install.json',
+  'runtime/docker/data/volumes/kovo_data/kovo.sqlite',
+]
 
 /** Each engine kind: what setup records, which files are its sandbox, and what it takes for it to be gone. */
 const KINDS = {
@@ -130,8 +133,21 @@ function processes(world) {
 async function finished(t, kind, { flags = ['--skip-model-key'], lab = false } = {}) {
   const spec = KINDS[kind]
   const h = Object.assign(harness(t, spec.platform), { host: {} })
-  const world = { engine: 'up', docker: 'none', distro: 'none', probe: 'works', installs: 0, starts: 0, during: () => {} }
-  if (spec.engine === 'docker' || spec.engine === 'docker-desktop' || spec.engine === 'Docker Desktop') world.docker = 'there'
+  const world = {
+    engine: 'up',
+    docker: 'none',
+    distro: 'none',
+    probe: 'works',
+    installs: 0,
+    starts: 0,
+    during: () => {},
+  }
+  if (
+    spec.engine === 'docker' ||
+    spec.engine === 'docker-desktop' ||
+    spec.engine === 'Docker Desktop'
+  )
+    world.docker = 'there'
   if (spec.engine === 'wsl-kovo') world.distro = 'registered'
   const ready = { ...h.readyRuntime, engine: spec.engine }
   if (spec.engine !== 'wsl-kovo') {
@@ -165,7 +181,8 @@ async function finished(t, kind, { flags = ['--skip-model-key'], lab = false } =
         return { ...ready, engine: world.movedTo ?? spec.engine }
       },
     }),
-    checkHealth: async () => (world.engine === 'up' || world.serves ? { ok: true, status: 200 } : { ok: false, status: 0 }),
+    checkHealth: async () =>
+      world.engine === 'up' || world.serves ? { ok: true, status: 200 } : { ok: false, status: 0 },
   })
   const run = (...args) => h.cli(['setup', '--json', ...args], { runner, ...h.host })
   if (lab) {
@@ -463,7 +480,8 @@ test('a sandbox that disappears before Kovo first started is installed again, wi
   let starts = 0
   h.setup.runtime = () => ({
     ...usual(),
-    ensureRunning: async () => (++starts === 1 ? { kind: 'missing', plan: 'Kovo will install it.' } : h.readyRuntime),
+    ensureRunning: async () =>
+      ++starts === 1 ? { kind: 'missing', plan: 'Kovo will install it.' } : h.readyRuntime,
   })
   const out = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
   assert.equal(out.data.complete, true, out.stdout)
@@ -477,7 +495,8 @@ test('the look for a Docker finds one on PATH and does not take podman for it', 
   h.world.docker = 'none'
   const bin = join(h.home, 'path-dir')
   mkdirSync(bin)
-  const says = version => writeFileSync(join(bin, 'docker'), `#!/bin/sh\necho "${version}"\n`, { mode: 0o755 })
+  const says = version =>
+    writeFileSync(join(bin, 'docker'), `#!/bin/sh\necho "${version}"\n`, { mode: 0o755 })
   const PATH = `${bin}:/usr/bin:/bin`
   let printed = ''
   h.world.shell = async (cmd, args) => {
