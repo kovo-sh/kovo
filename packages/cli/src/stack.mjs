@@ -6,12 +6,13 @@ import { existsSync } from 'node:fs'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
-  compose, composeUpFailure, dockerFailure, nameStack, requireStack, resolveStackConfig, runCompose, runStackDocker,
-  stackDockerSocket, stoppedDistroError,
+  compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, requireStack, resolveStackConfig, runCompose,
+  runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
 } from './stack-engine.mjs'
 import {
   SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
+import { onlyOtherKovo, readEngine } from './stack-owner.mjs'
 import { assertChromiumSandbox, assertDockerPreflights } from './stack-preflight.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
@@ -265,10 +266,31 @@ async function dataVolumeHolders(ctx, config) {
   return rows.filter(([project]) => project !== config.project).map(([, name]) => name)
 }
 
+/** `kovo down` did nothing: the containers under this stack's names are another Kovo's, and this one has none. */
+export class OtherKovoError extends CliError {
+  /** @param {string} other the other Kovo's folder */
+  constructor(other) {
+    super(`Kovo stopped and deleted nothing: the Kovo in this Docker is another one, from ${other}.`, {
+      hint: 'To stop that one, run `kovo down` of that Kovo.',
+    })
+    this.other = other
+  }
+}
+
+/** Refuse a `down` that could only reach another Kovo's things. In Kovo's own sandbox there is no other. */
+async function refuseOtherKovo(ctx, config) {
+  if (isOwnEngine(await stackRuntime(ctx, config))) return
+  const state = await readEngine(args => runStackDocker(ctx, config, args))
+  // Known limit: once the other Kovo has run `kovo down`, no container names it, so the volume it kept looks like this one's.
+  const other = onlyOtherKovo(state, { home: await engineHome(ctx, config), project: config.project })
+  if (other !== null) throw new OtherKovoError(other)
+}
+
 export async function cmdDown(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   requireStack(config)
+  await refuseOtherKovo(ctx, config)
   const args = ['down']
   if (flags.volumes === true) args.push('--volumes')
   const holders = flags.volumes === true ? await dataVolumeHolders(ctx, config) : []
@@ -281,6 +303,12 @@ export async function cmdDown(ctx, flags) {
       `The stack was stopped, but Kovo's data is still in the volume ${dataVolumeName(config.project)}: ${holders.join(', ')} uses it.`,
       { hint: 'Remove your labs with `kovo lab down`, then run `kovo down --volumes` again.' },
     )
+  }
+  if (res.dataLeft) {
+    const volume = dataVolumeName(config.project)
+    throw new CliError(`This Kovo's containers are gone, but the volume ${volume} is still there: Kovo cannot tell that it is only its own.`, {
+      hint: `See what uses it with \`docker ps -a --filter volume=${volume}\`.`,
+    })
   }
   ctx.err(flags.volumes === true
     ? '[kovo] Stack stopped and volumes removed (all scan data deleted).'
