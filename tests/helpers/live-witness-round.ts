@@ -441,7 +441,11 @@ export async function liveRound(
     opts.before ?? personas.map(persona => ({ persona, method: 'GET', path: '/feed', status: 200 }))
   for (const h of before)
     recorded(state, h.persona, h.method, h.path, h.status, [], `fp-${h.persona}`, h.answer)
-  const write: Omit<PriorHop, 'persona'> = opts.write ?? { method: 'POST', path: '/comments', status: 201 }
+  const write: Omit<PriorHop, 'persona'> = opts.write ?? {
+    method: 'POST',
+    path: '/comments',
+    status: 201,
+  }
   const { sweep, visits } = silentSweep(
     credentialOf,
     twin === 'fired' ? 1 : 0,
@@ -520,7 +524,9 @@ export async function liveRound(
   // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
   for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
     const open = () =>
-      openLive(v, probeUrl, `doc-live-${v}`, attestorHelper(calls, 0, probeUrl), lease => taint(lease, mint.nonce))
+      openLive(v, probeUrl, `doc-live-${v}`, attestorHelper(calls, 0, probeUrl), lease =>
+        taint(lease, mint.nonce),
+      )
     await (opts.viewerArm === 'probe' ? inArm('probe', state.exchanges.at(-1)!, open) : open())
   }
   const out = await settleBrowserExecRoundWithRenderSweep(

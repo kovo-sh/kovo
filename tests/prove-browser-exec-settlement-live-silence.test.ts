@@ -104,11 +104,14 @@ describe('the hint of an unsettled clean twin names its cause', () => {
       { kind: 'unreadable', reason: 'test', elapsedMs: 900 },
     ] as const
     for (const hydration of outcomes) {
-      const hint = twinHydrationUnsettledHint({ ...probe, hydration }, {
-        probe,
-        blocker: { kind: 'none' },
-        storedWrite: true,
-      })
+      const hint = twinHydrationUnsettledHint(
+        { ...probe, hydration },
+        {
+          probe,
+          blocker: { kind: 'none' },
+          storedWrite: true,
+        },
+      )
       assert.match(hint, new RegExp(`never settled \\(${hydration.kind} after 900ms\\)`))
       assert.doesNotMatch(hint, /user\.fetch/)
       assert.doesNotMatch(hint, RETIRED)
