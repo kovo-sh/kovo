@@ -316,6 +316,7 @@ describe('loopback proxy virtual upstreams', () => {
       },
       { kind: 'unobserved' },
       { kind: 'read_only' },
+      () => false,
     )
     cleanups.push(() => proxy.close())
     const auth = `Proxy-Authorization: ${proxy.authorizationHeader}\n`
@@ -384,6 +385,7 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
         universe: CANONICAL_LOGIN,
         extraUpstreams: new Map(),
         custody: { kind: 'read_only' },
+        isLabOrigin: () => false,
         wsCookies: { kind: 'unobserved' },
       },
       signal: AbortSignal.timeout(30_000),

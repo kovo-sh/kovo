@@ -35,6 +35,7 @@ import {
 } from '../egress/wire-target.ts'
 import { createWsHandshakeWireObserver } from '../egress/ws-handshake-wire-observer.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
+import { handLabPagesOverHttp } from './cross-site-sent-policy.ts'
 
 /** Chromium trust pin for the HTTPS virtual origin: base64 SHA-256 of the ephemeral CA's SubjectPublicKeyInfo. */
 export interface CrossSiteSpkiPin {
@@ -313,16 +314,22 @@ function targetAdmissionOf(custody: CrossSiteTargetCustody): LoopbackProxyPolicy
 /**
  * The session's proxy: `target` alone (or one lab fork's copy of it, by `targetDial`) plus the host-owned virtual
  * upstreams, each dialed only at its registered loopback port. It passively observes the target's own plaintext
- * WebSocket upgrades (`ws-handshake-wire-observer.ts`). It holds nothing itself: the caller acquires what this resolves
- * to (`acquireUnderSignal` in {@link openCrossSiteOrigin}).
+ * WebSocket upgrades (`ws-handshake-wire-observer.ts`). A page of a plain-HTTP lab origin (`isLabOrigin`) is handed its
+ * policy without `upgrade-insecure-requests`, together with the policy as sent (`cross-site-sent-policy.ts`). It holds
+ * nothing itself: the caller acquires what this resolves to (`acquireUnderSignal` in {@link openCrossSiteOrigin}).
  */
 export function createCrossSiteLoopbackProxy(
   target: URL,
   routes: LoopbackRoutes,
   wsCookies: WsHandshakeCookieCustody,
   custody: CrossSiteTargetCustody,
+  isLabOrigin: (origin: string) => boolean,
 ): Promise<CrossSiteLoopbackProxy> {
-  const policy = { ...exactOriginProxyPolicy(target, targetAdmissionOf(custody)), ...routes }
+  const policy = {
+    ...exactOriginProxyPolicy(target, targetAdmissionOf(custody)),
+    ...routes,
+    transformResponseHeaders: handLabPagesOverHttp(isLabOrigin),
+  }
   if (wsCookies.kind === 'unobserved') {
     return defaultEgressBoundary
       .createLoopbackProxy(policy)
@@ -353,6 +360,8 @@ export interface CrossSiteOriginOptions {
   readonly wsCookies: WsHandshakeCookieCustody
   /** Who judges the session's hops to the target before they leave the proxy. */
   readonly custody: CrossSiteTargetCustody
+  /** The approved lab origins (`isGrantedLabOrigin`), whose pages must load over plain HTTP. */
+  readonly isLabOrigin: (origin: string) => boolean
 }
 
 /**
@@ -408,7 +417,14 @@ export async function openCrossSiteOrigin(
     const routes = browserRoutesIn(opts.universe, upstreams)
     // Handed to the returned origin's `close()`; an abort mid-open disposes the late proxy (the server closes below).
     proxy = await acquireUnderSignal(signal, {
-      acquire: () => createCrossSiteLoopbackProxy(target, routes, opts.wsCookies, opts.custody),
+      acquire: () =>
+        createCrossSiteLoopbackProxy(
+          target,
+          routes,
+          opts.wsCookies,
+          opts.custody,
+          opts.isLabOrigin,
+        ),
       adopt: () => undefined,
       dispose: opened => opened.close(),
     })

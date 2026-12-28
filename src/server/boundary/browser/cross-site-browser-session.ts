@@ -22,6 +22,8 @@
  */
 import { randomBytes } from 'node:crypto'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import { grantAllowsLocalLab } from '../../core/config/index.ts'
+import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { Grant, RequestBroker } from '../transport/broker.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
@@ -175,6 +177,7 @@ export async function openCrossSiteLiveOrigin(
             extraUpstreams: req.upstreams,
             wsCookies: { kind: 'sealed', hmac: v => crossSiteCookieHmac(sessionKey, v) },
             custody: req.custody,
+            isLabOrigin: isGrantedLabOrigin({ allowLocalLab: grantAllowsLocalLab(grant), grant }),
           },
           req.signal,
         ),
