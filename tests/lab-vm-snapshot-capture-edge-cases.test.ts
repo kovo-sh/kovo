@@ -44,6 +44,7 @@ import {
 } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import type { ClonePeerTarget } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import { guestImageOf, stageImagesIntoGuest } from '../src/server/runtime/lab/vm/vm-image-stage.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { NO_RUN_RELAYS } from './helpers/vm-host-artifacts.ts'
@@ -294,10 +295,7 @@ describe('a live peer the sensors descriptor attests', () => {
     const server = await listenDisposableStream(scope, serve, { allowHalfOpen: true })
     assert.ok(server.kind === 'tcp')
     const at = (port: number): ClonePeerTarget => ({ name: 'app-1-idp', ip: '127.0.0.1', port })
-    const gone = await listenDisposableStream(scope, () => {}, {})
-    assert.ok(gone.kind === 'tcp')
-    await gone.close()
-    const relays = await relaysTo(t, [at(server.port), at(gone.port)])
+    const relays = await relaysTo(t, [at(server.port), at(await claimPort(t))])
     const [row, dead] = relays.guestForwards
     assert.ok(row && dead)
     assert.deepEqual(

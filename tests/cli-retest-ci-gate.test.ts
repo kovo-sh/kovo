@@ -20,6 +20,7 @@ import {
   type PersistedProveArtifact,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -79,16 +80,6 @@ async function notesTarget(t: TestContext, mode: Mode): Promise<string> {
   t.after(() => new Promise<void>(done => (srv.closeAllConnections(), srv.close(() => done()))))
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
-  return `http://127.0.0.1:${addr.port}`
-}
-
-/** A 127.0.0.1 port with nothing listening (bound, then released). */
-async function closedPortOrigin(): Promise<string> {
-  const srv = createServer()
-  await new Promise<void>(done => srv.listen(0, '127.0.0.1', done))
-  const addr = srv.address()
-  assert.ok(addr && typeof addr !== 'string')
-  await new Promise<void>(done => srv.close(() => done()))
   return `http://127.0.0.1:${addr.port}`
 }
 
@@ -207,7 +198,7 @@ test('unauthenticated target: the refused setup is glue, never a fix -> exit 2',
 })
 
 test('unreachable target: a transport failure fails closed -> exit 2', async t => {
-  const run = await runRetest(t, await closedPortOrigin())
+  const run = await runRetest(t, `http://127.0.0.1:${await claimPort(t)}`)
   assert.equal(run.code, 2, run.stderr)
   assert.equal(run.summary.status, 'inconclusive', JSON.stringify(run.summary))
   assert.equal(run.summary.exchangeCount, 0, JSON.stringify(run.summary))

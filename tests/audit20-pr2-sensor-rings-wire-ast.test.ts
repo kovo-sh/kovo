@@ -25,6 +25,7 @@ import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
@@ -164,12 +165,6 @@ async function untilTrue(read: () => boolean): Promise<void> {
   while (!read()) await new Promise(r => setTimeout(r, 10))
 }
 
-async function freePort(t: TestContext): Promise<number> {
-  const probe = await listenDisposableStream(fromTest(t), s => s.destroy(), { port: 0 })
-  await probe.close()
-  return probe.kind === 'tcp' ? probe.port : assert.fail('expected a TCP listener')
-}
-
 test('a tapped lab run records live db_wire_ast facts on the process host order clock', async t => {
   const sensorDir = mkdtempSync(join(tmpdir(), 'kovo-a20-'))
   t.after(() => rmSync(sensorDir, { recursive: true, force: true }))
@@ -182,7 +177,7 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
     { port: 0 },
   )
   const upstreamPort = upstream.kind === 'tcp' ? upstream.port : assert.fail('expected TCP')
-  const tapPort = await freePort(t)
+  const tapPort = await claimPort(t)
   const docker: DockerRunner = async args => {
     const script = args.indexOf(LAB_DB_TAP_SCRIPT)
     if (args[0] === 'run' && script >= 0) {

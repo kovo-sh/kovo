@@ -34,7 +34,8 @@ import { listenDisposableStream } from '../src/server/runtime/disposable-handles
 import { LAB_EXT_STATE_FILE, leaseLabExtServices } from '../src/server/runtime/lab/lab-ext-lease.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { Store } from '../src/server/store.ts'
-import { fromTest, listenDisposable, spawnDisposable } from './helpers/disposable.ts'
+import { claimPort } from './helpers/claimed-port.ts'
+import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { KOVO_DATA_VOLUME, KOVO_IMAGE, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import {
   dataVolumeEngine,
@@ -741,9 +742,7 @@ describe('benchmark seeding starts the same container', () => {
       { socketPath: join(dir, 'oidc.sock') },
     )
     // A free port: the front takes its ports from its settings and reports none.
-    const probe = await listenDisposable(t, (_req, res) => void res.end())
-    await probe.close()
-    const { port } = probe
+    const port = await claimPort(t)
     const pipes = [{ socket: 'oidc.sock', port }]
     const { child } = spawnDisposable(t, process.execPath, program, {
       env: { KOVO_LAB_EXT_FRONT: JSON.stringify({ ...config, dir, pipes, bind: '127.0.0.1' }) },

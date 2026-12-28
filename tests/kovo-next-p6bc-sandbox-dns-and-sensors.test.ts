@@ -34,6 +34,7 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DisposableStreamListener } from '../src/server/runtime/disposable-handles.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -506,12 +507,6 @@ async function waitForPort(port: number): Promise<void> {
   }
 }
 
-async function freePort(t: Pick<TestContext, 'after'>): Promise<number> {
-  const probe = await listenDisposableStream(fromTest(t), socket => socket.destroy(), { port: 0 })
-  await probe.close()
-  return probe.kind === 'tcp' ? probe.port : assert.fail('expected a TCP listener')
-}
-
 async function until<T>(read: () => T[], predicate: (items: T[]) => boolean): Promise<T[]> {
   for (;;) {
     const items = read()
@@ -548,7 +543,7 @@ async function withTap(
   done: (witnesses: DbWireWitness[]) => boolean,
 ): Promise<{ witnesses: DbWireWitness[]; engine: FakeEngine }> {
   const sensorDir = mkdtempSync(join(scratch, 's-'))
-  const listenPort = await freePort(t)
+  const listenPort = await claimPort(t)
   const upstreamPort =
     upstream.kind === 'tcp' ? upstream.port : assert.fail('expected a TCP upstream')
   const engine = fakeEngine({ t, peerLabels, sensorDir, teeRoute: { listenPort, upstreamPort } })
