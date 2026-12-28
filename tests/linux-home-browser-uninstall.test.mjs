@@ -1,9 +1,7 @@
-// Three Linux bugs that stopped a user: a home behind a symlink (Fedora Silverblue's `/home`) kept every container from
-// starting, `kovo setup` waited until the browser it opened was closed, and an uninstall cut off its own data removal and
-// then deleted what the retry needs. Homes are temp dirs and openers are real child processes; Docker, systemd and
-// rootlesskit are fakes.
+// Two Linux bugs that stopped a user: a home behind a symlink (Fedora Silverblue's `/home`) kept every container from
+// starting, and an uninstall cut off its own data removal and then deleted what the retry needs. Homes are temp dirs;
+// Docker, systemd and rootlesskit are fakes.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -26,16 +24,13 @@ const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const load = file => import(pathToFileURL(join(SRC, file)).href)
 const linux = await load('runtime/linux.mjs')
 const { startEngine } = await load('runtime/linux-engine.mjs')
-const { openBrowser } = await load('setup-host.mjs')
-const { createContext, defaultRunner } = await load('util.mjs')
+const { defaultRunner } = await load('util.mjs')
 const { runCli } = await load('cli.mjs')
 const { initialSetupState, saveSetupState } = await load('setup-state.mjs')
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
 const IDENT = { user: 'ana', uid: '1000' }
-/** Far longer than any test here waits; a leftover ends by itself. */
-const BROWSER_LIFE_S = 60
 
 function tempDir(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-home-browser-')))
@@ -200,88 +195,6 @@ test('an engine that runs containers is never stopped for its path', async t => 
   assert.equal((await linux.ensureRunning(ctx)).kind, 'ready')
   assert.equal(host.running, true)
   assert.ok(!host.calls.some(call => call.includes('--user stop')))
-})
-
-/** A PATH whose `xdg-open` and `open` run `body`; `browser()` is the pid `body` wrote to `$PID_FILE`. */
-function opener(t, body) {
-  const bin = tempDir(t)
-  const pidFile = join(bin, 'pid')
-  for (const name of ['xdg-open', 'open']) script(join(bin, name), body)
-  t.after(() => {
-    if (!existsSync(pidFile)) return
-    try {
-      process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL')
-    } catch (error) {
-      if (error.code !== 'ESRCH') throw error
-    }
-  })
-  return {
-    env: { PATH: `${bin}:/usr/bin:/bin`, PID_FILE: pidFile },
-    browser: () => Number(readFileSync(pidFile, 'utf8')),
-  }
-}
-
-const LEAVES_A_BROWSER = `sleep ${BROWSER_LIFE_S} &\necho $! > "$PID_FILE"`
-const BECOMES_THE_BROWSER = `echo $$ > "$PID_FILE"\nexec sleep ${BROWSER_LIFE_S}`
-const URL_TO_OPEN = 'https://openrouter.ai/auth'
-
-test('the opener returns while the browser it started still runs, and the browser goes on', async t => {
-  for (const [platform, body] of [
-    ['linux', LEAVES_A_BROWSER],
-    ['linux', BECOMES_THE_BROWSER],
-    ['darwin', LEAVES_A_BROWSER],
-  ]) {
-    const { env, browser } = opener(t, body)
-    // Resolves only because nothing waits for the browser: it outlives the test's own timeout.
-    await openBrowser(createContext({ env, platform }), URL_TO_OPEN)
-    assert.equal(process.kill(browser(), 0), true, `${platform}: the browser still runs`)
-  }
-})
-
-test(
-  "an agent that reads setup's output to its end gets it while the browser still runs",
-  { timeout: 30_000 },
-  async t => {
-    const { env, browser } = opener(t, BECOMES_THE_BROWSER)
-    const setup = `
-    const { openBrowser } = await import(${JSON.stringify(pathToFileURL(join(SRC, 'setup-host.mjs')).href)})
-    const { createContext } = await import(${JSON.stringify(pathToFileURL(join(SRC, 'util.mjs')).href)})
-    await openBrowser(createContext({ platform: 'linux' }), ${JSON.stringify(URL_TO_OPEN)})
-    console.log('the link')`
-    // Like an agent, spawnSync returns once every holder of the output pipes has closed them.
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', setup], {
-      env,
-      encoding: 'utf8',
-      timeout: 30_000,
-    })
-    assert.equal(run.status, 0, `${run.error}\n${run.stderr}`)
-    assert.equal(run.stdout, 'the link\n')
-    assert.equal(process.kill(browser(), 0), true)
-  },
-)
-
-test('an opener that is missing or fails at once is noticed', async t => {
-  const failing = opener(t, 'exit 3')
-  await assert.rejects(
-    openBrowser(createContext({ env: failing.env, platform: 'linux' }), URL_TO_OPEN),
-    /Could not open/,
-  )
-  const empty = createContext({ env: { PATH: tempDir(t) }, platform: 'linux' })
-  await assert.rejects(openBrowser(empty, URL_TO_OPEN), /Could not open/)
-})
-
-test('the Windows opener gets no pipe either, and its link stays off the command line', async () => {
-  const calls = []
-  const runner = async (cmd, args, options) => {
-    calls.push({ line: [cmd, ...args].join(' '), options })
-    return calls.length === 1 ? ok() : failed()
-  }
-  const ctx = createContext({ env: {}, platform: 'win32', runner })
-  await openBrowser(ctx, URL_TO_OPEN)
-  assert.ok(calls[0].options.handOffMs > 0)
-  assert.equal(calls[0].options.env.KOVO_OPEN_URL, URL_TO_OPEN)
-  assert.ok(!calls[0].line.includes(URL_TO_OPEN))
-  await assert.rejects(openBrowser(ctx, URL_TO_OPEN), /Windows could not open/)
 })
 
 test('a data removal that takes an hour is not cut off, and says that it is working', async t => {

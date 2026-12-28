@@ -28,6 +28,7 @@ import {
   kernelJudgmentOf,
   type HostGapRound,
 } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import { DIRECT_TEXT_WORK } from '../src/server/verify/replay/kis-text-work.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { CANARY_ABSENT, ORIGIN, ownerSighted } from './helpers/wire-veto-intake.ts'
@@ -200,6 +201,7 @@ test('persistV11Kis returns its result and names the lost probe', () => {
       readKisExchange: () => null,
     },
     runId: 'run',
+    texts: DIRECT_TEXT_WORK,
     onResult: (r: V11KisPersistResult) => void reported.push(r),
   }
   const ctx = { kisSink, personas: new Map() }

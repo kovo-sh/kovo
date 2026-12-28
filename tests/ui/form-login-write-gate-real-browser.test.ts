@@ -172,7 +172,14 @@ describe('what a page does before its sign-in leaves is nobody’s', () => {
   })
 
   test('UI-PRE-NAV: a form the page itself submits before the press does not end the step', async t => {
-    // The button is covered until the page has changed its language by a navigation of its own.
+    // The button is covered until the page has changed its language by a navigation of its own. It does so once Kovo's step
+    // is under way: a write before that is no step's, and is refused.
+    const stepStarted = Promise.withResolvers<void>()
+    const info = console.info.bind(console)
+    t.mock.method(console, 'info', (line: string) => {
+      info(line)
+      if (line.includes('"auth.sign_in_submit"')) stepStarted.resolve()
+    })
     const script = `<div id="cover" hidden style="position:fixed;inset:0;background:#fff"></div>
       <form id="locale" method="post" action="/locale"><input type="hidden" name="to" value="de"></form><script>
       const inputs = [...document.querySelectorAll('#login input')]
@@ -180,14 +187,15 @@ describe('what a page does before its sign-in leaves is nobody’s', () => {
       if (kept) inputs.forEach((input, i) => { input.value = kept[i] })
       else inputs[1].addEventListener('input', () => {
         document.getElementById('cover').hidden = false
-        setTimeout(() => {
+        fetch('/step-started').then(() => {
           sessionStorage.setItem('kept', JSON.stringify(inputs.map(input => input.value)))
           document.getElementById('locale').submit()
-        }, 600)
+        })
       })
     </script>`
     const app = await signInFlowApp(t, {
       'GET /login': { body: FORM + script },
+      'GET /step-started': async () => (await stepStarted.promise, {}),
       'POST /locale': {
         status: 302,
         headers: { location: '/login', 'set-cookie': 'lang=de; Path=/' },
@@ -407,18 +415,23 @@ describe('a write let go before the sign-in never leaves with its session', () =
     ['gone with its popup', 'popup.close()'],
   ] as const)
     test(`a popup's write that is ${name} holds no sign-in up`, async t => {
-      const run = `const popup = window.open('/popup')
-        await new Promise(done => setTimeout(done, 600))
+      const arrived = Promise.withResolvers<void>()
+      const run = `const opened = new Promise(done => addEventListener('popup-opened', done, { once: true }))
+        const popup = window.open('/popup')
+        await opened
         const stop = new popup.AbortController()
         popup.fetch('/api/hang', { method: 'POST', body: 'x', signal: stop.signal }).catch(() => {})
-        await new Promise(done => setTimeout(done, 200))
+        await fetch('/hang-arrived')
         ${end}
         form.submit()`
       const app = await signInFlowApp(
         t,
         page(run, {
-          'GET /popup': { body: '<p>popup</p>' },
-          'POST /api/hang': { afterMs: 9_000 },
+          'GET /popup': {
+            body: `<p>popup</p><script>opener.dispatchEvent(new Event('popup-opened'))</script>`,
+          },
+          'POST /api/hang': () => (arrived.resolve(), { afterMs: 9_000 }),
+          'GET /hang-arrived': async () => (await arrived.promise, {}),
         }),
       )
       assert.match(await session(app.origin), SIGNED_IN)

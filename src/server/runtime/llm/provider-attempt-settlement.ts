@@ -65,6 +65,7 @@ export function recordAttemptFailure(
   waitMs: number | null,
 ): void {
   if (!emitTelemetry) return
+  const maxEventLoopDelayMs = attempt.loopDelay.maxMs()
   const event = {
     profileId: candidate.id,
     providerName: candidate.name,
@@ -72,6 +73,8 @@ export function recordAttemptFailure(
     costUsd: 0,
     http429: typed?.status === 429,
     retryWaitMs: waitMs ?? 0,
+    ...(typed?.errorCauseCode === undefined ? {} : { errorCauseCode: typed.errorCauseCode }),
+    ...(maxEventLoopDelayMs === null ? {} : { maxEventLoopDelayMs }),
   }
   if (continues) {
     emitTelemetry({

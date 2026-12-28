@@ -34,12 +34,18 @@ export function columnsOf(db: DatabaseSync, table: string): ReadonlySet<string> 
   return new Set(rows.map(({ name }) => String(name)))
 }
 
-/** Whether the database has everything the pages cannot do without. */
-export const isCurrentFormat = (db: DatabaseSync): boolean =>
-  Object.entries(CORE_COLUMNS).every(([table, needed]) => {
+/** Whether the database has all of these columns, given by table. */
+export const hasColumns = (
+  db: DatabaseSync,
+  needed: Readonly<Record<string, readonly string[]>>,
+): boolean =>
+  Object.entries(needed).every(([table, names]) => {
     const columns = columnsOf(db, table)
-    return needed.every(column => columns.has(column))
+    return names.every(name => columns.has(name))
   })
+
+/** Whether the database has everything the pages cannot do without. */
+export const isCurrentFormat = (db: DatabaseSync): boolean => hasColumns(db, CORE_COLUMNS)
 
 export interface FoundRun {
   readonly row: RunRow

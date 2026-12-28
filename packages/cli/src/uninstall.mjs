@@ -41,11 +41,12 @@ const POSIX_RC_FILES = Object.freeze([
 /**
  * @typedef {{ command: string, why: string }} Fix
  * @typedef {{ kind: 'done', detail: string } | { kind: 'skipped', reason: string } | { kind: 'failed', detail: string }
- *   | { kind: 'left_behind', detail: string, fixes: Fix[] } | { kind: 'needs_root', detail: string, command: string }} StepResult
+ *   | { kind: 'left_behind', detail: string, fixes: Fix[] } | { kind: 'needs_root', detail: string, command: string,
+ *     adminLine: import('./runtime/linux.mjs').AdminLine }} StepResult
  *   `left_behind`: a failed step that knows by name what is still there; each fix removes one of them.
  *   `needs_root`: the step did what it could without root; `command` (e.g. `sudo sh ~/.kovo-uninstall-root.sh`,
  *   from the runtime's one root-command helper)
- *   removes the root-owned rest. Kovo never runs sudo itself.
+ *   removes the root-owned rest, and `adminLine` says who runs it. Kovo never runs sudo itself.
  *
  * @typedef {{
  *   name: string,
@@ -86,7 +87,8 @@ const POSIX_RC_FILES = Object.freeze([
  * @typedef {{ step: string, result: StepResult }} StepRecord
  *
  * @typedef {{ kind: 'uninstalled', purged: boolean, steps: StepRecord[] }
- *   | { kind: 'needs_root', purged: boolean, steps: StepRecord[], remediation: Fix[] }
+ *   | { kind: 'needs_root', purged: boolean, steps: StepRecord[], remediation: Fix[],
+ *     adminLine: import('./runtime/linux.mjs').AdminLine }
  *   | { kind: 'partial', purged: boolean, steps: StepRecord[], failed: StepRecord[], remediation: Fix[] }
  *   | { kind: 'blocked', reason: string, steps: StepRecord[], remediation: Fix[] }} UninstallResult
  *   `blocked`: nothing was removed because the stack could not be stopped (removing the runtime first would strand
@@ -165,6 +167,8 @@ export async function uninstall(ctx, { purge }) {
       purged: purge,
       steps,
       remediation: rootSteps.map(r => ({ command: r.command, why: r.detail })),
+      // Only the Linux runtime leaves files of root, all in one script.
+      adminLine: rootSteps[0].adminLine,
     }
   }
   if (failed.length === 0) return { kind: 'uninstalled', purged: purge, steps }
@@ -537,8 +541,9 @@ export async function uninstallLocal(ctx, home, purge) {
         {
           name: ctx.platform,
           run: async () => {
+            const onRuntimeNotice = event => event.kind === 'progress' && progress.start(event.label)
             if (preserveRuntime) {
-              const stopped = await retireSandbox(ctx)
+              const stopped = await retireSandbox({ ...ctx, onRuntimeNotice })
               if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(stopped.reason) }
               if ('packages' in stopped) keptPackages = stopped.packages
               keptSandboxes = ownSandboxes(ctx)
@@ -547,7 +552,6 @@ export async function uninstallLocal(ctx, home, purge) {
             }
             if (docker.needsRuntime())
               return { kind: 'skipped', reason: 'Kept until the rest is gone: the next try needs it to reach your Docker.' }
-            const onRuntimeNotice = event => event.kind === 'progress' && progress.start(event.label)
             const result = await runtimeFor({ ...ctx, onRuntimeNotice }, false).cleanup({ purge })
             if (result.kind === 'blocked') return { kind: 'failed', detail: redactText(result.reason) }
             // The stack, its labs and its images went with Kovo's own engine: a retry must not look for an engine to stop them.
@@ -560,12 +564,13 @@ export async function uninstallLocal(ctx, home, purge) {
             if ('kvmGroup' in result) kvmGroup = result.kvmGroup
             if ('wsl' in result) wsl = result.wsl
             if ('rootFollowUp' in result && result.rootFollowUp.kind === 'needs_root') {
-              const { leftovers, command, how } = result.rootFollowUp
+              const { leftovers, command, how, note, adminLine } = result.rootFollowUp
               return {
                 kind: 'needs_root',
                 detail: 'These system files were added by the one-time root script of Kovo setup, and only an administrator can ' +
-                  `remove them: ${leftovers.join(', ')}. Run the command ${how}.${removed && ` Kovo already removed: ${removed}.`}`,
+                  `remove them: ${leftovers.join(', ')}. Run the command ${how}.${note}${removed && ` Kovo already removed: ${removed}.`}`,
                 command,
+                adminLine,
               }
             }
             return { kind: 'done', detail: removed || 'No Kovo runtime files to remove.' }

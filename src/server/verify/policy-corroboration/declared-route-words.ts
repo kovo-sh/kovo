@@ -8,7 +8,7 @@ import type {
   RuntimeTemplateProvenance,
   RuntimeWireTemplate,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { routeOf } from '../../core/url/lead-operation-key.ts'
+import { routeReaderOf } from '../../core/url/lead-operation-key.ts'
 import { erasedRoute } from '../../core/url/route-shape.ts'
 import { opaqueRun } from '../../kernel/support/tenancy-foreign-fork.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
@@ -53,13 +53,17 @@ function writtenByApp({ provenance }: HeldRoute): boolean {
 
 /** Reads the routes the app wrote ({@link writtenByApp}) alone. */
 export function declaredRouteReaderOf(routes: readonly HeldRoute[]): DeclaredRouteReader {
-  const declared = Map.groupBy(routes.filter(writtenByApp), r => operationKeyOf(r.origin, r.method))
+  const byOperation = Map.groupBy(routes.filter(writtenByApp), r =>
+    operationKeyOf(r.origin, r.method),
+  )
+  const declared = new Map(
+    [...byOperation].map(([key, held]) => [key, routeReaderOf(held.map(r => r.pathTemplate))]),
+  )
   return request => {
-    const held = declared.get(operationKeyOf(request.origin, request.method))
-    const url = held === undefined ? null : reachedUrlOf(request.path)
-    if (held === undefined || url === null) return null
-    const templates = held.map(r => r.pathTemplate)
-    const route = routeOf(templates, url.pathname, decodedRequestOf(request).opId)
+    const routeOf = declared.get(operationKeyOf(request.origin, request.method))
+    const url = routeOf === undefined ? null : reachedUrlOf(request.path)
+    if (routeOf === undefined || url === null) return null
+    const route = routeOf(url.pathname, decodedRequestOf(request).opId)
     return route.kind === 'unique' ? route.template : null
   }
 }

@@ -27,7 +27,8 @@ import {
   kisCapturedArmIdentityOf,
 } from './kis-arm-identity.ts'
 import { credKey } from '../../kernel/support/request-credentials.ts'
-import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
+import { sanitizeKernelInputSnapshotWith, sanitizeKisArmsWith } from './kis-sanitize.ts'
+import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 import {
   decodeCustodyPlane,
   encodeCustodyPlane,
@@ -53,6 +54,7 @@ import {
   type KisTenantHierarchy,
 } from './kis-tenant-hierarchy-codec.ts'
 import {
+  capsuleFactById,
   capsuleFactViewOf,
   capsuleRunWideClaimOf,
   headerContractRemintable,
@@ -728,9 +730,22 @@ const kernelMaskedCredential = (v: string): boolean =>
   credKey({ requestHeaders: { authorization: v } } as unknown as Parameters<typeof credKey>[0]) ===
   ''
 /** Secret-free, equality-preserving copy of a capsule (`kis-sanitize.ts`, bound to that masked predicate). Idempotent. */
-export function sanitizeKernelInputSnapshot(s: KernelInputSnapshotV1): KernelInputSnapshotV1 {
-  return sanitizeKernelInputSnapshotWith(kernelMaskedCredential, s)
+export function sanitizeKernelInputSnapshot(
+  s: KernelInputSnapshotV1,
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+): KernelInputSnapshotV1 {
+  return sanitizeKernelInputSnapshotWith(kernelMaskedCredential, s, texts)
 }
+/** The decisive probe's fact as the sanitized capsule carries it, no other exchange redacted; `null`: none recorded. */
+export const sanitizedProbeFactOf = (
+  s: KernelInputSnapshotV1,
+  texts: KisTextWork,
+): KisFact | null =>
+  s.claims.probe === null
+    ? null
+    : capsuleFactById(s, kisArmIdentitySchemaOf(s), s.claims.probe, isWanted =>
+        sanitizeKisArmsWith(kernelMaskedCredential, s, texts, isWanted),
+      )
 
 /**
  * Sanitize + persist one capsule. An over-cap capsule is refused whole with a structured `snapshot_over_cap` reason:
@@ -741,8 +756,9 @@ export function saveKernelInputSnapshot(
   store: KisStoreLike,
   snapshot: KernelInputSnapshotV1,
   at: { readonly runId: string },
+  texts: KisTextWork = DIRECT_TEXT_WORK,
 ): SaveKernelInputSnapshotResult {
-  const clean = sanitizeKernelInputSnapshot(snapshot)
+  const clean = sanitizeKernelInputSnapshot(snapshot, texts)
   // c111 W0-B: every capsule persists as `kis-cas/v3` (large bodies once per run in `kis_exchanges`), so the per-capsule
   // ceiling bounds the persisted post-CAS `snapshot_json` bytes; the run store admits the capsule's full persisted bytes
   // (JSON + bodies new to the run) against the run's storage ceiling BEFORE writing (`KisRunStorageRefusal`).

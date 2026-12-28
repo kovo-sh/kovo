@@ -292,7 +292,7 @@ test('a new install beside a project of the user named kovo takes another name, 
     assertUntouched(engine, theirs)
   }
   assert.equal(
-    JSON.parse((await pc.kovo('status --json --url http://127.0.0.1:1')).stdout).project,
+    JSON.parse((await pc.kovo('status --json --url http://127.0.0.1:1')).stdout).data.project,
     'kovo-2',
   )
   assert.match((await pc.kovo('status --url http://127.0.0.1:1')).stdout, /^Project {3}: kovo-2$/m)

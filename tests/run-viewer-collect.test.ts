@@ -338,7 +338,13 @@ test('a damaged run database is listed when the run is named', t => {
 })
 
 test('a run in an older format is refused as such and never listed', t => {
-  for (const sql of ['ALTER TABLE assignments DROP COLUMN session_id', 'DROP TABLE personas']) {
+  for (const sql of [
+    'ALTER TABLE assignments DROP COLUMN session_id',
+    'DROP TABLE personas',
+    // Without either, the run's logins are not all known, so its text could not be cleaned of them.
+    'DROP TABLE run_persona_keyring',
+    'ALTER TABLE personas DROP COLUMN login_config',
+  ]) {
     const f = fixture(t)
     const db = new DatabaseSync(join(f.data, 'kovo.sqlite'))
     db.exec('PRAGMA foreign_keys = OFF')
@@ -349,6 +355,60 @@ test('a run in an older format is refused as such and never listed', t => {
     assert.equal(result.reason, 'older format')
     assertNoneCopied(f)
     assert.deepEqual(readManifest(f.dest).runs, {})
+  }
+})
+
+/** Runs `sql` on the run's database, as if a Kovo from before (or after) some change had made it. */
+function editRun(dataDir: string, sql: string): void {
+  const db = new DatabaseSync(join(dataDir, 'kovo.sqlite'))
+  db.exec('PRAGMA foreign_keys = OFF')
+  db.exec(sql)
+  db.close()
+}
+
+/** What an older Kovo did not have yet and neither the collector nor the viewer needs. */
+const UNRELATED = [
+  'ALTER TABLE model_profiles DROP COLUMN provider_routing',
+  'ALTER TABLE personas DROP COLUMN sign_in_check',
+  'ALTER TABLE runs DROP COLUMN allow_web_search',
+  'DROP TABLE kis_exchanges',
+]
+
+test('a run without a table or column nothing here reads is no older format: it is copied clean', t => {
+  for (const sql of [...UNRELATED, UNRELATED.join(';')]) {
+    const f = fixture(t)
+    editRun(f.data, sql)
+    assert.equal(collectRun(f.request).status, 'collected', sql)
+    const copy = join(f.dest, 'runs', f.runId)
+    for (const name of filesUnder(copy))
+      if (lstatSync(join(copy, name)).isFile())
+        assert.ok(!readFileSync(join(copy, name)).includes(LOGIN), `${sql}: ${name}`)
+    assert.equal(readManifest(f.dest).runs[f.runId]?.status, 'collected')
+  }
+})
+
+test('a sweep collects a run without such a column, and later adds the report above it', t => {
+  for (const sql of UNRELATED) {
+    const f = deepRun(t)
+    editRun(join(f.request.source, 'data'), sql)
+    const { dest, workRoot } = f.request
+    const checkReserve = () => ({
+      ...{ diskReserveReached: false, freeBytes: 1, minFreeBytes: 0, checkedAt: '' },
+    })
+    const roots = [join(f.app, '..')]
+    const sweep = () =>
+      [...sweepRoots({ roots, dest, from: 'worker-1', workRoot, checkReserve })].map(
+        ({ status }) => status,
+      )
+    assert.deepEqual(sweep(), ['collected'], sql)
+    assert.equal(existsSync(f.copied), false)
+    f.report(f.runId)
+    assert.deepEqual(sweep(), ['already_collected'], sql)
+    const text = readFileSync(f.copied, 'utf8')
+    assert.equal(JSON.parse(text).orgBench.apps[0].runId, f.runId)
+    assert.ok(!text.includes(LOGIN))
+    const entry = readManifest(dest).runs[f.runId]
+    assert.ok(entry?.status === 'collected' && entry.hasReport)
   }
 })
 

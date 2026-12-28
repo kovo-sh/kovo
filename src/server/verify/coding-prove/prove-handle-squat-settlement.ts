@@ -20,7 +20,10 @@ import type { ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { bindMutationCanary, bindOwnerCanary } from './support/owner-canary-binding.ts'
-import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
+import {
+  hostMintLedgerOf,
+  type PersonaCustodyMap,
+} from './support/prove-exchange-custody-leaves.ts'
 import { probeBodyRootOf } from './prove-secondary-fk-settlement.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
@@ -46,6 +49,8 @@ type WitnessRole = (typeof WITNESS_ROLES)[HandleSquatWitness][number]
 export interface HandleSquatSettlementDeps {
   /** The run's declared persona ids (`kovo.users` keys): a role slot's persona-collision set. */
   readonly declaredPersonaIds: readonly string[]
+  /** The run's configured personas: their planted seeds join the kernel's mint ledger. */
+  readonly personas: PersonaCustodyMap
   /** Kernel view of a round exchange carrying the host's C53 fact-log stamps. */
   readonly toKernel: (ex: RecordedRoundExchange) => TenancyCanaryExchange
   /** Host anonymous control `D` on the hit's own operation, dispatched after the hit unless the script sent one. */
@@ -194,7 +199,7 @@ export async function settleHandleSquat(
   const common = {
     handle,
     victimCanary,
-    hostMintLedger: hostMintLedgerOf(state.canaries, null),
+    hostMintLedger: hostMintLedgerOf(state.canaries, null, deps.personas),
     probeExchange: kOf('probe'),
     controlExchange: control ? k.get(control)! : null,
     transcript: [...k.values()],

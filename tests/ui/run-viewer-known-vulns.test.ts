@@ -42,7 +42,8 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
   run.lead('l1', 'GET /api/loans/:id')
   const skipped = { kind: 'skipped', reason: 'own_object_disclosed', detail: null }
   run.review(plan(planned('l1', 'GET /api/loans/:id', skipped)))
-  run.report(scoredBy(run.runId, ['user'], ['loan']))
+  const belowFloorLow = { expected: 1, matched: 0, expectedIds: ['minor'], hitIds: [] }
+  run.report(scoredBy(run.runId, ['user'], ['loan'], { belowFloorLow }))
   const solution = {
     solutionText: 'Check the owner.',
     solutionMatch: 'unique_route',
@@ -52,6 +53,7 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
   const cases = [
     { ...LOAN, ...solution, ...codes },
     flaw('user', 'GET', '/api/users/{id}', { parameter: 'user_ref' }),
+    flaw('minor', 'GET', '/api/minor', { vulnClass: 'Intra-Tenant RBAC/BFLA', severity: 'low' }),
   ]
   const keysDir = keysDirWith(t, answerKey(cases, { keyDate: '2026-12-24', keyCommit: 'key-2' }))
   const viewer = new RunViewer({
@@ -107,7 +109,9 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
   assert.deepEqual(asked, [])
 
   await tab.click()
-  await page.getByText('Known vulnerabilities (2) · 1 found · 1 missed').waitFor()
+  await page
+    .getByText('Known vulnerabilities (3) · 1 found · 1 missed · 1 not counted (low severity)')
+    .waitFor()
   await page.getByText('Answer key from 2026-12-24, newer than this run').waitFor()
   const row = page.getByRole('button', { name: /Flaw loan/ })
   await row.getByText('1 request · 1 proof · rejected 1 time', { exact: true }).waitFor()
@@ -122,6 +126,13 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
   const labelled = page.getByText("Changes another customer's data")
   assert.equal(await labelled.locator('small').innerText(), 'cross_tenant_write')
   await page.getByText('made_up_check', { exact: true }).waitFor()
+  for (const line of [
+    "Proof rejected: Reaches another user's data by its ID (bola)",
+    "Lead: Reaches another user's data by its ID (idor)",
+  ])
+    await page.getByText(line, { exact: true }).waitFor()
+  const minor = page.getByRole('button', { name: /Flaw minor/ })
+  await minor.getByText('Not counted: low severity', { exact: true }).waitFor()
   await checkLayout('known-vulns')
   assert.deepEqual(asked, [''])
 

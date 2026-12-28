@@ -29,14 +29,18 @@ const isCredentialPair = (name: string): boolean =>
   isKisCredentialKey(new URLSearchParams(name).keys().next().value ?? '')
 
 /** One `&` segment with its credential value sealed under its kept `name=`; `null`: no credential pair to keep. */
-function sealedPair(segment: string, { canaries, sealSlot }: CapsuleValueSeal): string | null {
+function sealedPair(
+  segment: string,
+  { canaries, sealSlot, texts }: CapsuleValueSeal,
+): string | null {
   const eq = segment.indexOf('=')
   if (eq <= 0 || eq === segment.length - 1) return null
   const name = segment.slice(0, eq + 1)
-  const isScrubbed = !redactKeepingCanaries(segment, canaries).startsWith(name)
+  const scrub = (text: string): string => redactKeepingCanaries(text, canaries, [], texts)
+  const isScrubbed = !scrub(segment).startsWith(name)
   if (!isScrubbed && !isCredentialPair(name)) return null
   // A name that is itself secret text has no form to keep.
-  if (redactKeepingCanaries(name, canaries) !== name) return null
+  if (scrub(name) !== name) return null
   const value = segment.slice(eq + 1)
   if (parseDecodedFormUrlEncodedPlane(segment).kind === 'malformed_percent_encoding') {
     if (isScrubbed) return null

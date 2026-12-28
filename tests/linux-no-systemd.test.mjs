@@ -25,7 +25,7 @@ import { harness } from './helpers/cli-setup-harness.ts'
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const load = file => import(pathToFileURL(join(SRC, file)).href)
 const linux = await load('runtime/linux.mjs')
-const { rootRunner } = await load('runtime/linux-host.mjs')
+const { rootRunner } = await load('runtime/linux-root-runner.mjs')
 const { probeKvm } = await load('runtime/linux-kvm.mjs')
 const { restartEngine, startEngine } = await load('runtime/linux-engine.mjs')
 const { writeRootUninstall } = await load('runtime/linux-root-fixes.mjs')

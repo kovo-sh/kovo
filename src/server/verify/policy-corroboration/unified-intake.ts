@@ -67,7 +67,10 @@ import {
   decodedRequestOf,
   dominatesOnWire,
   isAnonymousKisFact,
+  leafCarries,
   mintsOf,
+  probeReachOf,
+  responseLeavesOf,
   reviewedOperationOf,
   statusMayHaveLanded,
 } from './wire-facts.ts'
@@ -215,7 +218,27 @@ function precedenceOf({ kind }: ThinWireSettlement): number {
   }
 }
 
-/** Who the host attests as an owner of the probed object: the writer of its anchor, and the holder of each counterparty mint. */
+/** A recorded answer about the probed object (the probe's own, or one naming an id the probe names) shows `marker`. */
+function isShownOnProbedObject(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  marker: string,
+): boolean {
+  const reach = probeReachOf(snapshot, probe)
+  return snapshot.facts.some(f => {
+    const shown = responseLeavesOf(f)
+    return (
+      (shown.kind === 'json' || shown.kind === 'markup') &&
+      leafCarries(shown.leaves, marker) &&
+      (f === probe || reach.object(f))
+    )
+  })
+}
+
+/**
+ * Who the host attests as an owner of the probed object: the writer of its anchor, and the holder of each counterparty mint.
+ * Every planted seed of the run is on the ledger, so a `grant_seed` names an owner only where the object shows it.
+ */
 function objectOwnersOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadonlySet<string> {
   const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
   const isOwnerWrite =
@@ -227,7 +250,10 @@ function objectOwnersOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Readon
   return new Set([
     ...(isOwnerWrite && anchor.actorPersona !== null ? [anchor.actorPersona] : []),
     ...snapshot.canaries.flatMap(c =>
-      custody.get(c.value) === 'counterparty' ? [c.ownerPersona] : [],
+      custody.get(c.value) === 'counterparty' &&
+      (c.purpose !== 'grant_seed' || isShownOnProbedObject(snapshot, probe, c.value))
+        ? [c.ownerPersona]
+        : [],
     ),
   ])
 }

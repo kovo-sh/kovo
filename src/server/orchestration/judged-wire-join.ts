@@ -2,7 +2,7 @@
  * How the case-file indexes of a run's recorded rows (`judged-observed-denials.ts`, `judged-redirect-denials.ts`) join a
  * row to its origin, its declared route and its persona's authority: one reading, so no two of them disagree on a row.
  */
-import { routeOf } from '../core/url/lead-operation-key.ts'
+import { routeReaderOf, type RouteReader } from '../core/url/lead-operation-key.ts'
 import { erasedRoute } from '../core/url/route-shape.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
@@ -38,10 +38,14 @@ export function flippedReaderOf(
   }
 }
 
-/** The run's declared routes, asked for the one a recorded request names (`routeOf`). */
+/** The run's declared routes, asked for the one a recorded request names (`routeReaderOf`). */
 export function declaredRouteReaderOf(
   routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[],
-): (origin: string, method: string, path: string, opId: string) => ReturnType<typeof routeOf> {
+): (
+  origin: string,
+  method: string,
+  ...request: Parameters<RouteReader>
+) => ReturnType<RouteReader> {
   const routesByOp = new Map<string, string[]>()
   for (const r of routes) {
     const origin = originOf(r.origin)
@@ -51,8 +55,9 @@ export function declaredRouteReaderOf(
     declared.push(r.pathTemplate)
     routesByOp.set(key, declared)
   }
+  const readers = new Map([...routesByOp].map(([key, declared]) => [key, routeReaderOf(declared)]))
   return (origin, method, path, opId) =>
-    routeOf(routesByOp.get(`${origin} ${method}`) ?? [], path, opId)
+    readers.get(`${origin} ${method}`)?.(path, opId) ?? { kind: 'unmatched' }
 }
 
 /** Whether an exchange is of the lead's own operation, which the case timeline already carries. */

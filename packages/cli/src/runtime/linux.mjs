@@ -13,14 +13,14 @@ import {
   BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, managedDocker, PINS, programRuns, repairClients,
 } from './linux-clients.mjs'
 import {
-  endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
-  kovosRuntimeDirs, kovosUnitFolders, removeRuntimeFolders, removeUnit, removeUnitFolders, restartEngine, startEngine, updateUnit,
+  endLinger, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid, kovosRuntimeDirs,
+  kovosUnitFolders, removeRuntimeFolders, removeUnit, removeUnitFolders, restartEngine, startEngine, stopService, updateUnit,
   waitForEngine,
 } from './linux-engine.mjs'
 import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
 import { keptDataResult, leftDataResult, refusesData, setDataAside, sideDataFolders } from './linux-engine-data.mjs'
 import {
-  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
+  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, run, runtimeDir, SERVICE_NAME, shQuote,
 } from './linux-host.mjs'
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import { forgetRestart, mayAskRestart } from './linux-restart.mjs'
@@ -29,6 +29,7 @@ import {
   blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, keptPackages, limitsGap, needsHuman,
   rootlesskitStep, userBusFix, userThenSetup, writeRootUninstall,
 } from './linux-root-fixes.mjs'
+import { terminalRunner } from './linux-root-runner.mjs'
 import {
   CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
 } from './linux-session.mjs'
@@ -66,13 +67,15 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  *   sleep(ms: number): Promise<void>,
  *   log(line: string): void,
  *   interactive: boolean,
+ *   notice(event: RuntimeNotice): void,
  * }} RuntimeCtx
+ * @typedef {{ kind: 'progress', label: string, step: number, total: number | null }
+ *   | { kind: 'engine_restarting', names: string }} RuntimeNotice `engine_restarting`: the engine stops now, with Kovo and its lab
+ *   in it, and starts again so that it can limit containers (`names`)
  * @typedef {{ kind: 'none' } | { kind: 'unfinished', ids: string[] } | { kind: 'unknown', reason: string }} ScanUse
  * @typedef {{ project: string, scans: ScanUse }} SandboxUse `project`: the compose project of the Kovo server; `scans`: the
  *   server's own answer about scans that have not finished
- * @typedef {RuntimeCtx & { sandboxUse(): Promise<SandboxUse>,
- *   notice(event: { kind: 'engine_restarting', names: string }): void }} InstallCtx `notice`: the engine stops now, with Kovo and
- *   its lab in it, and starts again so that it can limit containers (`names`)
+ * @typedef {RuntimeCtx & { sandboxUse(): Promise<SandboxUse> }} InstallCtx
  * @typedef {{ title: string, command: string | null }} Remediation `command: null`: the user has to do what `title` says
  * @typedef {{ kind: 'ready', engine: 'docker' | 'kovo-rootless-docker', dockerHost: string | null,
  *   composeArgv(args: string[]): string[], dockerArgv(args: string[]): string[],
@@ -82,27 +85,30 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  * @typedef {import('./linux-clients.mjs').ArtifactPins} ArtifactPins
  * @typedef {Ready | { kind: 'missing', plan: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[], because?: 'no_systemd' }} DetectResult
+ * @typedef {{ changes: { change: string, undo: string }[], adminLine: AdminLine }} RootScript what the root script changes, and
+ *   who runs its line
+ * @typedef {import('./linux-root-runner.mjs').AdminLine} AdminLine
  * @typedef {Ready
  *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string, later: Remediation[],
- *     script: { changes: { change: string, undo: string }[] } }
+ *     script: RootScript }
  *   | { kind: 'restart_required', reason: string, action: string, resumeCommand: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[], because?: 'no_systemd',
- *     script?: { changes: { change: string, undo: string }[] } }}
+ *     script?: RootScript }}
  *   InstallResult `restart_required`: an update removed the running kernel's modules; only the user can restart, and setup
  *   then goes on from `resumeCommand`. `blocked` has a `script` when Kovo's root script does part of what is missing.
  *   `because: 'no_systemd'`: Kovo's own Docker can never scan here, and the text says so with every way out
  * @typedef {{ name: string, remove: string }} KeptPackage a system package Kovo's root script installed; uninstall keeps it.
  *   `remove` is the optional step, in plain words with the exact command
  * @typedef {{ kind: 'none', packages: KeptPackage[] } | { kind: 'needs_root', script: string, command: string, how: string,
- *   leftovers: string[], packages: KeptPackage[] }} RootFollowUp
+ *   note: string, adminLine: AdminLine, leftovers: string[], packages: KeptPackage[] }} RootFollowUp
  *   Root-owned leftovers Kovo cannot remove itself: `script` lives OUTSIDE `~/.kovo` so a purge keeps it. `how` says where
- *   to run `command` and which password it asks for.
+ *   to run `command` and which password it asks for, `note` what the words for the user add
+ *   ({@link import('./linux-root-runner.mjs').rootLine}).
  * @typedef {{ kind: 'none' } | { kind: 'added', user: string, remove: string }} KvmGroupChange `added`: an admin put `user` in
  *   the kvm group because Kovo asked; `remove` is the optional undo, like {@link KeptPackage}'s
  * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp, kvmGroup: KvmGroupChange }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} CleanupResult `blocked`: the engine's programs are
  *   still there, and the command in `remediation` goes on from here
- * @typedef {RuntimeCtx & { notice(event: { kind: 'progress', label: string, step: number, total: number }): void }} CleanupCtx
  */
 
 /** `dev.kovo.run`: the label the server puts on every container of a scan (`LAB_LABELS.run`, `runNamespace`). */
@@ -148,6 +154,9 @@ const PODMAN_NOTE =
   'Podman is installed but Kovo cannot use it yet (it rejects Kovo\'s seccomp profile); Kovo installs rootless Docker side by side.'
 
 /**
+ * @typedef {{ changes: { change: string, undo: string }[], adminLine: AdminLine }} RootScript what the root script changes, and
+ *   who runs its line
+ * @typedef {import('./linux-root-runner.mjs').AdminLine} AdminLine
  * @typedef {Ready
  *   | { kind: 'needs_compose' | 'needs_buildx', engine: Ready['engine'], endpoint: string | null, client: string }
  *   | { kind: 'stopped' }
@@ -198,6 +207,9 @@ async function probe(ctx) {
   if ((await readOrNull(ctx, p.manifest)) !== null && (await programsThere(ctx, p))) return { kind: 'stopped' }
   return { kind: 'absent', podman }
 }
+
+/** Does a Docker answer that Kovo's stack can run in? Only looks: nothing is started or prepared. @param {RuntimeCtx} ctx */
+export const engineAnswers = async ctx => (await probe(ctx)).kind === 'ready'
 
 /** Are the programs the engine starts with there, and does the docker that asks it run? The install record alone can outlive them. */
 async function programsThere(ctx, p) {
@@ -418,8 +430,7 @@ async function stopOwnEngine(ctx, own) {
     if (await isOurPid(ctx, own.pid)) await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
     return true
   }
-  const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS })
-  return stop.code === 0
+  return (await stopService(ctx, 'stop')).kind === 'stopped'
 }
 
 /**
@@ -681,11 +692,8 @@ async function endEngine(ctx, removed) {
   const hasUnit = await exists(ctx, p.unit)
   const unitFolders = hasUnit || (await exists(ctx, p.unitFoldersMade)) ? await kovosUnitFolders(ctx) : []
   if (hasUnit) {
-    const limit = { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS }
-    const stop = await ctx.exec('systemctl', ['--user', 'disable', '--now', SERVICE_NAME], limit)
-    if (stop.code !== 0 && (await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])).code === 0) {
-      throw new Error(`the service ${SERVICE_NAME} is still running: ${stop.stderr.trim() || `systemctl exited ${stop.code}`}`)
-    }
+    const stop = await stopService(ctx, 'disable')
+    if (stop.kind === 'failed' && stop.running) throw new Error(`the service ${SERVICE_NAME} is still running: ${stop.reason}`)
     await removeUnit(ctx)
     await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
     removed.push(p.unit)
@@ -726,7 +734,7 @@ export async function retireEngine(ctx) {
  * Delete the engine's data, also what was set aside. Its image layers belong to subordinate uids, so rootlesskit deletes them
  * inside the user namespace. Lab data can be many gigabytes: there is no time limit, and `ctx.notice` says what goes on. The
  * data is moved aside first, so an engine that starts after a removal that was cut off starts empty, never on half of its data.
- * @param {CleanupCtx} ctx
+ * @param {RuntimeCtx} ctx
  */
 async function removeEngineData(ctx) {
   const p = linuxPaths(ctx.homedir)
@@ -756,7 +764,7 @@ async function removeWithoutRootlesskit(ctx, path) {
   try {
     await ctx.fs.rm(path, { recursive: true, force: true })
   } catch (error) {
-    const root = await rootRunner(ctx)
+    const root = await terminalRunner(ctx)
     const command = root.command(`rm -rf ${shQuote(path)}`)
     throw new Error(`could not delete ${path} (${error?.code ?? error}). Run \`${command}\` (${root.how}), then uninstall again`)
   }
@@ -768,7 +776,7 @@ async function removeWithoutRootlesskit(ctx, path) {
  * With `purge`, root-owned leftovers (AppArmor profiles, sysctl drop-ins) go into `~/.kovo-uninstall-root.sh` for the
  * human, and the kvm group change is named as optional. Packages Kovo's script installed are always named as optional. Kovo
  * never runs sudo itself.
- * @param {CleanupCtx} ctx
+ * @param {RuntimeCtx} ctx
  * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
  */

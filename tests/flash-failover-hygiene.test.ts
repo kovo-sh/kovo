@@ -375,6 +375,7 @@ function attempt(startedAtMs: number, overrides: Partial<InFlightAttempt> = {}):
     live: false,
     preempted: false,
     permitAtMs: startedAtMs,
+    maxEventLoopDelayMs: null,
     ...overrides,
   }
 }

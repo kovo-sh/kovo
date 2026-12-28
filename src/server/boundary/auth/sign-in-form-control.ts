@@ -5,7 +5,8 @@
  * app shows a sign-in form. Buttons come first; the page's links are followed only when no button opened one.
  *
  * A press is no step of the sign-in: nothing is typed yet, so what the page sends is judged as nobody's
- * (`form-login-write-guard.ts`). The whole search ends within the time the page had to show a form by itself.
+ * (`form-login-write-guard.ts`). The whole search ends within the time the page had to show a form by itself. A form it found
+ * went away with its browser when the next control is tried, so the search goes on only while there is time to open it again.
  */
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -141,9 +142,11 @@ function searchFailure(
     readonly pressed: readonly PageControl[]
     readonly cover: ClickCover | null
     readonly ended: SearchEnd
+    /** The search has no time left. */
+    readonly late: boolean
   },
 ): PersonaAuthError {
-  const { found, pressed, cover, ended } = seen
+  const { found, pressed, cover, ended, late } = seen
   const say = (what: string) => new PersonaAuthError('AUTH_FAILED', `${noForm} ${what}`)
   const byHand = 'sign in by hand and add the account with `--storage-state <file>`.'
   if (found.length > 1) {
@@ -154,6 +157,15 @@ function searchFailure(
     )
   }
   const covered = cover === null ? '' : ` ${coverMessage(cover)}`
+  if (found.length === 1) {
+    const lost = late
+      ? "Kovo's time was over before it could open that form again"
+      : 'the form did not show again in a new browser'
+    return say(
+      `Its control ${quoted(found.map(({ by }) => by))} opens a sign-in form, but ${lost}, so it typed nothing.${covered} If ` +
+        `the app has a page with the form, give its address as the sign-in URL. If not, ${byHand}`,
+    )
+  }
   if (pressed.length === 0) return new PersonaAuthError('AUTH_FAILED', `${noForm}${covered}`)
   const why = {
     all_tried: '',
@@ -184,21 +196,34 @@ async function openForm<Tab extends FormTab>(
   let untouched = true
   /** The form `tab` shows now. */
   let showing: string | null = null
-  let slowestMs = 0
+  /** The longest that one press, and that opening the page in a new browser, took so far; null before it was done. */
+  let pressMs = 0
+  let openMs: number | null = null
+  /** How long the first page took until its controls could be tried. */
+  const settledMs = Date.now() - (deadlineMs - timeoutMs)
   /** What was refused since the last press cost the sign-in nothing, once its page is left. */
   let forgetRefusals = (): void => {}
   const left = (): number => Math.max(1, deadlineMs - Date.now())
 
   const openAgain = async (): Promise<void> => {
+    const startedMs = Date.now()
     forgetRefusals()
     tab = await openSignInPage()
     await settled(tab.page, groups, left())
     untouched = true
     showing = null
+    openMs = Math.max(openMs ?? 0, Date.now() - startedMs)
+  }
+  /** Whether one more control can be tried from here, and a form already found be opened again after it. */
+  const timeForNext = (): boolean => {
+    // A form is not given up on a guess: a new browser is taken to be as slow as the first page was, until one was opened.
+    const openingMs = openMs ?? (forms.size > 0 ? settledMs : 0)
+    const nextMs = (untouched ? 0 : openingMs) + pressMs
+    const againMs = forms.size > 0 ? openingMs + pressMs : 0
+    return Date.now() + nextMs + againMs <= deadlineMs
   }
   /** Press `control` on a page nothing was pressed on, and see which form that shows. */
   const press = async ({ control }: PageControl) => {
-    if (!untouched) await openAgain()
     const path = await clearPath(tab.page, tab.page.locator(control), 'none')
     if (path.kind === 'covered') return path
     untouched = false
@@ -228,14 +253,19 @@ async function openForm<Tab extends FormTab>(
     if (!untouched) await openAgain()
     for (const next of await controlsOf(tab.page, group)) {
       assertLive()
-      const startedMs = Date.now()
-      // A form already found needs one more press to be opened again.
-      if (startedMs + slowestMs * (forms.size > 0 ? 2 : 1) > deadlineMs) {
+      let inTime = timeForNext()
+      if (inTime && !untouched) {
+        await openAgain()
+        // Only now is it known what opening costs here. The form found before can still be opened on this page.
+        inTime = timeForNext()
+      }
+      if (!inTime) {
         ended = 'out_of_time'
         break search
       }
+      const startedMs = Date.now()
       const outcome = await press(next)
-      slowestMs = Math.max(slowestMs, Date.now() - startedMs)
+      pressMs = Math.max(pressMs, Date.now() - startedMs)
       if (outcome.kind === 'covered') {
         cover = outcome.cover
         continue
@@ -257,7 +287,10 @@ async function openForm<Tab extends FormTab>(
   const fitting = withPassword.length > 0 ? withPassword : [...forms]
   const [[key, form] = [null, null], ...others] = fitting
   const failed = () =>
-    searchFailure(search.noForm, { found: fitting.map(([, f]) => f), pressed, cover, ended })
+    searchFailure(search.noForm, {
+      ...{ found: fitting.map(([, f]) => f), pressed, cover, ended },
+      late: Date.now() >= deadlineMs,
+    })
   if (form === null || others.length > 0) throw failed()
   const { by } = form
   console.info(
@@ -266,8 +299,10 @@ async function openForm<Tab extends FormTab>(
     }),
   )
   if (showing === key) return tab
-  await openAgain()
-  if ((await press(by)).kind === 'form') return tab
+  if (!untouched) await openAgain()
+  const again = await press(by)
+  if (again.kind === 'form') return tab
+  cover = again.kind === 'covered' ? again.cover : null
   throw failed()
 }
 

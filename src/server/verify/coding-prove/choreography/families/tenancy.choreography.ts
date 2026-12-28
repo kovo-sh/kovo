@@ -123,6 +123,21 @@ export function readSeedLane(
   return { seedMint, formattedLane: seedMint === undefined }
 }
 
+/** The round's one tagged probe was served the bound planted seed, and nothing of the owner's fresh mint. */
+function showsPlantedSeedOnly(
+  exchanges: RoundState['exchanges'],
+  planted: GrantSeedBinding,
+  fresh: ProveCanaryMint,
+): boolean {
+  if (planted.kind !== 'bound') return false
+  const selected = selectSettlementProbe(exchanges, () => false)
+  return (
+    selected.kind === 'probe' &&
+    responseShows(selected.probe, planted.mint.plaintext) &&
+    !responseShows(selected.probe, fresh.plaintext)
+  )
+}
+
 /**
  * The cross-tenant canary claim (`tenancy` arm), bound and judged by the untouched kernel.
  * DJ-DB-OWNERSHIP-PLANE S2: a `read` claim also settles on the host's DB read bracket (the DB proves ownership, the
@@ -228,14 +243,20 @@ async function settleBoundTenancy(
   // Read, delete, or a write whose probe carries a minted mutation canary, nothing bound: an operator-seeded object via its
   // grant seed marker (anchored on the owner's readback; the write / delete kernel's `beforeRead` anchor).
   const grantSeedMode = mode !== 'write' || state.canaries.some(c => c.kind === 'mutationCanary')
-  const grantSeedBinding: GrantSeedBinding =
-    seedOrAdoptMint || baseline || !grantSeedMode
+  const plantedSeed: GrantSeedBinding =
+    baseline || !grantSeedMode
       ? { kind: 'none' }
       : grantSeedOwnerMint(
           core.personaMap.values(),
           state.exchanges,
           evidenceFactLog(core.evidence)?.orderedExchanges() ?? [],
         )
+  // A fresh owner mint stays the owner unless the read probe was served the planted seed and not the mint.
+  const grantSeedBinding: GrantSeedBinding =
+    !seedOrAdoptMint ||
+    (mode === 'read' && showsPlantedSeedOnly(state.exchanges, plantedSeed, seedOrAdoptMint))
+      ? plantedSeed
+      : { kind: 'none' }
   // C106: a marker without `DbPlant` custody is an `unattested_read_seed`, blocked (never a trusted owner seed).
   countGrantSeedOrigin(grantSeedBinding, core.onCounter)
   // A same-tenant owner readback only the probe's tier refuses: name the tier, never a missing owner canary.
@@ -261,7 +282,7 @@ async function settleBoundTenancy(
       adoptedBaselineIneligibleHint(baseline.canary, step),
     )
   }
-  const ownerMint = seedOrAdoptMint ?? grantSeed ?? undefined
+  const ownerMint = grantSeed ?? seedOrAdoptMint
   const ownerTenant = (ownerMint ? ownerMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound owner's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =
@@ -531,6 +552,7 @@ export function settleHandleSquatRound(
 ): Promise<RoundExecutionResult> {
   const deps: HandleSquatSettlementDeps = {
     declaredPersonaIds: [...core.personaMap.keys()],
+    personas: core.personaMap,
     // run-axis stamps: the axis `priorRunGrants` share
     toKernel: roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d)),
     ensureAnonControl: (probe, keepSecrets) =>

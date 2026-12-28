@@ -25,8 +25,8 @@ export interface FlowAnswer {
   readonly afterMs?: number
 }
 
-/** The answer of one route, or what it says to each request (a cookie that rotates, a request to record). */
-export type FlowRoute = FlowAnswer | ((req: IncomingMessage) => FlowAnswer)
+/** The answer of one route, or what it says to each request (a cookie that rotates, an answer that waits for an event). */
+export type FlowRoute = FlowAnswer | ((req: IncomingMessage) => FlowAnswer | Promise<FlowAnswer>)
 
 /** A page that writes as soon as it loads, and then says what became of it. */
 export const ON_LOAD_WRITE = `<script>
@@ -48,11 +48,11 @@ async function send(
 /** An app answering `METHOD /path` from `routes`; `writes` reached it, `seen` is what its pages reported. */
 export async function signInFlowApp(t: TestContext, routes: Readonly<Record<string, FlowRoute>>) {
   const seen: string[] = []
-  const app = await serveWriteLedger(t, (req, res) => {
+  const app = await serveWriteLedger(t, async (req, res) => {
     const { pathname, search } = new URL(req.url ?? '/', 'http://app-a.test')
     if (pathname === '/seen') seen.push(search.slice(1))
     const route = routes[`${req.method} ${pathname}`] ?? {}
-    void send(res, typeof route === 'function' ? route(req) : route)
+    await send(res, typeof route === 'function' ? await route(req) : route)
   })
   return { ...app, seen }
 }

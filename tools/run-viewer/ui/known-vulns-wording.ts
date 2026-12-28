@@ -18,6 +18,7 @@ export const KNOWN_VULNS_WORDING_CATALOG = {
   foundCount: '{count} found',
   missedCount: '{count} missed',
   notScoredCount: '{count} not scored',
+  notCountedCount: '{count} not counted (low severity)',
   loading: 'Loading…',
 
   // Notices about the whole run
@@ -33,6 +34,8 @@ export const KNOWN_VULNS_WORDING_CATALOG = {
   foundByReview: 'Found by the review (advisory)',
   missed: 'Missed',
   notScored: 'Not scored',
+  /** The report leaves flaws of low severity out of its score. */
+  notCounted: 'Not counted: low severity',
 
   // The headline of one flaw: the furthest step with a record
   furthestRequest: 'Furthest step on record: a request',
@@ -70,11 +73,12 @@ export const KNOWN_VULNS_WORDING_CATALOG = {
   noProofRecord: 'No record of a proof',
   noKernelRecord: 'No record of reaching the kernel',
   noLeadRecord: 'No record of a lead',
-  proofConfirmed: 'Proof confirmed ({check})',
-  proofRejected: 'Proof rejected ({check})',
+  /** `check` and `vulnClass` are said by {@link sayCode}. */
+  proofConfirmed: 'Proof confirmed: {check}',
+  proofRejected: 'Proof rejected: {check}',
   kernelOutcome: 'Kernel: {outcome} ({check})',
-  leadOf: 'Lead ({vulnClass})',
-  reviewOf: 'Lead ({vulnClass}): {outcome}',
+  leadOf: 'Lead: {vulnClass}',
+  reviewOf: 'Lead: {vulnClass} · {outcome}',
   leadNotPlanned: 'No record of a review',
   planNotRecorded: 'What the review did with each lead: not recorded for this run',
   reviewPassSkipped: 'The review did not start',
@@ -185,6 +189,21 @@ export function sayRequests(of: {
 
 /** What the answer keys' classes and Kovo's checks mean. One table: a key may use the same code for both. */
 const CODE_MEANINGS: Readonly<Record<string, string>> = {
+  // The classes as the benchmarks' answer keys name them
+  'Cross-Tenant': "Reaches or changes another tenant's data",
+  'Intra-Tenant RBAC/BFLA': 'Does what only a higher role may do',
+  'Browser XSS': "Runs a script in another user's browser",
+  'Info-Disclosure': 'Shows data that must stay hidden',
+  'SSRF/OOB': 'Makes the server call an outside address',
+  'Missing-Auth': 'Works without a login',
+  'Open-Redirect': 'Sends people on to any address',
+  'Session-Lifecycle': "Fails to end or isolate a user's session",
+  'Auth-State/Step-Up': 'Skips a login or step-up check',
+  SQLi: 'Changes a database query',
+  SSTI: 'Runs code in a server template',
+  'Default-Credentials': 'Allows sign-in with default credentials',
+  CSRF: 'Another site can act as the user',
+  'Signed-URL': 'Uploads or reads what a signed link must not allow',
   // Other people's data
   idor: "Reaches another user's data by its ID",
   bola: "Reaches another user's data by its ID",
@@ -192,6 +211,7 @@ const CODE_MEANINGS: Readonly<Record<string, string>> = {
   cross_tenant_write: "Changes another customer's data",
   cross_tenant_exfiltration: "Sends another customer's data out",
   egress_exfil: 'Sends data to an outside address',
+  tenancy_aggregate_count: "Reveals counts across another tenant's data",
   tenancy_handle_squat: 'Takes a name that belongs to another customer',
   field_scope_rls: 'Shows fields this user must not see',
   sensitive_disclosure: 'Shows sensitive data',
@@ -205,6 +225,9 @@ const CODE_MEANINGS: Readonly<Record<string, string>> = {
   auth_bypass: 'Gets around the login',
   broken_auth: 'The login can be broken',
   auth_state_machine: 'Skips a step of the login',
+  step_up_bypass: 'Skips a required step-up verification',
+  temporal_revocation: 'Still works after access was revoked',
+  cryptographic_scope_replay: 'Accepts a signed token outside its intended scope',
   credential_redemption: 'Uses a code or token that must no longer work',
   forced_session_invalidation: "Ends another user's session",
   exported_artifact_download: 'Downloads an export without the right to it',
@@ -254,6 +277,12 @@ export const codeLabel = (code: string): CodeLabel => ({
   code,
   text: Object.hasOwn(CODE_MEANINGS, code) ? CODE_MEANINGS[code]! : null,
 })
+/** The same inside a sentence, such as `Works without a login (missing_authentication)`; an unknown code stands alone. */
+export function sayCode(code: string): string {
+  if (code === '') return say('unclassified')
+  const { text } = codeLabel(code)
+  return text === null ? code : `${text} (${code})`
+}
 
 /** A code no registry knows is shown as itself, marked as such. */
 export const rejectReason = (code: string, known: LeadRejectClass | undefined): ReasonText => ({

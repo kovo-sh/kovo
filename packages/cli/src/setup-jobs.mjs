@@ -409,8 +409,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
 /**
  * A runtime notice as the runtime job's progress. A WSL install waiting behind Windows Installer / Windows Update says
  * so in plain words (`windows.WINDOWS_BUSY`), never only "finishing the sandbox".
- * @param {import('./runtime/windows.mjs').RuntimeNotice | { kind: 'progress', label: string, step: number, total: number }
- *   | { kind: 'engine_restarting', names: string }} event
+ * @param {import('./runtime/windows.mjs').RuntimeNotice | import('./runtime/linux.mjs').RuntimeNotice} event
  * @returns {JobProgress}
  */
 function runtimeProgress(event) {

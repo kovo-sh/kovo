@@ -70,6 +70,8 @@ function fakeHost({ commands = [], files = {}, env = {}, kvm = 'ENOENT', install
       if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
       if (cmd === 'uname') return ok(args[0] === '-r' ? '6.12.0\n' : 'x86_64\n')
       if (cmd === 'loginctl' && args.includes('--property=Display')) return ok('2\n')
+      if (cmd === 'loginctl' && args[0] === 'show-session')
+        return ok('Remote=no\nActive=yes\nLockedHint=no\nIdleHint=no\nSeat=seat0\n')
       // The desktop's password dialog is registered with polkit for this session.
       if (cmd === 'busctl' && args.includes('RegisterAuthenticationAgent'))
         return {

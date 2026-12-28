@@ -190,7 +190,8 @@ export async function hostFixes(ctx, ident) {
     const range = (what, file) => ({
       change: `adds a ${what} range (${SUBID_COUNT} ids) for your user ${ident.user} to ${file}`,
       undo: `delete the line ${entry} from ${file}`,
-      lines: [`echo ${shQuote(entry)} >> ${file}`],
+      // Asked first: with the same range twice, newuidmap refuses to start the sandbox, and a script can run twice.
+      lines: [`if ! grep -qxF ${shQuote(entry)} ${file} 2>/dev/null; then`, `echo ${shQuote(entry)} >> ${file}`, 'fi'],
     })
     if (!subuidOk) steps.push(range('subuid', '/etc/subuid'))
     if (!subgidOk) steps.push(range('subgid', '/etc/subgid'))
@@ -388,11 +389,12 @@ export function describeBlocked({ reason, remediation, reasons, because }) {
 export async function blockedWithScript(ctx, found) {
   const { reason, remediation: [byHand, ...after], reasons, steps } = found
   if (steps.length === 0) return describeBlocked(found)
-  const { root, command, about, script } = await writeRootScript(ctx, reasons, steps)
+  const { line, about, script } = await writeRootScript(ctx, reasons, steps)
+  const run = `Then run \`${line.command}\` (${line.how}) to allow Kovo's sandbox`
   return {
     kind: 'blocked',
     reason: `${reason} The sandbox also needs a one-time system change: ${about}`,
-    remediation: [byHand, { title: `Then run \`${command}\` (${root.how}) to allow Kovo's sandbox`, command: null }, ...after],
+    remediation: [byHand, { title: `${run}${line.note && `.${line.note}`}`, command: null }, ...after],
     script,
   }
 }

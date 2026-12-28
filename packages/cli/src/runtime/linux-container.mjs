@@ -36,14 +36,19 @@ function covers(map, { first, count }) {
   return true
 }
 
+/** The marker file of the container Kovo runs in; undefined without one. @param {FileCtx} ctx @returns {Promise<string | undefined>} */
+export async function containerMarker(ctx) {
+  for (const file of MARKERS) if ((await readOrNull(ctx, file)) !== null) return file
+  return undefined
+}
+
 /** @param {FileCtx} ctx @returns {Promise<IdNamespace>} */
 export async function idNamespace(ctx) {
   const uids = await idMap(ctx, '/proc/self/uid_map')
   const gids = await idMap(ctx, '/proc/self/gid_map')
   const all = { first: 0, count: EVERY_ID }
   if (uids === null || gids === null || (covers(uids, all) && covers(gids, all))) return { kind: 'every_id' }
-  let marker
-  for (const file of MARKERS) if (marker === undefined && (await readOrNull(ctx, file)) !== null) marker = file
+  const marker = await containerMarker(ctx)
   const where = marker === undefined ? 'a container (it has only some of the user ids)' : `a container (it has the file ${marker})`
   return { kind: 'some_ids', where, uids, gids }
 }

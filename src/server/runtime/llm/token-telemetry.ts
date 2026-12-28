@@ -98,6 +98,10 @@ export interface ProviderUsageTelemetryInput {
   http429?: number | boolean
   /** Backoff (`Retry-After` / exponential) ms slept before the retry this attempt triggered. */
   retryWaitMs?: number
+  /** Innermost error `code` under a failed attempt's `cause` chain (`ECONNRESET`, `UND_ERR_SOCKET`). */
+  errorCauseCode?: string
+  /** Longest event-loop delay of this process during a failed attempt (ms); absent when never sampled. */
+  maxEventLoopDelayMs?: number
   /** `responses` request bodies whose grouped tool replay was interleaved (`responses-grouped-tool-replay.ts`). */
   groupedToolReplayInterleaved?: number
 }

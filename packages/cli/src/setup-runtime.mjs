@@ -7,7 +7,7 @@ import { userInfo } from 'node:os'
 import { discardJob, runningJobs } from './background-job.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
-import { linuxPaths, SERVICE_NAME } from './runtime/linux.mjs'
+import { engineAnswers, linuxPaths, SERVICE_NAME } from './runtime/linux.mjs'
 import { isOurPid } from './runtime/linux-engine.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
 import { endWslKeeper, linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
@@ -16,7 +16,7 @@ import { RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { dropRuntimeReady, installRuntimeJob, stepJobStatus } from './setup-jobs.mjs'
 import { completed, failed, remediation, runtimeOutcome, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { cannotScan } from './container-limits.mjs'
-import { isPassed, linuxEngine, saveSetupState, selectedLinuxEngine, selectRuntime } from './setup-state.mjs'
+import { isPassed, linuxEngine, loadSetupState, saveSetupState, selectedLinuxEngine, selectRuntime } from './setup-state.mjs'
 import { OtherKovoError, downStack, stackPaths } from './stack.mjs'
 import { CliError } from './util.mjs'
 
@@ -28,10 +28,13 @@ import { CliError } from './util.mjs'
  *   `vmState`: the Kovo VM's state when Linux setup selected it, else null
  */
 
+/** This computer, as the Linux sandbox code asks it. @returns {any} */
+const hostOf = ctx => ({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp, homedir: ctx.homedir, sleep: ctx.sleep })
+
 /** Production ports (`setup-deps.mjs` spreads them into its deps; tests override them). @type {RuntimeChoiceDeps} */
 export const runtimeChoiceDeps = {
   probeKvm: async ctx => {
-    const host = /** @type {any} */ ({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp, homedir: ctx.homedir })
+    const host = hostOf(ctx)
     const kvm = await probeKvm(host)
     // Its reason may ask for the kvm group.
     if (kvm.kind === 'no_kvm') await recordKvmGroupAsk(host, userInfo().username)
@@ -59,7 +62,8 @@ export function runtimeFlag(ctx, flags) {
  * job runs), so a user who gained /dev/kvm access (e.g. logged into the desktop) gets the VM. A runtime step that
  * passed before Kovo had a VM keeps its native engine. Switching engines ends the background jobs that work for the old
  * sandbox (a download, an install, a lab boot), then stops that sandbox and drops the CLI
- * session: it belongs to the old server's data, and the start step mints the new server's.
+ * session: it belongs to the old server's data, and the start step mints the new server's. The new selection is saved last, so
+ * after a try that failed or died on the way the state still names the old sandbox, and the next try does all of it again.
  * @param {object} ctx @param {object} flags @param {RuntimeChoiceDeps} deps @param {string} home @param {SetupState} state
  * @returns {Promise<{ state: SetupState, note: string | null }>} `note` prefixes this call's envelope message: the call that
  *   makes a decision says why, later calls that keep it do not repeat it
@@ -74,44 +78,40 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
   const kvm = setting === 'vm' ? await deps.probeKvm(ctx) : { kind: 'kvm' }
   const previous = linuxEngine(state)
   const chosen = selectRuntime(state, setting, /** @type {any} */ (kvm))
+  const engine = linuxEngine(chosen)
+  const left = recorded && previous !== engine
   // A state without a selection (`--reset`) does not say which sandbox a job at work is for.
-  const switched = recorded ? previous !== linuxEngine(chosen.state) : requested !== null
-  const ended = switched && (await endJobsOfOldSandbox(ctx, home))
-  const left = chosen.engineChanged || (recorded && ended)
+  if (left || (!recorded && requested !== null)) await endJobsOfOldSandbox(ctx, home)
   if (left) {
+    // Whatever this call found at work: an earlier try can have ended the jobs and got no further.
     await deps.stopSandbox(ctx, home, previous)
     rmSync(sessionPath(home), { force: true })
   }
-  saveSetupState(home, chosen.state)
-  if (pendingFallback(state) && linuxEngine(chosen.state) === 'vm')
-    return { state: chosen.state, note: 'This user can use /dev/kvm now, so Kovo runs on the Kovo VM.' }
+  saveSetupState(home, chosen)
+  if (pendingFallback(state) && engine === 'vm')
+    return { state: chosen, note: 'This user can use /dev/kvm now, so Kovo runs on the Kovo VM.' }
   if (!left) {
     // The re-probe of a fallback that found the same thing decided nothing new.
-    const same = requested === null && state.runtime?.fallback === chosen.state.runtime?.fallback
-    return { state: chosen.state, note: same ? null : fallbackNote(chosen.state) }
+    const same = requested === null && state.runtime?.fallback === chosen.runtime?.fallback
+    return { state: chosen, note: same ? null : fallbackNote(chosen) }
   }
-  const engine = linuxEngine(chosen.state) === 'vm' ? 'the Kovo VM' : 'Docker'
-  const why = fallbackNote(chosen.state)
-  return { state: chosen.state, note: `${why ? `${why} ` : ''}Kovo now runs on ${engine}; setup prepares and starts it again.` }
+  const name = engine === 'vm' ? 'the Kovo VM' : 'Docker'
+  const why = fallbackNote(chosen)
+  return { state: chosen, note: `${why ? `${why} ` : ''}Kovo now runs on ${name}; setup prepares and starts it again.` }
 }
 
 /**
  * End the jobs of the sandbox the user has just left, before it stops under them: they would report that as their failure, and an
  * install of the old sandbox would count as one of the new. @param {object} ctx @param {string} home
- * @returns {Promise<boolean>} whether one was at work
  */
 async function endJobsOfOldSandbox(ctx, home) {
   const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
-  let ended = false
   for (const name of new Set([RUNTIME_JOB, START_JOB, ...runningJobs(home, ctx.now())])) {
-    const end = await discardJob(home, name, port)
-    if (end === 'outlived')
+    if ((await discardJob(home, name, port)) === 'outlived')
       throw new CliError(`Kovo could not change its sandbox: its background job "${name}" for the old one is still running.`, {
         hint: 'Wait a minute, then run the same command again.',
       })
-    ended ||= end === 'ended'
   }
-  return ended
 }
 
 /** The VM was asked for but /dev/kvm was not usable, and the native fallback has not finished installing. */
@@ -246,7 +246,7 @@ async function stopSandbox(ctx, home, engine) {
     await endWslKeeper(ctx)
     return
   }
-  if (existsSync(stackPaths(home).compose)) {
+  if (existsSync(stackPaths(home).compose) && (await nativeStackCanRun(ctx, home))) {
     try {
       // Not its labs: a note to bring them back would start them in the other sandbox, which has none of their containers.
       await downStack({ ...ctx, err: () => {} }, { dir: home, json: true }, async () => {})
@@ -257,6 +257,17 @@ async function stopSandbox(ctx, home, engine) {
   }
   await stopNativeDaemon(ctx)
   await endWslKeeper(ctx)
+}
+
+/**
+ * Can Kovo's stack run in the native Docker? Its files do not say so: a stack in the VM has the same ones. Once the runtime step
+ * passed, it can, and `down` starts a stopped engine to reach it. Before that an engine that does not answer runs no stack, and
+ * may never have been able to start.
+ * @param {object} ctx @param {string} home
+ */
+async function nativeStackCanRun(ctx, home) {
+  if (isPassed(loadSetupState(home, ctx.now()).steps.runtime)) return true
+  return engineAnswers(hostOf(ctx))
 }
 
 /** systemd stops dockerd (and its containers) within its own stop timeout; this bounds a hung user manager. */

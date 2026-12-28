@@ -234,7 +234,7 @@ function hostGapOf(
       transcript: hops.map(h => h.exchangeId),
       priorRunGrants: wire.priorRunGrants,
     },
-    canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null)),
+    canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null, core.personaMap)),
   }
 }
 

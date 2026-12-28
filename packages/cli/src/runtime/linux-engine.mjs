@@ -18,8 +18,9 @@ import { cgroupDriverArgs, stopDockerd, waitForUserManager } from './linux-sessi
 
 const ENGINE_START_POLLS = 60
 const ENGINE_START_POLL_MS = 1_000
-/** systemd waits for dockerd to exit; an engine that runs no container exits within seconds. */
-export const ENGINE_STOP_TIMEOUT_MS = 60_000
+/** How long one `systemctl` command waits for the engine to stop. The stop itself may take longer ({@link stopService}). */
+const ENGINE_STOP_TIMEOUT_MS = 60_000
+const ENGINE_STOP_POLL_MS = 1_000
 /** The folders every unit searches after Kovo's own. */
 const UNIT_DIRS = Object.freeze(['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'])
 /**
@@ -475,13 +476,40 @@ async function startedOneAnswers(ctx, endpoint, dataRoot) {
   return pid !== undefined && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))
 }
 
+/**
+ * Stop the engine's service and wait until it has ended. It stops the labs in it first, so this can take minutes: as long as
+ * systemd says that the service is stopping, nothing has failed, and its own stop time is the only limit. When `systemctl` gives up
+ * waiting, the stop goes on, and the same command waits for it again.
+ * @param {RuntimeCtx} ctx @param {'stop' | 'disable'} how `disable`: also for later starts of the computer
+ * @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', running: boolean, reason: string }>} `running`: the engine still runs,
+ *   or was stopping when systemd was last able to say
+ */
+export async function stopService(ctx, how) {
+  const args = ['--user', ...(how === 'stop' ? ['stop'] : ['disable', '--now']), SERVICE_NAME]
+  const tell = label => ctx.notice({ kind: 'progress', label, step: 0, total: null })
+  for (let waited = false; ; waited = true) {
+    const stop = await ctx.exec('systemctl', args, { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS })
+    const active = stop.code === 0 ? null : await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])
+    const state = active?.stdout.trim()
+    // `failed`: its processes ended with an error, and `systemctl stop` calls that stopped too.
+    if (active === null || state === 'inactive' || state === 'failed') {
+      if (waited) tell("Kovo's Docker has stopped; going on")
+      return { kind: 'stopped' }
+    }
+    if (state !== 'deactivating') {
+      return { kind: 'failed', running: waited || active.code === 0, reason: stop.stderr.trim() || `systemctl exited ${stop.code}` }
+    }
+    if (!waited) tell("waiting for Kovo's Docker to stop: it first stops what runs in it, each lab in its own order")
+    await ctx.sleep(ENGINE_STOP_POLL_MS)
+  }
+}
+
 /** Stop whatever Kovo started its engine as; its service stays set up. */
 async function haltEngine(ctx) {
   const p = linuxPaths(ctx.homedir)
   if (await exists(ctx, p.unit)) {
-    const limit = { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS }
-    const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], limit)
-    if (stop.code !== 0) throw new Error(`the service ${SERVICE_NAME} did not stop: ${stop.stderr.trim() || `exit ${stop.code}`}`)
+    const stop = await stopService(ctx, 'stop')
+    if (stop.kind === 'failed') throw new Error(`the service ${SERVICE_NAME} did not stop: ${stop.reason}`)
   }
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   if (pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))

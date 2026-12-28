@@ -37,6 +37,7 @@ import {
 } from 'node:fs'
 import { basename, join, posix, win32 } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
+import { addNamedAddresses } from './lab-address.mjs'
 import { updateCommand, updateKovo } from './install-behind.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
@@ -157,7 +158,7 @@ const REPO_OWNER_DIR = 'local'
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
- *       | import('./lab-restore.mjs').RefillWarning)[], blockedHosts: BlockedHost[],
+ *       | import('./lab-restore.mjs').RefillWarning | import('./lab-address.mjs').AddressWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
  *     buildHosts: BuildHostsReport }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[], buildHosts: BuildHostsReport }
@@ -654,7 +655,10 @@ async function bootLab(ctx, input, secrets, egress) {
   writeLabRecord(input.home, project, record)
 
   const services = readyServices(await serviceStates(lab))
-  const warnings = [...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile)]
+  const lent = { model, root: labRoot, project, entry: { service, network: network.name, alias, origin } }
+  const to = { kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
+  const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
+  const warnings = [...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [],

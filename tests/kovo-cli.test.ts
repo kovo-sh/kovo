@@ -478,7 +478,7 @@ test('kovo down keeps volumes unless --volumes; logs/status route to compose; mi
   const fake = await fakeKovo(t, {})
   const status = await cli(['status', '--dir', home, '--url', fake.url, '--json'], { runner })
   assert.equal(status.code, 0, status.stderr)
-  const parsed = JSON.parse(status.stdout)
+  const { data: parsed } = JSON.parse(status.stdout)
   assert.equal(parsed.health.ok, true)
   assert.deepEqual(parsed.services.map((s: { service: string }) => s.service), ['kovo', 'docker-proxy'])
   const down2 = await cli(['status', '--dir', home, '--url', 'http://127.0.0.1:1'], { runner })
