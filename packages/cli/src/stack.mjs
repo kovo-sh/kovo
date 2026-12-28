@@ -35,8 +35,8 @@ export {
   recordPulledImage, renderLocalLabFile, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 export {
-  compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, managedEngineError, nameStack, noUserSessionError, requireStack,
-  resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
+  compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, engineHome, isOwnEngine, managedEngineError, nameStack,
+  noUserSessionError, requireStack, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
 } from './stack-engine.mjs'
 export {
   MIN_DOCKER_API_VERSION, assertChromiumSandbox, assertDockerPreflights, checkChromiumSandbox, checkDockerApiVersion,
