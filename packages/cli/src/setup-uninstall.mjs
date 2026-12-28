@@ -42,10 +42,11 @@ function stillHereNote({ wsl, labFolders }, dataFolder) {
 export async function cmdUninstall(ctx, flags) {
   return onboardingCommand(ctx, flags, 'uninstall', async emit => {
     const home = resolveHome(ctx)
-    const { result, preserveRuntime, keptPackages, kvmGroup, ...kept } = await uninstallLocal(ctx, home, Boolean(flags.purge))
-    const data = { ...result, keptPackages, kvmGroup, ...kept }
+    const { result, preserveRuntime, keptPackages, kvmGroup, docker, ...kept } = await uninstallLocal(ctx, home, Boolean(flags.purge))
+    const data = { ...result, keptPackages, kvmGroup, keptImages: docker.keptImages, ...kept }
     const dataFolder = !flags.purge && existsSync(home) ? home : null
-    const note = `${stillHereNote(kept, dataFolder)}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
+    const dockerNotes = docker.notes.map(text => ` ${text}`).join('')
+    const note = `${dockerNotes}${stillHereNote(kept, dataFolder)}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     if (result.kind === 'uninstalled') {
       // A future reinstall must start the stopped stack again.
       if (!flags.purge) {
@@ -62,9 +63,13 @@ export async function cmdUninstall(ctx, flags) {
         'Kovo was removed. Removing a few system files it added needs administrator rights: run the command below.'
       return emit('needs_human', `${message}${note}`, data, normalizeRemediation(result.remediation))
     }
+    const unlimited = { max: Number.POSITIVE_INFINITY }
+    const failures = result.kind === 'blocked' ? '' : result.failed.map(({ result: { detail } }) => ` ${detail}`).join('')
     return emit(
       'error',
-      result.kind === 'blocked' ? redactText(result.reason) : `Some uninstall steps failed.${note}`,
+      result.kind === 'blocked'
+        ? redactText(result.reason, unlimited)
+        : `Kovo is not completely uninstalled.${redactText(failures, unlimited)}${note}`,
       data,
       normalizeRemediation(result.remediation),
     )

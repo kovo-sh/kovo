@@ -272,6 +272,14 @@ repo.
 macOS, the `kovo` Colima VM and its data disk in `~/.colima`). An existing Docker installation is kept. Without
 `--purge`, the next install reuses the old sandbox and its data.
 
+When Kovo ran in a Docker the user already had, `--purge` removes Kovo's containers, volumes, networks and images from it,
+and then checks that Docker lists none of them any more. If something is left, or Docker does not answer, the answer is an
+`error` that names it: relay `message` and `remediation[]`, and read what a command deletes before the user agrees to it.
+Images that the labs used but the user may have pulled themselves are kept, and `message` names them with their size.
+To check whether an older uninstall left Kovo's data in the user's own Docker, run
+`docker volume ls --filter name=kovo_kovo_data`: if it lists that volume, install Kovo again and run
+`kovo uninstall --purge --json`, which finds and deletes it.
+
 If the one-time sandbox script installed system packages, `--purge` keeps them and `message` names the command that
 removes each one. That is optional and not a leftover problem: relay it, and never run it yourself. `needs_human` comes
 back only when the script also changed system settings; relay its command.

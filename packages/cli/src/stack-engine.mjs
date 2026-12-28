@@ -12,7 +12,7 @@ import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './r
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
-import { DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, stackPaths } from './stack-files.mjs'
+import { DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, stackPaths } from './stack-files.mjs'
 import { CliError, parseIntOption, readState, stackConnection } from './util.mjs'
 import { IMAGE_TAG_RE, imagesForTag, installSource, serverPin } from './version.mjs'
 
@@ -146,7 +146,9 @@ function runtimeEnv(runtime, env) {
 export async function runStackDocker(ctx, config, args, options = {}) {
   const runtime = await stackRuntime(ctx, config)
   const [command, ...argv] = runtime.dockerArgv(args)
-  return ctx.runner(command, argv, { ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
+  const result = await ctx.runner(command, argv, { ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
+  if (args[0] === 'pull' && result.code === 0) recordPulledImage(config.home, args[1])
+  return result
 }
 
 /** The docker-proxy socket for `config` (memoized per config object). */

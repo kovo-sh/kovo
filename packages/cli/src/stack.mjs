@@ -9,11 +9,14 @@ import {
   compose, composeUpFailure, dockerFailure, requireStack, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket,
   stoppedDistroError,
 } from './stack-engine.mjs'
-import { SERVICES, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
+import {
+  SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
+} from './stack-files.mjs'
 import { assertChromiumSandbox, assertDockerPreflights } from './stack-preflight.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { PROJECT_LABEL } from './lab-network.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, errorFixes,
@@ -26,8 +29,8 @@ import {
 export { STATE_FILE, readState }
 export {
   BUNDLED_COMPOSE, BUNDLED_SECCOMP, COMPOSE_FILE, DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, LOCAL_LAB_FILE, PIN_FILE,
-  SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, localLabConsent, materializeStack, readDotEnv, renderLocalLabFile, renderPinFile,
-  stackPaths, writeAtomic, writeState,
+  SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, dataVolumeName, localLabConsent, materializeStack, pulledImages, readDotEnv,
+  recordPulledImage, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 export {
   compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, managedEngineError, noUserSessionError, requireStack,
@@ -241,14 +244,35 @@ function emitUp(ctx, summary) {
   ctx.out('')
 }
 
+/**
+ * The containers outside the stack that use Kovo's data volume, such as a lab's. While one is there,
+ * `docker compose down --volumes` keeps the volume and still exits 0.
+ * @returns {Promise<string[]>} their names; none when Docker does not answer, which `down` itself then reports
+ */
+async function dataVolumeHolders(ctx, config) {
+  const format = `{{.Label "${PROJECT_LABEL}"}}|{{.Names}}`
+  const filter = `volume=${dataVolumeName(config.project)}`
+  const res = await runStackDocker(ctx, config, ['container', 'ls', '-a', '--filter', filter, '--format', format])
+  if (res.code !== 0) return []
+  const rows = String(res.stdout ?? '').split('\n').filter(Boolean).map(line => line.split('|'))
+  return rows.filter(([project]) => project !== config.project).map(([, name]) => name)
+}
+
 export async function cmdDown(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   requireStack(config)
   const args = ['down', '--remove-orphans']
   if (flags.volumes === true) args.push('--volumes')
+  const holders = flags.volumes === true ? await dataVolumeHolders(ctx, config) : []
   const res = await compose(ctx, config, args, { stdio: flags.json ? 'pipe' : 'inherit' })
   if (res.code !== 0) throw dockerFailure('`docker compose down`', res)
+  if (holders.length > 0) {
+    throw new CliError(
+      `The stack was stopped, but Kovo's data is still in the volume ${dataVolumeName(config.project)}: ${holders.join(', ')} uses it.`,
+      { hint: 'Remove your labs with `kovo lab down`, then run `kovo down --volumes` again.' },
+    )
+  }
   ctx.err(flags.volumes === true
     ? '[kovo] Stack stopped and volumes removed (all scan data deleted).'
     : '[kovo] Stack stopped. Data volumes kept (pass --volumes to delete them).')
