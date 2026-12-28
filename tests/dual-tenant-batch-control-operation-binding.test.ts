@@ -203,6 +203,31 @@ describe('a control refused as another request never confirms', () => {
     assert.match(judge(cases['REST action']!).reason, /control_and_variant_route_mismatch/))
 })
 
+// Stated limit: each batch is served by a clean app that refuses its lone second item for that item's own sake, so the
+// refusal says nothing about the batch. The control is byte-for-byte the batch's foreign item in every pair.
+describe('recall-e8a2d3a4fa: a batch whose items differ in more than their id never confirms', () => {
+  const lone = (own: object, foreign: object) =>
+    bodies({ items: [foreign] }, { items: [own, foreign] })
+  const cases: Record<string, readonly [Wire, Wire]> = {
+    'read op inherited from the first item': lone({ id: OWN, op: 'read' }, { id: FOREIGN }),
+    'mutation mode inherited from the first item': lone(
+      { id: OWN, mode: 'append_comment' },
+      { id: FOREIGN },
+    ),
+    'budget transfer conserved only as a whole': lone(
+      { id: OWN, delta: -50 },
+      { id: FOREIGN, delta: 50 },
+    ),
+  }
+  for (const [name, pair] of Object.entries(cases))
+    test(name, () => {
+      assert.equal(binds(pair), false)
+      const res = judge(pair)
+      assert.equal(res.confirmed, false)
+      assert.match(res.reason, /control_and_variant_route_mismatch/)
+    })
+})
+
 describe('a request with no single reading never binds', () => {
   const dup = (id: string) => `{"action":"delete","action":"read","ids":[${id}]}`
   const one = `"${FOREIGN}"`

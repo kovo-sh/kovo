@@ -429,8 +429,13 @@ function evaluateBatchPartialAuthz(input: DualTenantBatchPartialAuthzInput): Fam
   const [c, b] = [input.singleForeignControlDenied, input.batchRequest],
     v = d.satisfied ? sealRecs([c, b]) : null,
     [sc, sb] = v ? [sealedStep(v, c), sealedStep(v, b)] : [null, null],
-    ids = { own: ownId, foreign: foreignId, requested: reqSet }
-  if (d.satisfied && !(sc && sb && batchControlBinds(sc, sb, ids, new Set([ownT, foreignT]))))
+    ids = { own: ownId, foreign: foreignId, requested: reqSet },
+    ctl = sc && { ...sc, responseHeaders: c.responseHeaders ?? null },
+    key = input.controlIdempotencyKey
+  if (
+    d.satisfied &&
+    !(ctl && sb && batchControlBinds(ctl, sb, ids, new Set([ownT, foreignT]), key))
+  )
     return deny(F_DUAL, 'control_and_variant_route_mismatch', sub)
   return d.satisfied
     ? ok(F_DUAL, sub, 'batch_partial_authorization_bypass_confirmed', {

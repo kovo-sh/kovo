@@ -77,6 +77,7 @@ import {
   GUARD_ANON_RE,
   reqJsonOf,
 } from './family-3.ts'
+import type { ControlIdempotencyKey } from '../support/batch-control-binding.ts'
 
 export {
   entryRefsEntity,
@@ -565,6 +566,8 @@ export interface DualTenantBatchPartialAuthzInput extends WithVerifier {
   foreignMutationPersisted?: boolean
   /** BH46: host-resolved issuer per capability-handle record id (the actor who minted the handle). */
   capabilityIssuers?: Readonly<Record<string, string>>
+  /** recall-c8f4727227: host transcript scan of the control's own `Idempotency-Key`; absent never binds a differing key. */
+  controlIdempotencyKey?: ControlIdempotencyKey
 }
 export type DualTenantAbacInput =
   | DualTenantCrossOrgTransferInput
