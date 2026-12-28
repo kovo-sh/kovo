@@ -101,8 +101,32 @@ interface CarriedValues {
   readonly textHaystacks: Set<string>
 }
 const noValues = (): CarriedValues => ({ exact: new Set(), textHaystacks: new Set() })
-const carries = (c: CarriedValues, v: string): boolean =>
-  c.exact.has(v) || [...c.textHaystacks].some(h => h.includes(v) && namesToken(h, v))
+
+/** Whether `text` holds `token` ending where a word ends. Its left edge is free: `token` opens with an escape. */
+function endsAsToken(text: string, token: string): boolean {
+  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1))
+    // @syntactic-regex: wire-grammar Unicode letter / digit, the word boundary of `namesToken`
+    if (!/^[\p{L}\p{N}]/u.test(text.slice(at + token.length, at + token.length + 2))) return true
+  return false
+}
+
+/**
+ * Whether the exchange may have carried `v`. A text does not say which grammar its backslashes follow, so `v` also counts
+ * folded as {@link addText} folds the text, alone and as the end of a path (`C:\vault` holds `vault`, though its `\v` folds
+ * to one character). A value that is nothing but backslashes tells nothing.
+ */
+function carries(c: CarriedValues, v: string): boolean {
+  if (c.exact.has(v)) return true
+  const folded = foldBackslashes(v).toLowerCase(),
+    pathEnd = foldBackslashes(`\\${v}`).toLowerCase()
+  if (folded === '') return true
+  return [...c.textHaystacks].some(
+    h =>
+      (h.includes(v) && namesToken(h, v)) ||
+      (h.includes(folded) && namesToken(h, folded)) ||
+      endsAsToken(h, pathEnd),
+  )
+}
 
 // Every reader below adds what it decoded to `out` and returns false when the text may carry a value it could not read.
 
@@ -116,7 +140,9 @@ const addRendered = (out: CarriedValues, text: string): void => {
     : []
   // @syntactic-regex: wire-grammar WHATWG inter-element white space, rendered as one space
   const spaced = decodeHtmlCharRefs(runs.join(' '), 'text').replace(/\s+/g, ' ')
-  for (const t of [text, htmlVetoText(text), spaced]) out.textHaystacks.add(normVal(t))
+  // Untrimmed: a folded escape may open the text.
+  for (const t of [text, htmlVetoText(text), spaced])
+    out.textHaystacks.add(deRedactIdentityValue(t))
 }
 
 /** The one-character backslash escapes of JSON, JavaScript and GraphQL strings. */
@@ -138,11 +164,18 @@ const HEX_DIGITS = '0123456789abcdef'
 const hexDigit = (c: string | undefined): number =>
   c === undefined ? -1 : HEX_DIGITS.indexOf(c.toLowerCase())
 
-/** The character a `\xHH`, `\uHHHH` or `\u{H+}` escape at `at` (its backslash) names, and where it ends; else `null`. */
-function hexEscapeAt(text: string, at: number): { char: string; end: number } | null {
-  const braced = text.startsWith('u{', at + 1),
+/**
+ * The character a `\xHH`, `\uHHHH` or `\u{H+}` escape names, and where it ends; else `null`. Its backslash is at `at`, and
+ * `letter` is the one after it, as the caller reads its case.
+ */
+function hexEscapeAt(
+  text: string,
+  at: number,
+  letter: string | undefined,
+): { char: string; end: number } | null {
+  const braced = letter === 'u' && text[at + 2] === '{',
     from = at + (braced ? 3 : 2),
-    width = braced ? Infinity : text[at + 1] === 'u' ? 4 : text[at + 1] === 'x' ? 2 : 0
+    width = braced ? Infinity : letter === 'u' ? 4 : letter === 'x' ? 2 : 0
   let i = from,
     code = 0
   for (; i - from < width; i++) {
@@ -170,7 +203,7 @@ function escapeAt(text: string, at: number): { char: string; end: number } {
     asSent = { char: '\\', end: at + 1 }
   if (next === undefined) return asSent
   if (simple !== undefined) return { char: simple, end: at + 2 }
-  if (next === 'x' || next === 'u') return hexEscapeAt(text, at) ?? asSent
+  if (next === 'x' || next === 'u') return hexEscapeAt(text, at, next) ?? asSent
   const lineEnd = LINE_ENDS.find(end => text.startsWith(end, at + 1))
   if (lineEnd !== undefined) return { char: '', end: at + 1 + lineEnd.length }
   // LegacyOctalEscapeSequence, one byte at most: `\0`, `\351`.
@@ -186,9 +219,30 @@ function escapeAt(text: string, at: number): { char: string; end: number } {
 
 /** The same under a grammar (Python, PHP, lenient JSON) that keeps a backslash it gives no meaning: `C:\qux` is as sent. */
 function lenientEscapeAt(text: string, at: number): { char: string; end: number } {
-  const simple = SIMPLE_ESCAPES.get(text[at + 1] ?? '')
+  const next = text[at + 1],
+    simple = SIMPLE_ESCAPES.get(next ?? '')
   if (simple !== undefined) return { char: simple, end: at + 2 }
-  return hexEscapeAt(text, at) ?? { char: '\\', end: at + 1 }
+  return hexEscapeAt(text, at, next) ?? { char: '\\', end: at + 1 }
+}
+
+/**
+ * The same with no grammar assumed. Writers disagree on which escapes exist and on whether a lone backslash is escaped
+ * (`C:\vault` beside a `\u00e9`), so a run of backslashes of any length, `\u005c` included, folds with what follows it: to
+ * the character a named or hex escape names, else to one backslash (none at the end of the text, where a value may stop
+ * before a quote). Letter case is ignored, as `normVal` drops it. A value and a text that spells it at any escape level
+ * fold alike ({@link carries}).
+ */
+function foldedEscapeAt(text: string, at: number): { char: string; end: number } {
+  for (let last = at; ;) {
+    while (text[last + 1] === '\\') last += 1
+    const letter = text[last + 1]?.toLowerCase(),
+      simple = letter === undefined ? undefined : SIMPLE_ESCAPES.get(letter)
+    if (simple !== undefined) return { char: simple, end: last + 2 }
+    const hex = hexEscapeAt(text, last, letter)
+    if (hex === null) return { char: letter === undefined ? '' : '\\', end: last + 1 }
+    if (hex.char !== '\\') return { char: last > at ? `\\${hex.char}` : hex.char, end: hex.end }
+    last = hex.end - 1
+  }
 }
 
 /** One left-to-right pass over the backslash escapes of a string or template literal, as `read` reads each. */
@@ -202,6 +256,8 @@ function decodeBackslashEscapes(text: string, read: typeof escapeAt): string {
   }
   return out + text.slice(from)
 }
+
+const foldBackslashes = (text: string): string => decodeBackslashEscapes(text, foldedEscapeAt)
 
 // kovo-cap: physical:OWNER_BINDING_DECODED_CHARS — characters of decoded spellings read per exchange across every escape
 // level; an exchange past it is unread (fail closed). A level can peel one escape off the whole text, so it bounds time.
@@ -228,13 +284,20 @@ const percentDecoded = (text: string): string[] =>
 /**
  * A text (source code, or JSON read as text) at every level of backslash and percent escapes, down to where decoding
  * changes nothing: a JSON document in a string literal is escaped twice. Each level counts, as a value may itself hold a
- * backslash. `false` past the budget: the escapes left may hide a value.
+ * backslash, and so does the grammar-free fold. `false` past the budget: the escapes left may hide a value.
  */
 function addText(out: CarriedValues, text: string, budget: WalkBudget): boolean {
   const spellings = new Set([text])
   // A `Set` also visits what is added while it is iterated. Each decoding shortens the text or turns `+` into a space.
   for (const spelling of spellings) {
     addRendered(out, spelling)
+    // The fold spells every level at once, so it is compared and not decoded further.
+    const folded = foldBackslashes(spelling)
+    if (!spellings.has(folded)) {
+      budget.decodedChars += folded.length
+      if (budget.decodedChars > MAX_DECODED_CHARS) return false
+      addRendered(out, folded)
+    }
     for (const next of [
       decodeBackslashEscapes(spelling, escapeAt),
       decodeBackslashEscapes(spelling, lenientEscapeAt),
