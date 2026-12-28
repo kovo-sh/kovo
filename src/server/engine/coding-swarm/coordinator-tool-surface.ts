@@ -95,8 +95,8 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'method nobody sent), routeCoverageFile (route-coverage.json: ' +
     'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
     'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (one line: idle_worker_slots, ' +
-    'unvisited_dirs, and unproved_served_2xx, the operations answered 2xx with no access prove yet: DELETE/PUT/PATCH ' +
-    'first, then POST, object-ID reads, other reads)}. ' +
+    'unvisited_dirs, and unproved_served_2xx, the operations answered 2xx to a persona with no access prove there yet: ' +
+    'DELETE/PUT/PATCH first, then POST, reads served to a persona answered 403 elsewhere, object-ID reads, other reads)}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

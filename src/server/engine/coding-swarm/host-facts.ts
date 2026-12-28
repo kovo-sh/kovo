@@ -50,9 +50,10 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   open_leads:
     'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: the ones with a verified --at whose route ' +
     'answered 2xx',
-  unproved_source_routes: 'kovo-board route operations with no access prove yet',
+  unproved_source_routes:
+    'kovo-board route operations with no access prove yet, or none yet as some persona they answered 2xx',
   unproved_cross_persona_2xx:
-    'operations with no access prove yet that answered two or more personas 2xx in one state',
+    'the same operations, from any source, that answered two or more personas 2xx in one state',
   unproved_single_persona_2xx:
     "the same, to no two personas in one state (listed first: 2xx across forks, or beside another account's 403); " +
     'untried_by_others: no other persona was answered there',
@@ -61,7 +62,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'unowned: unproved item DELETEs whose collection answered some persona 403; no worker is assigned to any ' +
     'unproved_* row until you spawn one',
   unsent_mutating_ops:
-    'discovered state-changing operations no request has reached (source-spelled, then object, first); ' +
+    'discovered state-changing operations no request has reached (source-spelled first, resource families in turns); ' +
     'sibling_2xx: the path answered a persona not declared admin 2xx',
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:

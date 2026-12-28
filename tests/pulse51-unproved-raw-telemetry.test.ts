@@ -95,8 +95,8 @@ describe('unproved_* footer segments', () => {
     const personas = ['alice', 'bob']
     assert.deepEqual(coverage.unproved_source_routes, [{ op: 'DELETE /keys/:id', origin: A }])
     assert.deepEqual(coverage.unproved_cross_persona_2xx, [
-      { op: 'PATCH /orders/:id', origin: A, access: 'write', personas },
-      { op: 'GET /orders/:id', origin: A, access: 'read', personas },
+      { op: 'PATCH /orders/:id', origin: A, access: 'write', personas, refusedElsewhere: ['bob'] },
+      { op: 'GET /orders/:id', origin: A, access: 'read', personas, refusedElsewhere: ['bob'] },
     ])
     assert.deepEqual(coverage.unproved_delete_beside_collection_403, [
       {

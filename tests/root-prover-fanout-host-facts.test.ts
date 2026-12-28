@@ -82,9 +82,9 @@ function surface() {
       const out = ledger.recordExchange({ origin, method, path, ...by, ...round })
       assert.equal(out.kind, 'recorded')
     },
-    prove: (method: string, path: string) => {
+    prove: (method: string, path: string, persona = 'alice') => {
       const verdict = judgedVerdictOf('open')
-      const by = { oracle: 'intra_tenant_rbac', persona: 'alice', verdict, reasonCode: null }
+      const by = { oracle: 'intra_tenant_rbac', persona, verdict, reasonCode: null }
       assert.equal(ledger.recordProve({ origin: TARGET, method, path, ...by }).kind, 'recorded')
     },
   }
@@ -114,14 +114,19 @@ describe('the unproved facts', () => {
     }
     answer('GET', '/mine', 'alice', 200)
     answer('GET', '/mine', 'bob', 403)
-    const both = { origin: TARGET, personas: ['alice', 'bob'] }
+    const both = { origin: TARGET, personas: ['alice', 'bob'], refusedElsewhere: ['bob'] }
     assert.deepEqual(adapter.coverage().unproved_cross_persona_2xx, [
       { op: 'PATCH /orders/:id', access: 'write', ...both },
       { op: 'GET /orders/:id', access: 'read', ...both },
     ])
+    const counts = () => {
+      const { crossPersonaReads, crossPersonaWrites } = adapter.tally().unproved
+      return [crossPersonaReads, crossPersonaWrites]
+    }
     prove('PATCH', '/orders/7')
-    const { crossPersonaReads, crossPersonaWrites } = adapter.tally().unproved
-    assert.deepEqual([crossPersonaReads, crossPersonaWrites], [1, 0])
+    assert.deepEqual(counts(), [1, 1], 'bob was served there too and never judged')
+    prove('PATCH', '/orders/7', 'bob')
+    assert.deepEqual(counts(), [1, 0])
   })
 
   it('collection 403 beside an item DELETE: the direct parent on the same origin only', () => {
@@ -184,6 +189,7 @@ describe('the unproved facts', () => {
     const again = renderRootFooterDelta(rootFooterSegments(facts()), first.state)
     assert.equal(again.text, left)
     prove('DELETE', '/keys/7')
+    prove('DELETE', '/keys/7', 'bob')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)
     const none = ['source_routes', 'cross_persona_2xx', 'delete_beside_collection_403']
     assert.equal(closed.text, `${left} ${none.map(k => `unproved_${k}=none`).join(' ')}`)

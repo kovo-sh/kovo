@@ -185,18 +185,20 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "proofs: [{phase, oracle, persona, verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
-      'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
-      'unproved_single_persona_2xx: [{op, origin, access, personas, otherPersonas}], ' +
+      'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: ' +
+      '[{op, origin, access, personas, refusedElsewhere}], ' +
+      'unproved_single_persona_2xx: [{op, origin, access, personas, otherPersonas, refusedElsewhere}], ' +
       'unproved_redirect_only: [{op, origin, access, personas, locations}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], ' +
-      'partly_judged: [{op, origin, judged: [family], unproved: [family]}], ' +
+      'partly_judged: [{op, origin, judged: [family], unproved: [family], unjudgedPersonas}], ' +
       'anchoredDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
-      '(unproved_*: no access-control prove of this run reached the kernel on it; ' +
-      'partly_judged: the kernel judged some proof family there, and those in unproved are still open; ' +
+      '(unproved_*: no access-control prove of this run reached the kernel on it, or none sent as some persona it ' +
+      'answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
+      'partly_judged: the kernel judged some proof family there, and those in unproved, or unjudgedPersonas, are still open; ' +
       'otherPersonas: answered there, never 2xx; ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
       'sibling2xxPersonas: not declared admin, answered 2xx by another operation on the same path; ' +
