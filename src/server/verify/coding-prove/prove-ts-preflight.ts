@@ -241,8 +241,15 @@ function sdkOwnersOf(sdk: ts.SourceFile, name: string): readonly string[] {
   return [...owners]
 }
 
-/** What to run instead of an unknown member: its page-policy refusal, else the interfaces that do declare it. */
+/** The `kovo.users` type and its repair (the same one `prove-users-slot-guard.ts` gives a dynamic key at run time). */
+const USERS_TYPE = 'KovoUsers'
+const USERS_HINT =
+  'kovo.users is a fixed slot map, not keyed by persona id: ' +
+  'kovo.user("<id>") (one persona by id) | kovo.users.all (every persona); '
+
+/** What to run instead of an unknown member: the slot-map repair, its page-policy refusal, else the interfaces that do declare it. */
 function memberHint(sdk: ts.SourceFile, parts: readonly ts.Type[], name: string): string {
+  if (parts.some(p => sdkNameOf(p) === USERS_TYPE)) return USERS_HINT
   for (const part of parts) {
     const key = pagePolicyKeyOf(sdkNameOf(part), name)
     const denied = key === null ? null : deniedPageMethodMessage(key)

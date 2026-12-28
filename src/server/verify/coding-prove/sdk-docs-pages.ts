@@ -12,6 +12,7 @@ import type { V2MinimalSnippetId } from './prove-sdk-hints.ts'
 import { REJECT_EXAMPLES } from './prove-reject-plain-text.ts'
 import {
   CROSS_USER_STORED_BROWSER_RECIPE,
+  CSRF_WRITE_SECTION,
   LIST_ROLE_PROBE_RECIPE,
   QUEUED_JOB_RECIPE,
 } from './sdk-docs-recipes.ts'
@@ -387,6 +388,7 @@ const domAndForms = (): readonly string[] =>
     'and throws on a `File` entry; `{ body: fd }` is multipart/form-data (file uploads); a `Blob` body is sent as bytes.',
     'An unfilled `<input type=file>` is skipped by both. Set one carrier per request.',
     '',
+    ...CSRF_WRITE_SECTION,
     '## Stored payload behind a form token (`xss_stored`)',
     '',
     'Read the form and its CSRF token in `kovo.setup`: the first request of `kovo.probe` must be the write itself.',
