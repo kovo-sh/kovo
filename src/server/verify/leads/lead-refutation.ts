@@ -61,23 +61,43 @@ function addressesShownObject(f: KisFact, shown: string, canary: string, probe: 
   return collection !== undefined && asked.at(-2) === collection
 }
 
+const responseTextOf = (f: KisFact): string =>
+  typeof f.responseBody === 'string' ? f.responseBody : JSON.stringify(f.responseJson ?? null)
+
 /**
- * Whether the sealed wire shows that the probe selected the object holding the victim canary: before the probe, another
+ * The victim canaries the round was judged on. Only a tenancy capsule claims its one; every other capture (an AuthZ core,
+ * a codec-less kernel) records its mints in the host ledger alone. There the probe must show none of another persona's
+ * seeds: with one of them shown, the absence the kernel judged is not the whole answer.
+ */
+function victimSeedsOf(s: KernelInputSnapshotV1, probe: KisFact): readonly string[] {
+  if (s.claims.victimCanary) return [s.claims.victimCanary]
+  const seeds = s.canaries
+    .filter(c => c.purpose === 'victim_seed' && c.ownerPersona !== probe.actorPersona)
+    .map(c => c.value)
+  const answer = responseTextOf(probe)
+  return seeds.some(seed => carriesCanaryBytes(answer, seed)) ? [] : seeds
+}
+
+/**
+ * Whether the sealed wire shows that the probe selected the object holding a victim canary: before the probe, another
  * authenticated persona was served the canary by the request the probe repeats, or under the id the probe asks for.
  */
 function probeSelectionOf(s: KernelInputSnapshotV1): ProbeSelection {
-  const canary = s.claims.victimCanary
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
-  if (!canary || probe === undefined || probe.seq === null) return 'unattested'
+  if (probe === undefined || probe.seq === null) return 'unattested'
   const { seq: probedAt, origin, actorPersona } = probe
+  const seeds = victimSeedsOf(s, probe)
   const isSelected = s.facts.some(f => {
     if (f.seq === null || f.seq >= probedAt || f.origin !== origin) return false
     if (isActorlessKisFact(f) || isAnonymousKisFact(s, f) || f.actorPersona === actorPersona)
       return false
-    const shown =
-      typeof f.responseBody === 'string' ? f.responseBody : JSON.stringify(f.responseJson ?? null)
-    if (!outcomeIsOk(foldStatus(f.status)) || !carriesCanaryBytes(shown, canary)) return false
-    return namesProbedObject(s, f, probe) || addressesShownObject(f, shown, canary, probe)
+    if (!outcomeIsOk(foldStatus(f.status))) return false
+    const shown = responseTextOf(f)
+    return seeds.some(
+      seed =>
+        carriesCanaryBytes(shown, seed) &&
+        (namesProbedObject(s, f, probe) || addressesShownObject(f, shown, seed, probe)),
+    )
   })
   return isSelected ? 'owner_object' : 'unattested'
 }

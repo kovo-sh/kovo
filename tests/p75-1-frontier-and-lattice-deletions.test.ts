@@ -160,6 +160,32 @@ describe('an absent canary', () => {
     }
   })
 
+  it('reads the mint ledger of a capsule that claims no canary, and no seed the wire leaves open', () => {
+    const claimed = absent('/api/notes/7')
+    const { victimCanary: _, ...claims } = claimed.claims
+    const seed = {
+      ...{ value: CANARY, purpose: 'victim_seed', ownerPersona: 'owner_b', ownerTenant: 'team-b' },
+      ...{ mintedInExchangeId: null, mintedSeq: null },
+    }
+    const other = { ...seed, value: 'kovo-owner-canary-5b20de91' }
+    const ledger = { ...claimed, claims, canaries: [seed] }
+    const elsewhere = absent('/api/notes/8', { path: '/api/notes/7' })
+    const showing = ledger.facts.map(f =>
+      f.exchangeId === claims.probe ? { ...f, responseBody: JSON.stringify(other) } : f,
+    )
+    assert.deepEqual(refutes(ledger), { reach: 'own_oracle', alone: true })
+    assert.deepEqual(refutes({ ...ledger, canaries: [other, seed] }), refutes(ledger))
+    for (const [why, snapshot] of [
+      ['another object', { ...ledger, facts: elsewhere.facts }],
+      ['a seed of the prober', { ...ledger, canaries: [{ ...seed, ownerPersona: 'member_a' }] }],
+      ['another purpose', { ...ledger, canaries: [{ ...seed, purpose: 'authz_host_mint' }] }],
+      ['another seed shown', { ...ledger, facts: showing, canaries: [seed, other] }],
+    ] as const) {
+      assert.deepEqual(refutes(snapshot), { reach: 'none', alone: false }, why)
+      assert.deepEqual(vetoesOf(snapshot), [], why)
+    }
+  })
+
   it('settles no authz coverage by its code alone; a safe answer still does', () => {
     assert.equal(refutedReadingOf(CANARY_ABSENT), 'attempt_defect')
     assert.equal(refutedReadingOf(CANARY_ABSENT, 'owner_object'), 'target_safe')

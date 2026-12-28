@@ -53,6 +53,7 @@ import {
   snap,
   wire,
 } from './helpers/dj-dbop-bracket.ts'
+import { vetoesOf } from './helpers/wire-veto-intake.ts'
 
 // ---- rounds ----
 
@@ -688,5 +689,27 @@ describe('sanitization', () => {
       'the planted row draw stays readable',
     )
     assert.deepEqual(sanitizeKernelInputSnapshot(clean), clean)
+  })
+})
+
+describe('pmr-1ba76ead16b6: a persisted effect capsule names the owner mint in its ledger alone', () => {
+  /** The refusal round whose owner read names its note beside the canary, and whose probe is answered `json`. */
+  const answering = (json: unknown): KernelInputSnapshotV1 => {
+    const answers = new Map<string, unknown>([
+      ['locator', { id: NOTE_B, title: CANARY }],
+      ['probe', json],
+    ])
+    const hops = REFUSAL.map(h => ({ ...h, json: answers.get(h.id) ?? h.json }))
+    return persisted(judgedEffect(recorded(hops)).captured)
+  }
+
+  it('an absent canary vetoes the object the owner was served it on; a disclosure never does', () => {
+    const safe = answering({ kind: 'note' })
+    assert.equal(safe.verdict.reasonCode, 'canary_absent_from_probe_data')
+    assert.equal(safe.claims.victimCanary, undefined)
+    assert.equal(vetoesOf(safe).length, 1)
+    const leaked = answering({ title: CANARY })
+    assert.equal(leaked.verdict.confirmed, true)
+    assert.deepEqual(vetoesOf(leaked), [])
   })
 })

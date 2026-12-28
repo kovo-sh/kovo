@@ -14,8 +14,14 @@ import {
   classifyKernelRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  createSeamScanRuntime,
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
+import { vetoesOf } from './helpers/wire-veto-intake.ts'
 
 type T = Pick<TestContext, 'after'>
 type Twin = 'vulnerable' | 'clean'
@@ -216,4 +222,39 @@ describe('tenancy_handle_squat prove-host settlement', () => {
     assert.equal(classifyKernelRejectCode('victim_mint_unbound'), 'unseedable_custody')
     assert.equal(isKernelRefutation('victim_mint_unbound'), false)
   })
+
+  // pmr-1ba76ead16b6: a codec-less kernel's capsule names the owner's mint in its `canaries` ledger alone.
+  for (const [twin, vetoes] of [
+    ['clean', 1],
+    ['vulnerable', 0],
+  ] as const)
+    it(`pre_registration: the sealed ${twin} round leaves ${vetoes} wire vetoes`, async t => {
+      const host = await createSeamScanSharedHost()
+      t.after(() => host.dispose())
+      const target = await startSquatApp(t, twin)
+      const rt = await createSeamScanRuntimeOnHost(
+        { kind: 'shared', host },
+        { target, personas: PERSONAS },
+      )
+      try {
+        const mode = 'pre_registration'
+        const script = exampleOf(mode)
+        const out = await rt.kernel.runProofScript({ oracle: 'tenancy_handle_squat', mode, script })
+        assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
+        const runId = rt.cell.run.id
+        const reader = host.storage.createKisExchangeReader(runId)
+        const capsules = host.storage.listKernelInputSnapshots(runId).map(row => {
+          const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
+          assert.ok(read.ok, 'every sealed capsule reads back')
+          return read.snapshot
+        })
+        reader.dispose()
+        const absent = capsules.filter(s => s.reasonCode?.endsWith(CLEAN_REJECT[mode]))
+        assert.equal(absent.length, vetoes)
+        assert.ok(absent.every(s => s.claims.victimCanary === undefined))
+        assert.equal(vetoesOf(...capsules).length, vetoes)
+      } finally {
+        await rt.dispose()
+      }
+    })
 })
