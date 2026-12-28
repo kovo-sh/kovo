@@ -27,6 +27,7 @@
  */
 import { isLeadAdmitClass, type LeadAdmitClass, type LeadRejectClass } from '../../../lead.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import type { SandboxEnvironmentCode } from '../../core/coverage/prove-outcome-classifier.ts'
 import { mergeRejectCodeTable } from './reject-codes/registry.ts'
 import type {
   IntegrityReading,
@@ -119,7 +120,11 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   // P5C: the run has no lab fork universe (or its checkout failed); `kovo.ws` / `kovo.browser` inside a fork.
   fork_unavailable: 'environment',
   fork_scope_unsupported: 'script_error',
-} satisfies Record<ProveSandboxMisuseCode, 'script_error' | 'environment'>)
+} satisfies {
+  readonly [C in ProveSandboxMisuseCode]: C extends SandboxEnvironmentCode
+    ? 'environment'
+    : 'script_error'
+} & Record<SandboxEnvironmentCode, 'environment'>)
 
 const MISUSE_KIND_CLASS = { script_error: I, environment: G } as const
 

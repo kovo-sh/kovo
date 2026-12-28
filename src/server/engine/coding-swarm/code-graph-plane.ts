@@ -30,7 +30,7 @@ import {
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
-import type { CodeGraphIndexRead } from './code-graph-frontier.ts'
+import type { GraphAvailability } from './code-graph-frontier.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
   CODE_GRAPH_DB_FILE,
@@ -188,32 +188,34 @@ function readyOpeningLine(plane: RunSharedPlane, summary: string): string {
 }
 
 /**
- * The source files the plane's graph holds or has no grammar for (`CodeGraphFrontier`); an unreadable graph is
- * counted and reads as `none`.
+ * The plane's graph as `CodeGraphFrontier` reads it. An unreadable build mark or graph is counted and typed
+ * `unreadable`, never taken for a run without a graph.
  */
 export function readCodeGraphIndex(
   planeHostDir: string,
   bump: (name: string) => void,
-): CodeGraphIndexRead {
+): GraphAvailability {
+  let reason: Extract<GraphAvailability, { kind: 'unreadable' }>['reason'] = 'status_unreadable'
   try {
     const status = codeGraphStatus(planeHostDir)
     switch (status.kind) {
       case 'pending':
         return { kind: 'pending' }
       case 'absent':
+        return { kind: 'unavailable', reason: 'no_repository' }
       case 'failed':
-        return { kind: 'none' }
-      case 'ready':
-        return {
-          kind: 'ready',
-          files: readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE)),
-        }
+        return { kind: 'unavailable', reason: 'build_failed' }
+      case 'ready': {
+        reason = 'index_unreadable'
+        const files = readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE))
+        return { kind: 'ready', index: { files } }
+      }
       default:
         return assertNever(status, 'code graph status')
     }
   } catch {
     bump('surface.code_graph.index_unreadable')
-    return { kind: 'none' }
+    return { kind: 'unreadable', reason }
   }
 }
 
