@@ -10,7 +10,7 @@ import type { SignInPass } from './issued-session-custody.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import { signInErrorResponses, withoutSecrets, type SignInResponder } from './login-observation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
-import { otherWayIn, type ProviderSearch } from './provider-control.ts'
+import { controlSelectors, otherWayIn, type ProviderSearch } from './provider-control.ts'
 import {
   candidateHeaders,
   candidateValues,
@@ -94,10 +94,11 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       password: passwordField.selector,
       oneTimeCode: OTP_INPUT,
       ssoLink: SSO_HANDOFF_LINK,
+      controls: controlSelectors(validatedLoginUrl, providerSearch.signIn),
     },
     errorResponses,
     blockedRequests,
-    async () => (formRefused ? await otherWayIn(page, providerSearch) : null),
+    async () => (formRefused ? await otherWayIn(providerSearch) : null),
     notRunning,
   )
   // No page opened, so nothing was refused, throttled or rejected: the app is down.

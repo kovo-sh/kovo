@@ -15,7 +15,10 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { LabVendorRoutes } from '../src/domain.ts'
 import { signInThrough } from '../src/server/boundary/auth/lab-idp-sign-in.ts'
-import { reachSignInProvider } from '../src/server/boundary/auth/provider-control.ts'
+import {
+  reachSignInProvider,
+  type SignInTab,
+} from '../src/server/boundary/auth/provider-control.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import type { PersonaSignIn } from '../src/server/boundary/custody/lab-sign-in-providers.ts'
 import { MockSmtpInbox } from '../src/server/runtime/lab/ext-mock-smtp.ts'
@@ -107,12 +110,16 @@ function signInWith(kinds: string[]): PersonaSignIn {
   return { ...none, emailCode: { kind: 'none' }, vendorRoutes }
 }
 
-/** A sign-in page whose buttons each send the browser to one of `targets`, in that order. */
+/** A sign-in page whose buttons each send the browser to one of `targets`, in that order; `open` opens it once more. */
 function buttonPage(targets: readonly string[]) {
+  const clicked: string[] = []
+  return { clicked, open: async () => buttonTab(targets, clicked) }
+}
+
+function buttonTab(targets: readonly string[], clicked: string[]): SignInTab {
   let at = `${APP}/login`
   const listeners = new Map<string, (raw: unknown) => void>()
   const frame = {}
-  const clicked: string[] = []
   const locator = (selector: string): AuthBrowserLocator => {
     const isButtons = selector.startsWith('button:enabled')
     const nth = Number(selector.split(' >> nth=')[1] ?? 0)
@@ -123,7 +130,10 @@ function buttonPage(targets: readonly string[]) {
       click: async () => {
         const target = targets[nth] ?? assert.fail(selector)
         clicked.push(target)
-        const request = { url: () => target, isNavigationRequest: () => true, frame: () => frame }
+        const request = {
+          ...{ url: () => target, method: () => 'GET', redirectedFrom: () => null },
+          ...{ isNavigationRequest: () => true, frame: () => frame },
+        }
         listeners.get('request')?.(request)
         at = target
         listeners.get('requestfinished')?.(request)
@@ -137,21 +147,24 @@ function buttonPage(targets: readonly string[]) {
     waitForLoadState: async () => undefined,
     url: () => at,
     locator,
+    evaluate: async () => ({}),
     mainFrame: () => frame,
     on: (event: string, listener: (raw: unknown) => void) => void listeners.set(event, listener),
   } as unknown as AuthBrowserPage
-  return { page, clicked, at: () => new URL(at).origin }
+  const context = { storageState: async () => ({ cookies: [], origins: [] }) }
+  return { page, context, isApp: origin => origin === APP }
 }
 
-const reach = (page: AuthBrowserPage, signIn: PersonaSignIn) =>
-  reachSignInProvider(
-    page,
+const reach = async ({ open }: ReturnType<typeof buttonPage>, signIn: PersonaSignIn) =>
+  await reachSignInProvider(
+    await open(),
     {
       loginUrl: `${APP}/login`,
       signIn,
       timeoutMs: 5_000,
       blocks: createSignInBlockRecorder(),
       assertLive: () => undefined,
+      openSignInPage: open,
     },
     [{ selector: 'form', state: 'visible' }],
   )
@@ -164,22 +177,22 @@ test('an account goes to its own provider when the page offers two, else to the 
     ['google', GOOGLE, 1],
     ['oidc', OIDC, 2],
   ] as const) {
-    const { page, clicked, at } = buttonPage(targets)
-    await reach(page, signInThrough(both, via))
-    assert.equal(at(), origin, via)
-    assert.equal(clicked.length, clicks, via)
+    const offered = buttonPage(targets)
+    const { page } = await reach(offered, signInThrough(both, via))
+    assert.equal(new URL(page.url()).origin, origin, via)
+    assert.equal(offered.clicked.length, clicks, via)
   }
 })
 
 test('an account whose provider is not on the page or not in the lab never goes to another one', async () => {
-  const { page } = buttonPage([`${GOOGLE}/o/oauth2/v2/auth`])
+  const offered = buttonPage([`${GOOGLE}/o/oauth2/v2/auth`])
   await assert.rejects(
-    reach(page, signInThrough(signInWith(['google', 'oidc']), 'oidc')),
+    reach(offered, signInThrough(signInWith(['google', 'oidc']), 'oidc')),
     /No control on .*\/login leads to the lab's sign-in provider \(OpenID Connect sign-in\)/,
   )
   const other = buttonPage([`${GOOGLE}/o/oauth2/v2/auth`])
   await assert.rejects(
-    reach(other.page, signInThrough(signInWith(['google']), 'microsoft')),
+    reach(other, signInThrough(signInWith(['google']), 'microsoft')),
     /the project's lab does not run it/,
   )
   assert.deepEqual(other.clicked, [])

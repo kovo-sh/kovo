@@ -225,7 +225,8 @@ describe('a sign-in page that posts for its configuration before it shows a form
       const listed = blockedRequests.map(({ url, needed }) => [url, needed])
       assert.deepEqual(
         listed,
-        READS.map(path => [origin + path, false]),
+        READS.map(path => [origin + path, true]),
+        'the page then showed no control, so it needed them',
       )
       for (const blocked of blockedRequests) {
         assert.match(blocked.reason, reason)
