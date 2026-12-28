@@ -21,6 +21,8 @@ const FORMS = {
     code: 'true',
     type: 'multipart/form-data; boundary=form-cw',
   },
+  whole_text_true: { form: 'true', code: 'true', type: 'text/plain' },
+  whole_text_null: { form: 'null\n', code: 'null', type: 'text/plain' },
   line_true: { form: 'true\nsecond line', code: 'true', type: 'text/plain' },
 } as const
 type V = keyof typeof FORMS

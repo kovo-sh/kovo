@@ -393,7 +393,8 @@ function writesCode(e: ArmEntry, codes: readonly string[], body: string): boolea
     ? leafSlots(wire, 'text_and_number')
     : payloadSlots({ ...e, sentText: body, step: { ...e.step, pathAndQuery: '' } })
   const parts = (hostPartFields(body) ?? []).map(part => part.value)
-  const lines = isJson ? [] : body.split(LINE_BREAK)
+  // A body that is only `true` reads as JSON, but a plain text one holds the same bytes: whole, it stays a possible code.
+  const lines = isJson ? [body.trim()] : body.split(LINE_BREAK)
   const values = [...slots.map(s => s.value), ...parts, ...lines]
   // A form has no quoting: its `true` may be a state or a passphrase its owner chose, so it stays a possible code.
   const written = new Set(values.flatMap(leafReadings))

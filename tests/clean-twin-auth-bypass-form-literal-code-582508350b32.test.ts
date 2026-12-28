@@ -41,6 +41,17 @@ test('FP pin: an owner set the text true as the code in a form', () => {
   assert.equal(judge(pin), SHARED)
 })
 
+test('FP pin: an owner set the code with a plain text body that is only the text true', () => {
+  const plain = corpus.find(
+    c => c.id === 'r305-auth-bypass-plain-text-literal-code-e19947b12f3b-fp',
+  )!
+  assert.equal(judge(plain), SHARED)
+  const exchanges = plain.exchanges.map(x =>
+    x.id === 'code' ? { ...x, requestJson: 'sunrise' } : x,
+  )
+  assert.equal(judge({ ...plain, exchanges }), 'confirmed')
+})
+
 test('TP twin: the same write as an unquoted JSON boolean, or with another form value, explains nothing', () => {
   for (const [type, requestJson] of [
     ['application/json', { access_code: true }],
