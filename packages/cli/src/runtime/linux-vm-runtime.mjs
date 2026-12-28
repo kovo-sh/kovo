@@ -1,6 +1,6 @@
 // The Kovo VM as a sandbox runtime (detect / ensureRunning / install / cleanup), the Linux default: Alpine QEMU
 // artifacts (`vm-artifacts.mjs`) boot a small Docker guest (`linux-vm.mjs`), and Kovo's pinned host clients
-// (`linux.mjs` `installClients`) drive its Docker through the 0600 forwarded socket `~/.kovo/run/docker.sock`.
+// (`linux-clients.mjs` `installClients`) drive its Docker through the 0600 forwarded socket `~/.kovo/run/docker.sock`.
 // Long work reports through `ctx.notice({ kind: 'progress', ... })`, which the setup runtime job publishes.
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'

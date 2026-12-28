@@ -1,0 +1,204 @@
+// Kovo's rootless dockerd on Linux: start it (a systemd user service when the user lingers, else a background process with a
+// pidfile), wait for it, and read its log. Effects go through the injected `ctx`.
+import { join } from 'node:path'
+import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
+import { managedDocker } from './linux-clients.mjs'
+import { dockerdDns } from './linux-dns.mjs'
+import { exists, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, run, runtimeDir, SERVICE_NAME, systemPath } from './linux-host.mjs'
+import { firewallTool } from './linux-root-fixes.mjs'
+import { cgroupDriverArgs, waitForUserManager } from './linux-session.mjs'
+
+/** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
+
+const ENGINE_START_POLLS = 60
+const ENGINE_START_POLL_MS = 1_000
+
+export function engineEnv(ctx, endpoint) {
+  const env = { ...ctx.env }
+  if (endpoint !== null) {
+    env.DOCKER_HOST = endpoint
+    delete env.DOCKER_CONTEXT
+  }
+  return env
+}
+
+function systemdQuote(arg) {
+  return `"${arg.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%')}"`
+}
+
+/** systemd --user unit for Kovo's rootless dockerd (mirrors Docker's dockerd-rootless-setuptool.sh unit). */
+export function systemdUnit(paths, dockerdArgs, env) {
+  const exec = [paths.dockerdRootless, ...dockerdArgs].map(systemdQuote).join(' ')
+  return [
+    '[Unit]',
+    'Description=Kovo rootless Docker engine',
+    '',
+    '[Service]',
+    `Environment=${systemdQuote(`PATH=${paths.bin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`)}`,
+    ...Object.entries(env).map(([k, v]) => `Environment=${systemdQuote(`${k}=${v}`)}`),
+    `ExecStart=${exec}`,
+    'ExecReload=/bin/kill -s HUP $MAINPID',
+    'TimeoutSec=0',
+    'RestartSec=2',
+    'Restart=always',
+    'StartLimitBurst=3',
+    'StartLimitInterval=60s',
+    'LimitNOFILE=infinity',
+    'LimitNPROC=infinity',
+    'LimitCORE=infinity',
+    'TasksMax=infinity',
+    'Delegate=yes',
+    'Type=notify',
+    'NotifyAccess=all',
+    'KillMode=mixed',
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    '',
+  ].join('\n')
+}
+
+/** Say once in `~/.kovo/logs/setup.log` why Kovo's engine is no systemd user service (setup re-runs repeat the refusal). */
+async function logLingerDenied(ctx, reason) {
+  const line = `step=runtime linger=denied engine=background reason=${JSON.stringify(reason)}`
+  ctx.log(`linux runtime: ${line}`)
+  const home = join(ctx.homedir, '.kovo')
+  if ((await readOrNull(ctx, setupLogFile(home)))?.includes(`${line}\n`)) return
+  const written = appendSetupLog(home, line)
+  if (written.kind === 'failed') ctx.log(`linux runtime: could not write setup.log: ${written.reason}`)
+}
+
+/**
+ * How Kovo's own rootless engine runs right now, without starting it (`kovo doctor`).
+ * @param {Pick<RuntimeCtx, 'exec' | 'fs' | 'homedir' | 'env'>} ctx
+ * @returns {Promise<{ kind: 'not_installed' } | { kind: 'background', pid: string } | { kind: 'user_service' }
+ *   | { kind: 'not_running' }>}
+ */
+export async function engineProcess(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  if (!(await exists(ctx, p.manifest))) return { kind: 'not_installed' }
+  // The pidfile first: a unit file may exist although `systemctl --user start` failed and a background dockerd runs.
+  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
+  if (pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))) return { kind: 'background', pid }
+  const active = await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])
+  return active.code === 0 ? { kind: 'user_service' } : { kind: 'not_running' }
+}
+
+/**
+ * Lingering first, whether or not this session reaches a user manager: it gives a `su` / `sudo -u` / cron session the
+ * user slice + `/run/user/<uid>` that rootless dockerd's systemd cgroup driver needs, and keeps dockerd past logout.
+ * @returns {Promise<boolean>} lingering
+ */
+async function ensureLinger(ctx, ident) {
+  const linger = await run(ctx, 'loginctl', ['show-user', ident.user, '--property=Linger', '--value'])
+  if (linger.code === 0 && linger.stdout.trim() === 'yes') return true
+  const enable = await run(ctx, 'loginctl', ['enable-linger', ident.user])
+  if (enable.code !== 0) {
+    await logLingerDenied(ctx, enable.stderr.trim() || `loginctl exited ${enable.code}`)
+    return false
+  }
+  // Uninstall disables lingering again only when Kovo turned it on.
+  const p = linuxPaths(ctx.homedir)
+  await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
+  await ctx.fs.writeFile(p.lingerMarker, `${ident.user}\n`)
+  if (!(await waitForUserManager(ctx, ident.uid))) ctx.log('linux runtime: lingering enabled, but no user manager appeared yet')
+  return true
+}
+
+/** systemd --user only when the user lingers (else dockerd would die at logout) AND this session reaches it. */
+async function useSystemd(ctx, ident) {
+  if (!(await ensureLinger(ctx, ident))) return false
+  return (await run(ctx, 'systemctl', ['--user', 'show-environment'])).code === 0
+}
+
+/** dockerd args (either way it is started) + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}). */
+async function dockerdLaunch(ctx, ident) {
+  const dns = await dockerdDns(ctx)
+  const args = ['--data-root', linuxPaths(ctx.homedir).dataRoot, ...dns.args]
+  if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
+  args.push(...(await cgroupDriverArgs(ctx, ident.uid, await runtimeDir(ctx, ident.uid))))
+  return { args, env: dns.env }
+}
+
+/** @returns {Promise<{ mode: 'systemd' | 'background', xdg: string }>} */
+export async function startEngine(ctx, ident) {
+  const p = linuxPaths(ctx.homedir)
+  // Lingering first: it can bring up the user manager the cgroup driver depends on.
+  const systemd = await useSystemd(ctx, ident)
+  const launch = await dockerdLaunch(ctx, ident)
+  if (systemd) {
+    await ctx.fs.mkdir(join(ctx.homedir, '.config', 'systemd', 'user'), { recursive: true })
+    await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env))
+    await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
+    const start = await run(ctx, 'systemctl', ['--user', 'enable', '--now', SERVICE_NAME])
+    if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }
+    ctx.log(`linux runtime: systemctl --user start failed (${start.stderr.trim()}); using a background dockerd`)
+    await ctx.fs.rm(p.unit, { recursive: true, force: true })
+  }
+  return spawnBackground(ctx, ident, launch)
+}
+
+/**
+ * Detached rootless dockerd with a pidfile (hosts without a lingering systemd user manager). Its runtime dir is
+ * recorded beside the pidfile: `/run/user/<uid>` may appear later (linger, a login), and the socket stays where it was.
+ * @returns {Promise<{ mode: 'background', xdg: string }>}
+ */
+async function spawnBackground(ctx, ident, launch) {
+  const p = linuxPaths(ctx.homedir)
+  const xdg = await runtimeDir(ctx, ident.uid)
+  await ctx.fs.mkdir(join(ctx.homedir, '.kovo', 'logs'), { recursive: true })
+  await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
+  await ctx.fs.mkdir(xdg, { recursive: true, mode: 0o700 })
+  const path = `${p.bin}:${systemPath(ctx)}`
+  const env = { ...ctx.env, ...launch.env, XDG_RUNTIME_DIR: xdg, PATH: path, KOVO_DOCKERD_LOG: p.dockerdLog }
+  const spawn = await ctx.exec(
+    'sh',
+    ['-c', 'nohup setsid "$0" "$@" >>"$KOVO_DOCKERD_LOG" 2>&1 </dev/null & echo $!', p.dockerdRootless, ...launch.args],
+    { env, timeoutMs: QUERY_TIMEOUT_MS },
+  )
+  const pid = spawn.stdout.trim()
+  if (spawn.code !== 0 || !/^\d+$/.test(pid)) throw new Error(`could not start dockerd: ${spawn.stderr.trim()}`)
+  await ctx.fs.writeFile(p.engineDir, `${xdg}\n`)
+  await ctx.fs.writeFile(p.pidfile, `${pid}\n`)
+  return { mode: 'background', xdg }
+}
+
+export async function waitForEngine(ctx, endpoint) {
+  const [cmd, ...base] = managedDocker(linuxPaths(ctx.homedir))
+  const env = engineEnv(ctx, endpoint)
+  for (let i = 0; i < ENGINE_START_POLLS; i++) {
+    if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code === 0) return true
+    await ctx.sleep(ENGINE_START_POLL_MS)
+  }
+  return false
+}
+
+export async function engineLogTail(ctx, mode) {
+  const p = linuxPaths(ctx.homedir)
+  if (mode === 'systemd') {
+    const res = await run(ctx, 'journalctl', ['--user', '-u', SERVICE_NAME, '-n', '40', '--no-pager'])
+    return res.stdout
+  }
+  return ((await readOrNull(ctx, p.dockerdLog)) ?? '').split('\n').slice(-40).join('\n')
+}
+
+/** Start the installed engine again: the existing user unit when present, else a background dockerd. */
+export async function restartEngine(ctx, ident) {
+  const p = linuxPaths(ctx.homedir)
+  const launch = await dockerdLaunch(ctx, ident)
+  if (await exists(ctx, p.unit)) {
+    // Rewrite the unit so an engine installed by an older Kovo picks up the current launch (e.g. the sandbox DNS).
+    await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env))
+    await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
+    const start = await run(ctx, 'systemctl', ['--user', 'start', SERVICE_NAME])
+    if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }
+    ctx.log(`linux runtime: systemctl --user start failed (${start.stderr.trim()}); using a background dockerd`)
+  }
+  return spawnBackground(ctx, ident, launch)
+}
+
+/** Is `pid` our dockerd-rootless (its cmdline names Kovo's runtime dir)? Guards against a recycled pid. */
+export async function isOurPid(ctx, pid) {
+  const cmdline = await readOrNull(ctx, `/proc/${pid}/cmdline`)
+  return cmdline !== null && cmdline.includes(linuxPaths(ctx.homedir).root)
+}

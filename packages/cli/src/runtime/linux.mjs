@@ -2,27 +2,30 @@
 // pinned + SHA-256 verified) side by side under `~/.kovo/runtime/docker`. Never calls sudo: every one-time root fix
 // (uidmap, nftables, the user bus, subuid range, userns sysctl, the rootlesskit and the scoped Chromium AppArmor userns
 // profiles) is written to ONE script the human runs. `ensureRunning` restarts Kovo's engine on demand (e.g. after a reboot without linger).
+// The pinned downloads are in `linux-clients.mjs`; starting and watching dockerd is in `linux-engine.mjs`.
 // Every process / file / network effect goes through the injected `ctx`, so tests can fake them.
-import { createHash } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
-import { extractTarGz } from '../extract-tgz.mjs'
-import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
-import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
-import { dockerdDns } from './linux-dns.mjs'
+import { dirname, join } from 'node:path'
 import {
-  exists, identity, linuxArch, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, RESUME_COMMAND, run, runtimeDir,
-  SERVICE_NAME, systemPath,
+  BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, installBuildx, managedDocker, PINS,
+} from './linux-clients.mjs'
+import {
+  engineEnv, engineLogTail, engineProcess, isOurPid, restartEngine, startEngine, waitForEngine,
+} from './linux-engine.mjs'
+import {
+  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, run, runtimeDir, SERVICE_NAME,
 } from './linux-host.mjs'
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import {
-  chromiumFix, dropOfferedScript, firewallFailure, firewallTool, hostFixes, needsHuman, rootlesskitStep, userBusFix,
-  writeRootUninstall,
+  chromiumFix, dropOfferedScript, firewallFailure, hostFixes, needsHuman, rootlesskitStep, userBusFix, writeRootUninstall,
 } from './linux-root-fixes.mjs'
 import {
-  CGROUP_INFO_ARGS, cgroupDriverArgs, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
-  waitForUserManager,
+  CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
 } from './linux-session.mjs'
 
+export {
+  BUILDX_VERSION, clientsInstalled, COMPOSE_VERSION, DOCKER_VERSION, installClients, kovoClientsReady, PINS,
+} from './linux-clients.mjs'
+export { engineProcess, systemdUnit } from './linux-engine.mjs'
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
 export { apparmorProfile } from './linux-root-fixes.mjs'
 
@@ -51,8 +54,9 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ kind: 'ready', engine: 'docker' | 'kovo-rootless-docker', dockerHost: string | null,
  *   composeArgv(args: string[]): string[], dockerArgv(args: string[]): string[] }} Ready
- * @typedef {{ kind: 'ready', engine: 'kovo-vm', dockerHost: string, composeArgv(args: string[]): string[],
- *   dockerArgv(args: string[]): string[] }} ClientReady Kovo's pinned clients driving another engine's socket
+ * @typedef {import('./linux-clients.mjs').ClientReady} ClientReady
+ * @typedef {import('./linux-clients.mjs').PinTable} PinTable
+ * @typedef {import('./linux-clients.mjs').ArtifactPins} ArtifactPins
  * @typedef {Ready | { kind: 'missing', plan: string } | { kind: 'blocked', reason: string, remediation: Remediation[] }}
  *   DetectResult
  * @typedef {Ready
@@ -72,51 +76,9 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp, kvmGroup: KvmGroupChange }} CleanupResult
  */
 
-export const DOCKER_VERSION = '29.10.2'
-export const COMPOSE_VERSION = '5.8.1'
-/** BuildKit client compose builds through; without it compose falls back to the classic builder. */
-export const BUILDX_VERSION = '0.39.1'
-
-const DOCKER_STATIC = 'https://download.docker.com/linux/static/stable'
-const COMPOSE_RELEASES = 'https://github.com/docker/compose/releases/download'
-const BUILDX_RELEASES = 'https://github.com/docker/buildx/releases/download'
-/** docker/buildx release asset arch per `uname -m` family. */
-const BUILDX_ARCH = Object.freeze({ x86_64: 'amd64', aarch64: 'arm64' })
-
-/**
- * Pinned official artifacts per `uname -m`. Docker publishes no checksum files for the static tarballs (hashes taken
- * from the tarballs); buildx hashes come from the release's `checksums.txt`.
- */
-export const PINS = Object.freeze({
-  x86_64: Object.freeze({
-    docker: `6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9`,
-    extras: `6d5c1ca19b94d47a7fe07af0156fb1a228728880d2a45baaa013afa39bf2d200`,
-    compose: `cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359`,
-    buildx: `903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4`,
-  }),
-  aarch64: Object.freeze({
-    docker: `99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f`,
-    extras: `9cdadfde2a77c27308ed06d0b610e9ddaf8b21449cb38f99f674020de91fc932`,
-    compose: `e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce`,
-    buildx: `05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8`,
-  }),
-})
-/** @typedef {{ x86_64: ArtifactPins, aarch64: ArtifactPins }} PinTable */
-/** @typedef {{ docker: string, extras: string, compose: string, buildx: string }} ArtifactPins */
-const ENGINE_START_POLLS = 60
-const ENGINE_START_POLL_MS = 1_000
 /** systemd waits for dockerd to exit; an engine that runs no container exits within seconds. */
 const ENGINE_STOP_TIMEOUT_MS = 60_000
 const USERNS_DENIED = 'fork/exec /proc/self/exe: permission denied'
-
-function engineEnv(ctx, endpoint) {
-  const env = { ...ctx.env }
-  if (endpoint !== null) {
-    env.DOCKER_HOST = endpoint
-    delete env.DOCKER_CONTEXT
-  }
-  return env
-}
 
 /** Which docker CLI to drive: the system one unless it is a podman shim, else ours when installed. */
 async function dockerClients(ctx) {
@@ -129,18 +91,6 @@ async function dockerClients(ctx) {
   if (await exists(ctx, p.docker)) clients.push(p.docker)
   if (!podman) podman = (await run(ctx, 'podman', ['--version'])).code === 0
   return { clients, podman }
-}
-
-/**
- * Kovo's pinned docker CLI, run with DOCKER_CONFIG = the runtime root so it finds the pinned compose and buildx plugins
- * in `cli-plugins/` (a user-owned client keeps the user's `~/.docker`). The one argv prefix for every command Kovo's
- * client runs (plain docker, buildx and compose alike). The user's registry logins are mirrored into that dir first, so
- * private base-image pulls see the user's `docker login`.
- * @param {ReturnType<typeof linuxPaths>} p @returns {string[]}
- */
-const managedDocker = p => {
-  mirrorRegistryLogins(p.userDockerConfig, p.root)
-  return ['env', `DOCKER_CONFIG=${p.root}`, p.docker]
 }
 
 /**
@@ -169,16 +119,6 @@ export const systemDocker = () => ready('docker', null, ['docker'])
 
 const PODMAN_NOTE =
   'Podman is installed but Kovo cannot use it yet (it rejects Kovo\'s seccomp profile); Kovo installs rootless Docker side by side.'
-
-/**
- * `docker buildx version` through Kovo's managed client (client-only: no engine needed). True only when the plugin
- * file is present AND runs, so a truncated or wrong-arch plugin counts as missing.
- * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p
- */
-async function buildxWorks(ctx, p) {
-  const [cmd, ...base] = managedDocker(p)
-  return (await run(ctx, cmd, [...base, 'buildx', 'version'])).code === 0
-}
 
 /**
  * @typedef {Ready
@@ -357,21 +297,6 @@ async function recordedEngineDir(ctx) {
   return dir ? dir : null
 }
 
-/** Start the installed engine again: the existing user unit when present, else a background dockerd. */
-async function restartEngine(ctx, ident) {
-  const p = linuxPaths(ctx.homedir)
-  const launch = await dockerdLaunch(ctx, ident)
-  if (await exists(ctx, p.unit)) {
-    // Rewrite the unit so an engine installed by an older Kovo picks up the current launch (e.g. the sandbox DNS).
-    await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env))
-    await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
-    const start = await run(ctx, 'systemctl', ['--user', 'start', SERVICE_NAME])
-    if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }
-    ctx.log(`linux runtime: systemctl --user start failed (${start.stderr.trim()}); using a background dockerd`)
-  }
-  return spawnBackground(ctx, ident, launch)
-}
-
 /** @param {never} value */
 function assertNever(value) {
   throw new Error(`unhandled runtime probe: ${JSON.stringify(value)}`)
@@ -379,264 +304,6 @@ function assertNever(value) {
 
 function blocked(reason, title) {
   return { kind: 'blocked', reason, remediation: [{ title, command: RESUME_COMMAND }] }
-}
-
-async function download(ctx, url, sha256) {
-  const res = await ctx.fetch(url)
-  if (!res.ok) throw new Error(`download failed: ${url} -> HTTP ${res.status}`)
-  const bytes = new Uint8Array(await res.arrayBuffer())
-  const got = createHash('sha256').update(bytes).digest('hex')
-  if (got !== sha256) throw new Error(`SHA-256 mismatch for ${url}: expected ${sha256}, got ${got}`)
-  return bytes
-}
-
-/** Unpack a downloaded tarball (system tar, else the built-in reader on a Linux without tar); throws on failure. */
-async function unpack(ctx, file, dest, opts) {
-  const host = { env: ctx.env, exec: (cmd, args, o) => ctx.exec(cmd, args, { ...o, env: ctx.env }) }
-  const res = await extractTarGz(host, file, dest, { ...opts, timeoutMs: 120_000 })
-  if (res.kind === 'failed') throw new Error(`unpacking ${basename(file)} failed: ${res.reason}`)
-}
-
-/**
- * Kovo's pinned Docker clients (docker CLI, compose, buildx) driving `dockerHost` (the Kovo VM's forwarded socket).
- * @param {string} home @param {'kovo-vm'} engine @param {string} dockerHost @returns {ClientReady}
- */
-export function kovoClientsReady(home, engine, dockerHost) {
-  const docker = managedDocker(linuxPaths(home))
-  const composeArgv = args => [...docker, 'compose', ...args]
-  return { kind: 'ready', engine, dockerHost, dockerArgv: args => [...docker, ...args], composeArgv }
-}
-
-/**
- * Kovo's pinned clients are installed AND its buildx plugin runs (`docker buildx version` through the managed client),
- * so a broken plugin sends setup back to {@link installClients}.
- * @param {RuntimeCtx} ctx
- */
-export async function clientsInstalled(ctx) {
-  const p = linuxPaths(ctx.homedir)
-  for (const path of [p.docker, p.compose, p.buildx]) if (!(await exists(ctx, path))) return false
-  return buildxWorks(ctx, p)
-}
-
-/**
- * Install only Kovo's pinned docker CLI (no engine), compose and buildx under `~/.kovo/runtime/docker` (idempotent).
- * Writes no install manifest: native detection keeps treating the rootless engine as absent.
- * @param {RuntimeCtx} ctx @param {PinTable} pinTable
- */
-export async function installClients(ctx, pinTable = PINS) {
-  if (await clientsInstalled(ctx)) return
-  const arch = await linuxArch(ctx)
-  if (arch === null) throw new Error('Kovo\'s Docker client supports x86_64 and aarch64 Linux only.')
-  const pins = { arch, ...pinTable[arch] }
-  const p = linuxPaths(ctx.homedir)
-  await ctx.fs.mkdir(p.bin, { recursive: true })
-  await ctx.fs.mkdir(p.downloads, { recursive: true })
-  const name = `docker-${DOCKER_VERSION}.tgz`
-  const file = join(p.downloads, name)
-  await ctx.fs.writeFile(file, await download(ctx, `${DOCKER_STATIC}/${arch}/${name}`, pins.docker))
-  await unpack(ctx, file, p.bin, { stripComponents: 1, only: ['docker/docker'] })
-  await installBinaries(ctx, pins, { engine: false })
-  await installBuildx(ctx, pins)
-  ctx.log(`linux runtime: installed the docker ${DOCKER_VERSION} client, compose and buildx`)
-}
-
-/** Download + verify every pinned artifact, then unpack binaries into `bin/` and compose into `cli-plugins/`. */
-async function installBinaries(ctx, pins, { engine }) {
-  const p = linuxPaths(ctx.homedir)
-  const arch = pins.arch
-  await ctx.fs.mkdir(p.bin, { recursive: true })
-  await ctx.fs.mkdir(p.pluginDir, { recursive: true })
-  await ctx.fs.mkdir(p.downloads, { recursive: true })
-  if (engine) {
-    const tarballs = [
-      [`docker-${DOCKER_VERSION}.tgz`, pins.docker],
-      [`docker-rootless-extras-${DOCKER_VERSION}.tgz`, pins.extras],
-    ]
-    for (const [name, sha] of tarballs) {
-      const bytes = await download(ctx, `${DOCKER_STATIC}/${arch}/${name}`, sha)
-      const file = join(p.downloads, name)
-      await ctx.fs.writeFile(file, bytes)
-      await unpack(ctx, file, p.bin, { stripComponents: 1 })
-      ctx.log(`linux runtime: installed ${name}`)
-    }
-  }
-  const bytes = await download(ctx, `${COMPOSE_RELEASES}/v${COMPOSE_VERSION}/docker-compose-linux-${arch}`, pins.compose)
-  await ctx.fs.writeFile(p.compose, bytes, { mode: 0o755 })
-  await ctx.fs.chmod(p.compose, 0o755)
-  ctx.log(`linux runtime: installed docker compose v${COMPOSE_VERSION}`)
-  if (engine) await installBuildx(ctx, pins)
-  await ctx.fs.rm(p.downloads, { recursive: true, force: true })
-}
-
-/** The pinned buildx CLI plugin beside Kovo's compose (Kovo's own client only; see {@link managedDocker}). */
-async function installBuildx(ctx, pins) {
-  const p = linuxPaths(ctx.homedir)
-  const name = `buildx-v${BUILDX_VERSION}.linux-${BUILDX_ARCH[pins.arch]}`
-  const bytes = await download(ctx, `${BUILDX_RELEASES}/v${BUILDX_VERSION}/${name}`, pins.buildx)
-  await ctx.fs.mkdir(p.pluginDir, { recursive: true })
-  await ctx.fs.writeFile(p.buildx, bytes, { mode: 0o755 })
-  await ctx.fs.chmod(p.buildx, 0o755)
-  ctx.log(`linux runtime: installed docker buildx v${BUILDX_VERSION}`)
-}
-
-function systemdQuote(arg) {
-  return `"${arg.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%')}"`
-}
-
-/** systemd --user unit for Kovo's rootless dockerd (mirrors Docker's dockerd-rootless-setuptool.sh unit). */
-export function systemdUnit(paths, dockerdArgs, env) {
-  const exec = [paths.dockerdRootless, ...dockerdArgs].map(systemdQuote).join(' ')
-  return [
-    '[Unit]',
-    'Description=Kovo rootless Docker engine',
-    '',
-    '[Service]',
-    `Environment=${systemdQuote(`PATH=${paths.bin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`)}`,
-    ...Object.entries(env).map(([k, v]) => `Environment=${systemdQuote(`${k}=${v}`)}`),
-    `ExecStart=${exec}`,
-    'ExecReload=/bin/kill -s HUP $MAINPID',
-    'TimeoutSec=0',
-    'RestartSec=2',
-    'Restart=always',
-    'StartLimitBurst=3',
-    'StartLimitInterval=60s',
-    'LimitNOFILE=infinity',
-    'LimitNPROC=infinity',
-    'LimitCORE=infinity',
-    'TasksMax=infinity',
-    'Delegate=yes',
-    'Type=notify',
-    'NotifyAccess=all',
-    'KillMode=mixed',
-    '',
-    '[Install]',
-    'WantedBy=default.target',
-    '',
-  ].join('\n')
-}
-
-/** Say once in `~/.kovo/logs/setup.log` why Kovo's engine is no systemd user service (setup re-runs repeat the refusal). */
-async function logLingerDenied(ctx, reason) {
-  const line = `step=runtime linger=denied engine=background reason=${JSON.stringify(reason)}`
-  ctx.log(`linux runtime: ${line}`)
-  const home = join(ctx.homedir, '.kovo')
-  if ((await readOrNull(ctx, setupLogFile(home)))?.includes(`${line}\n`)) return
-  const written = appendSetupLog(home, line)
-  if (written.kind === 'failed') ctx.log(`linux runtime: could not write setup.log: ${written.reason}`)
-}
-
-/**
- * How Kovo's own rootless engine runs right now, without starting it (`kovo doctor`).
- * @param {Pick<RuntimeCtx, 'exec' | 'fs' | 'homedir' | 'env'>} ctx
- * @returns {Promise<{ kind: 'not_installed' } | { kind: 'background', pid: string } | { kind: 'user_service' }
- *   | { kind: 'not_running' }>}
- */
-export async function engineProcess(ctx) {
-  const p = linuxPaths(ctx.homedir)
-  if (!(await exists(ctx, p.manifest))) return { kind: 'not_installed' }
-  // The pidfile first: a unit file may exist although `systemctl --user start` failed and a background dockerd runs.
-  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
-  if (pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))) return { kind: 'background', pid }
-  const active = await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])
-  return active.code === 0 ? { kind: 'user_service' } : { kind: 'not_running' }
-}
-
-/**
- * Lingering first, whether or not this session reaches a user manager: it gives a `su` / `sudo -u` / cron session the
- * user slice + `/run/user/<uid>` that rootless dockerd's systemd cgroup driver needs, and keeps dockerd past logout.
- * @returns {Promise<boolean>} lingering
- */
-async function ensureLinger(ctx, ident) {
-  const linger = await run(ctx, 'loginctl', ['show-user', ident.user, '--property=Linger', '--value'])
-  if (linger.code === 0 && linger.stdout.trim() === 'yes') return true
-  const enable = await run(ctx, 'loginctl', ['enable-linger', ident.user])
-  if (enable.code !== 0) {
-    await logLingerDenied(ctx, enable.stderr.trim() || `loginctl exited ${enable.code}`)
-    return false
-  }
-  // Uninstall disables lingering again only when Kovo turned it on.
-  const p = linuxPaths(ctx.homedir)
-  await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
-  await ctx.fs.writeFile(p.lingerMarker, `${ident.user}\n`)
-  if (!(await waitForUserManager(ctx, ident.uid))) ctx.log('linux runtime: lingering enabled, but no user manager appeared yet')
-  return true
-}
-
-/** systemd --user only when the user lingers (else dockerd would die at logout) AND this session reaches it. */
-async function useSystemd(ctx, ident) {
-  if (!(await ensureLinger(ctx, ident))) return false
-  return (await run(ctx, 'systemctl', ['--user', 'show-environment'])).code === 0
-}
-
-/** dockerd args (either way it is started) + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}). */
-async function dockerdLaunch(ctx, ident) {
-  const dns = await dockerdDns(ctx)
-  const args = ['--data-root', linuxPaths(ctx.homedir).dataRoot, ...dns.args]
-  if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
-  args.push(...(await cgroupDriverArgs(ctx, ident.uid, await runtimeDir(ctx, ident.uid))))
-  return { args, env: dns.env }
-}
-
-/** @returns {Promise<{ mode: 'systemd' | 'background', xdg: string }>} */
-async function startEngine(ctx, ident) {
-  const p = linuxPaths(ctx.homedir)
-  // Lingering first: it can bring up the user manager the cgroup driver depends on.
-  const systemd = await useSystemd(ctx, ident)
-  const launch = await dockerdLaunch(ctx, ident)
-  if (systemd) {
-    await ctx.fs.mkdir(join(ctx.homedir, '.config', 'systemd', 'user'), { recursive: true })
-    await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env))
-    await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
-    const start = await run(ctx, 'systemctl', ['--user', 'enable', '--now', SERVICE_NAME])
-    if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }
-    ctx.log(`linux runtime: systemctl --user start failed (${start.stderr.trim()}); using a background dockerd`)
-    await ctx.fs.rm(p.unit, { recursive: true, force: true })
-  }
-  return spawnBackground(ctx, ident, launch)
-}
-
-/**
- * Detached rootless dockerd with a pidfile (hosts without a lingering systemd user manager). Its runtime dir is
- * recorded beside the pidfile: `/run/user/<uid>` may appear later (linger, a login), and the socket stays where it was.
- * @returns {Promise<{ mode: 'background', xdg: string }>}
- */
-async function spawnBackground(ctx, ident, launch) {
-  const p = linuxPaths(ctx.homedir)
-  const xdg = await runtimeDir(ctx, ident.uid)
-  await ctx.fs.mkdir(join(ctx.homedir, '.kovo', 'logs'), { recursive: true })
-  await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
-  await ctx.fs.mkdir(xdg, { recursive: true, mode: 0o700 })
-  const path = `${p.bin}:${systemPath(ctx)}`
-  const env = { ...ctx.env, ...launch.env, XDG_RUNTIME_DIR: xdg, PATH: path, KOVO_DOCKERD_LOG: p.dockerdLog }
-  const spawn = await ctx.exec(
-    'sh',
-    ['-c', 'nohup setsid "$0" "$@" >>"$KOVO_DOCKERD_LOG" 2>&1 </dev/null & echo $!', p.dockerdRootless, ...launch.args],
-    { env, timeoutMs: QUERY_TIMEOUT_MS },
-  )
-  const pid = spawn.stdout.trim()
-  if (spawn.code !== 0 || !/^\d+$/.test(pid)) throw new Error(`could not start dockerd: ${spawn.stderr.trim()}`)
-  await ctx.fs.writeFile(p.engineDir, `${xdg}\n`)
-  await ctx.fs.writeFile(p.pidfile, `${pid}\n`)
-  return { mode: 'background', xdg }
-}
-
-async function waitForEngine(ctx, endpoint) {
-  const [cmd, ...base] = managedDocker(linuxPaths(ctx.homedir))
-  const env = engineEnv(ctx, endpoint)
-  for (let i = 0; i < ENGINE_START_POLLS; i++) {
-    if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code === 0) return true
-    await ctx.sleep(ENGINE_START_POLL_MS)
-  }
-  return false
-}
-
-async function engineLogTail(ctx, mode) {
-  const p = linuxPaths(ctx.homedir)
-  if (mode === 'systemd') {
-    const res = await run(ctx, 'journalctl', ['--user', '-u', SERVICE_NAME, '-n', '40', '--no-pager'])
-    return res.stdout
-  }
-  return ((await readOrNull(ctx, p.dockerdLog)) ?? '').split('\n').slice(-40).join('\n')
 }
 
 /**
@@ -736,12 +403,6 @@ async function engineDidNotStart(ctx, ident, mode) {
       { title: 'Inspect ~/.kovo/logs, fix the engine error, then re-run setup', command: RESUME_COMMAND },
     ],
   }
-}
-
-/** Is `pid` our dockerd-rootless (its cmdline names Kovo's runtime dir)? Guards against a recycled pid. */
-async function isOurPid(ctx, pid) {
-  const cmdline = await readOrNull(ctx, `/proc/${pid}/cmdline`)
-  return cmdline !== null && cmdline.includes(linuxPaths(ctx.homedir).root)
 }
 
 /**
