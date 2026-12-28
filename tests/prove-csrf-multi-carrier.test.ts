@@ -54,6 +54,7 @@ function stateOf(probeForm: string): ReturnType<typeof csrfTokenStateOf> {
   const rerender = ex(3, { html: formPage(TOKEN, NONCE_2) })
   const probe = ex(4, { form: probeForm })
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges: [form, control, rerender, probe] } as never,
     control: control as never,
     probe: probe as never,

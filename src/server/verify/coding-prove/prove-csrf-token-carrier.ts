@@ -39,7 +39,10 @@ import {
 import type { WireJsonNode } from '../../core/json/wire-json.ts'
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
-import { otherPersonaReplayPersisted } from './prove-csrf-cross-persona-replay.ts'
+import {
+  otherPersonaReplayPersisted,
+  type CsrfArmReader,
+} from './prove-csrf-cross-persona-replay.ts'
 import {
   bodyLeaves,
   brokerAddedNoToken,
@@ -385,6 +388,8 @@ function hostCarrierProbeState(probe: RecordedRoundExchange, canary: string): Cs
  */
 export function csrfTokenStateOf(input: {
   readonly state: RoundState
+  /** Reads a recorded exchange as its kernel arm (host-attested credential carrier, jar cookies, wall-clock span). */
+  readonly armOf: CsrfArmReader
   readonly control: RecordedRoundExchange
   readonly probe: RecordedRoundExchange
   readonly canary: string
@@ -453,6 +458,7 @@ export function csrfTokenStateOf(input: {
     probeLeaves.some(v => !unread(v) && controlIds.has(tokenIdOf(v))) &&
     !otherPersonaReplayPersisted({
       state,
+      armOf: input.armOf,
       control,
       candidateKeys: new Set(candidates.map(([k]) => k)),
       credentialKeys: credential,

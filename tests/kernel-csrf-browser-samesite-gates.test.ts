@@ -312,6 +312,7 @@ function tokenState(controlHost: string[], csrf = 'host_bound') {
   const probe = rx(4, { body: { name: CANARY }, csrf: 'not_bound', host: ['cookie'] })
   const after = rx(5, { method: 'GET' })
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges: [rx(1, { method: 'POST' }), control, before, probe, after] } as never,
     ...{ control: control as never, probe: probe as never, canary: CANARY },
     resourceData: [before, after] as never,

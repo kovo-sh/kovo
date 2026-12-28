@@ -282,6 +282,7 @@ describe('carrier verifier reads only the broker binding record', () => {
     const probe = rx(4, { body: { name: CANARY }, csrf: 'not_bound' })
     const after = rx(5, { method: 'GET', csrf: 'not_bound' })
     return csrfTokenStateOf({
+      armOf: ex => ex as never,
       state: {
         exchanges: [rx(1, { method: 'POST', csrf: 'not_bound' }), control, before, probe, after],
       } as never,

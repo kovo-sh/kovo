@@ -112,6 +112,7 @@ function tokenStateOf(literalPlaceholderCarriers: readonly string[] | undefined)
   const probe = ex(4, { body: { text: CANARY } })
   const after = ex(5, { json: { notes: [{ text: 'hello' }, { text: CANARY }] } })
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges: [me, control, read, probe, after] } as never,
     control: control as never,
     probe: probe as never,
