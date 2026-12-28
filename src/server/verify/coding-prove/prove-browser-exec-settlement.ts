@@ -96,6 +96,7 @@ import {
   pageOf,
   prewriteTwinForProbe,
   prewriteTwinOfControl,
+  probeHydrationUnsettledHint,
   reflectedInertControlOf,
   samePage,
   sameWireDocument,
@@ -396,7 +397,8 @@ function sealBrowserExecNavigations(
   }
   // Never refute (probe) or confirm (clean twin) on a silence the host never observed settle: fail closed.
   if (silenceUnobserved(probe)) {
-    return reject('browser_exec_probe_hydration_unsettled')
+    const hint = probeHydrationUnsettledHint(probe)
+    return reject('browser_exec_probe_hydration_unsettled', fallbackPath, hint)
   }
   const probePage = executingPageOf(probe)
   if (probePage === null || (twin !== null && executingPageOf(twin) === null))
