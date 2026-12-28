@@ -73,7 +73,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"amount\":60}",
+      "body": "{\"id\":\"re_1\",\"amount\":60}",
       "requestJson": {
         "amount": 60
       }
@@ -90,7 +90,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"amount\":60}",
+      "body": "{\"id\":\"re_2\",\"amount\":60}",
       "requestJson": "\ufeff{\"amount\":60}",
       "requestHeaders": {
         "content-type": "application/json"

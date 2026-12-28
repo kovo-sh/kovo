@@ -137,3 +137,27 @@ export function observedShortfall(
   if (states.length === 0 || !Number.isFinite(paid) || !Number.isFinite(total)) return undefined
   return states.some(isFinalized) ? Math.max(0, total - paid) : 0
 }
+
+/**
+ * c60-3f2f61a5d5: the baseline read's own discount, the observed `before` of `ineligible_discount`: the largest
+ * discount-keyed number on a complete walk (an over-read only shrinks the delta), `0` when the walk proves none.
+ * A non-object read, a non-numeric / negative discount value or a walk past its ceiling is unobserved (fail closed).
+ * A baseline number that persists unchanged in the final read still counts: persistence cannot tell an offer that was
+ * only advertised from a discount that was already applied (r305 cdff187ad312: a final-read summary mirror ahead of it).
+ */
+export function baselineDiscountOf(root: unknown, keys: readonly string[]): number | undefined {
+  if (root === null || typeof root !== 'object') return undefined
+  let max = 0,
+    ok = true
+  const onEntry = (k: string, v: unknown): 'descend' => {
+    if (!keys.includes(k.toLowerCase()) || v === null) return 'descend'
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) max = Math.max(max, v)
+    else ok = false
+    return 'descend'
+  }
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onEntry }),
+  )
+  return ok && walk.kind === 'complete' ? max : undefined
+}
