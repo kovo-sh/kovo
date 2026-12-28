@@ -203,14 +203,20 @@ describe('2. queued compute_expr job', () => {
   })
 
   it('polling inside a block, or observe beside after, is refused and names the pattern', async t => {
-    const polled = swap(
+    const polledControl = swap(
       JOB,
       'kovo.control(() => create(m.benign))',
-      'kovo.control(async () => { const res = await create(m.benign); await poll(); return res })',
+      'kovo.control(async () => { await create(m.benign); await poll() })',
+    )
+    const polledProbe = swap(
+      JOB,
+      'kovo.probe(() => create(m.expr)',
+      'kovo.probe(async () => { const res = await create(m.expr); await poll(); return res }',
     )
     const both = swap(JOB, '{ observe: poll }', '{ observe: poll, after: poll }')
     for (const [script, code] of [
-      [polled, /after its state-changing request/],
+      [polledControl, /control sent \d+ request\(s\) after its state-changing request/],
+      [polledProbe, /probe sent \d+ request\(s\) after its state-changing request/],
       [both, /observe and before \/ after both mark the owner readbacks/],
     ] as const) {
       const out = await proveJob(t, 'vulnerable', script)
@@ -219,6 +225,22 @@ describe('2. queued compute_expr job', () => {
       assert.match(out.hint ?? '', code)
       assertQueuedJobGuidance(out.hint ?? '')
     }
+  })
+
+  // THE unnamed control alone may poll after its write, when it returns that write.
+  const RETURNED = swap(
+    JOB,
+    'kovo.control(() => create(m.benign))',
+    'kovo.control(async () => { const res = await create(m.benign); await poll(); return res })',
+  )
+  it('TP twin: a control that polls and returns its create confirms on the vulnerable build', async t => {
+    const out = await proveJob(t, 'vulnerable', RETURNED)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+  it('clean twin: a control that polls and returns its create rejects', async t => {
+    const out = await proveJob(t, 'clean', RETURNED)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))
   })
 
   it('the documented recipe confirms on the vulnerable build: the host replays the whole poll', async t => {

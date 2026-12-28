@@ -483,7 +483,7 @@ const cleanupAfterEach = (): readonly string[] =>
       '})',
       "const control = await kovo.control(() => owner.fetch('/api/items/' + item.id))",
       "const { probe } = await kovo.probe(() => outsider.fetch('/api/items/' + item.id))",
-      'console.log(item.id, control.status, probe.status)',
+      'console.log(item.id, control?.status, probe.status)',
     ),
   )
 
@@ -535,7 +535,7 @@ const browserPlaywright = (): readonly string[] =>
       '})',
       'const control = await kovo.control(view(owner))',
       'const { probe } = await kovo.probe(view(outsider))',
-      'console.log(control.status, probe.status)',
+      'console.log(control?.status, probe.status)',
     ),
     '',
     '## Replay a captured request as another user',

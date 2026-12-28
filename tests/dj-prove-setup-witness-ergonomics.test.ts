@@ -105,14 +105,6 @@ describe('kovo.setup: a returned value or the plant response, one owner-canary r
       /kovo\.setup: ran after kovo\.probe/,
     ],
     [
-      'a setup behind the control',
-      `${PRELUDE}
-  ${PROVED}
-  await kovo.setup(() => plant())
-  await kovo.probe(() => read('peer', id))`,
-      /kovo\.setup: ran after kovo\.control/,
-    ],
-    [
       'a setup handed a recorded response',
       `${PRELUDE}
   const made = await plant()

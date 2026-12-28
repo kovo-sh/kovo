@@ -150,11 +150,6 @@ describe('owner readbacks around kovo.probe: host order control < before < probe
       /ex-forged is not a recorded exchange of this round/,
     ],
     [
-      'a setup behind the control',
-      `${CONTROL}\nawait kovo.setup(() => read('owner', 'late'))\n${PROBE})`,
-      /kovo\.setup: ran after kovo\.control/,
-    ],
-    [
       'observe beside after',
       `${PROBE}, { observe: () => read('owner', 'observe'), after: () => read('owner', 'after') })`,
       /observe and before \/ after both mark the owner readbacks/,
@@ -167,6 +162,19 @@ describe('owner readbacks around kovo.probe: host order control < before < probe
       assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
       assert.match(out.hint ?? '', why)
       assert.ok(!phases.includes('peer GET probe'), phases.join())
+    })
+
+  for (const [twin, reason] of [
+    ['vulnerable', 'effect_policy_open'],
+    ['clean', 'probe_not_ok_or_empty_data'],
+  ] as const)
+    it(`a setup behind the control runs in script order (${twin} twin: ${reason})`, async t => {
+      const late = `${CONTROL}\nawait kovo.setup(() => read('owner', 'late'))\n${PROBE})`
+      const { out, phases } = await prove(t, late, twin)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, reason, JSON.stringify(out))
+      const order = ['owner GET control', 'owner GET late', 'peer GET probe']
+      assert.deepEqual(phases.slice(0, 3), order)
     })
 
   it('a control behind the probe fails closed as sandbox_api_misuse', async t => {

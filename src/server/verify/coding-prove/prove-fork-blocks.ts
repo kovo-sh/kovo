@@ -6,8 +6,9 @@
  *   await kovo.control(() => owner.fetch('/notes/' + id))
  *   await kovo.probe(() => outsider.fetch('/notes/' + id), { observe: () => owner.fetch('/notes/' + id) })
  *
- * Each block runs when the script calls it, in order `setup* < control < probe`, on the round's ONE fork: every exchange
- * stays in one state universe. The host settles the round through the one oracle its sealed facts admit
+ * Each block runs when the script calls it, before the ONE probe, on the round's ONE fork: every exchange stays in one
+ * state universe. `setup` usually precedes `control`, but a further setup may follow it; nothing but a named control
+ * follows the probe. The host settles the round through the one oracle its sealed facts admit
  * (`prove-host-settlement.ts`). Never a verdict, never a forged or re-sent exchange: every arm is a recorded round
  * exchange the untouched kernel judges.
  *
@@ -33,13 +34,14 @@
  *     thunk runs ({@link watchRaceProbe}): the barrier is refused BEFORE any arm is prepared or sent, and the same thunks
  *     run as a burst twin and its serial twins (`runMetRace`), each on the fresh state its own run of the setup created.
  *
- * Refused as `sandbox_api_misuse`, and the refusal stands for the rest of the script even when the script caught it: a
- * block out of order or not awaited, a `browserExecNonce` sent inside `setup` / `control` (the clean twin would run the
+ * Refused as `sandbox_api_misuse`: a block after the probe or not awaited, a `browserExecNonce` sent inside `setup` / `control` (the clean twin would run the
  * probe's payload), a control name that is no slot, and `kovo.control` beside a `kovo.sync` probe, on either side of it
- * (its serial twin is the control).
+ * (its serial twin is the control). A refusal of a block that sent something stands for the rest of the script, even when
+ * the script caught it; one that sent nothing leaves no trace, so a corrected block may follow ({@link BlockRefusal}).
  */
 import { CROSS_USER_STORED_BROWSER, QUEUED_JOB_READS } from './prove-causal-slot-resolver.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { assertNever } from '../../../shared/run-status.ts'
 import { browserExecArmReceiptOf } from './prove-causal-browser-exec-producer.ts'
 import {
   inDiffProbePhase,
@@ -59,11 +61,12 @@ import {
 import { isNamedControlSlot } from './prove-explicit-binding-keys.ts'
 import { exchangeIdOf, indexOfRecorded } from './prove-explicit-bindings.ts'
 import { differentialOf } from './prove-phase-ledger.ts'
+import { roundCrossSitePagesOf } from './prove-cross-site-round-records.ts'
 import { NO_READBACKS, type PhaseReadbacks } from './prove-phase-runner.ts'
 import { type ScriptRunMark, scriptRunMarkOf, signInsAddedBy } from './prove-race-pass-sign-ins.ts'
 import { withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
 import {
   isProveWitnessKind,
   PROVE_WITNESS_KINDS,
@@ -136,9 +139,22 @@ export interface KovoPhaseBlocksApi {
 }
 
 type BlockPhase = 'setup' | 'control' | 'probe'
-/** Whether `block` belongs before the already run `last` (`setup < control < probe`). */
-const runsBefore = (block: BlockPhase, last: BlockPhase): boolean =>
-  block !== last && (block === 'setup' || last === 'probe')
+
+/**
+ * What a refused block left behind. `shape`: it sent nothing, so only that call fails. `tainted`: a request of it may
+ * have changed the target, so every later block is refused too. `firstExchangeSeq` is its first recorded exchange, else
+ * (a page hop with no ledger row, an unanswered send) the first `seq` it could have held.
+ */
+type BlockRefusal =
+  | { readonly kind: 'shape' }
+  | { readonly kind: 'tainted'; readonly firstExchangeSeq: number }
+
+/** The refusal that stands for the rest of the script. */
+interface StandingRefusal {
+  readonly block: BlockPhase
+  readonly refusal: Extract<BlockRefusal, { readonly kind: 'tainted' }>
+  readonly error: ProveSandboxApiMisuseError
+}
 
 /** What the blocks recorded in one run of the script (a race replay runs the script once per twin). */
 interface ScriptPass {
@@ -147,11 +163,11 @@ interface ScriptPass {
   /** The last ordered block (a named control is none: it fills a slot wherever it runs). */
   last: BlockPhase | null
   running: BlockPhase | null
-  refused: ProveSandboxApiMisuseError | null
+  refused: StandingRefusal | null
   registered: RegisteredSetup
   /** Every setup thunk, in the order it ran. */
   readonly setups: ScriptCallback[]
-  /** What the last setup thunk returned (boxed), every owner-canary write, and the last setup's one request. */
+  /** The last setup's value (boxed), every owner-canary write, and the last setup's one request if no control ran yet. */
   setupValue: unknown
   planted: readonly RecordedProveExchange[]
   sole: RecordedProveExchange | null
@@ -433,32 +449,70 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
     return pass
   }
 
-  /** Run one block of the current pass, one at a time; a refusal stands for every later block. */
+  /** Reads, once a block was refused, whether anything left the host since now: a send ticks the round's one clock. */
+  const watchWire = (): (() => BlockRefusal) => {
+    const [tick, seq] = [state.hostClock.tick, state.seq]
+    const [sent, pages] = [state.exchanges.length, roundCrossSitePagesOf(state).length]
+    return () => {
+      const first = state.exchanges[sent]
+      // Chromium sends a cross-site page's own requests: opening one counts as a send.
+      const silent =
+        first === undefined &&
+        state.hostClock.tick === tick &&
+        roundCrossSitePagesOf(state).length === pages
+      return silent
+        ? { kind: 'shape' }
+        : { kind: 'tainted', firstExchangeSeq: first?.seq ?? seq + 1 }
+    }
+  }
+
+  /** Run one block of the current pass, one at a time; a `tainted` refusal stands for every later block. */
   const inBlock = async <T>(
     block: BlockPhase,
     order: 'phase' | 'slot',
     body: (p: ScriptPass) => Promise<T>,
   ): Promise<T> => {
     const p = passNow()
-    const refuse = (err: ProveSandboxApiMisuseError): never => {
-      p.refused ??= err
-      throw err
+    if (p.refused !== null) {
+      const { block: by, refusal, error } = p.refused
+      recordProveNote(
+        state.notes,
+        'refused_block',
+        `kovo.${block} did not run: kovo.${by} was refused after it sent request #${refusal.firstExchangeSeq}`,
+      )
+      throw error
     }
-    if (p.refused !== null) throw p.refused
-    if (p.running !== null) refuse(misuse(block, `kovo.${p.running} is still running: await it`))
-    if (order === 'phase') {
-      const last = p.last
-      if (last !== null && runsBefore(block, last))
-        refuse(misuse(block, `ran after kovo.${last}: the order is setup, control, probe`))
-      if (last === block && block === 'probe')
-        refuse(misuse(block, 'a script proves one probe: call kovo.probe once'))
-      p.last = block
-    }
+    if (p.running !== null) throw misuse(block, `kovo.${p.running} is still running: await it`)
+    if (order === 'phase' && p.last === 'probe')
+      throw misuse(
+        block,
+        block === 'probe'
+          ? 'a script proves one probe: call kovo.probe once'
+          : 'ran after kovo.probe: the order is setup, control, probe',
+      )
+    const { last, registered, isRace } = p
+    const setups = p.setups.length
+    const refusalNow = watchWire()
+    if (order === 'phase') p.last = block
     p.running = block
     try {
       return await body(p)
-    } catch (err) {
-      return err instanceof ProveSandboxApiMisuseError ? refuse(err) : Promise.reject(err)
+    } catch (error) {
+      if (!(error instanceof ProveSandboxApiMisuseError)) throw error
+      const refusal = refusalNow()
+      switch (refusal.kind) {
+        case 'shape':
+          // Nothing was sent: the block never happened, so a corrected one may take its place.
+          Object.assign(p, { last, registered, isRace })
+          p.setups.splice(setups)
+          break
+        case 'tainted':
+          p.refused = { block, refusal, error }
+          break
+        default:
+          assertNever(refusal, 'BlockRefusal')
+      }
+      throw error
     } finally {
       p.running = null
     }
@@ -567,7 +621,11 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
               .slice(from)
               .filter(e => e.usedHandles.some(prove.diff.isOwnerCanary))
             p.planted = [...p.planted, ...plants]
-            p.sole = ran.recorded.length === 1 ? ran.recorded[0]! : null
+            // By position a setup is the state the control read: one behind the control is marked by its owner canary only.
+            p.sole =
+              ran.recorded.length === 1 && !p.controls.has(DEFAULT_CONTROL)
+                ? ran.recorded[0]!
+                : null
             return unboxRealmValue(ran.value)
           }),
         )

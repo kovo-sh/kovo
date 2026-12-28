@@ -2150,7 +2150,7 @@ test('Check 31: the phase blocks are ONE contract across the member table, kovo.
     assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, member), `kovo.${member} is a sandbox member`)
   for (const signature of [
     'readonly setup: <T>(fn: () => Promise<T> | T) => Promise<T>',
-    'readonly control: { (fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse>; ' +
+    'readonly control: { (fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse | null>; ' +
       '(name: KovoControlRole, fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse> }',
     'readonly probe: (fn: (setup: any) => unknown, opts?: KovoProbeOptions) => Promise<KovoProveResult>',
   ])

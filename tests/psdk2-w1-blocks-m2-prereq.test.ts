@@ -4,7 +4,7 @@
  *   - A named control fills exactly its own settlement slot, before the setup (`commit`) or after the probe (`recheck`).
  *     Each such round confirms on the vulnerable app and rejects on its clean twin.
  *   - A name that is no slot fails closed twice: in the type preflight and, for a computed name, at run time.
- *   - The order rules that still hold (setup and the plain control before the probe) refuse, also once caught.
+ *   - The order rules that still hold (setup and the plain control before the probe) refuse.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -285,8 +285,8 @@ describe('a misused block fails closed', () => {
   const PROBE = "await kovo.probe(() => step('p'))"
   const cases = [
     {
-      name: 'a computed control name that is no slot, the refusal caught',
-      script: `try { await kovo.control('com' + 'mitt', () => step('c')) } catch {}\n${PROBE}`,
+      name: 'a computed control name that is no slot',
+      script: `await kovo.control('com' + 'mitt', () => step('c'))\n${PROBE}`,
       says: /kovo\.control: "committ" is not a slot a control fills/,
     },
     ...['control', 'controls', 'parallel', 'anon', 'probe'].map(name => ({

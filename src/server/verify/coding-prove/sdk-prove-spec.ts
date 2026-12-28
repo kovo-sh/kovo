@@ -24,17 +24,18 @@ export const PHASE_BLOCK_MEMBERS: Readonly<Record<'setup' | 'control' | 'probe',
     doc: [
       'Runs first and returns what `fn` returned. A `kovo.sync` probe re-runs it for each twin, so assign ids to an outer',
       '`let` inside `fn`, or take them as the argument of the `kovo.control` / `kovo.probe` thunks. Call it again for each',
-      'further step before the probe: those thunks receive what the last one returned.',
+      'further step before the probe (after `kovo.control` too): later thunks receive what the last one returned.',
     ],
     optional: false,
   },
   control: {
     type:
-      '{ (fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse>; ' +
+      '{ (fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse | null>; ' +
       '(name: KovoControlRole, fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse> }',
     doc: [
       'The benign twin of the probe, run before it: one request, or (browser execution) one `newPage()` visit. Never send',
       'the `browserExecNonce` here. Omit it when the probe calls `kovo.sync`: the host runs the serial twin itself.',
+      'If reads follow its write, return the write response.',
       "`kovo.control('<slot>', fn)` fills that one settlement slot instead, wherever its oracle orders it: `'commit'`",
       "before `kovo.setup`, `'baseline'` before the probe, `'recheck'` or an `'after*'` slot after `kovo.probe`. Call it",
       'again with the same name, one request each, for a slot that takes several (a burst, one arm per run).',

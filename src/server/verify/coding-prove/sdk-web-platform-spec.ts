@@ -61,8 +61,8 @@ type KovoHeadersInit = HeadersInit | Record<string, string | number | boolean> |
  * The init of every sender, \`user.fetch(...)\` and \`kovo.jar().fetch\` (a DOM \`RequestInit\` is assignable): the
  * Fetch fields \`method\`, \`headers\`, \`body\`, \`redirect\` plus
  * the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...). \`credentials: 'include' | 'same-origin'\`, \`cache\` (not
- * \`'only-if-cached'\`), \`mode: 'cors'\`, \`keepalive\` and \`priority\` are accepted and change nothing (the jar always
- * sends its cookies; nothing is cached). Any other value or \`RequestInit\` key (\`credentials: 'omit'\`, \`signal\`) is
+ * \`'only-if-cached'\`), \`mode: 'cors'\`, \`keepalive\`, \`priority\` and \`referrerPolicy\` are accepted and change nothing
+ * (the jar always sends its cookies; nothing is cached; \`Referer\` is framed the same way for every policy). Any other value or \`RequestInit\` key (\`credentials: 'omit'\`, \`signal\`) is
  * refused at run time: a request without the session is \`kovo.users.anon.fetch\`.
  * \`redirect\` defaults to \`'manual'\` (a 3xx is the response); \`'error'\` rejects a 3xx with a TypeError; \`'follow'\` is
  * explore-only (a proof exchange pairs one request with its own response).
@@ -70,6 +70,7 @@ type KovoHeadersInit = HeadersInit | Record<string, string | number | boolean> |
 type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'> & {
   headers?: KovoHeadersInit; body?: KovoBodyInit | null; redirect?: RequestRedirect
   credentials?: RequestCredentials; cache?: RequestCache; mode?: RequestMode; keepalive?: boolean; priority?: RequestPriority
+  referrerPolicy?: ReferrerPolicy
 }
 `
 
