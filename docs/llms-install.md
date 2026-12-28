@@ -163,6 +163,7 @@ case not listed here.
   "Kovo: done." (or asks for a restart: relay that); running it a second time is safe. Then run `kovo setup --json`. If the text also offers the `kvm` group
   route, the user picks one; details: "The one-time sandbox script (Linux)" in
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
+
 - **Sandbox notice.** If `data.runtimeNotice` is set (an earlier macOS install left its VM in `~/.colima`, Kovo uses the
   Docker the user already has, or Kovo stops when the user logs out of Linux), tell the user that sentence.
 
