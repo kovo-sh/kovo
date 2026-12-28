@@ -495,7 +495,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   }
   /** Credit a discarded attempt's wall clock back onto the run deadline (bounded by the ledger's ceiling). */
   const creditDiscarded = (
-    req: Option7TurnRequest, tally: LlmTurnTally, candidate: ResolvedModelProfile, attempt: InFlightAttempt, outcome: CandidateAttemptOutcome,
+    req: Option7TurnRequest, tally: LlmTurnTally, candidate: ResolvedModelProfile, attempt: InFlightAttempt,
+    outcome: CandidateAttemptOutcome,
   ): void => {
     const kind = outcome.failureKind ?? 'other'
     const credit = deps.horizon.creditStall({

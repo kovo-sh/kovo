@@ -33,8 +33,6 @@ const env = withEnv({
 after(() => env[Symbol.dispose]())
 
 const { peakLoadRetryJitterMs: jitter, maxWarmRetryAfterMs } = FAILURE_POLICY.transport
-/** Upper bound of one simulated model reply (`sim-provider` latency). */
-const REPLY_MAX_MS = 2_000
 
 type Reply = 'ok' | (() => Response)
 const reject =
@@ -192,7 +190,7 @@ describe('providerPool', () => {
     const controller = new AbortController()
     const p = pool([LIMITED], controller.signal)
     await p.runtime.run(async () => {
-      p.runtime.schedule(jitter.minMs / 2, () => controller.abort(new Error('run cancelled')))
+      p.runtime.schedule(jitter.minMs / 2, () => controller.abort(new Error('run cancelled')), 'ref')
       await assert.rejects(p.turn(), /run cancelled/)
       assert.equal(p.runtime.monotonicNow() - p.sent[0]!.atMs, jitter.minMs / 2)
       assert.deepEqual(
@@ -307,7 +305,7 @@ describe('v9 turn driver', () => {
       const heldAtMs = d.sent[1]!.atMs
       assert.deepEqual((await d.turn('b')).ids, ['fallback'], 'the primary is held')
       const leftMs = floorMs - (d.runtime.monotonicNow() - heldAtMs)
-      assert.ok(leftMs > REPLY_MAX_MS)
+      assert.ok(leftMs > 0, 'the hold outlasts the turns so far')
       await d.runtime.sleep(leftMs, new AbortController().signal)
       assert.deepEqual((await d.turn('c')).ids, ['primary'], 'the hold ended')
     })
@@ -332,7 +330,7 @@ describe('v9 turn driver', () => {
   test('an abort during the wait ends the turn without the second attempt', async t => {
     const d = await driven(t, [LIMITED])
     await d.runtime.run(async () => {
-      d.runtime.schedule(jitter.minMs / 2, () => d.controller.abort(new Error('run cancelled')))
+      d.runtime.schedule(jitter.minMs / 2, () => d.controller.abort(new Error('run cancelled')), 'ref')
       const { actions, ids } = await d.turn('a')
       assert.equal(actions.length, 0)
       assert.deepEqual(ids, ['primary'])

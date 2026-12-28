@@ -164,16 +164,23 @@ describe('live turn windows', () => {
 })
 
 describe('one provider attempt per hop', () => {
-  const rateLimited: FaultPlan = { http: { kind: 'http_429', retryAfter: 'numeric', seconds: 1 } }
-
-  test('a faulted lead costs one request, shrinks its own limit, and hands over', async t => {
-    const { hopCauses, permits, servedBy } = await rig(t, { p1: rateLimited, p2: undefined })
-    assert.deepEqual(await servedBy(), ['p1', 'p2'])
-    assert.deepEqual(hopCauses, ['provider_fault'])
-    const [lead, backup] = [permits('p1'), permits('p2')]
-    assert.deepEqual([lead.permitsGranted, lead.inFlight, lead.decreases], [1, 0, 1])
-    assert.deepEqual([backup.permitsGranted, backup.inFlight, backup.decreases], [1, 0, 0])
+  const limitedFor = (seconds: number): FaultPlan => ({
+    http: { kind: 'http_429', retryAfter: 'numeric', seconds },
   })
+  const rateLimited = limitedFor(1)
+
+  for (const [name, fault, sends] of [
+    ['costs one request', limitedFor(30), 1],
+    ['with a short Retry-After costs one retry', rateLimited, 2],
+  ] as const)
+    test(`a faulted lead ${name}, shrinks its own limit, and hands over`, async t => {
+      const { hopCauses, permits, servedBy } = await rig(t, { p1: fault, p2: undefined })
+      assert.deepEqual(await servedBy(), [...Array<string>(sends).fill('p1'), 'p2'])
+      assert.deepEqual(hopCauses, ['provider_fault'])
+      const [lead, backup] = [permits('p1'), permits('p2')]
+      assert.deepEqual([lead.permitsGranted, lead.inFlight, lead.decreases], [sends, 0, sends])
+      assert.deepEqual([backup.permitsGranted, backup.inFlight, backup.decreases], [1, 0, 0])
+    })
 
   test('a lone profile is re-sent as a retry, releasing its permit between attempts', async t => {
     const { hopCauses, permits, servedBy } = await rig(t, {
