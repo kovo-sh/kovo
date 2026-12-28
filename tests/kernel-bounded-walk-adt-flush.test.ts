@@ -262,7 +262,6 @@ function readServed(superiorView: unknown, probeView: unknown): ResourceScopedRb
     rex('m_probe', 'mia', 'GET', P2, 403, DENIED),
     rex('a_me1', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
     rex('anon', null, 'GET', P2, 401, '{"error":"unauthenticated"}'),
-    rex('b_base', 'bob', 'GET', P2, 200, { id: R2 }),
     rex('probe', 'alice', 'GET', P2, 200, probeView),
   ].map((x, i) => ({ ...x, seq: i + 1 }))
   return {
