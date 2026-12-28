@@ -13,7 +13,10 @@ import {
   extractHtmlFormActions,
 } from '../src/server/core/http/csrf-extract.ts'
 import { joinMountPath } from '../src/server/core/url/mount-prefix.ts'
-import { placeDeclaredRoute } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import {
+  placeDeclaredRoute,
+  readDeclaredSpecDocument,
+} from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { buildMountedSpecProbePlan } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
 import {
   claimNameOf,
@@ -23,6 +26,7 @@ import {
   wireStateOf,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { servedSpecRoutesOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 import { rootCaller, tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -72,7 +76,7 @@ describe('joining a mount prefix and a path', () => {
       assert.equal(joinMountPath(prefix, path), joined)
     })
 
-  it('a declared route spells its server prefix once', () => {
+  it('a declared route is its key appended to the server, unless the key carries the whole prefix', () => {
     const routeOf = (basePrefix: string, rawPath: string) =>
       placeDeclaredRoute(
         { rawPath, mounts: [{ kind: 'relative', basePrefix }] },
@@ -80,9 +84,34 @@ describe('joining a mount prefix and a path', () => {
         () => true,
       ).routes.map(r => r.routePath)
     assert.deepEqual(routeOf('/api/v1', '/api/v1/items'), ['/api/v1/items'])
-    assert.deepEqual(routeOf('/x/api', '/api/items'), ['/x/api/items'])
+    assert.deepEqual(routeOf('/x/api', '/api/items'), ['/x/api/api/items'])
+    assert.deepEqual(routeOf('/api', '/apis/items'), ['/api/apis/items'])
     assert.deepEqual(routeOf('/app', '/items'), ['/app/items'])
+    assert.deepEqual(routeOf('/app', '/'), ['/app/'])
+    assert.deepEqual(routeOf('', '/items'), ['/items'])
     assert.deepEqual(routeOf('', '/'), ['/'])
+  })
+
+  it('a declared segment that repeats the end of its server prefix is kept', () => {
+    const doc = {
+      openapi: '3.0.3',
+      info: { title: 'app-a', version: '1' },
+      servers: [{ url: '/x/items' }],
+      paths: { '/items/{id}': { get: {} }, '/labels': { get: {} } },
+    }
+    const { operations } = readDeclaredSpecDocument(doc, { kind: 'single_document' })
+    assert.deepEqual(
+      operations.map(o => o.routePath),
+      ['/x/items/items/{id}', '/x/items/labels'],
+    )
+    const served = servedSpecRoutesOf(JSON.stringify(doc), '/kovo-scratch/exchanges/x.body', {
+      served: A,
+      target: A,
+    })
+    assert.deepEqual(served.rows.map(r => r.op).sort(), [
+      'GET /x/items/items/:id',
+      'GET /x/items/labels',
+    ])
   })
 
   it('a spec probe under a mount never repeats its segments', () => {

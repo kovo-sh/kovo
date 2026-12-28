@@ -5,7 +5,6 @@
 import type { ParamLocation } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isHttpOperationMethodKey } from '../../core/http/openapi-document.ts'
-import { joinMountPath } from '../../core/url/mount-prefix.ts'
 import { bodyMayMissKeys, type DeclaredOperationBodyMedia, declaredOperationBodies } from './world-graph-openapi-body.ts'
 import { asRecord, type Located, RefResolver, type SpecDocumentSource, wireName } from './world-graph-openapi-refs.ts'
 // Structural spec test lives in core so remediation can share it without a discovery/graph import.
@@ -168,6 +167,16 @@ export function placeServerMounts(
   return { placed, rebound: moved !== undefined }
 }
 
+/**
+ * The path a `paths` key declares under its server: OpenAPI appends the key to the server URL. Only a key that already
+ * carries the whole prefix stands as it is. A partial overlap (`/x/items` + `/items/{id}`) is a real repeated segment, so
+ * this never folds one as `joinMountPath` does for candidates the live target still has to answer.
+ */
+function declaredRoutePath(basePrefix: string, rawPath: string): string {
+  const key = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
+  return key === basePrefix || key.startsWith(`${basePrefix}/`) ? key : `${basePrefix}${key}`
+}
+
 declare const placedDeclaredRouteBrand: unique symbol
 
 /** One declared operation on one origin it is deployed on; minted only by {@link placeDeclaredRoute}. */
@@ -184,7 +193,7 @@ export function placeDeclaredRoute(
 ): { readonly routes: readonly PlacedDeclaredRoute[]; readonly rebound: boolean } {
   const { placed, rebound } = placeServerMounts(op.mounts, targets, inScope)
   const routes = new Map(placed.map(({ origin, basePrefix }) => {
-    const routePath = joinMountPath(basePrefix, op.rawPath)
+    const routePath = declaredRoutePath(basePrefix, op.rawPath)
     return [`${origin} ${routePath}`, { origin, routePath } as PlacedDeclaredRoute]
   }))
   return { routes: [...routes.values()], rebound }
@@ -368,7 +377,7 @@ export function readDeclaredSpecDocument(
       const op = at.node
       const { mounts, gaps } = serverMountsOf(op, path.mounts)
       for (const gap of gaps) serverMountGaps.add(gap)
-      const routePath = joinMountPath(mounts[0]?.basePrefix ?? '', rawPath)
+      const routePath = declaredRoutePath(mounts[0]?.basePrefix ?? '', rawPath)
       const parameters = effectiveParameters(refs, item, at)
       const params = parameters.flatMap(({ node }): DeclaredSpecParam[] => {
         const name = typeof node.name === 'string' ? wireName(node.name) : ''
