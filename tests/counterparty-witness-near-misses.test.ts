@@ -147,6 +147,38 @@ describe('a foreign read with no actor baseline', () => {
     )
   })
 
+  test('an id-shaped segment does not excuse two matching empty views under an ignored selector', () => {
+    const report = '/api/reports/202601'
+    const asked = { account: 'owner' }
+    const empties: Record<string, object> = {
+      'a count': { rows: [], total: 0 },
+      'a status label': { rows: [], status: 'ready' },
+      'a label and no list': { total: 0, status: 'ready' },
+      'the period and a label': { period: 202601, rows: [], status: 'ready' },
+      'the period, a count and a flag': { period: 202601, total: 0, hasMore: false },
+    }
+    for (const [name, empty] of Object.entries(empties))
+      assert.equal(round(report, asked, empty, empty), null, name)
+    // The noisy true positive beside them: the record itself, nested under its id, with counts and flags around it.
+    const record = {
+      data: { id: 42, attributes: { title: 'Globex merger memo' } },
+      total: 1,
+      ok: true,
+    }
+    assert.equal(round('/api/orgs/7/records/42', asked, record, record), 'same_object_served')
+    // An own baseline that lacks the leaves still settles a body that does not state the path id.
+    const rows = { rows: [{ title: 'Globex merger memo' }] }
+    assert.equal(round(report, asked, rows, rows), null)
+    assert.equal(
+      witnessOf(
+        get(OWNER, report, rows, asked),
+        get(ACTOR, '/api/reports/202512', { rows: [] }),
+        get(ACTOR, report, rows, asked),
+      ),
+      'same_object_served',
+    )
+  })
+
   test('a path id excuses no other body, no other path id, no refusal and no same-tenant reader', () => {
     const asked = { format: 'full' }
     const probe = get(ACTOR, byPath, memo, asked)
