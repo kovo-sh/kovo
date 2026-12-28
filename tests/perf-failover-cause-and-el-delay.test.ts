@@ -261,10 +261,7 @@ test('the innermost code wins, a cause cycle ends, and new context keeps the cod
   })
   const failure = new ProviderFailureError('x', { kind: 'server', cause: fetchFailed(wrapped) })
   assert.equal(failure.errorCauseCode, 'ECONNRESET')
-  assert.equal(
-    withProviderFailureContext(failure, { emitted: true }).errorCauseCode,
-    'ECONNRESET',
-  )
+  assert.equal(withProviderFailureContext(failure, { emitted: true }).errorCauseCode, 'ECONNRESET')
   const cyclic = coded('loop', 'EPIPE')
   cyclic.cause = cyclic
   const looped = new ProviderFailureError('x', { kind: 'server', cause: cyclic })
