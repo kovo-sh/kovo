@@ -94,6 +94,16 @@ const countByName = (names: readonly string[]): ReadonlyMap<string, number> => {
   return counts
 }
 
+/**
+ * Open this process's lazy stdout and stderr, so the baseline holds them. Node opens both when it spawns the first worker
+ * thread (the prove preflight's), and a piped one then stays an active resource for the life of the process: opened
+ * inside a scan, it would read as real I/O that never ends.
+ */
+const openProcessStreams = (): void => {
+  void process.stdout
+  void process.stderr
+}
+
 interface FsCalls {
   inFlight: number
 }
@@ -205,6 +215,7 @@ export function createSimRuntime(seed: number): SimRuntime {
     },
     run: async <T>(scan: () => Promise<T>): Promise<T> => {
       if (baseline !== null) throw new Error('SimRuntime: one scan per runtime')
+      openProcessStreams()
       baseline = countByName(process.getActiveResourcesInfo())
       const fs = trackFsPromises()
       fsWork = fs.inFlight
