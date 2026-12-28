@@ -8,6 +8,9 @@ import { labRestore } from '../../packages/cli/src/lab-restore.mjs'
 import { withEgressFakes } from './lab-egress-engine.ts'
 
 const NEVER = '0001-01-01T00:00:00Z'
+/** The sidecar's id as `docker inspect` prints it, and the short form `docker ps -q` prints. */
+const FULL_ID = 'e3a1b2c4d5f6'.padEnd(64, '0')
+const SHORT_ID = FULL_ID.slice(0, 12)
 const ADDRESS = '172.30.0.5'
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const SEED = {
@@ -69,20 +72,20 @@ export async function standInLab(t, { edit = () => {}, report = null } = {}) {
     },
     docker: async args => {
       const cmd = args.join(' ')
-      if (cmd.startsWith('ps -aq')) return ok('emu1\n')
+      if (cmd.startsWith('ps -aq')) return ok(`${SHORT_ID}\n`)
       if (cmd.startsWith('ps -q --filter'))
-        return ok(cmd.endsWith('service=emulate') ? 'emu1\n' : 'kovo1\n')
+        return ok(cmd.endsWith('service=emulate') ? `${SHORT_ID}\n` : 'kovo1\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.State.FinishedAt') || cmd.includes('.State.OOMKilled'))
-        return ok(`emu1 emulate false 0 ${state.stoppedAt}\n`)
+        return ok(`${FULL_ID} emulate false 0 ${state.stoppedAt}\n`)
       if (cmd.includes('.NetworkSettings.Networks'))
         return ok(
-          cmd.endsWith('emu1')
+          cmd.endsWith(SHORT_ID)
             ? JSON.stringify({ [`${project}_default`]: { IPAddress: ADDRESS } })
             : '{}\n',
         )
       if (args[0] === 'network' && args[1] === 'connect') state.joined.push(args.at(-2))
-      if (cmd.startsWith('exec emu1 cat '))
+      if (cmd.startsWith(`exec ${SHORT_ID} cat `))
         return state.report === null
           ? { code: 1, stdout: '', stderr: 'No such file' }
           : ok(state.report)

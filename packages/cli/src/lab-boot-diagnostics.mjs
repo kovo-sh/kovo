@@ -241,10 +241,11 @@ export async function containerStops(engine, project) {
 
 /**
  * Whether the container `id` runs without a stop since it was made, so what it holds in memory since then is still there.
+ * `docker ps -q` prints the first 12 characters of the id that `docker inspect` prints in full, so `id` may be that short form.
  * @param {ContainerStops} before from before this boot or restart @param {string} id
  */
 export const ranThrough = (before, id) =>
-  before.kind === 'known' && before.rows.some(row => row.id === id && row.finishedAt === NEVER)
+  before.kind === 'known' && before.rows.some(row => row.id.startsWith(id) && row.finishedAt === NEVER)
 
 /**
  * The lab containers that stopped during this boot.
