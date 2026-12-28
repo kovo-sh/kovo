@@ -46,6 +46,8 @@ import {
 type Axis = Exclude<EvidenceBindingDimension, 'delta'>
 /** The readback's object: the same concrete object read by the same operation on its origin. */
 export const TARGET_AXIS: readonly Axis[] = ['origin', 'object', 'operation']
+/** A whole session reaches every target of its origin. */
+const ORIGIN_AXIS: readonly Axis[] = ['origin']
 /** The owner: the same principal as the owner's arm. */
 export const OWNER_AXIS: readonly Axis[] = ['principal']
 /** A projection (or any sealed view holder) and an arm read only through the view. */
@@ -210,6 +212,16 @@ function carriedPolarity<A extends SealedArm>(c: DeleteHeldClaim<A>): LaterGoneP
   }
 }
 
+/**
+ * What the deletion ended, so which later owner reads it must hold on: the readback's own object, or the owner's whole
+ * session (c60-aadc08342f), which every target of its origin shows alive. `otherTargetExcused` names a later exchange on
+ * another target that says nothing of that session; the readback's own target is never excused through it.
+ */
+type DeleteHeldScope<X> =
+  | { readonly kind: 'target_object' }
+  | { readonly kind: 'whole_session'; readonly otherTargetExcused: (later: X) => boolean }
+export const TARGET_OBJECT = Object.freeze({ kind: 'target_object' } as const)
+
 /** One credited deletion over any sealed arms, and the caller's readings of the window around it. */
 export interface DeleteHeldClaim<A extends SealedArm> {
   readonly view: EvidenceView
@@ -219,6 +231,7 @@ export interface DeleteHeldClaim<A extends SealedArm> {
   readonly target: A
   readonly owner: A
   readonly polarity: LaterGonePolarity<A>
+  readonly scope: DeleteHeldScope<A>
   /** Host custody proves `later` is no owner read. */
   readonly neverOwnerRead: (later: A) => boolean
   /** An accepted re-creation provably before `later` explains whatever it serves. */
@@ -248,8 +261,21 @@ function factClaim(...args: FactDeletion): DeleteHeldClaim<CustodyArm> | null {
       polarity.kind === 'wire_not_found_only'
         ? polarity
         : { kind: polarity.kind, stillGone: later => polarity.stillGone(later.fact) },
+    scope: TARGET_OBJECT,
     neverOwnerRead: later => credentialFreeDenial(p, owner, later),
     windowEnded,
+  }
+}
+
+/** `later`, on another target than the deletion's, is out of `c`'s scope. */
+function outOfScope<A extends SealedArm>(c: DeleteHeldClaim<A>, later: A): boolean {
+  switch (c.scope.kind) {
+    case 'target_object':
+      return true
+    case 'whole_session':
+      return !mayRelate(c, ORIGIN_AXIS, c.target, later)
+    default:
+      throw new TypeError(`unhandled delete scope: ${String(c.scope satisfies never)}`)
   }
 }
 
@@ -258,7 +284,8 @@ function factClaim(...args: FactDeletion): DeleteHeldClaim<CustodyArm> | null {
  * each window exchange not surely before `target` that may read `target`'s object as `owner`'s principal still reads it
  * gone under the polarity `target` carries ({@link carriedPolarity}). `false` on any other later served, denied,
  * redirected, unreadable or truncated such read, and on any window fact the seal refused (it may be that read). A read
- * `windowEnded` admits says nothing of this deletion ({@link transcriptDeleteHeld}).
+ * `windowEnded` admits says nothing of this deletion ({@link transcriptDeleteHeld}). A `whole_session` deletion must hold
+ * on every other target of the origin too, bar the exchanges its scope excuses.
  */
 export function deleteHeld<A extends SealedArm>(
   ...args: readonly [claim: DeleteHeldClaim<A>] | FactDeletion
@@ -272,9 +299,12 @@ export function deleteHeld<A extends SealedArm>(
   return c.window.every(later => {
     if (later.ref === c.target.ref || c.view.order(later.ref, c.target.ref) === 'before')
       return true
-    if (!mayRelate(c, TARGET_AXIS, c.target, later)) return true
+    const sameTarget = mayRelate(c, TARGET_AXIS, c.target, later)
+    if (!sameTarget && outOfScope(c, later)) return true
     if (!mayRelate(c, OWNER_AXIS, c.owner, later)) return true
-    return c.neverOwnerRead(later) || c.windowEnded(later) || goneUnder(c, later, polarity)
+    if (c.neverOwnerRead(later) || c.windowEnded(later) || goneUnder(c, later, polarity))
+      return true
+    return !sameTarget && c.scope.kind === 'whole_session' && c.scope.otherTargetExcused(later)
   })
 }
 
@@ -311,6 +341,7 @@ export interface ProtocolStateDeleteHeldClaim<X extends ProtocolStateSealExchang
   readonly readback: X
   /** Every exchange of the round, the readback included, one record per id. */
   readonly transcript: readonly X[]
+  readonly scope: DeleteHeldScope<X>
   readonly neverOwnerRead: (later: X) => boolean
   /** `later` still shows what a whole `2xx` readback was credited on (the object reads null). */
   readonly stillShown: (later: X) => boolean
@@ -346,6 +377,7 @@ export function protocolStateDeleteHeld<X extends ProtocolStateSealExchange>(
     if (err instanceof TypeError) return false
     throw err
   }
+  const { scope } = c
   const window = c.transcript.flatMap(exchange => {
     const ref = view.ref(exchange.exchangeId)
     return 'kind' in ref ? [] : [{ ref, exchange }]
@@ -369,6 +401,13 @@ export function protocolStateDeleteHeld<X extends ProtocolStateSealExchange>(
     polarity: sessionGone
       ? { kind: 'wire_unauthenticated_only', stillGone: later => c.sameSession(later.exchange) }
       : { kind: 'whole_ok_gone', stillGone: later => c.stillShown(later.exchange) },
+    scope:
+      scope.kind === 'target_object'
+        ? scope
+        : {
+            kind: scope.kind,
+            otherTargetExcused: later => scope.otherTargetExcused(later.exchange),
+          },
     neverOwnerRead: later => c.neverOwnerRead(later.exchange),
     windowEnded: later => c.endedBefore(later.exchange, recreations),
   })
