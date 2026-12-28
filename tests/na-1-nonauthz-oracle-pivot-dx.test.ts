@@ -192,7 +192,12 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
       assert.equal(lines.filter(l => l === NON_AUTHZ_PIVOT).length, 1, out.hint ?? 'no hint')
       assert.notEqual(lines[0], NON_AUTHZ_PIVOT, 'the reason comes first')
       // Read back from the hint the worker saw: every name it offers is one the route table settles, off the rejected route.
-      const offered = (lines.find(l => l === NON_AUTHZ_PIVOT) ?? '').split(': ').at(-1)?.replace(/\.$/, '').split(', ') ?? []
+      const offered =
+        (lines.find(l => l === NON_AUTHZ_PIVOT) ?? '')
+          .split(': ')
+          .at(-1)
+          ?.replace(/\.$/, '')
+          .split(', ') ?? []
       assert.equal(offered.length, FAMILIES.length)
       const routes = describeOracles()
       for (const entry of offered) {
