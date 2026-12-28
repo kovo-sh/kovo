@@ -177,6 +177,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       origin: toCanonicalOrigin(TARGET)!,
       answeringPersonas: { ada: [200, 403] },
       personaCoverage: 'single_persona_2xx',
+      redirectLocations: ['/sign-in'],
       proveAttempts: 2,
       outstandingProofFamilies: ['authz'],
     }
@@ -186,7 +187,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
     assert.equal(
       renderFrontierItem(item!, 'open'),
       `OP\tGET /reports @${TARGET}\topen\tanswered=ada:200/403\tcoverage=single_persona_2xx\t` +
-        'proveAttempts=2\toutstanding=authz',
+        'proveAttempts=2\toutstanding=authz\tredirectsTo=/sign-in',
     )
   })
 

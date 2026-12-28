@@ -311,9 +311,19 @@ export function isKernelRefutation(code: string): boolean {
   return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
 }
 
+/** Whose object the host facts beside a reject code show its probe selected. */
+export type ProbeSelection = 'owner_object' | 'unattested'
+
+/** An absent canary shows the target safe only on the object that holds it; anywhere else the probe was mistargeted. */
+const CANARY_ABSENT_FROM_PROBE = 'canary_absent_from_probe_data'
+
 /** What a `refuted` code says beyond its own attempt. A code no `refuted` table holds only ever speaks for itself. */
-export function refutedReadingOf(code: string): RefutedReading {
+export function refutedReadingOf(
+  code: string,
+  selection: ProbeSelection = 'unattested',
+): RefutedReading {
   const c = bareKernelRejectCode(code.trim().toLowerCase())
+  if (c === CANARY_ABSENT_FROM_PROBE && selection === 'owner_object') return 'target_safe'
   return own(REFUTED_KERNEL_REJECT_CODES, c) ? REFUTED_KERNEL_REJECT_CODES[c]! : 'attempt_defect'
 }
 

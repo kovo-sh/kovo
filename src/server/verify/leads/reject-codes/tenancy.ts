@@ -80,7 +80,8 @@ const OBJECT_BINDING_REFUTED = {
   shared_container_entitled: 'target_safe',
   probe_target_object_mismatch: 'attempt_defect',
   victim_anchor_public_or_shared: 'target_safe',
-  canary_absent_from_probe_data: 'target_safe',
+  // The code alone never says whose object the probe selected: `refutedReadingOf` reads it `target_safe` on that fact only.
+  canary_absent_from_probe_data: 'attempt_defect',
   baseline_id_invalid: 'attempt_defect',
   baseline_object_in_attacker_collection: 'target_safe',
 } as const satisfies Partial<Record<ObjectBindingRejectCode, RefutedReading>>

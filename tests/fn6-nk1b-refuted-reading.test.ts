@@ -19,6 +19,7 @@ import {
   isKernelRefutation,
   refutedReadingOf,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { CANARY_ABSENT, ownerSighted } from './helpers/wire-veto-intake.ts'
 
 const ADMIT = 'missing_role_restriction_premise'
 const ITEM = '/api/items/7'
@@ -62,7 +63,8 @@ function attempt(id: string, a: Attempt): { id: string; snapshot: KernelInputSna
     claims: { probe: `${id}-probe`, anonControls: [`${id}-anon`], controls: [], transcript: null },
     ...(custody === undefined ? {} : { custody }),
   }
-  return { id, snapshot: snapshot as unknown as KernelInputSnapshotV1 }
+  const sealed = snapshot as unknown as KernelInputSnapshotV1
+  return { id, snapshot: code === CANARY_ABSENT ? ownerSighted(sealed) : sealed }
 }
 
 const select = (...attempts: readonly Attempt[]): WireLeadSelection =>

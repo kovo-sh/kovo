@@ -112,7 +112,7 @@ describe('the order of kovo-board open', () => {
     assert.deepEqual(h.names().slice(0, 4), [a1, b1, a2, 'POST /c/:id'])
   })
 
-  it('a prove attempt moves a served operation behind the unproved and unsent ones', t => {
+  it('a prove attempt that left a family open moves no row', t => {
     const h = harness(t)
     for (const persona of ['ada', 'bob']) h.hop('GET /shared/7', persona, 200)
     h.declare('GET /unsent')
@@ -122,7 +122,7 @@ describe('the order of kovo-board open', () => {
       ...{ persona: 'bob', reasonCode: null },
       verdict: { kind: 'host_unarmed', outcome: 'open' },
     })
-    assert.deepEqual(h.names(), ['GET /unsent', 'GET /shared/:id'])
+    assert.deepEqual(h.names(), ['GET /shared/:id', 'GET /unsent'])
   })
 
   it('an unsent write prints who got a 2xx on its path, and no other row does', t => {
@@ -192,8 +192,9 @@ await kovo.probe(() => kovo.user('bob').fetch('/api/status'))
     const proofsOn = (op: string) => adapter.coverage().operations.find(o => o.op === op)?.proofs
     assert.equal(proofsOn(READ)?.length, 1, 'the verdict is on the operation it judged')
     assert.deepEqual(proofsOn(WRITE), [])
-    const [first = []] = rows()
-    assert.equal(first[0], WRITE, 'an unproved served write leads the proved read')
+    const [read, first = []] = rows()
+    assert.equal(read?.[0], READ, 'two personas were served it, and a family is still open')
+    assert.equal(first[0], WRITE, 'the served write follows in its own wire state')
     assert.ok(first.includes('answered=bob:204'), first.join(' '))
     assert.ok(first.includes('proveAttempts=0'), first.join(' '))
     assert.ok(

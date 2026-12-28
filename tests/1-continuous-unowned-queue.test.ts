@@ -101,24 +101,25 @@ describe('the open operations', () => {
     s.source('DELETE /orders/{id}', 'POST /orders/{id}?command=approve')
     const rows = s.open()
     assert.deepEqual(opsOf(rows), [
+      'POST /orders',
       ...reads,
       'DELETE /orders/:id',
       'POST /orders/:id?command=approve',
-      'POST /orders',
     ])
     assert.equal(rows.length, 203)
-    assert.deepEqual(rows.at(202), {
+    assert.deepEqual(rows.at(0), {
       method: 'POST',
       pathTemplate: '/orders',
       origin: at,
       answeringPersonas: { mia: [302] },
       personaCoverage: 'redirect_only',
+      redirectLocations: ['/orders/:id'],
       proveAttempts: 0,
       outstandingProofFamilies: ALL,
     })
-    assert.deepEqual(rows.at(200)?.answeringPersonas, {}, 'no request reached it')
+    assert.deepEqual(rows.at(201)?.answeringPersonas, {}, 'no request reached it')
     assert.deepEqual(
-      [rows.at(0), rows.at(200)].map(r => r?.personaCoverage),
+      [rows.at(1), rows.at(201)].map(r => r?.personaCoverage),
       ['single_persona_2xx', 'unserved'],
     )
   })

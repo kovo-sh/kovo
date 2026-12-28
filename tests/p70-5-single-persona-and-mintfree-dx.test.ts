@@ -120,8 +120,8 @@ describe('the open work keeps one row per operation', () => {
     s.judge(CANCEL, 'max', 'intra_tenant_rbac')
     const rows = s.queue()
     assert.equal(s.open().length, 4)
-    // The bare path is an unsent write beside a `2xx`; the two proved variants stand last.
-    assert.deepEqual(rows, inOrder(s.open(), ['POST /orders/:id', 'GET /other', APPROVE, CANCEL]))
+    // The bare path is an unsent write beside a `2xx`; the variants keep their own wire state, proved or not.
+    assert.deepEqual(rows, inOrder(s.open(), ['POST /orders/:id', APPROVE, CANCEL, 'GET /other']))
     const byOp = new Map(rows.map(r => [`${r.method} ${r.pathTemplate}`, r]))
     assert.deepEqual([...byOp.keys()].sort(), ['GET /other', 'POST /orders/:id', APPROVE, CANCEL])
     assert.deepEqual(byOp.get(APPROVE)?.answeringPersonas, { mia: [200] })

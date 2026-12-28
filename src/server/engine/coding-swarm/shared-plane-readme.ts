@@ -191,8 +191,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unproved_redirect_only: [{op, origin, access, personas, locations}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], ' +
       'partly_judged: [{op, origin, judged: [family], unproved: [family], unjudgedPersonas}], ' +
-      'open_operations: [{method, pathTemplate, origin, answeringPersonas, personaCoverage, proveAttempts, ' +
-      'outstandingProofFamilies}], anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
+      'open_operations: [{method, pathTemplate, origin, answeringPersonas, personaCoverage, redirectLocations, ' +
+      'proveAttempts, outstandingProofFamilies}], anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
