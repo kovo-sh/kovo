@@ -127,7 +127,10 @@ describe('P77-2a a whole binary archive on the export response', () => {
     const trigger = held(zip(CANARY))
     assert.equal(settle({ trigger, probe: cut(zip(CANARY)) }), 'probe_not_whole')
     assert.equal(settle({ trigger, probe: held(zip('-')) }), 'artifact_omits_canary')
-    assert.equal(settle({ trigger: cut(zip(CANARY)), probe: held(zip(CANARY)) }), 'export_not_whole')
+    assert.equal(
+      settle({ trigger: cut(zip(CANARY)), probe: held(zip(CANARY)) }),
+      'export_not_whole',
+    )
   })
 
   it('FP pin: an archive under a status that serves nothing is no served export', () => {
