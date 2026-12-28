@@ -15,7 +15,7 @@
 //            that reference (`oci-layout://`, the image name BuildKit looks a named context up by), so BuildKit reads
 //            the base image from the layout and never asks a registry; the layouts are removed after the builds
 //
-// The layout paths are relative to the Kovo home, the working directory of every lab compose command (`stack.mjs`
+// The layout paths are relative to the Kovo home, the working directory of every lab compose command (`stack-engine.mjs`
 // `runCompose`), so they name the same files where the compose client runs (the host, or the `kovo` WSL distro
 // through `/mnt`).
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
