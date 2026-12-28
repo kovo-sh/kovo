@@ -138,13 +138,24 @@ node tools/run-viewer/deploy/update-devbox.mts ... --allowed-client-ips-file ~/v
 
 ```json
 {
-  "schema": "kovo.known-vulns.v1", "app": "app-a", "keyCommit": "1a2b3c4", "keyDate": "2026-12-01",
+  "schema": "kovo.known-vulns.v1",
+  "app": "app-a",
+  "keyCommit": "1a2b3c4",
+  "keyDate": "2026-12-01",
   "cases": [
     {
-      "caseId": "loan-read", "title": "Loans of others can be read", "description": "...", "severity": "high",
-      "vulnClass": "idor", "expectedCheck": "bola", "method": "GET", "pathTemplate": "/api/loans/{id}",
+      "caseId": "loan-read",
+      "title": "Loans of others can be read",
+      "description": "...",
+      "severity": "high",
+      "vulnClass": "idor",
+      "expectedCheck": "bola",
+      "method": "GET",
+      "pathTemplate": "/api/loans/{id}",
       "matchEndpoints": [{ "method": "GET", "pathTemplate": "/v2/loans/{id}" }],
-      "solutionRef": "loans.md", "solutionText": "...", "solutionMatch": "exact_id",
+      "solutionRef": "loans.md",
+      "solutionText": "...",
+      "solutionMatch": "exact_id",
       "parameter": "id"
     }
   ]
