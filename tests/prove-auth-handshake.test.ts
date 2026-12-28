@@ -553,7 +553,7 @@ describe('external_flow', () => {
       // The rotating read re-binds every IdP cookie: only the next-IdP-hop check rejects this one.
       [
         'a second IdP authorization before the read',
-        [signIn('verified'), sessionRead(reauthorize)],
+        [signIn('verified'), setsCookie('GET', reauthorize), read],
         true,
       ],
       [
