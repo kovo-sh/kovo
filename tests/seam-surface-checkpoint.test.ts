@@ -162,11 +162,15 @@ describe('surface checkpoint', () => {
     const copied = readSurfaceCheckpoint(run('run-2'))
     assert.ok(copied.kind === 'loaded')
     reopened.restore(copied.surface)
-    const { operations } = reopened.snapshot()
+    const surface = reopened.snapshot()
+    const { operations } = surface
     const phases = operations.flatMap(o => [...o.answers, ...o.proofs].map(f => f.phase))
     assert.deepEqual([...new Set(phases)], ['prior_run'])
-    const facts = { routes: [], moduleRoutes: [], observed: [], stopReason: 'completed' }
-    const { outcomes } = buildRunCoverageSummary({ ...facts, operations })
+    const facts = { routes: [], moduleRoutes: [], observed: [], secrets: [], stopReason: 'completed' }
+    const { outcomes } = buildRunCoverageSummary({
+      ...facts,
+      checkpoint: { kind: 'loaded', surface },
+    })
     assert.equal(outcomes.enforced_control + outcomes.transient_error + outcomes.open, 0)
   })
 
@@ -182,12 +186,13 @@ describe('surface checkpoint', () => {
   })
 
   test('the run report counts one outcome per judged (operation, oracle, persona): the strongest', () => {
-    const { operations } = recorded().snapshot()
+    const surface = recorded().snapshot()
     const summary = buildRunCoverageSummary({
       routes: [],
       moduleRoutes: [],
       observed: [],
-      operations,
+      checkpoint: { kind: 'loaded', surface },
+      secrets: [],
       stopReason: 'completed',
     })
     assert.equal(summary.outcomes.enforced_control, 1, 'bob: open, then enforced')
