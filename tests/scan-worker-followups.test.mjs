@@ -34,7 +34,12 @@ const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
 
 /** The real check over a fake system Docker and Kovo server; `checks` counts the workers that were started. */
 function realCheck() {
-  const state = { startedAt: 't0', image: 'sha256:one', engine: 'engine-1 29 systemd {}', checks: 0 }
+  const state = {
+    startedAt: 't0',
+    image: 'sha256:one',
+    engine: 'engine-1 29 systemd {}',
+    checks: 0,
+  }
   state.answer = { kind: 'started' }
   const answers = {
     ps: () => 'kovo1\n',
@@ -134,7 +139,10 @@ test('a server that is too old for the check: status is complete with the same w
   const setup = { scanWorkerRemembered: () => scanWorkerRemembered(ctx, h.home) }
   const { data, envelope } = await h.cli(STATUS, { setup })
   assert.equal(data.complete, true)
-  assert.deepEqual(envelope.warnings.map(({ code }) => code), ['scan_worker_unchecked'])
+  assert.deepEqual(
+    envelope.warnings.map(({ code }) => code),
+    ['scan_worker_unchecked'],
+  )
 })
 
 // --- a restart that did not help ------------------------------------------------------------------------------------
@@ -176,7 +184,14 @@ function fakeHost(t, { session = 'memory pids\n' } = {}) {
     [p.docker, ''],
     [p.unit, linux.systemdUnit(p, [], {}, [])],
   ])
-  const host = { limits: null, containers: '', stops: 0, dropIns: [DROP_IN], release: '6.1.0', stuck: false }
+  const host = {
+    limits: null,
+    containers: '',
+    stops: 0,
+    dropIns: [DROP_IN],
+    release: '6.1.0',
+    stuck: false,
+  }
   const read = async path => {
     if (files.has(path)) return files.get(path)
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
@@ -187,7 +202,9 @@ function fakeHost(t, { session = 'memory pids\n' } = {}) {
   }
   const systemctl = args => {
     if (args[0] === 'show')
-      return ok(`FragmentPath=/usr/lib/systemd/system/user@.service\nDropInPaths=${host.dropIns.join(' ')}\n`)
+      return ok(
+        `FragmentPath=/usr/lib/systemd/system/user@.service\nDropInPaths=${host.dropIns.join(' ')}\n`,
+      )
     if (args.includes('is-active')) return host.limits === null ? failed() : ok('active\n')
     if (args.includes('stop')) {
       Object.assign(host, { limits: null, containers: '', stops: host.stops + 1 })
@@ -198,7 +215,9 @@ function fakeHost(t, { session = 'memory pids\n' } = {}) {
     if (host.limits === null) return failed('Cannot connect to the Docker daemon')
     if (args.includes('ps')) return ok(host.containers)
     if (!args.some(arg => arg.includes('.CgroupDriver'))) return ok('29.0.0\n')
-    return ok(JSON.stringify({ driver: 'systemd', security: ['name=rootless'], limits: host.limits }))
+    return ok(
+      JSON.stringify({ driver: 'systemd', security: ['name=rootless'], limits: host.limits }),
+    )
   }
   const ctx = {
     homedir,
@@ -211,7 +230,8 @@ function fakeHost(t, { session = 'memory pids\n' } = {}) {
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
       readFile: read,
-      readdir: async dir => [...files.keys()].filter(f => f.startsWith(`${dir}/`)).map(f => f.split('/')[3]),
+      readdir: async dir =>
+        [...files.keys()].filter(f => f.startsWith(`${dir}/`)).map(f => f.split('/')[3]),
       access: async path => void (await read(path)),
       stat: async path => {
         await read(path)
@@ -283,7 +303,10 @@ test("a file of the same name for this one user replaces Kovo's, and an unknown 
   files.set(other, '[Service]\nMemoryMax=4G\n')
   const unknown = await linux.install(ctx)
   assert.ok(unknown.reason.includes(other), unknown.reason)
-  assert.match(unknown.remediation[0].title, /systemctl cat user@1000\.service .*DisableControllers=/)
+  assert.match(
+    unknown.remediation[0].title,
+    /systemctl cat user@1000\.service .*DisableControllers=/,
+  )
 })
 
 test('an engine that still has no limits after a new start: one restart request, new again once it worked', async t => {
@@ -335,7 +358,11 @@ test('something that still answers after the restart is named, not restarted awa
   const home = join(homedir, '.kovo')
   const run = join(home, 'run')
   mkdirSync(run, { recursive: true })
-  const done = { status: 'done', at: '2026-01-01T00:00:00Z', details: { engine: 'kovo-rootless-docker' } }
+  const done = {
+    status: 'done',
+    at: '2026-01-01T00:00:00Z',
+    details: { engine: 'kovo-rootless-docker' },
+  }
   const state = initialSetupState(0)
   state.runtime = { setting: 'native', engine: 'native' }
   for (const step of ['preflight', 'runtime', 'start']) state.steps[step] = done
@@ -379,9 +406,19 @@ test("only Kovo's containers run and no scan: the engine starts again by itself 
 test('a scan, an unknown answer or a foreign container: the engine is not stopped, and setup asks', async t => {
   const unfinished = { kind: 'unfinished', ids: ['run-1'] }
   const cases = [
-    [`${KOVO}c4||run-1\n`, unfinished, /A scan has not finished \(run-1\)/, /wait until the scan has finished/],
+    [
+      `${KOVO}c4||run-1\n`,
+      unfinished,
+      /A scan has not finished \(run-1\)/,
+      /wait until the scan has finished/,
+    ],
     [KOVO, unfinished, /A scan has not finished/, /kovo runs stop/],
-    [KOVO, { kind: 'unknown', reason: 'not signed in' }, /not signed in/, /When no scan is running, run `systemctl/],
+    [
+      KOVO,
+      { kind: 'unknown', reason: 'not signed in' },
+      /not signed in/,
+      /When no scan is running, run `systemctl/,
+    ],
     [`${KOVO}c4||\n`, NO_SCAN, /not Kovo's/, /When no scan is running, run `systemctl/],
     [`${KOVO}c4|shop|\n`, NO_SCAN, /not Kovo's/, /When no scan is running, run `systemctl/],
   ]
@@ -427,21 +464,35 @@ async function outdatedSetup(t, { runs = [] } = {}) {
       world.kovo = true
       return { config: { url: h.localUrl, origin: h.localUrl } }
     },
-    labLive: async () => (world.lab ? { kind: 'live' } : { kind: 'down', reason: 'its containers exited' }),
+    labLive: async () =>
+      world.lab ? { kind: 'live' } : { kind: 'down', reason: 'its containers exited' },
     labRestore: async () => {
       h.calls.push('lab_restore')
       world.lab = true
       const lists = { blockedHosts: [], baseImageRegistries: [], vendors: [], warnings: [] }
       const services = [{ name: 'web', healthy: true }]
       const buildHosts = { kind: 'not_built' }
-      return { kind: 'ready', origin: 'http://web:3000', projectId: 'project-1', services, buildHosts, ...lists }
+      return {
+        kind: 'ready',
+        origin: 'http://web:3000',
+        projectId: 'project-1',
+        services,
+        buildHosts,
+        ...lists,
+      }
     },
     scanWorkerReady: async () =>
-      limited() ? { kind: 'started' } : { kind: 'limits_off', reason: 'the engine cannot limit: CPU' },
+      limited()
+        ? { kind: 'started' }
+        : { kind: 'limits_off', reason: 'the engine cannot limit: CPU' },
   })
   // The server's answer about scans, through the real `sandboxUse`.
   const text = JSON.stringify(wire.encodePayload({ result: { projects: [], recentRuns: runs } }).t)
-  const request = async url => ({ status: 200, headers: {}, text: url.endsWith('/health') ? 'ok' : text })
+  const request = async url => ({
+    status: 200,
+    headers: {},
+    text: url.endsWith('/health') ? 'ok' : text,
+  })
   const setup = () => h.cli(AGAIN, { request, env: { KOVO_TOKEN: sessionToken } })
   return { ...h, engine, world, limited, runSetup: setup }
 }
@@ -456,7 +507,10 @@ for (const [found, engineLimits] of [
       engineLimits ?? (async () => (h.limited() ? { kind: 'on' } : { kind: 'off', off: ['cpu'] }))
     const { data, stdout, stderr } = await h.runSetup()
     assert.equal(data.complete, true, stdout)
-    assert.match(data.message, /^Kovo restarted its Docker engine so that it can limit containers\./)
+    assert.match(
+      data.message,
+      /^Kovo restarted its Docker engine so that it can limit containers\./,
+    )
     assert.match(stderr, /Kovo restarted its Docker engine/)
     assert.deepEqual(h.world.labels, ['engine_restarting'])
     assert.equal(h.engine.host.stops, 1)
@@ -483,7 +537,10 @@ test('the same with a running scan: setup asks and stops nothing', async t => {
 /** The diagnosis of a failed `compose up` of `web` with `service`, on an engine that reports `limits`. */
 async function failedUp(t, service, limits, stderr) {
   const reported = JSON.stringify({ cpu: true, memory: true, pids: true, ...limits })
-  const engine = { kovoProject: 'kovo', docker: async args => (args[0] === 'info' ? ok(reported) : ok()) }
+  const engine = {
+    kovoProject: 'kovo',
+    docker: async args => (args[0] === 'info' ? ok(reported) : ok()),
+  }
   return diagnoseFailedUp(engine, {
     attempt: 'boot',
     home: tempDir(t),
@@ -508,7 +565,10 @@ test('a lab file with cpus on an engine without CPU limits is fixed by Kovo, wha
     for (const text of ['NanoCPUs can not be set', 'words of another Docker version']) {
       const why = await failedUp(t, service, { cpu: false }, `${REFUSED}${text}`)
       assert.equal(why.fixBy, 'kovo')
-      assert.deepEqual(why.services.map(({ name }) => name), ['web'])
+      assert.deepEqual(
+        why.services.map(({ name }) => name),
+        ['web'],
+      )
       assert.match(why.hint, /not a mistake in the lab file/)
       assert.doesNotMatch(why.hint, /Fix web/)
       const [first] = labBootFixes({ kind: 'failed', ...why })
@@ -527,7 +587,10 @@ test('the lab file keeps the blame when the engine has CPU limits, or the lab as
 test('the installer says how large each slow download is before it starts', () => {
   const script = readFileSync(join(ROOT, 'install', 'install.sh'), 'utf8')
   const sizes = [...script.matchAll(/^NODE_MB_(\w+)='(\d+)'$/gm)].map(([, name]) => name)
-  assert.deepEqual(sizes, [...script.matchAll(/^NODE_SHA256_(\w+)='/gm)].map(([, name]) => name))
+  assert.deepEqual(
+    sizes,
+    [...script.matchAll(/^NODE_SHA256_(\w+)='/gm)].map(([, name]) => name),
+  )
   assert.match(script, /^say "downloading Node\.js [^\n]*\$\{NODE_MB\} MB[^\n]*\nfetch /m)
   assert.match(script, /^ *say "downloading Kovo CLI [^\n]*\$\{CLI_SOURCE_MB\} MB[^\n]*\n *fetch /m)
 })
