@@ -79,6 +79,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
         unassignedRecordRule: 'not_relied_on',
+        missingFact: null,
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: CITATION_ROLES.map(role => ({
           path: 'src/notes.ts',

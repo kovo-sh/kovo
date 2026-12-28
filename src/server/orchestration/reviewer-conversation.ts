@@ -37,7 +37,8 @@ interface ReviewerConversation {
 }
 
 export interface ReviewerConversations {
-  open(packet: ReviewPacket): ReviewerConversation
+  /** `draw` tells a packet's second conversation apart (empty for its first). */
+  open(packet: ReviewPacket, draw: string): ReviewerConversation
   /** Saves what is open and closes the transcript (never rejects). */
   close(): Promise<void>
 }
@@ -79,9 +80,9 @@ export function openReviewerConversations(input: {
     writer.recordTurn(record)
   }
 
-  const open = (packet: ReviewPacket): ReviewerConversation => {
+  const open = (packet: ReviewPacket, draw: string): ReviewerConversation => {
     const { packetSha256, leadId } = packet
-    const branch = `${reviewerId}.${packetSha256}`
+    const branch = `${reviewerId}.${packetSha256}${draw}`
     let unread: string[] = []
     let index = 0
     let held: {

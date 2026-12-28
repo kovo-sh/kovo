@@ -88,7 +88,8 @@ describe('1. a data scope inside one schema is an authorization boundary', () =>
     for (const phrase of [
       "limits records to the actor's own organization, office, branch, department or team",
       'is an explicit authorization boundary, on equal footing with database-schema tenancy',
-      'cross-organization, cross-office, cross-branch, cross-department or cross-team read as "data-scope, not tenant"',
+      'Serving this actor records outside a scope that (a) or (b) shows restricting its class is the violation',
+      'neither "data-scope, not tenant", nor "the application\'s tenant is a database schema"',
       'unless an active runtime grant or the platform-global authority below covers this exchange',
       'Platform-global authority is the one exception',
       'A record-visibility / audience gate is an active runtime grant',

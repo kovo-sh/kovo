@@ -160,6 +160,7 @@ const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unkno
   ...Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply?.[key] ?? null])),
   unassignedRecordRule: reply?.unassignedRecordRule ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
+  missingFact: reply?.missingFact ?? null,
   citations: reply?.citations ?? null,
 })
 
@@ -232,6 +233,8 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.span_claim.contradicted', contradicted)
   trace.count('policy.review.span_claim.unverifiable', unverifiable)
   trace.count('policy.review.span_claim.sent_back', summary.spanClaimsSentBack)
+  trace.count('policy.review.insufficient.clarified', summary.insufficientClarified)
+  trace.count('policy.review.insufficient.retried', summary.insufficientRetried)
   trace.count('policy.tier2_live_verified.persisted', summary.judged)
   trace.count('policy.tier3_source_evidenced.persisted', summary.sourceEvidenced)
 }
@@ -678,7 +681,7 @@ export async function startTier2JudgedPass(
 /**
  * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling: a
  * sticky-contradiction, one-span-resubmission `submit_verdict` conversation per case (`verdict-submissions.ts`), which a
- * conviction the span-claim check contradicts re-enters once.
+ * conviction the span-claim check contradicts and a well-cited `INSUFFICIENT_EVIDENCE` each re-enter once.
  */
 export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBinding {
   const reviewer = bindPinnedRepoReviewer({

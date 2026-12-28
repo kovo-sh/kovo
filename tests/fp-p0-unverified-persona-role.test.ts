@@ -224,7 +224,10 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     secrets: [],
     signal: new AbortController().signal,
   })
-  assert.equal(briefs.length, 1, 'the reviewer argued the case')
+  // Without the role, the cited INSUFFICIENT_EVIDENCE gets its one fresh conversation, on the same brief.
+  const [brief] = briefs
+  assert.ok(brief !== undefined, 'the reviewer argued the case')
+  assert.deepEqual(briefs, wireEstablishes(brief.caseFile) ? [brief] : [brief, brief])
   return summary
 }
 

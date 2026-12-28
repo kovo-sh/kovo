@@ -479,6 +479,7 @@ const REPLY = {
   restrictionBasis: 'same_entity_same_operation_restricted' as const,
   requirementBasis: 'executable_production_code' as const,
   unassignedRecordRule: 'not_relied_on' as const,
+  missingFact: null,
   label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
   citations: bothRoles(CITE),
 }

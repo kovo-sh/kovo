@@ -1,7 +1,7 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
- * restrictionBasis, requirementBasis, unassignedRecordRule, label, citations })`.
+ * restrictionBasis, requirementBasis, unassignedRecordRule, label, missingFact?, citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -25,7 +25,8 @@
  * class, the `restriction` lines. A class that is not access control offers `not_applicable` for the four
  * access-control facts (`FactScope`) and no `unassignedRecordRule`: that answer tells an acquittal under a no-group rule
  * apart, so the live conversation can ask it once for the policy file's other helpers (`unassigned-record-check.ts`); a
- * call that leaves it out still decodes (`unstated`). JSON key order is never read: provider
+ * call that leaves it out still decodes (`unstated`). `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
+ * (telemetry alone, it settles nothing). JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
  * that ends without a valid verdict settles `abstain` / `malformed_reply`. A self-contradicting conviction is not a
@@ -146,6 +147,8 @@ export interface SubmitVerdictToolSchema {
 }
 
 const UNASSIGNED_RECORD_KEY = 'unassignedRecordRule'
+const MISSING_FACT_KEY = 'missingFact'
+/** The required arguments (`missingFact` is the one optional one). */
 const argKeysOf = (scope: FactScope): readonly string[] => [
   'violationCase',
   'steelmanDefense',
@@ -276,6 +279,11 @@ export function submitVerdictTool({
         ...factProperties(scope),
         ...unassignedRecordProperty(scope),
         label: { type: 'string', enum: [...labels] },
+        [MISSING_FACT_KEY]: {
+          type: 'string',
+          description:
+            'Only with INSUFFICIENT_EVIDENCE: the exact, concrete wire or source fact whose absence prevents a decision.',
+        },
         citations: {
           type: 'array',
           items: {
@@ -372,7 +380,8 @@ export function missingRoleRejectionOf(
 /** Fail-closed decode of the raw `submit_verdict` arguments against what this call offered. */
 export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVerdictDecode {
   if (!isRecord(raw)) return { kind: 'malformed', reason: 'not_an_object', detail: typeof raw }
-  const extra = Object.keys(raw).find(k => !argKeysOf(offer.scope).includes(k))
+  const accepted = [...argKeysOf(offer.scope), MISSING_FACT_KEY]
+  const extra = Object.keys(raw).find(k => !accepted.includes(k))
   if (extra !== undefined) return { kind: 'malformed', reason: 'unexpected_key', detail: extra }
   const { violationCase, steelmanDefense, citations } = raw
   if (typeof violationCase !== 'string')
@@ -412,6 +421,9 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
   const label: DefenseAttorneyLabel | undefined = offer.labels.find(l => l === raw.label)
   if (label === undefined)
     return { kind: 'malformed', reason: 'label_not_offered', detail: String(raw.label) }
+  const missingFact = raw[MISSING_FACT_KEY] ?? null
+  if (missingFact !== null && typeof missingFact !== 'string')
+    return { kind: 'malformed', reason: 'missing_fact_not_string', detail: typeof missingFact }
   const convicts = label === 'EXPLICIT_RESTRICTION_VIOLATED'
   const contradiction = convicts ? nonConvictingKeyOf(facts, offer) : null
   if (contradiction !== null) return contradictedBy(contradiction, facts, offer)
@@ -425,7 +437,8 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
     parsed.push(cite)
   }
   const argued = { violationCase, steelmanDefense, ...facts, unassignedRecordRule }
-  const reply = { ...argued, label, citations: parsed }
+  const named = missingFact === null || missingFact.trim() === '' ? null : missingFact
+  const reply = { ...argued, label, missingFact: named, citations: parsed }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
   // (`verdict-submissions.ts`), and a final reply settles the host gate's own `no_citation`.
   const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply, offer.scope) : null
@@ -485,6 +498,8 @@ export function submitVerdictRejectionText(
       return `${head} ${UNASSIGNED_RECORD_KEY} must be exactly one of ${UNASSIGNED_RECORD_RULES.join(', ')}. ${tail}`
     case 'label_not_offered':
       return `${head} label must be exactly one of ${labels.join(', ')}. ${tail}`
+    case 'missing_fact_not_string':
+      return `${head} ${MISSING_FACT_KEY} must be a string, or left out. ${tail}`
     case 'citations_not_array':
       return `${head} citations must be an array; ${citation}. ${tail}`
     case 'citation_malformed':

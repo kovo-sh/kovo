@@ -261,7 +261,9 @@ export function reviewCallPage(context: ReviewContext, stepId: string): LoopStep
     if (saved.kind !== 'saved') continue // the chat says that this transcript cannot be read
     const byBranch = Map.groupBy(saved.value.turns, ({ turn }) => turn.branchId)
     const agents = leads.flatMap(lead => {
-      const turns = byBranch.get(lead.turns[0]?.branch ?? '') ?? []
+      // A retried review has a second conversation, saved under a branch of its own.
+      const branches = [...new Set(lead.turns.map(({ branch }) => branch))]
+      const turns = branches.flatMap(branch => byBranch.get(branch) ?? [])
       return lead.reviewId === null ? [] : [{ id: lead.reviewId, name: nameOf(lead), turns }]
     })
     const page = savedStepPage({ agents, unreadable: saved.value.unreadable }, stepId, secretsOf)
