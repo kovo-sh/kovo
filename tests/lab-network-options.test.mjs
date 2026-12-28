@@ -27,7 +27,11 @@ function validate(t, { network = {}, endpoint = null, service = {}, text = '' })
     name: PROJECT,
     services: {
       web: { image: 'app-a', expose: ['3000'], networks: { front: endpoint, back: null } },
-      worker: { image: 'app-a', networks: { back: { aliases: ['jobs', 'jobs.internal'] } }, ...service },
+      worker: {
+        image: 'app-a',
+        networks: { back: { aliases: ['jobs', 'jobs.internal'] } },
+        ...service,
+      },
     },
     networks: {
       front: { name: `${PROJECT}_front`, ipam: {}, ...network },
@@ -86,7 +90,10 @@ test('refused by name: network_mode host and an external network', t => {
 
 test('a refusal points at the line of the lab file', t => {
   const text = `services: {}\nnetworks:\n  front:\n    driver_opts:\n      ${BRIDGE_NAME}: mybridge\n`
-  assert.match(validate(t, { ...opts({ [BRIDGE_NAME]: 'mybridge' }), text }).hint, /lab\.compose\.yml line 5 /)
+  assert.match(
+    validate(t, { ...opts({ [BRIDGE_NAME]: 'mybridge' }), text }).hint,
+    /lab\.compose\.yml line 5 /,
+  )
 })
 
 test('two plain networks with aliases, and settings equal to what Kovo uses, are allowed', t => {
@@ -113,7 +120,10 @@ test('the lab files in the install guide pass', () => {
   const samples = readdirSync(dir)
     .filter(file => file.endsWith('.md'))
     .flatMap(file =>
-      [...readFileSync(join(dir, file), 'utf8').matchAll(/^```yaml\n([\s\S]*?)^```/gm)].map(m => ({ file, text: m[1] })),
+      [...readFileSync(join(dir, file), 'utf8').matchAll(/^```yaml\n([\s\S]*?)^```/gm)].map(m => ({
+        file,
+        text: m[1],
+      })),
     )
     .filter(({ text }) => load(text)?.services)
   assert.ok(samples.length > 0, 'the guide shows lab files')
@@ -133,7 +143,12 @@ test('the lab files in the install guide pass', () => {
           : { type: 'volume', source, target }
       })
     }
-    const found = labComposeViolations(model, { root: ROOT, hostRoot: ROOT, project: PROJECT, text })
+    const found = labComposeViolations(model, {
+      root: ROOT,
+      hostRoot: ROOT,
+      project: PROJECT,
+      text,
+    })
     assert.deepEqual(found, [], `${file}:\n${text}`)
   }
 })
