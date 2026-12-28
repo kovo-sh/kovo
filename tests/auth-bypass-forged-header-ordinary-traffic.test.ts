@@ -103,6 +103,27 @@ describe('stated limit: a form has no quoting, so its flag may be a passphrase a
     })
 })
 
+test('stated limit (QA pmr-edd52f183d0a): a bare JSON literal body stays an open premise, a nested one confirms', () => {
+  for (const literal of ['true', 'false', 'null']) {
+    const prb = forged('x-internal', literal)
+    assert.equal(beside(save(literal, JSON_BODY), prb), SHARED, literal)
+    assert.equal(beside(save(`{"newsletter":${literal}}`, JSON_BODY), prb), 'confirmed', literal)
+  }
+})
+
+test('QA decision (pmr-a7c6114cbfbe): a value on the denied URL itself is no secret, unless another exchange issued it', () => {
+  const presents = forged('x-access-code', '482913')
+  const read = JSON.stringify({ code: '482913', title: SEED })
+  // The denied anonymous request already sent the value in its path, exactly as a forged `x-user-id` on `/users/482913`.
+  assert.equal(roundAt(SHARE, presents, { read }), 'confirmed')
+  assert.equal(roundAt(USER, forged('x-user-id', '482913'), { read }), 'confirmed')
+  const code = { responseBody: '{"code":"482913"}' }
+  const created = save('{"share":true}', JSON_BODY, { pathAndQuery: '/fixture-a/shares', ...code })
+  const listed = earlier({ pathAndQuery: '/fixture-a/codes', ...code })
+  for (const before of [created, listed])
+    assert.equal(roundAt(SHARE, presents, { read, before }), SHARED, String(before.pathAndQuery))
+})
+
 test('stated limit: an owner write that names the forged role stays an open premise', () => {
   const invite = save('{"invite":"b@a.example","role":"admin"}', JSON_BODY)
   assert.equal(beside(invite, forged('x-user-role', 'admin')), SHARED)

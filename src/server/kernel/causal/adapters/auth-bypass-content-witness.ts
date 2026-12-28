@@ -393,7 +393,7 @@ function writesCode(e: ArmEntry, codes: readonly string[], body: string): boolea
     ? leafSlots(wire, 'text_and_number')
     : payloadSlots({ ...e, sentText: body, step: { ...e.step, pathAndQuery: '' } })
   const parts = (hostPartFields(body) ?? []).map(part => part.value)
-  // A body that is only `true` reads as JSON, but a plain text one holds the same bytes: whole, it stays a possible code.
+  // Stated limit (QA pmr-edd52f183d0a): a body that is only `true` stays a possible code under any type: an app may read it raw.
   const lines = isJson ? [body.trim()] : body.split(LINE_BREAK)
   const values = [...slots.map(s => s.value), ...parts, ...lines]
   // A form has no quoting: its `true` may be a state or a passphrase its owner chose, so it stays a possible code.
@@ -466,6 +466,7 @@ function servesCode(round: ContentRound, e: ArmEntry, codes: readonly string[]):
   const status = foldStatus(e.step.status)
   if (!outcomeIsOk(status) && !outcomeIsRedirect(status)) return false
   const echoed = triedCodes(round, e)
+  // QA decision pmr-a7c6114cbfbe: a value on the denied URL itself is no secret, be it a user number or a share code.
   const paths = [pathSegments(e), pathSegments(round.control)]
   const sought = codes.filter(c => !echoed.has(c) && !paths.every(path => path.has(c)))
   return sought.length > 0 && servedTexts(e).some(text => sought.some(c => showsCode(text, c)))
