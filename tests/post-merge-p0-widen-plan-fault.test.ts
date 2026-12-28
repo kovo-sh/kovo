@@ -5,7 +5,8 @@
  * Real process end to end: the attempt supervisor runs a fake `scripts/kovo-dispatch.mjs` in a throwaway git repo.
  * The first attempt asks LEASE_WIDEN with no commits, so widenPlanFor runs and hits the injected read fault.
  *
- * With no fault, the widened retry starts from what the first attempt left: its commits when only its gate failed.
+ * With no fault, the widened retry starts from what the first attempt left: its commits when only its gate failed. A
+ * first attempt the kernel review rejected hands over the rejection too, quoted: the worker cannot read the host's file.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -72,6 +73,8 @@ function run(opts: {
   fault: 'kernel-manifest' | 'prompt-file' | 'none'
   /** Did the first attempt commit a fix on its branch (its gate then failed)? */
   firstCommitted?: boolean
+  /** The saved kernel review rejection of the first attempt's branch. */
+  rejection?: string
   /** Does the widened retry commit on its branch? */
   widenedCommits?: boolean
   /** Does the widened retry end on the kernel lane's infra fault? */
@@ -104,6 +107,10 @@ function run(opts: {
     git(repo, 'checkout', '-q', '-b', `agents/${stream}`)
     git(repo, 'commit', '-q', '--allow-empty', '-m', 'first attempt fix')
     git(repo, 'checkout', '-q', 'main')
+  }
+  if (opts.rejection) {
+    mkdirSync(join(stateDir, 'review-rejects'))
+    writeFileSync(join(stateDir, 'review-rejects', `${stream}-0123456789ab.md`), opts.rejection)
   }
   const promptFile = join(dir, `${id}.prompt.md`)
   if (opts.fault !== 'prompt-file')
@@ -235,6 +242,17 @@ test('a first attempt that committed but failed its gate hands its commits to th
   assert.match(r.brief(), /committed a fix, but its gate failed on files outside its lease/)
   assert.doesNotMatch(r.brief(), /stopped without commits/)
   assert.ok(!r.records.some(x => x.kind === 'p0_needs_owner' || x.kind === 'p0_attempt_failed'))
+})
+
+// 2026-12-28: the retry of a rejected kernel fix was told that its gate had failed on files outside its lease.
+test('a first attempt the kernel review rejected hands its rejection to the widened retry', () => {
+  const rejection = 'KERNEL_REVIEW_REJECT\nCounterexample A: a gross record confirms.'
+  const r = run({ ...WIDEN, firstCommitted: true, widenedCommits: true, exitW: 0, rejection })
+  const brief = r.brief()
+  assert.match(brief, /committed a fix that the independent kernel review rejected/)
+  assert.doesNotMatch(brief, /its gate failed on files outside its lease/)
+  assert.match(brief, /Your commit must reject every quoted counterexample/)
+  assert.match(brief, /^ {4}Counterexample A: a gross record confirms\.$/m)
 })
 
 test('a widened retry that adds nothing and asks for more files ends as needs-owner', () => {

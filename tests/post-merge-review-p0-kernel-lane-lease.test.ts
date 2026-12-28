@@ -86,6 +86,7 @@ test('a kernel P0 lease admits its own clean-twin mutator family and test, which
       chain: null,
       members: [],
       stall: null,
+      rejections: [],
       landing,
       deliverable: '',
     }).text
