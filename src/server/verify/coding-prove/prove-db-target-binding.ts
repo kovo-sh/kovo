@@ -25,6 +25,7 @@ import { carriesToken } from '../../kernel/support/carries-token.ts'
 import { exchangeIsPostRedirectGet } from '../../protocol/wire-outcome.ts'
 import type { DbPlantChoice, DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
+import { isAttestedGraphqlReadExchange } from './graphql-read-wire-attestation.ts'
 import type { DbBracketScope } from './prove-db-bracket-ledger.ts'
 import { writeSlotOf, type BracketAddress } from './prove-db-bracket-peer.ts'
 import { bracketPlantOf } from './prove-db-bracket-plant.ts'
@@ -88,13 +89,15 @@ function rowPerKey(
 
 /**
  * Whether a served write answered with the key `pk`, which its own request never spelled: a minted `Location` segment,
- * or a whole scalar of its JSON answer (`unread`: the answer has no one whole reading).
+ * or a whole scalar of its JSON answer (`unread`: the answer has no one whole reading). A `POST` whose answer attests it
+ * ran as a GraphQL query made no row, so a number it lists names none; any other `POST` may have made one.
  */
 function answersNewKey(ex: RecordedProveExchange, pk: string): 'yes' | 'no' | 'unread' {
   if (isReplaySafeReadMethod(ex.method)) return 'no'
   if (!isHttp2xx(ex.status) && !exchangeIsPostRedirectGet(ex)) return 'no'
   if (carriesToken(ex.pathAndQuery, pk) || carriesToken(ex.requestBody ?? '', pk)) return 'no'
   if (mintedLocationSegmentsOf(ex).some(s => s.value === pk)) return 'yes'
+  if (isAttestedGraphqlReadExchange(ex)) return 'no'
   const answer = parseWireJsonText(ex.responseBody)
   if (answer.kind === 'invalid_or_truncated') return answer.reason === 'malformed' ? 'no' : 'unread'
   if (answer.kind === 'duplicate_key') return 'unread'

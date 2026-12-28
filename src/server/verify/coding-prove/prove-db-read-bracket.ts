@@ -85,7 +85,7 @@ import {
   type SignedBracketRead,
 } from './prove-db-bracket-scope.ts'
 import { boundSnapshotPort, snapshotPortOfRound, snapshotPortOn } from './prove-db-universe-port.ts'
-import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
+import { isAttestedGraphqlReadExchange } from './graphql-read-wire-attestation.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL, type HopDial } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
@@ -552,21 +552,13 @@ const vetoCodeOf = (miss: Extract<CausalProofFacadeResult, { readonly ok: false 
 
 /**
  * The served probe's wire read class: a bodiless replay-safe read, a wire-attested GraphQL query (`POST` carrying its
- * body: every operation a query whose response answers it, `isWireAttestedGraphqlRead`), else not a read (never
+ * body: every operation a query whose response answers it, `isAttestedGraphqlReadExchange`), else not a read (never
  * replayed: a mutation re-sent would write twice).
  */
 function replayableReadOf(probe: RecordedProveExchange): 'bodiless' | 'graphql_read' | null {
   const body = probe.requestBody ?? ''
   if (isReplaySafeReadMethod(probe.method) && body === '') return 'bodiless'
-  const fact = {
-    origin: probe.origin,
-    method: probe.method,
-    pathAndQuery: probe.pathAndQuery,
-    requestHeaders: probe.requestHeaders,
-    rawRequestBody: probe.requestBody ?? null,
-    rawResponseBody: probe.responseBody,
-  }
-  return body !== '' && isWireAttestedGraphqlRead(fact) ? 'graphql_read' : null
+  return body !== '' && isAttestedGraphqlReadExchange(probe) ? 'graphql_read' : null
 }
 
 /**
