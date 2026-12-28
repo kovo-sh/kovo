@@ -48,7 +48,10 @@ function archHost(folders) {
     ['/etc/subuid', 'ana:100000:65536\n'],
     ['/etc/subgid', 'ana:100000:65536\n'],
     [p.manifest, '{}\n'],
-    ...[p.docker, p.compose, p.buildx, p.dockerd, p.dockerdRootless, p.rootlesskit].map(program => [program, '']),
+    ...[p.docker, p.compose, p.buildx, p.dockerd, p.dockerdRootless, p.rootlesskit].map(program => [
+      program,
+      '',
+    ]),
   ])
   const host = { release: OLD, module: false, started: false }
   const setFolders = names => {
