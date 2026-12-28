@@ -1,8 +1,9 @@
 // The last check before `kovo setup` says "ready", and a row of `kovo doctor`: the server starts one real scan worker the way
 // a scan does, runs a trivial command in it and removes it (`checkScanWorker`, `src/server/app/rpc/scan-worker.ts`). Setup
 // remembers a passed check in `<kovoHome>/run/scan-worker.json` for the engine, the running Kovo server and the worker
-// image it was made with. An engine restart restarts the server, so it asks for a new check; so does another image.
-import { mkdirSync } from 'node:fs'
+// image it was made with, and `kovo status` reads it. An engine restart restarts the server, so it asks for a new check; so
+// does another image. A failed check forgets the record.
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine } from './lab-engine.mjs'
@@ -16,7 +17,7 @@ import { localConnection } from './setup-recovery.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { CliError } from './util.mjs'
 
-const RECORD_SCHEMA = 'kovo.scan-worker/v1'
+const RECORD_SCHEMA = 'kovo.scan-worker/v2'
 const recordPath = home => join(home, 'run', 'scan-worker.json')
 const LIMITS_REFUSED = 'CONTAINER_LIMITS_UNSUPPORTED'
 
@@ -25,10 +26,12 @@ const LIMITS_REFUSED = 'CONTAINER_LIMITS_UNSUPPORTED'
  *   | { kind: 'unchecked', reason: string }} ScanWorker `limits_off`: the engine cannot apply a scan worker's limits;
  *   `refused`: no scan worker can start for another lasting reason; `failed`: this one did not start (a busy engine), or the
  *   server did not answer; `unchecked`: the server image is older than this CLI and has no such check
- * @typedef {{ container: string, image: string, engine: string }} Seen what a passed check holds for: the running Kovo server
+ * @typedef {Extract<ScanWorker, { kind: 'started' | 'unchecked' }>} Remembered the checks that let setup end; setup asks again
+ *   after `unchecked`
+ * @typedef {{ container: string, image: string, engine: string }} Seen what a check holds for: the running Kovo server
  *   (id and start time), the worker image id, and what the engine says about itself
- * @typedef {Seen & { schema: typeof RECORD_SCHEMA, ref: string, runtime: import('./live-proof.mjs').RuntimeRecord }} PassRecord
- *   `ref`: the worker image name; `runtime`: how to reach that engine without proving it again
+ * @typedef {Seen & { schema: typeof RECORD_SCHEMA, worker: Remembered, ref: string,
+ *   runtime: import('./live-proof.mjs').RuntimeRecord }} CheckRecord `ref`: the worker image name; `runtime`: how to reach that engine without proving it again
  */
 
 /** A reason that a longer sentence ends with. @param {string} text */
@@ -80,21 +83,39 @@ async function observe(engine, ref) {
   return { container: `${kovo.id} ${startedAt}`, image, engine: info }
 }
 
-/** @param {string} home @returns {PassRecord | null} */
-function readPass(home) {
+/** @param {string} home @returns {CheckRecord | null} */
+function readRecord(home) {
   try {
     const parsed = JSON.parse(readPrivateFile(recordPath(home)))
     return parsed?.schema === RECORD_SCHEMA ? parsed : null
   } catch (error) {
-    // No passed check yet, or an unreadable record: check again and record it.
+    // No check yet, or an unreadable record: check again and record it.
     if (error?.code === 'ENOENT' || error instanceof SyntaxError) return null
     throw error
   }
 }
 
-/** @param {PassRecord} pass @param {Seen | null} now */
-const holds = (pass, now) =>
-  now !== null && pass.container === now.container && pass.image === now.image && pass.engine === now.engine
+/** Does `record` still hold? Asks the engine it was made on, without proving again that it runs. */
+async function holds(ctx, home, record) {
+  const now = await observe(labEngine({ ...ctx, stackRuntime: recordedRuntime(record.runtime) }, home), record.ref)
+  return now !== null && record.container === now.container && record.image === now.image && record.engine === now.engine
+}
+
+/**
+ * The check setup remembers for the engine, server and worker image that run now; null when there is none. Starts no worker.
+ * @param {object} ctx @param {string} home @returns {Promise<Remembered | null>}
+ */
+export async function scanWorkerRemembered(ctx, home) {
+  const record = readRecord(home)
+  if (record === null || record.ref !== resolveStackConfig(ctx, home).workerImage) return null
+  return (await holds(ctx, home, record)) ? record.worker : null
+}
+
+/** The warning of a setup that is ready although nothing could check a scan worker. @param {string} reason */
+export const uncheckedWarning = reason => ({
+  code: 'scan_worker_unchecked',
+  message: `Kovo could not check that a scan worker starts on this computer. ${reason}`,
+})
 
 /**
  * Can a scan worker start? A remembered pass answers when nothing it holds for changed.
@@ -106,20 +127,19 @@ const holds = (pass, now) =>
 export async function scanWorkerReady(ctx, home, proven) {
   const config = resolveStackConfig(ctx, home)
   const ref = config.workerImage
-  const pass = readPass(home)
-  if (pass !== null && pass.ref === ref) {
-    if (proven !== null && pass.container === proven) return { kind: 'started' }
-    if (holds(pass, await observe(labEngine({ ...ctx, stackRuntime: recordedRuntime(pass.runtime) }, home), ref)))
-      return { kind: 'started' }
+  const record = readRecord(home)
+  if (record !== null && record.ref === ref && record.worker.kind === 'started') {
+    if (proven !== null && record.container === proven) return record.worker
+    if (await holds(ctx, home, record)) return record.worker
   }
   // Read before the check: a restart in between then asks for another one.
   const seen = await observe(labEngine(ctx, home), ref)
   const result = await checkScanWorker(ctx, localConnection(ctx, home), config.pin)
-  if (result.kind === 'started' && seen !== null) {
-    /** @type {PassRecord} */
-    const record = { schema: RECORD_SCHEMA, ref, ...seen, runtime: await runtimeRecord(ctx, home) }
+  if ((result.kind === 'started' || result.kind === 'unchecked') && seen !== null) {
+    /** @type {CheckRecord} */
+    const passed = { schema: RECORD_SCHEMA, worker: result, ref, ...seen, runtime: await runtimeRecord(ctx, home) }
     mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
-    writePrivateFile(recordPath(home), `${JSON.stringify(record)}\n`)
-  }
+    writePrivateFile(recordPath(home), `${JSON.stringify(passed)}\n`)
+  } else rmSync(recordPath(home), { force: true })
   return result
 }

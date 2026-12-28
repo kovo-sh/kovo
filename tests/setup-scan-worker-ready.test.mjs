@@ -128,7 +128,7 @@ test('no cpu controller for the user session: one root script allows it, togethe
   assert.equal(changes.length, 2, changes.join('; '))
   assert.match(changes[0], /installs nftables/)
   assert.match(changes[1], /lets user sessions limit their containers \(CPU; a systemd setting\)/)
-  assert.equal(asked.script.changes[1].undo, `delete ${DROP_IN}, then restart`)
+  assert.equal(asked.script.changes[1].undo, `delete ${DROP_IN}`)
   assert.match(asked.reason, /systemd does not let your user session limit containers \(CPU\)/)
 
   // The step itself, in a real shell, on a temp dir instead of /etc.

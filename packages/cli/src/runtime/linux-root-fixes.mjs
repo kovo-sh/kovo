@@ -6,11 +6,13 @@ import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
 } from './chromium-userns.mjs'
 import { canMap, idNamespace } from './linux-container.mjs'
+import { DELEGATE_FILE, delegateFiles } from './linux-delegate.mjs'
 import {
   APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, listDir, readOrNull, RESUME_COMMAND, rootRunner,
   run, runtimeDir, shQuote, systemPath,
 } from './linux-host.mjs'
 import { kvmAccess, probeKvm, recordKvmGroupAsk } from './linux-kvm.mjs'
+import { startedSinceChange } from './linux-restart.mjs'
 import { cannotScan, limitNames } from '../container-limits.mjs'
 import {
   engineCgroups, engineLimits, kvmGroupRoute, limitDelegation, sessionRuns, USER_BUS_HINT, userBus,
@@ -21,9 +23,9 @@ import {
  * @typedef {{ change: string, undo: string, lines: string[], ledger?: string }} RootStep one change of the root script:
  *   its shell `lines` with the plain words the user reads before running them, and how to undo it (each a short phrase);
  *   a step that installs a package also has its `<manager>:<package>` ledger entry
- * @typedef {{ kind: 'step', step: RootStep } | { kind: 'no_step' }
+ * @typedef {{ kind: 'step', step: RootStep } | { kind: 'no_step' } | HostBlocked
  *   | Extract<import('./linux.mjs').InstallResult, { kind: 'restart_required' }>} ModuleFix `no_step`: the module is there, or
- *   Kovo's script already loads it at every start
+ *   Kovo's script already loads it at every start; `blocked`: the restart it needs already happened and did not help
  * @typedef {'newuidmap' | 'nft' | 'userBus'} RootTool what the root script can install: a missing program, or the systemd
  *   user units of the D-Bus session bus
  * @typedef {{ kind: 'fixes', reasons: string[], steps: RootStep[] }} HostFixes what the root script can fix (no steps: nothing)
@@ -203,8 +205,8 @@ const SUBID_FLOOR = 100_000
 
 const sysctlFile = key => `/etc/sysctl.d/99-kovo-${key.replaceAll('.', '-')}.conf`
 const profileFile = name => `/etc/apparmor.d/${name}`
-/** A drop-in for every user's systemd manager; `Delegate=` lists of several files add up. */
-const DELEGATE_FILE = '/etc/systemd/system/user@.service.d/kovo-delegate.conf'
+/** Where the installed kernels have their modules, one folder each. */
+const MODULES_DIR = '/lib/modules'
 const moduleFile = name => `/etc/modules-load.d/kovo-${name}.conf`
 
 /** Next free subordinate-id start after every existing `/etc/subuid` + `/etc/subgid` range. */
@@ -366,6 +368,7 @@ export async function hostFixes(ctx, ident) {
   if (!(await exists(ctx, TUN_DEVICE))) {
     const tun = await moduleFix(ctx, TUN_MODULE, `loads the kernel module ${TUN_MODULE} at every start: the sandbox's network needs it`)
     if (tun.kind === 'restart_required') return onlyUserCan(tun.reason, 'Restart the computer')
+    if (tun.kind === 'blocked') return tun
     if (tun.kind === 'step') {
       reasons.push(`the kernel module ${TUN_MODULE} is not loaded`)
       // Last: a module that does not load stops the script, and by then the other changes are made.
@@ -378,7 +381,8 @@ export async function hostFixes(ctx, ident) {
 
 /**
  * What this user's session needs so that a rootless engine can limit containers. Blocked when no setting can help: the
- * computer does not have the controller, or it has Kovo's setting and did not apply it.
+ * computer does not have the controller, or it has Kovo's setting and another one overrides it. Kovo's setting without its
+ * effect asks for one restart.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid @returns {Promise<HostFixes | HostBlocked>}
  */
 async function limitsFix(ctx, uid) {
@@ -398,6 +402,7 @@ async function limitsFix(ctx, uid) {
     case 'not_delegated': {
       const names = limitNames(given.missing)
       if (await exists(ctx, DELEGATE_FILE)) {
+        if (await startedSinceChange(ctx, DELEGATE_FILE)) return delegateOverridden(ctx, uid, names)
         return onlyUserCan(
           `${DELEGATE_FILE} allows your user session to limit containers (${names}), but this computer has not applied it yet.`,
           'Restart this computer',
@@ -405,7 +410,7 @@ async function limitsFix(ctx, uid) {
       }
       const step = {
         change: `lets user sessions limit their containers (${names}; a systemd setting)`,
-        undo: `delete ${DELEGATE_FILE}, then restart`,
+        undo: `delete ${DELEGATE_FILE}`,
         lines: [
           `mkdir -p ${DELEGATE_FILE.slice(0, DELEGATE_FILE.lastIndexOf('/'))}`,
           `printf '[Service]\\nDelegate=cpu cpuset io memory pids\\n' > ${DELEGATE_FILE}`,
@@ -418,6 +423,30 @@ async function limitsFix(ctx, uid) {
     default:
       throw new Error(`unhandled limit delegation: ${JSON.stringify(given)}`)
   }
+}
+
+/**
+ * This computer started with Kovo's setting and still does not give the user session these controllers: another systemd
+ * setting wins, and the user is told in which file.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid @param {string} names @returns {Promise<HostBlocked>}
+ */
+async function delegateOverridden(ctx, uid, names) {
+  const unit = `user@${uid}.service`
+  const { winner, others } = await delegateFiles(ctx, unit)
+  const reload = 'then run `systemctl daemon-reload` as root'
+  const blockedBy = (what, title) => onlyUserCan(
+    cannotScan(`${DELEGATE_FILE} allows your user session to limit containers (${names}), but ${what}. Every scan worker needs ` +
+      'these limits, and another restart does not help'),
+    title,
+  )
+  if (winner !== null) {
+    return blockedBy(`the systemd setting in ${winner} overrides it`,
+      `Have an administrator of this computer take the \`Delegate=\` line out of ${winner}, ${reload}`)
+  }
+  const where = others.length === 0 ? '' : ` systemd also reads for ${unit}: ${others.join(', ')}`
+  return blockedBy(`another systemd setting overrides it.${where}`,
+    `Have an administrator of this computer find the setting that overrides it (\`systemctl cat ${unit} user-${uid}.slice ` +
+      `user.slice\` prints the files; look for \`Delegate=\` and \`DisableControllers=\`), remove it, ${reload}`)
 }
 
 /** @param {string} reason @param {string} title what only the user can do @returns {HostBlocked} */
@@ -577,7 +606,7 @@ export async function firewallFailure(ctx, log) {
   if (steps.length > 0) return { kind: 'fixes', reasons, steps }
   const module = await firewallModule(ctx)
   const fix = await firewallModuleFix(ctx, module)
-  if (fix.kind === 'restart_required') return fix
+  if (fix.kind === 'restart_required' || fix.kind === 'blocked') return fix
   if (fix.kind === 'step') {
     const reason = `Docker could not set up its firewall and the kernel module ${module} is not loaded`
     return { kind: 'fixes', reasons: [reason], steps: [fix.step] }
@@ -607,13 +636,22 @@ async function firewallModule(ctx) {
 /**
  * What the sandbox needs to get kernel module `name`. Every root step that loads a module is built here: once a system
  * update has removed the running kernel's module folder (Arch replaces it in place), no script can load a module any
- * more, and only a restart helps.
+ * more, and only a restart helps. When the computer started after the last change of {@link MODULES_DIR}, that restart happened, and
+ * it started the old kernel again.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} name
  * @param {string} change the plain words the user reads (one short line) @returns {Promise<ModuleFix>}
  */
 async function moduleFix(ctx, name, change) {
   const release = (await run(ctx, 'uname', ['-r'])).stdout.trim()
   if (await kernelFilesGone(ctx, release)) {
+    if (await startedSinceChange(ctx, MODULES_DIR)) {
+      return onlyUserCan(
+        `This computer was restarted, but it still starts the kernel ${release}, whose files are gone, so Kovo's sandbox cannot ` +
+          'start. Another restart does not help: the boot loader does not start the installed kernel.',
+        `Have an administrator of this computer make it start an installed kernel (each has a folder in ${MODULES_DIR}): usually /boot ` +
+          'was not mounted during the update, so mount it, install the kernel package again and restart',
+      )
+    }
     return {
       kind: 'restart_required',
       reason: `The system was updated, and the files of the running kernel (${release}) are gone, so Kovo's sandbox cannot start. ` +
@@ -633,9 +671,9 @@ async function moduleFix(ctx, name, change) {
  * start, as in a container whose `/lib/modules` is missing or empty, a restart would change nothing.
  */
 async function kernelFilesGone(ctx, release) {
-  if (release === '' || (await exists(ctx, `/lib/modules/${release}`))) return false
-  for (const other of await listDir(ctx, '/lib/modules')) {
-    if (await exists(ctx, `/lib/modules/${other}/modules.dep`)) return true
+  if (release === '' || (await exists(ctx, `${MODULES_DIR}/${release}`))) return false
+  for (const other of await listDir(ctx, MODULES_DIR)) {
+    if (await exists(ctx, `${MODULES_DIR}/${other}/modules.dep`)) return true
   }
   return false
 }
@@ -643,7 +681,7 @@ async function kernelFilesGone(ctx, release) {
 /** Is the kernel module loaded, or built into the running kernel? */
 async function moduleAvailable(ctx, name, release) {
   if ((await readOrNull(ctx, '/proc/modules'))?.split('\n').some(line => line.split(' ')[0] === name)) return true
-  return Boolean((await readOrNull(ctx, `/lib/modules/${release}/modules.builtin`))?.includes(`/${name}.ko`))
+  return Boolean((await readOrNull(ctx, `${MODULES_DIR}/${release}/modules.builtin`))?.includes(`/${name}.ko`))
 }
 
 async function apparmorRestricted(ctx) {

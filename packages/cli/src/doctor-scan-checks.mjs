@@ -10,7 +10,6 @@ import { identity, runtimeDir } from './runtime/linux-host.mjs'
 import {
   CGROUP_INFO_ARGS, engineCgroups, engineLimits, NO_USER_BUS, USER_BUS_HINT, USER_BUS_PACKAGE,
 } from './runtime/linux-session.mjs'
-import { engineStop } from './runtime/linux.mjs'
 import { checkScanWorker } from './scan-worker.mjs'
 import { CliError } from './util.mjs'
 
@@ -50,7 +49,7 @@ export async function containerLimitsChecks(ctx, probes) {
         return row(false, WARN, 'could not tell: `docker info` did not report the container limits')
       case 'off': {
         const why = `the engine reports that it cannot limit: ${limitNames(limits.off)}. Every scan worker needs these limits`
-        return row(true, FAIL, cannotScan(why), await limitsHint(ctx, cgroups))
+        return row(true, FAIL, cannotScan(why), limitsHint(cgroups))
       }
       default:
         throw new Error(`unhandled engine limits: ${JSON.stringify(limits)}`)
@@ -70,13 +69,13 @@ async function localCgroups(ctx, probes, info) {
   return engineCgroups(host, info, [dirname(socket), await runtimeDir(host, (await identity(host)).uid)])
 }
 
-/** What turns the limits on. @param {object} ctx @param {Awaited<ReturnType<typeof engineCgroups>>} cgroups */
-async function limitsHint(ctx, cgroups) {
+/** What turns the limits on. @param {Awaited<ReturnType<typeof engineCgroups>>} cgroups */
+function limitsHint(cgroups) {
   const setup = 'run `kovo setup --json`: it fixes this or says what this computer is missing.'
   if (cgroups.kind !== 'no_limits') return `R${setup.slice(1)}`
   const bus = cgroups.bus ? '' : `make sure ${USER_BUS_PACKAGE} is installed, then `
   return `The engine runs without the systemd user session. To turn limits on (cgroup v2 is needed), ${bus}`
-    + `${await engineStop(engineHost(ctx))} and ${setup}`
+    + `${setup} It starts Kovo's own Docker again to use them, when no scan is running.`
 }
 
 /**

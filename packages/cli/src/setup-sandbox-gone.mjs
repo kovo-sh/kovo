@@ -3,10 +3,12 @@
 // installs anything again, this module looks for what is left: only positive proof that the sandbox is gone opens the
 // steps again (the normal install then runs), and anything it finds, or cannot find out, leaves the sandbox alone.
 import { accessSync, constants, lstatSync, readFileSync, rmSync, statSync } from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { sessionPath } from './rpc.mjs'
 import { runtimeCommandContext, runWindowsPowerShell } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux-host.mjs'
+import { forgetRestart, mayAskRestart } from './runtime/linux-restart.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { KOVO_ENGINE_SOURCE, macPaths } from './runtime/macos.mjs'
 import { DISTRO } from './runtime/windows.mjs'
@@ -67,6 +69,22 @@ function stillRuns(pidfile, mark) {
 
 const RUNS_WITHOUT_FILES = kept("Files of Kovo's sandbox are gone, but it still runs, so setup installed nothing over it. " +
   `Restart this computer, ${AGAIN}.`)
+
+/**
+ * {@link RUNS_WITHOUT_FILES}, unless this Linux computer already restarted because of it: then no restart ends what still runs.
+ * @param {object} ctx @param {string} home @param {SandboxLeft} left @returns {Promise<SandboxLeft>}
+ */
+async function restartOnce(ctx, home, left) {
+  if (ctx.platform !== 'linux') return left
+  const host = { homedir: ctx.homedir, fs: fsp }
+  if (left !== RUNS_WITHOUT_FILES) {
+    await forgetRestart(host, 'sandbox-files')
+    return left
+  }
+  if (await mayAskRestart(host, 'sandbox-files')) return left
+  return kept(`Files of Kovo's sandbox are gone, but something still answers at ${localConnection(ctx, home).origin}, also after a ` +
+    `restart of this computer, so setup installed nothing over it. Find the program that uses this port and stop it, ${AGAIN}.`)
+}
 
 /** @param {{ homedir: string }} ctx @returns {SandboxLeft} */
 function vmLeft({ homedir }) {
@@ -237,6 +255,7 @@ export async function recoverSandbox(ctx, home, state, deps, install, say) {
   // Files can be deleted under a server that still runs.
   if (left.kind === 'gone' && isPassed(state.steps.start) && (await deps.checkHealth(ctx, localConnection(ctx, home))).ok)
     left = RUNS_WITHOUT_FILES
+  left = await restartOnce(ctx, home, left)
   appendSetupLog(home, `sandbox=${left.kind}`)
   switch (left.kind) {
     case 'gone': {

@@ -30,7 +30,7 @@ import { assertSameApp } from './setup-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
-import { chooseLinuxRuntime, runtimeFlag, scanWorkerOutcome, withNote } from './setup-runtime.mjs'
+import { chooseLinuxRuntime, ENGINE_RESTARTED, limitsBeforeLab, runtimeFlag, scanWorkerOutcome, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { recoverSandbox } from './setup-sandbox-gone.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -264,15 +264,16 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     if (result.kind === 'ready') local.stackRuntime = result
     return { kind: 'finished', result }
   }
+  /** Tell the user at once, and again in this call's final message. */
+  const say = note => {
+    ctx.err(`[kovo] ${note}`)
+    emit = withNote(emit, note)
+  }
   let recovered = false
   /** A start that found no sandbox, once per call: what setup does about it. Any other end of a start passes through. */
   const recover = async started => {
     if (started.kind !== 'issue' || started.result.kind !== 'missing' || recovered) return started
     recovered = true
-    const say = note => {
-      ctx.err(`[kovo] ${note}`)
-      emit = withNote(emit, note)
-    }
     return recoverSandbox(local, home, state, deps, installSandbox, say)
   }
   // An earlier call left the sandbox's programs being installed again: Kovo starts after that.
@@ -280,6 +281,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     const job = await installSandbox()
     if (job.kind === 'running') return emitRunning(emit, state, 'runtime', job.poll)
     if (job.result.kind !== 'ready') return emitRuntimeIssue(emit, state, 'runtime', job.result)
+    if (job.result.restarted) say(ENGINE_RESTARTED)
   }
   let live = await recover(await reviveStack(local, home, state, deps, deadline, announce, reader))
   if (live.kind === 'installing') return emitRunning(emit, state, 'runtime', live.poll)
@@ -288,6 +290,13 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (live.kind === 'reopened' || live.kind === 'repaired')
     live = await reviveStack(local, home, state, deps, deadline, announce, reader)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
+  if (live.lab === 'unproven' && isPassed(state.steps.start)) {
+    const limits = await limitsBeforeLab(local, home, deps, state, { deadline, reader, say })
+    if (limits.kind === 'running') return emitRunning(emit, state, 'runtime', limits.poll)
+    if (limits.kind === 'issue') return emitRuntimeIssue(emit, state, 'runtime', limits.result)
+    if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, deadline, announce, reader)
+    if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
+  }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   const lab =
     live.lab === 'proven'
@@ -295,6 +304,18 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       : await reviveLab(local, home, state, deps, deadline, announce, reader)
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
   tellLabWarnings(lab.warnings)
+  const call = {
+    deadline,
+    reader,
+    say,
+    // The same recovery as after a computer restart: one background job for Kovo, which goes on with the lab.
+    bringBack: async () => {
+      const started = await reviveStack(local, home, state, deps, deadline, announce, reader)
+      if (started.kind !== 'live') return { kind: 'kovo_down', started }
+      const back = await reviveLab(local, home, state, deps, deadline, announce, reader)
+      return back.kind === 'live' ? back : { kind: 'lab_down', lab: back }
+    },
+  }
   const finishSkipped = flags['model-key'] || flags['key-stdin']
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
   if (finishSkipped && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)) {
@@ -412,8 +433,8 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         break
       }
       case 'ready': {
-        const worker = await scanWorkerOutcome(local, home, deps, null, deadline, reader)
-        if (worker.kind === 'running') return emitRunning(emit, state, 'runtime', worker.poll)
+        const worker = await scanWorkerOutcome(local, home, deps, null, call)
+        if (isRecovering(worker)) return emitRecovering(emit, state, worker)
         if (worker.kind !== 'done') {
           outcome = worker
           break
@@ -450,8 +471,8 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (revivedOnly) {
     // The engine may have changed since setup finished: a scan worker must still start.
     const proven = live.lab === 'proven' ? deps.liveProof.server(home) : null
-    const worker = await scanWorkerOutcome(local, home, deps, proven, deadline, reader)
-    if (worker.kind === 'running') return emitRunning(emit, state, 'runtime', worker.poll)
+    const worker = await scanWorkerOutcome(local, home, deps, proven, call)
+    if (isRecovering(worker)) return emitRecovering(emit, state, worker)
     // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
     const outcome = worker.kind === 'done' ? completed(state.steps.ready.details) : worker
     state = advance(home, 'ready', outcome, ctx.now())
@@ -469,6 +490,23 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     ...report.fixes,
     ...skippedFixes(state),
   ], workerWarnings)
+}
+
+/** The check of a scan worker waits: the engine starts again, or Kovo or its lab did not come back after that. */
+const isRecovering = worker => ['running', 'kovo_down', 'lab_down'].includes(worker.kind)
+
+/** @param {Extract<Awaited<ReturnType<typeof scanWorkerOutcome>>, { kind: 'running' | 'kovo_down' | 'lab_down' }>} worker */
+function emitRecovering(emit, state, worker) {
+  switch (worker.kind) {
+    case 'running':
+      return emitRunning(emit, state, 'runtime', worker.poll)
+    case 'kovo_down':
+      return emitStart(emit, state, 'start', worker.started)
+    case 'lab_down':
+      return emitLabRevival(emit, state, worker.lab)
+    default:
+      throw new CliError('Unexpected scan worker recovery.')
+  }
 }
 
 /** A step that did not finish: its reason and what to do next. `ready` fails only when this computer cannot scan. */

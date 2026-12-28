@@ -21,6 +21,7 @@ import { checkHealth, describeHealth, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
 import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
+import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { completed, failed, localConnection, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, labProjectId, loadSetupState, nextStep, stoppedData } from './setup-state.mjs'
@@ -78,14 +79,17 @@ export const labBootEntry = ({ service, port }, ctx) =>
  *   & { source?: BootSource }} LabJobResult
  *   `hostPorts`: the lab's published ports forwarded from host 127.0.0.1 (Kovo VM; none on a native engine). `source`: only a
  *   boot that ran to its end has one
- * @typedef {Exclude<import('./setup-recovery.mjs').InstallResult, { kind: 'ready' }> | { kind: 'ready', engine: string }
- *   | JobError} RuntimeJobResult the install result without the ready runtime's argv functions (the job record is JSON)
+ * @typedef {Exclude<import('./setup-recovery.mjs').InstallResult, { kind: 'ready' }>
+ *   | { kind: 'ready', engine: string, restarted: boolean } | JobError} RuntimeJobResult the install result without the ready
+ *   runtime's argv functions (the job record is JSON). `restarted`: the engine started again under Kovo and its lab, which
+ *   still have to come back
  * @typedef {StartResult | LabJobResult | RuntimeJobResult} JobResult every result a job stores. Each reader below switches over
  *   its job's part of it and ends in `assertNever`, so a kind only the writer knows does not compile (`tsconfig.json`)
  * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine,
  *   enableLocalLab: typeof enableLocalLab, runtime: typeof runtimeFor, startStack: typeof startStack,
  *   readContainerSessionToken: typeof readContainerSessionToken, loadImages: typeof loadImages,
  *   labLive: LabLive, liveProof: typeof liveProof, checkHealth: typeof checkHealth,
+ *   sandboxUse: typeof sandboxUse, engineLimits: typeof engineLimits,
  *   importRepo: (ctx: JobCtx, repo: string) => ReturnType<typeof windows.importRepo>,
  *   mirrorLabRepo: typeof labVmDeps.mirrorLabRepo, publishLabPorts: typeof labVmDeps.publishLabPorts,
  *   spawnJob: (ctx: JobCtx, deps: JobDeps) => SpawnJob }} JobDeps
@@ -276,9 +280,14 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
     case 'runtime': {
       onProgress({ label: 'preparing the sandbox', step: 1, total: RUNTIME_STEPS })
       // The UAC notice becomes job progress: `setup --json`, `status --json` and the window all read it from there.
-      const onRuntimeNotice = event => onProgress(runtimeProgress(event))
-      const result = await deps.runtime({ ...ctx, onRuntimeNotice }, false).install()
-      return result.kind === 'ready' ? { kind: 'ready', engine: result.engine } : result
+      let restarted = false
+      const onRuntimeNotice = event => {
+        if (event.kind === 'engine_restarting') restarted = true
+        onProgress(runtimeProgress(event))
+      }
+      const host = { ...ctx, onRuntimeNotice, sandboxUse: () => deps.sandboxUse(ctx, home) }
+      const result = await deps.runtime(host, false).install()
+      return result.kind === 'ready' ? { kind: 'ready', engine: result.engine, restarted } : result
     }
     case 'start': {
       onProgress({ label: 'starting the sandbox engine', step: 1, total: 3 })
@@ -316,7 +325,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
 /**
  * A runtime notice as the runtime job's progress. A WSL install waiting behind Windows Installer / Windows Update says
  * so in plain words (`windows.WINDOWS_BUSY`), never only "finishing the sandbox".
- * @param {import('./runtime/windows.mjs').RuntimeNotice | { kind: 'progress', label: string, step: number, total: number }} event
+ * @param {import('./runtime/windows.mjs').RuntimeNotice | { kind: 'progress', label: string, step: number, total: number }
+ *   | { kind: 'engine_restarting', names: string }} event
  * @returns {JobProgress}
  */
 function runtimeProgress(event) {
@@ -329,6 +339,10 @@ function runtimeProgress(event) {
       return { label: 'finishing the sandbox', step: 2, total: RUNTIME_STEPS }
     case 'windows_busy':
       return { label: windows.WINDOWS_BUSY, step: 2, total: RUNTIME_STEPS }
+    case 'engine_restarting': {
+      const label = `restarting Kovo's Docker so that it can limit containers (${event.names}); Kovo and the lab come back after it`
+      return { label, step: 2, total: RUNTIME_STEPS }
+    }
     default:
       throw new Error(`unexpected runtime notice ${JSON.stringify(event)}`)
   }
@@ -396,6 +410,8 @@ export const jobDeps = {
   labLive: (ctx, engine, home, repo, deadline) => labLive(ctx, engine, home, repo, loopbackPortOpen, deadline),
   liveProof,
   checkHealth,
+  sandboxUse,
+  engineLimits,
   importRepo: (ctx, repo) => windows.importRepo(/** @type {any} */ ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir }), repo),
   ...labVmDeps,
   spawnJob: spawnDetachedJob,
@@ -637,7 +653,7 @@ export async function installRuntimeJob(local, home, deps, deadline, reader) {
   }
 }
 
-/** The sandbox is missing, so an install's "ready" nobody read is from before. @param {string} home @param {number} now */
+/** The sandbox is missing or lacks something, so an install's "ready" nobody read is from before. @param {string} home @param {number} now */
 export const dropRuntimeReady = (home, now) => dropOutdatedReady(home, RUNTIME_JOB, now)
 
 const RUNNING_WHAT = { runtime: 'Preparing the sandbox', start: 'Starting Kovo', lab_boot: 'Starting the app in the lab' }

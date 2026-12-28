@@ -1,4 +1,4 @@
-// `kovo status`: setup progress, a running setup or job, and whether a finished setup is still live.
+// `kovo status`: setup progress, a running setup or job, and whether a finished setup is still live and can still scan.
 import { withInstallBehind } from './install-behind.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -11,6 +11,7 @@ import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from 
 import { JOB_WAIT_MS, labLiveness, setupJobStatus, setupRunStatus, stepJobStatus } from './setup-jobs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
+import { uncheckedWarning } from './scan-worker.mjs'
 
 const STATUS = 'kovo status --json'
 
@@ -102,6 +103,18 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         )
       }
     }
+    // Setup's last check, as setup remembers it: only setup starts a scan worker.
+    const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null
+    if (data.complete && worker === null) {
+      const next = { kind: 'run', step: 'ready', command: STEP_COMMAND_RESUME }
+      return emit(
+        'ok',
+        'Setup is not complete: Kovo has not seen a scan worker start since its Docker engine or its server last changed. Run ' +
+          'setup to check it.',
+        { ...data, complete: false, next },
+        [remediation('Check that scans can run', STEP_COMMAND_RESUME)],
+      )
+    }
     const message = data.complete
       ? 'Kovo setup is complete.'
       : (data.next.reason ?? `Next setup step: ${data.next.step}.`)
@@ -117,6 +130,6 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         : data.next.kind === 'failed'
           ? data.next.remediation
           : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
-    return emit('ok', message, data, fixes)
+    return emit('ok', message, data, fixes, worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : [])
   })
 }
