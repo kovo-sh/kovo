@@ -1479,15 +1479,15 @@ function writtenFirstSeen(
   return read.flatMap(r => [...r].filter(kv => written.has(kv) && !seen.has(kv)))
 }
 /**
- * c60-e4f5019ac5: a readback is a proven read. An arm or evidence-role label may only vouch for an exchange whose state
- * effect is `unknown` (a WS frame); it never makes a proven write, whose response echoes its own effect, a read (a REST
- * `POST` that reads is credited by `isPostBodyRead` alone). This gates credit alone: a GraphQL document id is classed a
- * write yet may read, so its unchanged state still proves zero delta.
+ * c60-e4f5019ac5 / c60-885e3de94c: a readback is a proven read. An arm or evidence-role label vouches only for a WS frame
+ * received with no request text; any other `unknown` effect may echo its own write (only `isPostBodyRead` credits a `POST`).
  */
-const mayServeReadback = (e: HydratableEntry): boolean =>
-  stepReadsState(e.step) ||
-  (stepMayReadState(e.step) &&
-    (e.step.arm === 'control' || e.step.evidenceRole === 'post_chain_readback'))
+const mayServeReadback = (e: HydratableEntry): boolean => {
+  if (stepReadsState(e.step)) return true
+  if (e.step.arm !== 'control' && e.step.evidenceRole !== 'post_chain_readback') return false
+  const sent = e.step.method.toUpperCase() === 'WS' ? wireRequest(e) : UNREAD
+  return sent !== UNREAD && sent.text.trim() === ''
+}
 /**
  * The reader's own request may carry the value of `[key, value]` entry `kv`, case-folded: as a path segment, query or
  * body argument (a string value anywhere inside one), a body member name, or inside any body string (an embedded
