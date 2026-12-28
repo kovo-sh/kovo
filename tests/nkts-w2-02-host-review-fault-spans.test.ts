@@ -128,7 +128,7 @@ describe('HostReviewFault', () => {
     }))
     for (const [{ summary, persisted }, reason] of [
       [silent, 'attorney_failed'],
-      [unread, 'span_claim_check_failed'],
+      [unread, 'span_claim_decode_failed'],
     ] as const) {
       assert.deepEqual(summary.outcomes, { [`abstain.${reason}`]: 1 })
       assert.deepEqual([summary.faulted, summary.hostFaults, persisted], [0, [], []])

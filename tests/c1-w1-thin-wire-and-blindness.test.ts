@@ -638,9 +638,9 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
 
   for (const [finding, reason] of [
     ['contradicted', 'span_claim_mismatch'],
-    ['self_inconsistent', 'span_claim_check_failed'],
+    ['self_inconsistent', 'span_claim_self_inconsistent'],
     ['not_established', 'span_claim_not_established'],
-    ['decode_failed', 'span_claim_check_failed'],
+    ['decode_failed', 'span_claim_decode_failed'],
   ] as const) {
     const { summary, recorded } = await passOver(repo, [lead], snapshot, attorney(finding), {
       effects,

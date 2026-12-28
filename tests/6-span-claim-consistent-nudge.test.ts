@@ -144,7 +144,7 @@ describe('a scan closed for real over the provider transport', () => {
 
   test('CLEAN: it abstains after one check call, and nothing goes back to the reviewer', async t => {
     const { bodies, outcomes } = await settledOver(t, NOTED_ENTRY, CONSISTENT)
-    assert.deepEqual(outcomes, { 'abstain.span_claim_check_failed': 1 })
+    assert.deepEqual(outcomes, { 'abstain.span_claim_self_inconsistent': 1 })
     assert.equal(bodies.length, 2)
   })
 })

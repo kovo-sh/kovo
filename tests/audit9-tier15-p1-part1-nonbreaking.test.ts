@@ -231,7 +231,7 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   })
   const { summary } = await judgedWith(repo, submitted, mixed)
   assert.equal(summary.judged, 0)
-  assert.equal(summary.abstentions[0]!.assessment.reason, 'span_claim_check_failed')
+  assert.equal(summary.abstentions[0]!.assessment.reason, 'span_claim_self_inconsistent')
   assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
 })
 

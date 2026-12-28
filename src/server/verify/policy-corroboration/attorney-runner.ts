@@ -25,10 +25,10 @@
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
  *      attorney's factual assertions, the masked lines of its cited spans and the probe JSON:
- *      a contradiction abstains at once (`span_claim_mismatch`), and so does a report that contradicts itself
- *      (`span_claim_check_failed`). A claim the evidence does not establish goes back once, word for word, into the still open
- *      conversation, and the whole check runs again on the corrected call; still unestablished, it abstains
- *      `span_claim_not_established`. An unreadable report is asked of the check once more, never of the reviewer. The mint
+ *      a report that contradicts itself abstains at once (`span_claim_self_inconsistent`). A claim the evidence contradicts
+ *      or does not establish goes back once, word for word, into the still open conversation, and the whole check runs again
+ *      on the corrected call; a second such finding abstains (`span_claim_mismatch`, `span_claim_not_established`). An
+ *      unreadable report is asked of the check once more, never of the reviewer (`span_claim_decode_failed`). The mint
  *      requires its finding, so no conviction settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
@@ -168,8 +168,8 @@ export function checkSubmitVerdictCall(
 
 /**
  * Asked once a conversation has a decodable verdict and before it ends: the text that sends the verdict back into the same
- * conversation, or `null` when the conversation may end with it. A conversation sends back at most one conviction with an unestablished claim and
- * one well-cited `INSUFFICIENT_EVIDENCE`.
+ * conversation, or `null` when the conversation may end with it. A conversation sends back at most one conviction with a
+ * contradicted or unestablished claim and one well-cited `INSUFFICIENT_EVIDENCE`.
  */
 export type VerdictCorrection = (args: unknown) => Promise<string | null>
 
@@ -266,7 +266,7 @@ export interface Tier2JudgedSummary {
   readonly burst: BurstTelemetry
   /** What the fresh-context span-claim check reported on would-be convictions. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
-  /** Convictions with an unestablished claim that went back to their reviewer (at most one per review). */
+  /** Convictions with a contradicted or unestablished claim that went back to their reviewer (at most one per review). */
   readonly spanClaimsSentBack: number
   /** Well-cited `INSUFFICIENT_EVIDENCE` verdicts asked which fact is missing (at most one per conversation). */
   readonly insufficientClarified: number

@@ -156,10 +156,10 @@ describe('a scan closed for real over the provider transport', () => {
     })
   })
 
-  test('CLEAN: malformed twice abstains span_claim_check_failed after two checker calls', async t => {
+  test('CLEAN: malformed twice abstains span_claim_decode_failed after two checker calls', async t => {
     assert.deepEqual(await settledOver(t, CUT, CUT), {
       requests: 3,
-      outcomes: { 'abstain.span_claim_check_failed': 1 },
+      outcomes: { 'abstain.span_claim_decode_failed': 1 },
     })
   })
 })

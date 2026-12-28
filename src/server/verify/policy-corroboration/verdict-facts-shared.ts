@@ -124,8 +124,8 @@ export const ADJUDICATION_FACT_SPECS = {
     values: {
       same_entity_read_restricted: {
         means:
-          'a read or query of the SAME entity / record type this operation returns or mutates denies or filters out this ' +
-          'actor class',
+          'a read or query of the SAME entity / record type this operation returns, updates or deletes (existing records; a ' +
+          'create requires same_entity_same_operation_restricted from a create rule) denies or filters out this actor class',
         convicts: 'any_operation',
       },
       same_entity_same_operation_restricted: {
@@ -149,8 +149,8 @@ export const ADJUDICATION_FACT_SPECS = {
       },
       other_operation_kind_only: {
         means:
-          'only a different kind of operation on that entity is guarded, e.g. anyone may create a request that only ' +
-          'managers may update or decide',
+          'only a different kind of operation on that entity is guarded, e.g. reading, updating or deciding existing ' +
+          'records is guarded while creating is not',
         convicts: 'never',
       },
       different_entity_only: {
