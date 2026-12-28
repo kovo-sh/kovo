@@ -304,7 +304,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       // The owner session of the server running now (a reset or engine switch may have removed session.json).
       const token = await deps.readContainerSessionToken(local, config)
       writeSession(home, { url: config.url, origin: config.origin, token })
-      recordStartedStack(home, fingerprint)
+      recordStartedStack(home, { fingerprint, engine: runtime.engine })
       return { kind: 'ready', origin: config.origin }
     }
     default:
@@ -615,6 +615,9 @@ export async function installRuntimeJob(local, home, deps, deadline, reader) {
   }
 }
 
+/** The sandbox is missing, so an install's "ready" nobody read is from before. @param {string} home @param {number} now */
+export const dropRuntimeReady = (home, now) => dropOutdatedReady(home, RUNTIME_JOB, now)
+
 const RUNNING_WHAT = { runtime: 'Preparing the sandbox', start: 'Starting Kovo', lab_boot: 'Starting the app in the lab' }
 
 /**
@@ -723,8 +726,8 @@ export function stepJobStatus(home, state, step, now) {
   return { kind: 'running', message: `Kovo setup is running (step: ${step}): ${progressText(poll.progress)}.`, job }
 }
 
-/** The steps whose job runs again after they passed, to restore Kovo or the lab, in the order setup restores them. */
-const RESTORED_STEPS = Object.freeze(/** @type {const} */ (['start', 'lab_boot']))
+/** The steps whose job runs again after they passed, to restore the sandbox, Kovo or the lab, in the order setup restores them. */
+const RESTORED_STEPS = Object.freeze(/** @type {const} */ (['runtime', 'start', 'lab_boot']))
 
 /**
  * The job `kovo status` reports before it probes anything: a running restore of a step that already passed, else the

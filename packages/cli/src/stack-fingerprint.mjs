@@ -26,27 +26,31 @@ export function stackFingerprint(ctx, home) {
  * True when the start job last brought up exactly this stack.
  * @param {string} home @param {string} fingerprint @returns {boolean}
  */
-export function startedStackUnchanged(home, fingerprint) {
-  let recorded
+export const startedStackUnchanged = (home, fingerprint) => readStarted(home)?.fingerprint === fingerprint
+
+/** The sandbox engine that last ran Kovo; null when none is recorded. @param {string} home @returns {string | null} */
+export const startedEngine = home => readStarted(home)?.engine ?? null
+
+/** @param {string} home @returns {{ fingerprint: string, engine?: string } | null} no `engine`: an older CLI wrote it */
+function readStarted(home) {
   try {
-    recorded = JSON.parse(readFileSync(startedPath(home), 'utf8'))
+    return JSON.parse(readFileSync(startedPath(home), 'utf8'))
   } catch (error) {
     // Never started by setup (or an unreadable record): the start job runs in full and records it again.
-    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return false
+    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return null
     throw error
   }
-  return recorded?.fingerprint === fingerprint
 }
 
 /**
- * Record (`fingerprint`) or forget (null: the stack is being started and may be half up) the started stack.
- * @param {string} home @param {string | null} fingerprint
+ * Record the started stack, or forget it (null: the stack is being started and may be half up).
+ * @param {string} home @param {{ fingerprint: string, engine: string } | null} started
  */
-export function recordStartedStack(home, fingerprint) {
-  if (fingerprint === null) {
+export function recordStartedStack(home, started) {
+  if (started === null) {
     rmSync(startedPath(home), { force: true })
     return
   }
   mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
-  writeFileSync(startedPath(home), `${JSON.stringify({ fingerprint })}\n`)
+  writeFileSync(startedPath(home), `${JSON.stringify(started)}\n`)
 }

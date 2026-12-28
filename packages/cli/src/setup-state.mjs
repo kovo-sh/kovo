@@ -55,9 +55,11 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   agent-surface call (`kovo setup --json`) ran since `since`, else `human` (only plain terminal `kovo setup` calls)
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
+ *   labBootedAt?:string,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
- *   failed since the key step last finished; `driver` is absent only in state files written before it was recorded
+ *   failed since the key step last finished; `labBootedAt` is when the lab last booted in a sandbox that is gone since,
+ *   until it boots again (`reopenLostSandbox`); `driver` is absent only in state files written before it was recorded
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
  *   | {kind:'skipped', reason:string}
@@ -184,6 +186,7 @@ export function validateSetupState(value) {
   if (value.runtime !== undefined && !validRuntime(value.runtime)) return 'invalid runtime'
   if (value.signInFailure !== undefined && !validSignInFailure(value.signInFailure)) return 'invalid signInFailure'
   if (value.driver !== undefined && !validDriver(value.driver)) return 'invalid driver'
+  if (value.labBootedAt !== undefined && !isStr(value.labBootedAt)) return 'invalid labBootedAt'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
     if (!validRecord(value.steps[step])) return `invalid step record: ${step}`
@@ -264,6 +267,7 @@ export function applyOutcome(state, step, outcome, nowMs) {
   const { signInFailure, ...kept } = state
   const settled = step === 'model_key' && isPassed(record)
   const base = settled || signInFailure === undefined ? kept : { ...kept, signInFailure }
+  if (step === 'lab_boot' && isPassed(record)) delete base.labBootedAt
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
 }
 
@@ -414,10 +418,38 @@ export function selectRuntime(state, setting, kvm) {
         : { setting: 'vm', engine: 'native', fallback: kvm.reason }
   const engineChanged = isPassed(state.steps.runtime) && linuxEngine(state) !== runtime.engine
   if (!engineChanged) return { state: { ...state, runtime }, engineChanged }
+  return { state: { ...reopenFromRuntime(state), runtime }, engineChanged }
+}
+
+/** The runtime step and every later one are open again; the app and the "later" for the key stay. @param {SetupState} state */
+function reopenFromRuntime(state) {
   const steps = { ...state.steps }
   for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('runtime'))) steps[step] = { status: 'pending' }
   const { restart, ...rest } = state
-  return { state: { ...rest, runtime, steps, restartPending: false }, engineChanged }
+  return { ...rest, steps, restartPending: false }
+}
+
+/**
+ * Pure transition: the sandbox and everything in it are gone (the server, its saved key, the lab), so setup goes through the
+ * normal steps again from `runtime` on, with the same choice of sandbox. When the lab last booted is kept, so a lab
+ * whose files are unchanged since is booted again without asking ({@link lastLabBoot}).
+ * @param {SetupState} state @param {string} platform @returns {SetupState}
+ */
+export function reopenLostSandbox(state, platform) {
+  const { lab_boot: boot } = state.steps
+  const labBootedAt = boot.status === 'done' ? boot.at : state.labBootedAt
+  return {
+    ...reopenFromRuntime(state),
+    // A sandbox from before Kovo had its VM is native Docker, without a recorded choice.
+    ...(platform === 'linux' && state.runtime === undefined ? { runtime: { setting: 'native', engine: 'native' } } : {}),
+    ...(labBootedAt === undefined ? {} : { labBootedAt }),
+  }
+}
+
+/** `state` with the lab's last boot as its record, also when that boot was in a sandbox that is gone. @param {SetupState} state */
+export function lastLabBoot(state) {
+  if (state.labBootedAt === undefined) return state
+  return { ...state, steps: { ...state.steps, lab_boot: { status: 'done', at: state.labBootedAt, details: {} } } }
 }
 
 /** First step that is not done, or null when setup is complete. @param {SetupState} state @returns {SetupStep|null} */
