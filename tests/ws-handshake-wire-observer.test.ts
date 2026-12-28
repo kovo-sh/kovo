@@ -312,6 +312,7 @@ describe('cross-site loopback proxy tap (real sockets)', () => {
         hmac,
       },
       { kind: 'read_only' },
+      () => false,
     )
     try {
       const key = mintKey()

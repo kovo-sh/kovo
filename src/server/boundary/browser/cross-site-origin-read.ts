@@ -7,7 +7,9 @@ import { randomUUID } from 'node:crypto'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { CrossSiteInitiator } from '../../core/ports/browser-witness.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { assertNever } from '../../run-status.ts'
+import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import {
@@ -292,6 +294,7 @@ export async function runCrossSiteRead(
         extraUpstreams: new Map(),
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
+        isLabOrigin: isGrantedLabOrigin({ allowLocalLab: grantAllowsLocalLab(grant), grant }),
       },
       signal: req.signal,
     },

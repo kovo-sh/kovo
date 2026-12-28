@@ -83,6 +83,7 @@ async function openLoopbackCrossSite() {
       extraUpstreams: new Map(),
       wsCookies: { kind: 'unobserved' },
       custody: { kind: 'read_only' },
+      isLabOrigin: () => false,
     },
     controller.signal,
   )

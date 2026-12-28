@@ -431,6 +431,7 @@ describe('a cross-site session inside a lab fork', () => {
         {
           ...{ scheme: 'http:', universe, extraUpstreams: new Map() },
           ...{ wsCookies: { kind: 'unobserved' }, custody: { kind: 'read_only' } },
+          isLabOrigin: () => false,
         },
         crossSiteCanaryHandler,
         AbortSignal.timeout(5_000),
@@ -464,6 +465,7 @@ describe('a cross-site session inside a lab fork', () => {
             judged.push(hop.kind === 'request' ? `${hop.method} ${hop.url.href}` : hop.kind)
           },
         },
+        () => false,
       )
       t.after(() => proxy.close())
       assert.match(await send(proxy, 'POST', `${live.origin}/api`), /^200 /)

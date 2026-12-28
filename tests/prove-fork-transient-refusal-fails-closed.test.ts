@@ -310,7 +310,13 @@ async function crossSiteRound(t: TestContext, reason: ProveForkRefusal) {
   const browser = browserOver(async req => {
     const wsCookies = { kind: 'unobserved' } as const
     const target = new URL(req.targetOrigin)
-    const opened = await createCrossSiteLoopbackProxy(target, LIVE_ROUTES, wsCookies, req.custody)
+    const opened = await createCrossSiteLoopbackProxy(
+      target,
+      LIVE_ROUTES,
+      wsCookies,
+      req.custody,
+      () => false,
+    )
     proxy = opened
     t.after(() => opened.close())
     return {
@@ -711,6 +717,7 @@ describe('a read-only cross-site session admits reads alone', () => {
       LIVE_ROUTES,
       { kind: 'unobserved' },
       { kind: 'read_only' },
+      () => false,
     )
     t.after(() => proxy.close())
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'])

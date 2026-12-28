@@ -66,6 +66,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
+        isLabOrigin: () => false,
       },
       h => {
         seenHosts.push(h)
@@ -96,6 +97,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
+        isLabOrigin: () => false,
       },
       crossSiteCanaryHandler,
       AbortSignal.timeout(5000),
@@ -125,6 +127,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
+        isLabOrigin: () => false,
       },
       AbortSignal.timeout(5000),
     )
@@ -174,6 +177,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
           extraUpstreams: NO_EXTRA,
           wsCookies: { kind: 'unobserved' },
           custody: { kind: 'read_only' },
+          isLabOrigin: () => false,
         },
         AbortSignal.timeout(5000),
       ),

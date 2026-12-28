@@ -482,6 +482,7 @@ describe('plaintext tunnel gate', () => {
         { targetDial: CANONICAL_TARGET_DIAL, virtualUpstreams: new Map() },
         { kind: 'unobserved' },
         custody,
+        () => false,
       )
       t.after(() => proxy.close())
       const tunnel = await rawTunnel(t, proxy, authority)

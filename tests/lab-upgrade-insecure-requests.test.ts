@@ -35,6 +35,10 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
+import {
+  handLabPagesOverHttp,
+  responseHeadersAsSent,
+} from '../src/server/boundary/browser/cross-site-sent-policy.ts'
 import { FORM, signInAt } from './helpers/form-login-driver.ts'
 import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -115,6 +119,68 @@ describe('the header a lab page is handed', () => {
     // Chromium itself never upgrades loopback.
     assert.equal(handed(headers, 'http://127.0.0.1:3000', anyLab), headers)
     assert.deepEqual(handed(headers, 'http://10.0.0.5:3000', anyLab), { [CSP]: WITHOUT })
+  })
+})
+
+describe('a cross-site record is read back from Chromium, and keeps the policy the app sent', () => {
+  const proxied = (headers: Record<string, string>, origin = LAB) =>
+    handLabPagesOverHttp(labOnly)(new URL(`${origin}/login`), headers) as Record<string, string>
+  const recordOf = (received: Record<string, string>) => {
+    const lines = Object.entries(received).map(([name, value]) => ({ name, value }))
+    return responseHeadersAsSent({ kind: 'lossless', lines })
+  }
+  const linesOf = (headers: Record<string, string>) => ({
+    kind: 'lossless',
+    lines: Object.entries(headers).map(([name, value]) => ({ name, value })),
+  })
+  const hostLineOf = (received: Record<string, string>) =>
+    Object.keys(received).find(name => name.startsWith('x-kovo-sent-policy-'))!
+
+  test('Chromium gets the shortened policy, the record the one sent', () => {
+    for (const [sent, kept] of [
+      [POLICY, WITHOUT],
+      ['upgrade-insecure-requests', undefined],
+      [`frame-ancestors 'self', ${POLICY}`, `frame-ancestors 'self', ${WITHOUT}`],
+    ] as const) {
+      const headers = { 'x-a': '1', [CSP]: sent }
+      const received = proxied(headers)
+      assert.equal(received[CSP], kept)
+      assert.deepEqual(recordOf(received), linesOf(headers))
+    }
+  })
+
+  test('nothing is added where nothing was replaced', () => {
+    const other = { [CSP]: "default-src 'self'", 'x-a': '1' }
+    assert.equal(proxied(other), other)
+    const sent = { [CSP]: POLICY }
+    for (const origin of ['http://other-web:3000', 'https://shop-0123abcd-web', 'http://a.example'])
+      assert.equal(proxied(sent, origin), sent, origin)
+    assert.deepEqual(recordOf(sent), linesOf(sent))
+  })
+
+  test('a target that echoes the host line back cannot write its own record', () => {
+    const earlier = proxied({ [CSP]: 'upgrade-insecure-requests' })
+    const name = hostLineOf(earlier)
+    for (const origin of [LAB, 'http://other-web:3000']) {
+      const echoed = { [CSP]: "frame-ancestors 'none'", [name]: earlier[name]! }
+      assert.deepEqual(recordOf(proxied(echoed, origin)), linesOf(echoed))
+    }
+  })
+
+  test('a host line that cannot be read leaves the record truncated, never lossless', () => {
+    const received = proxied({ [CSP]: POLICY })
+    const name = hostLineOf(received)
+    const truncated = { kind: 'truncated' }
+    for (const value of [
+      '',
+      '!',
+      Buffer.from('[{"name":"x-a","value":"1"}]').toString('base64url'),
+    ])
+      assert.deepEqual(recordOf({ ...received, [name]: value }), truncated, value)
+    assert.deepEqual(
+      recordOf({ [CSP]: WITHOUT, 'x-kovo-sent-policy-0': received[name]! }),
+      truncated,
+    )
   })
 })
 
