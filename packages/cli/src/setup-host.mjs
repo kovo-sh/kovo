@@ -18,14 +18,26 @@ export async function ask(question) {
   }
 }
 
+/** An opener that fails does so within this time; one that still runs has become the browser, or is starting it. */
+const OPENER_SETTLE_MS = 1_500
+/** PowerShell alone needs seconds to start. It ends once Windows has the link, so this bounds only a stuck one. */
+const WINDOWS_OPENER_SETTLE_MS = 30_000
+
+/**
+ * Open `url` in the default browser without waiting for the browser, which may live on as the opener's child. Throws when
+ * the opener is missing or fails at once; the caller shows the link either way.
+ */
 export async function openBrowser(ctx, url) {
   if (ctx.platform === 'win32') {
-    const result = await windows.openDashboard(runtimeCommandContext(ctx), url)
+    const host = runtimeCommandContext(ctx)
+    const exec = (command, args, options) => host.exec(command, args, { ...options, handOffMs: WINDOWS_OPENER_SETTLE_MS })
+    const result = await windows.openDashboard({ ...host, exec }, url)
     if (result.kind === 'opened') return
     throw new Error('Windows could not open the default browser.')
   }
   const result = await ctx.runner(ctx.platform === 'darwin' ? 'open' : 'xdg-open', [url], {
     env: ctx.env,
+    handOffMs: OPENER_SETTLE_MS,
   })
   if (result.code !== 0) throw new Error('Could not open the default browser.')
 }

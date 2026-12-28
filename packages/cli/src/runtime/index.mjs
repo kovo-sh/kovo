@@ -87,6 +87,7 @@ async function cleanupLinux(vm, host, opts) {
     }
   }
   const native = await linux.cleanup(host, opts)
+  if (native.kind === 'blocked') return native
   return { ...native, removed: [...removedVm.removed, ...native.removed] }
 }
 

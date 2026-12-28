@@ -1,6 +1,6 @@
 // `kovo uninstall [--purge]`: undo install/install.sh + install/install.ps1. The uninstall sequence accepts injected
 // stack, runtime and file operations. uninstallLocal binds those operations to the installed CLI.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { stopAllJobs } from './background-job.mjs'
@@ -24,6 +24,8 @@ export const PATH_BLOCK_END = '# <<< kovo <<<'
 
 /** The shell rc files install.sh made itself (one absolute path per line), in `~/.kovo`. */
 const CREATED_RC_FILES = 'created-rc-files'
+/** What `~/.kovo` still needs until the last step: Node, the CLI, the `kovo` command, and the list for the PATH step. */
+const REMOVED_LAST = Object.freeze(['runtime', 'cli', 'bin', CREATED_RC_FILES])
 
 /** Every rc file install.sh may have written a PATH block into, relative to the user's home. */
 const POSIX_RC_FILES = Object.freeze([
@@ -54,6 +56,7 @@ const POSIX_RC_FILES = Object.freeze([
  *   removeImages: () => Promise<StepResult>,
  *   runtimeCleanup: readonly CleanupHook[],
  *   removeWindowsUserPath: (binDir: string) => Promise<StepResult>,
+ *   removeData: () => Promise<StepResult>,
  *   removeTree: (path: string) => Promise<StepResult>,
  * }} UninstallCtx
  *   `kovoHome` is `~/.kovo` (resolve it with `resolveHome`), `userHome` is `os.homedir()` (rc files live there).
@@ -62,7 +65,8 @@ const POSIX_RC_FILES = Object.freeze([
  *   `stopLabs` removes every lab `kovo lab boot` started (`labDownAll`), right after the stack stops.
  *   `stopStack` wraps the existing `cmdDown` (`volumes` = also delete data volumes) and reports `skipped` when no
  *   stack exists. `removeImages` deletes the Kovo images (purge only). `removeWindowsUserPath` drops `binDir`
- *   from the Windows *user* PATH (only called on win32). `removeTree` deletes a directory (`defaultRemoveTree`
+ *   from the Windows *user* PATH (only called on win32). `removeData` deletes everything in `kovoHome` that the `kovo`
+ *   command does not need to run (purge only). `removeTree` deletes a directory (`defaultRemoveTree`
  *   covers POSIX; on Windows the glue must defer deleting the runtime the running `node.exe` lives in).
  *
  * @typedef {{ step: string, result: StepResult }} StepRecord
@@ -72,13 +76,15 @@ const POSIX_RC_FILES = Object.freeze([
  *   | { kind: 'partial', purged: boolean, steps: StepRecord[], failed: StepRecord[], remediation: { command: string, why: string }[] }
  *   | { kind: 'blocked', reason: string, steps: StepRecord[], remediation: { command: string, why: string }[] }} UninstallResult
  *   `blocked`: nothing was removed because the stack could not be stopped (removing the runtime first would strand
- *   running containers with no CLI left to stop them). `partial`: the uninstall ran but some steps failed.
+ *   running containers with no CLI left to stop them). `partial`: some steps failed. The `kovo` command is removed only when
+ *   everything before it succeeded, so the command in `remediation` runs.
  */
 
 /**
  * Remove Kovo: stop the stack, remove the labs, run runtime cleanup hooks, delete `~/.kovo/runtime`, `~/.kovo/cli`, `~/.kovo/bin`
  * and the PATH entries. With `purge`, the stack is stopped with its volumes, images are removed and the whole
- * `~/.kovo` (stack files, settings, data, setup state) is deleted.
+ * `~/.kovo` (stack files, settings, data, setup state) is deleted. A failed step keeps the `kovo` command and all it runs on
+ * (Node, the CLI, its PATH entry), so the user can run the uninstall again.
  *
  * @param {UninstallCtx} ctx
  * @param {{ purge: boolean }} opts
@@ -112,19 +118,24 @@ export async function uninstall(ctx, { purge }) {
   if (purge) await record('remove_images', () => ctx.removeImages())
   for (const hook of ctx.runtimeCleanup) await record(`runtime_cleanup:${hook.name}`, () => hook.run({ purge }))
 
-  const binDir = join(ctx.kovoHome, 'bin')
-  if (ctx.platform === 'win32') await record('remove_user_path', () => ctx.removeWindowsUserPath(binDir))
-  else await record('remove_shell_path', async () => removePosixPathBlocks(ctx.userHome))
-
-  if (purge) {
-    await record('remove_kovo_home', () => ctx.removeTree(ctx.kovoHome))
-  } else {
-    for (const dir of ['cli', 'bin', 'runtime']) await record(`remove_${dir}`, () => ctx.removeTree(join(ctx.kovoHome, dir)))
+  const intact = () => steps.every(s => s.result.kind !== 'failed')
+  if (purge && intact()) await record('remove_data', () => ctx.removeData())
+  if (intact()) {
+    const binDir = join(ctx.kovoHome, 'bin')
+    if (ctx.platform === 'win32') await record('remove_user_path', () => ctx.removeWindowsUserPath(binDir))
+    else await record('remove_shell_path', async () => removePosixPathBlocks(ctx.userHome))
+  }
+  if (intact()) {
+    if (purge) {
+      await record('remove_kovo_home', () => ctx.removeTree(ctx.kovoHome))
+    } else {
+      for (const dir of ['cli', 'bin', 'runtime']) await record(`remove_${dir}`, () => ctx.removeTree(join(ctx.kovoHome, dir)))
+    }
   }
 
   const failed = steps.filter(s => s.result.kind === 'failed')
   // Once the `kovo` command is deleted, a retry it would run cannot be suggested (the failed steps say what is left).
-  const retry = cliRemoved(steps)
+  const retry = cliRemoved(steps, ctx.platform)
     ? []
     : [{ command: purge ? 'kovo uninstall --purge' : 'kovo uninstall', why: 'retry the failed steps' }]
   const rootSteps = steps.flatMap(s => (s.result.kind === 'needs_root' ? [s.result] : []))
@@ -149,9 +160,13 @@ export async function uninstall(ctx, { purge }) {
 /** Steps that delete the `kovo` command (`~/.kovo/bin/kovo` and the CLI it runs). */
 const CLI_REMOVAL_STEPS = new Set(['remove_kovo_home', 'remove_bin', 'remove_cli'])
 
-/** True when a step deleted (or found already gone) the `kovo` command. @param {StepRecord[]} steps */
-function cliRemoved(steps) {
-  return steps.some(s => CLI_REMOVAL_STEPS.has(s.step) && s.result.kind !== 'failed')
+/**
+ * True when a step deleted (or found already gone) the `kovo` command, or may have before it failed. On Windows a failed step
+ * deleted nothing: it could not schedule the removal.
+ * @param {StepRecord[]} steps @param {NodeJS.Platform} platform
+ */
+function cliRemoved(steps, platform) {
+  return steps.some(s => CLI_REMOVAL_STEPS.has(s.step) && (s.result.kind !== 'failed' || platform !== 'win32'))
 }
 
 /** @param {() => Promise<StepResult>} fn @returns {Promise<StepResult>} */
@@ -233,6 +248,22 @@ export async function defaultRemoveTree(path) {
   if (!existsSync(path)) return { kind: 'skipped', reason: `${path} does not exist` }
   rmSync(path, { recursive: true, force: true, maxRetries: 3 })
   return { kind: 'done', detail: `removed ${path}` }
+}
+
+/**
+ * Delete everything in `home` except {@link REMOVED_LAST}. An app checkout can hold files a container wrote as root, which
+ * the user cannot delete: that has to fail while the `kovo` command still works.
+ * @param {string} home @param {NodeJS.Platform} platform @returns {StepResult}
+ */
+function removeData(home, platform) {
+  if (!existsSync(home)) return { kind: 'skipped', reason: `${home} does not exist` }
+  if (platform === 'win32') return { kind: 'skipped', reason: 'Windows deletes the whole folder when Kovo exits.' }
+  if (lstatSync(home).isSymbolicLink()) return { kind: 'skipped', reason: `${home} is a link; only the link is removed` }
+  const entries = readdirSync(home).filter(name => !REMOVED_LAST.includes(name))
+  for (const name of entries) rmSync(join(home, name), { recursive: true, force: true, maxRetries: 3 })
+  return entries.length
+    ? { kind: 'done', detail: `removed ${entries.join(', ')} from ${home}` }
+    : { kind: 'skipped', reason: 'no data files' }
 }
 
 async function removeWindowsUserPath(ctx, binDir) {
@@ -367,7 +398,8 @@ export async function uninstallLocal(ctx, home, purge) {
   }
   const config = resolveStackConfig(ctx, home)
   const runtimeDir = join(ctx.homedir, '.kovo', 'runtime')
-  const preserveRuntime = !purge && hasOwnedRuntime(ctx)
+  const ownedRuntime = hasOwnedRuntime(ctx)
+  const preserveRuntime = !purge && ownedRuntime
   /** @type {import('./runtime/linux.mjs').KeptPackage[]} */
   let keptPackages = []
   /** @type {import('./runtime/linux.mjs').KvmGroupChange} */
@@ -421,7 +453,7 @@ export async function uninstallLocal(ctx, home, purge) {
             return { kind: 'failed', detail: `Could not check whether ${image} exists.` }
           if (!found.stdout.trim()) continue
           const result = await runStackDocker(ctx, config, ['image', 'rm', image])
-          if (result.code !== 0) return { kind: 'failed', detail: `Could not remove ${image}.` }
+          if (result.code !== 0) return { kind: 'failed', detail: redactText(`Could not remove ${image}: ${result.stderr.trim()}`) }
         }
         return { kind: 'done', detail: 'Removed the Kovo images.' }
       },
@@ -438,8 +470,12 @@ export async function uninstallLocal(ctx, home, purge) {
                 reason: 'The managed sandbox contains Kovo data. Use --purge to remove it.',
               }
             }
-            const result = await runtimeFor(ctx, false).cleanup({ purge })
+            // Deleting much data takes minutes; stdout is for the one JSON answer.
+            const onRuntimeNotice = event => event.kind === 'progress' && ctx.err(`[kovo] ${event.label}`)
+            const result = await runtimeFor({ ...ctx, onRuntimeNotice }, false).cleanup({ purge })
             if (result.kind === 'blocked') return { kind: 'failed', detail: redactText(result.reason) }
+            // The stack, its labs and its images went with Kovo's own engine: a retry must not look for an engine to stop them.
+            if (ownedRuntime) rmSync(stackPaths(home).compose, { force: true })
             const removed = result.removed.join(', ')
             if ('rootFollowUp' in result) keptPackages = result.rootFollowUp.packages
             if ('kvmGroup' in result) kvmGroup = result.kvmGroup
@@ -458,6 +494,7 @@ export async function uninstallLocal(ctx, home, purge) {
         },
       ],
       removeWindowsUserPath: path => removeWindowsUserPath(ctx, path),
+      removeData: async () => removeData(home, ctx.platform),
       removeTree: path =>
         removeTree(ctx, preserveRuntime && path === runtimeDir ? join(path, 'node') : path),
     },
