@@ -25,8 +25,9 @@
  *     or a `user.fetch()` response; its request's round exchange (registered in a `WeakMap` when the response was
  *     handed to the script), collapsed
  *     to its redirect-chain head, must be a hop of this phase and every state-changing request of the phase must BE
- *     that exchange. It resolves the resolver's read ambiguity (a noisy SPA), never a write or jar one. In THE unnamed
- *     control alone it also names the write that later reads followed ({@link ControlPhaseKind}).
+ *     that exchange. It resolves the resolver's read ambiguity (a noisy SPA), never a write or jar one.
+ *   - THE unnamed control alone may read after its one write: it is that write, whatever it returned
+ *     ({@link writeBeforeReadbacks}); the reads stay in the round ledger, in host order, and fill no slot.
  *
  * A page hop with no lossless ledger row (raw-bytes body, repeated query key, no broker answer) fails its phase closed
  * (an unrecorded write may have reached the wire).
@@ -85,6 +86,7 @@ import {
   ONE_WRITE_PER_PHASE,
   resolveCausalSlot,
   type CausalSlotRefusal,
+  type CausalSlotResolution,
 } from './prove-causal-slot-resolver.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
@@ -323,13 +325,13 @@ export const NO_BROWSER_RECEIPT: BrowserArmReceipt = Object.freeze({ kind: 'none
 const NO_BROWSER_ARM: BrowserArmReceiptOf = () => NO_BROWSER_RECEIPT
 
 /**
- * Which control a phase is. `unnamed_control` is THE benign twin: returning its write names it even when reads followed.
+ * Which control a phase is. `unnamed_control` is THE benign twin: its one write names it even when reads followed.
  * A `named_slot` (`commit`, `revoke`, ...) is a causal anchor, so a request after its write (a `GET` can mutate too)
  * still fails closed, exactly as in a probe or a readback.
  */
 export type ControlPhaseKind = 'unnamed_control' | 'named_slot'
 
-/** What one attributed phase is; only an `unnamed_control` tolerates requests after its returned write. */
+/** What one attributed phase is; only an `unnamed_control` tolerates reads after its write. */
 type AttributedPhaseKind = ControlPhaseKind | 'probe' | 'readback'
 
 /** The kind of a differential's own phase: its `control` arm is always the unnamed one. */
@@ -345,6 +347,21 @@ function phaseKindOf(label: AttributedPhase): Exclude<AttributedPhaseKind, 'name
     default:
       return assertNever(label, 'AttributedPhase')
   }
+}
+
+/**
+ * The write of an unnamed control that sent it first and then only read (`null`: any other phase or shape). The resolver's
+ * `trailing_after_write` already proves one jar, one write and nothing but replay-safe reads after it.
+ */
+function writeBeforeReadbacks(
+  kind: AttributedPhaseKind,
+  units: readonly RecordedProveExchange[],
+  resolved: CausalSlotResolution<RecordedProveExchange>,
+): RecordedProveExchange | null {
+  if (kind !== 'unnamed_control' || resolved.kind !== 'refused') return null
+  if (resolved.refusal.kind !== 'trailing_after_write') return null
+  const first = units[0]
+  return first !== undefined && !isReplaySafeReadMethod(first.method) ? first : null
 }
 
 /** The one exchange a phase is attributed to (module doc); every refusal fails closed before any bind. */
@@ -375,6 +392,7 @@ function attributedExchange(
   }
   const units = run.recorded.filter(e => headOf(e) === e)
   const resolved = resolveCausalSlot(units)
+  const readBackWrite = writeBeforeReadbacks(kind, units, resolved)
   // The script returns the realm copy of the host response record; its host source is the registered key.
   const value = hostRecordOfRealmCopy(run.value) ?? run.value
   if (typeof value === 'object' && value !== null && DIFF_RETURNED_RESPONSES.has(value)) {
@@ -385,6 +403,7 @@ function attributedExchange(
         `${label} returned a response this phase has no ledger row for: return a response of a request the ` +
           `phase sent (a passive static resource is never an operation)${PAGE_IN_PHASE}`,
       )
+    if (readBackWrite !== null) return readBackWrite
     const head = headOf(hit)
     const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
     if (writes.some(w => w !== head))
@@ -407,6 +426,7 @@ function attributedExchange(
   }
   if (resolved.kind === 'resolved') return resolved.exchange
   if (receipt.kind === 'visit') return receipt.exchange
+  if (readBackWrite !== null) return readBackWrite
   throw misuse(
     `${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`,
   )
