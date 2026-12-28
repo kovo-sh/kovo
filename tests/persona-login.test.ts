@@ -161,7 +161,8 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
       if (url.pathname === '/cross') {
         return { status: 302, headers: { location: secondaryOrigin + '/dest' } }
       }
-      if (!authorization) return { status: 401, headers: { 'content-type': 'application/json' }, body: '{"error":"anon"}' }
+      // Only the tokens this app issued: a made-up one is refused like none at all.
+      if (![jwt1, jwt2].some(jwt => authorization === `Bearer ${jwt}`)) return { status: 401, headers: { 'content-type': 'application/json' }, body: '{"error":"anon"}' }
       return {
         status: 200,
         headers: {

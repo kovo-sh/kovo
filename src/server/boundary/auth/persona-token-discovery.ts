@@ -5,12 +5,12 @@
  * order between two fresh decoy bearers of that candidate's own shape that the target must refuse, or answer like the
  * baseline request ({@link ReplayControlMatch}).
  */
-import { randomBytes, randomInt } from 'node:crypto'
 import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isJwtShaped } from './auth-credential-codec.ts'
 import { bearerCredentialValue, cookieCredentialValue, isTokenLike } from './credential-values.ts'
+import { madeUpLike } from './made-up-credential.ts'
 import { classifyStorageToken, KIND_RANK } from './session-wire-truth.ts'
 import type { StorageTokenKind } from './session-wire-truth.ts'
 import { stableAuthDocument } from './stable-auth-document.ts'
@@ -138,7 +138,7 @@ function withinReplayBudget(candidates: readonly LoginTokenCandidate[]): LoginTo
 /**
  * Every candidate, a lone one included, must pass replay: shape alone never decides, so a lone trace id or UUID-like
  * string a login body echoes fails closed. Each candidate is replayed as a bearer between two fresh decoy bearers of
- * its own shape (`decoyLike`); it is confirmed only when it answers non-error and differently from the baseline, and both
+ * its own shape (`madeUpLike`); it is confirmed only when it answers non-error and differently from the baseline, and both
  * decoys were answered alike: refused, or (never over a refused baseline) like the baseline. The first pass is cookie-less
  * (baseline: the anonymous request). When it confirms nothing and the login also minted a cookie session, a second
  * pass sends that session on the baseline, both decoys, and the candidate, so a target that needs the cookie and the
@@ -236,7 +236,7 @@ async function replaySandwich(
   const baseline = await probe(null, withCookieSession, 'token_baseline')
   if (!baseline) return { kind: 'unstable', reason: `${label} replay baseline unavailable` }
   for (const candidate of replayable) {
-    const before = await probe(decoyLike(candidate), withCookieSession, 'forged_token')
+    const before = await probe(madeUpLike(candidate.value), withCookieSession, 'forged_token')
     // RFC 6585 §5: the target refuses any bearer of this length, so this value cannot be its bearer.
     if (before?.status === 431) continue
     const control = replayControl(before, baseline)
@@ -252,7 +252,7 @@ async function replaySandwich(
     if (control.kind === 'unstable') return unstable(control.reason)
     // Optional auth: a public answer the baseline also got proves nothing, whatever the target does with a forged bearer.
     if (res.status === baseline.status && sameDocument(res, baseline)) continue
-    const after = await probe(decoyLike(candidate), withCookieSession, 'forged_token')
+    const after = await probe(madeUpLike(candidate.value), withCookieSession, 'forged_token')
     if (!sameControl(control, replayControl(after, baseline))) {
       return {
         kind: 'unstable',
@@ -270,36 +270,3 @@ async function replaySandwich(
 /** The same body once per-response nonces, anti-forgery tokens and opaque ids are left out. */
 export const sameDocument = (a: { readonly body: string }, b: { readonly body: string }): boolean =>
   stableAuthDocument(a.body, 'diff') === stableAuthDocument(b.body, 'diff')
-
-const randomDigits = (length: number): string =>
-  Array.from({ length }, () => String(randomInt(10))).join('')
-
-function randomBase64Url(length: number): string {
-  return randomBytes(Math.ceil(length * 0.75) + 3)
-    .toString('base64url')
-    .slice(0, length)
-}
-
-/**
- * Fresh negative-control bearer of the candidate's own shape: a JWT decoy keeps the (public) header and is
- * itself `isJwtShaped` with random claims and signature, so a server that answers any well-formed JWT cannot
- * confirm a candidate; an opaque decoy is random base64url of the same length, each `|` segment on its own (an all-digit
- * one stays digits: a server that looks the `id` of `id|secret` up must reach its credential check, not a format error).
- */
-function decoyLike(candidate: LoginTokenCandidate): string {
-  if (candidate.shape === 'opaque')
-    return candidate.value
-      .split('|')
-      .map(part => (/^[0-9]+$/.test(part) ? randomDigits : randomBase64Url)(part.length))
-      .join('|')
-  const [header = '', payload = '', signature = ''] = candidate.value.split('.')
-  const fillerChars = Math.max(16, Math.floor((payload.length * 3) / 4) - 10)
-  const claims = Buffer.from(
-    JSON.stringify({
-      jti: randomBytes(Math.ceil(fillerChars / 2))
-        .toString('hex')
-        .slice(0, fillerChars),
-    }),
-  ).toString('base64url')
-  return `${header}.${claims}.${randomBase64Url(Math.max(16, signature.length))}`
-}

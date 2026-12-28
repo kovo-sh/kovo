@@ -21,6 +21,17 @@ export function namedCheckRequest(input: {
     : { method: 'GET', path: normalizeVerifyPath(input.path) }
 }
 
+/** Where a redirect of `origin` leads on `origin` itself; null when it leaves it. */
+export function resolveSameOriginRedirectPath(origin: string, location: string): string | null {
+  try {
+    const resolved = new URL(location, origin)
+    if (resolved.origin !== origin) return null
+    return `${resolved.pathname}${resolved.search}`
+  } catch {
+    return null
+  }
+}
+
 /** The broker's method, path, headers and body of a check on `app`; a `POST` carries what a page's own `fetch` would. */
 export function checkWire(
   request: PersonaCheckRequest,

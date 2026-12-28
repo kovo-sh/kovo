@@ -5,6 +5,7 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   isPrintablePath,
+  loginTargetsOf,
   type PersonaSignInCheck,
   type PersonaVerifyRequest,
 } from '../../../domain.ts'
@@ -32,6 +33,26 @@ export function storedCheckRequestOf(
   if (row?.verifyRequest) return row.verifyRequest
   const path = row?.loginConfig?.verifyPath || row?.verifyPath
   return path ? { method: 'GET', path } : undefined
+}
+
+/**
+ * The sign-in page this persona's dead session redirects to: its own recorded `loginUrl`, else the one login URL the
+ * project's personas record on `origin` (a cookie, token or JSON-login persona records no page of its own). Several distinct
+ * recorded URLs on that origin leave it unknown (never a guess).
+ */
+export function recordedLoginUrl(
+  storage: Store,
+  projectId: string,
+  own: string | undefined,
+  origin: string,
+): string | undefined {
+  if (own) return own
+  const recorded = new Set<string>()
+  for (const sibling of storage.session.listProjectPersonas(projectId)) {
+    const url = loginTargetsOf(sibling.loginConfig).loginUrl
+    if (url && URL.canParse(url) && new URL(url).origin === origin) recorded.add(url)
+  }
+  return recorded.size === 1 ? [...recorded][0] : undefined
 }
 
 /**
