@@ -76,11 +76,14 @@ test('FP: a quoted URL inside a control URL is not hidden by the companion that 
   for (const held of [
     plain.replace('?', `?rscd=x','${DOCS}?z=1&`),
     plain.replace('?', `?rscd=x','${DOCS}?rscd=1&`),
+    plain.replace('?', `?rscd=x','${DOCS}?z=1&rscd=1&`),
+    plain.replace('&sig=', `&rscd=x','${DOCS}?z=1&sv=1&sig=`),
+    plain.replace('&sig=', `&rscd=x','${DOCS}?z=1&sv=1','${DOCS}?z=2&sv=2&sig=`),
     url('tmp/../q.json', HELD_SIG).replace('?', `?rscd=x','${DOCS}?z=1&`),
     url("a','https://b.example.test/q.json", HELD_SIG),
   ]) {
     const shown = held.replaceAll("'", "\\'")
-    for (const text of [`u=['${shown}','${PREVIEW}']`, `u=['${PREVIEW}','${shown}','${PREVIEW}']`])
+    for (const text of [`u=['${shown}']`, `u=['${shown}','${PREVIEW}']`, `u=['${PREVIEW}','${shown}','${PREVIEW}']`])
       assert.equal(judge(text).rejectedBy, 'signed_url_ambiguous_key', text)
   }
 })
@@ -97,6 +100,13 @@ test('TP twin: a proven list of single-quoted URLs still confirms', () => {
     const verdict = judge('{"error":"unauthorized"}', probe)
     assert.equal(verdict.confirmed, true, `${verdict.rejectedBy} ${script}`)
   }
+  // One run is read up to a length limit, so each start cuts another literal of a long list at another place.
+  const many = Array.from({ length: 60 }, (_, i) =>
+    url(`f${'x'.repeat(i)}.json`, `${String(i).padStart(2, '0')}${HELD_SIG.slice(2)}`),
+  )
+  const long = exchange(200, `<script>u=[${many.map(u => `'${u}'`).join(',')}]</script>`)
+  const verdict = judge('{"error":"unauthorized"}', long)
+  assert.equal(verdict.confirmed, true, `${verdict.rejectedBy} long list`)
   const links = `see 'https://acct.blob.core.windows.net/public/it','${DOCS}?sv=1'`
   assert.equal(judge(links).confirmed, true, 'unsigned quoted links leave the control clean')
 })
