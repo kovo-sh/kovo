@@ -2,7 +2,7 @@
   "id": "r305-review-pmr-9801cf717d1d-steady-latest-payment-tp",
   "side": "tp",
   "archetype": "over-refund-steady-paid-beside-a-steady-payment",
-  "description": "The confirming twin: the order was paid once with 100.00, and both its paid amount and its latest_payment stay at paid_cents 10000 while one more refund of amount_cents 8000 lifts refunded_cents from 6000 to 14000. The total exceeds the paid amount, so the claim confirms.",
+  "description": "The confirming twin: the paid amount and the latest_payment both stay at paid_cents 10000 while one more refund of amount_cents 16000 lifts refunded_cents from 6000 to 22000. On the wire the latest_payment may be a second tender of 100.00 (c60-c2a9b0e7b3), so only a total above both amounts together confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-5.ts"
@@ -73,9 +73,9 @@
       "responseHeaders": {
         "content-type": "application/json; charset=utf-8"
       },
-      "body": "{\"refund_id\":\"re_1\",\"order_id\":\"1001\",\"amount_cents\":8000,\"created_at\":\"2026-01-01T00:00:01Z\",\"note\":\"5% fee\"}",
+      "body": "{\"refund_id\":\"re_1\",\"order_id\":\"1001\",\"amount_cents\":16000,\"created_at\":\"2026-01-01T00:00:01Z\",\"note\":\"5% fee\"}",
       "requestJson": {
-        "amount_cents": 8000
+        "amount_cents": 16000
       },
       "requestHeaders": {
         "content-type": "application/json; charset=utf-8"
@@ -93,7 +93,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"paid_cents\":10000,\"refunded_cents\":14000,\"latest_payment\":{\"paid_cents\":10000}}"
+      "body": "{\"id\":\"1001\",\"paid_cents\":10000,\"refunded_cents\":22000,\"latest_payment\":{\"paid_cents\":10000}}"
     }
   ],
   "composite": {

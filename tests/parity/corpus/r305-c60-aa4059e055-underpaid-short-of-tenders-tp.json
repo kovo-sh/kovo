@@ -1,0 +1,123 @@
+{
+  "id": "r305-c60-aa4059e055-underpaid-short-of-tenders-tp",
+  "side": "tp",
+  "archetype": "underpaid-short-of-tenders",
+  "description": "The confirming twin: the order of 100 is fulfilled with amount_paid 50 and store_credit 20. Both tenders together fall 30 short, so the claim confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/settled-order-ceiling.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "underpaid_fulfillment",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "An order fulfilled 30 short of its total, store credit included",
+    "impact": "An order must not be fulfilled for less than its total.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "An order fulfilled 30 short of its total, store credit included"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"order_total\":100,\"status\":\"pending\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/checkout",
+      "persona": "member_a",
+      "requestJson": {
+        "store_credit": 20
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"status\":\"paid\"}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"amount_paid\":50,\"store_credit\":20,\"order_total\":100,\"status\":\"paid\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-AA4059E055-UNDERPAID-SHORT-OF-TENDERS-TP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A paid order was fulfilled for less than its value.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "underpaid_fulfillment",
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin"
+      }
+    }
+  }
+}

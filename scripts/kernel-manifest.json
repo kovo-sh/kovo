@@ -425,6 +425,7 @@
     "src/server/kernel/support/secondary-fk-leaf.ts",
     "src/server/kernel/support/session-boundary.ts",
     "src/server/kernel/support/session-custody.ts",
+    "src/server/kernel/support/settled-order-ceiling.ts",
     "src/server/kernel/support/share-grant-visibility.ts",
     "src/server/kernel/support/shared-authz-bedrock.ts",
     "src/server/kernel/support/signed-url-exchange.ts",
@@ -6380,6 +6381,14 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/settled-order-ceiling.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/share-grant-visibility.ts",

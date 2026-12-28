@@ -15,6 +15,7 @@
  */
 import { decodeComponentOrNull } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { isIdSpelling } from './settled-order-ceiling.ts'
 
 /** One 2xx refund response; `amount` is `undefined` when it binds no refund to the readback order. */
 export interface RefundResponse {
@@ -47,15 +48,8 @@ const idToken = (v: unknown): string | undefined =>
       : undefined
 
 /** A key that holds an id: `id`, `refund_id`, or any `*_id` / `*Id` / `*ID` (`paid` and `PAID` are none). */
-const isIdKey = (k: string, keys: RefundKeys): boolean => {
-  const low = k.toLowerCase()
-  return (
-    keys.refundId.includes(low) ||
-    low.endsWith('_id') ||
-    k.endsWith('Id') ||
-    (k.endsWith('ID') && k !== k.toUpperCase())
-  )
-}
+const isIdKey = (k: string, keys: RefundKeys): boolean =>
+  keys.refundId.includes(k.toLowerCase()) || isIdSpelling(k)
 
 /** Every string, and every numeric id, the baseline read already showed; `null` for a partial or non-object read. */
 function baselineTokens(baseline: unknown, keys: RefundKeys): ReadonlySet<string> | null {
@@ -88,8 +82,8 @@ const WORD = /[\p{L}\p{N}]/u
 // @syntactic-regex: lexer RFC 8259 §6 digits — an id that is only a number
 const DIGITS = /^\d+$/
 const CLOCK_OR_DECIMAL =
-  // @syntactic-regex: rfc RFC 3339 §5.6 full-date, partial-time and offset, or an RFC 8259 §6 decimal fraction
-  /(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?|\d+\.\d+)(?!\d)/g
+  // @syntactic-regex: rfc RFC 3339 §5.6 full-date, partial-time with its offset, or an RFC 8259 §6 decimal fraction
+  /(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?|(\d+)\.\d+)(?!\d)/g
 // @syntactic-regex: rfc RFC 3986 §2.1 a run of percent-encoded octets
 const PERCENT_RUN = /(?:%[0-9a-f]{2})+/g
 
@@ -106,10 +100,14 @@ function readingsOf(text: string): readonly string[] {
 
 /**
  * `text` holds `id` as a whole word: the value itself, a path segment, a word of a sentence, a part of a joined
- * reference (`refund_41`, `1001-41`, `41,42`). A digit id inside a date, a time or a decimal is no such word.
+ * reference (`refund_41`, `1001-41`, `41,42`). A digit id inside a date, a full time or a decimal is no such word.
+ * c60-826f02286e: `10:41` is no full time, and `1001.41` is no decimal where the baseline showed `1001` (`known`).
  */
-function namesId(text: string, id: string): boolean {
-  const hay = DIGITS.test(id) ? text.replace(CLOCK_OR_DECIMAL, ' ') : text
+function namesId(text: string, id: string, known: ReadonlySet<string>): boolean {
+  // Stated limit: `<unknownInt>.<2digitId>` still reads as a decimal, since on the wire it is the same as a price.
+  const blank = (shown: string, whole?: string): string =>
+    whole !== undefined && known.has(whole) ? shown : ' '
+  const hay = DIGITS.test(id) ? text.replace(CLOCK_OR_DECIMAL, blank) : text
   for (let at = hay.indexOf(id); at >= 0; at = hay.indexOf(id, at + 1))
     if (!WORD.test(hay[at - 1] ?? '') && !WORD.test(hay[at + id.length] ?? '')) return true
   return false
@@ -210,7 +208,7 @@ function distinctlyMinted(
   const minted = counted.flatMap(r => mintedIds(r, known, keys) ?? [])
   if (minted.length !== counted.length) return false
   const shownElsewhere = minted.some(m =>
-    minted.some(o => o !== m && [...m.own].some(id => [...o.shown].some(t => namesId(t, id)))),
+    minted.some(o => o !== m && [...m.own].some(id => [...o.shown].some(t => namesId(t, id, known)))),
   )
   if (shownElsewhere) return false
   if (minted.every(m => m.explicit)) return true
