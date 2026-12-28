@@ -82,7 +82,7 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm }: Scr
   const ended = reachSignInForm(newTab(), {
     ...{ loginUrl: `${APP}/`, timeoutMs: limitMs, blocks: createSignInBlockRecorder() },
     signIn: {
-      ...{ idpOrigins: [], assetOrigins: [], publicHeaders: [] },
+      ...{ idpOrigins: [], assetOrigins: [], listedOrigins: [], publicHeaders: [] },
       ...{ emailCode: { kind: 'none' }, vendorRoutes: { kind: 'none' } },
     },
     assertLive: () => undefined,

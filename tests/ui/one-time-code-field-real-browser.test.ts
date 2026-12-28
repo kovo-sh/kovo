@@ -99,6 +99,7 @@ async function signIn(t: TestContext, landing: string, emailCode: PersonaSignIn[
       signIn: {
         idpOrigins: [],
         assetOrigins: [],
+        listedOrigins: [],
         emailCode,
         vendorRoutes: { kind: 'none' },
         publicHeaders: [],

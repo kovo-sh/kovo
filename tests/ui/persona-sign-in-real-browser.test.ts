@@ -134,6 +134,7 @@ class LabManager extends PersonaAuthManager {
 const SIGN_IN: PersonaSignIn = {
   idpOrigins: [],
   assetOrigins: [],
+  listedOrigins: [],
   emailCode: { kind: 'vendor_test_code', code: CODE },
   vendorRoutes: { kind: 'none' },
   publicHeaders: [],

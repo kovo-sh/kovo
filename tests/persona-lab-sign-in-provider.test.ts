@@ -286,6 +286,7 @@ test('kovo persona add --create-in-clerk against the real server: provider regis
     {
       idpOrigins: [FAPI_ORIGIN, 'https://happy-lab-12.accounts.dev'],
       assetOrigins: [`https://${CLERK_ASSETS}`],
+      listedOrigins: [],
       emailCode: { kind: 'vendor_test_code', code: '424242' },
       vendorRoutes: { kind: 'none' },
       publicHeaders: [],

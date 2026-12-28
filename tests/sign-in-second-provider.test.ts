@@ -187,7 +187,7 @@ describe('a page that posts for its settings before it shows two providers, in C
 
 const APP = 'http://app-a-web:3000'
 const ONLY_GOOGLE: PersonaSignIn = {
-  ...{ idpOrigins: [GOOGLE], assetOrigins: [], publicHeaders: [] },
+  ...{ idpOrigins: [GOOGLE], assetOrigins: [], listedOrigins: [], publicHeaders: [] },
   ...{ emailCode: { kind: 'none' }, vendorRoutes: { kind: 'none' } },
 }
 /** What a scripted button does: go to a provider, sign a guest in, or open another page that also renews a cookie. */
@@ -326,7 +326,7 @@ describe('the search for the second provider', () => {
 test('a refused request is needed when the page showed no control, not when it showed one', async () => {
   const refused = (resourceType: string): SignInBlockedRequest => ({
     ...{ resourceType, url: `${APP}/api/auth.config`, code: 'scope_denied', reason: 'why' },
-    ...{ needed: false, refusedBy: 'kovo' },
+    ...{ needed: false, refusedBy: 'kovo', overHttps: false },
   })
   const selectors = {
     ...{ identifier: '#user', password: '#pass', oneTimeCode: '#code', ssoLink: '#sso' },

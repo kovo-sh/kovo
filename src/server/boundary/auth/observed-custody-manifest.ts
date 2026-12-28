@@ -514,6 +514,14 @@ function isResponseShape(value: unknown): value is PlaywrightResponseShape {
 /** Resolution of a read still open when `settle()`'s deadline fires. */
 const SETTLE_CUTOFF: unique symbol = Symbol('custody-settle-cutoff')
 
+/** What a capture recorded, in the order the answers began. */
+export interface SettledExchanges {
+  readonly exchanges: CapturedExchange[]
+  readonly truncated: boolean
+  /** The answers that began after the last typed value (all of them when none was); not `whole` when one was not recorded. */
+  readonly sinceTyped: { readonly exchanges: readonly CapturedExchange[]; readonly whole: boolean }
+}
+
 /**
  * Per-capture exchange recorder for Playwright `page.on('response')`. Order is fixed at the synchronous
  * `response` event; header/body reads resolve in `settle()`. Bounded by `CREDENTIAL_PROVENANCE_BUDGET`: reads
@@ -530,11 +538,16 @@ export function createCustodyExchangeRecorder(): {
     request: { readonly method: string; readonly url: string },
     headers: LosslessHeaderList,
   ) => void
-  settle: () => Promise<{ exchanges: CapturedExchange[]; truncated: boolean }>
+  /** What is answered from here on may be the answer to a value just typed. */
+  onTyped: () => void
+  settle: () => Promise<SettledExchanges>
 } {
   const pending: Array<Promise<CapturedExchange | null>> = []
   const refusedLines = new Set<string>()
   let truncated = false
+  let typedAt = 0
+  /** The recorder was full before an answer that came after the last typed value. */
+  let missedSinceTyped = false
   let cutOff: () => void = () => {}
   const cutoff = new Promise<typeof SETTLE_CUTOFF>(resolve => {
     cutOff = () => resolve(SETTLE_CUTOFF)
@@ -582,9 +595,14 @@ export function createCustodyExchangeRecorder(): {
   const hasRoom = (): boolean => {
     if (pending.length < CREDENTIAL_PROVENANCE_BUDGET.maxExchanges) return true
     truncated = true
+    missedSinceTyped = true
     return false
   }
   return {
+    onTyped() {
+      typedAt = pending.length
+      missedSinceTyped = false
+    },
     onRefused({ method, url }, headers) {
       const origin = URL.parse(url)?.origin ?? url
       const news = headers
@@ -613,10 +631,14 @@ export function createCustodyExchangeRecorder(): {
     async settle() {
       const deadline = setTimeout(cutOff, CREDENTIAL_PROVENANCE_BUDGET.settleDeadlineMs)
       try {
-        const exchanges = (await Promise.all(pending)).filter(
-          (entry): entry is CapturedExchange => entry !== null,
-        )
-        return { exchanges, truncated }
+        const settled = await Promise.all(pending)
+        const read = (entries: readonly (CapturedExchange | null)[]) =>
+          entries.filter((entry): entry is CapturedExchange => entry !== null)
+        const last = settled.slice(typedAt)
+        return {
+          ...{ exchanges: read(settled), truncated },
+          sinceTyped: { exchanges: read(last), whole: !missedSinceTyped && !last.includes(null) },
+        }
       } finally {
         clearTimeout(deadline)
       }

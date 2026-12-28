@@ -196,6 +196,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-26 [ref:external-services] Never copy a certificate into the repo. «do not copy any certificate into the repo»
 - EX-27 [ref:external-services] Build-time vendor calls and what to do. «Build-time vendor calls» «Pass such a build option through a build arg»
 - EX-28 [ref:external-services] Real hosts in test mode go in `externalServices`. «`mode` must be `"test"`» «`data.externalServices`»
+- EX-53 [ref:lab-file] The sign-in browser loads page scripts, styles and fonts from the listed hosts alone. «`externalServices` in `.kovo/lab.json` also decides what Kovo's own sign-in browser may load» «loads nothing that a script asks for»
 - EX-29 [ref:external-services] Build-only hosts go in `buildHosts`. «`{ "buildHosts": ["downloads.example.com"] }`»
 - EX-30 [ref:external-services] The egress gate. «service, the only way out and the lab's name server» «forwards HTTPS by its TLS name and plain HTTP by its Host header»
 - EX-31 [ref:external-services] Refused hosts are reported. «`data.blockedHosts`» «`data.blockedSummary`»

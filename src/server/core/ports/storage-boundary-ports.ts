@@ -126,6 +126,9 @@ export interface BoundaryRowsPort {
   projectLabVendorRoutes(projectId: string): LabVendorRoutes
   /** Replace the project's faked vendor routes (the caller admitted them). */
   setProjectLabVendorRoutes(projectId: string, routes: LabVendorRoutes): void
+  /** The outside hosts the project's lab file lists, as its last `kovo lab boot` registered them. */
+  projectLabListedHosts(projectId: string): string[]
+  setProjectLabListedHosts(projectId: string, hosts: readonly string[]): void
   /** The API gateway `kovo lab boot` registered for the project (`domain/lab-gateway.ts`). */
   projectLabGateway(projectId: string): LabGateway
   /** Replace the project's API gateway (the caller admitted it). */

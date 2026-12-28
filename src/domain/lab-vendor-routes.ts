@@ -101,7 +101,7 @@ const vendorHost = z.object({
 
 const PEM_CERT = '-----BEGIN CERTIFICATE-----'
 
-/** `registerLabVendorRoutes` (called by `kovo lab boot`): replace the project's routes. */
+/** `registerLabVendorRoutes` (called by `kovo lab boot`): replace the project's routes and its listed hosts. */
 export const registerLabVendorRoutesSchema = z.object({
   requestId: id,
   projectId: id,
@@ -124,4 +124,15 @@ export const registerLabVendorRoutesSchema = z.object({
         { message: 'A faked vendor host needs the lab CA certificate.' },
       ),
   ]),
+  /**
+   * The outside hosts the lab file lists (`externalServices`), which the lab's containers reach for real. The sign-in browser
+   * loads page parts from them (`sign-in-listed-hosts.ts`). An older CLI sends none.
+   */
+  listedHosts: z
+    .array(
+      z.string().refine(host => URL.parse(`https://${host}`)?.hostname === host, {
+        message: 'A listed host is not a bare lowercase host name.',
+      }),
+    )
+    .default([]),
 })

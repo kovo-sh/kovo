@@ -98,6 +98,7 @@ function boot(
   f: ReturnType<typeof fixture>,
   engine: unknown,
   git: (args: string[]) => Promise<Res> = noGit,
+  onRpc: (name: string, data: any) => void = () => undefined,
 ) {
   return lab.labBoot(
     {
@@ -113,14 +114,16 @@ function boot(
       service: null,
       port: null,
       engine,
-      rpc: async (name: string) =>
-        name === 'createProject'
+      rpc: async (name: string, data: unknown) => {
+        onRpc(name, data)
+        return name === 'createProject'
           ? { id: PROJECT_ID }
           : name === 'registerLabVendorRoutes'
             ? { hosts: [] }
             : name === 'workspaceData'
               ? { projects: [] }
-              : assert.fail(name),
+              : assert.fail(name)
+      },
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},
@@ -413,13 +416,18 @@ test('lab boot refuses a permissive Emulate seed before building anything', asyn
   assert.ok(calls.every(c => !c.includes('build') && !c.includes('up')))
 })
 
-test('.kovo/lab.json external services reach the ready result; a non-test mode or a URL host is refused', async t => {
+test('.kovo/lab.json external services reach the ready result and the server; a non-test mode or a URL host is refused', async t => {
   const services = [{ name: 'Maps', host: 'Maps.Example.com', mode: 'test' }]
   const f = fixture(t, { '.kovo/lab.json': JSON.stringify({ externalServices: services }) })
-  const ready = await boot(f, fakeEngine(model(f.repo, f.project)).engine)
+  const listed: string[][] = []
+  const { engine } = fakeEngine(model(f.repo, f.project))
+  const ready = await boot(f, engine, noGit, (name, data) => {
+    if (name === 'registerLabVendorRoutes') listed.push(data.listedHosts)
+  })
   assert.deepEqual(ready.externalServices, [
     { name: 'Maps', host: 'maps.example.com', mode: 'test' },
   ])
+  assert.deepEqual(listed, [['maps.example.com']], 'its sign-in browser loads page parts there')
 
   for (const bad of [
     { ...services[0], mode: 'live' },

@@ -234,3 +234,19 @@ Every later build reaches only that list and the common package registries. To a
 first build failed before it finished, or the Dockerfile or its dependencies changed a lot. It opens one more build and
 adds the hosts that build used. Remove a host the build does not need (such as telemetry) from the list yourself. The
 running lab never learns: hosts the app calls go in `externalServices`.
+
+## Outside hosts the sign-in page needs
+
+`externalServices` in `.kovo/lab.json` also decides what Kovo's own sign-in browser may load. A page that takes a script
+from a public host (a script CDN, a vendor's SDK) shows its buttons, but they do nothing while Kovo blocks that script.
+`kovo persona test` then names the hosts first. List each one the sign-in needs, and leave out analytics and ads:
+
+```json
+{ "externalServices": [{ "name": "Script CDN", "host": "cdn.example.com", "mode": "test" }] }
+```
+
+Then run `kovo lab boot --json` and test the account again. From exactly the listed hosts, and only over https, the
+sign-in browser loads the scripts, styles and fonts that the page's own files name (its HTML, style sheets and module
+imports). It sends no cookie, credential or data there, opens no page there, and loads nothing that a script asks for: a
+script tag that another script adds stays blocked. When the sign-in needs such a script, serve it from the app in the
+lab, or add the account with `--storage-state <file>`.

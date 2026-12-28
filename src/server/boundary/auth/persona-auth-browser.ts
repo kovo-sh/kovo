@@ -49,6 +49,7 @@ import { SessionLivenessError } from './session-liveness.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
 import { attachSignInCdpGate } from './sign-in-cdp-gate.ts'
+import { ListedHostGate } from './sign-in-listed-hosts.ts'
 import { navigatedPage } from './sign-in-page-activity.ts'
 import {
   deliveredValues,
@@ -119,10 +120,10 @@ export interface FormLoginRouteGuard {
     readonly secrets: readonly string[]
   }
   readonly declaredHeaders: DeclaredSignInHeaders
-  /** Every refused write, a redirect that would have repeated one, and a redirect to an origin the account may not use. */
+  /** Outside hosts the lab lists (`sign-in-listed-hosts.ts`), which the policy admits as asset origins. */
+  readonly listedOrigins: ReadonlySet<string>
+  /** Whatever the CDP gate refused, and each refused write of this router. */
   readonly onRefusedWrite: (refusal: SignInGateRefusal) => void
-  /** A redirect to an address that gives the sign-in nothing, whatever origins its account has. */
-  readonly onDenied: SignInBlockRecorder['onDenied']
   /** A request the policy or the DNS pins stopped here, before the proxy could report it. */
   readonly onRefusedHop: SignInBlockRecorder['onRefusedHop']
 }
@@ -191,6 +192,11 @@ export async function installFormLoginRouteGuard(
     // redirect to an identity provider.
     const verdict = guard.policy.evaluateEgress({ origin, method, url })
     if (!verdict.allowed) return await refused('origin_limit', verdict.reason)
+    if (gate.kind === 'unavailable' && guard.listedOrigins.has(origin))
+      return await refused(
+        'kovo',
+        'this browser lets nobody judge what it loads from a host the lab lists',
+      )
     const redirectedToIdp = redirected && guard.policy.idpOrigins.has(origin)
     if (document && !guard.policy.isExactAllowlisted(origin) && !redirectedToIdp)
       return await refused('origin_limit', `"${origin}" is no origin the sign-in may navigate to`)
@@ -217,7 +223,8 @@ export async function installFormLoginRouteGuard(
       isVendor(hop.url) ? null : await refusesHop({ ...hop, redirected: true, askedByPage: false }),
     declaredHeaders: guard.declaredHeaders,
     observeRefusedWrite: guard.observer.observeRefusedWrite,
-    ...{ onRefusedWrite: guard.onRefusedWrite, onDenied: guard.onDenied },
+    onRefusedWrite: guard.onRefusedWrite,
+    listedHosts: new ListedHostGate(guard.listedOrigins, deps.timeoutMs),
   })
   let routedHops = 0
   /** A request Playwright routed here, as the CDP gate reads the ones that get past this router. */

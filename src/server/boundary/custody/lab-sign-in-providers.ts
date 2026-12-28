@@ -12,6 +12,8 @@
  *   documented development email code when it applies. A Clerk development instance has a second address, the hosted
  *   sign-in page an app may redirect to: it follows from the registered origin and from nothing else, under the same
  *   limits, and is never stored, so nobody can ask for it by name.
+ * - Listed hosts: the outside hosts the lab file names (`externalServices`), which every boot registers with the lab's
+ *   routes. They are asset origins too, under the narrower rule of `sign-in-listed-hosts.ts`.
  */
 import type {
   LabPublicHeader,
@@ -59,6 +61,8 @@ export interface PersonaSignIn {
   readonly idpOrigins: readonly string[]
   /** Those providers' declared asset origins (https): subresource loads only, never a credential origin. */
   readonly assetOrigins: readonly string[]
+  /** `https://<host>` of each outside host the lab file lists: page parts only, never a credential origin. */
+  readonly listedOrigins: readonly string[]
   readonly emailCode: SignInEmailCode
   /**
    * The project's faked vendor routes (`domain/lab-vendor-routes.ts`): pages the sign-in browser reaches through the
@@ -72,6 +76,7 @@ export interface PersonaSignIn {
 const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
   idpOrigins: Object.freeze([]),
   assetOrigins: Object.freeze([]),
+  listedOrigins: Object.freeze([]),
   emailCode: Object.freeze({ kind: 'none' }),
   vendorRoutes: Object.freeze({ kind: 'none' }),
   publicHeaders: Object.freeze([]),
@@ -252,6 +257,7 @@ export function personaSignIn(
   return {
     idpOrigins: providers.flatMap(providerSignInOrigins),
     assetOrigins: [...new Set(providers.flatMap(p => p.assetOrigins))],
+    listedOrigins: storage.boundaryRows.projectLabListedHosts(projectId).map(h => `https://${h}`),
     emailCode: isMailSignIn(config.signInVia)
       ? {
           ...{ kind: 'lab_mail', secret: config.signInVia === 'mail-link' ? 'link' : 'code' },

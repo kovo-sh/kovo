@@ -12,6 +12,9 @@ import { ownAnswerReason, type OwnAnswerReason } from '../egress/gateway-headers
 import type { CapturedExchange } from './credential-provenance.ts'
 import { bearerCredentialValue, cookieCredentialValue, isTokenLike } from './credential-values.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { SettledExchanges } from './observed-custody-manifest.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { carriesTypedSecret, readSignInRequest } from './sign-in-write-surface.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
@@ -78,30 +81,89 @@ export function unansweredSignInMessage(
 }
 
 /**
- * Whether the app or its identity provider answered a request that carried one of `secrets`, the password or code Kovo typed.
- * Only then can an account have been refused: a form that sent nothing, or an answer of Kovo's own proxy, refused nobody.
+ * What became of the password or code Kovo typed, as far as the wire shows it. Only `secret_answered` can be a refusal of the
+ * account that Kovo knows of, and only after `nothing_sent` is it known that nobody refused it.
  */
-export async function answeredTypedSecret(
-  exchanges: readonly CapturedExchange[],
-  account: string,
-  secrets: readonly string[],
-): Promise<boolean> {
-  for (const exchange of exchanges) {
-    const { status, requestBody, requestHeaders } = exchange
-    const url = URL.parse(exchange.url)
-    if (url === null || status === undefined) continue
-    if (ownAnswerReason(exchange.url, exchange.responseHeaders) !== null) continue
-    const headers = asRawCallerHeaders(requestHeaders)
-    const bytes = requestBody.kind === 'text' ? Buffer.from(requestBody.text) : null
+export type TypedSecretAnswer =
+  /** The app or its identity provider answered a request that carried the secret as Kovo typed it. */
+  | { readonly kind: 'secret_answered' }
+  /**
+   * One of them answered a request sent since then that may have carried it: a page may send only a digest of the password, or
+   * prove that it knows it (SRP), and not every body can be read. `request`: null when Kovo could not read which one.
+   */
+  | {
+      readonly kind: 'unseen'
+      readonly request: {
+        readonly responder: SignInResponder
+        readonly method: string
+        readonly url: string | null
+        readonly status: number
+      } | null
+    }
+  | { readonly kind: 'nothing_sent' }
+
+/** Whether an answered request sent something Kovo cannot rule out to be made of the secret. */
+function mayCarrySecret(exchange: CapturedExchange): boolean {
+  const { method, url, status, resourceType, requestBody, requestHeaders } = exchange
+  const carries =
+    requestBody.kind !== 'empty' ||
+    URL.parse(url)?.search !== '' ||
+    headerCI(requestHeaders, 'authorization') !== ''
+  if (!isReplaySafeReadMethod(method)) return carries
+  // A page reads a lot beside its sign-in: only a refused call or page may be one, never a missing file.
+  switch (resourceType) {
+    case undefined:
+    case 'document':
+    case 'xhr':
+    case 'fetch':
+      return carries && (status ?? 0) >= 400
+    default:
+      return false
+  }
+}
+
+/**
+ * What the app and its identity provider answered to the password or code in `secrets`: a form that sent nothing, or an answer
+ * of Kovo's own proxy, refused nobody. `sinceTyped`: the exchanges since the last value was typed.
+ */
+export async function typedSecretAnswer(input: {
+  readonly exchanges: readonly CapturedExchange[]
+  readonly sinceTyped: SettledExchanges['sinceTyped']
+  readonly account: string
+  readonly secrets: readonly string[]
+  readonly responderOf: (origin: string) => SignInResponder | null
+}): Promise<TypedSecretAnswer> {
+  const { exchanges, sinceTyped, account, secrets, responderOf } = input
+  const answered = ({ url, status, responseHeaders }: CapturedExchange): boolean =>
+    URL.canParse(url) && status !== undefined && ownAnswerReason(url, responseHeaders) === null
+  for (const exchange of exchanges.filter(answered)) {
+    const { requestBody } = exchange
     const request = await readSignInRequest({
-      ...{ id: exchange.url, method: exchange.method, url, headers },
+      ...{ id: exchange.url, method: exchange.method, url: new URL(exchange.url) },
+      headers: asRawCallerHeaders(exchange.requestHeaders),
       ...{ destination: 'exact', target: 'subresource' },
-      body: bytes === null ? { kind: 'none' } : { kind: 'bytes', bytes },
+      // A body that was not read says nothing here, and counts as one that may have carried it below.
+      body:
+        requestBody.kind === 'text'
+          ? { kind: 'bytes', bytes: Buffer.from(requestBody.text) }
+          : { kind: requestBody.kind === 'empty' ? 'none' : 'opaque_stream' },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
-    if (secrets.some(typed => carriesTypedSecret(request, { typed, account }))) return true
+    if (secrets.some(typed => carriesTypedSecret(request, { typed, account })))
+      return { kind: 'secret_answered' }
   }
-  return false
+  if (secrets.length === 0) return { kind: 'nothing_sent' }
+  const unseen = sinceTyped.exchanges
+    .filter(exchange => answered(exchange) && mayCarrySecret(exchange))
+    .flatMap(({ method, url, status = 0 }) => {
+      const responder = responderOf(new URL(url).origin)
+      return responder === null
+        ? []
+        : [{ responder, method, url: sanitizedOriginPath(url), status }]
+    })
+  const request = unseen.findLast(({ status }) => status >= 400) ?? unseen.at(-1)
+  if (request !== undefined) return { kind: 'unseen', request }
+  return sinceTyped.whole ? { kind: 'nothing_sent' } : { kind: 'unseen', request: null }
 }
 
 /** The error identifier: `code` of JSON-RPC 2.0 §5.1 and JSON:API, `error` of RFC 6749 §5.2. */

@@ -9,12 +9,13 @@ import type { CapturedExchange } from './credential-provenance.ts'
 import type { SignInPass } from './issued-session-custody.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import {
-  answeredTypedSecret,
   signInErrorResponses,
+  typedSecretAnswer,
   unansweredSignInMessage,
   unansweredSignInRequest,
   withoutSecrets,
   type SignInResponder,
+  type TypedSecretAnswer,
 } from './login-observation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import { controlSelectors, otherWayIn, type ProviderSearch } from './provider-control.ts'
@@ -23,7 +24,12 @@ import {
   candidateValues,
   UnprovenSessionHeadersError,
 } from './session-header-settlement.ts'
-import { blockedSignInReason, type SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import {
+  blockedScriptsNote,
+  blockedSignInReason,
+  failedWindowsNote,
+  type SignInBlockRecorder,
+} from './sign-in-blocked-requests.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
 import {
   labAppNotRunning,
@@ -39,6 +45,7 @@ import {
   type SignInStep,
 } from './sign-in-observation.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 /** The sign-in as it stood when it failed. */
 interface FailedSignIn {
@@ -73,6 +80,46 @@ interface FailedSignIn {
   readonly validatedLoginUrl: string
 }
 
+const hostPath = (raw: string): string => {
+  const { host, pathname } = new URL(raw)
+  return host + pathname
+}
+
+const NO_BYPASS =
+  '(Kovo never bypasses CAPTCHA / anti-bot challenges; use a cookie-based or token-based persona instead).'
+
+/** What is known of a form that stayed on its page although Kovo saw no refusal of the secret itself. */
+function unrefusedFormMessage(
+  loginUrl: string,
+  answer: Exclude<TypedSecretAnswer, { kind: 'secret_answered' }>,
+): string {
+  const failed = `Browser login on ${loginUrl} did not complete, and Kovo`
+  switch (answer.kind) {
+    case 'nothing_sent':
+      return (
+        `${failed} saw no answer to a request that carried the password or code: the app refused nobody. The form may have ` +
+        `sent nothing, or an interactive challenge blocked the submit ${NO_BYPASS}`
+      )
+    case 'unseen': {
+      const { request } = answer
+      if (request === null)
+        return (
+          `${failed} could not read every answer it got since it typed the password or code: the account may have been ` +
+          `refused, or an interactive challenge blocked the submit ${NO_BYPASS}`
+        )
+      const who = request.responder === 'app' ? 'the app' : "the app's identity provider"
+      return (
+        `${failed} cannot see whether the account was refused: ${who} answered ${request.method} ` +
+        `${request.url ?? 'a request'} with HTTP ${request.status}, and nothing shows whether that request carried the ` +
+        'password or code (a page may send only a digest of it, or a body Kovo could not read). Check the password first. An ' +
+        `interactive challenge may also have blocked the submit ${NO_BYPASS}`
+      )
+    }
+    default:
+      return assertNever(answer)
+  }
+}
+
 /** The error to throw for a sign-in that failed on an open page. */
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
   const { error, page, step, navStatus, unanswered, policy, observer, blocks, typed, responderOf } =
@@ -87,7 +134,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   )
   // The app may well run: its page got Kovo's own error page, whose status is not the app's.
   const noPage = notRunning === null ? unansweredPage(unanswered, policy, responderOf) : null
-  const { exchanges } = await observer.settleCustody()
+  const { exchanges, sinceTyped } = await observer.settleCustody()
   // What either sign-in of a pair was issued may be a live token: an error answer never repeats it.
   const secrets = [
     ...vendorSecrets,
@@ -111,8 +158,11 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     typed.length > 0 &&
     error instanceof PersonaAuthError &&
     error.code === 'INVALID_CREDENTIALS'
-  const formRefused =
-    stayedOnForm && (await answeredTypedSecret(exchanges, failed.account, failed.typedSecrets))
+  const { account, typedSecrets } = failed
+  const answer = await typedSecretAnswer({
+    ...{ exchanges, sinceTyped, account, secrets: typedSecrets, responderOf },
+  })
+  const formRefused = stayedOnForm && answer.kind === 'secret_answered'
   const observation = await observeSignInPage(
     page,
     step,
@@ -134,7 +184,17 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   if (notRunning !== null)
     return new PersonaAuthError('AUTH_FAILED', labAppNotRunningMessage(notRunning), observation)
   if (noPage !== null) return new PersonaAuthError('AUTH_FAILED', noPage.message, observation)
-  const lead = blocked === null ? refusedBeforeControl(observation) : `${blocked} `
+  const scripts = blockedScriptsNote(blockedRequests, policy.allowLocalLab)
+  // An app that had what Kovo typed got past its scripts: they are said last then, as they may still be why it refused.
+  const appHadIt = errorResponses.length > 0 || answer.kind === 'secret_answered'
+  const scriptsLead = appHadIt || scripts === '' ? '' : `${scripts} `
+  const lead = blocked === null ? scriptsLead + refusedBeforeControl(observation) : `${blocked} `
+  const windows = blocks
+    .failedWindows([...secrets, ...typed])
+    // The sign-in page itself, and an address the reason already names, are said elsewhere.
+    .filter(({ address }) => address !== hostPath(validatedLoginUrl) && !lead.includes(address))
+  const after = appHadIt ? scripts : failedWindowsNote(windows)
+  const tail = after === '' ? '' : ` ${after}`
   // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
   if (error instanceof PersonaRateLimitedError)
     return new PersonaRateLimitedError(
@@ -159,7 +219,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       observation,
     )
   if (error instanceof UnprovenSessionHeadersError)
-    return new UnprovenSessionHeadersError(`${lead}${error.message}`, observation)
+    return new UnprovenSessionHeadersError(`${lead}${error.message}${tail}`, observation)
   if (error instanceof PersonaAuthError) {
     // The page stayed on its form, or on the code Kovo had typed, because Kovo stopped the sign-in: what a refused form or
     // a code step may mean is no second cause.
@@ -169,22 +229,22 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     // The page stayed on its form because nothing answered it, so no one refused the credentials.
     if (noAnswer !== null && error.code === 'INVALID_CREDENTIALS')
       return new PersonaAuthError('AUTH_FAILED', unansweredSignInMessage(noAnswer), observation)
-    // The app never had the password to judge, so whatever kept the page on its form, it was no refusal.
-    if (stayedOnForm && !formRefused)
+    // Nothing shows that the app had the password to judge: that is no refusal Kovo knows of.
+    if (stayedOnForm && answer.kind !== 'secret_answered')
       return new PersonaAuthError(
         'AUTH_FAILED',
-        `${lead}Browser login on ${validatedLoginUrl} did not complete, and Kovo saw no answer to a request that carried the ` +
-          'password or code: the app refused nobody. The form may have sent nothing, or an interactive challenge blocked the ' +
-          'submit (Kovo never bypasses CAPTCHA / anti-bot challenges; use a cookie-based or token-based persona instead).' +
-          (failed.cover === null ? '' : ` ${coverMessage(failed.cover)}`),
+        lead +
+          unrefusedFormMessage(validatedLoginUrl, answer) +
+          (failed.cover === null ? '' : ` ${coverMessage(failed.cover)}`) +
+          tail,
         observation,
       )
-    return new PersonaAuthError(error.code, `${lead}${error.message}`, observation)
+    return new PersonaAuthError(error.code, `${lead}${error.message}${tail}`, observation)
   }
   const reason = error instanceof Error ? error.message : String(error)
   return new PersonaAuthError(
     'AUTH_FAILED',
-    `${lead}The sign-in browser failed at step ${step} on ${validatedLoginUrl}: ${reason}`,
+    `${lead}The sign-in browser failed at step ${step} on ${validatedLoginUrl}: ${reason}${tail}`,
     observation,
   )
 }

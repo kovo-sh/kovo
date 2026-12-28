@@ -9,8 +9,9 @@
  *
  * The gate reads the cookie jar once, before the first page opens: only an empty one lets the page write before the host
  * does anything. Every request refused here is told to `onRefusedWrite` with its reason and the rule that refused it
- * (`SignInGateRefusal`), whether or not it cost the sign-in. Only a redirect refused for another cause than the
- * origins of its account is told to `onDenied`.
+ * (`SignInGateRefusal`), whether or not it cost the sign-in.
+ *
+ * To an outside host the lab lists, only what `sign-in-listed-hosts.ts` lets through leaves: page parts, never data.
  *
  * The browser target tells no `Set-Cookie`, so the sign-in page's own `Network` session does. An answer whose cookies
  * nobody told (a popup's, an out-of-process frame's) counts as one that set some.
@@ -39,11 +40,8 @@ import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-login-write-guard.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
-import type {
-  RefusedHop,
-  SignInBlockRecorder,
-  SignInGateRefusal,
-} from './sign-in-blocked-requests.ts'
+import type { RefusedHop, SignInGateRefusal } from './sign-in-blocked-requests.ts'
+import type { ListedHostGate } from './sign-in-listed-hosts.ts'
 import {
   deliveredValues,
   readSignInRequest,
@@ -54,7 +52,6 @@ import {
   type SignInRequestBody,
 } from './sign-in-write-surface.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 
 /** What `Fetch.requestPaused` tells of one hop, before it leaves and once its answer's head is here. */
 interface PausedHop {
@@ -76,6 +73,8 @@ interface PausedHop {
   readonly responseHeaders?: readonly { readonly name: string; readonly value: string }[]
 }
 
+type RedirectRefusal = Pick<RefusedHop, 'reason' | 'refusedBy' | 'overHttps'>
+
 export interface SignInCdpGateConfig {
   readonly writes: SignInCustodyGate
   readonly destinationOf: (url: URL) => SignInDestination
@@ -84,7 +83,9 @@ export interface SignInCdpGateConfig {
     url: URL
     method: string
     document: boolean
-  }) => Promise<Pick<RefusedHop, 'reason' | 'refusedBy'> | null>
+  }) => Promise<RedirectRefusal | null>
+  /** Judges every hop to an outside host the lab lists. */
+  readonly listedHosts: ListedHostGate
   readonly declaredHeaders: DeclaredSignInHeaders
   readonly timeoutMs: number
   /** A refused write the page sent after a secret left: its headers may hold the session. */
@@ -92,10 +93,8 @@ export interface SignInCdpGateConfig {
     request: { method: string; url: string },
     headers: LosslessHeaderList,
   ) => void
-  /** Every refusal of this gate, a write's or not, with its kind; except the redirects told to `onDenied`. */
+  /** Every refusal of this gate, a write's or not, with its kind. */
   readonly onRefusedWrite: (refusal: SignInGateRefusal) => void
-  /** A redirect that no further origin of the account would let through (https at an http lab, an address that is gone). */
-  readonly onDenied: SignInBlockRecorder['onDenied']
 }
 
 /** `unavailable`: the driver has no CDP. Nothing judges a write then, so none may leave. */
@@ -207,7 +206,7 @@ export async function attachSignInCdpGate(
 ): Promise<SignInCdpGate> {
   const browser = context.browser?.() ?? null
   if (browser === null || context.newCDPSession === undefined) return { kind: 'unavailable' }
-  const { writes } = config
+  const { writes, listedHosts } = config
   const session = await browser.newBrowserCDPSession()
   const cookies = new AnswerCookies()
   /** Requests that left and have no answer yet, by the id of their hop. */
@@ -218,6 +217,7 @@ export async function attachSignInCdpGate(
   let pageFrame: string | null = null
 
   const lose = (id: string): void => {
+    listedHosts.ended(id)
     const request = sent.get(id)
     sent.delete(id)
     if (request) writes.onBeforeResponse(request, { kind: 'lost' })
@@ -239,19 +239,6 @@ export async function attachSignInCdpGate(
     reason: string,
     lostSignIn: boolean,
   ) => config.onRefusedWrite({ kind: 'write', url: href, origin, code, reason, lostSignIn })
-
-  /** Only a redirect that an origin limit stopped is one its account's owner can let through with another origin. */
-  const refusedRedirect = (url: URL, why: Pick<RefusedHop, 'reason' | 'refusedBy'>): void => {
-    const { reason, refusedBy } = why
-    switch (refusedBy) {
-      case 'origin_limit':
-        return config.onRefusedWrite({ kind: 'redirect_address', url, reason })
-      case 'kovo':
-        return config.onDenied({ url: url.href, origin: url.origin, code: 'scope_denied', reason })
-      default:
-        return assertNever(refusedBy)
-    }
-  }
 
   const beforeRequest = async (hop: PausedHop): Promise<void> => {
     const { requestId, networkId } = hop
@@ -280,7 +267,20 @@ export async function attachSignInCdpGate(
     if (hop.redirectedRequestId !== undefined) {
       const why = await config.refusesHop({ url, method, document })
       if (why !== null) {
-        refusedRedirect(url, why)
+        const { reason, refusedBy, overHttps } = why
+        config.onRefusedWrite({ kind: 'redirect', url, reason, refusedBy, overHttps })
+        return await fail(requestId, 'BlockedByClient')
+      }
+    }
+    if (listedHosts.covers(url)) {
+      const { resourceType, request: asked } = hop
+      const reason = await listedHosts.refuses({
+        ...{ requestId, networkId, resourceType, method, url },
+        headers: toLosslessHeaderList(asked.headers),
+        hasBody: asked.hasPostData === true,
+      })
+      if (reason !== null) {
+        config.onRefusedWrite({ kind: 'listed_host', url, reason })
         return await fail(requestId, 'BlockedByClient')
       }
     }
@@ -356,6 +356,7 @@ export async function attachSignInCdpGate(
     const { requestId, networkId } = hop
     const status = hop.responseStatusCode
     if (networkId !== undefined) loading.delete(networkId)
+    listedHosts.ended(requestId)
     if (status === undefined) {
       lose(requestId)
       return await fail(requestId, 'Failed')
@@ -419,6 +420,7 @@ export async function attachSignInCdpGate(
   const newPageSession = context.newCDPSession.bind(context)
   const attachPage = async (page: AuthBrowserPage): Promise<void> => {
     const own: Pick<PlaywrightCdpSession, 'send' | 'on'> = await newPageSession(page)
+    listedHosts.attachPage(own)
     own.on('Network.requestWillBeSent', ({ requestId }) => cookies.announce(requestId))
     own.on('Network.responseReceivedExtraInfo', ({ requestId, headers }) =>
       cookies.tell(
