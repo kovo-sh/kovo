@@ -10,7 +10,7 @@ import type { LoginRequestPurpose } from '../../observability/run-timeline-trace
 import { assertNever } from '../../../shared/run-status.ts'
 import { isJwtShaped } from './auth-credential-codec.ts'
 import { bearerCredentialValue, cookieCredentialValue, isTokenLike } from './credential-values.ts'
-import { madeUpLike } from './made-up-credential.ts'
+import { madeUpAccountValue, madeUpLikeFitting } from './made-up-credential.ts'
 import { classifyStorageToken, KIND_RANK } from './session-wire-truth.ts'
 import type { StorageTokenKind } from './session-wire-truth.ts'
 import { stableAuthDocument } from './stable-auth-document.ts'
@@ -138,7 +138,8 @@ function withinReplayBudget(candidates: readonly LoginTokenCandidate[]): LoginTo
 /**
  * Every candidate, a lone one included, must pass replay: shape alone never decides, so a lone trace id or UUID-like
  * string a login body echoes fails closed. Each candidate is replayed as a bearer between two fresh decoy bearers of
- * its own shape (`madeUpLike`); it is confirmed only when it answers non-error and differently from the baseline, and both
+ * its own shape (`madeUpAccountValue`, whose ids are nobody's; `madeUpLikeFitting` for both when the target answers the
+ * longer one with 431); it is confirmed only when it answers non-error and differently from the baseline, and both
  * decoys were answered alike: refused, or (never over a refused baseline) like the baseline. The first pass is cookie-less
  * (baseline: the anonymous request). When it confirms nothing and the login also minted a cookie session, a second
  * pass sends that session on the baseline, both decoys, and the candidate, so a target that needs the cookie and the
@@ -236,8 +237,15 @@ async function replaySandwich(
   const baseline = await probe(null, withCookieSession, 'token_baseline')
   if (!baseline) return { kind: 'unstable', reason: `${label} replay baseline unavailable` }
   for (const candidate of replayable) {
-    const decoy = madeUpLike(candidate.value)
-    const before = await probe(decoy, withCookieSession, 'forged_token')
+    let madeUp = madeUpAccountValue
+    let decoy = madeUp(candidate.value)
+    let before = await probe(decoy, withCookieSession, 'forged_token')
+    // Only the decoy's extra length may be too much: ask again with one that fits, and use that form after the candidate too.
+    if (before?.status === 431 && decoy.length > candidate.value.length) {
+      madeUp = madeUpLikeFitting
+      decoy = madeUp(candidate.value)
+      before = await probe(decoy, withCookieSession, 'forged_token')
+    }
     // RFC 6585 §5: the target refuses any bearer of the decoy's length, so a value at least as long cannot be its bearer.
     if (before?.status === 431 && decoy.length <= candidate.value.length) continue
     const control = replayControl(before, baseline)
@@ -253,7 +261,7 @@ async function replaySandwich(
     if (control.kind === 'unstable') return unstable(control.reason)
     // Optional auth: a public answer the baseline also got proves nothing, whatever the target does with a forged bearer.
     if (res.status === baseline.status && sameDocument(res, baseline)) continue
-    const after = await probe(madeUpLike(candidate.value), withCookieSession, 'forged_token')
+    const after = await probe(madeUp(candidate.value), withCookieSession, 'forged_token')
     if (!sameControl(control, replayControl(after, baseline))) {
       return {
         kind: 'unstable',
