@@ -5,13 +5,20 @@ https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md.
 
 ## The installer
 
-Kovo uses the installed Node 20.11+ (with its npm) when there is one, or else downloads its own pinned copy into
+Kovo uses the installed Node 20.11+ (with a working npm) when there is one, or else downloads its own pinned copy into
 `~/.kovo`, checked against a pinned SHA-256 hash, with no admin rights either way. The installer then puts the Kovo
 CLI into `~/.kovo/cli` and a `kovo` command on PATH:
 
 - By default it installs `@kovo-sh/cli` from the npm registry (`https://registry.npmjs.org`) at the exact version of
   the `latest` release, with npm's integrity check, install scripts off, and `npm audit signatures`.
 - With `KOVO_INSTALL_REF` set, it downloads that git ref's source from GitHub instead.
+
+If the installer says "This computer cannot run the Node.js that Kovo downloads", the lines above it are the system's
+own error. Ask the user to install Node.js 20.11.0 or newer and npm with the system's package manager, then run the
+installer again: it uses them. If a system update later removes that Node.js, `kovo` uses the `node` on PATH.
+
+If "curl: not found" is all the first command prints, nothing was installed, even though it ends with exit code 0. Use
+`wget -qO-` in place of `curl -fsSL`.
 
 If the install fails, the installer stops with an error and changes nothing; it never switches to the other source.
 If the error names an npm setting such as `min-release-age` or `before`, tell the user: that setting in their own npm
