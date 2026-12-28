@@ -9,8 +9,10 @@
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
+  operationPartsOf,
   parseCanonicalOperationKey,
-  parseSourceOperationKey,
+  splitLeadOperationKey,
+  surfaceOperationOf,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -21,6 +23,7 @@ import type { OpenOperationRow } from './unproved-operations.ts'
 /** One exact operation on the origin that serves it. */
 export interface FrontierOperation {
   readonly origin: CanonicalOrigin
+  /** As the surface ledger keys it: a declared `?command=approve` or `?source_id` variant is its own operation. */
   readonly route: CanonicalOperationKey
 }
 
@@ -60,10 +63,17 @@ export function frontierItemsOf(f: {
   readonly dirs: readonly SourceDirRow[] | null
 }): FrontierItem[] {
   const operations = f.open.flatMap((row): FrontierItem[] => {
-    const route = parseCanonicalOperationKey(`${row.method} ${row.pathTemplate}`)
-    return route === null ? [] : [{ kind: 'operation', op: { origin: row.origin, route }, row }]
+    const at = surfaceOperationOf(row.method, row.pathTemplate, 'source')
+    if (at === null) return []
+    return [{ kind: 'operation', op: { origin: row.origin, route: at.key }, row }]
   })
-  const listed = new Set(operations.flatMap(i => (i.kind === 'operation' ? [nameOf(i.op)] : [])))
+  // An `Allow` header declares a method on the bare path, which an open variant of that path already names.
+  const listed = new Set(
+    f.open.flatMap(({ origin, method, pathTemplate }) => {
+      const route = parseCanonicalOperationKey(`${method} ${pathTemplate}`)
+      return route === null ? [] : [nameOf({ origin, route })]
+    }),
+  )
   const siblings = f.unsentAllowed.flatMap(({ origin, path, methods, exchangeId }) =>
     methods.flatMap((method): FrontierItem[] => {
       const route = parseCanonicalOperationKey(`${method} ${path}`)
@@ -147,12 +157,18 @@ type ClaimTarget =
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
-/** The row `text` names: `METHOD /path[ @origin]`, or a directory (`/repos/` allowed before it). */
+/**
+ * The row `text` names: `METHOD /path[?variant][ @origin]`, or a directory (`/repos/` allowed before it). A bare path also
+ * names its one open variant; a spelled variant never names another one.
+ */
 export function frontierItemNamed(items: readonly FrontierItem[], text: string): ClaimTarget {
-  const at = text.lastIndexOf(' @')
-  const [spelled, origin] = at < 0 ? [text, null] : [text.slice(0, at), text.slice(at + 2).trim()]
-  const route = parseSourceOperationKey(spelled.trim())
-  if (route === null) return dirNamed(items, text)
+  const cut = text.lastIndexOf(' @')
+  const [spelled, origin] =
+    cut < 0 ? [text, null] : [text.slice(0, cut), text.slice(cut + 2).trim()]
+  const { method, path } = splitLeadOperationKey(spelled)
+  const at = surfaceOperationOf(method, path, 'source')
+  if (at === null) return dirNamed(items, text)
+  const { key: route, dispatch } = at
   const operations = items.flatMap(item => {
     if (item.kind === 'source_dir' || (origin !== null && item.op.origin !== origin)) return []
     return [{ item, op: item.op }]
@@ -161,8 +177,10 @@ export function frontierItemNamed(items: readonly FrontierItem[], text: string):
   const named =
     exact.length > 0
       ? exact
-      : operations.filter(({ op }) =>
-          operationMatchesLeadRoute({ origin, route }, { ...op, operationKey: op.route }),
+      : operations.filter(
+          ({ op }) =>
+            (dispatch === '' || dispatch === operationPartsOf(op.route).dispatch) &&
+            operationMatchesLeadRoute({ origin, route }, { ...op, operationKey: op.route }),
         )
   const [only, ...others] = named
   if (only === undefined)
