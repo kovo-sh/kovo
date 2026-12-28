@@ -3,11 +3,12 @@
  * `S_0` stack is captured once in a guest VM, and each clone resumes it.
  *
  *   - Eligibility ({@link ForkSnapshots}): the host needs KVM and the pinned QEMU bundle, and the target a pod that a
- *     guest's engine can start. `cold_docker_only` from any of them, or from a capture or a restore, makes the whole run
- *     cold: no VM starts any more, and each launch boots its own containers instead.
+ *     guest's engine can start. `cold_docker_only` from any of them, a failed capture, or a template that is no longer
+ *     what was sealed makes the whole run cold: no VM starts any more, and each launch boots its own containers instead.
  *   - Capture: on the first clone asked for, bound to the run's lifetime and not to that caller. The databases are
  *     digested on the guest's engine right before the machine stops.
- *   - Clone: restored paused, resumed, gated (`vm-clone-gates.ts`) and only then dialed. Its lifetime owns the VM.
+ *   - Clone: restored paused, resumed, gated (`vm-clone-gates.ts`) and only then dialed. Its lifetime owns the VM. One
+ *     that fails on the way is ended and reported, and costs its own launch alone: the next one clones again.
  *   - {@link RunForkTemplate.close}: ends the capture and removes the template once every clone of it is gone.
  */
 import { randomBytes } from 'node:crypto'
@@ -30,7 +31,7 @@ import type { IsolatedForkAdmission } from './lab-fork-pg-route.ts'
 import type { LabFsSentinelMount, LabUniverseMembers } from './lab-runner-types.ts'
 import { untilAborted } from './until-aborted.ts'
 import { openCloneIngress, restoreClone } from './vm/vm-clone-materializer.ts'
-import type { ServingClone } from './vm/vm-clone-materializer.ts'
+import type { CloneFailed, ServingClone } from './vm/vm-clone-materializer.ts'
 import { openCloneRelays, openSealedVm } from './vm/vm-clone-relays.ts'
 import { createGuestDbExecutor, errorText } from './vm/vm-guest-engine.ts'
 import type {
@@ -46,6 +47,8 @@ import type { CapturedTemplate } from './vm/vm-template-builder.ts'
 
 /** One message per run that stops cloning (or never could), and why: `{ by, runId, detail }`. */
 const coldDockerOnly = channel('lab.fork.snapshot_cold_docker_only')
+/** One message per clone that failed while its run keeps cloning: `{ by, runId, forkId, templateId, reason }`. */
+const cloneFailed = channel('lab.fork.vm_clone_failed')
 
 /** A started stack: every clone of its guest wakes with exactly these. */
 export interface RunningPod {
@@ -168,12 +171,16 @@ export class RunForkTemplate {
       : 'independent_boot'
   }
 
-  /** One clone of the run's `S_0`, or `cold_docker_only`; rejects when `signal` aborted or a teardown failed. */
+  /**
+   * One clone of the run's `S_0`; `clone_failed` when this one did not come up (nothing of it is left), `cold_docker_only`
+   * when no clone will. Rejects when `signal` aborted or a teardown failed.
+   */
   async clone(
     target: ForkTarget,
     signal: AbortSignal,
   ): Promise<
     | Extract<PoolLaunchOutcome<LaunchedForkUniverse>, { readonly kind: 'launched' }>
+    | CloneFailed
     | ColdDockerFallback
   > {
     const standing = this.#standing
@@ -192,7 +199,20 @@ export class RunForkTemplate {
       binding: { s0Epoch, frozenDbDigest },
       target: { healthTimeoutMs: target.healthTimeoutMs },
     })
-    if (restored.kind === 'cold_docker_only') return this.#goCold(restored.detail)
+    const failed = (reason: string): CloneFailed => {
+      cloneFailed.publish({ by: 1, runId: this.#input.runId, forkId, templateId, reason })
+      return { kind: 'clone_failed', reason }
+    }
+    switch (restored.kind) {
+      case 'restored':
+        break
+      case 'clone_failed':
+        return failed(restored.reason)
+      case 'template_unusable':
+        return this.#goCold(restored.reason)
+      default:
+        return assertNever(restored)
+    }
     this.#clones.add(forkId)
     const { dispose } = restored.clone
     const remove = async (): Promise<void> => {
@@ -205,7 +225,7 @@ export class RunForkTemplate {
     } catch (error) {
       await remove()
       signal.throwIfAborted()
-      return this.#goCold(`VM clone gate: ${errorText(error)}`)
+      return failed(`VM clone gate: ${errorText(error)}`)
     }
     return { kind: 'launched', lease: this.#leaseOf(running, target, serving, remove) }
   }

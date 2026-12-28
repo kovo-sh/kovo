@@ -7,7 +7,7 @@
  * only on that phase's own type, and {@link openCloneIngress} checks the phase again at run time.
  *
  * Each step that waits on the machine (its start, its snapshot, its guest's answers) gets the target's own
- * `healthTimeoutMs`, as in the capture: a clone that wakes wedged ends, and the run forks by cold Docker.
+ * `healthTimeoutMs`, as in the capture: a clone that wakes wedged ends, and only its own fork boots by cold Docker.
  *
  * Between `restored_paused` and `gated` a busy host may lose the QMP connection around `cont` ({@link resumeCpus}).
  */
@@ -35,7 +35,6 @@ import {
   vmStepSignal,
 } from './vm-guest-engine.ts'
 import type {
-  ColdDockerFallback,
   VmGuestEngine,
   VmHealthBudget,
   VmHostPorts,
@@ -158,15 +157,53 @@ async function askGuest(agent: VmGuestAgentTarget, signal: AbortSignal, target: 
   }
 }
 
-async function restore(input: RestoreCloneInput, scope: RunScope): Promise<PausedClone> {
+/** What one restore came to. */
+export type CloneRestore =
+  | { readonly kind: 'restored'; readonly clone: PausedClone }
+  /** This clone alone failed, and nothing of it is left: the template may well serve the next one. */
+  | CloneFailed
+  /** The template is not what was sealed for this `S_0`, or cannot be read: no clone will ever wake from it. */
+  | { readonly kind: 'template_unusable'; readonly reason: string }
+
+export interface CloneFailed {
+  readonly kind: 'clone_failed'
+  readonly reason: string
+}
+
+/** What `open(2)` and `read(2)` answer when this host is short of something: they say nothing about the file. */
+const HOST_SHORTAGE: ReadonlySet<unknown> = new Set(['EMFILE', 'ENFILE', 'ENOMEM'])
+
+/** Whether the template is still what was sealed, and what this fork is asked for. Starts nothing. */
+async function checkedTemplate(
+  { template, binding, signal }: RestoreCloneInput,
+): Promise<
+  | { readonly kind: 'usable'; readonly vmstateSha256: string }
+  | Exclude<CloneRestore, { readonly kind: 'restored' }>
+> {
+  const want = { ...binding, topologyDigest: topologyDigestOf(template.guest.shape) }
+  try {
+    const check = await checkTemplate(template, want, signal)
+    if (check.kind === 'match') return { kind: 'usable', vmstateSha256: check.vmstateSha256 }
+    const reason = `VM clone restore: template identity mismatch on ${check.field}`
+    return { kind: 'template_unusable', reason }
+  } catch (err) {
+    signal.throwIfAborted()
+    const kind = HOST_SHORTAGE.has((err as NodeJS.ErrnoException).code)
+      ? 'clone_failed'
+      : 'template_unusable'
+    return { kind, reason: `VM clone restore: template: ${errorText(err)}` }
+  }
+}
+
+async function restore(
+  input: RestoreCloneInput,
+  restoredVmstateSha256: string,
+  startedAt: number,
+  scope: RunScope,
+): Promise<PausedClone> {
   const { ports, template, forkId, target, signal } = input
   const { host } = ports
   const { guest, identity } = template
-  const startedAt = performance.now()
-  const want = { ...input.binding, topologyDigest: topologyDigestOf(guest.shape) }
-  const check = await checkTemplate(template, want, signal)
-  if (check.kind === 'mismatch') throw new Error(`template identity mismatch on ${check.field}`)
-
   const files = templateFiles(template.dir)
   const cloneGenId = randomUUID()
   const vm = claimVm(scope, ports, forkId)
@@ -229,7 +266,7 @@ async function restore(input: RestoreCloneInput, scope: RunScope): Promise<Pause
     // The budget starts here: a `cont` sent again over a new connection has its own reply timeouts.
     const { clock, guestGenId } = await askGuest(agent, stepSignal, target)
     const gates = attestCloneGates({
-      ...{ template: identity, restoredVmstateSha256: check.vmstateSha256 },
+      ...{ template: identity, restoredVmstateSha256 },
       ...{ cloneGenId, guestGenId, clock },
     })
     return { ...base, phase: 'gated', gates, serve: once(() => serve(gates)) }
@@ -238,17 +275,19 @@ async function restore(input: RestoreCloneInput, scope: RunScope): Promise<Pause
 }
 
 /** Restore one clone, paused. Rejects only when the caller aborted or the leftovers could not be removed. */
-export async function restoreClone(
-  input: RestoreCloneInput,
-): Promise<{ readonly kind: 'restored'; readonly clone: PausedClone } | ColdDockerFallback> {
+export async function restoreClone(input: RestoreCloneInput): Promise<CloneRestore> {
   input.signal.throwIfAborted()
+  const startedAt = performance.now()
+  const checked = await checkedTemplate(input)
+  if (checked.kind !== 'usable') return checked
   const scope = new RunScope()
   try {
-    return { kind: 'restored', clone: await restore(input, scope) }
+    const clone = await restore(input, checked.vmstateSha256, startedAt, scope)
+    return { kind: 'restored', clone }
   } catch (err) {
     await scope.dispose()
     input.signal.throwIfAborted()
-    return { kind: 'cold_docker_only', detail: `VM clone restore: ${errorText(err)}` }
+    return { kind: 'clone_failed', reason: `VM clone restore: ${errorText(err)}` }
   }
 }
 

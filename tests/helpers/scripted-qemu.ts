@@ -8,8 +8,12 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
+import type { ForkTarget } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { LabForkRssLedger } from '../../src/server/runtime/lab/lab-fork-memory.ts'
+import { RunForkTemplate } from '../../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { restoreClone } from '../../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { openSealedVm } from '../../src/server/runtime/lab/vm/vm-clone-relays.ts'
+import type { VmGuestEngine } from '../../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { topologyDigestOf } from '../../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import {
   createCaptureRam,
@@ -226,4 +230,44 @@ export async function paused(t: TestContext, machine: Machine, ...conts: Cont[])
   t.after(() => clone.dispose())
   assert.equal(qemu.running().length, 1)
   return { ...qemu, clone }
+}
+
+/** The real `RunForkTemplate` of a run whose sealed template is {@link scripted}'s; every clone is the real materializer's. */
+export function runOver(input: Awaited<ReturnType<typeof scripted>>['input']) {
+  const { ports, template, binding } = input
+  const run = new RunForkTemplate({
+    ...{ runId: ports.runId, s0EpochOf: () => binding.s0Epoch },
+    custody: {
+      ...{ ...ports.custody, stateDir: '/nonexistent' },
+      ownerExtraLabels: () => assert.fail('no container'),
+      removeContainerOutcome: () => assert.fail('no container'),
+    },
+    rss: new LabForkRssLedger(() => {}),
+    engine: {
+      restore: restoreClone,
+      // The template is sealed already: of the capture only the started stack is needed, not its digest.
+      capture: async ({ bringUpS0, signal }) => {
+        await bringUpS0({} as VmGuestEngine, signal, new Map()).catch(() => undefined)
+        return { kind: 'captured', template, dispose: async () => {} }
+      },
+    },
+    eligibility: {
+      ...{ kind: 'eligible', key: { id: 'app-a' } },
+      plan: {
+        ...{ kind: 'kvm_snapshot', relayed: { kind: 'none' }, ...ports },
+        pod: {
+          ...{ guest: template.guest, images: [] },
+          start: async () => ({
+            containers: ['guest-app'],
+            connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],
+          }),
+        },
+      },
+    },
+  })
+  const target = {
+    originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
+    healthTimeoutMs: input.target.healthTimeoutMs,
+  } as ForkTarget
+  return { run, target }
 }

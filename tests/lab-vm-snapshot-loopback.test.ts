@@ -256,8 +256,8 @@ test(
     const refused = await restoreClone({
       ...{ ports, template, target, signal, binding: stale, forkId: 'f3' },
     })
-    assert.ok(refused.kind === 'cold_docker_only')
-    assert.match(refused.detail, /mismatch on s0Epoch/)
+    assert.ok(refused.kind === 'template_unusable')
+    assert.match(refused.reason, /mismatch on s0Epoch/)
 
     await Promise.all([a.dispose(), b.dispose()])
     const files = templateFiles(template.dir)

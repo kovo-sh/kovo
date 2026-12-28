@@ -547,7 +547,10 @@ export class LabForkPool<
     const slot = [...(run?.supply ?? [])].find(
       ([, fork]) => fork.kind !== 'launching' && fork.lease === lease,
     )
-    if (slot !== undefined) run?.supply.set(slot[0], { kind: 'reaping', key: slot[1].key, lease })
+    if (slot !== undefined) {
+      const { key, grade } = slot[1]
+      run?.supply.set(slot[0], { kind: 'reaping', key, grade, lease })
+    }
     const outcome = await lease.lifetime.close()
     if (slot !== undefined) run?.supply.delete(slot[0])
     const retained = this.#retained.get(runId) ?? new Map<string, ForkLease<F>>()
@@ -584,7 +587,7 @@ export class LabForkPool<
     runId: string,
     run: ReadyRun<S, K, F>,
     id: number,
-    { key, lease }: BootedFork<K, F>,
+    { key, grade, lease }: BootedFork<K, F>,
     servedFrom: ForkServedFrom,
     signal: AbortSignal,
   ): Promise<ForkHandOver<F>> {
@@ -603,7 +606,7 @@ export class LabForkPool<
     if (vitality.value.kind === 'dead') return vitality.value
     const { universe, lifetime } = lease
     const { forkId } = universe
-    run.supply.set(id, { kind: 'active', key, lease })
+    run.supply.set(id, { kind: 'active', key, grade, lease })
     handoverAlive.publish({ runId, forkId })
     const fork: PooledFork<F> = {
       ...universe,

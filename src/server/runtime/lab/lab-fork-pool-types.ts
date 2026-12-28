@@ -208,6 +208,11 @@ export type FastestBootMs = Map<ForkEntropyGrade, number>
 export interface BootedFork<K extends ForkTemplateKey, F extends PooledUniverse> {
   readonly kind: 'ready' | 'checking' | 'active' | 'reaping'
   readonly key: K
+  /**
+   * The grade of stock and demand it counts towards. A cold boot in place of one failed clone of a run that still clones
+   * is `template_clone` here: it goes to the checkout that clone was for. An `independent_boot` always is one.
+   */
+  readonly grade: ForkEntropyGrade
   readonly lease: ForkLease<F>
 }
 

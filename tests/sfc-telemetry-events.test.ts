@@ -19,15 +19,18 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const captured = channel('lab.fork.vm_template_captured')
 const served = channel('lab.fork.vm_clone_served')
+const cloneFailed = channel('lab.fork.vm_clone_failed')
 const coldDockerOnly = channel('lab.fork.snapshot_cold_docker_only')
 
 const TEMPLATE = { templateId: 'tpl-1', storage: 'reflink', ramBytes: 4_096, captureMs: 1_200 }
 const CLONE = { forkId: 'fork-1', templateId: 'tpl-1', restoreMs: 85 }
+const FAILED = { forkId: 'fork-2', templateId: 'tpl-1', reason: 'VM clone restore: timeout' }
 const COLD = 'kvm_absent: /dev/kvm'
 
 function publishAll(runId: string): void {
   captured.publish({ by: 1, runId, ...TEMPLATE })
   served.publish({ by: 1, runId, ...CLONE })
+  cloneFailed.publish({ by: 1, runId, ...FAILED })
   coldDockerOnly.publish({ by: 1, runId, detail: COLD })
 }
 
@@ -35,7 +38,7 @@ function publishAll(runId: string): void {
 const endRuns = (t: TestContext) =>
   t.after(() => Promise.all(['run-1', 'run-2'].map(runId => disposeRunScope(runId))))
 
-test('the three VM snapshot steps of a run are recorded until it stops, and no other run’s', t => {
+test('the VM snapshot steps of a run are recorded until it stops, and no other run’s', t => {
   endRuns(t)
   const events: unknown[][] = []
   const stop = recordRunForkLaunches('run-1', (...args) => void events.push(args))
@@ -46,6 +49,7 @@ test('the three VM snapshot steps of a run are recorded until it stops, and no o
   const expected = [
     ['lab.fork.vm_template_captured', 'VM template captured.', TEMPLATE],
     ['lab.fork.vm_clone_served', 'VM clone served.', CLONE],
+    ['lab.fork.vm_clone_failed', 'VM clone failed; its fork boots cold.', FAILED],
     [
       'lab.fork.snapshot_cold_docker_only',
       'VM snapshot fallback to cold Docker.',
@@ -71,6 +75,7 @@ test('a store that refuses an event costs a warning, never the publisher', t => 
     [
       'lab.fork.vm_template_captured',
       'lab.fork.vm_clone_served',
+      'lab.fork.vm_clone_failed',
       'lab.fork.snapshot_cold_docker_only',
     ].map(kind => `[run-fork-launch-log] ${kind} event dropped: store closed`),
   )

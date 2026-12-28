@@ -8,7 +8,8 @@
  *   (1) `kvm_snapshot`: explore rounds and Round 1 wake clones of one capture, Round 2 boots containers of its own;
  *   (2) `cold_docker_only`: the same proof confirms with no VM call at all, and explore reuse is reported as zero;
  *   (3) a checkout is matched to the grade it asked for, whatever else is ready;
- *   (4) a refused capture, restore or gate turns the run cold, once, and leaves nothing;
+ *   (4) a refused capture or an unusable template turns the run cold, once; a clone that fails its restore or a gate
+ *       costs its own checkout alone; neither leaves anything;
  *   (5) a fork's databases are read on the engine that runs them;
  *   (6) this host's own eligibility: a plan of the run's real stack, or cold Docker with what no clone
  *       stands in for.
@@ -100,10 +101,10 @@ function sequentialApp(): RequestListener {
   }
 }
 
-type Fault = 'none' | 'capture' | 'restore' | 'gate'
+type Fault = 'none' | 'capture' | 'template' | 'restore' | 'gate'
 
 /** A host that snapshots `app-a`, its guest engines a `docker` shim that logs which socket each client dialed. */
-function kvmHost(t: TestContext, fault: Fault = 'none') {
+function kvmHost(t: TestContext, fault: Fault = 'none', faultyClones = Infinity) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cutover-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'pod.sqlite')
@@ -173,8 +174,11 @@ function kvmHost(t: TestContext, fault: Fault = 'none') {
     restore: async ({ forkId, template: { identity }, binding }) => {
       calls.restored += 1
       calls.bindings.push(binding)
-      if (fault === 'restore')
-        return { kind: 'cold_docker_only', detail: 'scripted restore refusal' }
+      const faulty = calls.restored <= faultyClones
+      if (fault === 'template')
+        return { kind: 'template_unusable', reason: 'scripted template mismatch' }
+      if (fault === 'restore' && faulty)
+        return { kind: 'clone_failed', reason: 'scripted restore failure' }
       live.clones.add(forkId)
       const up = new AbortController()
       const app = await listenDisposable(t, sequentialApp())
@@ -199,7 +203,7 @@ function kvmHost(t: TestContext, fault: Fault = 'none') {
         const gates = attestCloneGates({
           ...{ template: identity, restoredVmstateSha256: vmstateSha256, cloneGenId },
           // The refused gate is the real one: a guest that still sees its template's generation.
-          guestGenId: fault === 'gate' ? identity.templateGenId : cloneGenId,
+          guestGenId: fault === 'gate' && faulty ? identity.templateGenId : cloneGenId,
           clock: { hostBeforeNs: 1_000_000n, guestRealtimeNs: 1_500_000n, hostAfterNs: 2_000_000n },
         })
         return { ...base, phase: 'gated' as const, gates, serve: async () => serving(gates) }
@@ -345,7 +349,7 @@ describe('a kvm_snapshot host', () => {
     assert.equal(queries.length, before, 'a host fork reports no guest query')
   })
 
-  for (const fault of ['capture', 'restore', 'gate'] as const)
+  for (const fault of ['capture', 'template'] as const)
     it(`a refused ${fault} turns the run cold once, and leaves no VM`, async t => {
       const kvm = kvmHost(t, fault)
       const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
@@ -355,10 +359,7 @@ describe('a kvm_snapshot host', () => {
         assert.equal(out.kind === 'forked' && out.fork.entropy.kind, 'independent_boot')
       }
       assert.equal(cold.length, 1, JSON.stringify(cold))
-      assert.match(
-        String(cold[0]?.detail),
-        fault === 'gate' ? /generation_not_observed/ : /scripted/,
-      )
+      assert.match(String(cold[0]?.detail), /scripted/)
       assert.equal(kvm.calls.captured, 1)
       assert.equal(kvm.live.clones.size, 0)
       const { restored } = kvm.calls
@@ -368,6 +369,58 @@ describe('a kvm_snapshot host', () => {
       assert.deepEqual(lab.leaks(), NOTHING)
       assert.equal(kvm.live.templates, 0)
     })
+
+  for (const [fault, why] of [
+    ['restore', /^scripted restore failure$/],
+    ['gate', /^VM clone gate: .*generation_not_observed/],
+  ] as const) {
+    it(`a failed ${fault} costs one checkout its clone, and the next ones are cloned`, async t => {
+      const kvm = kvmHost(t, fault, 1)
+      const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
+      const failed = published(t, 'lab.fork.vm_clone_failed')
+      const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
+      const grades: string[] = []
+      for (let at = 0; at < 3; at += 1) {
+        const out = await lab.port.fork(signal(), FRESH_STATE)
+        grades.push(out.kind === 'forked' ? out.fork.entropy.kind : JSON.stringify(out))
+        if (at === 0) assert.equal(kvm.live.clones.size, 0, 'nothing of the failed clone is left')
+      }
+      assert.deepEqual(grades, ['independent_boot', 'template_clone', 'template_clone'])
+      assert.deepEqual(cold, [])
+      assert.equal(failed.length, 1)
+      assert.match(String(failed[0]?.reason), why)
+      assert.deepEqual([failed[0]?.runId, failed[0]?.templateId], [RUN, 'template-app-a'])
+      assert.deepEqual([kvm.calls.captured, kvm.calls.restored], [1, 3])
+      await lab.router.disposeRun(RUN)
+      assert.deepEqual(lab.leaks(), NOTHING)
+      assert.deepEqual([kvm.live.clones.size, kvm.live.templates], [0, 0])
+    })
+
+    it(`a ${fault} that fails every time still serves each checkout, by one try and one boot`, async t => {
+      const kvm = kvmHost(t, fault)
+      const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
+      for (let at = 1; at <= 3; at += 1) {
+        const out = await lab.port.fork(signal(), FRESH_STATE)
+        assert.equal(out.kind === 'forked' && out.fork.entropy.kind, 'independent_boot')
+        assert.equal(kvm.calls.restored, at)
+      }
+      assert.equal(kvm.live.clones.size, 0)
+    })
+  }
+
+  it('a cold boot in place of a failed clone is stock for the round that wanted the clone', async t => {
+    const kvm = kvmHost(t, 'restore')
+    const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
+    assert.deepEqual(await lab.port.prewarm(signal()), { kind: 'ready' })
+    for (const need of [FRESH_STATE, ROUND_TWO] as const) {
+      const out = await lab.port.fork(signal(), need)
+      const fork = out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
+      assert.equal(fork.entropy.kind, 'independent_boot')
+      assert.notEqual(fork.servedFrom, 'cold_launch')
+    }
+    await lab.router.disposeRun(RUN)
+    assert.deepEqual(lab.leaks(), NOTHING)
+  })
 })
 
 describe('a cold_docker_only host', () => {

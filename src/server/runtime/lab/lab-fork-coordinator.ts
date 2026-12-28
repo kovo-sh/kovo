@@ -612,6 +612,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     if (target.kind === 'unsettled') return forkRefusal(target.fault, target.detail)
     if (grade === 'template_clone') {
       const clone = await started.template.clone(target, signal)
+      // Reported where it failed; this launch boots cold either way.
       if (clone.kind === 'launched') return clone
     }
     const token = randomBytes(8).toString('hex')

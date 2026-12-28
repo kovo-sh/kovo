@@ -8,7 +8,8 @@
  *     fork set.
  *   - Grade: a checkout is served, booted for and stocked at the entropy grade its need is served at now
  *     ({@link ForkPoolEngine.gradeOf}). Each grade has its own stock, arrivals and boot times: a VM clone never answers a
- *     checkout that needs an independent boot, nor does a clone's speed size the stock of full boots.
+ *     checkout that needs an independent boot, nor does a clone's speed size the stock of full boots. A cold boot in place
+ *     of one failed clone takes that clone's place, or its checkout would wait, and boot, until a clone comes up.
  *   - Pacing: boots in flight never exceed what the host's CPUs carry, and each one is charged against its available
  *     memory (`resolveLabForkStandbyDepth`). A checkout that does not fit waits for the boots and teardowns in flight.
  *     With none left to wait for it boots alone: its host may stay short for as long as the forks in use live, and their
@@ -96,9 +97,10 @@ export function forksIn<K extends ForkTemplateKey, F extends PooledUniverse>(
   return [...run.supply.values()].filter(fork => kinds.includes(fork.kind)).length
 }
 
+const FRESH_STATE = { kind: 'fresh_state' } as const
 /** What an armed run keeps in stock: a fork for a round that needs fresh state alone, and one for Round 2. */
 const STOCKED_NEEDS = [
-  { kind: 'fresh_state' },
+  FRESH_STATE,
   { kind: 'independent_boot', why: 'round_two' },
 ] as const satisfies readonly ForkNeed[]
 
@@ -113,19 +115,13 @@ type SettledBoot<K extends ForkTemplateKey> = Omit<GradedBoot<K>, 'kind'> & {
   readonly startedAt: number
 }
 
-/** The grade a booted fork has, or a boot in flight was asked for. */
-const gradeOfFork = (
-  fork: BootedFork<ForkTemplateKey, PooledUniverse> | GradedBoot<ForkTemplateKey>,
-): ForkEntropyGrade => (fork.kind === 'launching' ? fork.grade : fork.lease.universe.entropy.kind)
-
 /** {@link forksIn}, of one grade. */
 function gradedIn<K extends ForkTemplateKey, F extends PooledUniverse>(
   run: { readonly supply: ReadonlyMap<number, SupplyFork<K, F>> },
   grade: ForkEntropyGrade,
   ...kinds: readonly SupplyFork<K, F>['kind'][]
 ): number {
-  return [...run.supply.values()].filter(f => kinds.includes(f.kind) && gradeOfFork(f) === grade)
-    .length
+  return [...run.supply.values()].filter(f => kinds.includes(f.kind) && f.grade === grade).length
 }
 
 const stockOf = <K extends ForkTemplateKey, F extends PooledUniverse>(
@@ -274,7 +270,7 @@ export class LabForkLaunchQueue<
       for (const [id, fork] of run.supply) {
         if (fork.kind !== 'ready' || !this.#covers(runId, run, waiter, fork)) continue
         run.waiters.splice(run.waiters.indexOf(waiter), 1)
-        const checking = { kind: 'checking', key: fork.key, lease: fork.lease } as const
+        const checking = { ...fork, kind: 'checking' } as const
         run.supply.set(id, checking)
         hold(run.work, this.#deliver(runId, run, waiter, id, checking))
         break
@@ -391,10 +387,9 @@ export class LabForkLaunchQueue<
   ): boolean {
     if (fork.key.id !== waiter.key.id) return false
     const wanted = this.#engine.gradeOf(runId, run.started, waiter.key, waiter.need)
-    const grade = gradeOfFork(fork)
-    if (grade === wanted) return true
+    if (fork.grade === wanted) return true
     // Clones asked for before the run lost its template still serve whoever needs fresh state alone.
-    return grade === 'template_clone' && waiter.need.kind === 'fresh_state'
+    return fork.grade === 'template_clone' && waiter.need.kind === 'fresh_state'
   }
 
   /** The oldest waiting checkout that no boot in flight will serve. */
@@ -453,10 +448,12 @@ export class LabForkLaunchQueue<
     const wanted = run.supply.delete(id) && this.#owner.holds(runId, run.life)
     if (outcome.kind === 'launched') {
       const { lease } = outcome
-      run.supply.set(id, { kind: 'ready', key, lease })
+      const booted = lease.universe.entropy.kind
+      // The run may have stopped cloning during this boot: then what came is all it stocks.
+      const cloning = this.#engine.gradeOf(runId, run.started, key, FRESH_STATE) === boot.grade
+      run.supply.set(id, { kind: 'ready', key, grade: cloning ? boot.grade : booted, lease })
       if (wanted) {
         const bootMs = this.#engine.now() - boot.startedAt
-        const booted = lease.universe.entropy.kind
         // A clone boot that fell back also paid for the failed clone: it is no measure of either grade.
         if (booted === boot.grade)
           run.fastestBootMs.set(booted, Math.min(run.fastestBootMs.get(booted) ?? Infinity, bootMs))
