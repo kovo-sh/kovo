@@ -15,6 +15,7 @@ import { createV9TurnDriver, readTurnLlmCounters } from '../src/server/engine/li
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { FAILURE_POLICY, isPeakLoadRejection } from '../src/server/runtime/llm/failure-policy.ts'
+import { failureFromFrame } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 import { computePeakLoadRetryMs } from '../src/server/runtime/llm/retry-backoff.ts'
@@ -72,7 +73,7 @@ const errorFrame = (fields: Record<string, unknown>) => ({
   message: 'scripted',
   ...fields,
 })
-const failedResponse = (code: string) => ({
+const failedResponse = (code: string | number) => ({
   type: 'response.failed',
   response: { id: 'r', status: 'failed', error: { code, message: 'scripted' } },
 })
@@ -93,6 +94,10 @@ const RETRYABLE_FRAMES = [
     'capacity_burst_unmapped',
     'response.failed',
   ],
+  ['error numeric 429', errorFrame({ code: 429 }), '429', 'error'],
+  ['error numeric 503', errorFrame({ code: 503 }), '503', 'error'],
+  ['failed numeric 429', failedResponse(429), '429', 'response.failed'],
+  ['failed numeric 503', failedResponse(503), '503', 'response.failed'],
 ] as const
 /** Frames that refuse the account or the request itself: the same profile refuses them again. */
 const REFUSED_FRAMES = [
@@ -463,6 +468,22 @@ describe('v9 turn driver', () => {
     })
   })
 })
+
+for (const [code, kind] of [
+  [429, 'rate_limited'],
+  [503, 'server'],
+] as const)
+  for (const [name, frame] of [
+    ['error', errorFrame({ code })],
+    ['response.failed', failedResponse(code)],
+  ] as const)
+    test(`a ${name} frame's numeric code ${code} is recorded as text and still types the failure`, () => {
+      const failure = failureFromFrame(frame, { emitted: false })
+      assert.equal(failure.providerErrorCode, String(code))
+      assert.equal(failure.providerErrorStatus, code)
+      assert.equal(failure.status, code)
+      assert.equal(failure.kind, kind)
+    })
 
 test('the wait honors Retry-After, else spreads over the jitter window', () => {
   assert.equal(computePeakLoadRetryMs({ retryAfterMs: 3_000, random: () => 0.5 }), 3_000)

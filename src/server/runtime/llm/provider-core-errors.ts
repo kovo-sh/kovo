@@ -18,7 +18,7 @@ import { redactProviderText } from './provider-stream.ts'
 export interface ErrorFrameProvenance {
   /** The provider sent a parsed `error` / `response.failed` frame, unlike a refused, dropped or stalled stream. */
   readonly fromErrorFrame?: boolean
-  /** The frame's error `code` as sent. */
+  /** The frame's error `code` as sent; a JSON number is kept as its decimal text (`429` -> `'429'`). */
   readonly providerErrorCode?: string
   /** The frame's error `type` as sent, else the frame's own `type`. */
   readonly providerErrorType?: string
@@ -302,7 +302,7 @@ function frameProvenance(frame: Record<string, unknown>): ErrorFrameProvenance {
   const error = asRecord(holder.error) ?? {}
   return {
     fromErrorFrame: true,
-    providerErrorCode: stringField(error, 'code') ?? stringField(frame, 'code'),
+    providerErrorCode: errorCodeField(error) ?? errorCodeField(frame),
     providerErrorType: stringField(error, 'type') ?? stringField(frame, 'type'),
     providerErrorStatus: wireStatusOf(structuredRecordTokens(holder)),
   }
@@ -569,6 +569,14 @@ function numericField(record: object, key: string): number | undefined {
 function stringField(record: object, key: string): string | undefined {
   const value: unknown = Reflect.get(record, key)
   return typeof value === 'string' && value ? value : undefined
+}
+
+/** A provider error record's `code`: some providers send the HTTP status as a JSON number instead of a string. */
+function errorCodeField(record: object): string | undefined {
+  const value: unknown = Reflect.get(record, 'code')
+  return typeof value === 'number' && Number.isFinite(value)
+    ? String(value)
+    : stringField(record, 'code')
 }
 
 function transportKind(error: Error): ProviderFailureKind | undefined {
