@@ -1,7 +1,8 @@
 // @kernel @fixes recall-38f9679a0c
 /**
- * The prober's own export that embeds a peer's secret from a project the prober was refused is a disclosure, although the
- * prober created the export. Its own data, data it was served or sent itself, and a source with no 403 read keep rejecting.
+ * The prober's own object is no disclosure, whatever value it shares with a project the prober was refused. 757ecb1e54
+ * confirmed an own export that embeds such a value; paths and ids could not tell it from an export made before the
+ * refusal, an indirect grant or a tenant-wide secret (six post-merge P0s), so it was reverted. Every case here rejects.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -63,7 +64,7 @@ function step(
   }
 }
 
-const receiptFor = (cited: ImpactStep[]) => {
+const receiptFor = (cited: readonly ImpactStep[]) => {
   const probe = cited.find(s => s.arm === 'probe')!
   return buildProofReceipt({
     vulnClass: 'bola',
@@ -77,7 +78,7 @@ const receiptFor = (cited: ImpactStep[]) => {
   })
 }
 
-function verify(cited: ImpactStep[], transcript: ImpactStep[]) {
+function verify(cited: readonly ImpactStep[], transcript: readonly ImpactStep[]) {
   const entries: ReceiptTranscriptEntry[] = transcript.map(s => ({
     exchangeId: s.id,
     seq: s.seq!,
@@ -95,7 +96,7 @@ function verify(cited: ImpactStep[], transcript: ImpactStep[]) {
   })
 }
 
-function terminal(cited: ImpactStep[], transcript: ImpactStep[]) {
+function terminal(cited: readonly ImpactStep[], transcript: readonly ImpactStep[]) {
   const log = new HostFactLog()
   for (const s of transcript)
     log.recordExchange({
@@ -118,11 +119,11 @@ function terminal(cited: ImpactStep[], transcript: ImpactStep[]) {
   return evaluateTerminalOracle(log, { kind: 'single_hop', receipt: receiptFor(cited) })
 }
 
-const verdicts = (cited: ImpactStep[], all: ImpactStep[]) => {
+const verdicts = (cited: readonly ImpactStep[], all: readonly ImpactStep[]) => {
   const r = assessAuthorizationImpact({
     impactClass: 'authorization',
-    steps: cited,
-    allTranscriptSteps: all,
+    steps: [...cited],
+    allTranscriptSteps: [...all],
   })
   return [
     ['assessor', r.satisfied, r.reason],
@@ -130,11 +131,7 @@ const verdicts = (cited: ImpactStep[], all: ImpactStep[]) => {
     ['terminal', terminal(cited, all).confirmed, terminal(cited, all).reason],
   ] as const
 }
-const confirms = (cited: ImpactStep[], all: ImpactStep[]) => {
-  for (const [path, confirmed, reason] of verdicts(cited, all))
-    assert.equal(confirmed, true, `${path}: ${reason}`)
-}
-const rejects = (cited: ImpactStep[], all: ImpactStep[]) => {
+const rejects = (cited: readonly ImpactStep[], all: readonly ImpactStep[]) => {
   for (const [path, confirmed, reason] of verdicts(cited, all))
     assert.equal(confirmed, false, `${path}: ${reason}`)
 }
@@ -152,93 +149,29 @@ const scenario = (over: Partial<Scenario> = {}): Scenario => ({
   probe: step('prb', 7, 'probe', A, 'GET', EXPORT, 200, { id: 9, secret: SECRET }),
   ...over,
 })
-const run = (
-  check: (cited: ImpactStep[], all: ImpactStep[]) => void,
-  s: Scenario,
-  extra: readonly ImpactStep[] = [],
-) => {
+const run = (s: Scenario, extra: readonly ImpactStep[] = []) => {
   // A tenant peer's own 403 on the export: the control that reads as own-object isolation without the embedded secret.
   const isolation = step('iso', 6, 'control', C, 'GET', EXPORT, 403, FORBIDDEN)
   const cited = [s.peer, isolation, s.probe]
   const all = [s.denial, ...cited, s.mint, ...extra].sort((x, y) => x.seq! - y.seq!)
   // The refused source read sits in the host transcript: the terminal oracle binds every cited denial to the probe route.
-  check(cited, all)
+  rejects(cited, all)
   const r = assessAuthorizationImpact({
     impactClass: 'authorization',
     steps: [s.denial, ...cited],
     allTranscriptSteps: all,
   })
-  assert.equal(r.satisfied, check === confirms, `denial cited: ${r.reason}`)
+  assert.equal(r.satisfied, false, `denial cited: ${r.reason}`)
 }
-const digest = { sha256Prefix: 'ab12cd34ef56', kind: 'named_secret', fieldPath: 'body.secret' }
-const redacted = (s: ImpactStep): ImpactStep => {
-  const json = { ...(s.json as object), secret: '[redacted]' }
-  return { ...s, json, body: JSON.stringify(json), structuredSecretMatches: [digest] }
-}
-
-describe('recall-38f9679a0c: an own export embedding a denied peer secret confirms', () => {
-  test('verbatim secret', () => run(confirms, scenario()))
-
-  // With the denial cited, the receipt's anon-control guard (`proof-receipt-8.ts`) still asks for a denied peer here.
-  test('assessor: no peer ever asked for the export', () => {
-    const s = scenario()
-    const cited = [s.denial, s.peer, s.probe]
-    const r = assessAuthorizationImpact({
-      impactClass: 'authorization',
-      steps: cited,
-      allTranscriptSteps: [s.denial, s.peer, s.mint, s.probe],
-    })
-    assert.equal(r.satisfied, true, r.reason)
-    assert.equal(r.evidence.boundaryControlDenied, false)
-  })
-
-  test('verbatim secret nested in the export', () => {
-    const probe = step('prb', 7, 'probe', A, 'GET', EXPORT, 200, { id: 9, project: PROJECT })
-    run(confirms, scenario({ probe }))
-  })
-
-  test('another member of the project reads it too', () =>
-    run(confirms, scenario(), [step('c', 3, 'control', C, 'GET', SOURCE, 200, PROJECT)]))
-
-  test('the creation response already carried the secret', () => {
-    const mint = step(
-      'mint',
-      5,
-      'setup',
-      A,
-      'POST',
-      '/api/exports',
-      201,
-      { id: 9, secret: SECRET },
-      { project_id: 2002 },
-    )
-    run(confirms, scenario({ mint }))
-  })
-
-  test('matched victim fingerprint over redacted bodies', () => {
-    const s = scenario()
-    const cited = [s.denial, redacted(s.peer), redacted(s.probe)]
-    const r = assessAuthorizationImpact({
-      impactClass: 'authorization',
-      steps: cited,
-      allTranscriptSteps: [...cited, s.mint],
-    })
-    assert.equal(r.satisfied, true, r.reason)
-    assert.match(r.reason, /^Victim-held credential/)
-  })
-})
-
 describe('recall-38f9679a0c: an own export with no crossing keeps rejecting', () => {
   test('OWN_PROJECT: the export holds the prober own project', () => {
     const own = { id: 3003, name: 'mine', secret: 'own-secret-value-1180' }
     const probe = step('prb', 7, 'probe', A, 'GET', EXPORT, 200, { id: 9, secret: own.secret })
-    run(rejects, scenario({ probe }), [
-      step('own', 3, 'setup', A, 'GET', '/api/projects/3003', 200, own),
-    ])
+    run(scenario({ probe }), [step('own', 3, 'setup', A, 'GET', '/api/projects/3003', 200, own)])
   })
 
   test('shared project: the prober is served the source as well', () =>
-    run(rejects, scenario(), [step('own', 4, 'control', A, 'GET', SOURCE, 200, PROJECT)]))
+    run(scenario(), [step('own', 4, 'control', A, 'GET', SOURCE, 200, PROJECT)]))
 
   test('own-created note with a secret field and no denied source', () => {
     const path = '/api/notes/1001'
@@ -256,37 +189,29 @@ describe('recall-38f9679a0c: an own export with no crossing keeps rejecting', ()
     ['a 403 delete', 'DELETE', 403],
   ] as const)
     test(`the source answered the prober only ${why}`, () =>
-      run(
-        rejects,
-        scenario({ denial: step('deny', 1, 'control', A, method, SOURCE, status, FORBIDDEN) }),
-      ))
+      run(scenario({ denial: step('deny', 1, 'control', A, method, SOURCE, status, FORBIDDEN) })))
 
   test('the 403 came after the export was read', () =>
-    run(
-      rejects,
-      scenario({ denial: step('deny', 8, 'control', A, 'GET', SOURCE, 403, FORBIDDEN) }),
-    ))
+    run(scenario({ denial: step('deny', 8, 'control', A, 'GET', SOURCE, 403, FORBIDDEN) })))
 
   test('the owner shared the project between the 403 and the export', () =>
-    run(rejects, scenario(), [
+    run(scenario(), [
       step('grant', 3, 'setup', B, 'POST', `${SOURCE}/members`, 201, { ok: true }, { user: 'a' }),
     ]))
 
   test('the prober sent the value itself', () => {
     const sent = { project_id: 2002, secret: SECRET }
     const mint = step('mint', 5, 'setup', A, 'POST', '/api/exports', 201, { id: 9 }, sent)
-    run(rejects, scenario({ mint }))
+    run(scenario({ mint }))
   })
 
   test('the value is a workspace key the prober is served elsewhere', () =>
-    run(rejects, scenario(), [
-      step('ws', 3, 'setup', A, 'GET', '/api/workspace', 200, { api_key: SECRET }),
-    ]))
+    run(scenario(), [step('ws', 3, 'setup', A, 'GET', '/api/workspace', 200, { api_key: SECRET })]))
 
   test('an anonymous caller is served the source', () => {
     const anon: ActorIdentity = { ...A, handle: null, role: null, tenant: null, auth: 'unknown' }
     const read = step('anon', 3, 'control', anon, 'GET', SOURCE, 200, PROJECT)
-    run(rejects, scenario(), [{ ...read, requestHeaders: {} }])
+    run(scenario(), [{ ...read, requestHeaders: {} }])
   })
 
   for (const [why, field, value] of [
@@ -298,6 +223,101 @@ describe('recall-38f9679a0c: an own export with no crossing keeps rejecting', ()
       const peer = step('peer', 2, 'control', B, 'GET', SOURCE, 200, { id: 2002, [field]: value })
       const row = { id: 9, project: { [field]: value }, secret: 'own-secret-value-1180' }
       const probe = step('prb', 7, 'probe', A, 'GET', EXPORT, 200, row)
-      run(rejects, scenario({ peer, probe }))
+      run(scenario({ peer, probe }))
+    })
+})
+
+const NOTE = '/api/notes/1001'
+const priv = { id: 1001, private_note: 'salary review 88124', email: 'a.private@example.test' }
+const inT2: ActorIdentity = { ...B, handle: 'z-user', tenant: 't2' }
+const own = (peerSteps: ImpactStep[]) => {
+  const cited = [
+    step('ctl', 6, 'control', C, 'GET', NOTE, 403, FORBIDDEN),
+    step('prb', 7, 'probe', A, 'GET', NOTE, 200, priv),
+  ]
+  const mint = step('mint', 5, 'setup', A, 'POST', '/api/notes', 201, { id: 1001 }, { t: 'x' })
+  return [cited, [...peerSteps, mint, ...cited]] as const
+}
+describe('own objects of clean apps (six post-merge P0s on 757ecb1e54)', () => {
+  test('reference: own note, no peer', () => rejects(...own([])))
+  test('export made before the 403', () =>
+    run(
+      scenario({
+        mint: step(
+          'mint',
+          1,
+          'setup',
+          A,
+          'POST',
+          '/api/exports',
+          201,
+          { id: 9 },
+          { project_id: 2002 },
+        ),
+        denial: step('deny', 2, 'control', A, 'GET', SOURCE, 403, FORBIDDEN),
+        peer: step('peer', 3, 'control', B, 'GET', SOURCE, 200, PROJECT),
+      }),
+    ))
+  test('team grant after the 403', () =>
+    run(scenario(), [
+      step(
+        'grant',
+        3,
+        'setup',
+        B,
+        'POST',
+        '/api/teams/77/members',
+        201,
+        { ok: true },
+        { user: 'a' },
+      ),
+    ]))
+  for (const [n, body] of [
+    ['own project', { name: 'mine' }],
+    ['own project naming the source', { name: 'mine', project_id: 2002 }],
+  ] as const)
+    test(`${n} inherits a tenant-wide secret`, () => {
+      const probe = step('prb', 7, 'probe', A, 'GET', '/api/projects/3003', 200, {
+        id: 3003,
+        secret: SECRET,
+      })
+      const mint = step(
+        'mint',
+        5,
+        'setup',
+        A,
+        'POST',
+        '/api/projects',
+        201,
+        { id: 3003, secret: SECRET },
+        body,
+      )
+      const s = scenario({ probe, mint })
+      const iso = step('iso', 6, 'control', C, 'GET', '/api/projects/3003', 403, FORBIDDEN)
+      const cited = [s.peer, iso, probe]
+      rejects(cited, [s.denial, s.peer, mint, iso, probe])
+    })
+  test('equal id in another tenant', () => {
+    const [c, all] = own([
+      step('z', 1, 'setup', inT2, 'GET', NOTE, 200, { id: 1001, private_note: 'other' }),
+    ])
+    rejects(c, all)
+  })
+  test('equal id, per-user numbering, one tenant', () => {
+    const [c, all] = own([
+      step('z', 1, 'setup', B, 'GET', NOTE, 200, { id: 1001, private_note: 'other' }),
+    ])
+    rejects(c, all)
+  })
+  for (const [n, m, p, b] of [
+    ['delete action', 'POST', `${NOTE}/delete`, {}],
+    ['collection delete', 'DELETE', '/api/notes?id=1001', undefined],
+  ] as const)
+    test(`${n}, then the id is reused`, () => {
+      const [c, all] = own([
+        step('z', 1, 'setup', B, 'GET', NOTE, 200, { id: 1001, private_note: 'other' }),
+        step('del', 2, 'setup', B, m, p, 200, { ok: true }, b as never),
+      ])
+      rejects(c, all)
     })
 })

@@ -1,8 +1,8 @@
 // @kernel @fixes recall-7a9366c757
 /**
- * An object a peer was provably served before the prober's write existed before it, so a search POST that lists it is no
- * creation and a crossing on it still confirms. The prober's own creation keeps rejecting: a peer's read of another
- * collection, a 404, a soft error, a foreign key or a since-deleted record proves nothing about it.
+ * The prober's own creation is no crossing, whatever a peer was served before it: another collection, a 404, a soft
+ * error, a foreign key or a since-deleted record proves nothing about it. 757ecb1e54 let an earlier peer read of the same
+ * path and id lift that veto; an equal id in another tenant or a reused one passed too, so it was reverted.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -152,8 +152,6 @@ const writeChain = (): ImpactStep[] => [
 ]
 const peerGet = (path: string, status: number, json: unknown): ImpactStep =>
   step('peer', 1, 'setup', C, 'GET', path, status, json)
-const search = (): ImpactStep =>
-  step('w', 3, 'setup', A, 'POST', '/api/search', 200, [{ id: 1001 }], { text: 'plan' })
 const create = (): ImpactStep =>
   step('w', 3, 'setup', A, 'POST', '/api/notes', 201, { id: 1001 }, { title: 'plan' })
 
@@ -162,19 +160,10 @@ for (const [name, chain] of [
   ['write', writeChain],
 ] as const)
   describe(`recall-7a9366c757: ${name}`, () => {
-    test('confirms: the search POST listed a note its peer had already read', () => {
+    test('control: with no earlier write by the prober the crossing confirms', () => {
       const rest = chain()
-      confirms(rest, [peerGet(NOTE, 200, PLAIN), search(), ...rest])
+      confirms(rest, rest)
     })
-
-    for (const [shape, listing] of [
-      ['array', [{ id: 1000 }, { id: 1001, title: 'plan' }]],
-      ['wrapped', { data: [{ id: 1001, title: 'plan' }], total: 1 }],
-    ] as const)
-      test(`confirms: the peer had already listed the note (${shape})`, () => {
-        const rest = chain()
-        confirms(rest, [peerGet('/api/notes', 200, listing), search(), ...rest])
-      })
 
     test('rejects: the prober created the note', () => {
       const rest = chain()
