@@ -18,6 +18,11 @@ import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
 import { stepRequestBody } from '../core/receipts/recorded-request-body.ts'
 import type { ActorIdentity, ImpactStep } from '../kernel/ir/oracle-invariants-types.ts'
 import { walkJsonLeavesBounded } from '../kernel/support/bounded-json-walk.ts'
+import {
+  isStepReadOp,
+  isSuccessStatus,
+  sameOperationSteps,
+} from '../kernel/support/non-public-wire-stage.ts'
 import { flattenJson } from '../kernel/support/origin-and-body-primitives.ts'
 
 /** Scalar wire leaves that never bind an owner: the empty string, `0`, and the JSON / JS literal names. */
@@ -101,12 +106,23 @@ function carried(step: ImpactStep, isUnread: (step: ImpactStep) => boolean): str
   return [...path, ...text, ...form, ...bodies.flatMap(b => b.seen.map(([, v]) => v))]
 }
 
+/** A served control read of the probe's own operation and target: what the publicness veto compares the probe with. */
+const isOwnerReference = (step: ImpactStep, probe: ImpactStep): boolean =>
+  step.arm === 'control' &&
+  isSuccessStatus(step.status) &&
+  isStepReadOp(step) &&
+  (step.pathAndQuery === undefined ||
+    probe.pathAndQuery === undefined ||
+    step.pathAndQuery === probe.pathAndQuery) &&
+  sameOperationSteps(step, probe)
+
 /**
  * Fresh victim-written values: content values a victim principal wrote (JSON request body) through a successful mutating
  * exchange recorded before the probe that no earlier exchange carried, minus anything a non-victim exchange (other than
  * the probe) carried anywhere in the transcript. C60: bodies are wire text (`wireRequestPayload`). A victim exchange with
  * no single reading stops the collection: it and every later write bind nothing, earlier writes keep their values. A
- * non-victim one empties the set (only a victim-tenant canary can still bind).
+ * non-victim one, or an owner reference of the probe (`isOwnerReference`: the publicness veto cannot read it, so the record
+ * may be served to everyone), empties the set wherever it was recorded (only a victim-tenant canary can still bind).
  */
 export function victimWrittenValues(args: {
   probe: ImpactStep
@@ -130,9 +146,12 @@ export function victimWrittenValues(args: {
     for (const v of seen) prior.add(v)
   }
   for (const st of steps) {
-    if (st === probe || isVictim(st.actor)) continue
+    if (st === probe) continue
+    const victim = isVictim(st.actor)
+    if (victim && !isOwnerReference(st, probe)) continue
     const seen = carried(st, isUnread)
-    if (!seen) return new Set() // C60: an unreadable non-victim body may carry any value
+    if (!seen) return new Set() // C60: an unreadable non-victim body or owner reference may carry any value
+    if (victim) continue
     for (const v of seen) out.delete(v)
   }
   return out
