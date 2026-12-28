@@ -848,6 +848,10 @@ const argLeavesOf = (f: FactExchange): readonly JsonLeaf[] => {
 const argLeafAt = (f: FactExchange, path: string): JsonLeaf | undefined =>
   argLeavesOf(f).find(l => l.path === path)
 
+/** The place of a leaf, whatever list position its row holds: a listing may move a row between two reads. */
+// @syntactic-regex: wire-grammar the `[0]` list positions of a `JsonLeaf` path.
+const placeOf = (l: JsonLeaf): string => l.path.replace(/\[\d+\]/g, '[]')
+
 /**
  * `before` already held the record `row` at every place where the `readback` names it by own id (list positions apart), so
  * the probe changed that record and did not create it. An unread or server-rendered read shows no such place.
@@ -857,10 +861,7 @@ const heldRowBefore = (before: FactExchange, readback: FactExchange, row: string
     const leaves = collectJsonLeavesBounded(root)
     const named = leaves.kind === 'ok' ? leaves.value : []
     return new Set(
-      named.flatMap(l =>
-        // @syntactic-regex: wire-grammar the `[0]` list positions of a `JsonLeaf` path.
-        isRecordIdKey(l.key) && String(l.value) === row ? [l.path.replace(/\[\d+\]/g, '[]')] : [],
-      ),
+      named.flatMap(l => (isRecordIdKey(l.key) && String(l.value) === row ? [placeOf(l)] : [])),
     )
   }
   const [was, now] = [before, readback].map(f => jsonReadingsOf(f)?.map(placesIn) ?? [])
@@ -1296,11 +1297,11 @@ const actsOn = (f: FactExchange, readback: FactExchange): boolean => {
   return at.length === base.length + 1 && isPrefix(base, at)
 }
 
-/** The amount a leaf states: a JSON number, or its plain decimal spelling (a form field, a quoted amount). */
+/** The amount a leaf states: a JSON number, or its plain decimal spelling (a form field, a quoted or padded amount). */
 const amountOf = ({ value }: JsonLeaf): number | null => {
   if (typeof value === 'number') return value
   // @syntactic-regex: rfc RFC 8259 §6 number without an exponent.
-  return typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : null
+  return typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : null
 }
 
 /** `a` and `b` are one amount, up to the rounding of a decimal balance. */
@@ -1352,7 +1353,7 @@ const statedNumbers = (f: FactExchange): readonly JsonLeaf[] | null => {
   return leaves.value.filter(l => !isRecordIdKey(l.key) && amountOf(l) !== null)
 }
 
-/** Every number `f` answers, by path (`null`: its JSON was not read whole). */
+/** Every number `f` answers, by {@link placeOf} (`null`: its JSON was not read whole). */
 const answeredNumbers = (f: FactExchange): readonly (readonly [string, number])[] | null => {
   const walks = (jsonReadingsOf(f) ?? []).map(collectJsonLeavesBounded)
   if (walks.length === 0) return null
@@ -1361,7 +1362,7 @@ const answeredNumbers = (f: FactExchange): readonly (readonly [string, number])[
     if (walk.kind !== 'ok') return null
     for (const leaf of walk.value) {
       const n = amountOf(leaf)
-      if (n !== null) numbers.push([leaf.path, n])
+      if (n !== null) numbers.push([placeOf(leaf), n])
     }
   }
   return numbers
@@ -1369,16 +1370,17 @@ const answeredNumbers = (f: FactExchange): readonly (readonly [string, number])[
 
 /**
  * `move` may be the app taking back what the probe and its repeats added: it is no smaller than what one attempt changed in
- * some number of the readback (or a read is unread). A smaller loss leaves part of the repeated effect in place.
+ * some number of the readback (or a read is unread). A smaller loss leaves part of the repeated effect in place. A number is
+ * compared with every one at its place, in any row: the credited row may have moved in the listing.
  */
 const mayUndoAttempts = ({ before, readback }: RecordedRound, move: number): boolean => {
   const was = before === null ? null : answeredNumbers(before)
   const now = answeredNumbers(readback)
   if (was === null || now === null) return true
-  return now.some(([path, n]) =>
+  return now.some(([place, n]) =>
     was.some(([at, m]) => {
       const added = Math.abs(n - m)
-      return at === path && added > 0 && (Math.abs(move) >= added || sameAmount(added, move))
+      return at === place && added > 0 && (Math.abs(move) >= added || sameAmount(added, move))
     }),
   )
 }

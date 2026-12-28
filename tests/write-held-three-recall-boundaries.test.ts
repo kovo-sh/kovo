@@ -123,6 +123,24 @@ describe('an action beside a grant whose request states no amount', () => {
     assert.equal(explains(-100, act('settings', { dailyLimit: 100 })), false)
     assert.equal(explains(-80, act('settings', { dailyLimit: 80 })), false)
   })
+  test('REJECT: a voided total beside a balance the wire pads, or a credited row that moved in its listing', () => {
+    const setting = send('POST', '/wallets/settings', { dailyLimit: 100 })
+    const round = (before: FactExchange, readback: FactExchange) => ({
+      ...{ probe: send('PATCH', '/wallets/w-a', { code: 'WELCOME' }), before, readback },
+      ...{ targetId: 'w-a', leakedRowId: null },
+    })
+    const [a, b] = [(balance: number) => ({ id: 'w-a', balance }), { id: 'w-b', balance: 1000 }]
+    const moved = round(json('/wallets', [b, a(50)]), json('/wallets', [a(100), b]))
+    assert.equal(statesMove(setting, [setting], moved, -100), false)
+    assert.equal(statesMove(setting, [setting], moved, -50), false)
+    const debit = send('POST', '/wallets/debit', { amount: 30 })
+    assert.equal(statesMove(debit, [debit], moved, -30), true, 'TP: less than one grant')
+    const padded = (balance: string) => json(WALLET, { id: '7', balance })
+    const cited = { ...moved, probe: act('redeem', { code: 'WELCOME' }), targetId: '7' }
+    const own = act('settings', { dailyLimit: 100 })
+    const wire = { ...cited, before: padded('  50'), readback: padded(' 100') }
+    assert.equal(statesMove(own, [own], wire, -100), false)
+  })
   test('REJECT: several numbers leave open which one is the amount', () => {
     assert.equal(explains(-30, act('debit', { amount: 30, limit: 7 })), false)
     assert.equal(explains(-80, act('debit', { amount: 30 }), act('settings', { cap: 80 })), false)
