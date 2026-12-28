@@ -55,10 +55,12 @@ const UAC_POLL_MS = 1000
  * busy marker). Plain words for the person at the computer: nothing is stuck, Windows goes first.
  */
 export const WINDOWS_BUSY = 'Windows is installing updates first; this can take a while'
-/** The launcher inside the distro; also the wsl.conf boot command (provision.sh). */
+/** The launcher inside the distro: the only thing that starts its dockerd (kovo-dockerd-up.sh says why). */
 const DOCKERD_UP = '/usr/local/bin/kovo-dockerd-up'
 /** Atomically (re)install the launcher from stdin, then run it: existing distros pick up a fixed script. */
 const DOCKERD_UP_INSTALL = `cat > ${DOCKERD_UP}.new && chmod 0755 ${DOCKERD_UP}.new && mv -f ${DOCKERD_UP}.new ${DOCKERD_UP} && exec ${DOCKERD_UP}`
+/** The launcher's lock file. It lives on the distro's /run tmpfs, so it is gone once the distro has stopped. */
+const DOCKERD_LOCK = '/run/kovo-dockerd-up.lock'
 const SETUP_RETRY = 'kovo setup --json'
 const PS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']
 const RESTART_CODES = new Set([3010, 1641])
@@ -134,9 +136,30 @@ async function markWslOobeComplete(ctx) {
   if (r.code !== 0) ctx.log(`windows: could not set OOBEComplete (code ${r.code}): ${r.stderr.trim()}`)
 }
 
+/** `wsl --list --quiet` output names the kovo distro. */
+const listsKovo = r => wslText(r.stdout).split(/\r?\n/).some(line => line.trim() === DISTRO)
+
 async function kovoDistroExists(ctx) {
   const r = await run(ctx, 'wsl', ['--list', '--quiet'])
-  return r.code === 0 && wslText(r.stdout).split(/\r?\n/).some(line => line.trim() === DISTRO)
+  return r.code === 0 && listsKovo(r)
+}
+
+/**
+ * True when the kovo distro has stopped since the CLI last started its engine: it is not running now, or it runs again
+ * without the launcher's lock file (any `wsl -d kovo` command, such as a failed docker one, wakes a stopped distro).
+ * A check that fails is logged and reads as "not known to have stopped".
+ * @param {Pick<RuntimeCtx, 'exec' | 'log'>} ctx @returns {Promise<boolean>}
+ */
+export async function distroStopped(ctx) {
+  const listed = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
+  if (listed.code !== 0) {
+    ctx.log(`windows: could not list the running distros: ${wslFailure(listed)}`)
+    return false
+  }
+  if (!listsKovo(listed)) return true
+  const lock = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'test', '-e', DOCKERD_LOCK])
+  if (lock.code !== 0 && lock.code !== 1) ctx.log(`windows: could not look into the kovo distro: ${wslFailure(lock)}`)
+  return lock.code === 1
 }
 
 const exists = (ctx, path) => ctx.fs.readFile(path, 'utf8').then(() => true, () => false)
@@ -169,9 +192,10 @@ function engineLogTail(log) {
 
 /**
  * Rewrite the distro's kovo-dockerd-up launcher from kovo-dockerd-up.sh, then run it: start dockerd idempotently
- * and wait for its unix socket. A failure is a retry (dockerd often starts on the next try); remediation commands
- * stay safe retries. Only a second failure in a row also names removing Kovo, in the message, as the user's last
- * resort (never as a command an agent would run).
+ * and wait for its unix socket. It also moves an older install over: the wsl.conf boot command goes, and a dockerd
+ * the distro's init owns is replaced by one this WSL session owns, with its containers started again. A failure is a
+ * retry (dockerd often starts on the next try); remediation commands stay safe retries. Only a second failure in a row
+ * also names removing Kovo, in the message, as the user's last resort (never as a command an agent would run).
  * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'up' } | Blocked>}
  */
 async function ensureDistroDockerd(ctx) {
@@ -179,6 +203,8 @@ async function ensureDistroDockerd(ctx) {
   const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-c', DOCKERD_UP_INSTALL], { input: launcher })
   const marker = dockerdFailedMarker(ctx)
   if (r.code === 0) {
+    const notes = withoutWslNotices(wslText(r.stderr))
+    if (notes) ctx.log(`windows: kovo-dockerd-up: ${notes}`)
     await ctx.fs.rm(marker, { recursive: true, force: true })
     return { kind: 'up' }
   }

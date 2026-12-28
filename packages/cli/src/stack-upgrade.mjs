@@ -11,7 +11,8 @@ import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullStackImages,
   readContainerSessionToken,
-  recordServerPin, renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, waitForHealth, writeAtomic, writeState,
+  recordServerPin, renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, stoppedDistroError, waitForHealth, writeAtomic,
+  writeState,
 } from './stack.mjs'
 import { CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
 import { DEFAULT_IMAGE_TAG } from './version.mjs'
@@ -154,7 +155,9 @@ async function upgradeStack(ctx, flags) {
 
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
-  if (up.code !== 0) throw await composeUpFailure(ctx, up)
+  if (up.code !== 0) {
+    throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
+  }
   const server = await recordServerPin(ctx, config, flags)
 
   let healthy = null
@@ -168,7 +171,8 @@ async function upgradeStack(ctx, flags) {
           hint: `${DEGRADED_DOCKER_HINT} Then run: ${degradedDockerRemediation(flags.dir).command}`,
         })
       }
-      throw new CliError(`Kovo did not become healthy within ${timeoutSec}s after upgrading to ${config.tag} (last: ${last}).`, {
+      const failure = `Kovo did not become healthy within ${timeoutSec}s after upgrading to ${config.tag} (last: ${last})`
+      throw await stoppedDistroError(ctx, config, failure) ?? new CliError(`${failure}.`, {
         hint: 'Inspect `kovo logs --service kovo`; to roll back, reinstall the previous Kovo CLI (the CLI and its server move together).',
       })
     }
