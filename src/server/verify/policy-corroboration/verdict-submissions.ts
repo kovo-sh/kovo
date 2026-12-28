@@ -1,7 +1,9 @@
 /**
  * The `submit_verdict` handling of ONE live Defense-Attorney conversation: the structural decoder
  * (`checkSubmitVerdictCall`, resubmission after every malformed call), the same resubmission for a conviction citing
- * nothing, a sticky self-contradiction, and exactly ONE span-verification resubmission.
+ * nothing, a sticky self-contradiction, exactly ONE span-verification resubmission, and exactly ONE question to an
+ * acquittal under a no-group rule whose policy file it did not cite through (`unassigned-record-check.ts`; an acquittal
+ * repeated after it stands).
  *
  * A call is read as a verdict only when it is the ONLY tool call of its assistant turn. Beside any other call it was
  * written before that call's result existed (a source read or a second verdict), so it cannot rest on it: it is answered
@@ -41,6 +43,7 @@ import {
   SUBMIT_VERDICT_TOOL_NAME,
   submitVerdictRejectionText,
 } from './submit-verdict.ts'
+import { unassignedRecordQuestionOf } from './unassigned-record-check.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
 export interface CitationSource {
@@ -68,7 +71,7 @@ export interface VerdictSubmissions {
 /** The first self-contradiction of the conversation (`none` until one is submitted; never cleared). */
 type Admission = { readonly kind: 'none' } | { readonly kind: 'admitted'; readonly detail: string }
 
-type SpanRetry = 'available' | 'spent'
+type OneShot = 'available' | 'spent'
 
 /** The one-shot retry text when the host gate would abstain ONLY for unverified spans; else `null`. */
 function spanRetryTextOf(
@@ -110,14 +113,15 @@ const stickyContradiction = (detail: string): SubmitVerdictCall => ({
 
 /**
  * One conversation's submissions: resubmission after every malformed call or uncited conviction, one rejection for a
- * self-contradiction (then sticky), at most one span-verification resubmission.
+ * self-contradiction (then sticky), at most one span-verification resubmission and one unassigned-record question.
  */
 export function createVerdictSubmissions(
   brief: AttorneyBrief,
   source: CitationSource,
 ): VerdictSubmissions {
   let lastRejected: AttorneyInvocation | null = null
-  let spanRetry: SpanRetry = 'available'
+  let spanRetry: OneShot = 'available'
+  let unassignedQuestion: OneShot = 'available'
   let admission: Admission = { kind: 'none' }
   /** The rejection this turn got, and the one an earlier turn got with no exploration since (`null`: none). */
   let turnRejection: string | null = null
@@ -162,6 +166,15 @@ export function createVerdictSubmissions(
         toolResult: submitVerdictRejectionText(uncited, brief),
         invocation,
       }
+    }
+    const question =
+      unassignedQuestion === 'available' && decoded?.kind === 'parsed'
+        ? unassignedRecordQuestionOf(decoded.reply, source)
+        : null
+    if (question !== null) {
+      unassignedQuestion = 'spent'
+      lastRejected = checked.invocation
+      return { kind: 'rejected', toolResult: question, invocation: checked.invocation }
     }
     if (spanRetry === 'spent' || checked.invocation.kind !== 'submitted') return checked
     const retry = spanRetryTextOf(brief, source, checked.invocation.args)

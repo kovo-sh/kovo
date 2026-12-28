@@ -80,6 +80,7 @@ test('submitVerdictTool: violationCase, steelmanDefense, then the structured fac
     'executedBranchPolicy',
     'restrictionBasis',
     'requirementBasis',
+    'unassignedRecordRule',
     'label',
     'citations',
   ]

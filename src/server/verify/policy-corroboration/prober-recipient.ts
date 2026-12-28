@@ -137,6 +137,24 @@ export function attestedIdentitiesOf(
   ])
 }
 
+/** The primary ids the self records of the recorded personas state, `reads` (any persona's) beside the capsule's own. */
+export function recordedPrincipalIdsOf(
+  snapshot: KernelInputSnapshotV1,
+  reads: readonly KisFact[],
+): ReadonlySet<string> {
+  const beside = { ...snapshot, facts: [...snapshot.facts, ...reads] }
+  const actor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)?.actorPersona
+  return new Set(
+    snapshot.personas.flatMap(({ handle }) => {
+      const attested =
+        handle === actor
+          ? attestedIdentitiesOf(snapshot, handle)
+          : identitySetOf(namingHandleOf(snapshot, handle))
+      return selfRecordIdsOf(beside, handle, attested).filter(id => !isMailbox(id))
+    }),
+  )
+}
+
 /** The values the host attests as `probe`'s actor and not as `owner`'s (trimmed, case-folded). */
 function proberIdentifiersOf(
   snapshot: KernelInputSnapshotV1,

@@ -349,6 +349,7 @@ const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply =
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
   requirementBasis: 'executable_production_code',
+  unassignedRecordRule: 'not_relied_on',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [
     { path: 'src/routes/hook.ts', startLine: 42, endLine: 68, role: 'unguarded_path' },

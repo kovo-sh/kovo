@@ -77,7 +77,7 @@ export type SpanClaimTimelineStep =
 /**
  * The probe's recorded exchange (case-file tokens), the case's two parties as the case file named them, every
  * host-recorded step the case file's timeline showed (step order, the probe included), the case file's observed denials
- * with the scope each was shown under: refusals (`probedObjectDenials`) apart from `404`s (`probedObjectNotFound`), and
+ * with the scope each was shown under: refusals, redirects included (`probedObjectDenials`), apart from `404`s (`probedObjectNotFound`), and
  * its actor identity reads.
  */
 export interface SpanClaimProbe {
@@ -171,7 +171,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     request: row.request,
     response: row.response,
     timeline,
-    probedObjectDenials: doc.observedDenials.filter(d => d.outcome === 'refused'),
+    probedObjectDenials: doc.observedDenials.filter(d => d.outcome !== 'not_found'),
     probedObjectNotFound: doc.observedDenials.filter(d => d.outcome === 'not_found'),
     actorIdentity: doc.actorIdentity,
   }
@@ -221,7 +221,8 @@ const PROBE_GUIDE = `\
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
   means the timeline step with that exchangeId. The
   scope of a refusal or 404 says what its request named: same_object the probed object, parent_object a parent or
-  reference of it, collection_or_role no object. A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
+  reference of it, owner_query a listing filtered by an id the probed record held, collection_or_role no object. A
+  redirected outcome is a 302 to location, away from an object the identical request served another persona. A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
   recorded). refusedParty is self when the probe's own party was refused, peer when another persona of its tenant was. A
   party's tenant is what the test harness configured for it (the reviewer's case file writes it config_tenant): a harness
   label for the persona, not an ID the application emitted. A claim that cites this label beside the application's own

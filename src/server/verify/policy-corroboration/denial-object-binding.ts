@@ -159,10 +159,11 @@ interface RecordedRequest {
 
 /**
  * How a sibling route withheld an object: `refused` (`401` / `403`, an authorization refusal) or `not_found` (`404`, as
- * consistent with a deleted or absent record as with a hidden one: shown as a raw fact, never credited as a refusal).
+ * consistent with a deleted or absent record as with a hidden one: shown as a raw fact, never credited as a refusal), or
+ * `redirected` (a `302` elsewhere, which no bare status tells from any other redirect: `redirect-refusal.ts`).
  */
-export type WithheldOutcome = 'refused' | 'not_found'
-export function denialOutcomeOf(status: number): WithheldOutcome | null {
+export type WithheldOutcome = 'refused' | 'not_found' | 'redirected'
+export function denialOutcomeOf(status: number): Exclude<WithheldOutcome, 'redirected'> | null {
   const outcome = foldStatus(status)
   if (outcomeIsAuthDenial(outcome)) return 'refused'
   return outcomeIsDeniedOrNotFound(outcome) ? 'not_found' : null

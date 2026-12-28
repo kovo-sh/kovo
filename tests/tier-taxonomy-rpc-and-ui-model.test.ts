@@ -99,6 +99,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
+        unassignedRecordRule: 'not_relied_on',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),
       },

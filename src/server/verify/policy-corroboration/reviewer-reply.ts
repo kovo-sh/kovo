@@ -29,6 +29,18 @@ export type LabelPermutation = readonly [
 ]
 
 /**
+ * Whether the reply acquits under a rule that records assigned to no group are visible, and what the other access helpers
+ * of the file stating that rule do with the records of higher-ranked owners.
+ */
+export const UNASSIGNED_RECORD_RULES = [
+  'not_relied_on',
+  'relied_on_no_sibling_restricts',
+  'relied_on_sibling_restricts',
+] as const
+/** `unstated`: the call left the answer out, or its class is no access-control class (never offered there). */
+export type UnassignedRecordRule = (typeof UNASSIGNED_RECORD_RULES)[number] | 'unstated'
+
+/**
  * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its
  * structured facts (`SourceReviewFacts`) are kept whole: the span-claim check tests each against the cited bytes, and a
  * `judged` verdict persists each for post-run audit.
@@ -36,6 +48,7 @@ export type LabelPermutation = readonly [
 export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly violationCase: string
   readonly steelmanDefense: string
+  readonly unassignedRecordRule: UnassignedRecordRule
   readonly label: DefenseAttorneyLabel
   readonly citations: readonly RoledCitation[]
 }
@@ -45,6 +58,7 @@ export type MalformedReplyReason =
   | 'unexpected_key'
   | 'violation_case_not_string'
   | 'steelman_not_string'
+  | 'unassigned_record_rule_not_offered'
   | 'label_not_offered'
   | 'citations_not_array'
   | 'citation_malformed'

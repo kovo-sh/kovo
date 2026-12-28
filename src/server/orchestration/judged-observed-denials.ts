@@ -24,15 +24,21 @@
  * the case file then keeps only the refusals that bear on the probe (`sibling-facts.ts`) and blinds every party
  * (`case-file.ts`).
  *
+ * A `302` that withheld an object is read apart, off the whole exchange (`judged-redirect-denials.ts`).
+ *
  * Beside the denials ride the whole served reads that name no object, of every persona (`identityReadIndexOf`): the rows
  * are picked off the same decoded stream, and only those few have their bodies read.
  */
 import type { PublicPersona } from '../../domain/persona.ts'
-import { routeOf } from '../core/url/lead-operation-key.ts'
-import { erasedRoute } from '../core/url/route-shape.ts'
-import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import { foldStatus } from '../protocol/wire-outcome.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
+import { redirectDenialIndexOf } from './judged-redirect-denials.ts'
+import {
+  declaredRouteReaderOf,
+  flippedReaderOf,
+  originOf,
+  ownOperationOf,
+} from './judged-wire-join.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import {
   readWireOf,
@@ -77,9 +83,6 @@ interface ObservedDenialIndexInput {
 
 type ObservedDenialLead = Pick<StoredVerificationLead, 'origin' | 'method' | 'pathTemplate'>
 
-const originOf = (raw: string | null | undefined): string | null =>
-  typeof raw === 'string' && URL.canParse(raw) ? new URL(raw).origin : null
-
 interface RouteGroup {
   readonly origin: string
   readonly method: string
@@ -107,30 +110,6 @@ interface OriginDenial {
   readonly fact: SiblingDenialFact
 }
 
-type RowRequest = Pick<WireRow, 'origin' | 'method' | 'pathAndQuery'>
-
-/**
- * Whether `handle`'s authority over the row's route flipped anywhere in the run, asked once per target. The question names
- * no recorded exchange, so the reader answers for every universe at once (fail closed).
- */
-function flippedReaderOf(
-  flips: RunAuthority['flips'],
-): (handle: string, row: RowRequest) => boolean {
-  const known = new Map<string, boolean>()
-  return (handle, { origin, method, pathAndQuery }) => {
-    const path = pathAndQuery.split('?', 1)[0]!
-    const key = JSON.stringify([handle, origin, path])
-    let isFlipped = known.get(key)
-    if (isFlipped === undefined) {
-      const actor = { actorPersona: handle, actorTenant: null }
-      const at: KisFact = { exchangeId: '', seq: null, origin, method, path, status: 0, ...actor }
-      isFlipped = flips([at]).kind !== 'none'
-      known.set(key, isFlipped)
-    }
-    return isFlipped
-  }
-}
-
 /** What a request on `template` names: a path id or a decoded argument is an object, unless it is a plain read's query. */
 function requestKindOf(template: string, path: string, wire: DecodedWire): RouteDenialFact['kind'] {
   const { bindings, innermost } = requestObjectOf(template, path)
@@ -141,7 +120,8 @@ function requestKindOf(template: string, path: string, wire: DecodedWire): Route
 }
 
 /**
- * A `403` on a REST read naming no object, which never served the refused persona either (that would be a passing refusal,
+ * A `403` on a REST read naming no object, or only a query (the case file shows that one only when it filters by an id the
+ * probed record held), which never served the refused persona either (that would be a passing refusal,
  * no line). A `401` is a lapsed session, and a refused write may lack its anti-forgery token.
  */
 const isLoneRefusal = (
@@ -150,7 +130,7 @@ const isLoneRefusal = (
   { fact, ...asked }: IndexedExchange,
 ): boolean =>
   g.opId === '' &&
-  asked.names === 'route_denial' &&
+  asked.names !== 'object_denial' &&
   asked.isReadOperation &&
   foldStatus(fact.status).kind === 'forbidden' &&
   ![...g.served.values()].some(
@@ -162,15 +142,7 @@ export function observedDenialIndexOf(
   input: ObservedDenialIndexInput,
 ): (lead: ObservedDenialLead) => readonly SiblingDenialFact[] {
   const isFlipped = flippedReaderOf(input.flips)
-  const routesByOp = new Map<string, string[]>()
-  for (const r of input.routes) {
-    const origin = originOf(r.origin)
-    if (origin === null) continue
-    const key = `${origin} ${r.method.toUpperCase()}`
-    const declared = routesByOp.get(key) ?? []
-    declared.push(r.pathTemplate)
-    routesByOp.set(key, declared)
-  }
+  const declaredRouteOf = declaredRouteReaderOf(input.routes)
   const personaOf = (handle: string): ReviewerPersona => ({
     handle,
     tenantRef: input.personas.get(handle)?.tenantRef ?? null,
@@ -189,7 +161,7 @@ export function observedDenialIndexOf(
     if (row.finalOrigin != null && originOf(row.finalOrigin) !== origin) continue
     const method = row.method.toUpperCase()
     const path = row.pathAndQuery
-    const route = routeOf(routesByOp.get(`${origin} ${method}`) ?? [], path, opId)
+    const route = declaredRouteOf(origin, method, path, opId)
     if (route.kind !== 'unique' || isFlipped(handle, row)) continue
     const key = JSON.stringify([origin, method, route.identity, opId])
     let group = groups.get(key)
@@ -264,17 +236,9 @@ export function observedDenialIndexOf(
       }
   return lead => {
     const origin = originOf(lead.origin)
-    const method = lead.method.toUpperCase()
-    const own = erasedRoute(lead.pathTemplate)
-    const { opId } = splitOperationSuffix(lead.pathTemplate)
-    // A side naming no protocol call may be any call of the endpoint, so it counts as the lead's own (fail closed).
-    const isOwnCall = (d: OriginDenial): boolean => opId === '' || d.opId === '' || d.opId === opId
+    const isOwn = ownOperationOf(lead)
     return denials
-      .filter(
-        d =>
-          d.origin === origin &&
-          !(d.fact.method === method && erasedRoute(d.fact.routeTemplate) === own && isOwnCall(d)),
-      )
+      .filter(d => d.origin === origin && !isOwn(d.fact.method, d.fact.routeTemplate, d.opId))
       .map(d => d.fact)
   }
 }
@@ -334,6 +298,7 @@ export function siblingFactIndexOf(
   input: Omit<ObservedDenialIndexInput, 'rows'> & IdentityReadIndexInput,
 ): (lead: ObservedDenialLead) => readonly ObservedDenialFact[] {
   const denialsOf = observedDenialIndexOf(input)
+  const redirectsOf = redirectDenialIndexOf(input)
   const identityReadsOf = identityReadIndexOf(input)
-  return lead => [...denialsOf(lead), ...identityReadsOf(lead)]
+  return lead => [...denialsOf(lead), ...redirectsOf(lead), ...identityReadsOf(lead)]
 }

@@ -9,18 +9,21 @@
  *     a key naming that collection (`{"projectId":7}` beside `/projects/7`);
  *   - `collection_or_role`: a `401` / `403` (never a `404`) of a request naming no object at all, or only a query on a
  *     collection the probe's route names too, while another persona was served the very same request. A `403` nobody else
- *     was recorded being served (`UnpairedDenialFact`) counts only for a read of a collection the probe's route names.
- * The last two are kept for the actor itself alone: a peer's refusal counts only on the probed object. A refusal of any
- * other object says nothing about the probe and reaches no reader.
+ *     was recorded being served (`UnpairedDenialFact`) counts only for a read of a collection the probe's route names;
+ *   - `owner_query`: a `403` of a read of that collection filtered by an id the probed record itself held before the probe
+ *     (`?user=1` beside a record of user 1, `pre-write-owner.ts`), whether or not another persona was served it.
+ * All but the first are kept for the actor itself alone: a peer's refusal counts only on the probed object. A `302` that
+ * sent a reader elsewhere (`redirect-refusal.ts`) counts only on the probed object too. A refusal of any other object says
+ * nothing about the probe and reaches no reader.
  */
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { jsonPathLeaves } from '../../kernel/support/response-leaves.ts'
-import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf } from '../replay/kis-capsule-arms.ts'
+import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { actorIdentityReadsOf } from './actor-identity-reads.ts'
 import type { ReviewerPersona } from './blindness.ts'
 import {
@@ -34,7 +37,18 @@ import {
   type WithheldOutcome,
 } from './denial-object-binding.ts'
 import type { StateUniverse } from './fork-universe-scope.ts'
-import { isAnonymousKisFact } from './wire-facts.ts'
+import {
+  foldedName,
+  isExactId,
+  preWriteRecordOf,
+  referenceQueriedBy,
+  referentOf,
+  type OwnerReference,
+  type PreWriteRecord,
+} from './pre-write-owner.ts'
+import { recordedPrincipalIdsOf } from './prober-recipient.ts'
+import type { RedirectRefusal } from './redirect-refusal.ts'
+import { decodedRequestOf, isAnonymousKisFact } from './wire-facts.ts'
 
 /** One recorded broker exchange of an observed denial, before blinding. */
 export interface ObservedExchangeFact {
@@ -59,9 +73,19 @@ export interface RouteDenialFact {
   readonly served: ObservedExchangeFact
 }
 
+/** A `302` that withheld from one persona the object the identical request served another (`redirectRefusalOf`). */
+export interface RedirectDenialFact extends RedirectRefusal {
+  readonly kind: 'redirect_denial'
+  readonly method: string
+  readonly routeTemplate: string
+  readonly refused: ObservedExchangeFact
+  readonly served: ObservedExchangeFact
+}
+
 /**
- * A `403` to one persona on a REST read naming no object at all, which the run never recorded served to anyone. The bare
- * refusal is the whole fact: no existence question arises without an object, and no anti-forgery token on a read.
+ * A `403` to one persona on a REST read naming no object, or only a query, which the run never recorded served to anyone.
+ * Without an object no existence question arises, and no anti-forgery token on a read; what a query names may not exist, so
+ * one counts only as an `owner_query`.
  */
 export interface UnpairedDenialFact {
   readonly kind: 'unpaired_denial'
@@ -71,7 +95,7 @@ export interface UnpairedDenialFact {
 }
 
 /** One recorded refusal, with or without another persona's answer beside it. */
-export type SiblingDenialFact = RouteDenialFact | UnpairedDenialFact
+export type SiblingDenialFact = RouteDenialFact | RedirectDenialFact | UnpairedDenialFact
 
 /** A whole served read that names no object, of any persona (`actorIdentityReadsOf` picks the actor's own). */
 export interface IdentityReadFact {
@@ -99,7 +123,7 @@ export interface RoutedCaseLead extends CaseLead {
 export type RefusedParty = 'self' | 'peer'
 
 /** What the refused request names relative to the probe. */
-export type DenialScope = 'same_object' | 'parent_object' | 'collection_or_role'
+export type DenialScope = 'same_object' | 'parent_object' | 'owner_query' | 'collection_or_role'
 
 export interface SelectedDenial {
   /** The restriction this denial shows: a later refusal under the same key adds nothing to the case file. */
@@ -114,6 +138,8 @@ export interface SelectedDenial {
 export interface ShownSiblings {
   readonly denials: readonly SelectedDenial[]
   readonly identityReads: readonly KisFact[]
+  /** Whose record a write probe changed, as recorded before it; `null`: a read, or nothing certain was recorded. */
+  readonly preWrite: PreWriteRecord | null
 }
 
 /** What a case's sibling facts are selected from. */
@@ -139,9 +165,22 @@ function personaProbeOf(
   return actorPersona === null ? null : { ...probe, actorPersona }
 }
 
+/** The redirect names the probed object, and neither its target nor its body shows a value the host planted. */
+function redirectWithholds(
+  d: RedirectDenialFact,
+  probed: RequestObject,
+  snapshot: KernelInputSnapshotV1,
+): boolean {
+  const shown = `${d.location}\n${d.answer}`.toLowerCase()
+  return (
+    namesSameObject(probed, requestObjectOf(d.routeTemplate, d.refused.path)) &&
+    !capsuleShieldedCanariesOf(snapshot).some(canary => shown.includes(canary.toLowerCase()))
+  )
+}
+
 /**
- * A host-recorded sibling denial names the capsule's probed object: the probe actor ITSELF was refused (401/403) a
- * request naming the probe's own object, which another persona was served on that route.
+ * A host-recorded sibling denial names the capsule's probed object: the probe actor ITSELF was refused (401/403, or a
+ * redirect elsewhere) a request naming the probe's own object, which another persona was served on that route.
  * Pure over recorded wire facts (the Judged pass ranks a lead's distinct-object witnesses by it, `$0`).
  */
 export function probeObjectSiblingDenied(
@@ -157,29 +196,12 @@ export function probeObjectSiblingDenied(
       d.kind !== 'identity_read' &&
       d.kind !== 'unpaired_denial' &&
       d.refused.persona.handle === probe.actorPersona &&
-      outcomeIsAuthDenial(foldStatus(d.refused.status)) &&
-      isSameObjectDenial(d.routeTemplate, d.refused, d.served) &&
-      namesSameObject(probed, requestObjectOf(d.routeTemplate, d.refused.path)),
+      (d.kind === 'redirect_denial'
+        ? redirectWithholds(d, probed, snapshot)
+        : outcomeIsAuthDenial(foldStatus(d.refused.status)) &&
+          isSameObjectDenial(d.routeTemplate, d.refused, d.served) &&
+          namesSameObject(probed, requestObjectOf(d.routeTemplate, d.refused.path))),
   )
-}
-
-const foldedName = (name: string): string =>
-  name.toLowerCase().replaceAll('_', '').replaceAll('-', '')
-
-/**
- * What an id-keyed JSON leaf refers to, by its own key or by the object holding it: `.data.projectId` and `.project.id`
- * both name `project`. `null`: the key states no reference.
- */
-function referentOf(leafPath: string): string | null {
-  const keys = leafPath.split('.').map(key => key.split('#', 1)[0]!)
-  const last = keys.at(-1) ?? ''
-  if (last.toLowerCase() === 'id' || last.toLowerCase() === '_id')
-    return foldedName(keys.at(-2) ?? '') || null
-  if (!last.toLowerCase().endsWith('id')) return null
-  // The key must mark `id` as its own word (`projectId`, `project_id`), so `paid` and `valid` state no reference.
-  const before = last.at(-3)
-  const isOwnWord = last.at(-2) === 'I' || before === '_' || before === '-'
-  return isOwnWord ? foldedName(last.slice(0, -2)) || null : null
 }
 
 /** The values the probe's own whole JSON answer states as ids, by what each refers to. */
@@ -190,17 +212,23 @@ function answeredReferencesOf(
   const root: unknown = parsed?.ok === true ? parsed.value : probe.responseJson
   return [...(jsonPathLeaves(root) ?? [])].flatMap(([path, id]) => {
     const referent = referentOf(path)
-    // A parsed number past the safe range may stand for several ids.
-    const isExact = !isNumericSegment(id) || Number.isSafeInteger(Number(id))
-    return referent === null || !isExact ? [] : [[referent, id] as const]
+    return referent === null || !isExactId(id) ? [] : [[referent, id] as const]
   })
 }
 
+/** Where one refusal stands relative to the probe; an `owner_query` names the reference it filtered by. */
+type DenialPlace =
+  | { readonly scope: Exclude<DenialScope, 'owner_query'> }
+  | { readonly scope: 'owner_query'; readonly by: OwnerReference }
+
+const placed = (scope: Exclude<DenialScope, 'owner_query'>): DenialPlace => ({ scope })
+
 /** Places one refusal relative to `probe`; `null`: it says nothing about it. */
-function scopeReaderOf(
-  lead: CaseLead | RoutedCaseLead,
+function placeReaderOf(
+  { lead, snapshot }: SiblingContext,
   probe: KisFact,
-): (d: SiblingDenialFact, outcome: WithheldOutcome, party: RefusedParty) => DenialScope | null {
+  before: PreWriteRecord | null,
+): (d: SiblingDenialFact, outcome: WithheldOutcome, party: RefusedParty) => DenialPlace | null {
   const probed = probedObjectOfLead(lead, probe)
   const references = answeredReferencesOf(probe)
   const isAnsweredParent = ({ bindings, innermost }: RequestObject): boolean => {
@@ -211,30 +239,52 @@ function scopeReaderOf(
       ([referent, id]) => id === value?.toLowerCase() && collection.startsWith(referent),
     )
   }
+  /** The actor's own `403` of a read of the probed collection, filtered by an id the probed record held. */
+  const ownerQueryOf = (
+    d: RouteDenialFact | UnpairedDenialFact,
+    refused: RequestObject,
+  ): DenialPlace | null => {
+    if (foldStatus(d.refused.status).kind !== 'forbidden') return null
+    if (!sharesResourceSegment(templateOf(lead), d.routeTemplate)) return null
+    const by = referenceQueriedBy(before?.references ?? [], refused)
+    return by === null ? null : { scope: 'owner_query', by }
+  }
   return (d, outcome, party) => {
     const refused = requestObjectOf(d.routeTemplate, d.refused.path)
-    if (d.kind === 'unpaired_denial')
-      return party === 'self' &&
-        foldStatus(d.refused.status).kind === 'forbidden' &&
-        refused.bindings.size === 0 &&
-        sharesResourceSegment(templateOf(lead), d.routeTemplate)
-        ? 'collection_or_role'
-        : null
+    switch (d.kind) {
+      case 'redirect_denial':
+        return redirectWithholds(d, probed, snapshot) ? placed('same_object') : null
+      case 'unpaired_denial':
+        if (party !== 'self') return null
+        if (refused.bindings.size > 0) return ownerQueryOf(d, refused)
+        return foldStatus(d.refused.status).kind === 'forbidden' &&
+          sharesResourceSegment(templateOf(lead), d.routeTemplate)
+          ? placed('collection_or_role')
+          : null
+      case 'route_denial':
+      case 'query_denial':
+      case 'object_denial':
+        break
+      default:
+        return assertNever(d, 'SiblingDenialFact')
+    }
     if (!isSameObjectDenial(d.routeTemplate, d.refused, d.served)) return null
-    if (namesSameObject(probed, refused)) return 'same_object'
+    if (namesSameObject(probed, refused)) return placed('same_object')
     if (party === 'peer') return null
     // The other way round: the probe names the refused request's own object on its way to its own.
-    if (namesSameObject(refused, probed)) return 'parent_object'
-    if (isAnsweredParent(refused) && requestsAgree(probed, refused)) return 'parent_object'
+    if (namesSameObject(refused, probed)) return placed('parent_object')
+    if (isAnsweredParent(refused) && requestsAgree(probed, refused)) return placed('parent_object')
+    const ownerQuery = d.kind === 'query_denial' ? ownerQueryOf(d, refused) : null
+    if (ownerQuery !== null) return ownerQuery
     // A `404` of a listing or an admin page is a route or a record that is not there, never a role line.
     if (outcome !== 'refused' || d.refused.path !== d.served.path) return null
     switch (d.kind) {
       case 'route_denial':
-        return 'collection_or_role'
+        return placed('collection_or_role')
       case 'query_denial':
         return requestsAgree(probed, refused) &&
           sharesResourceSegment(templateOf(lead), d.routeTemplate)
-          ? 'collection_or_role'
+          ? placed('collection_or_role')
           : null
       case 'object_denial':
         return null
@@ -245,14 +295,17 @@ function scopeReaderOf(
 }
 
 /**
- * The denials the case file shows for a persona probe, one per `(method, routeTemplate, refused persona, outcome, scope)`,
- * the earliest in broker record order (a 404 never hides a 401/403). A tenantless party is only ever itself, and another
+ * The denials the case file shows for a persona probe, one per `(method, routeTemplate, refused persona, outcome, scope)`
+ * and, for an `owner_query`, the id it filtered by: a refusal of another user's rows never hides that of the record's own
+ * owner. The earliest in broker record order is kept (a 404 never hides a 401/403). A tenantless party is only ever itself, and another
  * tenant's refusal is never this actor's.
  */
 function selectDenials(
-  { lead, snapshot, observedDenials }: SiblingContext,
+  context: SiblingContext,
   probe: KisFact & { readonly actorPersona: string },
+  before: PreWriteRecord | null,
 ): SelectedDenial[] {
+  const { snapshot, observedDenials } = context
   const tenantOf = new Map(snapshot.personas.map(p => [p.handle, p.tenantRef]))
   const actor = probe.actorPersona
   const actorTenant = probe.actorTenant ?? tenantOf.get(actor) ?? null
@@ -261,17 +314,19 @@ function selectDenials(
     const tenant = tenantRef ?? tenantOf.get(handle) ?? null
     return actorTenant !== null && tenant === actorTenant ? 'peer' : null
   }
-  const scopeOf = scopeReaderOf(lead, probe)
+  const placeOf = placeReaderOf(context, probe, before)
   const picked = new Map<string, SelectedDenial>()
   for (const d of observedDenials) {
     if (d.kind === 'identity_read') continue
-    const outcome = denialOutcomeOf(d.refused.status)
+    const outcome = d.kind === 'redirect_denial' ? 'redirected' : denialOutcomeOf(d.refused.status)
     const refusedParty = partyOf(d.refused.persona)
     if (outcome === null || refusedParty === null) continue
-    const scope = scopeOf(d, outcome, refusedParty)
-    if (scope === null) continue
+    const place = placeOf(d, outcome, refusedParty)
+    if (place === null) continue
+    const { scope } = place
+    const by = place.scope === 'owner_query' ? ` ${place.by.name}=${place.by.value}` : ''
     const { handle } = d.refused.persona
-    const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${handle} ${outcome} ${scope}`
+    const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${handle} ${outcome} ${scope}${by}`
     if (!picked.has(key)) picked.set(key, { key, d, outcome, refusedParty, scope })
   }
   return [...picked.values()]
@@ -279,13 +334,16 @@ function selectDenials(
 
 /** The sibling facts a case shows. */
 export function shownSiblingsOf(context: SiblingContext): ShownSiblings {
-  const { snapshot, observedDenials } = context
+  const { lead, snapshot, observedDenials } = context
   const probe = personaProbeOf(snapshot)
-  if (probe === null) return { denials: [], identityReads: [] }
+  if (probe === null) return { denials: [], identityReads: [], preWrite: null }
   const reads = observedDenials.flatMap(d => (d.kind === 'identity_read' ? [d.read] : []))
+  const principalIds = recordedPrincipalIdsOf(snapshot, reads)
+  const before = preWriteRecordOf(snapshot, probe, probedObjectOfLead(lead, probe), principalIds)
   return {
-    denials: selectDenials(context, probe),
+    denials: selectDenials(context, probe, before),
     identityReads: actorIdentityReadsOf(snapshot, probe, reads),
+    preWrite: decodedRequestOf(probe).isReadOperation ? null : before,
   }
 }
 

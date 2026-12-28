@@ -78,6 +78,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
+        unassignedRecordRule: 'not_relied_on',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: CITATION_ROLES.map(role => ({
           path: 'src/notes.ts',

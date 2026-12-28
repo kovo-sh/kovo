@@ -158,6 +158,7 @@ const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unkno
   label: reply?.label ?? null,
   violationCase: reply?.violationCase ?? null,
   ...Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply?.[key] ?? null])),
+  unassignedRecordRule: reply?.unassignedRecordRule ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
   citations: reply?.citations ?? null,
 })

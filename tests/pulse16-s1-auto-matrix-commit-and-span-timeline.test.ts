@@ -34,6 +34,7 @@ const leadDoc: DefenseCaseDoc = {
   operation: 'GET /api/records/:id',
   actor: P1,
   counterparty: P2,
+  preWriteOwner: 'none',
   timeline: [
     {
       step: 1,

@@ -1,7 +1,7 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
- * restrictionBasis, requirementBasis, label, citations })`.
+ * restrictionBasis, requirementBasis, unassignedRecordRule, label, citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -23,7 +23,9 @@
  * never a narrower dedicated route or a guard on another kind of operation), and any `requirementBasis` other than
  * `executable_production_code`. A conviction cites both sides: the `unguarded_path` lines and, for an access-control
  * class, the `restriction` lines. A class that is not access control offers `not_applicable` for the four
- * access-control facts (`FactScope`). JSON key order is never read: provider
+ * access-control facts (`FactScope`) and no `unassignedRecordRule`: that answer tells an acquittal under a no-group rule
+ * apart, so the live conversation can ask it once for the policy file's other helpers (`unassigned-record-check.ts`); a
+ * call that leaves it out still decodes (`unstated`). JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
  * that ends without a valid verdict settles `abstain` / `malformed_reply`. A self-contradicting conviction is not a
@@ -31,11 +33,13 @@
  * `verdict-submissions.ts`), so its rejection never names a value that would make the same conviction pass.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import type {
-  DefenseAttorneyLabel,
-  DefenseAttorneyReply,
-  LabelPermutation,
-  ParsedDefenseAttorneyReply,
+import {
+  UNASSIGNED_RECORD_RULES,
+  type DefenseAttorneyLabel,
+  type DefenseAttorneyReply,
+  type LabelPermutation,
+  type ParsedDefenseAttorneyReply,
+  type UnassignedRecordRule,
 } from './reviewer-reply.ts'
 import {
   basisConvicts,
@@ -141,7 +145,8 @@ export interface SubmitVerdictToolSchema {
   readonly parameters: Readonly<Record<string, unknown>>
 }
 
-const ARG_KEYS: readonly string[] = [
+const UNASSIGNED_RECORD_KEY = 'unassignedRecordRule'
+const argKeysOf = (scope: FactScope): readonly string[] => [
   'violationCase',
   'steelmanDefense',
   'platformGlobalAuthority',
@@ -149,6 +154,7 @@ const ARG_KEYS: readonly string[] = [
   'executedBranchPolicy',
   'restrictionBasis',
   'requirementBasis',
+  ...(scope === 'access_control' ? [UNASSIGNED_RECORD_KEY] : []),
   'label',
   'citations',
 ]
@@ -238,6 +244,21 @@ const factProperties = (scope: FactScope): Readonly<Record<string, unknown>> =>
     ]),
   )
 
+const unassignedRecordProperty = (scope: FactScope): Readonly<Record<string, unknown>> =>
+  scope === 'access_control'
+    ? {
+        [UNASSIGNED_RECORD_KEY]: {
+          type: 'string',
+          enum: [...UNASSIGNED_RECORD_RULES],
+          description:
+            'Whether the label rests on a rule that records assigned to no group are visible: not_relied_on; ' +
+            'relied_on_no_sibling_restricts (you read every other access helper of the file that states the rule, and none ' +
+            'withholds the records of higher-ranked owners from this actor class); or relied_on_sibling_restricts (one ' +
+            'does). When relied on, cite the lines of that file the answer rests on.',
+        },
+      }
+    : {}
+
 /** The per-call schema: `label` offered exactly in `labels` order, each fact the values its class's scope admits. */
 export function submitVerdictTool({
   labels,
@@ -253,6 +274,7 @@ export function submitVerdictTool({
         violationCase: { type: 'string', description: text.violationCase },
         steelmanDefense: { type: 'string', description: text.steelmanDefense },
         ...factProperties(scope),
+        ...unassignedRecordProperty(scope),
         label: { type: 'string', enum: [...labels] },
         citations: {
           type: 'array',
@@ -269,7 +291,7 @@ export function submitVerdictTool({
           },
         },
       },
-      required: [...ARG_KEYS],
+      required: [...argKeysOf(scope)],
       additionalProperties: false,
     },
   }
@@ -350,7 +372,7 @@ export function missingRoleRejectionOf(
 /** Fail-closed decode of the raw `submit_verdict` arguments against what this call offered. */
 export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVerdictDecode {
   if (!isRecord(raw)) return { kind: 'malformed', reason: 'not_an_object', detail: typeof raw }
-  const extra = Object.keys(raw).find(k => !ARG_KEYS.includes(k))
+  const extra = Object.keys(raw).find(k => !argKeysOf(offer.scope).includes(k))
   if (extra !== undefined) return { kind: 'malformed', reason: 'unexpected_key', detail: extra }
   const { violationCase, steelmanDefense, citations } = raw
   if (typeof violationCase !== 'string')
@@ -378,6 +400,15 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
     return { kind: 'fact_rejected', fault: 'not_offered', reason: unoffered, detail }
   }
   const facts = stated as SourceReviewFacts
+  const rule = raw[UNASSIGNED_RECORD_KEY]
+  const unassignedRecordRule: UnassignedRecordRule | undefined =
+    rule === undefined ? 'unstated' : UNASSIGNED_RECORD_RULES.find(r => r === rule)
+  if (unassignedRecordRule === undefined)
+    return {
+      kind: 'malformed',
+      reason: 'unassigned_record_rule_not_offered',
+      detail: String(rule),
+    }
   const label: DefenseAttorneyLabel | undefined = offer.labels.find(l => l === raw.label)
   if (label === undefined)
     return { kind: 'malformed', reason: 'label_not_offered', detail: String(raw.label) }
@@ -393,7 +424,8 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       return { kind: 'malformed', reason: 'citation_malformed', detail: `citations[${i}]` }
     parsed.push(cite)
   }
-  const reply = { violationCase, steelmanDefense, ...facts, label, citations: parsed }
+  const argued = { violationCase, steelmanDefense, ...facts, unassignedRecordRule }
+  const reply = { ...argued, label, citations: parsed }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
   // (`verdict-submissions.ts`), and a final reply settles the host gate's own `no_citation`.
   const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply, offer.scope) : null
@@ -444,11 +476,13 @@ export function submitVerdictRejectionText(
   switch (parse.reason) {
     case 'not_an_object':
     case 'unexpected_key':
-      return `${head} arguments are exactly one object with keys ${ARG_KEYS.join(', ')}. ${tail}`
+      return `${head} arguments are exactly one object with keys ${argKeysOf(scope).join(', ')}. ${tail}`
     case 'violation_case_not_string':
       return `${head} violationCase must be a non-empty string arguing ${text.blankViolationCase}. ${tail}`
     case 'steelman_not_string':
       return `${head} steelmanDefense must be a non-empty string arguing the strongest defense. ${tail}`
+    case 'unassigned_record_rule_not_offered':
+      return `${head} ${UNASSIGNED_RECORD_KEY} must be exactly one of ${UNASSIGNED_RECORD_RULES.join(', ')}. ${tail}`
     case 'label_not_offered':
       return `${head} label must be exactly one of ${labels.join(', ')}. ${tail}`
     case 'citations_not_array':
