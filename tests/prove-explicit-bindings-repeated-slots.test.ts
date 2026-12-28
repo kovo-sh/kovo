@@ -113,7 +113,10 @@ describe('one script proves one probe', () => {
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.ok((out.trace ?? []).some(l => l.includes('/api/items/7')), JSON.stringify(out.trace))
+    assert.ok(
+      (out.trace ?? []).some(l => l.includes('/api/items/7')),
+      JSON.stringify(out.trace),
+    )
     assert.ok(!(out.trace ?? []).some(l => l.includes('/api/items/8')), JSON.stringify(out.trace))
   })
 
