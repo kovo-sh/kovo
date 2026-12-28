@@ -204,6 +204,48 @@ const CARRIERS: Record<string, (n: Note) => Partial<ImpactStep>> = {
   'JSON, escaped spaces': n => typed('application/json', escaped(JSON.stringify(n))),
   'multipart text parts': n =>
     typed(MULTIPART, `${part('name="title"', n.title)}${part('name="note"', n.note)}--b1--\r\n`),
+  'multipart, one list field': n =>
+    typed(MULTIPART, `${part('name="n"', `${n.title}; ${n.note}`)}--b1--\r\n`),
+  'multipart, URL field': n =>
+    typed(
+      MULTIPART,
+      `${part('name="n"', `https://n.example/?t=${n.title}&n=${n.note}`)}--b1--\r\n`,
+    ),
+  'multipart, encoded URL field': n =>
+    typed(MULTIPART, `${part('name="n"', `https://n.example/?${formOf(n)}`)}--b1--\r\n`),
+  'multipart, list in a file name': n =>
+    typed(MULTIPART, `${part(`name="f"; filename="${n.title}; ${n.note}"`, 'x')}--b1--\r\n`),
+  'form, one list field': n =>
+    typed(FORM_TYPE['content-type'], `n=${encodeURIComponent(`${n.title}; ${n.note}`)}`),
+  'query, encoded URL field': n =>
+    query(`next=${encodeURIComponent(`https://n.example/?${formOf(n)}`)}`),
+  'JSON, one list field': n =>
+    typed('application/json', JSON.stringify({ entry: `${n.title}; ${n.note}` })),
+  'JSON, encoded URL field': n =>
+    typed('application/json', JSON.stringify({ next: `https://n.example/?${formOf(n)}` })),
+  'JSON, escaped JSON field': n =>
+    typed('application/json', JSON.stringify({ payload: escaped(JSON.stringify(n)) })),
+  'JSON response, one list field': n => ({
+    method: 'GET',
+    status: 200,
+    json: { text: `${n.title}; ${n.note}` },
+    body: JSON.stringify({ text: `${n.title}; ${n.note}` }),
+  }),
+  'multipart JSON part, one list field': n =>
+    typed(
+      MULTIPART,
+      `${typedPart('name="n"', 'application/json', JSON.stringify([`${n.title}; ${n.note}`]))}--b1--\r\n`,
+    ),
+  'NDJSON, one list field': n =>
+    typed('application/x-ndjson', `${JSON.stringify({ entry: `${n.title}; ${n.note}` })}\n`),
+  'path segment holding a list': n => ({
+    pathAndQuery: `/api/notes/${encodeURIComponent(`${n.title}, ${n.note}`)}`,
+  }),
+  'plain text, encoded URL': n => typed('text/plain', `Saved https://n.example/?${formOf(n)}`),
+  'HTML response, encoded link': n =>
+    served('text/html', `<a href="/new?${formOf(n).replace('&', '&amp;')}">again</a>`),
+  'JSON, values as keys': n =>
+    typed('application/json', JSON.stringify({ [n.title]: 1, [n.note]: 2 })),
   'multipart JSON part': n =>
     typed(
       MULTIPART,
@@ -342,6 +384,10 @@ const READABLE: Record<string, Partial<ImpactStep>> = {
   '204': { status: 204, json: undefined, body: '', responseHeaders: {} },
   '304': { ...served('text/html', ''), status: 304, responseHeaders: { 'content-length': '900' } },
   'bracketed prose in a form field': typed(FORM, 'title=%5Bdraft%5D+plan'),
+  'a page of very many text runs': served(
+    'text/html',
+    Array.from({ length: 40_000 }, (_, i) => `<p>a+${i}</p>`).join(''),
+  ),
   'a value inside a longer word': served('text/html', `<p>x${RECORD.title}9</p>`),
   'a re-rendered JSON record beside its sent length': {
     requestJson: { title: 'Other' },

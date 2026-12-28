@@ -38,7 +38,11 @@ import {
 } from '../kernel/wire-leaves.ts'
 import { decodeMultipartEnvelope } from '../protocol/multipart-envelope.ts'
 import type { ActorIdentity, ImpactStep } from '../kernel/ir/oracle-invariants-types.ts'
-import { walkJsonLeavesBounded } from '../kernel/support/bounded-json-walk.ts'
+import {
+  leafVisitor,
+  walkJsonBounded,
+  walkJsonLeavesBounded,
+} from '../kernel/support/bounded-json-walk.ts'
 import {
   isStepReadOp,
   isSuccessStatus,
@@ -96,11 +100,11 @@ const rawTokens = (text: string): string[] => text.split(/[/?&=#;]/)
  */
 interface CarriedValues {
   readonly exact: Set<string>
-  readonly textHaystacks: string[]
+  readonly textHaystacks: Set<string>
 }
-const noValues = (): CarriedValues => ({ exact: new Set(), textHaystacks: [] })
+const noValues = (): CarriedValues => ({ exact: new Set(), textHaystacks: new Set() })
 const carries = (c: CarriedValues, v: string): boolean =>
-  c.exact.has(v) || c.textHaystacks.some(h => h.includes(v) && namesToken(h, v))
+  c.exact.has(v) || [...c.textHaystacks].some(h => h.includes(v) && namesToken(h, v))
 
 // Every reader below adds what it decoded to `out` and returns false when the text may carry a value it could not read.
 
@@ -108,13 +112,29 @@ const carries = (c: CarriedValues, v: string): boolean =>
  * A text, what markup in it renders as, and its text runs one space apart: `htmlVetoText` joins the runs of adjacent
  * cells or paragraphs into one word (`7731</p><p>Kestrel`), where no value stands as a token.
  */
-const addText = (out: CarriedValues, text: string): true => {
+const addRendered = (out: CarriedValues, text: string): void => {
   const runs = text.includes('<')
     ? htmlWireValues(text).values.flatMap(v => (v.kind === 'text' ? [v.raw] : []))
     : []
   // @syntactic-regex: wire-grammar WHATWG inter-element white space, rendered as one space
   const spaced = decodeHtmlCharRefs(runs.join(' '), 'text').replace(/\s+/g, ' ')
-  out.textHaystacks.push(normVal(text), normVal(htmlVetoText(text)), normVal(spaced))
+  for (const t of [text, htmlVetoText(text), spaced]) out.textHaystacks.add(normVal(t))
+}
+
+/**
+ * A text as sent, and with each delimited run percent-decoded (`+` kept, and as a space): the parts of a URL inside it
+ * are encoded once more.
+ */
+const addText = (out: CarriedValues, text: string): true => {
+  addRendered(out, text)
+  if (text.includes('%') || text.includes('+'))
+    for (const reading of new Set([text, text.replaceAll('+', ' ')]))
+      addRendered(
+        out,
+        rawTokens(reading)
+          .map(t => decodeComponentOrNull(t) ?? t)
+          .join('\n'),
+      )
   return true
 }
 
@@ -127,22 +147,40 @@ const decodeJsonText = (text: string) =>
     captureTruncated: false,
   })
 
+/** Every key and leaf of a JSON document; a string leaf is a field, so a list, a URL or a document inside it counts. */
 function addJson(out: CarriedValues, json: unknown): boolean {
-  if (json !== null && typeof json !== 'object') out.exact.add(normVal(String(json)))
-  const reading = leaves(json)
-  for (const [, v] of reading.seen) out.exact.add(v)
-  return reading.kind === 'complete'
+  let whole = true
+  const walk = walkJsonBounded(
+    json,
+    leafVisitor(
+      value => {
+        if (typeof value !== 'string') out.exact.add(normVal(String(value)))
+        else if (!addField(out, value)) whole = false
+      },
+      {
+        onEntry: key => {
+          out.exact.add(normVal(key))
+          return 'descend'
+        },
+      },
+    ),
+  )
+  return whole && walk.kind === 'complete'
 }
 
-/** One decoded field value, and the JSON document it may hold (tRPC / GraphQL over GET, a JSON form field). */
+/**
+ * One decoded field value: whole, as a text (a value may stand inside a list or a URL), and as the JSON document it may
+ * hold (tRPC / GraphQL over GET, a JSON form field).
+ */
 function addField(out: CarriedValues, value: string): boolean {
   out.exact.add(normVal(value))
+  addText(out, value)
   const lead = value.trimStart()[0]
   if (lead !== '{' && lead !== '[' && lead !== '"') return true
   const decoded = decodeJsonText(value)
   if (decoded.ok) return addJson(out, decoded.value)
   // Text that only looks like JSON (`[draft] plan`) is prose; a repeated key or a ceiling hides a value.
-  return decoded.reason === 'json_malformed' && addText(out, value)
+  return decoded.reason === 'json_malformed'
 }
 
 /** `k=v` pairs of a query or form: servers disagree on `+` and on `;` as a separator, so every reading counts. */
@@ -173,6 +211,7 @@ function addTarget(out: CarriedValues, target: string): boolean {
     const decoded = decodeComponentOrNull(raw)
     if (decoded === null) return false
     out.exact.add(normVal(raw)).add(normVal(decoded))
+    addText(out, decoded)
   }
   return addParams(out, query)
 }
@@ -180,8 +219,8 @@ function addTarget(out: CarriedValues, target: string): boolean {
 function addMultipart(out: CarriedValues, text: string, contentType: string): boolean {
   const envelope = decodeMultipartEnvelope(contentType, text)
   if (envelope === null) return false
-  addText(out, envelope.preamble)
-  addText(out, envelope.epilogue)
+  // The whole text holds the part headers; markup in a part may swallow the epilogue, so both ends also stand alone.
+  for (const t of [text, envelope.preamble, envelope.epilogue]) addText(out, t)
   return envelope.parts.every(part => {
     for (const v of [part.name ?? '', ...part.headerValues]) out.exact.add(normVal(v))
     // RFC 7578 4.4: a part that declares no type is a plain text field.
@@ -212,7 +251,10 @@ function addWireLeaves(out: CarriedValues, body: string, contentType: string): b
   const set = extractWireLeafSet({ body, contentType }),
     sniffed = contentType === ''
   if (set.truncated) return false
-  for (const leaf of set.leaves) out.exact.add(normVal(leaf.key)).add(normVal(leaf.value))
+  for (const leaf of set.leaves) {
+    out.exact.add(normVal(leaf.key))
+    if (!addField(out, leaf.value)) return false
+  }
   switch (set.bodyFormat) {
     case 'xml':
       return addText(out, body)
@@ -375,7 +417,7 @@ export function victimWrittenValues(args: {
       for (const [, v] of leaves(requestJsonValue(st)).seen)
         if (isContentValue(v) && !carries(prior, v)) out.add(v)
     for (const v of seen.exact) prior.exact.add(v)
-    prior.textHaystacks.push(...seen.textHaystacks)
+    for (const h of seen.textHaystacks) prior.textHaystacks.add(h)
   }
   for (const st of steps) {
     if (st === probe) continue
