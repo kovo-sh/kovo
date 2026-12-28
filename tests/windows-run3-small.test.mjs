@@ -211,10 +211,7 @@ const STARTING_SERVER = 'starting the Kovo server (step 3 of 3)'
 test("downloading Kovo's images is a step of its own, with the size the registry tells", async t => {
   const seen = await firstStart(t, () => false)
   assert.equal(seen.pulls.length, 2)
-  assert.match(
-    seen.pulls[0],
-    /: downloading Kovo's images \(1 of 2, 505 MB\) \(step 2 of 3\)\.$/,
-  )
+  assert.match(seen.pulls[0], /: downloading Kovo's images \(1 of 2, 505 MB\) \(step 2 of 3\)\.$/)
   assert.match(
     seen.pulls[1],
     /: downloading Kovo's images \(2 of 2\) \(step 2 of 3\)\.$/,
@@ -457,7 +454,8 @@ test('a locked sandbox disk is explained without the advice to report it to the 
     'If this keeps happening, please file an issue at https://github.com/microsoft/WSL/issues.',
   ].join('\r\n')
   const exec = async (cmd, args) => {
-    if (cmd === 'powershell') return ok('KOVO_BUILD=22631\r\nKOVO_FEATURE=VirtualMachinePlatform\r\n')
+    if (cmd === 'powershell')
+      return ok('KOVO_BUILD=22631\r\nKOVO_FEATURE=VirtualMachinePlatform\r\n')
     if (cmd !== 'wsl') return cmd === 'reg' ? ok() : fail()
     if (args[0] === '--version') return ok('WSL: 3.0.5.0\r\n')
     // wsl.exe prints UTF-16; read as UTF-8 that leaves a NUL after each character.
