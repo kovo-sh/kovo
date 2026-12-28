@@ -30,6 +30,7 @@
  * `Content-Range` total, an empty representation, a delete's zero or `false` receipt) ends no window ({@link attestsNoRow}).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
 import { writeAccepted } from '../../protocol/wire-outcome.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/types.ts'
@@ -465,13 +466,21 @@ const sameJson = (a: unknown, b: unknown): boolean => {
   return x.kind === 'ok' && y.kind === 'ok' && x.value === y.value
 }
 
+/** An envelope member that reports no error (`error: false`, `errors: []`, `code: 0`): it counts no rows. */
+const reportsNoError = (key: string, value: unknown): boolean => {
+  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
+  if (slot === 'errors') return Array.isArray(value) && value.length === 0
+  if (slot === 'error' && value === false) return true
+  return (slot === 'error' || slot === 'code') && (value === 0 || value === '0')
+}
+
 /**
  * The response body of the accepted write `w` may attest that it touched no row: any reading of it is an empty list, or `w`
  * is a `DELETE` whose answer holds a zero, a `false` or an empty list anywhere, whatever its key (`{"deleted":0}`). Only
  * a member the `readback` shows alike on the record of the same own id is that row's own data (`"archived":false` of a
  * returned representation), never a receipt, and only when the answer returns that row whole: `{"id":7,"deleted":false}`
- * may be the receipt of a row that has a `deleted` column. A cut body may hold one. An empty or a non-JSON body attests
- * nothing, nor does a `204`, which has no content (RFC 9110 §15.3.5).
+ * may be the receipt of a row that has a `deleted` column. The root object's own {@link reportsNoError} members are none
+ * either. A cut body may hold one. An empty or non-JSON body attests nothing, nor does a `204` (RFC 9110 §15.3.5).
  */
 function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
   if (w.status === HTTP_NO_CONTENT) return false
@@ -502,6 +511,7 @@ function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
         {
           onEntry: (key, value) => {
             if (isRowData(key, value)) return 'skip'
+            if (enclosing.at(-1) === root && reportsNoError(key, value)) return 'skip'
             if (Array.isArray(value) && value.length === 0) none = true
             return 'descend'
           },
