@@ -149,7 +149,7 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, code, JSON.stringify(out))
       const lines = (out.hint ?? '').split('\n')
-      assert.equal(lines.filter(l => l === NON_AUTHZ_PIVOT).length, 1, out.hint)
+      assert.equal(lines.filter(l => l === NON_AUTHZ_PIVOT).length, 1, out.hint ?? 'no hint')
       assert.notEqual(lines[0], NON_AUTHZ_PIVOT, 'the reason comes first')
     })
 
@@ -162,6 +162,6 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
        await kovo.probe(() => kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { note: 'x' } }))`,
     )
     assert.equal(out.reasonCode, 'probe_denied', JSON.stringify(out))
-    assert.equal(out.hint?.includes(NON_AUTHZ_PIVOT), false, out.hint)
+    assert.equal(out.hint?.includes(NON_AUTHZ_PIVOT), false, out.hint ?? 'no hint')
   })
 })
