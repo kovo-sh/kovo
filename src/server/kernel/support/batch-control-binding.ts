@@ -308,9 +308,23 @@ function isPlainText(sealed: string, h: Headers): boolean {
 }
 
 /**
+ * Whether an idempotency value is nothing but bare or quoted keys of letters, digits, `-` and `_`, so it compares whole:
+ * `run-1-control` is another key than `run-1`. Any other spelling (`token k`, `k;v=1`, an escape) may wrap a key.
+ */
+const isBareKeys = (value: string): boolean =>
+  value.split(',').every(part => {
+    const k = lower(part),
+      bare = k.length > 1 && k.startsWith('"') && k.endsWith('"') ? k.slice(1, -1) : k
+    return [...bare].every(
+      c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '-' || c === '_',
+    )
+  })
+
+/**
  * What a request sends, its body read once. `named`: the keys under names that speak of idempotency, which compare whole.
- * `other`: its path, every name and every other value. `rawBody`: a plain text body no decoder reads. `null`: a plane is
- * unread, or the sealed view does not hold the body whole (cut in transit), whatever its prefix spells.
+ * `other`: its path, every name and every value but the {@link isBareKeys} ones `named` holds. `rawBody`: a plain text
+ * body no decoder reads. `null`: a plane is unread, or the sealed view does not hold the body whole (cut in transit),
+ * whatever its prefix spells.
  */
 function earlierRequestPlanes(
   e: HydratableEntry,
@@ -330,7 +344,8 @@ function earlierRequestPlanes(
   for (const plane of [headers, Object.fromEntries(queryValues(target) ?? []), body?.sent]) {
     const leaves = collectJsonLeavesBounded(plane)
     if (leaves.kind !== 'ok' || walkJsonBounded(plane, names).kind !== 'complete') return null
-    for (const x of leaves.value) if (!namesIdempotency(x.path)) other.push(String(x.value))
+    for (const x of leaves.value)
+      if (!namesIdempotency(x.path) || !isBareKeys(String(x.value))) other.push(String(x.value))
   }
   return named && { named, other, rawBody: body === null ? sealed : null }
 }
