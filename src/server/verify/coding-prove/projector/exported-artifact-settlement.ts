@@ -53,6 +53,18 @@ export function settlePreparedExportedArtifact(
           `kovo.user('${outsider}').fetch(exportUrl, init)).`,
       )
     }
+    if (arming.reason.kind === 'anon_denial_missing') {
+      const { arm, unrefused } = arming.reason
+      return rejectedSettlement(
+        probePath,
+        'missing_witness_role',
+        `The anonymous probe repeats the ${arm} request, so it cannot also be that request's anonymous refusal, and ` +
+          `the other anonymous send of it (${unrefused.exchangeId}) answered ${unrefused.status}. Bind as ${arm} an ` +
+          `owner request on the protected route (another method or path than the download) that answers 401 or 403 ` +
+          `without a login, and record that refusal after the probe: await kovo.control('anonControl', () => ` +
+          `kovo.users.anon.fetch(protectedUrl, init)).`,
+      )
+    }
     const label = exportedArtifactUnarmedLabel(arming.reason)
     const detail = arming.reason.kind === 'control_send_failed' ? ` (${arming.reason.error})` : ''
     return rejectedSettlement(

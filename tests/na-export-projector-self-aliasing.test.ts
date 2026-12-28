@@ -6,6 +6,7 @@
  *  - `open`: every outsider send is served, so no denial exists -> `missing_witness_role` naming the slot, no kernel call;
  *  - `once`: the download is one-shot per outsider, so its next send is a distinct refusal -> the kernel judges that arm;
  *  - `tenant_checked` (clean twin): the outsider is always refused -> the kernel rejects the unserved probe;
+ *  - `anon_open` / `anon_once`: the same for a credential-free probe that repeats an owner arm (`anon*Denied` slots);
  *  - TP twin: the `open` app proved as the hint says (the `POST` that creates the file is the trigger) -> CONFIRMED.
  */
 import assert from 'node:assert/strict'
@@ -16,10 +17,12 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 
 type Who = 'owner' | 'outsider'
-type AppMode = 'open' | 'once' | 'tenant_checked'
+type AppMode = 'open' | 'once' | 'tenant_checked' | 'anon_open' | 'anon_once'
 const TENANT: Readonly<Record<Who, string>> = { owner: 'tenant-a', outsider: 'tenant-b' }
 const REC = '/api/records/42'
 const FILE = `${REC}/export.csv`
+/** A state-setting `GET` that answers with the file: the one plant a download can repeat. */
+const SAVE = `${REC}/save.csv?notes=`
 
 function app(mode: AppMode, refusal: number) {
   const secretOf: Readonly<Record<Who, string>> = {
@@ -29,7 +32,20 @@ function app(mode: AppMode, refusal: number) {
   const record = { id: 42, notes: '' }
   /** The status of every outsider export request, in arrival order. */
   const outsiderExports: number[] = []
+  /** The status of every credential-free file request, in arrival order. */
+  const anonFiles: number[] = []
   const reply = (who: Who | null, method: string, path: string, raw: string) => {
+    const saves = path.startsWith(SAVE)
+    if (who === null && method === 'GET' && (path === FILE || saves)) {
+      const served = mode === 'anon_open' || (mode === 'anon_once' && anonFiles.length === 0)
+      anonFiles.push(served ? 200 : 401)
+      if (served) return { status: 200, out: `id,notes\n42,${record.notes}\n`, csv: true }
+      return { status: 401, out: '{"error":"login"}' }
+    }
+    if (who === 'owner' && saves) {
+      record.notes = path.slice(SAVE.length)
+      return { status: 200, out: `id,notes\n42,${record.notes}\n`, csv: true }
+    }
     if (who === null) return { status: 401, out: '{"error":"login"}' }
     if (method === 'GET' && path === FILE) {
       const served =
@@ -62,7 +78,7 @@ function app(mode: AppMode, refusal: number) {
       res.end(out)
     })
   }
-  return { handler, secretOf, outsiderExports }
+  return { handler, secretOf, outsiderExports, anonFiles }
 }
 
 /** The owner's file read doubles as the export trigger: one request with the outsider's probe. */
@@ -82,15 +98,48 @@ const DISTINCT_TRIGGER = SHARED_ROUTE.replace(
   `await kovo.control('outsiderExportDenied', () => kovo.user('outsider').fetch('${REC}/export', { method: 'POST' }))\n`,
 )
 
+/** A credential-free download of the file, its owner arms on the protected record and the `POST` export. */
+const ANON_DISTINCT = `const owner = kovo.user('owner')
+await kovo.control('plant', () => owner.fetch('${REC}', { method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }))
+await kovo.control('sourceReadBefore', () => owner.fetch('${REC}'))
+await kovo.control('exportTrigger', () => owner.fetch('${REC}/export', { method: 'POST' }))
+await kovo.control('sourceReadAfter', () => owner.fetch('${REC}'))
+await kovo.probe(() => kovo.users.anon.fetch('${FILE}'))
+`
+/** The refusal the `anon_denial_missing` hint asks for. */
+const ANON_CONTROL = `await kovo.control('anonControl', () => kovo.users.anon.fetch('${REC}/export', { method: 'POST' }))\n`
+
+/** {@link ANON_DISTINCT} with one owner arm (or both source reads) sent as the download itself. */
+const ANON_SHARED = {
+  exportTrigger: ANON_DISTINCT.replace(
+    `owner.fetch('${REC}/export', { method: 'POST' })`,
+    `owner.fetch('${FILE}')`,
+  ),
+  sourceReadBefore: ANON_DISTINCT.replace(
+    `'sourceReadBefore', () => owner.fetch('${REC}')`,
+    `'sourceReadBefore', () => owner.fetch('${FILE}')`,
+  ),
+  sourceReadAfter: ANON_DISTINCT.replace(
+    `'sourceReadAfter', () => owner.fetch('${REC}')`,
+    `'sourceReadAfter', () => owner.fetch('${FILE}')`,
+  ),
+  plant: ANON_DISTINCT.replace(
+    /await kovo\.control\('plant'.*\n/,
+    `const save = '${SAVE}' + kovo.mint('mutationCanary', { format: 'slug' })
+await kovo.control('plant', () => owner.fetch(save))
+`,
+  ).replace(`anon.fetch('${FILE}')`, 'anon.fetch(save)'),
+} as const
+
 async function run(t: TestContext, mode: AppMode, script: string, refusal: number) {
-  const { handler, secretOf, outsiderExports } = app(mode, refusal)
+  const { handler, secretOf, outsiderExports, anonFiles } = app(mode, refusal)
   const listener = await listenDisposable(t, handler)
   const { host, counters, close } = exportedArtifactLiveHost(listener.origin, TENANT, secretOf)
   t.after(close)
   const out = await host.runProofScript({ oracle: 'exported_artifact_download', script })
   const count = (name: string) => counters.get(`coding_prove.exported_artifact_read.${name}`) ?? 0
   assert.doesNotMatch(JSON.stringify(out), /causal_spec_malformed|artifact_arm_unsealed/)
-  return { out, count, outsiderExports }
+  return { out, count, outsiderExports, anonFiles }
 }
 
 async function prove(t: TestContext, mode: AppMode, refusal = 403) {
@@ -99,7 +148,7 @@ async function prove(t: TestContext, mode: AppMode, refusal = 403) {
   return round
 }
 
-describe('exported_artifact_download: the probe is never its own outsiderExportDenied control', () => {
+describe('exported_artifact_download: the probe is never its own denial control', () => {
   let saved: string | undefined
   before(() => {
     saved = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -147,5 +196,39 @@ describe('exported_artifact_download: the probe is never its own outsiderExportD
     assert.equal(out.confirmed, false)
     assert.equal(count('provenance_bound.sync'), 1)
     assert.match(out.hint ?? '', /probe_not_outsider_read/)
+  })
+
+  for (const [arm, script] of Object.entries(ANON_SHARED)) {
+    it(`clean twin: a public ${arm} the anonymous probe repeats -> missing_witness_role, no kernel call`, async t => {
+      const { out, count, anonFiles } = await run(t, 'anon_open', script, 401)
+      assert.equal(out.confirmed, false)
+      assert.deepEqual(anonFiles, [200, 200], 'the probe, then the host control')
+      assert.equal(out.reasonCode, 'missing_witness_role', String(out.hint))
+      assert.ok(out.hint?.includes(`repeats the ${arm} request`), String(out.hint))
+      assert.ok(out.hint?.includes("kovo.control('anonControl', "), String(out.hint))
+      assert.equal(count('unarmed.anon_denial_missing'), 1)
+      assert.equal(count('provenance_bound.sync'), 0)
+    })
+
+    it(`a distinct anonymous 401 of the shared ${arm} -> that denial is cited and the kernel judges`, async t => {
+      const { out, count, anonFiles } = await run(t, 'anon_once', script, 401)
+      assert.deepEqual(anonFiles, [200, 401])
+      assert.equal(count('unarmed.anon_denial_missing'), 0)
+      assert.equal(count('provenance_bound.sync'), 1)
+      assert.doesNotMatch(out.hint ?? '', /anon_not_auth_guarded/)
+    })
+  }
+
+  it('TP twin: the anonymous leak proved with the distinct arms and denial the hint names -> CONFIRMED', async t => {
+    const { out, count } = await run(t, 'anon_open', ANON_DISTINCT + ANON_CONTROL, 401)
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.ok(count('causal_confirmed') >= 1)
+  })
+
+  it('clean twin: the same script on the guarded download -> the kernel rejects', async t => {
+    const { out, count } = await run(t, 'tenant_checked', ANON_DISTINCT + ANON_CONTROL, 401)
+    assert.equal(out.confirmed, false)
+    assert.equal(count('provenance_bound.sync'), 1)
+    assert.match(out.hint ?? '', /probe_not_anonymous_read/)
   })
 })
